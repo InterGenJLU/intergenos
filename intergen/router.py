@@ -5055,6 +5055,24 @@ def _declined_run(result: "RouteResult | None") -> "dict[str, Any]":
     return {**calls, "decline_reason": getattr(result, "decline_reason", "")}
 
 
+def _probe_decline(runs: "list[tuple[ToolCall, ToolResult | None]]"
+                   ) -> "dict[str, Any]":
+    """The direct answer's declined row: the probes the attempt ran and why
+    none answered. "No direct-answer class matched" is the reason only when
+    no probe was run; a class that matched and ran its probe says so."""
+    if not runs:
+        return {"reason": "no direct-answer class matched"}
+    ran = [tr for _call, tr in runs
+           if tr is not None and getattr(tr, "executed", True)
+           and not getattr(tr, "blocked", False)]
+    return {"tool_calls": [{"tool": call.name, "arguments": call.arguments}
+                           for call, _tr in runs],
+            "reason": ("a direct-answer class ran its probe, and the probe "
+                       "gave no reading to answer with" if ran
+                       else "a direct-answer class's probe was attempted and "
+                            "did not run")}
+
+
 # THE LADDER, in the order _route_impl walks it: every stage that can answer a
 # turn. The turn's decision path (glass.DecisionPath) records each one as
 # matched, declined or skipped with its reason, and every stage after the one
@@ -6273,11 +6291,13 @@ class ConversationRouter(RouterInterface):
         _s = time.monotonic()
         if not decomposition.needs_decomposition:
             _da = self._try_direct_answer(user_input, original_input, t0)
+            _da_runs, self._probe_runs = (self._probe_runs or []), None
             if _da is not None:
-                self._stage("direct_answer", "matched", _s, _da)
+                self._stage("direct_answer", "matched", _s, _da,
+                            **_row_tool_calls(_da))
                 return _da
             self._stage("direct_answer", "declined", _s,
-                        reason="no direct-answer class matched")
+                        **_probe_decline(_da_runs))
         else:
             self._stage("direct_answer", "skipped", _s,
                         reason="the request is split (needs_decomposition)")
@@ -7585,7 +7605,12 @@ class ConversationRouter(RouterInterface):
         "what is a hostname", "what command shows the date") declines here so the
         explain gate answers it — the class never steals a how-to. Called only for a
         single (non-compound) ask; a genuine compound falls to decomposition, where
-        each clause routes to its own carrier (no clause answered in isolation)."""
+        each clause routes to its own carrier (no clause answered in isolation).
+
+        Every fixed probe this attempt runs is kept on ``_probe_runs`` (call,
+        result), so a probe that ran and failed answers in its own words and a
+        decline names the probes it ran."""
+        self._probe_runs = []
         text = user_input or ""
         if _EXPLAIN_PRIOR_RE.search(text) or _DA_TEACH_GUARD_RE.search(text):
             return None
@@ -7783,9 +7808,12 @@ class ConversationRouter(RouterInterface):
                     "class": "local", "intent": intent,
                     "verdict": "probe_unavailable"})
                 return None if deliver else _NO_READING
+            since = len(getattr(self, "_probe_runs", None) or [])
             out = self._run_fixed_command(command)
             if not out or not out.strip():
-                return None if deliver else _NO_READING
+                if not deliver:
+                    return _NO_READING
+                return self._failed_probe_answer(user_input, intent, t0, since)
             rendered = render(out)
             if not rendered:
                 return None if deliver else _NO_READING
@@ -7884,23 +7912,36 @@ class ConversationRouter(RouterInterface):
                 linkage=AnswerLinkage(kind="code", renderer="privacy_facts"),
                 deliver=deliver)
         if _DA_POSTURE_RE.search(_state_question(text, _DA_POSTURE_RE)):
-            readings = [
-                _posture_secure_boot(),
-                self._posture_encrypted_root(),
-                self._posture_firewall(),
-                _posture_render_listeners(_read_listeners()),
-                _posture_apparmor(),
-                _posture_pending_updates(),
-            ]
-            taken = [r for r in readings if r]
-            if not taken:
+            # A READING WHOSE PROBE RAN AND FAILED IS REPORTED, NOT LEFT OUT: the
+            # answer listed only the readings taken, and with none taken the
+            # class declined as if it had not matched, so a failed lsblk or
+            # systemctl reached neither the answer nor the record.
+            taken, failed = [], []
+            for read in (_posture_secure_boot, self._posture_encrypted_root,
+                         self._posture_firewall,
+                         lambda: _posture_render_listeners(_read_listeners()),
+                         _posture_apparmor, _posture_pending_updates):
+                since = len(getattr(self, "_probe_runs", None) or [])
+                reading = read()
+                if reading:
+                    taken.append(reading)
+                else:
+                    failed.extend(self._failed_probe_runs(since))
+            if not taken and not failed:
                 return None if deliver else _NO_READING
+            # The failed probe's line is the command and the tool's own words.
+            lines = taken + [
+                f"{call.arguments.get('command', call.name)}: "
+                + " ".join(words.split()) for call, _tr, words in failed]
             answer = ("Here is what I can read about this machine's protections:\n"
-                      + "\n".join(f"- {r}" for r in taken))
+                      + "\n".join(f"- {r}" for r in lines)) if taken else \
+                "\n".join(lines)
             return self._direct_answer_result(
                 text, answer, "security_posture", "local", t0,
                 linkage=AnswerLinkage(kind="dispatch", tool="run_command",
-                                      renderer="security_posture"), deliver=deliver)
+                                      renderer="security_posture"), deliver=deliver,
+                tool_calls=[call for call, _tr, _w in failed],
+                tool_results=[tr for _c, tr, _w in failed])
         probes = (
             ("secure_boot", _DA_SECURE_BOOT_RE, _posture_secure_boot, "code"),
             ("encrypted_root", _DA_ENCRYPTION_RE, self._posture_encrypted_root,
@@ -7914,8 +7955,12 @@ class ConversationRouter(RouterInterface):
         for intent, detector, read, kind in probes:
             if not detector.search(_state_question(text, detector)):
                 continue
+            since = len(getattr(self, "_probe_runs", None) or [])
             answer = read()
             if not answer:
+                failed = self._failed_probe_answer(text, intent, t0, since)
+                if failed is not None:
+                    return failed
                 glass.emit("decision", "direct_answer", detail={
                     "class": "local", "intent": intent,
                     "verdict": "probe_unavailable"})
@@ -7927,6 +7972,40 @@ class ConversationRouter(RouterInterface):
             return self._direct_answer_result(text, answer, intent, "local", t0,
                                               linkage=linkage, deliver=deliver)
         return None
+
+    def _failed_probe_runs(self, since: int
+                           ) -> "list[tuple[ToolCall, ToolResult, str]]":
+        """The probes on ``_probe_runs`` from ``since`` that RAN AND FAILED with
+        something to say, each with the tool's own words (_decline_answer, as
+        on a failed keyword dispatch). A probe that never ran (refused, blocked,
+        raised) or printed nothing is not one of them."""
+        failed = []
+        for call, tr in (getattr(self, "_probe_runs", None) or [])[since:]:
+            if (tr is None or not getattr(tr, "executed", True)
+                    or getattr(tr, "blocked", False)
+                    or getattr(tr, "success", False)):
+                continue
+            answered = _decline_answer("dispatch_failed", tr, tool_call=call)
+            if answered is not None:
+                failed.append((call, tr, answered.text))
+        return failed
+
+    def _failed_probe_answer(self, user_input: str, intent: str, t0: float,
+                             since: int) -> "RouteResult | None":
+        """A direct-answer probe that ran and failed has answered: the class
+        matched and its fixed command said why it could not read the value,
+        which is the answer, in the tool's own words. None when no probe since
+        ``since`` failed with something to say."""
+        failed = self._failed_probe_runs(since)
+        if not failed:
+            return None
+        call, tr, words = failed[-1]
+        return self._direct_answer_result(
+            user_input, words, intent, "local", t0,
+            linkage=AnswerLinkage(kind="dispatch", tool=call.name,
+                                  call_id=getattr(tr, "call_id", "") or "",
+                                  renderer="tool_refusal"),
+            full_output=words, tool_calls=[call], tool_results=[tr])
 
     def _posture_encrypted_root(self) -> "str | None":
         """lsblk -J through the gated run_command path, rendered."""
@@ -8070,13 +8149,14 @@ class ConversationRouter(RouterInterface):
     def _direct_answer_result(self, user_input: str, text: str, intent: str,
                               cls: str, t0: float,
                               linkage: "AnswerLinkage | None" = None,
-                              *, deliver: bool = True) -> "RouteResult":
+                              *, deliver: bool = True, **fields: "Any") -> "RouteResult":
         """Emit a D1 local-basic answer with its glass decided/source events (D4).
         Not delivered (``deliver`` False), it is only composed: nothing is
         written to the conversation or recorded, for an answer that names it
-        as this machine's (_another_place_direct)."""
+        as this machine's (_another_place_direct). ``fields`` carries the probe
+        runs an answer reports (tool_calls, tool_results, full_output)."""
         result = RouteResult(text=text, source="direct_answer", handled=True,
-                             answer_linkage=linkage)
+                             answer_linkage=linkage, **fields)
         if not deliver:
             return result
         glass.emit("decision", "direct_answer", detail={
@@ -9915,6 +9995,9 @@ class ConversationRouter(RouterInterface):
             return None
         call = ToolCall(name="run_command", arguments={"command": command},
                         source_of_request=Provenance.USER_DIRECT)
+        # A direct-answer attempt keeps every probe it runs (_try_direct_answer
+        # opens the record), so the run is on its answer and its row.
+        runs = getattr(self, "_probe_runs", None)
         try:
             tr = self._tools.execute(
                 call, ingress_tracker=self._conv.ingress_tracker,
@@ -9923,7 +10006,11 @@ class ConversationRouter(RouterInterface):
             self._conv.record_execution(tr, call)
         except Exception as e:  # noqa: BLE001 — a probe failure must not crash the turn
             logger.error("IP-handler command failed (%s): %s", command, e)
+            if runs is not None:
+                runs.append((call, None))
             return None
+        if runs is not None:
+            runs.append((call, tr))
         # A refusal is not a reading: a call the classifier blocked, or one a
         # boundary refused before its process started (executed False), never
         # ran, so its text is never taken for the command's output.

@@ -149,7 +149,7 @@ def test_the_control_a_probe_that_succeeds_is_matched_with_its_call(
 # The same checks over the stage's own branch: the run is on the row that holds
 # it, that row does not deny it, and the answer carries the run's own result.
 
-def _problems(got, path, ran):
+def _problems(got, path, ran, said="No destinations added"):
     problems = []
     if not ran:
         problems.append("the probe never ran (the case did not reach the class)")
@@ -167,7 +167,7 @@ def _problems(got, path, ran):
             problems.append(f"the {row.get('stage')} row ({row.get('outcome')}) names no call: {row.get('reason')!r}")
         if "resolved no" in (row.get("reason") or ""):
             problems.append(f"the {row.get('stage')} row denies the command it ran: {row.get('reason')!r}")
-    if "No destinations added" not in (got.answer or ""):
+    if said not in (got.answer or ""):
         problems.append(f"the answer ({got.source}) omits the probe's own result: {got.answer!r}")
     return problems
 
@@ -262,4 +262,70 @@ def test_a_raise_in_the_keyword_dispatch_is_named_as_a_raise(
         problems.append(f"the keyword row's reason does not say it raised: {row.get('reason')!r}")
     if "run_command" not in json.dumps(row.get("tool_calls", [])):
         problems.append(f"the keyword row names no call: {row}")
+    assert not problems, "\n".join(problems)
+
+
+# The direct answer's fixed probes: every probe fails, saying why in its own
+# words, as a probe on a machine that cannot read the value does.
+PROBE_FAILURE = "[stderr]\n{0}: cannot read the device table\n\n[exit code: 1]"
+
+
+@pytest.fixture
+def failing_probes(monkeypatch):
+    from intergen import router as router_mod
+    ran = []
+
+    def execute(self, arguments):
+        command = arguments.get("command") or ""
+        ran.append(command)
+        names = {f.name for f in dataclasses.fields(ToolResult)}
+        kw = dict(call_id="", name="run_command", success=False,
+                  content=PROBE_FAILURE.format(command.split()[0]))
+        if "executed" in names:
+            kw["executed"] = True
+        return ToolResult(**kw)
+
+    monkeypatch.setattr(RunCommandTool, "execute", execute)
+    # The probes' binaries are taken as installed, whatever this machine has.
+    monkeypatch.setattr(router_mod, "_readonly_command_available",
+                        lambda command: True)
+    # The posture list's readings that are not dispatches: one taken, the
+    # rest unreadable, so the failed dispatches are the ones the case reads.
+    monkeypatch.setattr(router_mod, "_posture_secure_boot",
+                        lambda: "Secure Boot is enabled.")
+    for name in ("_posture_apparmor", "_posture_pending_updates"):
+        monkeypatch.setattr(router_mod, name, lambda: None)
+    monkeypatch.setattr(router_mod, "_posture_render_listeners",
+                        lambda listeners: None)
+    real = bs._router
+
+    def with_the_shipped_registry(case, root, capture, *lane):
+        router, registry, cache, assemblies = real(case, root, capture, *lane)
+        del registry.execute
+        return router, registry, cache, assemblies
+
+    monkeypatch.setattr(bs, "_router", with_the_shipped_registry)
+    return ran
+
+
+@pytest.mark.parametrize("question, said", [
+    ("what is my uptime", "uptime: cannot read the device table"),
+    ("is my disk encrypted?", "lsblk: cannot read the device table"),
+    ("is my firewall on?", "systemctl: cannot read the device table"),
+    ("how secure is my machine?", "lsblk: cannot read the device table"),
+], ids=["local_class", "posture_encryption", "posture_firewall",
+        "posture_list"])
+@pytest.mark.parametrize("locked", [True, False],
+                         ids=["locked_floor", "native_floor"])
+@pytest.mark.parametrize("surface", ["console", "panel"])
+def test_a_direct_answer_probe_that_fails_answers_with_its_result(
+        surface, locked, question, said, failing_probes, state):
+    """The direct answer's fixed probe ran and failed: the class declined as
+    if no class had matched, and the probe's own words reached nothing."""
+    got, path = _route(surface, locked, state, question=question)
+    problems = _problems(got, path, failing_probes, said=said)
+    row = next((r for r in path.get("ladder", [])
+                if r.get("stage") == "direct_answer"), {})
+    if row.get("outcome") != "matched":
+        problems.append(f"the direct_answer row is {row.get('outcome')}: {row.get('reason')!r}")
     assert not problems, "\n".join(problems)
