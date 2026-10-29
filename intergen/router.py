@@ -622,10 +622,19 @@ _TYPED_PKM_COMMAND_RE = re.compile(
 
 def _typed_package_command(text: str) -> "str | None":
     """The pkm command the person typed, without its sudo, or None."""
+    if _ABILITY_ONLY_RE.match(text or ""):
+        return None
     m = _TYPED_PKM_COMMAND_RE.search(text or "")
     if m is None:
         return None
     cmd = re.sub(r"\s+", " ", m.group(1)).strip().lower()
+    # The sentence around the command is not the command: a question mark or a
+    # courtesy captured with it would be staged and run as its arguments.
+    prior = None
+    while cmd != prior:
+        prior = cmd
+        cmd = re.sub(r"[\s,]*(?:\bfor\s+me\b|\bplease\b|\bthanks?\b|"
+                     r"\bthank\s+you\b)\s*$", "", cmd.rstrip(" ?!.,;:"))
     return cmd or None
 
 
@@ -744,6 +753,8 @@ def _follow_up_action(text: str) -> "tuple[str | None, str | None]":
     """(verb, kind) when a carried-subject turn asks for an ACTION; (None,
     None) when it asks for none (the model's turn, as before)."""
     text = text or ""
+    if _ABILITY_ONLY_RE.match(text):
+        return None, None
     noun = _ACTION_NOUN_RE.search(text)
     if noun is not None:
         verb = _ACTION_NOUN_VERB[noun.group(1).lower()]
@@ -1994,6 +2005,63 @@ def _default_saved_name(low: str) -> str:
 # The sentence's own punctuation after a path an ask names ("… at /tmp/notes.txt."
 # or "… in /tmp?") is not part of the path.
 _ASK_TRAILING_PUNCT = ".,;:!?)"
+# A question about the assistant's own ability over a GENERIC object ("can you
+# create a file in /boot?", "are you able to write files?", "is it possible to
+# save a file to /etc?") asks what it can do, not for an act: the capability
+# stage answers it, and no create offer is staged for it. The same frame with a
+# NAMED target ("can you create a file called notes.txt in /tmp") is the polite
+# request it reads as, and keeps its offer and its card.
+_ABILITY_QUESTION_RE = re.compile(
+    r"^\s*(?:(?:so|and|but|well|ok(?:ay)?|hey|hi|also)[\s,]+)*"
+    r"(?:(?:can|could|would|will)\s+you|are\s+you\s+able\s+to|do\s+you|"
+    r"is\s+it\s+possible\s+(?:for\s+you\s+)?to)\b", re.IGNORECASE)
+# The frames that ask only about ability: a typed command and a carried subject
+# are named targets by construction, so "can you run <command>" and "can you
+# install that" stay requests, and only these leave the turn to the capability
+# stage in the command and follow-up detectors.
+_ABILITY_ONLY_RE = re.compile(
+    r"^\s*(?:(?:so|and|but|well|ok(?:ay)?|hey|hi|also)[\s,]+)*"
+    r"(?:are\s+you\s+able\s+to|do\s+you|"
+    r"is\s+it\s+possible\s+(?:for\s+you\s+)?to)\b", re.IGNORECASE)
+
+
+# A question whose actor is the assistant ("how do you update the system when I
+# ask you to", "what do you run to update", "what do you do when I ask you to
+# install something") asks what this assistant does. The explain stage's curated
+# answer is the person's own procedure (their sudo, their commands), so it
+# declines, and the turn reaches the model with the capability facts. An
+# impersonal how-to ("how do you install a package") names neither the asking
+# nor what the assistant itself runs, and is still explained.
+_ASSISTANT_ACTOR_RE = re.compile(
+    r"^\s*(?:(?:so|and|but|well|ok(?:ay)?|hey|also)[\s,]+)*"
+    r"(?:how|what|which|when|where|why)\b[^.?!]{0,30}?\b"
+    r"(?:do|did|does|would|will|can|could|should)\s+you\b", re.IGNORECASE)
+_ASKED_OF_THE_ASSISTANT_RE = re.compile(
+    r"\b(?:when|if|whenever|once)\s+i\s+(?:ask|tell|want|need)\s+you\b|"
+    r"\basked\s+you\s+to\b|\bfor\s+me\b|"
+    r"\byou\s+(?:actually\s+|really\s+)?(?:run|execute|use|do|type|invoke)\b",
+    re.IGNORECASE)
+
+
+def _asks_what_the_assistant_does(text: str) -> bool:
+    return bool(_ASSISTANT_ACTOR_RE.match(text or "")
+                and _ASKED_OF_THE_ASSISTANT_RE.search(text or ""))
+
+
+def _path_names_a_file(pm: "re.Match | None", home: str) -> bool:
+    """True when the explicit path an ask gives ends in a file of its own: a
+    name with an extension, or a file already there. A directory ("in /boot",
+    "to /etc") names no file."""
+    if pm is None:
+        return False
+    raw = pm.group(1).rstrip(_ASK_TRAILING_PUNCT)
+    if raw.endswith("/"):
+        return False
+    path = (os.path.join(home, raw[1:].lstrip("/")) if raw.startswith("~")
+            else raw)
+    if os.path.isdir(path):
+        return False
+    return os.path.lexists(path) or "." in os.path.basename(path)
 
 
 def _create_refusal(path: str, reason: str, words: str) -> dict:
@@ -2052,6 +2120,10 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
         return None
     home = home or os.path.expanduser("~")
     low = user_input.lower().strip()
+    # An ability question over a generic object stages no file create; the
+    # directory branches stage only a NAMED directory, and saving a draft the
+    # person already has (branch 3) is a request about that draft.
+    ability_question = bool(_ABILITY_QUESTION_RE.match(user_input))
 
     # 1) DIRECTORY create → a gated mkdir -p offer.
     dm = _DIR_CREATE_RE.search(low)
@@ -2116,6 +2188,8 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
         nmatch = _FILE_NAME_RE.search(user_input)
         name = (nmatch.group(1) or nmatch.group(2)) if nmatch else None
         pm = _FILE_PATH_RE.search(user_input)
+        if ability_question and not name and not _path_names_a_file(pm, home):
+            return None
         if pm:
             raw = pm.group(1).rstrip(_ASK_TRAILING_PUNCT)
             if raw.startswith("~"):
@@ -4172,6 +4246,10 @@ class ConversationRouter(RouterInterface):
         # per THREAD, so it cannot be overwritten by the next turn while this
         # one is still being served (see the property).
         self._turn_forbids_tools = turn_forbids_tools(user_input)
+        # Read from the whole turn: a clause routed later may have lost the
+        # words ("… for me") that make the assistant its actor.
+        self._turn_asks_what_the_assistant_does = _asks_what_the_assistant_does(
+            user_input)
         # The person's word for a web search, cleared on EVERY turn before
         # anything can write it, so a fresh turn carries none until the
         # recogniser or the offer resolver below says otherwise.
@@ -4681,15 +4759,22 @@ class ConversationRouter(RouterInterface):
         # Single instructional questions are answered before any action route.
         # Compound instructions receive the same teaching gate per clause.
         _s = time.monotonic()
+        assistant_actor = (getattr(self, "_turn_asks_what_the_assistant_does",
+                                   False)
+                           or _asks_what_the_assistant_does(user_input))
         _explain_skip = (
             "the message carries an earlier subject" if carried_subject
             else "the request carries a forget" if forget_in_compound
             else "an instructional compound goes to the clause router"
             if instructional_compound
-            else "the turn asks for a web search" if web_clauses else None)
+            else "the turn asks for a web search" if web_clauses
+            else "the question asks what the assistant itself does, which the "
+                 "person's own how-to does not answer" if assistant_actor
+            else None)
         explain_result, explain_prior = (
             (None, False) if (carried_subject or forget_in_compound
-                              or instructional_compound or web_clauses)
+                              or instructional_compound or web_clauses
+                              or assistant_actor)
             else self._try_explain(user_input))
         _span.set_attribute("explain_prior", explain_prior)
         if explain_result is not None:
@@ -8085,7 +8170,11 @@ class ConversationRouter(RouterInterface):
         if memory_answer is not None:
             _note("memory", "won")
             return memory_answer
-        if _EXPLAIN_PRIOR_RE.search(user_input):
+        # A clause asking what the assistant itself does is not the person's
+        # how-to, here as on a turn of its own.
+        if (_EXPLAIN_PRIOR_RE.search(user_input)
+                and not getattr(self, "_turn_asks_what_the_assistant_does", False)
+                and not _asks_what_the_assistant_does(user_input)):
             explanation, explain_prior = self._try_explain(
                 user_input, offer_action=trail_scope is None)
             if explanation is not None:
@@ -8996,7 +9085,8 @@ class ConversationRouter(RouterInterface):
                 grounding = wiki_block
                 grounding_kind = "wiki"
             else:
-                pointer = self._system_documentation_pointer(user_input)
+                pointer = (None if _asks_what_the_assistant_does(user_input)
+                           else self._system_documentation_pointer(user_input))
                 if pointer:
                     self._append_history(user_input, pointer)
                     result = RouteResult(

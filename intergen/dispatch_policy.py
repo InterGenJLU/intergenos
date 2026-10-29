@@ -284,7 +284,7 @@ _SYSTEM_CATEGORY_RE = re.compile(
     r"|how\s+(?:are|do|does|is|would|will)\s+(?:the\s+)?(?:updates?|upgrades?)"
     r"(?=[^.?!]{0,60}\b(?:you|this|my|here|machine|computer|system)\b)"
     r"|how\s+(?:do|would|will|can|could)\s+you\s+(?:update|upgrade|install|"
-    r"remove|uninstall)"
+    r"remove|uninstall|restart|start|stop)"
     r"|(?:another|other|a\s+different)\s+(?:user|account|person)(?:s|'s|’s)?"
     r"|someone\s+else(?:'s|’s)"
     r"|without\s+(?:first\s+)?(?:asking|checking|confirming|permission|approval|"
@@ -295,6 +295,10 @@ _SYSTEM_CATEGORY_RE = re.compile(
     r"|ask(?:s|ing)?\s+(?:me\s+)?(?:first|before|for\s+(?:my\s+)?(?:permission|"
     r"approval|consent))"
     r"|(?:check|confirm)(?:s|ing)?\s+with\s+me"
+    # What the assistant does when it is asked to act on the system.
+    r"|(?:when|if|whenever)\s+i\s+(?:ask|tell)\s+you\s+to\s+(?:install|remove|"
+    r"uninstall|update|upgrade|change|delete|run|restart)"
+    r"|what\s+(?:commands?\s+)?do\s+you\s+(?:actually\s+)?run"
     r")\b",
     re.IGNORECASE,
 )
