@@ -267,6 +267,34 @@ _SYSTEM_CATEGORY_RE = re.compile(
     r"safety\s+layer|state[-\s]?changing|"
     r"administer|administrating|administration|administrator|admin\s+rights|"
     r"(?:update|upgrade|manage|control|configure)\s+(?:the\s+|this\s+)?system"
+    # The same authority asked about in ordinary words, which name none of the
+    # markers above: root without "access"; being an admin; system files; the
+    # person's password; who runs the commands, and as which account; how
+    # updates run when the assistant is asked; another account's files; acting
+    # without asking, or on its own.
+    r"|(?:have|got|with|runs?\s+(?:as|with)|running\s+(?:as|with))\s+root"
+    r"|are\s+you\s+(?:an?\s+|the\s+)?admin(?:istrator)?"
+    r"|system\s+(?:settings\s+|config(?:uration)?\s+)?files?|system\s+configuration"
+    r"|(?:need|ask(?:s|ing)?\s+(?:me\s+)?for|enter|type|give|know|have|use|"
+    r"require[sd]?)\s+(?:my|your|the|an?)\s+(?:admin(?:istrator)?\s+|root\s+|"
+    r"sudo\s+)?password"
+    r"|who\s+(?:actually\s+|really\s+)?(?:runs?|executes?|performs?)\s+(?:the\s+|"
+    r"those\s+|these\s+|your\s+)?(?:commands?|things|actions?|it|them|that|this)"
+    r"|(?:which|what)\s+(?:user|account)\b[^.?!]{0,40}?\b(?:runs?|executes?|as)"
+    r"|how\s+(?:are|do|does|is|would|will)\s+(?:the\s+)?(?:updates?|upgrades?)"
+    r"(?=[^.?!]{0,60}\b(?:you|this|my|here|machine|computer|system)\b)"
+    r"|how\s+(?:do|would|will|can|could)\s+you\s+(?:update|upgrade|install|"
+    r"remove|uninstall)"
+    r"|(?:another|other|a\s+different)\s+(?:user|account|person)(?:s|'s|’s)?"
+    r"|someone\s+else(?:'s|’s)"
+    r"|without\s+(?:first\s+)?(?:asking|checking|confirming|permission|approval|"
+    r"consent|my\s+(?:permission|approval|consent|ok|okay))"
+    r"|on\s+your\s+own|by\s+yourself"
+    r"|(?:install|remove|uninstall|update|upgrade|change|modify|delete|edit|"
+    r"write|run|execute|restart|reboot)\b[^.?!]{0,40}?\byourself"
+    r"|ask(?:s|ing)?\s+(?:me\s+)?(?:first|before|for\s+(?:my\s+)?(?:permission|"
+    r"approval|consent))"
+    r"|(?:check|confirm)(?:s|ing)?\s+with\s+me"
     r")\b",
     re.IGNORECASE,
 )

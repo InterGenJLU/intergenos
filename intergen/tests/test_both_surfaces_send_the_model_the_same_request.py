@@ -104,6 +104,21 @@ CASES = (
     Case("freeform_system_category_guard",
          "why do you need permission to change things", "llm_freeform",
          "guard SYSTEM_CAPABILITY_GUARD"),
+    # An authority question in ordinary words, which name no privilege
+    # marker, carries the capability guard on both routes.
+    Case("freeform_authority_guard_who_runs",
+         "who actually runs the commands when you do something on this "
+         "computer", "llm_freeform", "guard SYSTEM_CAPABILITY_GUARD"),
+    Case("freeform_authority_guard_password",
+         "do you need my password to make changes on this computer",
+         "llm_freeform", "guard SYSTEM_CAPABILITY_GUARD"),
+    Case("tools_authority_guard_who_runs",
+         "who actually runs the commands when you do something on this "
+         "computer", "llm_tools", "guard SYSTEM_CAPABILITY_GUARD",
+         locked=False),
+    Case("tools_authority_guard_password",
+         "do you need my password to make changes on this computer",
+         "llm_tools", "guard SYSTEM_CAPABILITY_GUARD", locked=False),
     # On the native lane a turn whose own text forbids tools is answered
     # freeform, and carries the capability guard there too.
     Case("native_freeform_system_category_guard",
