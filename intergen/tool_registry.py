@@ -2466,6 +2466,13 @@ class ToolRegistry:
                         if result is None:
                             result = tool.execute(arguments)
                             self._cache.put(tool_name, arguments, _uid, result)
+                    # THE CALL'S ID ON ITS RESULT. A tool is handed the arguments,
+                    # never the call, so every built-in tool builds its result with
+                    # an empty call_id, and a cached read is a copy of an earlier
+                    # call's result. The result is this call's: it carries this
+                    # call's id, so an answer composed from it names the call and
+                    # the answer-to-dispatch check joins on the id, not the name.
+                    result.call_id = call.call_id
                     exit_code = 0 if result.success else 1
                     if getattr(result, "image_data", None):
                         # A picture the tool produced meets the image gate here,
