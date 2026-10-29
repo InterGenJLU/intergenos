@@ -227,3 +227,39 @@ def test_a_compound_clause_answers_with_the_run_its_guard_made(
     if "No destinations added" not in (got.answer or ""):
         problems.append(f"the answer ({got.source}) omits the probe's own result: {got.answer!r}")
     assert not problems, "\n".join(problems)
+
+
+@pytest.mark.parametrize("locked", [True, False],
+                         ids=["locked_floor", "native_floor"])
+@pytest.mark.parametrize("surface", ["console", "panel"])
+def test_a_raise_in_the_keyword_dispatch_is_named_as_a_raise(
+        surface, locked, state, monkeypatch):
+    """The keyword stage built a call whose execution raised: its row read
+    arguments_indeterminate, a reason that denies the call it attempted."""
+    from unittest import mock
+
+    from intergen.interfaces.semantic import MatchResult
+    from intergen.semantic import SemanticMatcher
+
+    def matched(self, query):
+        return MatchResult(intent_id="run_command", score=1.0, layer="keyword",
+                           tool_name="run_command")
+    monkeypatch.setattr(SemanticMatcher, "_match_keywords", matched)
+    real = bs._router
+
+    def raising(case, root, capture, *lane):
+        router, registry, cache, assemblies = real(case, root, capture, *lane)
+        registry.execute = mock.Mock(side_effect=RuntimeError("the executor broke"))
+        return router, registry, cache, assemblies
+
+    monkeypatch.setattr(bs, "_router", raising)
+    _got, path = _route(surface, locked, state)
+    row = next((r for r in path.get("ladder", []) if r.get("stage") == "keyword"), {})
+    problems = []
+    if row.get("decline_reason") != "dispatch_raised":
+        problems.append(f"the keyword row's decline_reason is {row.get('decline_reason')!r}")
+    if "raised" not in (row.get("reason") or ""):
+        problems.append(f"the keyword row's reason does not say it raised: {row.get('reason')!r}")
+    if "run_command" not in json.dumps(row.get("tool_calls", [])):
+        problems.append(f"the keyword row names no call: {row}")
+    assert not problems, "\n".join(problems)

@@ -5025,6 +5025,7 @@ def _decline_answer(reason: str,
 # stands only when nothing ran.
 _DECLINED_RUN_REASONS = {
     "dispatch_failed": "the tool ran and failed with no output",
+    "dispatch_raised": "the tool's execution raised before it returned a result",
     "turn_text_forbids_tools": "the turn's own text forbids running tools",
 }
 
@@ -13786,6 +13787,10 @@ class ConversationRouter(RouterInterface):
             return call, result
         except Exception as e:
             logger.error("Tool %s execution failed: %s", tool_name, e)
+            # A RAISE IS NAMED AS A RAISE. With no result in hand every caller
+            # read this as "no arguments could be built" (arguments_indeterminate),
+            # a reason that denies the call this helper had built and attempted.
+            self._last_dispatch_decline_reason = "dispatch_raised"
             return call, None
 
     def _resolved_referent(self) -> str:

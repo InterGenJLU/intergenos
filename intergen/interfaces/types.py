@@ -329,20 +329,25 @@ class RouteResult:
     # user-invoked affordance. None = no offer. Setting this NEVER sends anything; an
     # explicit human acceptance is always required first.
     escalation_offer: str | None = None
-    # WHY a keyword rung declined, when it did. Empty on every handled result
-    # and on every rung that is not the keyword rung.
+    # WHY a rung that dispatches before it decides declined, when it did: the
+    # keyword rung, and the semantic rung and the state-question guard, which
+    # decline the same way. Empty on every handled result and on every other
+    # rung.
     #
     # The keyword rung used to return a bare handled=False in three different
     # situations — nothing matched the clause, an intent matched but carries no
     # tool, and a tool matched whose dispatch did not succeed — and emit nothing
     # to tell them apart. Downstream, a clause NOBODY claimed and a clause a
     # carrier WANTED and could not serve looked identical, so a failed dispatch
-    # could only ever be read as "unrecognised". One of the three:
+    # could only ever be read as "unrecognised". One of:
     #   "no_intent"                — no keyword pattern claimed the clause
     #   "intent_without_tool"      — an intent matched that dispatches nothing
     #   "arguments_indeterminate"  — a carrier claimed it and could build no
     #                                arguments, so nothing was dispatched
     #   "dispatch_failed"          — a tool ran and did not succeed
+    #   "dispatch_raised"          — the call was built and its execution raised
+    #                                before a result came back
+    #   "turn_text_forbids_tools"  — the turn's own text forbade the dispatch
     # This is a WITNESS, not a route: `handled` is unchanged in every case and no
     # caller is required to read it.
     decline_reason: str = ""
