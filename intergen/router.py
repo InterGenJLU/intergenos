@@ -5055,12 +5055,21 @@ def _declined_run(result: "RouteResult | None") -> "dict[str, Any]":
     return {**calls, "decline_reason": getattr(result, "decline_reason", "")}
 
 
-def _probe_decline(runs: "list[tuple[ToolCall, ToolResult | None]]"
+def _probe_decline(runs: "list[tuple[ToolCall, ToolResult | None]]",
+                   verdicts: "list[dict[str, Any]] | None" = None
                    ) -> "dict[str, Any]":
     """The direct answer's declined row: the probes the attempt ran and why
     none answered. "No direct-answer class matched" is the reason only when
-    no probe was run; a class that matched and ran its probe says so."""
+    no class matched: a class that matched and ran its probe says so, and a
+    class that matched and declined with nothing run is worded from its own
+    verdict, which the row carries as the class wrote it to the glass."""
     if not runs:
+        if verdicts:
+            return {"verdicts": [dict(v) for v in verdicts],
+                    "reason": "; ".join(
+                        f"the {v.get('class')} direct-answer class matched "
+                        f"{v.get('intent')} and ran nothing ({v.get('verdict')})"
+                        for v in verdicts)}
         return {"reason": "no direct-answer class matched"}
     ran = [tr for _call, tr in runs
            if tr is not None and getattr(tr, "executed", True)
@@ -6292,12 +6301,13 @@ class ConversationRouter(RouterInterface):
         if not decomposition.needs_decomposition:
             _da = self._try_direct_answer(user_input, original_input, t0)
             _da_runs, self._probe_runs = (self._probe_runs or []), None
+            _da_verdicts, self._direct_verdicts = (self._direct_verdicts or []), None
             if _da is not None:
                 self._stage("direct_answer", "matched", _s, _da,
                             **_row_tool_calls(_da))
                 return _da
             self._stage("direct_answer", "declined", _s,
-                        **_probe_decline(_da_runs))
+                        **_probe_decline(_da_runs, _da_verdicts))
         else:
             self._stage("direct_answer", "skipped", _s,
                         reason="the request is split (needs_decomposition)")
@@ -7615,8 +7625,11 @@ class ConversationRouter(RouterInterface):
 
         Every fixed probe this attempt runs is kept on ``_probe_runs`` (call,
         result), so a probe that ran and failed answers in its own words and a
-        decline names the probes it ran."""
+        decline names the probes it ran; every class that matched and declined
+        keeps its verdict on ``_direct_verdicts`` (_direct_declined), so a
+        decline that ran nothing names the class."""
         self._probe_runs = []
+        self._direct_verdicts = []
         text = user_input or ""
         if _EXPLAIN_PRIOR_RE.search(text) or _DA_TEACH_GUARD_RE.search(text):
             return None
@@ -7630,6 +7643,16 @@ class ConversationRouter(RouterInterface):
         if local is not None:
             return local
         return self._try_direct_external(user_input, original_input, t0)
+
+    def _direct_declined(self, detail: "dict[str, Any]") -> None:
+        """A direct-answer class that matched this ask and declines it says
+        why in its own words: the verdict goes to the glass, and onto the
+        attempt's record (``_direct_verdicts``, opened by _try_direct_answer)
+        for the stage's declined row."""
+        glass.emit("decision", "direct_answer", detail=detail)
+        verdicts = getattr(self, "_direct_verdicts", None)
+        if verdicts is not None:
+            verdicts.append(dict(detail))
 
     def _try_direct_ordinal(self, user_input: str, t0: float
                             ) -> "RouteResult | None":
@@ -7659,7 +7682,7 @@ class ConversationRouter(RouterInterface):
         if not transcript or (idx >= 0 and idx >= len(transcript)):
             # The conversation does not hold that turn. Say nothing rather than
             # hand back a turn the person did not ask about.
-            glass.emit("decision", "direct_answer", detail={
+            self._direct_declined({
                 "class": "conversation", "intent": "ordinal_question",
                 "verdict": "declined_no_such_turn",
                 "ordinal": word.lower(), "turns_held": len(transcript)})
@@ -7768,7 +7791,7 @@ class ConversationRouter(RouterInterface):
         # A memory ask about one process/app is not a question about the
         # machine's memory; decline rather than answer it system-wide.
         if _DA_MEMORY_RE.search(text) and _DA_MEMORY_SCOPE_GUARD_RE.search(text):
-            glass.emit("decision", "direct_answer", detail={
+            self._direct_declined({
                 "class": "local", "intent": "memory_free",
                 "verdict": "declined_scoped_below_the_machine"})
             return None
@@ -7780,7 +7803,7 @@ class ConversationRouter(RouterInterface):
             transcript = self._conv.transcript
             prior = transcript[-1][0] if transcript else ""
             if not (_DA_DISK_RE.search(prior) or _DA_MEMORY_RE.search(prior)):
-                glass.emit("decision", "direct_answer", detail={
+                self._direct_declined({
                     "class": "local", "intent": "memory_free",
                     "verdict": "declined_no_resource_antecedent"})
                 return None
@@ -7810,7 +7833,7 @@ class ConversationRouter(RouterInterface):
             if not detector.search(_state_question(text, detector)):
                 continue
             if not _readonly_command_available(command):
-                glass.emit("decision", "direct_answer", detail={
+                self._direct_declined({
                     "class": "local", "intent": intent,
                     "verdict": "probe_unavailable"})
                 return None if deliver else _NO_READING
@@ -7872,7 +7895,7 @@ class ConversationRouter(RouterInterface):
         with the reason in the glass, never a guessed figure."""
         if (_DA_DISK_USAGE_NOT_RE.search(text)
                 or another_place_named(text) is not None):
-            glass.emit("decision", "direct_answer", detail={
+            self._direct_declined({
                 "class": "local", "intent": "disk_usage",
                 "verdict": "declined_not_this_machine"})
             return None
@@ -7894,7 +7917,7 @@ class ConversationRouter(RouterInterface):
             return _disk_usage.answer(scope, budget_s=self._DISK_USAGE_BUDGET_S,
                                       directory=directory, files=files)
         except (OSError, ValueError) as exc:
-            glass.emit("decision", "direct_answer", detail={
+            self._direct_declined({
                 "class": "local", "intent": "disk_usage",
                 "verdict": "probe_failed", "error": type(exc).__name__})
             return None
@@ -7967,7 +7990,7 @@ class ConversationRouter(RouterInterface):
                 failed = self._failed_probe_answer(text, intent, t0, since)
                 if failed is not None:
                     return failed
-                glass.emit("decision", "direct_answer", detail={
+                self._direct_declined({
                     "class": "local", "intent": intent,
                     "verdict": "probe_unavailable"})
                 return None if deliver else _NO_READING
@@ -8268,7 +8291,7 @@ class ConversationRouter(RouterInterface):
             return (held[0].text, held[0].answer_linkage) if held[0] is not None else None
 
         if clock is None and here() is None:
-            glass.emit("decision", "direct_answer", detail={
+            self._direct_declined({
                 "class": "local", "verdict": "declined_another_place",
                 "place": place})
             return None
