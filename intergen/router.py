@@ -77,7 +77,8 @@ from intergen.interfaces.provenance import (
     escalate_provenance,
 )
 from intergen.llm import (
-    ContextMessage, LLMRouter, question_text, system_prompt_char_budget)
+    ContextMessage, LLMRouter, ModelBusy, question_text,
+    system_prompt_char_budget)
 from intergen.metrics import EventLogger, MetricsTracker
 from intergen.trace import get_tracer
 from intergen.safety import (
@@ -5782,12 +5783,19 @@ class ConversationRouter(RouterInterface):
             span.set_content("input_text", user_input)
             span.set_attribute("decide_only", decide_only)
             span.set_attribute("conversation_active", conversation_active)
-            result = self._route_impl(
-                user_input,
-                conversation_active=conversation_active,
-                decide_only=decide_only,
-                review_callback=review_callback,
-            )
+            started = time.monotonic()
+            try:
+                result = self._route_impl(
+                    user_input,
+                    conversation_active=conversation_active,
+                    decide_only=decide_only,
+                    review_callback=review_callback,
+                )
+            except ModelBusy as exc:
+                result = RouteResult(
+                    text=str(exc), source="model_busy", handled=True,
+                    answer_linkage=AnswerLinkage(kind="code", renderer="model_busy"))
+                self._record(result, started, "model_busy")
             # M3(i): attach the code-owned re-offer reminder set by a prefixed
             # "yes" over a live offer. For a non-streamed turn the tail answer is
             # final here — append it inline. For decide_only (the web streamer) the

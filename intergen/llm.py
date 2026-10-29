@@ -595,6 +595,14 @@ class _CallNote:
 _THIS_THREADS_CALL = object()
 
 
+class ModelBusy(Exception):
+    """One model request is running and the waiting place is occupied."""
+
+    text = ("The local model is answering another request and one is already "
+            "waiting. Measured model turns took 111–246 seconds on the slowest "
+            "supported machines. Please try again when a turn finishes.")
+
+
 class ModelSlotNotFreed(Exception):
     """The model slot was not freed within the request timeout.
 
@@ -663,6 +671,12 @@ class LLMRouter(LLMInterface):
         # request on its own; the wait now happens here, where it is bounded
         # and recorded (_the_model_slot).
         self._model_slot = threading.Semaphore(1)
+        # One waiting turn: the measured 111–246 s turn times already make
+        # waiting for one complete turn substantial. Admission and the count
+        # are changed under one lock, including on an expired slot wait.
+        self._model_admission_lock = threading.Lock()
+        self._model_waiters = 0
+        self._model_waiting_limit = 1
 
         self._escalation_mode = EscalationMode(
             config.get("escalation_mode", "ask")
@@ -883,7 +897,8 @@ class LLMRouter(LLMInterface):
     def _the_model_slot(self, call_id: str):
         """Hold the model slot for one request.
 
-        Yields True with the slot held; False when it was not freed within the
+        Raises ModelBusy when the one waiting place is occupied. Yields True
+        with the slot held; False when it was not freed within the
         request timeout - a generation is holding it past its own limit, which
         is named on the trace and in the log, never a silent wait. A client
         built without __init__ has no slot and yields True.
@@ -892,7 +907,21 @@ class LLMRouter(LLMInterface):
         if slot is None:
             yield True
             return
-        if not slot.acquire(timeout=self._request_timeout):
+        with self._model_admission_lock:
+            held = slot.acquire(blocking=False)
+            if not held:
+                if self._model_waiters >= self._model_waiting_limit:
+                    glass.emit("model", "busy", detail={
+                        "call_id": call_id, "waiting": self._model_waiters})
+                    raise ModelBusy(ModelBusy.text)
+                self._model_waiters += 1
+        if not held:
+            try:
+                held = slot.acquire(timeout=self._request_timeout)
+            finally:
+                with self._model_admission_lock:
+                    self._model_waiters -= 1
+        if not held:
             glass.emit("model", "slot_timeout", detail={
                 "endpoint": self._endpoint, "call_id": call_id,
                 "waited_s": self._request_timeout})

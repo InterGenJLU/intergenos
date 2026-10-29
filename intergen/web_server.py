@@ -57,7 +57,7 @@ from intergen import glass, image_ingress, safety, turn_work
 from intergen.governance import GovernanceEngine
 from intergen.private_state import config_dir_path
 from intergen.llm import (
-    LLMRouter, bind_turn_stop, question_text, unbind_turn_stop)
+    LLMRouter, ModelBusy, bind_turn_stop, question_text, unbind_turn_stop)
 from intergen.router import (
     ConversationRouter, RegenerationCalledATool, correct_identity_collision,
     regenerations_offered, render_system_reading, web_search_route_notice,
@@ -3326,6 +3326,23 @@ class WebServer:
                 search_ask=search_ask, turn_text=_gen_input, code_owned=_code_owned,
                 refusals_told=refusals_told,
             )
+        except ModelBusy as exc:
+            # Admission is a terminal answer from the client, not a failed
+            # generation. It crosses the same frame boundary as an answer.
+            text = str(exc)
+            self._router._append_history(user_msg, text, state=ctx.conversation)
+            self._record_memory_turn(ctx, text, tool_results)
+            await ctx.ws.send_json({
+                "type": "stream_end", "turn_id": turn_id,
+                "full_response": text, "source": "model_busy", "used_llm": False,
+                "replaced_streamed_text": True,
+                "replacement_reason": "The model's waiting place is occupied.",
+            })
+            glass.emit("delivery", "final", detail={
+                "iface": "web", "text": text, "source": "model_busy",
+                "answer_linkage": AnswerLinkage(
+                    kind="code", renderer="model_busy").as_detail()})
+            return
         finally:
             _stream_stop.set()
             executor.shutdown(wait=False)
@@ -4249,7 +4266,8 @@ class WebServer:
                 break
 
             if isinstance(item, tuple) and item[0] == "__error__":
-                logger.error("LLM streaming error: %s", item[1])
+                if not isinstance(item[1], ModelBusy):
+                    logger.error("LLM streaming error: %s", item[1])
                 raise item[1]
 
             if isinstance(item, str):
