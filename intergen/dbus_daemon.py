@@ -24,6 +24,7 @@ Requires: dbus-python (or pydbus/dasbus)
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -263,6 +264,10 @@ class InterGenDaemon(InterGenDBusInterface):
         # decided a moment before a pause could bring a server back up behind
         # the pause and leave the machine in a state nobody asked for.
         self._pause_lock = threading.Lock()
+        # F-D: the bus Asks are served on worker threads, counted for their
+        # names (_serve_ask_off_the_loop).
+        self._ask_workers_lock = threading.Lock()
+        self._ask_workers_started = 0
         self._metrics = None
         self._events = None
         self._governance = None
@@ -357,6 +362,52 @@ class InterGenDaemon(InterGenDBusInterface):
             return verdict
         return _callback
 
+    def _serve_ask_off_the_loop(self, message: str, invocation) -> None:
+        """Serve one bus Ask on a worker thread; its reply returns on the loop.
+
+        The whole turn - the routing, the model's call, the tools it runs under
+        consent, the record - ran on the GLib main loop's thread, so every
+        other bus call waited behind a model turn (111-246 s on the slowest
+        class of machine this ships for, F-D's records) and the callers' own
+        timeouts expired with nothing. The turn now runs on its own thread,
+        with the router serializing the rungs that share state and releasing
+        its lock around the model's call (router.serving_turn,
+        router._model_phase); the loop only hands the turn out and, through
+        idle_add, hands the reply back: a GLib invocation is completed from
+        the thread that runs the loop.
+        """
+        from gi.repository import GLib
+
+        def _reply(response: str) -> bool:
+            invocation.return_value(GLib.Variant("(s)", (response,)))
+            return GLib.SOURCE_REMOVE
+
+        def _serve() -> None:
+            try:
+                response = self.ask(message)
+            except Exception as exc:  # noqa: BLE001 - the caller must get a reply
+                log.error("Ask worker failed: %s", exc, exc_info=True)
+                response = json.dumps({
+                    "response": ("InterGen could not answer that: something "
+                                 "failed inside the assistant while the turn "
+                                 "was being served; the daemon log carries "
+                                 "the error."),
+                    "source": "error",
+                    "handled": False,
+                })
+            GLib.idle_add(_reply, response)
+
+        with self._ask_workers_lock:
+            self._ask_workers_started += 1
+            n = self._ask_workers_started
+        threading.Thread(target=_serve, name=f"ask-{n}", daemon=True).start()
+
+    def _serving_turn(self):
+        """The router's turn lock for a turn's tail, or nothing when the
+        router has none (a double in a test)."""
+        serving = getattr(self._router, "serving_turn", None)
+        return serving() if callable(serving) else contextlib.nullcontext()
+
     def ask(self, message: str) -> str:
         """Process a user message and return the response."""
         self._requests_handled += 1
@@ -443,7 +494,11 @@ class InterGenDaemon(InterGenDBusInterface):
             # (non-decide_only) path, so it reaches _record — the streamed web
             # path is threaded separately in web_server.
             _gturn = glass.new_turn_id()
-            with glass.turn(_gturn, "dbus"):
+            # The turn's tail - the identity guard, the repair, the single
+            # writer of the conversation - runs under the router's turn lock,
+            # as the routing does (the route inside re-enters it); only the
+            # model's call runs outside it (F-D).
+            with self._serving_turn(), glass.turn(_gturn, "dbus"):
                 glass.emit("route", "turn_start", detail={"user_msg": message})
                 result = self._router.route(
                     message,
@@ -1556,7 +1611,8 @@ class InterGenDaemon(InterGenDBusInterface):
         # The desktop bus conversation, and only it: every browser conversation
         # belongs to whoever is typing in that tab and is not this caller's to
         # end.
-        self._router.reset_conversation_state(self._conversation)
+        with self._serving_turn():
+            self._router.reset_conversation_state(self._conversation)
         log.info("Conversation state reset (D-Bus ResetConversation)")
         return json.dumps({"reset": True})
 
@@ -3178,8 +3234,11 @@ class InterGenDaemon(InterGenDBusInterface):
                                 f"Message too large (max {ASK_MESSAGE_MAX_BYTES} bytes).",
                             )
                             return
-                        response = self.ask(message)
-                        invocation.return_value(GLib.Variant("(s)", (response,)))
+                        # F-D: the turn is served on a thread of its own and
+                        # its reply posted back to this loop, so the bus is
+                        # never held by a turn - a second Ask, a Status or a
+                        # GetTier is dispatched while a model turn streams.
+                        self._serve_ask_off_the_loop(message, invocation)
                     elif method_name == "Escalate":
                         message = parameters.unpack()[0]
                         # Same anti-DoS size cap as Ask — the payload is shown in a

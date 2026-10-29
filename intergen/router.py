@@ -5359,6 +5359,12 @@ class ConversationRouter(RouterInterface):
         self._turn_search_word = threading.local()
         # The turn's other working notes live on the conversation it serves
         # (see _TurnNote, declared with the class).
+        # THE TURN LOCK (F-D): one turn's routing at a time on this shared
+        # router, every rung but the model's own call (serving_turn and
+        # _model_phase). The owner is the holder's thread id, written by the
+        # holder only.
+        self._turn_lock = threading.Lock()
+        self._turn_lock_owner: int | None = None
 
         # Start a new session if memory is available
         if self._memory:
@@ -5431,6 +5437,55 @@ class ConversationRouter(RouterInterface):
         finally:
             local.state = previous
 
+    @contextlib.contextmanager
+    def serving_turn(self):
+        """Hold the turn lock for the with-block.
+
+        This router routes one turn at a time, every rung but the model's own
+        call (see _model_phase), so two surfaces - the desktop bus's worker
+        threads and the panel's route workers - never run their rungs side by
+        side on what they share: the conversation a turn appends to, the
+        matcher, the memory, the caches. Re-entrant for the holding thread, so
+        a frontend that serves a turn's tail under it (the bus's ask) can
+        route inside it. A router built without __init__ holds nothing.
+        """
+        lock = getattr(self, "_turn_lock", None)
+        me = threading.get_ident()
+        if lock is None or getattr(self, "_turn_lock_owner", None) == me:
+            yield
+            return
+        lock.acquire()
+        self._turn_lock_owner = me
+        try:
+            yield
+        finally:
+            self._turn_lock_owner = None
+            lock.release()
+
+    @contextlib.contextmanager
+    def _model_phase(self):
+        """The model's own call runs OUTSIDE the turn lock (F-D).
+
+        While this turn waits on the model - seconds to minutes - another
+        thread's turn is routed and answered. This thread's own readings are
+        its turn's notes on the conversation it binds (_TurnNote), and that
+        binding is its own, so it continues its turn as it left it, and it
+        has the lock back when the block ends, whether the call succeeded or
+        raised. A thread that holds nothing (the panel's regenerations) runs
+        the call as it is.
+        """
+        lock = getattr(self, "_turn_lock", None)
+        me = threading.get_ident()
+        held = lock is not None and getattr(self, "_turn_lock_owner", None) == me
+        if held:
+            self._turn_lock_owner = None
+            lock.release()
+        try:
+            yield
+        finally:
+            if held:
+                lock.acquire()
+                self._turn_lock_owner = me
     @property
     def _turn_forbids_tools(self) -> bool:
         """Whether THIS turn's own sentence forbade tools, read once at entry
@@ -5672,18 +5727,19 @@ class ConversationRouter(RouterInterface):
         span is a no-op and ``trace_id`` stays "". See :meth:`_route_impl` for
         the full routing contract.
         """
-        if conversation is not None:
-            with self._conversation_scope(conversation):
-                return self._route_named(
-                    user_input,
-                    conversation_active=conversation_active,
-                    decide_only=decide_only,
-                    review_callback=review_callback)
-        return self._route_named(
-            user_input,
-            conversation_active=conversation_active,
-            decide_only=decide_only,
-            review_callback=review_callback)
+        with self.serving_turn():
+            if conversation is not None:
+                with self._conversation_scope(conversation):
+                    return self._route_named(
+                        user_input,
+                        conversation_active=conversation_active,
+                        decide_only=decide_only,
+                        review_callback=review_callback)
+            return self._route_named(
+                user_input,
+                conversation_active=conversation_active,
+                decide_only=decide_only,
+                review_callback=review_callback)
 
     def _route_named(self, user_input: str, *,
                      conversation_active: bool = False,
@@ -11462,25 +11518,28 @@ class ConversationRouter(RouterInterface):
         # The one question a package call that names no package is answered
         # with (ground_package_call); the call itself runs nothing.
         package_ask = ""
-        for chunk in glass.called("llm_tools", self._llm.stream_with_tools(
-            messages, tools=tool_schema_objs
-        )):
-            if isinstance(chunk, ToolCall):
-                grounded = self.ground_package_call(chunk, user_input)
-                if isinstance(grounded, str):
-                    package_ask = grounded
-                    break
-                chunk = grounded
-                tool_calls.append(chunk)
-                result = self._execute_the_models_call(chunk)
-                tool_results.append(result)
-                # A call that ran nothing ends the dispatch, as it ends the web
-                # panel's: the reply below is that call's refusal, so a later
-                # call would run with nothing in the reply to say it had.
-                if not result.executed and not result.success:
-                    break
-            else:
-                collected_text.append(chunk)
+        # The model's call and the dispatches it makes run outside the turn
+        # lock (F-D), as the panel's do; the lock is back for the tail.
+        with self._model_phase():
+            for chunk in glass.called("llm_tools", self._llm.stream_with_tools(
+                messages, tools=tool_schema_objs
+            )):
+                if isinstance(chunk, ToolCall):
+                    grounded = self.ground_package_call(chunk, user_input)
+                    if isinstance(grounded, str):
+                        package_ask = grounded
+                        break
+                    chunk = grounded
+                    tool_calls.append(chunk)
+                    result = self._execute_the_models_call(chunk)
+                    tool_results.append(result)
+                    # A call that ran nothing ends the dispatch, as it ends the web
+                    # panel's: the reply below is that call's refusal, so a later
+                    # call would run with nothing in the reply to say it had.
+                    if not result.executed and not result.success:
+                        break
+                else:
+                    collected_text.append(chunk)
 
         # The flags of the text this call handed over, read now: a synthesis
         # call below screens its own generation and replaces them.
@@ -11872,14 +11931,15 @@ class ConversationRouter(RouterInterface):
                 messages = self._llm.build_system_messages(
                     query_type=getattr(self, "_current_query_type", "general"),
                     with_tools=False) + messages[1:]
-            synthesis = self._llm.continue_after_tool_call(
-                messages,
-                tool_calls[0],
-                tool_results[0].model_summary or tool_results[0].content,
-                success=tool_results[0].success,
-                executed=tool_results[0].executed,
-                **_synth_kw,
-            )
+            with self._model_phase():
+                synthesis = self._llm.continue_after_tool_call(
+                    messages,
+                    tool_calls[0],
+                    tool_results[0].model_summary or tool_results[0].content,
+                    success=tool_results[0].success,
+                    executed=tool_results[0].executed,
+                    **_synth_kw,
+                )
             _synth_span.set_attribute("synthesis_ok", synthesis is not None)
             if synthesis:
                 _synth_span.set_attribute("prompt_tok_count", synthesis.tokens_prompt)
@@ -12130,7 +12190,7 @@ class ConversationRouter(RouterInterface):
         if wiki_citation:
             _fs_span.set_attribute("grounding_source", "wiki")
 
-        with glass.calling("llm_freeform"):
+        with glass.calling("llm_freeform"), self._model_phase():
             response = self._llm.chat(messages)
 
         # `fallbacks` names whoever wrote the text this turn delivers when it is
@@ -12697,7 +12757,7 @@ class ConversationRouter(RouterInterface):
             "No command was dispatched on this turn."))
         regen = None
         try:
-            with glass.calling("request_fit_regeneration"):
+            with glass.calling("request_fit_regeneration"), self._model_phase():
                 regen = self._regeneration_reply(
                     messages, corrective, screen="request_fit")
         except RegenerationCalledATool:
@@ -12867,7 +12927,7 @@ class ConversationRouter(RouterInterface):
                 "is about a command result in your previous reply, explain in plain "
                 "words what that result means for them and what they can do next."))
         try:
-            with glass.calling("claim_screen_regeneration"):
+            with glass.calling("claim_screen_regeneration"), self._model_phase():
                 regen = self._regeneration_reply(
                     messages, corrective, screen="claim_screen")
         except RegenerationCalledATool:
@@ -13038,7 +13098,7 @@ class ConversationRouter(RouterInterface):
                              content=local_state_correction_note(
                                  marker, question, tools_offered=True))
         try:
-            with glass.calling("state_claim_screen_regeneration"):
+            with glass.calling("state_claim_screen_regeneration"), self._model_phase():
                 regen = self._regeneration_reply(
                     messages, corrective, screen="state_claim_screen",
                     with_tools=tools_note)
@@ -13140,7 +13200,7 @@ class ConversationRouter(RouterInterface):
                              content=model_offer_correction_note(
                                  capability, tools_offered=True))
         try:
-            with glass.calling("model_offer_screen_regeneration"):
+            with glass.calling("model_offer_screen_regeneration"), self._model_phase():
                 regen = self._regeneration_reply(
                     messages, corrective, screen="model_offer_screen",
                     with_tools=tools_note)
@@ -13202,7 +13262,7 @@ class ConversationRouter(RouterInterface):
         corrective = Message(role=MessageRole.USER,
                              content=capability_grounding_note(marker))
         try:
-            with glass.calling("capability_screen_regeneration"):
+            with glass.calling("capability_screen_regeneration"), self._model_phase():
                 regen = self._regeneration_reply(
                     messages, corrective, screen="capability_screen")
         except RegenerationCalledATool:
@@ -13346,7 +13406,7 @@ class ConversationRouter(RouterInterface):
                                           phrase, dispatched=dispatched,
                                           tools_offered=True)))
         try:
-            with glass.calling("capability_denial_screen_regeneration"):
+            with glass.calling("capability_denial_screen_regeneration"), self._model_phase():
                 regen = self._regeneration_reply(
                     messages, corrective, screen="capability_denial_screen",
                     with_tools=tools_note)
@@ -13426,7 +13486,7 @@ class ConversationRouter(RouterInterface):
         a retry loop would spend the user's latency to reach the same floor."""
         corrective = Message(role=MessageRole.USER, content=scope_grounding_note())
         try:
-            with glass.calling("refusal_screen_regeneration"):
+            with glass.calling("refusal_screen_regeneration"), self._model_phase():
                 regen = self._regeneration_reply(
                     messages, corrective, screen="refusal_screen")
         except RegenerationCalledATool:
@@ -13680,7 +13740,7 @@ class ConversationRouter(RouterInterface):
         model was asked to phrase. No second ladder, no second predicate.
         """
         messages = self._build_system_map_messages(user_input, data)
-        with glass.calling("system_map_synthesis"):
+        with glass.calling("system_map_synthesis"), self._model_phase():
             response = self._llm.chat(
                 messages, max_tokens=self._SYSTEM_MAP_MAX_TOKENS)
         text = response.text
@@ -15888,7 +15948,7 @@ class ConversationRouter(RouterInterface):
                 tool_name,
                 _request_limit if isinstance(_request_limit, (int, float))
                 else None,
-                turn_work.SYNTHESIS):
+                turn_work.SYNTHESIS), self._model_phase():
             response = self._llm.chat(messages, screen_messages=screen_turn)
         text = self._strip_tool_result_preamble(response.text)
 

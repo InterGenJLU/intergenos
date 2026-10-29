@@ -11,6 +11,7 @@ Ported from a prior internal AI assistant project. Key differences:
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import inspect
 import json
@@ -594,6 +595,15 @@ class _CallNote:
 _THIS_THREADS_CALL = object()
 
 
+class ModelSlotNotFreed(Exception):
+    """The model slot was not freed within the request timeout.
+
+    One generation at a time leaves this process (LLMRouter._the_model_slot);
+    a generation holding the slot past the request timeout is a defect of its
+    own, so the request that waited is recorded as a call that got no
+    response, and nothing is sent."""
+
+
 class LLMRouter(LLMInterface):
     """Routes LLM requests to local llama-server or cloud providers."""
 
@@ -647,6 +657,12 @@ class LLMRouter(LLMInterface):
         # ingests rare, but the timeout must still outlast one so a reply is
         # never truncated to nothing.
         self._request_timeout = config.get("request_timeout", 300)
+        # THE MODEL SLOT (F-D): one generation at a time from this process,
+        # whichever surface asks - the bus's worker turns and the panel's
+        # streams share it. The server has one slot and queued a second
+        # request on its own; the wait now happens here, where it is bounded
+        # and recorded (_the_model_slot).
+        self._model_slot = threading.Semaphore(1)
 
         self._escalation_mode = EscalationMode(
             config.get("escalation_mode", "ask")
@@ -863,6 +879,32 @@ class LLMRouter(LLMInterface):
             logger.warning("semantic-health screen error: %s", e)
             self._last_semantic_flags = []
 
+    @contextlib.contextmanager
+    def _the_model_slot(self, call_id: str):
+        """Hold the model slot for one request.
+
+        Yields True with the slot held; False when it was not freed within the
+        request timeout - a generation is holding it past its own limit, which
+        is named on the trace and in the log, never a silent wait. A client
+        built without __init__ has no slot and yields True.
+        """
+        slot = getattr(self, "_model_slot", None)
+        if slot is None:
+            yield True
+            return
+        if not slot.acquire(timeout=self._request_timeout):
+            glass.emit("model", "slot_timeout", detail={
+                "endpoint": self._endpoint, "call_id": call_id,
+                "waited_s": self._request_timeout})
+            logger.error("the model slot was not freed within %s s; the "
+                         "request was not sent", self._request_timeout)
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            slot.release()
+
     def stream(self, messages: list[Message], *,
                max_tokens: int | None = None,
                temperature: float | None = None,
@@ -915,97 +957,102 @@ class LLMRouter(LLMInterface):
         # (glass.model_request); its call id joins this call's complete row.
         _body = json.dumps(payload).encode()
         _call_id = glass.model_request(self._endpoint, payload, _body)
-        try:
-            req = urllib.request.Request(
-                self._endpoint,
-                data=_body,
-                headers={"Content-Type": "application/json"},
-            )
-            response = urllib.request.urlopen(req, timeout=self._request_timeout)
-        except Exception as e:
-            self._record_a_model_call_that_got_no_response(e, call_id=_call_id)
-            return
-        self.note_transport_ok()
-
-        try:
-            # M1 (bullet 5): the model call — TTFT (first token) + full output
-            # bytes + total. The conversational paths (the streamed web path and
-            # chat(), which collects stream()) flow through here; a tool-enabled
-            # turn's model call is stream_with_tools(), which writes the same two
-            # rows for its own call.
-            _t0 = time.monotonic()
-            _first = True
-            _pieces: list[str] = []
-
-            def _complete(error: Exception | None = None) -> None:
-                # Count keys are named without the substring "token": the glass
-                # secret-key redactor (shared with trace.py) matches "token" as a
-                # substring, so "tokens_completion" would be redacted as if it
-                # were a credential. These are integer counts, not secrets.
-                detail = {
-                    "endpoint": self._endpoint,
-                    "call_id": _call_id,
-                    "prompt_tok_count": self._last_prompt_tokens,
-                    "completion_tok_count": self._last_completion_tokens,
-                    "finish_reason": self._last_finish_reason,
-                    "text": "".join(_pieces)}
-                if error is not None:
-                    detail.update(self._a_failed_call(error))
-                glass.emit("model", "complete", detail=detail,
-                           dur_ms=(time.monotonic() - _t0) * 1000)
-
-            # A CALL THAT FAILS PART-WAY THROUGH ITS STREAM IS RECORDED, and the
-            # failure then goes on exactly as it came. Until it was, a read that
-            # timed out or a connection that dropped after the first token left
-            # first_token on the trace and nothing after it: a reader could see
-            # the call begin and not that it failed. Before the first token
-            # nothing has arrived, which is a call that got no response and is
-            # recorded the one way every such call is. After it, the call's own
-            # complete row is written with the text that did arrive and the
-            # failure named in it — a server that answered part of a reply is
-            # not an unreachable one, so no transport failure is recorded.
-            try:
-                for _tok in self._parse_sse_stream(response):
-                    if turn_ended():
-                        # The reply is closed on the way out (finally below).
-                        self._note_stopped(len(_pieces))
-                        return
-                    if _first:
-                        glass.emit("model", "first_token",
-                                   dur_ms=(time.monotonic() - _t0) * 1000)
-                        _first = False
-                    _pieces.append(_tok)
-                    yield _tok
-            except Exception as e:
-                if _first:
-                    self._record_a_model_call_that_got_no_response(
-                        e, what="stream read")
-                else:
-                    _complete(error=e)
-                raise
-            # A STREAM THE SERVER CLOSED BEFORE FINISHING IT is the same failure
-            # arriving without an exception: the transport reads a chunked reply
-            # cut short as an ordinary end (see StreamEndedEarly). It is recorded
-            # the same two ways, and what was handed over stays handed over.
-            _cut = (not getattr(self, "_last_stream_done", True)
-                    and self._last_finish_reason is None)
-            if _cut and _first:
+        with self._the_model_slot(_call_id) as _held:
+            if not _held:
                 self._record_a_model_call_that_got_no_response(
-                    StreamEndedEarly(), what="stream read")
+                    ModelSlotNotFreed(), call_id=_call_id)
                 return
-            _full = "".join(_pieces)
-            # G9: screen the assembled completion for corruption. Every consumer
-            # of the conversational path flows through here (the web stream and
-            # chat()'s collected stream); the tool path screens the answer it
-            # hands over in stream_with_tools(), and the agentic synthesis in
-            # _synthesis_attempt(). It runs AFTER the last yield, so the user
-            # already saw every token — no added latency — and the flags feed
-            # chat()/LLMResponse (G10) and the engine-side reaction ladder (G11).
-            self._run_semantic_health(
-                _full, screen_messages if screen_messages is not None else messages)
-            _complete(error=StreamEndedEarly() if _cut else None)
-        finally:
-            response.close()
+            try:
+                req = urllib.request.Request(
+                    self._endpoint,
+                    data=_body,
+                    headers={"Content-Type": "application/json"},
+                )
+                response = urllib.request.urlopen(req, timeout=self._request_timeout)
+            except Exception as e:
+                self._record_a_model_call_that_got_no_response(e, call_id=_call_id)
+                return
+            self.note_transport_ok()
+
+            try:
+                # M1 (bullet 5): the model call — TTFT (first token) + full output
+                # bytes + total. The conversational paths (the streamed web path and
+                # chat(), which collects stream()) flow through here; a tool-enabled
+                # turn's model call is stream_with_tools(), which writes the same two
+                # rows for its own call.
+                _t0 = time.monotonic()
+                _first = True
+                _pieces: list[str] = []
+
+                def _complete(error: Exception | None = None) -> None:
+                    # Count keys are named without the substring "token": the glass
+                    # secret-key redactor (shared with trace.py) matches "token" as a
+                    # substring, so "tokens_completion" would be redacted as if it
+                    # were a credential. These are integer counts, not secrets.
+                    detail = {
+                        "endpoint": self._endpoint,
+                        "call_id": _call_id,
+                        "prompt_tok_count": self._last_prompt_tokens,
+                        "completion_tok_count": self._last_completion_tokens,
+                        "finish_reason": self._last_finish_reason,
+                        "text": "".join(_pieces)}
+                    if error is not None:
+                        detail.update(self._a_failed_call(error))
+                    glass.emit("model", "complete", detail=detail,
+                               dur_ms=(time.monotonic() - _t0) * 1000)
+
+                # A CALL THAT FAILS PART-WAY THROUGH ITS STREAM IS RECORDED, and the
+                # failure then goes on exactly as it came. Until it was, a read that
+                # timed out or a connection that dropped after the first token left
+                # first_token on the trace and nothing after it: a reader could see
+                # the call begin and not that it failed. Before the first token
+                # nothing has arrived, which is a call that got no response and is
+                # recorded the one way every such call is. After it, the call's own
+                # complete row is written with the text that did arrive and the
+                # failure named in it — a server that answered part of a reply is
+                # not an unreachable one, so no transport failure is recorded.
+                try:
+                    for _tok in self._parse_sse_stream(response):
+                        if turn_ended():
+                            # The reply is closed on the way out (finally below).
+                            self._note_stopped(len(_pieces))
+                            return
+                        if _first:
+                            glass.emit("model", "first_token",
+                                       dur_ms=(time.monotonic() - _t0) * 1000)
+                            _first = False
+                        _pieces.append(_tok)
+                        yield _tok
+                except Exception as e:
+                    if _first:
+                        self._record_a_model_call_that_got_no_response(
+                            e, what="stream read")
+                    else:
+                        _complete(error=e)
+                    raise
+                # A STREAM THE SERVER CLOSED BEFORE FINISHING IT is the same failure
+                # arriving without an exception: the transport reads a chunked reply
+                # cut short as an ordinary end (see StreamEndedEarly). It is recorded
+                # the same two ways, and what was handed over stays handed over.
+                _cut = (not getattr(self, "_last_stream_done", True)
+                        and self._last_finish_reason is None)
+                if _cut and _first:
+                    self._record_a_model_call_that_got_no_response(
+                        StreamEndedEarly(), what="stream read")
+                    return
+                _full = "".join(_pieces)
+                # G9: screen the assembled completion for corruption. Every consumer
+                # of the conversational path flows through here (the web stream and
+                # chat()'s collected stream); the tool path screens the answer it
+                # hands over in stream_with_tools(), and the agentic synthesis in
+                # _synthesis_attempt(). It runs AFTER the last yield, so the user
+                # already saw every token — no added latency — and the flags feed
+                # chat()/LLMResponse (G10) and the engine-side reaction ladder (G11).
+                self._run_semantic_health(
+                    _full, screen_messages if screen_messages is not None else messages)
+                _complete(error=StreamEndedEarly() if _cut else None)
+            finally:
+                response.close()
 
     def _note_stopped(self, items: int) -> None:
         """Record a generation stopped because its turn ended. Not a failure:
@@ -1108,335 +1155,340 @@ class LLMRouter(LLMInterface):
         # Recorded as sent, as stream() records its request.
         _body = json.dumps(payload).encode()
         _call_id = glass.model_request(self._endpoint, payload, _body)
-        try:
-            req = urllib.request.Request(
-                self._endpoint,
-                data=_body,
-                headers={"Content-Type": "application/json"},
-            )
-            response = urllib.request.urlopen(req, timeout=self._request_timeout)
-        except urllib.error.HTTPError as e:
-            # The error holds the open 400 response; it is closed on every
-            # way out of this handler, the retry and a raise alike, rather
-            # than left for a finalizer to close.
-            try:
-                if e.code == 400:
-                    self._handle_context_overflow(e, payload)
-                    # The retry sends the payload the overflow handler changed: a
-                    # second request, recorded as the bytes it sends, naming the
-                    # call it retries.
-                    _body = json.dumps(payload).encode()
-                    _call_id = glass.model_request(
-                        self._endpoint, payload, _body, retry_of=_call_id,
-                        retry_reason="context_overflow")
-                    try:
-                        req = urllib.request.Request(
-                            self._endpoint,
-                            data=_body,
-                            headers={"Content-Type": "application/json"},
-                        )
-                        response = urllib.request.urlopen(req, timeout=self._request_timeout)
-                    except Exception as e2:
-                        # The retry after a context overflow is still a model call
-                        # that got no response, and it is recorded as one.
-                        self._record_a_model_call_that_got_no_response(
-                            e2, what="tool request retried after a context overflow",
-                            call_id=_call_id)
-                        return
-                else:
-                    self._record_a_model_call_that_got_no_response(
-                        e, what="tool request", call_id=_call_id)
-                    return
-            finally:
-                e.close()
-        except Exception as e:
-            self._record_a_model_call_that_got_no_response(
-                e, what="tool request", call_id=_call_id)
-            return
-        # A TOOL REQUEST THAT REACHED THE ENDPOINT CLEARS THE RECORD, for the
-        # same reason the conversational path clears it: the record is what the
-        # serving floor and the reply ladder read, so an engine that has come
-        # back must not keep being reported as unreachable by every tool turn
-        # until some conversational turn happens to clear it.
-        self.note_transport_ok()
-
-        allowed_tool_names = {t.name for t in tools}
-        tool_call_id = ""
-        tool_call_name = ""
-        tool_call_args = ""
-        is_tool_call = False
-        input_tokens = 0
-        output_tokens = 0
-        self._last_prompt_tokens = 0
-        self._last_completion_tokens = 0
-        _tok_counted = False
-        # Dialect-recovery buffer (InternVL occasionally emits a non-Hermes
-        # tool-call dialect into content ~1/122). Only engaged once leading
-        # content matches a dialect opener; otherwise content streams
-        # token-by-token exactly as before (content_mode flips to passthrough).
-        content_buf = ""
-        content_mode = "scan"  # scan -> buffer (dialect) | passthrough (normal)
-
-        # The model call is on the decision trace the way stream() puts its own
-        # there: ("model", "first_token") when the first content or tool-call
-        # delta arrives, and ("model", "complete") once the call has finished,
-        # naming the tool the model asked for. "complete" is written before a
-        # tool call is yielded, so a caller that stops reading at the tool call
-        # does not lose it.
-        _t0 = time.monotonic()
-        _first = True
-        _text_pieces: list[str] = []
-        _finish: str | None = None
-        _completed = False
-        _done = False
-        # The model text this call has handed to the caller as text — what the
-        # person is shown. A tool call is not text, the dialect buffer's
-        # refusal line is the code's own words, and a recovered dialect call
-        # never reaches the caller as text, so none of those is in here.
-        _served: list[str] = []
-
-        def _complete(tool_name: str | None,
-                      error: Exception | None = None) -> None:
-            nonlocal _completed
-            if _completed:
-                return
-            _completed = True
-            detail = {
-                "endpoint": self._endpoint,
-                "call_id": _call_id,
-                "prompt_tok_count": self._last_prompt_tokens,
-                "completion_tok_count": self._last_completion_tokens,
-                "finish_reason": _finish,
-                "text": "".join(_text_pieces),
-                "tool_call": tool_name}
-            if error is not None:
-                detail.update(self._a_failed_call(error))
-            glass.emit("model", "complete", detail=detail,
-                       dur_ms=(time.monotonic() - _t0) * 1000)
-
-        def _screen_the_answer(still_to_hand_over: str = "") -> None:
-            # THE ANSWER THIS CALL HANDS OVER IS SCREENED the way stream()
-            # screens its completion: once per call, before its complete row,
-            # with the same flags kept for the caller, the same row on a flag
-            # and the same count in the engine-health window. Until it was, a
-            # tool-enabled turn's text answer — every answer on the web
-            # interface's tool route — reached the person with no corruption
-            # screen at all. A call that handed over no text (a tool call
-            # alone) served no answer and enters nothing.
-            text = "".join(_served) + still_to_hand_over
-            if text:
-                self._run_semantic_health(text, screen_messages)
-
-        try:
-            for raw_line in response:
-                if not raw_line:
-                    continue
-                line_str = raw_line.decode("utf-8").strip()
-                if not line_str.startswith("data: "):
-                    continue
-                data = line_str[6:]
-                if data.strip() == "[DONE]":
-                    _done = True
-                    break
-
-                try:
-                    chunk = json.loads(data)
-
-                    timings = chunk.get("timings")
-                    if timings:
-                        input_tokens = timings.get("prompt_n", 0)
-                        output_tokens = timings.get("predicted_n", 0)
-                        self._last_prompt_tokens = input_tokens
-                        self._last_completion_tokens = output_tokens
-                        # Authoritative cumulative usage (llama.cpp tokenizer);
-                        # once per call (timings arrive in the final chunk).
-                        if not _tok_counted:
-                            self._accumulate_tokens(input_tokens, output_tokens)
-                            p_ms = timings.get("prompt_ms", 0.0)
-                            g_ms = timings.get("predicted_ms", 0.0)
-                            self._cumulative_prompt_ms += p_ms
-                            self._cumulative_predicted_ms += g_ms
-                            self._llm_call_count += 1
-                            self._call_latencies_ms.append(p_ms + g_ms)
-                            if len(self._call_latencies_ms) > 200:
-                                self._call_latencies_ms = self._call_latencies_ms[-200:]
-                            _tok_counted = True
-
-                    delta = chunk["choices"][0].get("delta", {})
-                    finish_reason = chunk["choices"][0].get("finish_reason")
-                    if finish_reason:
-                        _finish = finish_reason
-                        self._last_finish_reason = finish_reason
-                    if _first and (delta.get("tool_calls")
-                                   or delta.get("content")):
-                        glass.emit("model", "first_token",
-                                   dur_ms=(time.monotonic() - _t0) * 1000)
-                        _first = False
-
-                    tool_calls = delta.get("tool_calls")
-                    if tool_calls:
-                        is_tool_call = True
-                        tc = tool_calls[0]
-                        if tc.get("id"):
-                            tool_call_id = tc["id"]
-                        func = tc.get("function", {})
-                        if func.get("name"):
-                            tool_call_name = func["name"]
-                        if func.get("arguments"):
-                            tool_call_args += func["arguments"]
-                        continue
-
-                    token = delta.get("content", "")
-                    if token:
-                        _text_pieces.append(token)
-                        if content_mode == "passthrough":
-                            _served.append(token)
-                            yield token
-                        else:
-                            content_buf += token
-                            if content_mode == "scan":
-                                stripped = content_buf.lstrip()
-                                if stripped:
-                                    scan = self._dialect_scan(stripped)
-                                    if scan == "match":
-                                        content_mode = "buffer"
-                                    elif scan == "plain":
-                                        content_mode = "passthrough"
-                                        _served.append(content_buf)
-                                        yield content_buf
-                                        content_buf = ""
-                                    # "prefix" → stay scanning, keep buffering
-
-                    if finish_reason == "tool_calls" and is_tool_call:
-                        _screen_the_answer()
-                        _complete(tool_call_name)
-                        if tool_call_name not in allowed_tool_names:
-                            logger.warning(
-                                "LLM hallucinated tool '%s' — not in allowed set",
-                                tool_call_name,
-                            )
-                            return
-                        args = self._parse_tool_args(tool_call_args)
-                        prov = self._extract_provenance(args, tool_call_name)
-                        if prov is None:
-                            return
-                        logger.info(
-                            "Tool call: %s(%s) [%s]",
-                            tool_call_name, args, prov.value,
-                        )
-                        yield ToolCall(
-                            name=tool_call_name,
-                            arguments=args,
-                            call_id=tool_call_id,
-                            source_of_request=prov,
-                        )
-                        return
-
-                except (json.JSONDecodeError, KeyError, IndexError) as e:
-                    logger.debug("Skipping malformed SSE chunk: %s", e)
-                    continue
-
-            # A stream the server closed before finishing it is recorded as
-            # stream() records it (see StreamEndedEarly): no_response when
-            # nothing had arrived, otherwise the complete row names the failure.
-            _cut = not _done and _finish is None
-            if _cut and _first:
+        with self._the_model_slot(_call_id) as _held:
+            if not _held:
                 self._record_a_model_call_that_got_no_response(
-                    StreamEndedEarly(), what="tool stream read")
+                    ModelSlotNotFreed(), call_id=_call_id)
                 return
-
-            # The stream has ended. What the dialect-recovery buffer hands over
-            # (below) is decided first — the parse is pure — because the answer
-            # the screen reads is the text the caller receives: the buffer is
-            # handed over as text only when it is no dialect call at all.
-            recovered = (self._parse_dialect_tool_call(content_buf)
-                         if content_buf and not is_tool_call else None)
-            _screen_the_answer(content_buf if content_buf and not is_tool_call
-                               and recovered is None else "")
-            _complete(tool_call_name if is_tool_call else None,
-                      error=StreamEndedEarly() if _cut else None)
-
-            if is_tool_call and tool_call_name:
-                if tool_call_name not in allowed_tool_names:
-                    logger.warning(
-                        "LLM hallucinated tool '%s' — not in allowed set",
-                        tool_call_name,
-                    )
-                    return
-                args = self._parse_tool_args(tool_call_args)
-                prov = self._extract_provenance(args, tool_call_name)
-                if prov is None:
-                    return
-                logger.info(
-                    "Tool call (no finish_reason): %s(%s) [%s]",
-                    tool_call_name, args, prov.value,
+            try:
+                req = urllib.request.Request(
+                    self._endpoint,
+                    data=_body,
+                    headers={"Content-Type": "application/json"},
                 )
-                yield ToolCall(
-                    name=tool_call_name,
-                    arguments=args,
-                    call_id=tool_call_id,
-                    source_of_request=prov,
-                )
+                response = urllib.request.urlopen(req, timeout=self._request_timeout)
+            except urllib.error.HTTPError as e:
+                # The error holds the open 400 response; it is closed on every
+                # way out of this handler, the retry and a raise alike, rather
+                # than left for a finalizer to close.
+                try:
+                    if e.code == 400:
+                        self._handle_context_overflow(e, payload)
+                        # The retry sends the payload the overflow handler changed: a
+                        # second request, recorded as the bytes it sends, naming the
+                        # call it retries.
+                        _body = json.dumps(payload).encode()
+                        _call_id = glass.model_request(
+                            self._endpoint, payload, _body, retry_of=_call_id,
+                            retry_reason="context_overflow")
+                        try:
+                            req = urllib.request.Request(
+                                self._endpoint,
+                                data=_body,
+                                headers={"Content-Type": "application/json"},
+                            )
+                            response = urllib.request.urlopen(req, timeout=self._request_timeout)
+                        except Exception as e2:
+                            # The retry after a context overflow is still a model call
+                            # that got no response, and it is recorded as one.
+                            self._record_a_model_call_that_got_no_response(
+                                e2, what="tool request retried after a context overflow",
+                                call_id=_call_id)
+                            return
+                    else:
+                        self._record_a_model_call_that_got_no_response(
+                            e, what="tool request", call_id=_call_id)
+                        return
+                finally:
+                    e.close()
+            except Exception as e:
+                self._record_a_model_call_that_got_no_response(
+                    e, what="tool request", call_id=_call_id)
+                return
+            # A TOOL REQUEST THAT REACHED THE ENDPOINT CLEARS THE RECORD, for the
+            # same reason the conversational path clears it: the record is what the
+            # serving floor and the reply ladder read, so an engine that has come
+            # back must not keep being reported as unreachable by every tool turn
+            # until some conversational turn happens to clear it.
+            self.note_transport_ok()
 
-            # Flush the dialect-recovery buffer. Only reached when NO structured
-            # Hermes tool_call fired (is_tool_call False) — recovery is a strict
-            # fallback, never overriding a real call. (Benign edge: if dialect-
-            # opener-looking content streamed first and a real Hermes call then
-            # arrived, is_tool_call is True and this buffered preamble is dropped
-            # rather than yielded — acceptable: it was dialect-looking machine
-            # syntax, the Hermes call is the real action, nothing is fabricated.)
-            # Outcomes: a buffer with valid provenance dispatches as a ToolCall;
-            # a buffer that PARSED as a dialect tool-call but was refused by the
-            # gate (disallowed tool / missing provenance) yields a short honest
-            # failed-action line (not the raw syntax, never a success claim);
-            # genuinely-non-dialect content (recovered is None) streams raw,
-            # byte-identical to the old path.
-            if content_buf and not is_tool_call:
-                emitted = False
-                if recovered:
-                    d_name, d_args = recovered
-                    if d_name in allowed_tool_names:
-                        d_prov = self._extract_provenance(d_args, d_name)
-                        if d_prov is not None:
+            allowed_tool_names = {t.name for t in tools}
+            tool_call_id = ""
+            tool_call_name = ""
+            tool_call_args = ""
+            is_tool_call = False
+            input_tokens = 0
+            output_tokens = 0
+            self._last_prompt_tokens = 0
+            self._last_completion_tokens = 0
+            _tok_counted = False
+            # Dialect-recovery buffer (InternVL occasionally emits a non-Hermes
+            # tool-call dialect into content ~1/122). Only engaged once leading
+            # content matches a dialect opener; otherwise content streams
+            # token-by-token exactly as before (content_mode flips to passthrough).
+            content_buf = ""
+            content_mode = "scan"  # scan -> buffer (dialect) | passthrough (normal)
+
+            # The model call is on the decision trace the way stream() puts its own
+            # there: ("model", "first_token") when the first content or tool-call
+            # delta arrives, and ("model", "complete") once the call has finished,
+            # naming the tool the model asked for. "complete" is written before a
+            # tool call is yielded, so a caller that stops reading at the tool call
+            # does not lose it.
+            _t0 = time.monotonic()
+            _first = True
+            _text_pieces: list[str] = []
+            _finish: str | None = None
+            _completed = False
+            _done = False
+            # The model text this call has handed to the caller as text — what the
+            # person is shown. A tool call is not text, the dialect buffer's
+            # refusal line is the code's own words, and a recovered dialect call
+            # never reaches the caller as text, so none of those is in here.
+            _served: list[str] = []
+
+            def _complete(tool_name: str | None,
+                          error: Exception | None = None) -> None:
+                nonlocal _completed
+                if _completed:
+                    return
+                _completed = True
+                detail = {
+                    "endpoint": self._endpoint,
+                    "call_id": _call_id,
+                    "prompt_tok_count": self._last_prompt_tokens,
+                    "completion_tok_count": self._last_completion_tokens,
+                    "finish_reason": _finish,
+                    "text": "".join(_text_pieces),
+                    "tool_call": tool_name}
+                if error is not None:
+                    detail.update(self._a_failed_call(error))
+                glass.emit("model", "complete", detail=detail,
+                           dur_ms=(time.monotonic() - _t0) * 1000)
+
+            def _screen_the_answer(still_to_hand_over: str = "") -> None:
+                # THE ANSWER THIS CALL HANDS OVER IS SCREENED the way stream()
+                # screens its completion: once per call, before its complete row,
+                # with the same flags kept for the caller, the same row on a flag
+                # and the same count in the engine-health window. Until it was, a
+                # tool-enabled turn's text answer — every answer on the web
+                # interface's tool route — reached the person with no corruption
+                # screen at all. A call that handed over no text (a tool call
+                # alone) served no answer and enters nothing.
+                text = "".join(_served) + still_to_hand_over
+                if text:
+                    self._run_semantic_health(text, screen_messages)
+
+            try:
+                for raw_line in response:
+                    if not raw_line:
+                        continue
+                    line_str = raw_line.decode("utf-8").strip()
+                    if not line_str.startswith("data: "):
+                        continue
+                    data = line_str[6:]
+                    if data.strip() == "[DONE]":
+                        _done = True
+                        break
+
+                    try:
+                        chunk = json.loads(data)
+
+                        timings = chunk.get("timings")
+                        if timings:
+                            input_tokens = timings.get("prompt_n", 0)
+                            output_tokens = timings.get("predicted_n", 0)
+                            self._last_prompt_tokens = input_tokens
+                            self._last_completion_tokens = output_tokens
+                            # Authoritative cumulative usage (llama.cpp tokenizer);
+                            # once per call (timings arrive in the final chunk).
+                            if not _tok_counted:
+                                self._accumulate_tokens(input_tokens, output_tokens)
+                                p_ms = timings.get("prompt_ms", 0.0)
+                                g_ms = timings.get("predicted_ms", 0.0)
+                                self._cumulative_prompt_ms += p_ms
+                                self._cumulative_predicted_ms += g_ms
+                                self._llm_call_count += 1
+                                self._call_latencies_ms.append(p_ms + g_ms)
+                                if len(self._call_latencies_ms) > 200:
+                                    self._call_latencies_ms = self._call_latencies_ms[-200:]
+                                _tok_counted = True
+
+                        delta = chunk["choices"][0].get("delta", {})
+                        finish_reason = chunk["choices"][0].get("finish_reason")
+                        if finish_reason:
+                            _finish = finish_reason
+                            self._last_finish_reason = finish_reason
+                        if _first and (delta.get("tool_calls")
+                                       or delta.get("content")):
+                            glass.emit("model", "first_token",
+                                       dur_ms=(time.monotonic() - _t0) * 1000)
+                            _first = False
+
+                        tool_calls = delta.get("tool_calls")
+                        if tool_calls:
+                            is_tool_call = True
+                            tc = tool_calls[0]
+                            if tc.get("id"):
+                                tool_call_id = tc["id"]
+                            func = tc.get("function", {})
+                            if func.get("name"):
+                                tool_call_name = func["name"]
+                            if func.get("arguments"):
+                                tool_call_args += func["arguments"]
+                            continue
+
+                        token = delta.get("content", "")
+                        if token:
+                            _text_pieces.append(token)
+                            if content_mode == "passthrough":
+                                _served.append(token)
+                                yield token
+                            else:
+                                content_buf += token
+                                if content_mode == "scan":
+                                    stripped = content_buf.lstrip()
+                                    if stripped:
+                                        scan = self._dialect_scan(stripped)
+                                        if scan == "match":
+                                            content_mode = "buffer"
+                                        elif scan == "plain":
+                                            content_mode = "passthrough"
+                                            _served.append(content_buf)
+                                            yield content_buf
+                                            content_buf = ""
+                                        # "prefix" → stay scanning, keep buffering
+
+                        if finish_reason == "tool_calls" and is_tool_call:
+                            _screen_the_answer()
+                            _complete(tool_call_name)
+                            if tool_call_name not in allowed_tool_names:
+                                logger.warning(
+                                    "LLM hallucinated tool '%s' — not in allowed set",
+                                    tool_call_name,
+                                )
+                                return
+                            args = self._parse_tool_args(tool_call_args)
+                            prov = self._extract_provenance(args, tool_call_name)
+                            if prov is None:
+                                return
                             logger.info(
-                                "Recovered dialect tool call from content: "
-                                "%s(%s) [%s]", d_name, d_args, d_prov.value,
+                                "Tool call: %s(%s) [%s]",
+                                tool_call_name, args, prov.value,
                             )
                             yield ToolCall(
-                                name=d_name, arguments=d_args, call_id="",
-                                source_of_request=d_prov,
+                                name=tool_call_name,
+                                arguments=args,
+                                call_id=tool_call_id,
+                                source_of_request=prov,
                             )
-                            emitted = True
-                if not emitted:
-                    if recovered is not None:
-                        # Parsed as a dialect tool-call ATTEMPT but the gate
-                        # refused it — honest failed-action line, not leaked
-                        # tool syntax, and never a claim that it ran.
-                        yield (
-                            "I tried to take an action for that, but the tool "
-                            "request came back malformed — could you tell me "
-                            "again what you'd like me to do?"
+                            return
+
+                    except (json.JSONDecodeError, KeyError, IndexError) as e:
+                        logger.debug("Skipping malformed SSE chunk: %s", e)
+                        continue
+
+                # A stream the server closed before finishing it is recorded as
+                # stream() records it (see StreamEndedEarly): no_response when
+                # nothing had arrived, otherwise the complete row names the failure.
+                _cut = not _done and _finish is None
+                if _cut and _first:
+                    self._record_a_model_call_that_got_no_response(
+                        StreamEndedEarly(), what="tool stream read")
+                    return
+
+                # The stream has ended. What the dialect-recovery buffer hands over
+                # (below) is decided first — the parse is pure — because the answer
+                # the screen reads is the text the caller receives: the buffer is
+                # handed over as text only when it is no dialect call at all.
+                recovered = (self._parse_dialect_tool_call(content_buf)
+                             if content_buf and not is_tool_call else None)
+                _screen_the_answer(content_buf if content_buf and not is_tool_call
+                                   and recovered is None else "")
+                _complete(tool_call_name if is_tool_call else None,
+                          error=StreamEndedEarly() if _cut else None)
+
+                if is_tool_call and tool_call_name:
+                    if tool_call_name not in allowed_tool_names:
+                        logger.warning(
+                            "LLM hallucinated tool '%s' — not in allowed set",
+                            tool_call_name,
                         )
-                    else:
-                        # Ordinary content (or an unresolved partial opener):
-                        # stream unchanged — no regression.
-                        yield content_buf
-                content_buf = ""
-        except Exception as e:
-            # A call that fails part-way through its stream is recorded as
-            # stream() records it, and the failure goes on exactly as it came:
-            # no_response when nothing had arrived, otherwise the call's own
-            # complete row with the failure named. A failure raised after the
-            # complete row (the call had finished; what failed is the handling
-            # of its result) writes nothing more — complete is written once.
-            if _first:
-                self._record_a_model_call_that_got_no_response(
-                    e, what="tool stream read")
-            else:
-                _complete(tool_call_name if is_tool_call else None, error=e)
-            raise
-        finally:
-            response.close()
+                        return
+                    args = self._parse_tool_args(tool_call_args)
+                    prov = self._extract_provenance(args, tool_call_name)
+                    if prov is None:
+                        return
+                    logger.info(
+                        "Tool call (no finish_reason): %s(%s) [%s]",
+                        tool_call_name, args, prov.value,
+                    )
+                    yield ToolCall(
+                        name=tool_call_name,
+                        arguments=args,
+                        call_id=tool_call_id,
+                        source_of_request=prov,
+                    )
+
+                # Flush the dialect-recovery buffer. Only reached when NO structured
+                # Hermes tool_call fired (is_tool_call False) — recovery is a strict
+                # fallback, never overriding a real call. (Benign edge: if dialect-
+                # opener-looking content streamed first and a real Hermes call then
+                # arrived, is_tool_call is True and this buffered preamble is dropped
+                # rather than yielded — acceptable: it was dialect-looking machine
+                # syntax, the Hermes call is the real action, nothing is fabricated.)
+                # Outcomes: a buffer with valid provenance dispatches as a ToolCall;
+                # a buffer that PARSED as a dialect tool-call but was refused by the
+                # gate (disallowed tool / missing provenance) yields a short honest
+                # failed-action line (not the raw syntax, never a success claim);
+                # genuinely-non-dialect content (recovered is None) streams raw,
+                # byte-identical to the old path.
+                if content_buf and not is_tool_call:
+                    emitted = False
+                    if recovered:
+                        d_name, d_args = recovered
+                        if d_name in allowed_tool_names:
+                            d_prov = self._extract_provenance(d_args, d_name)
+                            if d_prov is not None:
+                                logger.info(
+                                    "Recovered dialect tool call from content: "
+                                    "%s(%s) [%s]", d_name, d_args, d_prov.value,
+                                )
+                                yield ToolCall(
+                                    name=d_name, arguments=d_args, call_id="",
+                                    source_of_request=d_prov,
+                                )
+                                emitted = True
+                    if not emitted:
+                        if recovered is not None:
+                            # Parsed as a dialect tool-call ATTEMPT but the gate
+                            # refused it — honest failed-action line, not leaked
+                            # tool syntax, and never a claim that it ran.
+                            yield (
+                                "I tried to take an action for that, but the tool "
+                                "request came back malformed — could you tell me "
+                                "again what you'd like me to do?"
+                            )
+                        else:
+                            # Ordinary content (or an unresolved partial opener):
+                            # stream unchanged — no regression.
+                            yield content_buf
+                    content_buf = ""
+            except Exception as e:
+                # A call that fails part-way through its stream is recorded as
+                # stream() records it, and the failure goes on exactly as it came:
+                # no_response when nothing had arrived, otherwise the call's own
+                # complete row with the failure named. A failure raised after the
+                # complete row (the call had finished; what failed is the handling
+                # of its result) writes nothing more — complete is written once.
+                if _first:
+                    self._record_a_model_call_that_got_no_response(
+                        e, what="tool stream read")
+                else:
+                    _complete(tool_call_name if is_tool_call else None, error=e)
+                raise
+            finally:
+                response.close()
 
     # ── Non-streaming chat with quality gate ──
 
@@ -2254,30 +2306,33 @@ class LLMRouter(LLMInterface):
         if turn_ended():
             self._note_stopped(0)
             return None
-        try:
-            # Recorded as sent, as stream() records its request.
-            _body = json.dumps(payload).encode()
-            _call_id = glass.model_request(self._endpoint, payload, _body)
-            _t0 = time.monotonic()
-            req = urllib.request.Request(
-                self._endpoint,
-                data=_body,
-                headers={"Content-Type": "application/json"},
-            )
-            response = urllib.request.urlopen(req, timeout=self._request_timeout)
-        except Exception as e:
-            logger.warning("continue_after_tool_call timed out or failed: %s", e)
-            return None
+        with self._the_model_slot("") as _held:
+            if not _held:
+                return None
+            try:
+                # Recorded as sent, as stream() records its request.
+                _body = json.dumps(payload).encode()
+                _call_id = glass.model_request(self._endpoint, payload, _body)
+                _t0 = time.monotonic()
+                req = urllib.request.Request(
+                    self._endpoint,
+                    data=_body,
+                    headers={"Content-Type": "application/json"},
+                )
+                response = urllib.request.urlopen(req, timeout=self._request_timeout)
+            except Exception as e:
+                logger.warning("continue_after_tool_call timed out or failed: %s", e)
+                return None
 
-        try:
-            tokens = []
-            for _tok in self._parse_sse_stream(response):
-                if turn_ended():
-                    self._note_stopped(len(tokens))
-                    return None
-                tokens.append(_tok)
-        finally:
-            response.close()
+            try:
+                tokens = []
+                for _tok in self._parse_sse_stream(response):
+                    if turn_ended():
+                        self._note_stopped(len(tokens))
+                        return None
+                    tokens.append(_tok)
+            finally:
+                response.close()
 
         raw = "".join(tokens)
         # The raw generation, before the screen and the strips below, as the
