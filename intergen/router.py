@@ -7974,6 +7974,10 @@ class ConversationRouter(RouterInterface):
         getattr-guarded (partial-construction tests) and exception-swallowing:
         wiki grounding is additive, so a failure degrades to an un-grounded
         freeform answer, never a broken turn."""
+        # A privilege question takes the capability guard as its only
+        # grounding (see _grounding_context).
+        if is_system_category_conversation(user_input):
+            return None, None, None
         wr = getattr(self, "_wiki_retrieval", None)
         if wr is None:
             glass.path_entry("retrieval", store="wiki", admitted=False,
@@ -12178,6 +12182,13 @@ class ConversationRouter(RouterInterface):
         # some lightweight router constructions (tests via __new__) reach without
         # an initialized reference index. Degrade gracefully — grounding is an
         # optional enhancement layer, never a hard dependency of routing.
+        # A privilege question takes the capability guard as its ONLY
+        # grounding: a fact or a passage beside it ("administrative actions
+        # are performed with sudo") contradicts the guard in the same request,
+        # and a model given both answered with the passage. A compound ask's
+        # other clauses are routed, and grounded, on their own.
+        if is_system_category_conversation(user_input):
+            return None
         reference = getattr(self, '_reference', None)
         if reference is None:
             return None
