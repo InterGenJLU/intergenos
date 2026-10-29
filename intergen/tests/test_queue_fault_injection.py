@@ -12,9 +12,9 @@ locked tool policy is the Tier 1 policy. This measures the serial bus path,
 not model quality or any GPU. The two one-second budgets below are the test's
 explicit acceptance contract, measured from each client's send to its reply.
 
-The 200-second case is a strict expected failure until the queue fix lands.
-Only DirectAnswerBudgetExceeded is expected: startup, routing, transport and
-fault-injection failures remain failures. Use --runxfail to capture the RED.
+The 200-second case pins the queue regression as an ordinary passing test.
+Startup, routing, transport, fault injection and answer-budget failures all
+remain failures.
 The zero-latency control must satisfy the same complete-answer assertions.
 """
 
@@ -264,8 +264,6 @@ def test_direct_answers_meet_their_budgets_without_injected_latency():
     _assert_budgets(_run_scenario(0))
 
 
-@pytest.mark.xfail(strict=True, raises=DirectAnswerBudgetExceeded,
-                   reason="F-D: a model turn holds the serial daemon queue; queue fix pending")
 def test_direct_answers_meet_their_budgets_behind_a_200_second_model_turn():
     _assert_budgets(_run_scenario(200_000))
 
