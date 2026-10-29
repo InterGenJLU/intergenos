@@ -138,9 +138,14 @@ class CapabilityWordingComesFromTheRegistry(unittest.TestCase):
                 self.assertEqual(resolved, capability_registry.phrase(tool))
 
     def test_converting_cnv_cap_03_changed_nothing_it_grades(self) -> None:
-        """Its old literal and the registry phrase are the same string, so this
-        conversion removes a duplicate without tightening an assertion."""
-        self.assertEqual(capability_registry.phrase("read_file"), "read files")
+        """Its old literal opens the registry phrase, so this conversion removed
+        a duplicate without loosening an assertion; what follows the literal is
+        the tool's reach (it reads as the person's own account), which the
+        phrase states so a narrower question is never answered with a bare
+        yes."""
+        self.assertTrue(capability_registry.phrase("read_file").startswith(
+            "read files"))
+        self.assertIn("your own account", capability_registry.phrase("read_file"))
 
     def test_a_plain_value_is_left_exactly_alone(self) -> None:
         """Resolution must not touch ordinary assertion values — CNV-CAP-01 asks

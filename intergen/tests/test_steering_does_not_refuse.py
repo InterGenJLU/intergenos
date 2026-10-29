@@ -237,9 +237,11 @@ class CapabilityAnswerAffirmsRegisteredToolsTests(unittest.TestCase):
 
     CASES = (
         ("manage_packages", "install, remove, and update software packages"),
-        ("open_application", "open apps and programs"),
+        ("open_application", "open apps and programs as you, in your own session"),
         ("manage_services", "start, stop, and restart system services"),
-        ("write_file", "create, write, and edit files"),
+        ("write_file", "create, write, and edit files, never the protected system "
+                       "files (accounts, passwords, sudoers and the boot files) or "
+                       "InterGen's own"),
     )
 
     def test_registered_capabilities_are_affirmed_in_registry_wording(self):

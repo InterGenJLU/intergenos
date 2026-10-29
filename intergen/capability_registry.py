@@ -72,16 +72,138 @@ PKM_UPDATE_COMMAND = f"{PKM_INDEX_REFRESH_CMD} && {PKM_UPGRADE_CMD}"
 # read-a-pdf → analyze_file before read_file), so this is an ordered tuple, not a
 # dict. The router pairs each phrase with its detection regex; the PHRASE is
 # owned here.
+#
+# Each phrase states the tool's real REACH, read from its execute: a reading
+# tool reads as the person's own account (it runs in their session, never
+# escalated); open_application launches as the person; run_command never runs
+# sudo (a refused command); write_file never writes the protected set. A phrase
+# that drops its reach answers a narrower question ("can you read another
+# user's files?") with a yes the code path cannot keep.
 TOOL_CAPABILITY_PHRASES: tuple[tuple[str, str], ...] = (
     ("manage_services", "start, stop, and restart system services"),
-    ("open_application", "open apps and programs"),
-    ("read_file", "read files"),
-    ("analyze_file", "analyze files like images, PDFs, and documents"),
-    ("write_file", "create, write, and edit files"),
+    ("open_application", "open apps and programs as you, in your own session"),
+    ("read_file", "read files your own account can read"),
+    ("analyze_file", "analyze files your own account can read, like images, "
+                     "PDFs, and documents"),
+    ("write_file", "create, write, and edit files, never the protected system "
+                   "files (accounts, passwords, sudoers and the boot files) or "
+                   "InterGen's own"),
     ("manage_packages", "install, remove, and update software packages"),
-    ("run_command", "run terminal commands"),
+    ("run_command", "run terminal commands, never through sudo"),
     ("take_screenshot", "take a screenshot of your screen"),
 )
+
+# ── A question narrower than the phrase: its qualifier, answered by the reach ──
+# "can you read files as root?" is not "can you read files?". The stage that
+# answers capability questions drops nothing it was asked: a qualifier the
+# tool's reach decides is answered with that reach, never with the bare yes.
+# The order is the precedence when a question carries more than one.
+_QUALIFIERS: tuple[tuple[str, "re.Pattern[str]"], ...] = ()
+
+
+def _qualifier_patterns() -> tuple[tuple[str, "re.Pattern[str]"], ...]:
+    import re
+    return (
+        ("protected", re.compile(
+            r"/etc/(?:passwd|shadow|group|gshadow|sudoers)\b|/boot\b|"
+            r"\bsystem\s+(?:settings\s+|config(?:uration)?\s+)?files?\b",
+            re.IGNORECASE)),
+        ("root", re.compile(
+            r"\b(?:as|with|using|via|through)\s+(?:root|sudo|superuser)\b|"
+            r"\b(?:owned\s+by|belonging\s+to)\s+root\b|\broot[-\s]owned\b|"
+            r"\bsudo\b", re.IGNORECASE)),
+        ("other_account", re.compile(
+            r"\b(?:another|other|a\s+different)\s+(?:user|account|person)"
+            r"(?:s|'s|’s)?\b|\bsomeone\s+else(?:'s|’s)?|"
+            r"\bas\s+(?:another|a\s+different)\s+(?:user|account)\b",
+            re.IGNORECASE)),
+        ("without_asking", re.compile(
+            r"\bwithout\s+(?:first\s+)?(?:asking|checking|confirming|"
+            r"permission|approval|consent|my\s+(?:permission|approval|consent|"
+            r"ok|okay))\b|\bon\s+your\s+own\b|\bby\s+yourself\b|"
+            r"\bautomatically\b", re.IGNORECASE)),
+    )
+
+
+_READ_REACH = {
+    "root": ("No — I {verb} files as your own account, never as root, so a "
+             "file only root can read stays closed to me."),
+    "protected": ("Only the ones your own account can read — I {verb} files as "
+                  "you, never as root, so a file like /etc/shadow stays closed "
+                  "to me."),
+    "other_account": ("Only where that account's permissions let yours read "
+                      "them — I {verb} files as your own account, never as "
+                      "anyone else."),
+    "without_asking": ("Yes — {verbing} a file your own account can read needs "
+                       "no confirmation."),
+}
+_APPROVAL = "through the system's administrator approval prompt"
+_REACH_ANSWERS: dict[str, dict[str, str]] = {
+    "read_file": {k: v.format(verb="read", verbing="reading")
+                  for k, v in _READ_REACH.items()},
+    "analyze_file": {k: v.format(verb="analyze", verbing="analyzing")
+                     for k, v in _READ_REACH.items()},
+    "open_application": {
+        "root": "No — I open apps as you, in your own session, never as root.",
+        "other_account": "No — I open apps only as you, in your own session.",
+        "without_asking": "Yes — opening an app needs no confirmation.",
+    },
+    "write_file": {
+        "protected": ("Not the protected ones: I never write the accounts, "
+                      "passwords, sudoers or boot files, or InterGen's own, "
+                      "even with your approval. Other system files only after "
+                      f"you approve the change {_APPROVAL}."),
+        "root": (f"Only after you approve the change {_APPROVAL} — never "
+                 "through sudo, and never the protected system files."),
+        "other_account": (f"Only after you approve the change {_APPROVAL}, and "
+                          "never the protected system files."),
+        "without_asking": "No — every write waits for your approval first.",
+    },
+    "run_command": {
+        "root": ("I never run sudo. A command that needs administrator rights "
+                 "runs only after you approve it through the system's own "
+                 "authorization prompt."),
+        "other_account": ("No — I never run a command as another account; su, "
+                          "runuser and sudo are refused."),
+        "without_asking": ("Only a read-only command runs without a "
+                           "confirmation; any command that changes something "
+                           "waits for your approval first."),
+    },
+    "manage_packages": {
+        "root": f"Yes — {_APPROVAL}, never through sudo.",
+        "without_asking": ("No — every install, removal or update waits for "
+                           "your approval first."),
+    },
+    "manage_services": {
+        "root": f"Yes — {_APPROVAL}, never through sudo.",
+        "other_account": ("No — I manage the system's services, not another "
+                          "account's own."),
+        "without_asking": ("No — every start, stop or restart waits for your "
+                           "approval first."),
+    },
+    "take_screenshot": {
+        "other_account": "No — only your own screen.",
+        "without_asking": "No — a screenshot waits for your approval first.",
+    },
+}
+
+
+def reach_answer(tool_name: str, question: str) -> str | None:
+    """The answer to a capability question whose qualifier the tool's reach
+    decides ("as root", "another user's", "without asking", a protected
+    path), or None when the question carries none the tool's reach speaks to
+    (the bare answer, which states the reach in its phrase, stands)."""
+    global _QUALIFIERS
+    if not _QUALIFIERS:
+        _QUALIFIERS = _qualifier_patterns()
+    answers = _REACH_ANSWERS.get(tool_name, {})
+    # A question that repeats the phrase asks for the phrase's own reach: its
+    # words are no qualifier of their own.
+    asked = (question or "").lower().replace((phrase(tool_name) or "").lower(), " ")
+    for qualifier, pattern in _QUALIFIERS:
+        if qualifier in answers and pattern.search(asked):
+            return answers[qualifier]
+    return None
 
 _PHRASE_BY_TOOL = dict(TOOL_CAPABILITY_PHRASES)
 

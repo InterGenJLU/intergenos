@@ -6220,7 +6220,12 @@ class ConversationRouter(RouterInterface):
         from the registry, never hardcoded, so the answer can never over- or
         under-promise the real dispatch posture."""
         present = tool in names
-        if present:
+        # A qualifier the tool's reach decides ("as root", "another user's",
+        # "without asking") is answered by that reach, never by the bare yes.
+        qualified = capability_registry.reach_answer(tool, user_input)
+        if present and qualified is not None:
+            answer = qualified
+        elif present:
             tail = (" — you'll get a confirmation prompt before I make any change"
                     if self._tool_is_consent_gated(tool) else "")
             answer = f"Yes — I can {human}{tail}. Just ask."
