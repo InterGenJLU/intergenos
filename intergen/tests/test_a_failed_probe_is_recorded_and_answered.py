@@ -329,3 +329,33 @@ def test_a_direct_answer_probe_that_fails_answers_with_its_result(
     if row.get("outcome") != "matched":
         problems.append(f"the direct_answer row is {row.get('outcome')}: {row.get('reason')!r}")
     assert not problems, "\n".join(problems)
+
+
+@pytest.mark.parametrize("locked", [True, False],
+                         ids=["locked_floor", "native_floor"])
+@pytest.mark.parametrize("surface", ["console", "panel"])
+def test_a_teaching_question_runs_no_command_it_sets_aside(
+        surface, locked, failing_probe, state, monkeypatch):
+    """A definitional question about a system noun is taught, not read off the
+    machine. The keyword stage was asked anyway: with a rule matching it, its
+    command ran and the result was set aside. The rule and its arguments are
+    pinned here, since what reaches the branch is a keyword rule that matches
+    such a question, whichever rule that is."""
+    from intergen.interfaces.semantic import MatchResult
+    from intergen.router import ConversationRouter
+    from intergen.semantic import SemanticMatcher
+
+    def matched(self, query):
+        return MatchResult(intent_id="system_info", score=1.0, layer="keyword",
+                           tool_name="run_command")
+    monkeypatch.setattr(SemanticMatcher, "_match_keywords", matched)
+    monkeypatch.setattr(ConversationRouter, "_extract_arguments",
+                        lambda self, tool, text, *a, **k: {"command": "uname -r"})
+    _got, path = _route(surface, locked, state, question="what is a kernel")
+    row = next((r for r in path.get("ladder", []) if r.get("stage") == "keyword"), {})
+    problems = []
+    if failing_probe:
+        problems.append(f"a command ran for a teaching question: {failing_probe}")
+    if row.get("outcome") != "skipped" or "system_noun_teach" not in (row.get("reason") or ""):
+        problems.append(f"the keyword row: {row}")
+    assert not problems, "\n".join(problems)

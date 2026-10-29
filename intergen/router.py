@@ -6704,7 +6704,13 @@ class ConversationRouter(RouterInterface):
         # aside ran a tool as the person's request and left that answer as the
         # turn's reply, for a turn the model answers whole.
         _s = time.monotonic()
-        result = (RouteResult(handled=False) if carried_subject or route_compound_whole
+        # A TEACHING QUESTION ABOUT A SYSTEM NOUN IS NOT ASKED OF IT EITHER. The
+        # flag was read only after the route had run: it dispatched its tool for
+        # a question asking to be taught, wrote that answer to the conversation,
+        # and the handled result was set aside, so a command ran that nothing
+        # used and the turn's record named no call for it.
+        result = (RouteResult(handled=False)
+                  if carried_subject or route_compound_whole or system_noun_teach
                   else self._try_keyword_match(user_input))
         if result.handled and not route_compound_whole and not system_noun_teach:
             self._stage("keyword", "matched", _s, result,
@@ -6716,19 +6722,19 @@ class ConversationRouter(RouterInterface):
             self._trail_note("keyword", "rejected", held_whole=True)
         else:
             self._trail_note("keyword", "rejected", matched=result.handled)
-        if carried_subject or route_compound_whole:
+        if carried_subject or route_compound_whole or system_noun_teach:
             self._stage("keyword", "skipped", _s, reason=(
                 "the message carries an earlier subject" if carried_subject
-                else "held whole for the model (route_compound_whole)"))
+                else "held whole for the model (route_compound_whole)"
+                if route_compound_whole
+                else "a teaching question about a system noun "
+                     "(system_noun_teach)"))
         else:
             self._stage("keyword", "declined", _s,
                         decline_reason=getattr(result, "decline_reason", None),
                         **_row_tool_calls(result),
-                        reason=("a teaching question about a system noun "
-                                "(system_noun_teach)"
-                                if result.handled and system_noun_teach
-                                else _declined_run_reason(
-                                    result, "no keyword rule answered")))
+                        reason=_declined_run_reason(
+                            result, "no keyword rule answered"))
 
         # P2: Semantic embedding match
         _s = time.monotonic()
