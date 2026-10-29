@@ -184,7 +184,9 @@
     "id": "file-how-do-i-extract-a-tar-gz-file",
     "domain": "files",
     "triggers": [
-      "how do I extract a tar.gz file"
+      "how do I extract a tar.gz file",
+      "how do I extract a tar archive",
+      "how do I untar a file"
     ],
     "answer": "```\ntar -xzf archive.tar.gz             # extract into the current directory\ntar -xzf archive.tar.gz -C ~/dest   # extract into ~/dest\n# .tar.xz -> -xJf ; .tar.bz2 -> -xjf ; plain .tar -> -xf\n```",
     "doc_source": "tools/intergen-coverage/drafts",
@@ -194,10 +196,23 @@
     "id": "file-how-do-i-unzip-a-file",
     "domain": "files",
     "triggers": [
-      "how do I unzip a file"
+      "how do I unzip a file",
+      "how do I extract a zip file",
+      "how do I extract a zip archive"
     ],
     "answer": "Extract a ZIP archive with:\n```\nunzip archive.zip\nunzip archive.zip -d <destination-directory>\n```\nInterGenOS's **Info-ZIP** package supplies `/usr/bin/unzip`. The libarchive package supplies the separate `bsdunzip` program; `unzip` is not a link to it.",
     "doc_source": "packages/base/unzip/package.yml; packages/core/libarchive/build.sh",
+    "requires": []
+  },
+  {
+    "id": "file-how-do-i-extract-a-7z-file",
+    "domain": "files",
+    "triggers": [
+      "how do I extract a 7z file",
+      "how do I open a 7z archive"
+    ],
+    "answer": "InterGenOS ships no `7z` program; the libarchive package's `bsdtar` reads 7-Zip archives:\n```\nbsdtar -tf archive.7z              # list the contents first\nbsdtar -xf archive.7z              # extract into the current directory\nbsdtar -xf archive.7z -C ~/dest    # extract into ~/dest\n```",
+    "doc_source": "packages/core/libarchive/package.yml; packages/core/libarchive/build.sh",
     "requires": []
   },
   {
