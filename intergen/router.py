@@ -9853,6 +9853,10 @@ class ConversationRouter(RouterInterface):
                             arguments={"command": command},
                             source_of_request=Provenance.USER_DIRECT)
             display = command
+        # A call id, stamped as the fast path stamps one (_execute_tool_call):
+        # the answer's linkage takes it from the result, so the accepted
+        # offer's answer is joined to this call and not to the tool's name.
+        call.call_id = uuid.uuid4().hex[:16]
         try:
             # Built here from what the person was shown and accepted: the
             # code's call, with the turn's word for a search beside it.
@@ -10022,7 +10026,10 @@ class ConversationRouter(RouterInterface):
                 "command": command,
             })
             return None
+        # A call id, stamped as the fast path stamps one, so an answer composed
+        # from the probe's result names this run.
         call = ToolCall(name="run_command", arguments={"command": command},
+                        call_id=uuid.uuid4().hex[:16],
                         source_of_request=Provenance.USER_DIRECT)
         # A direct-answer attempt keeps every probe it runs (_try_direct_answer
         # opens the record), so the run is on its answer and its row.

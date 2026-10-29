@@ -19,6 +19,8 @@ result; a read served from the cache, read on the result of the call that hit
 it; and the fast-path turn on the bus and the panel, read on the stage's
 linkage and the path's ending against the path's own row for the run. The
 control: a refusal the registry builds itself, which always named its call.
+The two code-owned dispatches that built their call with no id, a direct-
+answer probe and an accepted offer, are read the same way.
 """
 from __future__ import annotations
 
@@ -29,7 +31,7 @@ from intergen import tool_registry as registry_module
 from intergen.interfaces.provenance import Provenance
 from intergen.interfaces.types import ToolCall, ToolResult
 from intergen.tests.test_a_failed_probe_is_recorded_and_answered import (
-    QUESTION, _last_path, failing_probe)
+    QUESTION, _last_path, failing_probe, failing_probes)
 from intergen.tool_registry import CallOrigin, ToolRegistry
 from intergen.tools.manage_services import ManageServicesTool
 from intergen.tools.run_command import RunCommandTool
@@ -171,3 +173,39 @@ def test_a_guard_answer_names_the_call_it_answered_with(
     (bs.console if surface == "console" else bs.panel)(case, state)
     problems = _problems(_last_path(state), "state_question_guard")
     assert not problems, "\n".join(problems)
+
+
+# ── The two code-owned dispatches that built their call with no id ───────────
+# A call that carries no id gives its result none to carry, so the registry's
+# stamp alone left these answers joined on the tool name.
+
+@pytest.mark.reaches_a_server_it_starts_itself
+@pytest.mark.parametrize("question", ["what is my uptime",
+                                      "is my disk encrypted?"],
+                         ids=["local_class", "posture_encryption"])
+@pytest.mark.parametrize("surface", ["console", "panel"])
+def test_a_direct_answer_probe_names_the_call_it_answered_with(
+        surface, question, failing_probes, state):
+    """A fixed probe ran and failed, and its own words are the answer."""
+    case = bs.Case("probe_linkage", question, "", "", locked=True)
+    (bs.console if surface == "console" else bs.panel)(case, state)
+    problems = _problems(_last_path(state), "direct_answer")
+    assert not problems, "\n".join(problems)
+
+
+@pytest.mark.reaches_a_server_it_starts_itself
+def test_an_accepted_offer_names_the_call_it_ran(succeeding_probe, state):
+    """The staged action runs the command the person was shown and accepted."""
+    capture = bs._Capture([(200, "text/event-stream", bs._sse(bs.ANSWER))])
+    try:
+        case = bs.Case("staged_linkage", "yes", "", "", locked=True)
+        router, _registry, _cache, _assemblies = bs._router(
+            case, state / "console", capture)
+        result = router._run_staged_action("lpstat -p", "run_command")
+    finally:
+        capture.close()
+    assert [c.name for c in result.tool_calls] == ["run_command"], result
+    call, ran = result.tool_calls[0], result.tool_results[0]
+    assert call.call_id, "the call the offer ran carries no id"
+    assert (ran.call_id, result.answer_linkage.call_id) == (
+        call.call_id, call.call_id), result.answer_linkage
