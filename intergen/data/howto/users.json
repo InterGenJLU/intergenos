@@ -121,16 +121,6 @@
     "requires": []
   },
   {
-    "id": "user-how-do-i-make-a-file-executable",
-    "domain": "users",
-    "triggers": [
-      "how do I make a file executable"
-    ],
-    "answer": "```\nchmod +x <file>\n./<file>               # then run it\n```",
-    "doc_source": "tools/intergen-coverage/drafts",
-    "requires": []
-  },
-  {
     "id": "user-how-do-i-run-a-shell-script",
     "domain": "users",
     "triggers": [
@@ -169,16 +159,6 @@
       "what does chmod 777 mean"
     ],
     "answer": "`777` gives **everyone** (owner, group, and all other users) full read + write + execute on the\nfile. The three digits are owner/group/other, and each is read(4)+write(2)+execute(1) added up,\nso `7 = 4+2+1 = rwx`. `777` is almost always too open — it lets any user modify the file. Prefer\n`755` (owner full, others read+execute) for programs or `644` for data files. On a\nsecurity-first system like InterGenOS, avoid `777`.",
-    "doc_source": "tools/intergen-coverage/drafts",
-    "requires": []
-  },
-  {
-    "id": "user-how-do-i-change-the-owner-of-a-file",
-    "domain": "users",
-    "triggers": [
-      "how do I change the owner of a file"
-    ],
-    "answer": "```\nsudo chown <user> <file>            # change owner\nsudo chown <user>:<group> <file>    # change owner and group\nsudo chown -R <user> <dir>          # recursively for a whole directory\n```",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
   },

@@ -60,16 +60,6 @@
     "requires": []
   },
   {
-    "id": "disp-how-do-i-take-a-screenshot",
-    "domain": "display",
-    "triggers": [
-      "how do I take a screenshot"
-    ],
-    "answer": "Press `PrintScreen` to open the GNOME screenshot UI, where you can grab the whole screen, a window, or a selection (and there's a screen-record button in the same overlay). Quick variants: `Shift+PrintScreen` for an area, `Alt+PrintScreen` for the active window. The gnome-screenshot tool is also installed for scripted captures.",
-    "doc_source": "tools/intergen-coverage/drafts",
-    "requires": []
-  },
-  {
     "id": "disp-where-are-my-screenshots-saved",
     "domain": "display",
     "triggers": [

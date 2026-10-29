@@ -54,7 +54,6 @@
     "id": "files-permissions",
     "domain": "files",
     "triggers": [
-      "how do I change file permissions",
       "how do I make a file executable",
       "how do I change the owner of a file",
       "how to fix permission denied",
