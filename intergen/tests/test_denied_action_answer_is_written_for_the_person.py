@@ -243,8 +243,12 @@ class TheKeywordRungHandsTheDeclineItsCall(unittest.TestCase):
 
         from intergen import router as router_mod
 
+        # The rung declines through _declined_dispatch, the one decline every
+        # stage that dispatches before it decides shares, so THAT is read.
+        self.assertIn("self._declined_dispatch(", inspect.getsource(
+            router_mod.ConversationRouter._try_keyword_match))
         src = textwrap.dedent(
-            inspect.getsource(router_mod.ConversationRouter._try_keyword_match))
+            inspect.getsource(router_mod.ConversationRouter._declined_dispatch))
         tree = ast.parse(src)
         sites = [n for n in ast.walk(tree)
                  if isinstance(n, ast.Call)

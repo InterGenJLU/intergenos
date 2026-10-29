@@ -362,7 +362,11 @@ def panel(case: Case, root: Path, *, answer: str = ANSWER,
     finally:
         capture.close()
     ends = [m for m in tab.ws.sent if m.get("type") == "stream_end"]
-    frame = ends[-1] if ends else (tab.ws.sent[-1] if tab.ws.sent else {})
+    # A code-owned answer is not streamed: it is sent whole as one response
+    # frame, and a frame that is not the answer (the session list) follows it.
+    whole = [m for m in tab.ws.sent if m.get("type") == "response"]
+    frame = (ends[-1] if ends else whole[-1] if whole
+             else (tab.ws.sent[-1] if tab.ws.sent else {}))
     return _finish(Surface(
         source=frame.get("source", ""),
         requests=[json.loads(b) for b in capture.bodies],

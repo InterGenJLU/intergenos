@@ -5017,6 +5017,43 @@ def _decline_answer(reason: str,
     )
 
 
+# A STAGE THAT RAN A TOOL AND DID NOT ANSWER SAYS WHAT HAPPENED TO THE RUN. Its
+# ladder row read as if nothing had run ("the command selector resolved no
+# read-only command" beside the lpstat it had just run), so the record denied an
+# execution the path's own tools list held. The reason is worded from the
+# result's decline_reason when the stage dispatched; the stage's own reason
+# stands only when nothing ran.
+_DECLINED_RUN_REASONS = {
+    "dispatch_failed": "the tool ran and failed with no output",
+    "turn_text_forbids_tools": "the turn's own text forbids running tools",
+}
+
+
+def _declined_run_reason(result: "RouteResult", otherwise: str) -> str:
+    """A declined stage's reason, from what happened to the run it made."""
+    return _DECLINED_RUN_REASONS.get(
+        getattr(result, "decline_reason", "") or "", otherwise)
+
+
+def _row_tool_calls(result: "RouteResult | None") -> "dict[str, Any]":
+    """The ladder-row field naming the calls a stage's result carries, in the
+    shape a matched row names them; nothing for a result that carries none."""
+    calls = getattr(result, "tool_calls", None) or []
+    if not calls:
+        return {}
+    return {"tool_calls": [{"tool": tc.name, "arguments": tc.arguments}
+                           for tc in calls]}
+
+
+def _declined_run(result: "RouteResult | None") -> "dict[str, Any]":
+    """What a declined stage's row carries about the run it made: the calls and
+    why the run did not answer; nothing for a stage that dispatched nothing."""
+    calls = _row_tool_calls(result)
+    if not calls:
+        return {}
+    return {**calls, "decline_reason": getattr(result, "decline_reason", "")}
+
+
 # THE LADDER, in the order _route_impl walks it: every stage that can answer a
 # turn. The turn's decision path (glass.DecisionPath) records each one as
 # matched, declined or skipped with its reason, and every stage after the one
@@ -6665,10 +6702,12 @@ class ConversationRouter(RouterInterface):
         else:
             self._stage("keyword", "declined", _s,
                         decline_reason=getattr(result, "decline_reason", None),
+                        **_row_tool_calls(result),
                         reason=("a teaching question about a system noun "
                                 "(system_noun_teach)"
                                 if result.handled and system_noun_teach
-                                else "no keyword rule answered"))
+                                else _declined_run_reason(
+                                    result, "no keyword rule answered")))
 
         # P2: Semantic embedding match
         _s = time.monotonic()
@@ -6713,7 +6752,9 @@ class ConversationRouter(RouterInterface):
                 self._record(result, t0, "semantic")
                 return result
             self._stage("semantic", "declined", _s, **_semantic_why,
-                        reason="the matched intent did not answer")
+                        **_declined_run(result),
+                        reason=_declined_run_reason(
+                            result, "the matched intent did not answer"))
         else:
             self._stage("semantic", "skipped", _s, **_semantic_why, reason=(
                 "no intent cleared its own threshold"
@@ -6874,8 +6915,10 @@ class ConversationRouter(RouterInterface):
                 return guard
             self._stage("state_question_guard", "declined", _s,
                         pattern="_looks_like_state_question and _state_question",
-                        reason="the command selector resolved no read-only "
-                               "command")
+                        **_declined_run(guard),
+                        reason=_declined_run_reason(
+                            guard, "the command selector resolved no "
+                                   "read-only command"))
         else:
             self._stage("state_question_guard",
                         "declined" if not _state_q else "skipped", _s, reason=(
@@ -10662,16 +10705,19 @@ class ConversationRouter(RouterInterface):
         if reading is not None:
             _note("direct_answer", "won", reading=True)
             return reading
+        # A clause's row names the calls its stage made, won or rejected, as the
+        # turn's own ladder rows do: a run that answered or failed is linked on
+        # the row, not left in the path's tools list alone.
         result = self._try_keyword_match(user_input)
         if result.handled:
-            _note("keyword", "won")
+            _note("keyword", "won", **_row_tool_calls(result))
             return result
-        _note("keyword", "rejected", matched=False)
+        _note("keyword", "rejected", matched=False, **_declined_run(result))
         result = self._try_semantic_match(user_input)
         if result.handled:
-            _note("semantic", "won")
+            _note("semantic", "won", **_row_tool_calls(result))
             return result
-        _note("semantic", "rejected")
+        _note("semantic", "rejected", **_declined_run(result))
         # PI-218-3: parity with _route_impl's route-to-tools guard (~line 475).
         # A single state question ("how much memory do I have") gets the fast
         # deterministic dispatch (~ms); as a DECOMPOSED sub-query it previously
@@ -10684,8 +10730,10 @@ class ConversationRouter(RouterInterface):
                 and _reading_stage_question(user_input)):
             guard = self._try_deterministic_fallback(user_input)
             if guard.handled:
-                _note("state_fastpath", "won")
+                _note("state_fastpath", "won", **_row_tool_calls(guard))
                 return guard
+            if guard.tool_calls:
+                _note("state_fastpath", "rejected", **_declined_run(guard))
         result = self._try_llm_tools(user_input)
         if result.handled:
             _note("llm_tools", "won")
@@ -10857,9 +10905,7 @@ class ConversationRouter(RouterInterface):
             # turn's own text forbade is not an indeterminate argument, and
             # recording it as one would bury the only evidence that the
             # prohibition was honoured.
-            reason = (getattr(self, "_last_dispatch_decline_reason", None)
-                      or ("dispatch_failed" if tool_result
-                          else "arguments_indeterminate"))
+            reason = self._dispatch_decline_reason(tool_result)
         else:
             reason = "intent_without_tool"
         glass.emit("decision", "keyword_dispatch_declined", detail={
@@ -10879,17 +10925,9 @@ class ConversationRouter(RouterInterface):
         # SAY is used: an empty one would replace the model's attempt to help
         # with silence, and the argument-indeterminate path still falls through
         # to the clarify that is its documented remedy.
-        answered = _decline_answer(
-            reason, tool_result, tool_call=call,
-            tool_obj=(self._tools.get_tool(call.name)
-                      if call is not None and self._tools else None))
-        if answered is not None:
-            self._append_history(user_input, answered.text)
-            return dataclasses.replace(
-                answered,
-                tool_calls=[call] if call else [],
-                tool_results=[tool_result] if tool_result else [],
-            )
+        declined = self._declined_dispatch(user_input, reason, call, tool_result)
+        if declined.handled:
+            return declined
         # A CLAUSE WHOSE REFERENT RESOLVED TO NOTHING HAS A KNOWN ANSWER, AND
         # IT IS A QUESTION. The decline above already decided this case; its
         # comments already said the remedy was to ask which one; nothing asked.
@@ -10908,9 +10946,36 @@ class ConversationRouter(RouterInterface):
         # Not answerable here, but the ATTEMPT is still recorded. Carrying the
         # call and result on a declined result is what stops a dispatch that
         # genuinely happened from reading as tools=[] in the per-clause row.
+        return declined
+
+    def _dispatch_decline_reason(self, tool_result: "ToolResult | None") -> str:
+        """Why a code-owned dispatch did not answer: the reason
+        _execute_tool_for_intent recorded for it, else whether the tool ran."""
+        return (getattr(self, "_last_dispatch_decline_reason", None)
+                or ("dispatch_failed" if tool_result
+                    else "arguments_indeterminate"))
+
+    def _declined_dispatch(self, user_input: str, reason: str,
+                           call: "ToolCall | None",
+                           tool_result: "ToolResult | None",
+                           **answered_as: "Any") -> RouteResult:
+        """The keyword stage's decline, for every stage that dispatches before it
+        decides: a tool that ran and refused has already answered, in its own
+        words (_decline_answer); any other decline carries the call it made, the
+        result it got and the reason. ``answered_as`` sets the answering stage's
+        own fields (its source, its confidence) on that answer."""
+        answered = _decline_answer(
+            reason, tool_result, tool_call=call,
+            tool_obj=(self._tools.get_tool(call.name)
+                      if call is not None and self._tools else None))
+        calls = [call] if call else []
+        results = [tool_result] if tool_result else []
+        if answered is not None:
+            self._append_history(user_input, answered.text)
+            return dataclasses.replace(answered, tool_calls=calls,
+                                       tool_results=results, **answered_as)
         return RouteResult(handled=False, decline_reason=reason,
-                           tool_calls=[call] if call else [],
-                           tool_results=[tool_result] if tool_result else [])
+                           tool_calls=calls, tool_results=results)
 
     def _state_cache_may_serve(self, user_input: str, lower_input_raw: str, *,
                                has_safety_trigger: bool,
@@ -10999,10 +11064,12 @@ class ConversationRouter(RouterInterface):
         command via the deterministic selector and RUN it, rather than letting
         the turn fall to a 2B freeform deflection ("run this yourself").
 
-        Reuses the exact P1 dispatch + synthesis path. Returns handled=False
-        when the selector resolves nothing, so the caller continues to P3/P4
-        unchanged. Only sentences asking for a reading reach the selector,
-        including when a caller invokes this helper directly.
+        Reuses the exact P1 dispatch + synthesis path, its decline included: a
+        command that ran and failed answers in its own words, as on the keyword
+        stage. Returns handled=False when the selector resolves nothing or the
+        run has nothing to say, carrying the call and the reason, so the caller
+        continues to P3/P4. Only sentences asking for a reading reach the
+        selector, including when a caller invokes this helper directly.
         """
         # Partially-built router (no tool registry) → nothing to dispatch; let
         # the caller continue to P3/P4 unchanged.
@@ -11051,7 +11118,15 @@ class ConversationRouter(RouterInterface):
                 answer_linkage=self._synthesis_linkage(
                     "run_command", tool_result, used_llm, fallbacks),
             )
-        return RouteResult(handled=False)
+        # A COMMAND THAT RAN AND FAILED HAS ANSWERED THE STATE QUESTION. This
+        # returned a bare handled=False after every run that did not succeed:
+        # "list the printers" on a machine with no printer ran lpstat -p, which
+        # said "No destinations added.", and the turn fell to the model, which
+        # told the person to run lpstat themselves, while the ladder row read
+        # that no command had resolved.
+        return self._declined_dispatch(
+            user_input, self._dispatch_decline_reason(tool_result),
+            call, tool_result)
 
     def _try_semantic_match(self, user_input: str) -> RouteResult:
         """P2: embedding similarity matching.
@@ -11123,6 +11198,13 @@ class ConversationRouter(RouterInterface):
                     answer_linkage=self._synthesis_linkage(
                         match.tool_name, tool_result, used_llm, fallbacks),
                 )
+            # The keyword stage's decline, here too: a run that failed answers
+            # in its own words instead of being dropped for the next stage to
+            # run again (the measured 35B turn ran lpstat -p here and then in
+            # the state-question guard, and answered with neither result).
+            return self._declined_dispatch(
+                user_input, self._dispatch_decline_reason(tool_result),
+                call, tool_result, source="semantic", confidence=match.score)
 
         return RouteResult(handled=False)
 

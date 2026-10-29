@@ -93,8 +93,12 @@ class TheDeclinedResultCarriesItsAttempt(unittest.TestCase):
         import inspect
         import textwrap
 
+        # The rung declines through _declined_dispatch, the one decline every
+        # stage that dispatches before it decides shares, so THAT is read.
+        self.assertIn("self._declined_dispatch(", inspect.getsource(
+            router_mod.ConversationRouter._try_keyword_match))
         src = textwrap.dedent(
-            inspect.getsource(router_mod.ConversationRouter._try_keyword_match))
+            inspect.getsource(router_mod.ConversationRouter._declined_dispatch))
         tree = ast.parse(src)
         # The decline is the return that names decline_reason. Read THAT return,
         # not the method as a whole: the success path a few lines above already
