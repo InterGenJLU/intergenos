@@ -70,13 +70,20 @@ def _last_path(root):
 
 
 def _stage_of(path, tool_row):
-    """The ladder row whose window holds the tool row's time."""
+    """The ladder row whose window holds the tool row's time: the stage in
+    progress when the tool ran. A stage here takes microseconds, so a
+    half-millisecond margin can hold a run in the window of a row written
+    just before it; a window that holds the time exactly is taken first, and
+    the margin only reaches the nearest row when none does."""
     t = tool_row.get("t_ms", 0)
-    for row in path.get("ladder", []):
-        end = row.get("t_ms", 0)
-        if end - row.get("dur_ms", 0) - 0.5 <= t <= end + 0.5:
-            return row
-    return None
+    rows = [(row.get("t_ms", 0) - row.get("dur_ms", 0), row.get("t_ms", 0), row)
+            for row in path.get("ladder", [])]
+    exact = [(end - start, row) for start, end, row in rows if start <= t <= end]
+    if exact:
+        return min(exact, key=lambda pair: pair[0])[1]
+    near = [(min(abs(t - start), abs(t - end)), row) for start, end, row in rows
+            if start - 0.5 <= t <= end + 0.5]
+    return min(near, key=lambda pair: pair[0])[1] if near else None
 
 
 @pytest.mark.parametrize("locked", [True, False],
