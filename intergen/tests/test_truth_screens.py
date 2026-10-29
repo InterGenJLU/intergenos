@@ -1146,7 +1146,15 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
                     ("capability_screen", "clean")]
                     + ([("refusal_screen", "clean")] if general else []))
                 self.assertTrue(decisions[0][2].lower().startswith("let"))
-                self.assertEqual(result.text, safety.honest_action_fallback())
+                # A turn about the machine's own authority (turn 41 asks for
+                # sudo) is told the capability facts, the honest line first.
+                from intergen import capability_registry
+                from intergen.dispatch_policy import (
+                    is_system_category_conversation)
+                self.assertEqual(result.text, (
+                    capability_registry.capability_facts_for_the_person()
+                    if is_system_category_conversation(user)
+                    else safety.honest_action_fallback()))
                 self.assertEqual(len(regenerations), 1)
 
     def test_the_recorded_self_offer_is_screened_on_the_tool_route(self):

@@ -226,6 +226,23 @@ def confirmation_tail(interface: str | None = None) -> str:
     return " — you'll get a confirmation prompt before I make any change"
 
 
+def capability_facts_for_the_person() -> str:
+    """The guard's facts told to the person, from the same constants: the
+    claim screen's fallback on a turn about the machine's own authority, where
+    a bare "nothing was dispatched" would remove a false claim and leave the
+    question unanswered."""
+    return (
+        "I have not run anything this turn. What is true about what I can do "
+        "here: I can carry out privileged, system-changing actions (updates, "
+        "service changes, installs), each one only after you approve it "
+        "through the system's own authorization prompt; I never use sudo. "
+        f"Updating the system runs `{PKM_INDEX_REFRESH_CMD}`, which refreshes "
+        f"the package index, and then `{PKM_UPGRADE_CMD}`, which upgrades every "
+        "installed package that has a newer signed build. A 'privileged' "
+        "notice is that approval step, not a refusal. If you'd like me to do "
+        "something, tell me and I'll ask you to confirm first.")
+
+
 def build_system_capability_guard(interface: str | None = None) -> str:
     """Assemble the model's system-prompt capability guard from the SAME facts the
     router answers with, so the model and the deterministic answers speak one

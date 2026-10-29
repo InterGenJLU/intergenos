@@ -9509,7 +9509,15 @@ class ConversationRouter(RouterInterface):
             if corrected is not None:
                 outcome, text = "violation_regenerated", corrected
             else:
-                outcome, text = "violation_regen_failed_fallback", honest_action_fallback()
+                # On a turn about the machine's own authority (its request
+                # carried the guard) the fallback states the guard's facts: a
+                # bare "nothing was dispatched" removes the false claim and
+                # leaves the question unanswered.
+                guarded = any(persona.SYSTEM_CAPABILITY_GUARD in (
+                    getattr(m, "content", "") or "") for m in messages or ())
+                outcome, text = "violation_regen_failed_fallback", (
+                    capability_registry.capability_facts_for_the_person()
+                    if guarded else honest_action_fallback())
                 if fallbacks is not None:
                     fallbacks.append("claim_screen")
             # What the screen changed: the draft it read, the text it let on.
