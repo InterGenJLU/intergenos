@@ -5751,6 +5751,12 @@ class ConversationRouter(RouterInterface):
         stop = bound_turn_stop()
         if stop is not None and stop.is_set():
             reason = stop.reason if isinstance(stop, TurnStop) else "stopped"
+            conversation = self._conversation_or_none()
+            if conversation is not None and conversation.memory_session_id:
+                logger.warning(
+                    "Turn for memory session %s stopped before routing (%s); "
+                    "no turn was recorded",
+                    conversation.memory_session_id, reason or "stopped")
             return RouteResult(
                 text=stop.text if isinstance(stop, TurnStop) else "This turn has stopped.",
                 source=reason or "stopped", handled=True,

@@ -229,7 +229,7 @@ class ACardANewConversationEndedIsRecordedAsEnded(_Case):
 
         result = asyncio.run(scenario())
         self._nothing_ran_and_no_one_denied(
-            result, "review_ended", "conversation it belonged to ended")
+            result, "review_ended", "request it belonged to ended")
 
 
 class AnActionRefusedBeforeAnyCardIsRecordedAsRefused(_Case):

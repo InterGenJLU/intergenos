@@ -89,6 +89,8 @@ class _DaemonStandIn:
 
     from intergen.dbus_daemon import InterGenDaemon as _Real
     ask = _Real.ask
+    _ask_turn = _Real._ask_turn
+    _serving_turn = _Real._serving_turn
 
     def __init__(self) -> None:
         self._requests_handled = 0

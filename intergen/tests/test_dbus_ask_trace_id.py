@@ -21,6 +21,7 @@ review-callback wiring test uses.
 from __future__ import annotations
 
 import json
+import contextlib
 import unittest
 from unittest import mock
 
@@ -46,6 +47,7 @@ class DbusAskTraceIdTests(unittest.TestCase):
     def _daemon(self, trace_id: str = ""):
         d = InterGenDaemon()
         d._router = mock.Mock()
+        d._router.serving_turn = contextlib.nullcontext
         d._router.route.return_value = _route_result(trace_id)
         return d
 

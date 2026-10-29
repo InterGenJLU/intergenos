@@ -41,7 +41,7 @@ import asyncio
 import unittest
 from unittest import mock
 
-from intergen.web_server import WebServer
+from intergen.web_server import ConnectionContext, WebServer
 
 
 class _Recorder:
@@ -67,10 +67,10 @@ class _FakeWS:
         self.sent.append(payload)
 
 
-class _Ctx:
+class _Ctx(ConnectionContext):
     def __init__(self) -> None:
-        self.ws = _FakeWS()
-        self.client_id = "test-client"
+        super().__init__(ws=_FakeWS(), client_id="test-client",
+                         source_interface="web")
 
 
 class WebTurnResumesWikiIndexTests(unittest.IsolatedAsyncioTestCase):

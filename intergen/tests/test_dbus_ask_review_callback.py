@@ -15,6 +15,7 @@ libnotify session-wait.
 
 from __future__ import annotations
 
+import contextlib
 import unittest
 from unittest import mock
 
@@ -37,6 +38,7 @@ class TestDbusAskReviewCallback(unittest.TestCase):
     def _daemon_with_mock_router(self):
         daemon = InterGenDaemon()
         daemon._router = mock.Mock()
+        daemon._router.serving_turn = contextlib.nullcontext
         daemon._router.route.return_value = _fake_route_result()
         return daemon
 

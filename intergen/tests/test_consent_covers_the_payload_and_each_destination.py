@@ -23,7 +23,7 @@ The mechanism is asked with two positional arguments, the payload and the
 destination's name, so a mechanism that cannot be told where the turn is going
 cannot answer at all rather than answering about something else.
 
-Hermetic, as the module beside it is: urllib.request.urlopen is replaced by a
+Hermetic, as the module beside it is: intergen.llm._open_model_request is replaced by a
 stand-in that always times out, which is what spends the reply ladder, and every
 destination is a recorder in memory. Nothing opens a socket and nothing leaves
 the machine.
@@ -197,7 +197,7 @@ class ConsentCoversThePayloadAndEachDestination(unittest.TestCase):
         if image_data:
             gate.admit(image_data, source="the case's own picture")
         with mock.patch.object(image_ingress, "GATE", gate), \
-             mock.patch("urllib.request.urlopen", self.transport), \
+             mock.patch("intergen.llm._open_model_request", self.transport), \
              mock.patch.object(llm_module.glass, "emit",
                                lambda *_a, **_k: None):
             return router.chat(
@@ -322,7 +322,7 @@ class ConsentCoversThePayloadAndEachDestination(unittest.TestCase):
         emitted: list[tuple] = []
         token = llm_module.bind_turn_stop(stop)
         try:
-            with mock.patch("urllib.request.urlopen", self.transport), \
+            with mock.patch("intergen.llm._open_model_request", self.transport), \
                  mock.patch.object(llm_module.glass, "emit",
                                    lambda *a, **k: emitted.append((a, k))):
                 reply = self.llm.chat(

@@ -1494,7 +1494,7 @@ def _opening_through(urlopen):
     """The shipped HTTP adapter's opening point (HTTPCloudAdapter._open)
     given a case's urllib stand-in: each request the adapter opens goes to
     ``urlopen`` as urllib's own would take it. The machine's chat server
-    is reached through urllib.request.urlopen itself, patched apart."""
+    is reached through intergen.llm._open_model_request, patched apart."""
     from intergen.cloud import http_adapter
     return mock.patch.object(
         http_adapter.HTTPCloudAdapter, "_open",
@@ -1523,7 +1523,7 @@ class AnEndedTurnsCloudCallStopsWithinOneItem(unittest.TestCase):
     def setUp(self) -> None:
         self.transport = _CloudTransport()
         for patcher in (
-                mock.patch("urllib.request.urlopen", self.transport.urlopen),
+                mock.patch("intergen.llm._open_model_request", self.transport.urlopen),
                 _opening_through(self.transport.urlopen)):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -1709,7 +1709,7 @@ class AnEndedTurnsCloudCallStopsWithinOneItem(unittest.TestCase):
         """The cloud endpoint answers with an HTTP error, its body in
         pieces."""
         transport = _CloudErrorTransport()
-        for patcher in (mock.patch("urllib.request.urlopen", transport.urlopen),
+        for patcher in (mock.patch("intergen.llm._open_model_request", transport.urlopen),
                         _opening_through(transport.urlopen)):
             patcher.start()
             self.addCleanup(patcher.stop)

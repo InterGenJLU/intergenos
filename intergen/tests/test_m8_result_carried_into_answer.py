@@ -39,6 +39,7 @@ behave identically; a divergence between tiers is itself a failure.
 from __future__ import annotations
 
 import json
+import contextlib
 import unittest
 from unittest import mock
 
@@ -197,6 +198,7 @@ class DbusDeliveryCarriesTheResultTests(unittest.TestCase):
         from intergen.dbus_daemon import InterGenDaemon
         daemon = InterGenDaemon()
         daemon._router = mock.Mock()
+        daemon._router.serving_turn = contextlib.nullcontext
         daemon._router.route.return_value = result
         with mock.patch("intergen.review_modal.make_review_callback",
                         return_value=None):
