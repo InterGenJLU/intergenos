@@ -65,7 +65,7 @@ from intergen import consent_dialog
 from intergen.consent_dialog_sanitize import tier_effect_sentence
 from intergen.interfaces.provenance import DispatchDecision
 from intergen.interfaces.types import ToolCall
-from intergen.tool_registry import (REVIEW_FAILED, REVIEW_TIMED_OUT,
+from intergen.tool_registry import (REVIEW_ENDED, REVIEW_FAILED, REVIEW_TIMED_OUT,
                                     describe_call)
 
 logger = logging.getLogger(__name__)
@@ -291,6 +291,11 @@ def _prompt_review_zenity(
     ended (review_timed_out); one that cannot be verified ended is logged
     with its pid and answered review_failed, never review_timed_out.
     """
+    from intergen.llm import bound_turn_stop
+    stop = bound_turn_stop()
+    if stop is not None and stop.is_set():
+        return REVIEW_ENDED
+    stop_kwargs = {} if stop is None else {"should_stop": stop.is_set}
     zenity = shutil.which("zenity")
     if zenity is None:
         logger.warning("zenity not found — routing to libnotify fallback")
@@ -316,6 +321,7 @@ def _prompt_review_zenity(
             argv,
             input=text,
             timeout=FALLBACK_TIMEOUT_SECONDS + 60,
+            **stop_kwargs,
         )
     except subprocess.TimeoutExpired:
         logger.warning(
@@ -330,6 +336,8 @@ def _prompt_review_zenity(
     except OSError as e:
         logger.error("zenity invocation failed: %s — not run", e)
         return REVIEW_FAILED
+    if result is None:
+        return REVIEW_ENDED
     if result.returncode == 5:
         logger.warning(
             "Review dialog unanswered after %d seconds — not run (RFC §7.2)",
@@ -368,6 +376,11 @@ def _prompt_review_libnotify(
     can answer it: nothing runs and the answer is review_failed, rather than
     executing without consent or recording a Deny nobody gave.
     """
+    from intergen.llm import bound_turn_stop
+    stop = bound_turn_stop()
+    if stop is not None and stop.is_set():
+        return REVIEW_ENDED
+    stop_kwargs = {} if stop is None else {"should_stop": stop.is_set}
     notify_send = shutil.which("notify-send")
     if notify_send is None:
         logger.warning(
@@ -389,7 +402,7 @@ def _prompt_review_libnotify(
         call, decision, source_attribution, excerpt, reasoning
     )
     try:
-        consent_dialog.run_bounded(
+        notice = consent_dialog.run_bounded(
             [
                 notify_send, "--app-name=intergen",
                 "--urgency=critical",
@@ -398,11 +411,14 @@ def _prompt_review_libnotify(
             ],
             timeout=5, capture_output=False, what="notify-send",
             consequence="it may still be running; not run",
+            **stop_kwargs,
         )
     except (subprocess.TimeoutExpired, OSError,
             consent_dialog.DialogNotTakenDown) as e:
         logger.error("notify-send failed: %s — not run, review failed", e)
         return REVIEW_FAILED
+    if notice is None:
+        return REVIEW_ENDED
     if not zenity_available:
         logger.warning(
             "zenity not installed — no interactive GUI consent path for held "
@@ -413,6 +429,8 @@ def _prompt_review_libnotify(
         return REVIEW_FAILED
     deadline = time.monotonic() + FALLBACK_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
+        if stop is not None and stop.is_set():
+            return REVIEW_ENDED
         if _session_active():
             logger.info(
                 "Session returned active for held action %s — re-prompting",
@@ -423,7 +441,10 @@ def _prompt_review_libnotify(
             )
             if zenity_result is not None:
                 return zenity_result
-        time.sleep(FALLBACK_POLL_INTERVAL_SECONDS)
+        if stop is None:
+            time.sleep(FALLBACK_POLL_INTERVAL_SECONDS)
+        elif stop.wait(FALLBACK_POLL_INTERVAL_SECONDS):
+            return REVIEW_ENDED
     logger.warning(
         "Review for %s expired after %ds — not run (RFC §7.2)",
         call.name, FALLBACK_TIMEOUT_SECONDS,
@@ -441,6 +462,9 @@ def prompt_review(
     """Top-level review prompt — routes to zenity modal or libnotify
     fallback per RFC §7 + §7.2.
     """
+    from intergen.llm import turn_ended
+    if turn_ended():
+        return REVIEW_ENDED
     if _session_active():
         # Log the path BEFORE the (synchronous, blocking) modal: a held action's
         # 3-button dialog blocks waiting for a click, so an after-the-fact log would

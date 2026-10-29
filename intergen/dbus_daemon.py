@@ -40,6 +40,7 @@ from intergen import dispatch_token, eval_consent, glass, package_record, privat
 # the daemon binds; a value the panel cannot use raises ValueError in words.
 from intergen.config import panel_address as _panel_address, panel_netloc
 from intergen.interfaces.dbus import InterGenDBusInterface
+from intergen.llm import TurnStop, bind_turn_stop, bound_turn_stop, unbind_turn_stop
 from intergen.interfaces.types import (
     AnswerLinkage,
     HardwareTierLevel,
@@ -73,6 +74,10 @@ INTROSPECTION_XML = f"""
   <interface name="{INTERFACE_NAME}">
     <method name="Ask">
       <arg direction="in" name="message" type="s"/>
+      <arg direction="out" name="response" type="s"/>
+    </method>
+    <method name="Stop">
+      <arg direction="in" name="ask_connection" type="s"/>
       <arg direction="out" name="response" type="s"/>
     </method>
     <method name="Escalate">
@@ -268,6 +273,7 @@ class InterGenDaemon(InterGenDBusInterface):
         # names (_serve_ask_off_the_loop).
         self._ask_workers_lock = threading.Lock()
         self._ask_workers_started = 0
+        self._ask_stops: dict[str, set[TurnStop]] = {}
         self._metrics = None
         self._events = None
         self._governance = None
@@ -362,7 +368,7 @@ class InterGenDaemon(InterGenDBusInterface):
             return verdict
         return _callback
 
-    def _serve_ask_off_the_loop(self, message: str, invocation) -> None:
+    def _serve_ask_off_the_loop(self, message: str, invocation, sender: str = "") -> None:
         """Serve one bus Ask on a worker thread; its reply returns on the loop.
 
         The whole turn - the routing, the model's call, the tools it runs under
@@ -377,12 +383,16 @@ class InterGenDaemon(InterGenDBusInterface):
         the thread that runs the loop.
         """
         from gi.repository import GLib
+        stop = TurnStop()
+        with self._ask_workers_lock:
+            self._ask_stops.setdefault(sender, set()).add(stop)
 
         def _reply(response: str) -> bool:
             invocation.return_value(GLib.Variant("(s)", (response,)))
             return GLib.SOURCE_REMOVE
 
         def _serve() -> None:
+            token = bind_turn_stop(stop)
             try:
                 response = self.ask(message)
             except Exception as exc:  # noqa: BLE001 - the caller must get a reply
@@ -395,12 +405,27 @@ class InterGenDaemon(InterGenDBusInterface):
                     "source": "error",
                     "handled": False,
                 })
+            finally:
+                unbind_turn_stop(token)
+                with self._ask_workers_lock:
+                    stops = self._ask_stops.get(sender)
+                    if stops is not None:
+                        stops.discard(stop)
+                        if not stops:
+                            del self._ask_stops[sender]
             GLib.idle_add(_reply, response)
 
         with self._ask_workers_lock:
             self._ask_workers_started += 1
             n = self._ask_workers_started
         threading.Thread(target=_serve, name=f"ask-{n}", daemon=True).start()
+
+    def stop(self, ask_connection: str) -> str:
+        """Request a stop for turns from the named session-bus connection."""
+        with self._ask_workers_lock:
+            stops = tuple(self._ask_stops.get(ask_connection, ()))
+        return json.dumps({"stopped": sum(
+            stop.cancel("stopped-by-user") for stop in stops)})
 
     def _serving_turn(self):
         """The router's turn lock for a turn's tail, or nothing when the
@@ -409,6 +434,25 @@ class InterGenDaemon(InterGenDBusInterface):
         return serving() if callable(serving) else contextlib.nullcontext()
 
     def ask(self, message: str) -> str:
+        """Serve a turn under one budget and one cancellation flag."""
+        bound = bound_turn_stop()
+        stop = bound if isinstance(bound, TurnStop) else TurnStop()
+        token = bind_turn_stop(stop)
+        budget = getattr(getattr(self, "_llm", None), "_turn_budget_seconds", 300)
+        if not isinstance(budget, (int, float)):
+            budget = 300
+        timer = threading.Timer(budget, stop.cancel, args=("timeout",))
+        timer.daemon = True
+        timer.start()
+        try:
+            return self._ask_turn(message, stop)
+        finally:
+            stop.finish()
+            timer.cancel()
+            stop.set()
+            unbind_turn_stop(token)
+
+    def _ask_turn(self, message: str, stop: TurnStop) -> str:
         """Process a user message and return the response."""
         self._requests_handled += 1
         log.info("Ask: %s", message[:100])
@@ -559,6 +603,17 @@ class InterGenDaemon(InterGenDBusInterface):
                             "M8-2: dispatch %s succeeded and the delivered answer is "
                             "wrong about it (%s) — not rewritten, see the glass row",
                             _tr.name, _reason)
+                # The timer and the person's stop share this boundary. An
+                # action already running reaches its own completion first;
+                # its recorded result stays on the reply.
+                reason = stop.finish()
+                if reason:
+                    response_text = stop.text
+                    result.source = reason
+                    result.handled = True
+                    _link = AnswerLinkage(kind="code", renderer=reason)
+                    glass.emit("delivery", reason, detail={
+                        "text": response_text, "tool_count": len(result.tool_results)})
                 # THE SINGLE WRITER ON THIS PATH. Record the DELIVERED answer
                 # in the conversation the next turn is assembled from, and in
                 # the verbatim transcript an ordinal question reads — the same
@@ -2317,6 +2372,7 @@ class InterGenDaemon(InterGenDBusInterface):
                 "endpoint": f"http://127.0.0.1:{port}/v1/chat/completions",
                 "tool_calling": self._llama is not None,
                 "temperature": self._config.get("llm.temperature", 0.6),
+                "turn_budget_seconds": self._config.get("llm.turn_budget_seconds", 300),
                 "top_p": self._config.get("llm.top_p", 0.8),
                 "top_k": self._config.get("llm.top_k", 20),
                 "max_tokens": self._config.get("llm.max_tokens", 4096),
@@ -3238,7 +3294,10 @@ class InterGenDaemon(InterGenDBusInterface):
                         # its reply posted back to this loop, so the bus is
                         # never held by a turn - a second Ask, a Status or a
                         # GetTier is dispatched while a model turn streams.
-                        self._serve_ask_off_the_loop(message, invocation)
+                        self._serve_ask_off_the_loop(message, invocation, sender)
+                    elif method_name == "Stop":
+                        response = self.stop(parameters.unpack()[0])
+                        invocation.return_value(GLib.Variant("(s)", (response,)))
                     elif method_name == "Escalate":
                         message = parameters.unpack()[0]
                         # Same anti-DoS size cap as Ask — the payload is shown in a

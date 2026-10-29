@@ -213,9 +213,9 @@ class ConsoleShell:
         @kb.add("c-c")
         def _(event: Any) -> None:
             if self._is_streaming:
-                self._is_streaming = False
-                self._streaming_buffer = ""
-                self._add_message("system", "[stream cancelled]", "")
+                asyncio.create_task(self._send_or_say(
+                    "Stop was not sent; the turn may still be running",
+                    lambda client: client.send({"type": "stop"})))
             else:
                 event.app.exit()
 

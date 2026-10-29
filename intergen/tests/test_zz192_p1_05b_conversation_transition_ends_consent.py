@@ -811,7 +811,7 @@ def _model_client(chat: _ChatServer, case: unittest.TestCase, cls=None):
     a request that escaped the stand-in could reach no chat server; no cloud
     escalation."""
     from intergen.llm import LLMRouter
-    patcher = mock.patch("urllib.request.urlopen", chat.urlopen)
+    patcher = mock.patch("intergen.llm._open_model_request", chat.urlopen)
     patcher.start()
     case.addCleanup(patcher.stop)
     case.addCleanup(chat.finish)
@@ -2491,7 +2491,7 @@ class AnEndedTurnsCloudRegenerationStopsWithinOneItem(unittest.TestCase):
         from intergen.interfaces.types import RouteResult
         from intergen.llm import LLMRouter
         chat = _ChatServerThatStopsListening(self.DRAFT, REGENERATED)
-        patcher = mock.patch("urllib.request.urlopen", chat.urlopen)
+        patcher = mock.patch("intergen.llm._open_model_request", chat.urlopen)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(chat.finish)

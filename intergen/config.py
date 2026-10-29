@@ -49,6 +49,8 @@ _DEFAULTS = {
         # 16 GB dGPU (the 9B Q4 serves ~5.9 GB; a 16k-token KV cache fits with room).
         "context_size": 16384,
         "request_timeout": 120,  # Reserved, not read from this configuration.
+        # One budget across queue waiting, generation and follow-up requests.
+        "turn_budget_seconds": 300,
     },
     # Scanner selection. depth, deep_scanner and qwen_model are read below;
     # the reserved controls are identified at their declarations. Changing a

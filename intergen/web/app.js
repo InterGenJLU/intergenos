@@ -86,6 +86,7 @@
     thinkingText: $('#thinking-indicator .thinking-text'),
     userInput: $('#user-input'),
     btnSend: $('#btn-send'),
+    btnStop: $('#btn-stop'),
     // The header thinking-mark was retired — the brand now lives in the window
     // titlebar and the in-chat thinking pill is the activity indicator. Stub it
     // so the existing mark-glow calls are harmless no-ops (no element to glow).
@@ -1019,6 +1020,8 @@
   // ends a turn.
   function stopThinking() {
     state.turnInFlight = false;
+    dom.btnStop.disabled = true;
+    dom.btnStop.classList.add('hidden');
     clearResponseTimeout();
     clearWorkCount();
     if (state.typeTimer) { clearInterval(state.typeTimer); state.typeTimer = null; }
@@ -1124,6 +1127,9 @@
         }
         send(msg);
         state.turnInFlight = true;
+        dom.btnStop.textContent = 'Stop';
+        dom.btnStop.disabled = false;
+        dom.btnStop.classList.remove('hidden');
         // Enter the THINKING state immediately: glow the mark + show the indicator.
         // The local 2B on this CPU can take many seconds before the first token, so
         // this feedback is what tells the user InterGen is working (not stuck).
@@ -1372,6 +1378,13 @@
   });
 
   dom.btnSend.addEventListener('click', sendMessage);
+  dom.btnStop.addEventListener('click', () => {
+    if (state.turnInFlight && state.ws && state.ws.readyState === WebSocket.OPEN) {
+      send({ type: 'stop' });
+      dom.btnStop.disabled = true;
+      dom.btnStop.textContent = 'Stopping…';
+    }
+  });
   dom.sidebarToggle.addEventListener('click', () => {
     dom.sidebar.classList.toggle('collapsed');
   });

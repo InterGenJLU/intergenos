@@ -57,7 +57,8 @@ from intergen import glass, image_ingress, safety, turn_work
 from intergen.governance import GovernanceEngine
 from intergen.private_state import config_dir_path
 from intergen.llm import (
-    LLMRouter, ModelBusy, bind_turn_stop, question_text, unbind_turn_stop)
+    LLMRouter, ModelBusy, TurnStop, TurnStopped, bind_turn_stop,
+    bound_turn_stop, question_text, turn_ended, unbind_turn_stop)
 from intergen.router import (
     ConversationRouter, RegenerationCalledATool, correct_identity_collision,
     regenerations_offered, render_system_reading, web_search_route_notice,
@@ -378,6 +379,7 @@ class ConnectionContext:
     # each new card and resolved without comparing ids, so one action's Approve
     # authorised a different action and the answered card was left orphaned.
     open_gates: dict[str, asyncio.Future] = field(default_factory=dict)
+    gate_stops: dict[str, threading.Event | None] = field(default_factory=dict)
     # Why a card stopped waiting, when something other than the person stopped
     # it, keyed by the same tool_call_id. The card's own resolution frame reads
     # it, so "denied" that the person did not type says what denied it; a
@@ -390,6 +392,8 @@ class ConnectionContext:
     #                                            receive loop so a gated turn can't
     #                                            block the loop from reading its own
     #                                            gate_decision — see _dispatch_loop)
+    turn_stop: TurnStop | None = None
+    turn_used_llm: bool = False
     # The turn's route() worker. It runs in a thread, so cancelling turn_task
     # does not stop it; a conversation boundary waits for it, or fences it off.
     route_worker: "asyncio.Future | None" = None
@@ -1446,6 +1450,7 @@ class WebServer:
         """
         handler_map: dict[str, Callable] = {
             "message": self._handle_client_message,
+            "stop": self._handle_stop,
             "gate_decision": self._handle_gate_decision,
             "switch_model": self._handle_switch_model,
             "slash_command": self._handle_slash_command,
@@ -1506,6 +1511,8 @@ class WebServer:
                             "give me just a moment."
                         ))
                         continue
+                    if msg_type == "message":
+                        ctx.turn_stop = TurnStop()
                     ctx.turn_task = asyncio.create_task(
                         self._run_turn(ctx, data) if msg_type == "message"
                         else self._run_frontier_escalate(ctx, data)
@@ -1547,6 +1554,51 @@ class WebServer:
 
     # -- Client→Server message handlers -------------------------------------
 
+    def _request_turn_stop(self, ctx: ConnectionContext, reason: str) -> bool:
+        stop = ctx.turn_stop
+        if stop is None or not stop.cancel(reason):
+            return False
+        # Withdraw pending review cards. A tool already executing finishes
+        # before the coroutine reaches its next cancellation boundary.
+        for call_id, future in list(ctx.open_gates.items()):
+            if ctx.gate_stops.get(call_id) is stop and not future.done():
+                ctx.gate_end_reasons[call_id] = reason
+                future.set_result("deny")
+        return True
+
+    async def _handle_stop(self, ctx: ConnectionContext, data: dict) -> None:
+        requested = self._request_turn_stop(ctx, "stopped-by-user")
+        await ctx.ws.send_json({"type": "stop_requested", "requested": requested})
+
+    async def _deliver_stopped_turn(self, ctx: ConnectionContext, data: dict,
+                                    turn_id: str, stop: TurnStop,
+                                    tool_results=()) -> None:
+        reason = stop.finish()
+        text = stop.text
+        self._router._append_history(data.get("content", ""), text,
+                                     state=ctx.conversation)
+        self._record_memory_turn(ctx, text, tool_results)
+        for result in tool_results:
+            await ctx.ws.send_json({
+                "type": "tool_executed", "tool_name": result.name,
+                "success": result.success, "executed": result.executed,
+                "summary": result.model_summary or result.content[:256],
+                "full_output": result.content,
+            })
+        glass.emit("delivery", reason, detail={
+            "text": text, "iface": "web", "tool_count": len(tool_results)})
+        await ctx.ws.send_json({
+            "type": "stream_end", "turn_id": turn_id, "full_response": text,
+            "source": reason, "used_llm": ctx.turn_used_llm,
+            "stats": {"tool_calls_count": len(tool_results)},
+            "replaced_streamed_text": True,
+            "replacement_reason": "The turn ended before its answer was complete.",
+        })
+        glass.emit("delivery", "final", detail={
+            "iface": "web", "text": text, "source": reason,
+            "answer_linkage": AnswerLinkage(kind="code", renderer=reason).as_detail()})
+        await self._persist_and_list(ctx)
+
     async def _run_turn(self, ctx: ConnectionContext,
                         data: dict[str, Any]) -> None:
         """Run a chat turn off the receive loop.
@@ -1566,13 +1618,21 @@ class WebServer:
         # was handed (glass.bind_context copies this task's context), so a call
         # still running when the turn ends closes its reply within one item
         # instead of keeping the chat server's one slot busy (llm.py).
-        _turn_stop = threading.Event()
+        _turn_stop = ctx.turn_stop
+        if _turn_stop is None or _turn_stop.completed:
+            _turn_stop = ctx.turn_stop = TurnStop()
         _turn_stop_token = bind_turn_stop(_turn_stop)
         # THE TURN'S WORK UNDER WAY, bound the same way: the route worker's
         # registry, model client and router mark the tool's work on it, and
         # the deadline below reads it (intergen.turn_work).
         ctx.turn_work = turn_work.TurnWork()
         _turn_work_token = turn_work.bind(ctx.turn_work)
+        ctx.turn_used_llm = False
+        loop = asyncio.get_running_loop()
+        budget = getattr(self._llm, "_turn_budget_seconds", 300)
+        if not isinstance(budget, (int, float)):
+            budget = 300
+        deadline = loop.call_later(budget, self._request_turn_stop, ctx, "timeout")
         try:
             # M1 Glass Pipeline: mint ONE turn id for the whole web turn and
             # bind it for the task's duration. Everything downstream — router
@@ -1596,7 +1656,11 @@ class WebServer:
                     "type": "turn_ack",
                     "turn_id": _gturn,
                 })
-                await self._handle_client_message(ctx, data)
+                try:
+                    await self._handle_client_message(ctx, data)
+                except TurnStopped as stopped:
+                    await self._deliver_stopped_turn(
+                        ctx, data, _gturn, _turn_stop, stopped.tool_results)
         except _CLIENT_GONE:
             logger.debug(
                 "Client %s disconnected mid-turn; turn abandoned.",
@@ -1636,6 +1700,8 @@ class WebServer:
             #
             # The turn's model calls are stopped first, and its stop unbound,
             # so the hook's own work is never taken for the ended turn's.
+            deadline.cancel()
+            _turn_stop.finish()
             _turn_stop.set()
             unbind_turn_stop(_turn_stop_token)
             turn_work.unbind(_turn_work_token)
@@ -2024,6 +2090,12 @@ class WebServer:
                 self._route_holder = None
                 self._route_lock.release()
 
+        if turn_ended():
+            raise TurnStopped(result.tool_results)
+        stop = bound_turn_stop()
+        if result.source not in ("llm_tools", "llm_freeform", "system_map"):
+            if isinstance(stop, TurnStop) and stop.finish():
+                raise TurnStopped(result.tool_results)
         # M3(i): a prefixed "yes" over a live offer routed the tail through the
         # pipeline; route() set the reminder on the result (web is decide_only, so
         # it is NOT inlined there). Fold it into the DELIVERED text for the
@@ -2827,6 +2899,7 @@ class WebServer:
         ended: list[str] = []
         for tool_call_id, future in list(ctx.open_gates.items()):
             ctx.open_gates.pop(tool_call_id, None)
+            ctx.gate_stops.pop(tool_call_id, None)
             if future.done():
                 continue
             ctx.gate_end_reasons[tool_call_id] = reason
@@ -3238,6 +3311,7 @@ class WebServer:
         # a claim, and it is now made where it is true: at the first real tool
         # call, in _process_llm_stream.
 
+        ctx.turn_used_llm = True
         collected_tokens: list[str] = []
         # Every reason the kept answer ends up differing from the text the
         # person watched arrive. The screens below may rewrite full_response
@@ -3326,7 +3400,11 @@ class WebServer:
                 search_ask=search_ask, turn_text=_gen_input, code_owned=_code_owned,
                 refusals_told=refusals_told,
             )
+            if turn_ended():
+                raise TurnStopped(tool_results)
         except ModelBusy as exc:
+            if turn_ended():
+                raise TurnStopped(tool_results)
             # Admission is a terminal answer from the client, not a failed
             # generation. It crosses the same frame boundary as an answer.
             text = str(exc)
@@ -4095,6 +4173,9 @@ class WebServer:
             kept_answer_reasons.append(
                 "a reminder about the offer you answered was added at the end")
 
+        stop = bound_turn_stop()
+        if isinstance(stop, TurnStop) and stop.finish():
+            raise TurnStopped(tool_results)
         # The single writer: record the DELIVERED answer in the router's
         # model-facing buffer — the same list the transcript pane and the
         # session file read — so the next turn's model sees what the user just
@@ -4262,6 +4343,9 @@ class WebServer:
         while True:
             item = await queue.get()
 
+            if turn_ended():
+                raise TurnStopped(tool_results)
+
             if item is sentinel:
                 break
 
@@ -4428,6 +4512,8 @@ class WebServer:
                                  "nothing was run"),
                     )
                 tool_results.append(tr)
+                if turn_ended():
+                    raise TurnStopped(tool_results)
 
                 # A SEARCH THE PERSON DID NOT ASK FOR: the registry held it and
                 # sent nothing. The person is offered it in the router's words,
@@ -4849,6 +4935,7 @@ class WebServer:
         # registration would otherwise find no open card.
         future = asyncio.get_running_loop().create_future()
         ctx.open_gates[tool_call_id] = future
+        ctx.gate_stops[tool_call_id] = bound_turn_stop()
 
         _timeout_reason = ""
         try:
@@ -4869,6 +4956,7 @@ class WebServer:
             # ended, its id may already belong to the next card.
             if ctx.open_gates.get(tool_call_id) is future:
                 del ctx.open_gates[tool_call_id]
+                ctx.gate_stops.pop(tool_call_id, None)
             # Popped here, on every exit, so a card whose task the boundary
             # cancels does not leave its reason behind on the connection.
             _end_reason = ctx.gate_end_reasons.pop(tool_call_id, "")
@@ -4987,6 +5075,7 @@ class WebServer:
         card. Best-effort: the review has failed either way."""
         async def _end() -> None:
             future = ctx.open_gates.pop(card_id, None)
+            ctx.gate_stops.pop(card_id, None)
             if future is None or future.done():
                 return
             ctx.gate_end_reasons[card_id] = _BRIDGE_DEADLINE_REASON

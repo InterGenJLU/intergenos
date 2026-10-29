@@ -11,6 +11,7 @@ class InterGenDBusInterface(ABC):
 
     Exposed methods (callable from GTK4 panel or CLI):
     - Ask(message) -> response
+    - Stop(ask_connection) -> JSON stop count
     - Status() -> JSON status string
     - GetTier() -> hardware tier info
 
@@ -24,6 +25,10 @@ class InterGenDBusInterface(ABC):
         This is the main entry point. Routes through the conversation
         router, executes tools, streams LLM responses.
         """
+
+    @abstractmethod
+    def stop(self, ask_connection: str) -> str:
+        """Stop turns belonging to the Ask connection's unique bus name."""
 
     @abstractmethod
     def status(self) -> str:

@@ -133,6 +133,55 @@ def daemon_has_owner() -> bool:
         return False
 
 
+def _stop_bus_ask(ask_bus):
+    """Send STOP on a separate connection while Ask is waiting for its reply."""
+    from gi.repository import Gio, GLib
+
+    address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None)
+    stop_bus = Gio.DBusConnection.new_for_address_sync(
+        address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+        Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+    try:
+        result = stop_bus.call_sync(
+            INTERGEN_BUS_NAME, INTERGEN_OBJ_PATH, INTERGEN_BUS_NAME, "Stop",
+            GLib.Variant("(s)", (ask_bus.get_unique_name(),)),
+            GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 5000, None)
+        return json.loads(result.unpack()[0])
+    finally:
+        stop_bus.close_sync(None)
+
+
+def _ask_with_stop(bus, call):
+    """Keep the main thread available for Control-C during the bus call."""
+    done = threading.Event()
+    values, failures = [], []
+
+    def serve():
+        try:
+            values.append(call())
+        except Exception as exc:
+            failures.append(exc)
+        finally:
+            done.set()
+
+    worker = threading.Thread(target=serve, name="console-ask", daemon=True)
+    worker.start()
+    while True:
+        try:
+            if done.wait(0.1):
+                break
+        except KeyboardInterrupt:
+            try:
+                _stop_bus_ask(bus)
+            except Exception as exc:
+                print(f"Stop could not reach InterGen: {exc}. Waiting for the Ask reply.",
+                      file=sys.stderr)
+    worker.join()
+    if failures:
+        raise failures[0]
+    return values[0]
+
+
 def try_dbus(method: str, *args: str, timeout_ms: int = 5000,
              failure: list | None = None) -> str | None:
     """Try to call a method on the InterGen D-Bus service.
@@ -151,7 +200,11 @@ def try_dbus(method: str, *args: str, timeout_ms: int = 5000,
         from gi.repository import Gio, GLib
 
         bus = Gio.bus_get_sync(Gio.BusType.SESSION)
-        if method in ("Ask", "Escalate"):
+        if method == "Ask":
+            from intergen.bus_progress import call as progress_call
+            return _ask_with_stop(
+                bus, lambda: progress_call(bus, method, args, timeout_ms))
+        if method == "Escalate":
             from intergen.bus_progress import call
             return call(bus, method, args, timeout_ms)
         result = bus.call_sync(

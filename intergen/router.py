@@ -77,8 +77,8 @@ from intergen.interfaces.provenance import (
     escalate_provenance,
 )
 from intergen.llm import (
-    ContextMessage, LLMRouter, ModelBusy, question_text,
-    system_prompt_char_budget)
+    ContextMessage, LLMRouter, ModelBusy, TurnStop, bound_turn_stop,
+    question_text, system_prompt_char_budget)
 from intergen.metrics import EventLogger, MetricsTracker
 from intergen.trace import get_tracer
 from intergen.safety import (
@@ -5748,6 +5748,13 @@ class ConversationRouter(RouterInterface):
                      review_callback: Callable[..., str] | None = None
                      ) -> RouteResult:
         """route() with the conversation already bound for this thread."""
+        stop = bound_turn_stop()
+        if stop is not None and stop.is_set():
+            reason = stop.reason if isinstance(stop, TurnStop) else "stopped"
+            return RouteResult(
+                text=stop.text if isinstance(stop, TurnStop) else "This turn has stopped.",
+                source=reason or "stopped", handled=True,
+                answer_linkage=AnswerLinkage(kind="code", renderer="stopped"))
         # Fail closed on an unnamed conversation. A router shared by several
         # frontends has no honest default: answering from whatever was bound
         # last would serve one person's turn with another person's history,

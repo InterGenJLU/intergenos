@@ -421,9 +421,14 @@ def run_review_dialog(
         logger.warning("consent dialog: could not build review spec (%s) — fallback", e)
         return None
 
-    from intergen.tool_registry import REVIEW_FAILED, REVIEW_TIMED_OUT
+    from intergen.tool_registry import REVIEW_ENDED, REVIEW_FAILED, REVIEW_TIMED_OUT
+    from intergen.llm import bound_turn_stop
 
-    code = _run_dialog(spec)
+    stop = bound_turn_stop()
+    stop_kwargs = {} if stop is None else {"should_stop": stop.is_set}
+    code = _run_dialog(spec, **stop_kwargs)
+    if code == WITHDRAWN:
+        return REVIEW_ENDED
     if code is None:
         return None
     if code == proto.EXIT_REVIEW_ALLOW_ONCE:

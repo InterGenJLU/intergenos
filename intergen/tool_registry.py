@@ -1298,7 +1298,7 @@ _REVIEW_NOT_DECIDED = {
                     "not be read"),
     REFUSED_WITHOUT_REVIEW: ("this machine refuses the action outright, so no "
                              "review card was raised"),
-    REVIEW_ENDED: ("the conversation it belonged to ended before anyone "
+    REVIEW_ENDED: ("the request it belonged to ended before anyone "
                    "answered its review card"),
 }
 
@@ -1317,7 +1317,7 @@ _NOT_RUN_WHY = {
                     "be read, so nothing ran."),
     REFUSED_WITHOUT_REVIEW: ("This machine refuses that action outright, so "
                              "nothing ran."),
-    REVIEW_ENDED: ("The conversation it belonged to ended before its review "
+    REVIEW_ENDED: ("The request it belonged to ended before its review "
                    "card was answered, so nothing ran."),
     NO_REVIEW_UI: ("There's no way to ask for your approval here, so nothing "
                    "ran."),
@@ -1828,6 +1828,17 @@ class ToolRegistry:
                 dur_ms=round((time.monotonic() - _t0) * 1000.0, 3))
             return result
 
+    @staticmethod
+    def _stopped_turn_result(call: ToolCall, provenance: str = "") -> ToolResult | None:
+        from intergen.llm import turn_ended
+        if not turn_ended():
+            return None
+        text = "This turn stopped before the action started; the action was not run."
+        return ToolResult(
+            call_id=call.call_id, name=call.name, content=text, success=False,
+            executed=False, outcome="turn_stopped", refusal=text,
+            effective_provenance=provenance)
+
     def _execute_impl(
         self,
         call: ToolCall,
@@ -1905,6 +1916,13 @@ class ToolRegistry:
             ingress_tracker = IngressTracker()
         if trust_state is None:
             trust_state = ConversationTrustState()
+
+        stopped = self._stopped_turn_result(call)
+        if stopped is not None:
+            self._audit_log_refusal(
+                call, ingress_tracker, stopped.refusal,
+                source_attribution=source_attribution, excerpt=excerpt)
+            return stopped
 
         tool = self._tools.get(tool_name)
         external_handler = self._external_handlers.get(tool_name)
@@ -2466,6 +2484,13 @@ class ToolRegistry:
             else:
                 user_outcome = "allowed_once"
 
+        stopped = self._stopped_turn_result(call, decision.effective_provenance.value)
+        if stopped is not None:
+            self._audit_log_decision(
+                call, decision, ingress_tracker, user_outcome=user_outcome,
+                exit_code=1, result_summary=stopped.refusal,
+                source_attribution=source_attribution, excerpt=excerpt)
+            return stopped
         # Execute path — dispatch to tool or external handler.
         # When decision.needs_pkexec is True AND the tool is a built-in
         # (external handlers cannot route through pkexec — they live in

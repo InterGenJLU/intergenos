@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import http.client
 import inspect
 import json
+import math
 import socket
 import logging
 import re
@@ -77,6 +79,135 @@ def bound_turn_stop() -> "threading.Event | None":
     """The stop bound in this context, or None when the caller bound nothing.
     Work that hands it on is given its is_set, which holds on any thread."""
     return _TURN_STOP.get()
+
+
+class TurnStop(threading.Event):
+    """One cancellation flag and its first cause, shared by a served turn."""
+
+    def __init__(self):
+        super().__init__()
+        self._reason_lock = threading.Lock()
+        self.reason = ""
+        self.completed = False
+
+    def cancel(self, reason: str) -> bool:
+        with self._reason_lock:
+            if self.completed or self.is_set():
+                return False
+            self.reason = reason
+            self.set()
+            return True
+
+    def finish(self) -> str:
+        with self._reason_lock:
+            self.completed = True
+            return self.reason
+
+    @property
+    def text(self) -> str:
+        if self.reason == "timeout":
+            return "This turn reached its time limit and has stopped. Please try a shorter request."
+        return "Stopped at your request. Any action already running finished at its next safe boundary."
+
+
+class TurnStopped(Exception):
+    """The turn ended at a boundary before the next operation."""
+
+    def __init__(self, tool_results=()):
+        super().__init__("The turn stopped.")
+        self.tool_results = tuple(tool_results)
+
+
+def _open_model_request(request, *, timeout):
+    """Open a request whose socket can be interrupted even before headers.
+
+    A streaming loop cannot inspect a stop flag while blocked in an HTTP
+    read. These per-request stdlib handlers retain that request's socket and
+    shut it down when its turn ends. No process-global opener is changed.
+    The monitor ends with the reply, including failed opens.
+    """
+    stop = bound_turn_stop()
+    if stop is None:
+        return urllib.request.urlopen(request, timeout=timeout)
+    if stop.is_set():
+        raise TurnStopped()
+    finished = threading.Event()
+    sockets = []
+    socket_lock = threading.Lock()
+
+    def interrupt():
+        with socket_lock:
+            for sock in sockets:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    # A response already closed its socket before the stop.
+                    pass
+
+    def connected(sock):
+        with socket_lock:
+            sockets.append(sock)
+        if stop.is_set():
+            interrupt()
+
+    class HTTPConnection(http.client.HTTPConnection):
+        def connect(self):
+            super().connect()
+            connected(self.sock)
+
+    class HTTPSConnection(http.client.HTTPSConnection):
+        def connect(self):
+            super().connect()
+            connected(self.sock)
+
+    class HTTPHandler(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(HTTPConnection, req)
+
+    class HTTPSHandler(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(HTTPSConnection, req)
+
+    def monitor():
+        while not finished.wait(0.05):
+            if stop.is_set():
+                interrupt()
+                return
+
+    watcher = threading.Thread(target=monitor, name="model-request-stop", daemon=True)
+    watcher.start()
+
+    def finish():
+        finished.set()
+        watcher.join()
+
+    try:
+        response = urllib.request.build_opener(HTTPHandler(), HTTPSHandler()).open(
+            request, timeout=timeout)
+    except BaseException:
+        finish()
+        raise
+
+    class Reply:
+        def __getattr__(self, name):
+            return getattr(response, name)
+
+        def __iter__(self):
+            return iter(response)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+
+        def close(self):
+            try:
+                response.close()
+            finally:
+                finish()
+
+    return Reply()
 
 
 def cloud_contract_gap(adapter: Any) -> str | None:
@@ -665,6 +796,11 @@ class LLMRouter(LLMInterface):
         # ingests rare, but the timeout must still outlast one so a reply is
         # never truncated to nothing.
         self._request_timeout = config.get("request_timeout", 300)
+        # The next whole minute above the measured 246 s slowest turn.
+        # This is a turn budget, shared by its requests and its queue wait.
+        self._turn_budget_seconds = float(config.get("turn_budget_seconds", 300))
+        if not math.isfinite(self._turn_budget_seconds) or self._turn_budget_seconds <= 0:
+            raise ValueError("turn_budget_seconds must be a finite positive number")
         # THE MODEL SLOT (F-D): one generation at a time from this process,
         # whichever surface asks - the bus's worker turns and the panel's
         # streams share it. The server has one slot and queued a second
@@ -917,11 +1053,19 @@ class LLMRouter(LLMInterface):
                 self._model_waiters += 1
         if not held:
             try:
-                held = slot.acquire(timeout=self._request_timeout)
+                deadline = time.monotonic() + self._request_timeout
+                while not held and not turn_ended():
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    held = slot.acquire(timeout=min(0.05, remaining))
             finally:
                 with self._model_admission_lock:
                     self._model_waiters -= 1
         if not held:
+            if turn_ended():
+                yield False
+                return
             glass.emit("model", "slot_timeout", detail={
                 "endpoint": self._endpoint, "call_id": call_id,
                 "waited_s": self._request_timeout})
@@ -988,6 +1132,9 @@ class LLMRouter(LLMInterface):
         _call_id = glass.model_request(self._endpoint, payload, _body)
         with self._the_model_slot(_call_id) as _held:
             if not _held:
+                if turn_ended():
+                    self._note_stopped(0)
+                    return
                 self._record_a_model_call_that_got_no_response(
                     ModelSlotNotFreed(), call_id=_call_id)
                 return
@@ -997,8 +1144,11 @@ class LLMRouter(LLMInterface):
                     data=_body,
                     headers={"Content-Type": "application/json"},
                 )
-                response = urllib.request.urlopen(req, timeout=self._request_timeout)
+                response = _open_model_request(req, timeout=self._request_timeout)
             except Exception as e:
+                if turn_ended():
+                    self._note_stopped(0)
+                    return
                 self._record_a_model_call_that_got_no_response(e, call_id=_call_id)
                 return
             self.note_transport_ok()
@@ -1053,12 +1203,18 @@ class LLMRouter(LLMInterface):
                         _pieces.append(_tok)
                         yield _tok
                 except Exception as e:
+                    if turn_ended():
+                        self._note_stopped(len(_pieces))
+                        return
                     if _first:
                         self._record_a_model_call_that_got_no_response(
                             e, what="stream read")
                     else:
                         _complete(error=e)
                     raise
+                if turn_ended():
+                    self._note_stopped(len(_pieces))
+                    return
                 # A STREAM THE SERVER CLOSED BEFORE FINISHING IT is the same failure
                 # arriving without an exception: the transport reads a chunked reply
                 # cut short as an ordinary end (see StreamEndedEarly). It is recorded
@@ -1186,6 +1342,9 @@ class LLMRouter(LLMInterface):
         _call_id = glass.model_request(self._endpoint, payload, _body)
         with self._the_model_slot(_call_id) as _held:
             if not _held:
+                if turn_ended():
+                    self._note_stopped(0)
+                    return
                 self._record_a_model_call_that_got_no_response(
                     ModelSlotNotFreed(), call_id=_call_id)
                 return
@@ -1195,7 +1354,7 @@ class LLMRouter(LLMInterface):
                     data=_body,
                     headers={"Content-Type": "application/json"},
                 )
-                response = urllib.request.urlopen(req, timeout=self._request_timeout)
+                response = _open_model_request(req, timeout=self._request_timeout)
             except urllib.error.HTTPError as e:
                 # The error holds the open 400 response; it is closed on every
                 # way out of this handler, the retry and a raise alike, rather
@@ -1216,8 +1375,11 @@ class LLMRouter(LLMInterface):
                                 data=_body,
                                 headers={"Content-Type": "application/json"},
                             )
-                            response = urllib.request.urlopen(req, timeout=self._request_timeout)
+                            response = _open_model_request(req, timeout=self._request_timeout)
                         except Exception as e2:
+                            if turn_ended():
+                                self._note_stopped(0)
+                                return
                             # The retry after a context overflow is still a model call
                             # that got no response, and it is recorded as one.
                             self._record_a_model_call_that_got_no_response(
@@ -1231,6 +1393,9 @@ class LLMRouter(LLMInterface):
                 finally:
                     e.close()
             except Exception as e:
+                if turn_ended():
+                    self._note_stopped(0)
+                    return
                 self._record_a_model_call_that_got_no_response(
                     e, what="tool request", call_id=_call_id)
                 return
@@ -1310,6 +1475,9 @@ class LLMRouter(LLMInterface):
 
             try:
                 for raw_line in response:
+                    if turn_ended():
+                        self._note_stopped(len(_served))
+                        return
                     if not raw_line:
                         continue
                     line_str = raw_line.decode("utf-8").strip()
@@ -1417,6 +1585,9 @@ class LLMRouter(LLMInterface):
                         logger.debug("Skipping malformed SSE chunk: %s", e)
                         continue
 
+                if turn_ended():
+                    self._note_stopped(len(_served))
+                    return
                 # A stream the server closed before finishing it is recorded as
                 # stream() records it (see StreamEndedEarly): no_response when
                 # nothing had arrived, otherwise the complete row names the failure.
@@ -1510,6 +1681,9 @@ class LLMRouter(LLMInterface):
                 # complete row with the failure named. A failure raised after the
                 # complete row (the call had finished; what failed is the handling
                 # of its result) writes nothing more — complete is written once.
+                if turn_ended():
+                    self._note_stopped(len(_served))
+                    return
                 if _first:
                     self._record_a_model_call_that_got_no_response(
                         e, what="tool stream read")
@@ -2348,8 +2522,11 @@ class LLMRouter(LLMInterface):
                     data=_body,
                     headers={"Content-Type": "application/json"},
                 )
-                response = urllib.request.urlopen(req, timeout=self._request_timeout)
+                response = _open_model_request(req, timeout=self._request_timeout)
             except Exception as e:
+                if turn_ended():
+                    self._note_stopped(0)
+                    return None
                 logger.warning("continue_after_tool_call timed out or failed: %s", e)
                 return None
 
@@ -2360,6 +2537,14 @@ class LLMRouter(LLMInterface):
                         self._note_stopped(len(tokens))
                         return None
                     tokens.append(_tok)
+                if turn_ended():
+                    self._note_stopped(len(tokens))
+                    return None
+            except Exception:
+                if turn_ended():
+                    self._note_stopped(len(tokens))
+                    return None
+                raise
             finally:
                 response.close()
 
@@ -3119,7 +3304,7 @@ class LLMRouter(LLMInterface):
         # (a screen capture), under the request's own limit: one request whose
         # reply arrives whole (turn_work).
         with turn_work.under_way(None, self._request_timeout, turn_work.PICTURE), \
-                urllib.request.urlopen(req, timeout=self._request_timeout) as resp:
+                _open_model_request(req, timeout=self._request_timeout) as resp:
             body = json.loads(resp.read().decode("utf-8"))
         text = ((body.get("choices") or [{}])[0].get("message") or {}).get("content")
         if not isinstance(text, str):
