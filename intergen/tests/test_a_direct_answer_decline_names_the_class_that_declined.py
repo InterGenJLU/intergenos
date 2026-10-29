@@ -5,10 +5,11 @@
 A direct-answer class that matches a question can decline it without running
 anything: a memory question scoped to one program, a bare "And memory?" with
 no question before it, a probe whose command this machine does not have, an
-ordinal question about a turn the conversation does not hold. Each class
-writes its verdict to the glass; the stage's declined row did not read it,
-and read "no direct-answer class matched" whenever no probe ran, so the
-record denied the match the class had just recorded.
+ordinal question about a turn the conversation does not hold, a battery whose
+reading failed, a security question none of whose readings could be taken.
+The first four classes wrote their verdict to the glass and the last two
+wrote none; the stage's declined row read no verdict, and read "no direct-
+answer class matched" whenever no probe ran, so the record denied the match.
 
 THE TEST THAT FINDS THIS CLASS: each of those questions on the bus and the
 panel, read on the direct_answer row of the turn's path against the class's
@@ -75,6 +76,10 @@ CASES = [
                  "no_command", id="probe_unavailable"),
     pytest.param("what was my first question", "declined_no_such_turn", None,
                  id="no_such_turn"),
+    pytest.param("what's my battery level", "probe_unavailable",
+                 "no_battery_reading", id="battery_unread"),
+    pytest.param("how secure is my machine?", "probe_unavailable",
+                 "no_posture_reading", id="posture_list_unread"),
 ]
 
 
@@ -83,16 +88,33 @@ CASES = [
 def test_a_class_that_matched_and_ran_nothing_says_so(
         surface, question, verdict, condition, shipped_registry, state,
         monkeypatch):
-    if condition == "no_command":
-        import intergen.router as router_module
+    import intergen.router as router_module
+    read = []  # the readings a class without a verdict of its own took
+
+    def unread(*_args):
+        read.append(condition)
+        return None
+    if condition in ("no_command", "no_posture_reading"):
         monkeypatch.setattr(router_module, "_readonly_command_available",
                             lambda command: False)
+    if condition == "no_battery_reading":
+        # The sysfs read failed: _read_battery_state's None.
+        monkeypatch.setattr(router_module.ConversationRouter,
+                            "_read_battery_state", unread)
+    if condition == "no_posture_reading":
+        # No reading can be taken and no probe runs: the dispatched readings
+        # find no command, and the read ones read nothing.
+        for name in ("_posture_secure_boot", "_posture_apparmor",
+                     "_posture_pending_updates", "_posture_render_listeners"):
+            monkeypatch.setattr(router_module, name, unread)
     row = _row(surface, question, state)
     verdicts = _class_verdicts(state)
     problems = []
+    if condition in ("no_battery_reading", "no_posture_reading") and not read:
+        problems.append("the case did not reach the class: no reading was taken")
     if [v.get("verdict") for v in verdicts] != [verdict]:
-        problems.append(f"the case did not reach the class: the glass holds "
-                        f"{verdicts}")
+        problems.append(f"the class recorded {verdicts!r}, not the verdict "
+                        f"{verdict!r}")
     if row.get("outcome") != "declined":
         problems.append(f"the direct_answer row is {row.get('outcome')}")
     reason = row.get("reason") or ""

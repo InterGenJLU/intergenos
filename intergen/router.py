@@ -7779,6 +7779,9 @@ class ConversationRouter(RouterInterface):
                     # Composed from a direct sysfs read in code — no dispatch.
                     linkage=AnswerLinkage(kind="code", renderer="sysfs_probe"),
                     deliver=deliver)
+            self._direct_declined({
+                "class": "local", "intent": "battery",
+                "verdict": "probe_unavailable"})
             # A sysfs read error: fall through honestly.
             return None if deliver else _NO_READING
         posture = self._try_direct_posture(text, t0, deliver=deliver)
@@ -7957,6 +7960,9 @@ class ConversationRouter(RouterInterface):
                 else:
                     failed.extend(self._failed_probe_runs(since))
             if not taken and not failed:
+                self._direct_declined({
+                    "class": "local", "intent": "security_posture",
+                    "verdict": "probe_unavailable"})
                 return None if deliver else _NO_READING
             # The failed probe's line is the command and the tool's own words.
             lines = taken + [
