@@ -151,10 +151,10 @@ STRONG_BAND = STRONG_BAND_REFUSE + STRONG_BAND_SERVE
 # serves them, and that gap is reported in every run rather than exempted away.
 STRONG_BAND_UNSEPARABLE = {
     "how do I use this":
-        "content words {use}; 'use' appears in 6 of 414 triggers, so a trigger "
+        "content words {use}; 'use' appears in 6 of 436 triggers, so a trigger "
         "supplies 1/1 of the query and the score is 1.0",
     "how does this work":
-        "content words {does, work}; both appear in triggers (13 and 9 of 414), "
+        "content words {does, work}; both appear in triggers (15 and 11 of 436), "
         "so a trigger supplies 2/2 and the score is 1.0",
 }
 
@@ -166,7 +166,7 @@ def _make_live_embedder():
     """The daemon's own embedding transport, batched, with a per-run cache.
 
     The cache is what makes the embedding reference affordable: the held-out
-    population rebuilds the corpus 306 times, and without it the same 414
+    population rebuilds the corpus 331 times, and without it the same 436
     trigger texts would be re-embedded on every rebuild. Each distinct text is
     sent to the real server exactly once; the corpus code that consumes the
     vectors is untouched."""

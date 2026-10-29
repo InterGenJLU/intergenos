@@ -93,10 +93,12 @@ STRONG_THRESHOLD = 0.82
 # instead of cosine, and a machine has been observed serving on that path. Its
 # floors were originally chosen; these are read off the corpus itself.
 #
-# CALIBRATION (measured 2026-08-06 against the shipped corpus — 160 entries,
-# 414 triggers; harness: scripts/howto-keyword-calibration.py, which reproduces
-# every figure here):
-#   * POSITIVES — 306 held-out-trigger queries: each of the 306 triggers
+# CALIBRATION (re-run 2026-10-29 against the shipped corpus — 162 entries,
+# 436 triggers; harness: scripts/howto-keyword-calibration.py, which reproduces
+# every keyword-path figure here. The healthy-path figures, and those named as
+# the first measurement's, come from the first run, 2026-08-06, against 160
+# entries and 414 triggers):
+#   * POSITIVES — 331 held-out-trigger queries: each of the 331 triggers
 #     belonging to an entry with two or more phrasings, removed from the index
 #     and then asked. The corpus demonstrably covers each one, so each must be
 #     served. Their query-normalized overlap runs 0.0-1.0, median 0.5.
@@ -112,23 +114,25 @@ STRONG_THRESHOLD = 0.82
 #     0.5 among those that clear the overlap floor, while the positives sit at
 #     median 1.0 with a 5th percentile of 0.5. KEYWORD_MIN_KNOWN_SHARE is the
 #     lowest value that clears every measured negative.
-#   * At these two floors: 238/306 positives served (77.8%) and 0/20 negatives,
-#     against 133/306 (43.5%) and 1/20 for the previous single chosen floor of
-#     0.5 on a Jaccard score — the earlier floor both refused most questions
-#     the corpus covers AND served the hardest negative, because 0.5 was
-#     exactly that negative's score and the gate admits equality.
+#   * At these two floors: 249/331 positives served (75.2%) and 0/20 negatives.
+#     The first measurement found 238/306 (77.8%) and 0/20, against 133/306
+#     (43.5%) and 1/20 for the previous single chosen floor of 0.5 on a
+#     Jaccard score — the earlier floor both refused most questions the corpus
+#     covers AND served the hardest negative, because 0.5 was exactly that
+#     negative's score and the gate admits equality.
 #   * Each floor is the LOWEST value that clears every measured negative: the
 #     off-corpus negatives peak at 0.3333 and the next positive score above
 #     that is 0.4, so any floor in (0.3333, 0.4] gives identical verdicts and
 #     0.34 is the one written down. Same rule for the strong floor below.
 #   * MEASURED AGAINST THE HEALTHY PATH, which is what the degraded path stands
-#     in for: run through the live embedding server, the same 306 positives are
-#     served 277 times (90.5%). The keyword floors above agree with the
-#     embedding path's served/refused verdict on 249/306 (81.4%), and that is
-#     the maximum available — agreement is flat at 249 for every floor up to
-#     0.4 and falls away above it. So the floor that the off-corpus negatives
-#     force from below is also the floor that agrees best with the healthy
-#     path; the two criteria pick the same number rather than trading off.
+#     in for: run through the live embedding server, the first measurement's
+#     306 positives are served 277 times (90.5%). The keyword floors above
+#     agree with the embedding path's served/refused verdict on 249/306
+#     (81.4%), and that is the maximum available — agreement is flat at 249
+#     for every floor up to 0.4 and falls away above it. So the floor that the
+#     off-corpus negatives force from below is also the floor that agrees best
+#     with the healthy path; the two criteria pick the same number rather than
+#     trading off.
 #   * One measured disagreement runs the OTHER way and is a finding about the
 #     embedding floor, not this one: the embedding path SERVES the gym-
 #     membership negative (cosine 0.8480 against DEFAULT_THRESHOLD 0.72) while
@@ -139,15 +143,18 @@ STRONG_THRESHOLD = 0.82
 # question the corpus answers from a question that merely reuses its words. It
 # reliably rejects a query whose subject the corpus has never heard of, which is
 # the off-corpus case; it does not certify that a served answer is the BEST one
-# in the corpus. Entry selection on this path is measured at 50.8% exact-entry
-# (against 71.1% for the embedding path on the same queries), and the gap is
-# dominated by the corpus carrying several entries that teach the same task —
-# "how do I take a screenshot" exists twice, under two ids, in two domain files.
-# Serving either is a correct answer; the measurement counts only one of them as
-# exact, so 50.8% is a floor on how often this path is right, not a ceiling.
-# These figures describe that calibration's original candidate selection.
-# Weak candidates now also need a shared subject before ranking and admission;
-# the measured score floors themselves remain unchanged.
+# in the corpus. Entry selection on this path is measured at 54.6% exact-entry
+# (136 of the 249 served; 50.8% at the first measurement, against 71.1% for the
+# embedding path on the same queries). Part of the gap is the corpus carrying
+# more than one entry for a task: serving either is a correct answer, and the
+# measurement counts only one of them as exact, so the exact-entry share is a
+# floor on how often this path is right, not a ceiling. The commonest misses at
+# the re-run are a neighbouring task's entry: held out, five "remove" phrasings
+# are served the install entry and three "install" phrasings the remove entry.
+# The first measurement read the original candidate selection. Weak candidates
+# now also need a shared subject before ranking and admission, and the re-run's
+# figures are read through that selection; the measured score floors
+# themselves remain unchanged.
 KEYWORD_THRESHOLD = 0.34
 KEYWORD_MIN_KNOWN_SHARE = 0.60
 # The keyword-scale counterpart of STRONG_THRESHOLD, measured the same way
