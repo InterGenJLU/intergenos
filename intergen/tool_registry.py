@@ -608,6 +608,19 @@ def _no_argv_sentence(name: str, args: dict[str, Any]) -> str | None:
     return None
 
 
+def _write_target_state(target: Path) -> str | None:
+    """What a write's target names when its card is drawn: None when nothing
+    is there, "directory", "file" (anything else that is there), or "unknown"
+    when it could not be looked at."""
+    try:
+        st = os.lstat(target)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError:
+        return "unknown"
+    return "directory" if stat_module.S_ISDIR(st.st_mode) else "file"
+
+
 def describe_call(tool_call: "ToolCall",
                   tool: "BaseTool | None" = None) -> ActDescription:
     """THE description of a call's act, derived from the argv the tool's own
@@ -698,9 +711,36 @@ def describe_call(tool_call: "ToolCall",
             target = dispatch_token.resolved_for_a_write(named)
         except Exception as exc:  # noqa: BLE001 — the tool's own refusal path
             return ActDescription("", (), root, f"{type(exc).__name__}: {exc}")
+        # The act as the tool will do it, from what is at the target now: a
+        # card never says "if it exists" about a file the tool can see.
         size = len(str(args.get("content", "") or ""))
-        sentence = (f"Write {size} character{'' if size == 1 else 's'} to "
-                    f"{target}, replacing its content if it exists")
+        chars = f"{size} character{'' if size == 1 else 's'}"
+        there = _write_target_state(target)
+        if there == "directory":
+            return ActDescription(
+                "", (), root,
+                f"{target} is a directory, not a file, so nothing can be "
+                f"written to it; nothing was proposed")
+        if args.get("create_only"):
+            if there == "file":
+                return ActDescription(
+                    "", (), root,
+                    f"{target} already exists, and a create never replaces a "
+                    f"file; nothing was proposed")
+            sentence = (f"Create the new file {target} with {chars}; a file "
+                        f"already there is refused, never replaced")
+        elif there is None:
+            sentence = f"Write {chars} to {target}, a new file"
+        elif there == "unknown":
+            sentence = (f"Write {chars} to {target}; whether a file is already "
+                        f"there could not be checked, and one that is will "
+                        f"have its content replaced")
+        elif size == 0:
+            sentence = (f"Write {chars} to {target}; this file exists and will "
+                        f"be emptied")
+        else:
+            sentence = (f"Write {chars} to {target}; this file exists and its "
+                        f"content will be replaced")
         if args.get("create_dirs"):
             sentence += "; missing parent directories are created"
         return ActDescription(sentence + ".", (), root)

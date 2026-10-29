@@ -7,6 +7,7 @@ from __future__ import annotations
 import difflib
 import logging
 import os
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -112,6 +113,18 @@ AI_IMMUTABLE_PREFIXES = (
     "/usr/share/gnome-shell/extensions/intergen@intergenos.org/",
     "/usr/bin/intergen-model-setup-runner",
 )
+
+
+def _already_there(path: Path) -> str | None:
+    """What a create finds at `path` before its open: "a directory", "a file"
+    (anything else that is there), or None when nothing is, or when it could
+    not be looked at. Only the refusal's words rest on this; the exclusive open
+    is what keeps a create from replacing anything."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return None
+    return "a directory" if stat.S_ISDIR(st.st_mode) else "a file"
 
 
 def _is_sensitive_prefix(path: Path) -> bool:
@@ -277,6 +290,14 @@ class WriteFileTool(BaseTool):
                         "description": "Create parent directories if they don't exist.",
                         "default": False,
                     },
+                    "create_only": {
+                        "type": "boolean",
+                        "description": (
+                            "Create a NEW file only: a path that is already "
+                            "there is refused and left exactly as it is, "
+                            "never replaced or emptied."),
+                        "default": False,
+                    },
                 },
                 "required": ["path", "content"],
             },
@@ -316,6 +337,7 @@ class WriteFileTool(BaseTool):
         path_str = arguments.get("path", "")
         content = arguments.get("content", "")
         create_dirs = arguments.get("create_dirs", False)
+        create_only = bool(arguments.get("create_only", False))
 
         # A write refused before anything is written ran nothing: each refusal
         # below is told in its own words (`refusal`), or by its outcome, never
@@ -404,9 +426,17 @@ class WriteFileTool(BaseTool):
                          f"a direct write"),
             )
 
+        # A create names a new file: whatever is already at the path is refused
+        # here in its own words, and by the exclusive open below if it appeared
+        # after this look. A create has no old content to diff.
+        if create_only:
+            there = _already_there(path)
+            if there is not None:
+                return self._refused_create(path, there)
+
         # Generate diff for existing files
         diff_text = ""
-        if path.exists():
+        if not create_only and path.exists():
             try:
                 # Reading the old bytes to build a diff is a read like any
                 # other, and the diff is handed straight back to the model, so
@@ -476,12 +506,25 @@ class WriteFileTool(BaseTool):
         # runner the open, like the diff read above, is of the path exactly as
         # it was resolved and checked here, or nothing is written
         # (dispatch_token.PathNotOpenedAsChecked).
+        # A create's open is exclusive, so a path that is there by now is
+        # refused by the open itself and never emptied.
+        flags = os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC
+        if create_only:
+            flags |= os.O_EXCL
         try:
             fd = dispatch_token.opened_refusing_install_secrets(
-                path, os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, made=made)
+                path, flags, made=made)
             with os.fdopen(fd, "w") as handle:
                 os.ftruncate(handle.fileno(), 0)
                 handle.write(content)
+        except FileExistsError as e:
+            if create_only:
+                return self._refused_create(path, "a file")
+            return ToolResult(
+                call_id="", name=self.name,
+                content=f"Write failed: {e}",
+                success=False,
+            )
         except dispatch_token.InstallSecretRefused as refused:
             # The open refuses before any byte is written, and removes a file
             # it created for the refused write (opened_refusing_install_secrets).
@@ -516,6 +559,21 @@ class WriteFileTool(BaseTool):
             call_id="", name=self.name,
             content=result_text,
             success=True,
+        )
+
+    def _refused_create(self, path: Path, there: str) -> ToolResult:
+        """A create refused because `there` ("a directory" or "a file") is
+        already at its path; nothing was opened or written."""
+        words = (f"{str(path)!r} is a directory, not a new file"
+                 if there == "a directory" else
+                 f"{str(path)!r} already exists, and a create never replaces "
+                 f"a file")
+        return ToolResult(
+            call_id="", name=self.name,
+            content=f"Refused: {words}; nothing was written.",
+            success=False,
+            executed=False, outcome="path_refused",
+            refusal=f"{words}; nothing was written",
         )
 
     def classify_safety(self, arguments: dict[str, Any]) -> SafetyTier:

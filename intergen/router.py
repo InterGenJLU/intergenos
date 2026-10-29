@@ -1991,6 +1991,55 @@ def _default_saved_name(low: str) -> str:
     return ("script.txt" if "script" in low else "draft.txt")
 
 
+# The sentence's own punctuation after a path an ask names ("… at /tmp/notes.txt."
+# or "… in /tmp?") is not part of the path.
+_ASK_TRAILING_PUNCT = ".,;:!?)"
+
+
+def _create_refusal(path: str, reason: str, words: str) -> dict:
+    """A create refused in the code's own words: no tool, nothing staged."""
+    return {"tool": None, "args": None, "display": path, "label": None,
+            "refusal": words, "reason": reason}
+
+
+def _create_offer_or_refusal(path: str, name: str | None,
+                             spelled_as_directory: bool) -> dict | None:
+    """The staged create of the one new file an ask names, or its refusal.
+
+    `path` is the path the ask gave; `name`, when the ask also named the file,
+    is placed inside it unless the path already ends in that name. A path that
+    is already there is refused — a directory cannot be created as a file, and
+    a file would be emptied by the create's empty write — so nothing a yes could
+    approve replaces anything. The staged write carries create_only, so the
+    tool's own open refuses a path that appears between this check and the
+    approval. None when the name and the path disagree (a file path that is not
+    the named file): the ask is left to the model, itself gated."""
+    path = os.path.normpath(path)
+    if name and os.path.basename(path) != name:
+        if os.path.lexists(path) and not os.path.isdir(path):
+            return _create_refusal(
+                path, "not_a_directory",
+                f"{path} is a file, not a directory, so {name} can't be "
+                f"created inside it. Nothing was staged.")
+        if not os.path.lexists(path) and "." in os.path.basename(path):
+            return None
+        path = os.path.join(path, name)
+    elif spelled_as_directory or os.path.isdir(path):
+        return _create_refusal(
+            path, "directory",
+            f"{path} is a directory, so it can't be created as a new file. "
+            f"Name the file to create in it, for example a file called "
+            f"notes.txt in {path}. Nothing was staged.")
+    if os.path.lexists(path):
+        return _create_refusal(
+            path, "exists",
+            f"{path} already exists, and creating a file never replaces or "
+            f"empties one. Nothing was staged.")
+    return {"tool": "write_file",
+            "args": {"path": path, "content": "", "create_only": True},
+            "display": path, "label": f"Create file {path}"}
+
+
 def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None,
                                  home: str | None = None) -> dict | None:
     """M8-4: detect a create/save ask and return a STAGED-offer spec, or None.
@@ -2010,15 +2059,29 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
         rest = dm.group(3) or ""
         nm = re.search(r"\b(?:named?|called)\s+(.+)", rest)
         names: list[str] | None = None
+        parent = home
         if nm:
-            # Drop a trailing "in my home folder / in ~/…" location clause.
+            # A trailing "in my home folder / in ~/… / in /…" location clause is
+            # where the directories go, never dropped: "a folder called work in
+            # /tmp" is /tmp/work. It is read from the ask as typed, so a path
+            # keeps its case.
             listspec = re.split(r"\s+in\s+(?:my\s+)?(?:home|~|/)", nm.group(1))[0]
             names = _expand_named_list(listspec)
+            tail = re.search(r"\b(?:named?|called)\s+.+?(\s+in\s+(?:my\s+)?"
+                             r"(?:home|~|/).*)$", user_input, re.IGNORECASE)
+            if tail:
+                parent, _applied = _dir_parent_from_tail(
+                    tail.group(1).rstrip(_ASK_TRAILING_PUNCT), home)
         if not names:
             return None
-        paths = [os.path.join(home, n) for n in names]
+        if os.path.lexists(parent) and not os.path.isdir(parent):
+            return _create_refusal(
+                parent, "not_a_directory",
+                f"{parent} is a file, not a directory, so no folder can be "
+                f"created inside it. Nothing was staged.")
+        paths = [os.path.join(parent, n) for n in names]
         cmd = "mkdir -p " + " ".join(shlex.quote(p) for p in paths)
-        label = (f"Create {len(paths)} directories in {home}" if len(paths) > 1
+        label = (f"Create {len(paths)} directories in {parent}" if len(paths) > 1
                  else f"Create directory {paths[0]}")
         return {"tool": "run_command", "args": None, "display": cmd, "label": label}
 
@@ -2044,19 +2107,23 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
     # 2) FILE create at an explicit path → a gated write_file offer (empty create).
     #    Yields to branch 3 when a prior draft is being SAVED ("save this text to a
     #    file called notes.txt") — that carries the draft CONTENT, not an empty create.
+    #    A create names one NEW file. When the ask names the file too, the path it
+    #    gives is the directory the file goes in ("a file called notes.txt in /tmp"
+    #    is /tmp/notes.txt, never /tmp), and a path already there is refused in the
+    #    code's own words (_create_offer_or_refusal), never staged as a create.
     if ("file" in low and _FILE_CREATE_VERB_RE.search(low)
             and not (prior_draft and _SAVE_DRAFT_RE.search(low))):
+        nmatch = _FILE_NAME_RE.search(user_input)
+        name = (nmatch.group(1) or nmatch.group(2)) if nmatch else None
         pm = _FILE_PATH_RE.search(user_input)
         if pm:
-            raw = pm.group(1)
+            raw = pm.group(1).rstrip(_ASK_TRAILING_PUNCT)
             if raw.startswith("~"):
                 path = os.path.join(home, raw[1:].lstrip("/"))
             else:
                 path = raw
             if os.path.isabs(path):
-                return {"tool": "write_file",
-                        "args": {"path": path, "content": ""},
-                        "display": path, "label": f"Create file {path}"}
+                return _create_offer_or_refusal(path, name, raw.endswith("/"))
         # 2b) FILE create by NAME with no explicit path ("create a file called
         #     report.md in my home folder") → a gated write_file offer at a SENSIBLE
         #     DEFAULT location (home, or an explicit location tail per wave 5). The
@@ -2066,16 +2133,14 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
         #     path/"as <name>", which masked this natural phrasing). Empty create —
         #     no content is described, so the file is created empty (same as an
         #     explicit-path empty create), the action landing only through the gate.
-        nmatch = _FILE_NAME_RE.search(user_input)
-        if nmatch:
-            name = nmatch.group(1) or nmatch.group(2)
+        if name:
             parent, default_applied = _dir_parent_from_tail(
                 user_input[nmatch.end():], home)
-            path = os.path.join(parent, name)
-            return {"tool": "write_file",
-                    "args": {"path": path, "content": ""},
-                    "display": path, "label": f"Create file {path}",
-                    "default_applied": default_applied}
+            spec = _create_offer_or_refusal(os.path.join(parent, name), None,
+                                            False)
+            if spec is not None and spec.get("tool"):
+                spec["default_applied"] = default_applied
+            return spec
 
     # 3) SAVE the prior assistant draft to a file → a gated write_file offer. Reused
     #    single-turn by _maybe_stage_generate_and_save (a "write X and save it" whose
@@ -2111,6 +2176,14 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
             # write another, and the consent gate can only confirm what it is
             # shown.
             path = os.path.normpath(path)
+            if os.path.isdir(path):
+                # A directory is no file to save into: the save could never
+                # complete, so it is refused here rather than offered.
+                return _create_refusal(
+                    path, "directory",
+                    f"{path} is a directory, so the draft can't be saved as "
+                    f"it. Name the file to save it to, for example notes.txt "
+                    f"in {path}. Nothing was staged.")
         else:
             path = os.path.join(home, _default_saved_name(low))
             default_applied = "home"
@@ -7245,6 +7318,21 @@ class ConversationRouter(RouterInterface):
         spec = detect_file_lifecycle_intent(user_input, prior_draft=prior_draft)
         if spec is None:
             return None
+        if spec.get("refusal"):
+            # A create at a path that cannot be the new file is told in the
+            # code's own words and nothing is staged, so no yes can empty what
+            # is already there.
+            line = spec["refusal"]
+            glass.emit("decision", "file_lifecycle_refusal", detail={
+                "display": spec["display"], "reason": spec.get("reason")})
+            result = RouteResult(text=line, source="file_lifecycle_refusal",
+                                 handled=True,
+                                 answer_linkage=AnswerLinkage(
+                                     kind="code",
+                                     renderer="file_create_refusal"))
+            self._append_history(user_input, line)
+            self._record(result, t0, "file_lifecycle_refusal")
+            return result
         self._stage_single_offer(action=(
             spec["display"], spec["tool"], user_input, spec["args"]))
         line = self._file_offer_line(spec["label"])
