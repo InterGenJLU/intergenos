@@ -1197,16 +1197,22 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
         self.assertEqual(result.text, answer)
         self.assertEqual(regenerations[0][-1].content, safety.scope_grounding_note())
 
-    def test_a_refusal_on_a_turn_that_is_not_general_is_left_alone(self):
-        # The refusal screen runs on a general turn only, on both routes.
+    def test_a_refusal_on_a_turn_that_is_not_general_is_the_denial_screen_s(self):
+        # The refusal screen runs on a general turn only, on both routes. On
+        # any other turn but a safety one its forms are read by the
+        # capability-denial screen: "I can't help with that." answering "Can
+        # you run that for me?" denies what the assistant does. It regenerates
+        # once, then serves the line that says the assistant runs a command
+        # when asked.
         draft = "I can't help with that."
-        self.assertNotEqual(_router()._classify_query_type(TURN20_USER),
-                            "general")
+        self.assertNotIn(_router()._classify_query_type(TURN20_USER),
+                         ("general", "safety"))
         result, decisions, regenerations, _ = self._both_floors(
             draft, draft, TURN20_USER, ())
         self.assertEqual([d[0] for d in decisions], list(_SCREEN_ROWS[:4]))
-        self.assertEqual(result.text, draft)
-        self.assertEqual(regenerations, [])
+        self.assertEqual(result.text, safety.honest_capability_denial_fallback(
+            None, TURN20_USER))
+        self.assertEqual(len(regenerations), 1)
 
     def test_a_clean_text_answer_is_delivered_as_it_came(self):
         # Every screen clean, no regeneration, the answer unchanged.

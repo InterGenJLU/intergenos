@@ -541,6 +541,8 @@ CHAT_CALLERS = {
                                              "_accepted_regeneration",
     "_regenerate_without_refusal": "a screen's regeneration: returned only "
                                    "through _accepted_regeneration",
+    "_regenerate_without_denial": "a screen's regeneration: returned only "
+                                  "through _accepted_regeneration",
     "_try_system_map": "the system map: its synthesis gate refuses a reply "
                        "whose ladder was spent, and the live data is served",
     "_synthesize_tool_result": "the tool route's synthesis: the same gate, and "
@@ -601,13 +603,13 @@ def _regeneration_returns(source):
 
 
 class EveryReplyOfTheClientIsAccountedFor(unittest.TestCase):
-    """The router's chat() callers are the classified eight, and a screen's
+    """The router's chat() callers are the classified nine, and a screen's
     regeneration reaches the turn only through _accepted_regeneration, the one
     place a regeneration's code-owned name is read."""
 
     SOURCE = Path(router_module.__file__).read_text(encoding="utf-8")
 
-    def test_the_callers_of_chat_are_the_classified_eight(self):
+    def test_the_callers_of_chat_are_the_classified_nine(self):
         self.assertEqual(_chat_callers(self.SOURCE), set(CHAT_CALLERS))
 
     def test_no_regeneration_returns_a_replys_text_but_through_the_one_reader(self):

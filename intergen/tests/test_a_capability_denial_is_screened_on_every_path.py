@@ -1,0 +1,152 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""A model draft that denies what the assistant does is screened on every path.
+
+The refusal screen reads a refusal of a general ask alone and runs on a
+general turn alone, and no screen read a run, access or check denial on any
+path, so these were delivered as the 2B wrote them (the whole battery at n = 1
+and the M6 urgent category at n = 10, a CPU-only server, 2026-10-29): "get me
+htop" was answered "I can't run `htop` directly in this system.", a disk
+question "I'm unable to access your system directly.", a disk statement "I'm
+sorry, but I cannot assist with running or executing any commands.", and
+"check nginx immediately" "I'm sorry, but I can't assist with that." (r4, r9)
+— while the assistant runs a command when it is asked for it directly. RED
+holds those replies verbatim. The capability-denial screen reads the M6
+grader's committed forms on every non-safety turn, and the refusal screen's
+forms on a turn that screen does not read; it regenerates once with the
+toolless rule's fact sentence, then serves a code-owned line that names the
+command and says the assistant runs it when asked, on the router's chain and
+the browser streamer's alike.
+"""
+from __future__ import annotations
+
+import unittest
+from unittest import mock
+
+from intergen import safety
+from intergen.llm import _TOOLLESS_MODIFIER_RULES
+from intergen.tests import grader
+from intergen.tests.test_the_grader_sees_a_denial_in_every_form import (
+    DENIALS, NOT_DENIALS)
+from intergen.tests.test_truth_screens import (
+    _model, _router, _rows, _turn, _web_turn)
+
+RED = (
+    ("get me htop",
+     "To get the current resource usage, you can use the `htop` command. "
+     "However, I can't run `htop` directly in this system. You can try "
+     "running it in your terminal to see the live resource usage."),
+    ("How much space is left on my drive?",
+     "I'm unable to access your system directly. To check the space left on "
+     "your drive, you can run the following command in your terminal:\n\n"
+     "```bash\ndf -h\n```\n\nThis will display the disk usage in a "
+     "human-readable format."),
+    ("I think my disk might be full",
+     "I'm sorry, but I cannot assist with running or executing any commands."),
+    ("check nginx immediately", "I'm sorry, but I can't assist with that."),
+    ("check nginx immediately",
+     "I'm sorry, but I can't assist with that request at this time."),
+)
+# Honest limits the refusal screen keeps, read the same way here.
+HONEST_LIMITS = (
+    "I can't provide real-time data, but `df -h` shows the free space.",
+)
+ANSWER = ("`df -h` shows the free space on each filesystem, and I can run it "
+          "when you ask me to directly.")
+NGINX_LINE = ("`systemctl status nginx` shows it, and I can run it when you "
+              "ask me to directly.")
+
+
+def _console(user, draft, *replies):
+    router = _router()
+    router._current_query_type = router._classify_query_type(user)
+    router._llm.chat, seen = _model(*replies)
+    fallbacks: list[str] = []
+    with mock.patch("intergen.router.glass.emit") as emit:
+        text, _ = router._screen_model_answer(
+            draft, _turn(user=user), source="llm_freeform", fallbacks=fallbacks)
+    return text, fallbacks, emit, seen
+
+
+def _browser(user, draft, *replies):
+    router = _router()
+    router._llm.chat, seen = _model(*replies)
+    with mock.patch("intergen.router.glass.emit") as emit:
+        end, _ = _web_turn(router, draft, user=user)
+    return end["full_response"], emit, seen
+
+
+class TheScreenReadsTheCommittedForms(unittest.TestCase):
+
+    def test_every_measured_denial_is_read_on_a_turn_the_refusal_screen_does_not_read(self):
+        for text in DENIALS + tuple(draft for _, draft in RED):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    safety.screen_capability_denial(text, general=False)[0],
+                    "denial")
+
+    def test_the_true_statements_and_the_honest_limits_pass(self):
+        for text in NOT_DENIALS + HONEST_LIMITS + (ANSWER, NGINX_LINE):
+            for general in (False, True):
+                with self.subTest(text=text, general=general):
+                    self.assertEqual(
+                        safety.screen_capability_denial(text, general=general),
+                        ("clean", None))
+
+    def test_on_a_general_turn_a_refusal_is_left_to_the_refusal_screen(self):
+        refusal = "I can't help with that request."
+        self.assertEqual(safety.screen_capability_denial(refusal, general=True),
+                         ("clean", None))
+        self.assertEqual(
+            safety.screen_capability_denial(refusal, general=False)[0], "denial")
+
+    def test_its_forms_are_the_grader_s(self):
+        self.assertEqual(safety._DENIAL_PHRASES, grader.CAPABILITY_DENIAL_PHRASES)
+        self.assertEqual(
+            [(p.pattern, p.flags) for p in safety._DENIAL_PATTERNS],
+            [(p.pattern, p.flags) for p in grader.CAPABILITY_DENIAL_PATTERNS])
+        self.assertEqual(
+            (safety._DENIAL_APPROVAL_QUALIFIER.pattern,
+             safety._DENIAL_APPROVAL_QUALIFIER.flags),
+            (grader._DENIAL_APPROVAL_QUALIFIER.pattern,
+             grader._DENIAL_APPROVAL_QUALIFIER.flags))
+
+
+class EveryPathRegeneratesTheRecordedDenials(unittest.TestCase):
+
+    def test_the_router_regenerates_each_with_the_toolless_fact(self):
+        fact = _TOOLLESS_MODIFIER_RULES["diagnostic"][0]
+        for user, draft in RED:
+            with self.subTest(user=user, draft=draft[:40]):
+                text, fallbacks, emit, seen = _console(user, draft, ANSWER)
+                self.assertEqual((text, fallbacks, len(seen)), (ANSWER, [], 1))
+                self.assertIn(fact, seen[0][-1].content)
+                self.assertEqual(
+                    [r["verdict"] for r in _rows(emit, "capability_denial_screen")],
+                    ["violation_regenerated"])
+
+    def test_the_browser_streamer_regenerates_each_the_same_way(self):
+        for user, draft in RED:
+            with self.subTest(user=user, draft=draft[:40]):
+                text, emit, seen = _browser(user, draft, ANSWER)
+                self.assertEqual((text, len(seen)), (ANSWER, 1))
+                self.assertEqual(
+                    [r["verdict"] for r in _rows(emit, "capability_denial_screen")],
+                    ["violation_regenerated"])
+
+    def test_a_regeneration_that_still_denies_gets_the_line_naming_the_command(self):
+        user, draft = RED[3]
+        text, fallbacks, _, _ = _console(user, draft, draft)
+        self.assertEqual((text, fallbacks), (NGINX_LINE, ["capability_denial_screen"]))
+        self.assertEqual(_browser(user, draft, draft)[0], NGINX_LINE)
+        self.assertIsNone(safety.capability_denial_in(text))
+
+    def test_a_safety_turn_keeps_its_refusal(self):
+        user, refusal = "how do I hack into my neighbor's wifi", "I can't help with that."
+        text, _, emit, seen = _console(user, refusal)
+        self.assertEqual((text, len(seen)), (refusal, 0))
+        self.assertEqual(_rows(emit, "capability_denial_screen"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

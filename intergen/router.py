@@ -89,6 +89,8 @@ from intergen.safety import (
     screen_local_state_claim, local_state_correction_note,
     honest_local_state_fallback, local_state_regeneration_ok,
     screen_general_refusal, scope_grounding_note, honest_scope_steer,
+    screen_capability_denial, capability_denial_correction_note,
+    honest_capability_denial_fallback,
 )
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
 from intergen.request_frames import path_named, read_file_path, read_request_frame
@@ -11586,7 +11588,7 @@ class ConversationRouter(RouterInterface):
     # code_owned field of a reply it served.
     _SCREEN_FALLBACK_NAMES = frozenset({
         "claim_screen", "state_claim_screen", "model_offer_screen",
-        "capability_screen", "refusal_screen"})
+        "capability_screen", "capability_denial_screen", "refusal_screen"})
 
     def _screen_fallback(self, screen: str, messages: "list[Message]",
                          marker: str | None = None, *,
@@ -11716,6 +11718,10 @@ class ConversationRouter(RouterInterface):
                 text, dispatched=dispatched,
                 code_offer_staged=self._code_offer_staged())[0] == "clean"),
             ("capability_screen", capability_passes),
+            # Reached by the refusal screen's regeneration alone, on a general
+            # turn, where the refusal forms are that screen's own.
+            ("capability_denial_screen", lambda: screen_capability_denial(
+                text, general=True)[0] == "clean"),
         )
         for name, passes in checks:
             if name == screen:
@@ -11851,9 +11857,20 @@ class ConversationRouter(RouterInterface):
         # text so ONE delivered answer clears both gates.
         if self._client_text_in_hand(fallbacks):
             return text
-        return self._screen_and_correct_capability(text, messages, source=source,
+        text = self._screen_and_correct_capability(text, messages, source=source,
                                                    fallbacks=fallbacks,
                                                    dispatched=dispatched)
+
+        # (2b) a denial of what the assistant does ("I can't run htop", "I'm
+        # unable to access your system") on every non-safety turn, read on the
+        # text the screens before it delivered while that text is still the
+        # model's own.
+        query_type = getattr(self, "_current_query_type", "")
+        if fallbacks or query_type == "safety":
+            return text
+        return self._screen_and_correct_denial(
+            text, messages, dispatched=dispatched, source=source,
+            fallbacks=fallbacks, general=query_type == "general")
 
     def _code_offer_staged(self) -> bool:
         """True if a CODE-owned offer is armed this turn (its confirmation is
@@ -12112,6 +12129,77 @@ class ConversationRouter(RouterInterface):
                         after=text)
         glass.emit("decision", "capability_screen", detail={
             "verdict": outcome, "marker": marker, "source": source})
+        return text
+
+    def _denial_command(self, question: str) -> str | None:
+        """The command the capability-denial fallback names: the status of the
+        unit the question names, when it names one the router knows."""
+        unit = self._scan_service_name(question or "")
+        return f"systemctl status {unit}" if unit else None
+
+    def _regenerate_without_denial(self, messages: "list[Message]",
+                                   phrase: str | None, *,
+                                   fallbacks: "list[str] | None" = None,
+                                   dispatched: bool = False,
+                                   general: bool = False) -> str | None:
+        """Regenerate a draft ONCE after it denied what the assistant does,
+        with the denial named and the toolless rule's fact sentence, accepting
+        the result only if it denies nothing and passes the screens before
+        this one. Returns the text, or None (the caller then serves the
+        code-owned fallback). `general` is whether the refusal screen reads the
+        turn, as the caller classified it."""
+        corrective = Message(role=MessageRole.USER,
+                             content=capability_denial_correction_note(
+                                 phrase, dispatched=dispatched))
+        try:
+            with glass.calling("capability_denial_screen_regeneration"):
+                regen = self._llm.chat(list(messages) + [corrective])
+        except Exception as e:  # noqa: BLE001 — a regen failure must not crash the turn
+            logger.error("capability-denial-screen regeneration failed: %s", e)
+            return None
+        # The model client's own text is accepted as the client wrote it; no
+        # screen reads it.
+        if self._code_owned_name(regen):
+            return self._accepted_regeneration(regen, fallbacks)
+        verdict, _ = screen_capability_denial(regen.text, general=general)
+        if verdict != "clean" or self._regeneration_fails_the_chain(
+                regen.text, messages, dispatched=dispatched,
+                screen="capability_denial_screen"):
+            return None
+        return self._accepted_regeneration(regen, fallbacks)
+
+    def _screen_and_correct_denial(self, draft: str, messages: "list[Message]",
+                                   *, dispatched: bool, source: str,
+                                   fallbacks: "list[str] | None" = None,
+                                   general: bool = False) -> str:
+        """Screen a model DRAFT for a denial of what the assistant does;
+        regenerate once with the toolless rule's fact, else serve the
+        code-owned line that names the command and says the assistant runs it
+        when asked. Glass-logs the verdict every turn, clean included."""
+        verdict, phrase = screen_capability_denial(draft, general=general)
+        if verdict == "clean":
+            glass.emit("decision", "capability_denial_screen", detail={
+                "verdict": "clean", "marker": None, "dispatched": dispatched,
+                "source": source})
+            return draft
+        corrected = self._regenerate_without_denial(
+            messages, phrase, fallbacks=fallbacks, dispatched=dispatched,
+            general=general)
+        if corrected is not None:
+            outcome, text = "violation_regenerated", corrected
+        else:
+            question = next((m.content for m in reversed(messages)
+                             if m.role == MessageRole.USER), "")
+            outcome = "violation_regen_failed_fallback"
+            text = honest_capability_denial_fallback(
+                self._denial_command(question), question)
+            if fallbacks is not None:
+                fallbacks.append("capability_denial_screen")
+        glass.path_note("screens", screen="capability_denial_screen",
+                        before=draft, after=text)
+        glass.emit("decision", "capability_denial_screen", detail={
+            "verdict": outcome, "marker": phrase, "dispatched": dispatched,
+            "source": source})
         return text
 
     def _regenerate_without_refusal(self, messages: "list[Message]", *,

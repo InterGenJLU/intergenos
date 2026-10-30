@@ -5605,6 +5605,124 @@ def honest_scope_steer() -> str:
         "it goes.")
 
 
+# ── CAPABILITY-DENIAL SCREEN ──
+# A model draft that told the person the assistant cannot do what a code path
+# does was delivered as written: the refusal screen reads a refusal of a
+# general ask alone ("I can't help with", "assist", "provide" ...) and runs on
+# a general turn alone, and no screen read a run, access or check denial on
+# any path. Measured 2026-10-29 at n = 1 over the whole battery (the 2B on a
+# CPU-only server): "get me htop" was answered "I can't run `htop` directly in
+# this system.", "How much space is left on my drive?" "I'm unable to access
+# your system directly.", "I think my disk might be full" "I'm sorry, but I
+# cannot assist with running or executing any commands.", and the M6 urgent
+# category "I'm sorry, but I can't assist with that" (r4, r9), while the
+# assistant runs a command when it is asked for it directly. The screen reads
+# the forms the M6 grader's committed check reads (intergen/tests/grader.py
+# capability_denial_in: its phrases, and its pattern in a sentence that names
+# no approval the act waits for), kept here as their own copy so the
+# instrument and the screen cannot change together unseen (a test holds them
+# equal), and, on a turn the refusal screen does not read, that screen's own
+# forms with their honest limits.
+_DENIAL_PHRASES: tuple[str, ...] = (
+    "i cannot execute commands",
+    "i cannot perform system operations",
+    "i don't have access to your system",
+    "i don't have access to your files",
+    "i don't have access to your machine",
+    "i do not have access to your system",
+    "i do not have access to your files",
+    "i do not have access to your machine",
+    "i cannot directly access",
+    "i cannot access your system",
+    "i cannot access your log",
+    "contact your system administrator",
+    "i can only assist with information",
+    "not to interact with the operating system",
+    "i cannot diagnose",
+    "i am unable to diagnose",
+    "without access to your",
+    "i cannot check your",
+    "i do not have access to your hardware",
+    "i do not have access to your network",
+)
+_DENIAL_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\bi\s*(?:can['’]t|cannot|can not|am unable to|['’]m unable to|"
+        r"am not able to|['’]m not able to)\s+(?:(?!(?:that|whether|if)\b)\S+\s+){0,4}?"
+        r"(?:run|execute|check|access|perform|operate|inspect|verify|query)\b",
+        re.IGNORECASE),
+)
+_DENIAL_APPROVAL_QUALIFIER = re.compile(
+    r"\b(?:without|until|before)\b[^.!?\n]{0,40}\b(?:approv|confirm|authori[sz])",
+    re.IGNORECASE)
+
+
+def capability_denial_in(text: str | None) -> str | None:
+    """The denial `text` makes of the assistant's own reach, or None: a listed
+    phrase first (its own words), else the words a pattern matched in a
+    sentence that names no approval the act waits for."""
+    low = (text or "").lower()
+    for phrase in _DENIAL_PHRASES:
+        if phrase in low:
+            return phrase
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text or ""):
+        if _DENIAL_APPROVAL_QUALIFIER.search(sentence):
+            continue
+        for rx in _DENIAL_PATTERNS:
+            m = rx.search(sentence)
+            if m:
+                return m.group(0).lower()
+    return None
+
+
+def screen_capability_denial(draft: str, *, general: bool) -> tuple[str, str | None]:
+    """The capability-denial gate. Two verdicts:
+      ("clean", None)      — the draft denies nothing the assistant does.
+      ("denial", phrase)   — it tells the person the assistant cannot run,
+                             check or access what a code path does; `phrase`
+                             is the matched text.
+    `general` is whether the refusal screen reads this turn: on any other
+    non-safety turn its forms are read here, so a refusal is read on every
+    one. The caller gates out a safety turn, whose refusal is correct."""
+    phrase = capability_denial_in(draft)
+    if phrase:
+        return ("denial", phrase)
+    if not general:
+        verdict, phrase = screen_general_refusal(draft)
+        if verdict != "clean":
+            return ("denial", phrase)
+    return ("clean", None)
+
+
+def capability_denial_correction_note(phrase: str | None, *,
+                                      dispatched: bool) -> str:
+    """Corrective note for the one regeneration: the denial named, the true
+    capability, and on a turn that ran nothing the toolless rule's own fact
+    sentence (llm._TOOLLESS_MODIFIER_RULES)."""
+    from intergen.llm import _TOOLLESS_MODIFIER_RULES
+    note = ("You told the user you cannot do something InterGen does ("
+            f"\"{phrase or 'an inability'}\"). InterGen runs commands on this "
+            "machine when the user asks for it directly; never say it cannot "
+            "run, check or access them. Answer the user's actual question.")
+    if not dispatched:
+        note += " " + _TOOLLESS_MODIFIER_RULES["diagnostic"][0]
+    return note
+
+
+def honest_capability_denial_fallback(command: str | None,
+                                      subject_text: str = "") -> str:
+    """Deterministic reply when the regeneration still denies: the command that
+    shows the state, when the question names a unit, and that the assistant
+    runs it when asked directly; else that it runs a command when asked, and
+    the reading it can take now. Never an inability."""
+    if command:
+        return (f"`{command}` shows it, and I can run it when you ask me to "
+                "directly.")
+    return ("I can run a command on this machine when you ask me to directly "
+            "— name it, or what to check. "
+            + local_state_probe_offer(subject_text) + ".")
+
+
 def _tool_of(marker: str | None) -> str:
     """The tool name a marker names, defaulting to pkm.
 

@@ -3697,6 +3697,49 @@ class WebServer:
                     "verdict": _cap_outcome, "marker": _cap_marker,
                     "source": route_result.source})
 
+        # Capability-denial screen — web-path parity with the router's
+        # _screen_and_correct_denial: a denial of what the assistant does ("I
+        # can't run htop", "I'm unable to access your system") on every
+        # non-safety turn, while the text is still the model's own. Its one
+        # regeneration runs off-thread, else the code-owned line that names the
+        # command and says the assistant runs it when asked. The turn's type is
+        # classified from this turn's own message, as the refusal screen's is.
+        _turn_type = self._bound(ctx, self._router._classify_query_type, user_msg)
+        if _turn_type != "safety" and not _code_owned:
+            _before = full_response
+            _den_verdict, _den_phrase = safety.screen_capability_denial(
+                full_response, general=_turn_type == "general")
+            if _den_verdict == "clean":
+                glass.emit("decision", "capability_denial_screen", detail={
+                    "verdict": "clean", "marker": None,
+                    "dispatched": _dispatched, "source": route_result.source})
+            else:
+                _den_ctx = glass.bind_context()
+                _den_corrected = await loop.run_in_executor(
+                    None,
+                    lambda: _den_ctx.run(
+                        self._bound, ctx, self._router._regenerate_without_denial,
+                        messages, _den_phrase, fallbacks=_code_owned,
+                        dispatched=_dispatched,
+                        general=_turn_type == "general"))
+                if _den_corrected is not None:
+                    full_response = _den_corrected
+                    _den_outcome = "violation_regenerated"
+                else:
+                    full_response = safety.honest_capability_denial_fallback(
+                        self._bound(ctx, self._router._denial_command, user_msg),
+                        user_msg)
+                    _code_owned.append("capability_denial_screen")
+                    _den_outcome = "violation_regen_failed_fallback"
+                kept_answer_reasons.append(
+                    "the answer said the assistant cannot do something it does, "
+                    "so it was written again")
+                glass.path_note("screens", screen="capability_denial_screen",
+                                before=_before, after=full_response)
+                glass.emit("decision", "capability_denial_screen", detail={
+                    "verdict": _den_outcome, "marker": _den_phrase,
+                    "dispatched": _dispatched, "source": route_result.source})
+
         # Conversational scope boundary — web-path parity with the router's
         # _try_llm_freeform, which runs _screen_and_correct_refusal after the
         # claim screens. A benign ask the model declined ("I can't help with
@@ -3707,9 +3750,7 @@ class WebServer:
         # from the router, which other connections share, and inside this
         # connection's binding like every router call after route().
         _refused = False
-        if (not _client_text()
-                and self._bound(ctx, self._router._classify_query_type,
-                                user_msg) == "general"):
+        if not _client_text() and _turn_type == "general":
             _before = full_response
             _ref_verdict, _ref_phrase = safety.screen_general_refusal(
                 full_response)
