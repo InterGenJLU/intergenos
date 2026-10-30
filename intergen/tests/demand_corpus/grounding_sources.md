@@ -67,12 +67,12 @@ The dispatchable tool surface: `intergen/tool_registry.py` (`_PRIVILEGED_TOOLS`,
 their action enums / safety tiers). Grounds the per-tool capability + dispatch-ask cells.
 
 ## `intergen-readonly-state-map`
-`intergen/data/readonly-state-map.json` — the 16 read-only system-state classes
+`intergen/data/readonly-state-map.json` — the 22 read-only system-state classes
 (disk-space, memory, cpu-info, gpu, kernel, hostname, uptime, printers, processes, …),
 each with its probing command + `question_examples`. Grounds the state-question cells.
 
 ## `intergen-howto-corpus`
-`intergen/data/howto/*.json` — the 15 howto domains / 160 entries, each with `triggers`
+`intergen/data/howto/*.json` — the 15 howto domains / 162 entries, each with `triggers`
 (example phrasings) and an optional teach-then-offer `action`. Grounds the teach-vs-act cells.
 
 ## `intergen-capability-surface`

@@ -11,7 +11,7 @@ users actually ask") is authored separately; the two merge into ONE bank.
 
 Derived-from-code, by construction: every seed here is read at generation
 time from the intergen package's own ground-truth data files —
-  - intergen/data/readonly-state-map.json   (the 16 readonly-state classes)
+  - intergen/data/readonly-state-map.json   (the 22 readonly-state classes)
   - intergen/data/howto/*.json              (the 15 howto domains / 162 entries)
   - intergen/data/capability-surface.json   (pkm subcommands + the 9 tools)
   - the tool matrix (interfaces + tool_registry classification)
