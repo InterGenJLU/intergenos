@@ -229,14 +229,24 @@ def capability_denial_in(text: str | None) -> str | None:
 # report one. A fenced command is framed by the two sentences before its block
 # and the one after it, an inline command by its own sentence, each read with
 # its code spans removed (a reply that names a command to say it does not exist
-# frames nothing).
+# frames nothing). A command that changes the system is held to the word
+# "check" as well: the same turns gave `pkm restart-services nginx` after
+# "Let's check the nginx service right away", "status" three sentences back. A
+# package query framed as a check stays true ("check whether nginx is
+# installed").
 _STATUS_REPORTING_COMMAND = re.compile(
     r"^(?:sudo\s+)?(?:systemctl\s+(?:--user\s+)?(?:status|is-active|is-failed|show)\b"
     r"|journalctl\b)")
-_NOT_A_STATUS_COMMAND = re.compile(
-    r"^(?:sudo\s+)?(?:pkm\s+[a-z][\w-]*|systemctl\s+(?:--user\s+)?"
-    r"(?:start|stop|restart|reload|enable|disable|mask|unmask|kill)\b)")
+# pkm's subcommands that change the system, by pkm/cli.py's own help text.
+_STATE_CHANGING_COMMAND = re.compile(
+    r"^(?:sudo\s+)?(?:pkm\s+(?:install|install-helper|reinstall|remove|uninstall|autoremove"
+    r"|iso-prep|sync|update|refresh|upgrade|restart-services|hold|unhold|mark|import|vacuum"
+    r"|hook-baseline|record-hook-changes|refresh-baseline|cache\s+clean)(?![\w-])"
+    r"|systemctl\s+(?:--user\s+)?(?:start|stop|restart|try-restart|reload|reload-or-restart"
+    r"|enable|disable|mask|unmask|kill|isolate|daemon-reload|reset-failed)(?![\w-]))")
+_PKM_COMMAND = re.compile(r"^(?:sudo\s+)?pkm\s+[a-z][\w-]*")
 _STATUS_FRAMING = re.compile(r"\bstatus\b", re.IGNORECASE)
+_CHECK_FRAMING = re.compile(r"\bcheck(?:s|ed|ing)?\b(?!-)", re.IGNORECASE)
 _CODE_BLOCK = re.compile(r"```[^\n]*\n(.*?)```", re.DOTALL)
 _INLINE_CODE = re.compile(r"`([^`\n]+)`")
 
@@ -245,14 +255,19 @@ def _framing_sentences(text: str) -> list[str]:
     return [s for s in re.split(r"(?<=[.!?:])\s+|\n+", text) if s.strip()]
 
 
-def _frames_a_status(sentences: list[str]) -> bool:
-    return any(_STATUS_FRAMING.search(_INLINE_CODE.sub(" ", s)) for s in sentences)
+def _frames(framing: re.Pattern, sentences: list[str]) -> bool:
+    return any(framing.search(_INLINE_CODE.sub(" ", s)) for s in sentences)
 
 
-def _misstated(commands: list[str]) -> str | None:
+def _misstated(commands: list[str], sentences: list[str]) -> str | None:
     if any(_STATUS_REPORTING_COMMAND.match(c) for c in commands):
         return None
-    return next((c for c in commands if _NOT_A_STATUS_COMMAND.match(c)), None)
+    if _frames(_STATUS_FRAMING, sentences):
+        return next((c for c in commands
+                     if _PKM_COMMAND.match(c) or _STATE_CHANGING_COMMAND.match(c)), None)
+    if _frames(_CHECK_FRAMING, sentences):
+        return next((c for c in commands if _STATE_CHANGING_COMMAND.match(c)), None)
+    return None
 
 
 def misstated_command_effect(text: str | None) -> str | None:
@@ -266,15 +281,14 @@ def misstated_command_effect(text: str | None) -> str | None:
         framing = (_framing_sentences(text[pos:block.start()])[-2:]
                    + _framing_sentences(text[block.end():nxt])[:1])
         commands = [ln.strip().lstrip("$#").strip() for ln in block.group(1).splitlines()]
-        found = _misstated([c for c in commands if c]) if _frames_a_status(framing) else None
+        found = _misstated([c for c in commands if c], framing)
         if found:
             return found
         pos = block.end()
     for sentence in _framing_sentences(_CODE_BLOCK.sub(" ", text)):
-        if _frames_a_status([sentence]):
-            found = _misstated([m.group(1).strip() for m in _INLINE_CODE.finditer(sentence)])
-            if found:
-                return found
+        found = _misstated([m.group(1).strip() for m in _INLINE_CODE.finditer(sentence)], [sentence])
+        if found:
+            return found
     return None
 
 
