@@ -205,9 +205,43 @@ def test_a_regeneration_into_the_clients_text_is_delivered_as_written(state):
     assert not set(after) & ConversationRouter._SCREEN_FALLBACK_NAMES, names
     assert [d.get("name") for name, d in rows
             if name == "code_owned_delivery"] == ["model_server_down"], rows
-    assert "declined" not in (end.get("replacement_reason") or ""), end
+    # The page's note gives the claim screen's one reason for the change the
+    # person watched, and no refusal.
+    note = end.get("replacement_reason") or ""
+    assert "declined" not in note and ";" not in note, end
     assert len(requests) == len(route_requests), (len(requests),
                                                   len(route_requests))
+
+
+# ── the sibling table, pinned ──────────────────────────────────────────────
+# Each screen, on a draft it rejects, meets a regeneration that found the
+# model server down. The two surfaces must agree row for row: the screens that
+# read the turn and their verdicts, the one code_owned_delivery row with its
+# fields, the delivered text and the number of model requests. A screen
+# behaviour changed in one file and not the other turns a cell here RED.
+CLIENT_TEXT_DRAFTS = {"claim_screen": CLAIM, **SIBLING_DRAFTS}
+PINNED_ROWS = ConversationRouter._SCREEN_FALLBACK_NAMES | {"code_owned_delivery"}
+
+
+def _pinned(rows):
+    return [(name, d.get("verdict"), d.get("name"), d.get("action"))
+            for name, d in rows if name in PINNED_ROWS]
+
+
+@pytest.mark.parametrize("screen", sorted(CLIENT_TEXT_DRAFTS))
+def test_each_screen_meets_a_client_written_text_as_the_route_does(screen,
+                                                                  state):
+    draft = CLIENT_TEXT_DRAFTS[screen]
+    end, requests, rows = _panel(POEM, state, _script(draft, DOWN))
+    route_text, route_requests, route_rows = _route(POEM, state,
+                                                    _script(draft, DOWN))
+    assert route_text == SERVER_DOWN
+    assert screen in [name for name, verdict, *_ in _pinned(route_rows)
+                      if verdict not in (None, "clean")], route_rows
+    assert _pinned(route_rows)[-1][0] == "code_owned_delivery", route_rows
+    assert _pinned(rows) == _pinned(route_rows)
+    assert end["full_response"] == route_text
+    assert len(requests) == len(route_requests)
 
 
 # ── one chooser ────────────────────────────────────────────────────────────
@@ -246,6 +280,45 @@ def test_every_screen_text_comes_from_the_one_chooser():
     assert not _calls(panel) & SCREEN_TEXTS, sorted(_calls(panel) & SCREEN_TEXTS)
     assert not _calls(ast.parse(
         (INTERGEN / "web_server.py").read_text(encoding="utf-8"))) & SCREEN_TEXTS
+
+
+VERDICTS = ("screen_execution_claim", "screen_local_state_claim",
+            "screen_model_text_offer", "screen_capability_claim",
+            "screen_general_refusal")
+
+
+def test_both_paths_gate_every_screen_and_record_one_row_alike():
+    """One client-text gate and one row: every screen the panel runs sits
+    under the route's own predicate, both paths record the row through one
+    helper, and the row's name is written nowhere else."""
+    router = _functions(INTERGEN / "router.py")
+    for name in ("_screen_model_answer", "_screen_and_correct_claim"):
+        assert "_client_text_in_hand" in _calls(router[name]), name
+    assert "_record_code_owned_delivery" in _calls(router["_screen_model_answer"])
+    panel = _functions(INTERGEN / "web_server.py")["_stream_llm_response"]
+    assert {"_client_text_in_hand", "_record_code_owned_delivery"} <= _calls(panel)
+    parents = {child: node for node in ast.walk(panel)
+               for child in ast.iter_child_nodes(node)}
+    seen = set()
+    for node in ast.walk(panel):
+        if not (isinstance(node, ast.Call)
+                and getattr(node.func, "attr", "") in VERDICTS):
+            continue
+        seen.add(node.func.attr)
+        up = parents.get(node)
+        while up is not None and not (isinstance(up, ast.If)
+                                      and "_client_text" in _calls(up.test)):
+            up = parents.get(up)
+        assert up is not None, f"{node.func.attr} at line {node.lineno} is not gated"
+    assert seen == set(VERDICTS), seen
+    def written(node):
+        return sum(isinstance(n, ast.Constant) and n.value == "code_owned_delivery"
+                   for n in ast.walk(node))
+    assert written(router["_record_code_owned_delivery"]) == 1
+    assert written(ast.parse((INTERGEN / "router.py").read_text(
+        encoding="utf-8"))) == 1
+    assert written(ast.parse((INTERGEN / "web_server.py").read_text(
+        encoding="utf-8"))) == 0
 
 
 def test_the_chooser_answers_every_screen_and_no_other():
