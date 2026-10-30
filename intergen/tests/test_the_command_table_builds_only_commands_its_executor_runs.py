@@ -18,9 +18,10 @@ output, the command is the one argv and the template reads the whole output:
 the CPU template reads the model and count lines of lscpu, the GPU template
 takes the line naming VGA out of lspci, and the process reader keeps the first
 eight rows of the process table. A phrase whose answer needs a pipeline (the
-du listing, the two summaries) builds no command, so its question goes on to
+du listing, the status summary) builds no command, so its question goes on to
 the model's turn, and it stays in the table so the generic df keys cannot
-claim it.
+claim it. The information summary has one command that answers it, the one
+the table gives "hardware" and "specs": hostnamectl.
 
 THE CONTROLS beside the cells are green at both ends: the df and free keys
 resolve as before, the CPU template reads a whole lscpu output, and the
@@ -161,8 +162,8 @@ class EveryCommandTheClassBuildsIsOneArgv(_Selector):
     def test_where_the_space_went_builds_no_command(self) -> None:
         self.assertBuilds(WHERE_THE_SPACE_WENT, None)
 
-    def test_the_system_summary_builds_no_command(self) -> None:
-        self.assertBuilds(SYSTEM_INFO, None)
+    def test_the_system_information_is_hostnamectl(self) -> None:
+        self.assertBuilds(SYSTEM_INFO, "hostnamectl")
 
     def test_the_system_status_builds_no_command(self) -> None:
         self.assertBuilds(SYSTEM_STATUS, None)
