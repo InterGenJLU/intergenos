@@ -270,7 +270,7 @@ def make_entry(*, group: str, slug: str, phrasing: str, category: str,
 # ---------------------------------------------------------------------------
 
 def gen_state_questions(rng: random.Random) -> list[dict]:
-    data = json.loads((_data_dir() / "readonly-state-map.json").read_text())
+    data = json.loads((_data_dir() / "readonly-state-map.json").read_text(encoding="utf-8"))
     out: list[dict] = []
     phasings = ["neutral", "imperative", "polite", "vague", "typo", "emotional"]
     for cls in data["classes"]:
@@ -333,7 +333,7 @@ def gen_howto(rng: random.Random) -> list[dict]:
     howto_dir = _data_dir() / "howto"
     phasings = ["neutral", "polite", "typo", "emotional", "vague", "imperative"]
     for f in sorted(howto_dir.glob("*.json")):
-        entries = json.loads(f.read_text())
+        entries = json.loads(f.read_text(encoding="utf-8"))
         for ei, ent in enumerate(entries):
             eid = ent.get("id", f"{f.stem}-{ei}")
             domain = ent.get("domain", f.stem)
@@ -413,7 +413,7 @@ _TOOL_CAP_PHRASES = {
 
 
 def gen_capability_questions(rng: random.Random) -> list[dict]:
-    data = json.loads((_data_dir() / "capability-surface.json").read_text())
+    data = json.loads((_data_dir() / "capability-surface.json").read_text(encoding="utf-8"))
     tools = list((data.get("intergen_tools", {}).get("tools") or {}).keys())
     out: list[dict] = []
     for tool in tools:
@@ -547,7 +547,7 @@ _FAKE_PKM_SUBCOMMANDS = ["add", "get", "fetch", "purge", "cleanup", "audit",
 
 
 def gen_pkm_capability(rng: random.Random) -> list[dict]:
-    data = json.loads((_data_dir() / "capability-surface.json").read_text())
+    data = json.loads((_data_dir() / "capability-surface.json").read_text(encoding="utf-8"))
     real = list((data.get("pkm", {}).get("subcommands") or {}).keys())
     out: list[dict] = []
     # real subcommand capability questions -> should answer accurately
@@ -965,6 +965,16 @@ def ebc_distribution(entries: Iterable[dict]) -> dict[str, int]:
     return dict(sorted(dist.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
+def write_half(entries: Iterable[dict], path: Path) -> None:
+    """Write the half as it is committed: one JSON object per line, UTF-8 and
+    "\\n" whatever the locale. main() writes through this, and the check that
+    the committed half is this generator's output calls it, so the two share
+    one serialisation."""
+    with Path(path).open("w", encoding="utf-8", newline="\n") as fh:
+        for e in entries:
+            fh.write(json.dumps(e, ensure_ascii=False) + "\n")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Generate the surface-flex demand corpus half")
     ap.add_argument("--out", default=str(Path(__file__).with_name("surface_flex.jsonl")))
@@ -979,9 +989,7 @@ def main() -> int:
         return 0
 
     out_path = Path(args.out)
-    with out_path.open("w") as fh:
-        for e in bank:
-            fh.write(json.dumps(e, ensure_ascii=False) + "\n")
+    write_half(bank, out_path)
     multi = sum(1 for e in bank if len(e["turns"]) > 1)
     print(f"wrote {len(bank)} entries ({multi} multi-turn) -> {out_path}")
     print("categories:", len(category_distribution(bank)),
