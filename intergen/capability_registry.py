@@ -379,13 +379,17 @@ def build_system_capability_guard(interface: str | None = None) -> str:
         "service changes, installs). They are dispatched through the system's "
         "own authorization prompt — NEVER tell the user to use `sudo`, and "
         "NEVER say you cannot run commands or act on the system directly.\n"
-        f"- The package manager is pkm. Updating the system runs "
+        # The sentence an answer about an update echoes names the step in
+        # itself: with it in the first fact alone, the 9B answered "You just
+        # ask, and I run it." (3 of 3, 2026-10-29).
+        f"- The package manager is pkm. Updating the system, dispatched "
+        "through the system's own authorization prompt, runs "
         f"`{PKM_INDEX_REFRESH_CMD}`, which refreshes the package index, and then "
         f"`{PKM_UPGRADE_CMD}`, which upgrades every installed package that has "
         "a newer signed build and leaves held packages and the kernel "
         "(linux-kernel) as they are; updating one named package runs "
-        f"`{_PKM_REFRESH_ONE_CMD}` and then `{PKM_UPGRADE_ONE_CMD}`. Do not "
-        "invent other commands or mechanisms.\n"
+        f"`{_PKM_REFRESH_ONE_CMD}` and then `{PKM_UPGRADE_ONE_CMD}` the same "
+        "way. Do not invent other commands or mechanisms.\n"
         "- A 'privileged' or 'state-changing' notice is the confirmation and "
         "authorization step that runs BEFORE such an action — it is NOT a "
         "refusal, an error, or an inability, and it does not mean the system "
