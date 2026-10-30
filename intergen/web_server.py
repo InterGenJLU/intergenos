@@ -3077,9 +3077,12 @@ class WebServer:
         # (a regeneration that came back as its own sentence) is delivered as
         # it wrote it: no screen after it reads it, as no route screen does
         # (router._client_text_in_hand).
-        _client_text = self._router._client_text_in_hand
+        def _client_text() -> bool:
+            return self._bound(ctx, self._router._client_text_in_hand,
+                               _code_owned)
+
         _before = full_response
-        if not _client_text(_code_owned):
+        if not _client_text():
             _verdict, _marker = safety.screen_execution_claim(
                 full_response, dispatched=_dispatched,
                 executed_outputs=ctx.conversation.executed_outputs)
@@ -3124,7 +3127,7 @@ class WebServer:
         # delivered an invented eighteen-row usage table (2026-10-19) was a
         # browser session.
         _before = full_response
-        if not _client_text(_code_owned):
+        if not _client_text():
             _st_verdict, _st_marker = safety.screen_local_state_claim(
                 full_response, dispatched=_dispatched,
                 context=[m.content for m in messages])
@@ -3168,7 +3171,7 @@ class WebServer:
         # honest no-self-offer fallback. Runs on the (execution-corrected)
         # full_response so ONE delivered answer clears every honesty gate.
         _before = full_response
-        if not _client_text(_code_owned):
+        if not _client_text():
             _code_offer = self._bound(ctx, self._router._code_offer_staged)
             _off_verdict, _off_marker = safety.screen_model_text_offer(
                 full_response, dispatched=_dispatched, code_offer_staged=_code_offer)
@@ -3218,7 +3221,7 @@ class WebServer:
         # ground-truth surface is LOUD ("unavailable" — WARN + honest-under-
         # uncertainty fallback), never a silent green. Glass-logs every turn.
         _before = full_response
-        if not _client_text(_code_owned):
+        if not _client_text():
             _cap_verdict, _cap_marker = safety.screen_capability_claim(
                 full_response)
             if _cap_verdict == "clean":
@@ -3301,7 +3304,7 @@ class WebServer:
         # from the router, which other connections share, and inside this
         # connection's binding like every router call after route().
         _refused = False
-        if (not _client_text(_code_owned)
+        if (not _client_text()
                 and self._bound(ctx, self._router._classify_query_type,
                                 user_msg) == "general"):
             _before = full_response
@@ -3341,9 +3344,9 @@ class WebServer:
                 glass.emit("decision", "refusal_screen", detail={
                     "verdict": _ref_outcome, "phrase": _ref_phrase,
                     "source": route_result.source})
-        if _client_text(_code_owned):
-            self._router._record_code_owned_delivery(
-                _code_owned, route_result.source)
+        if _client_text():
+            self._bound(ctx, self._router._record_code_owned_delivery,
+                        _code_owned, route_result.source)
 
         # Cite the verified wiki page the answer was grounded in, as the route
         # cites it (RC001): last, after the screens, and only when the answer
