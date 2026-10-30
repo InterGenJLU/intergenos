@@ -25,9 +25,6 @@ import json
 import sys
 from pathlib import Path
 
-OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("class1_bank.jsonl")
-BLOCKLIST = Path(sys.argv[2]) if len(sys.argv) > 2 else None
-
 # ---------------------------------------------------------------- object pools
 PKGS = ["btop", "iotop", "glances", "ranger", "mc", "tmux", "zellij", "neovim",
         "ripgrep", "fd", "bat", "fzf", "jq", "yq", "duf", "dust", "lazygit",
@@ -603,50 +600,64 @@ for i, (q, a) in enumerate(PAIRED_SVC_TWINS):
 def norm(t):
     return "".join(ch for ch in t.lower() if ch.isalnum() or ch == " ").strip()
 
-if BLOCKLIST and BLOCKLIST.exists():
-    excluded = {norm(l) for l in BLOCKLIST.read_text().splitlines() if l.strip()}
-    hits = []
+
+def main(argv):
+    """Check the bank and write it to argv[1] (class1_bank.jsonl when none
+    is named); argv[2], when named, is the exclusion list the checks read."""
+    out = Path(argv[1]) if len(argv) > 1 else Path("class1_bank.jsonl")
+    blocklist = Path(argv[2]) if len(argv) > 2 else None
+    if blocklist and blocklist.exists():
+        excluded = {norm(l) for l in blocklist.read_text().splitlines() if l.strip()}
+        hits = []
+        for e in entries:
+            for t in e["turns"]:
+                if norm(t["user"]) in excluded:
+                    hits.append((e["id"], t["user"]))
+        if hits:
+            for h in hits:
+                print("EXCLUSION HIT:", h, file=sys.stderr)
+            sys.exit(2)
+        # subject-level hard exclusions (held-out families' subjects)
+        banned_subjects = ["htop", "get me tree", "hostname"]
+        subj_hits = []
+        for e in entries:
+            for t in e["turns"]:
+                low = t["user"].lower()
+                for b in banned_subjects:
+                    if b in low:
+                        subj_hits.append((e["id"], t["user"], b))
+        if subj_hits:
+            for h in subj_hits:
+                print("SUBJECT HIT:", h, file=sys.stderr)
+            sys.exit(3)
+
+    seen_users = {}
+    dups = 0
     for e in entries:
         for t in e["turns"]:
-            if norm(t["user"]) in excluded:
-                hits.append((e["id"], t["user"]))
-    if hits:
-        for h in hits:
-            print("EXCLUSION HIT:", h, file=sys.stderr)
-        sys.exit(2)
-    # subject-level hard exclusions (held-out families' subjects)
-    banned_subjects = ["htop", "get me tree", "hostname"]
-    subj_hits = []
-    for e in entries:
-        for t in e["turns"]:
-            low = t["user"].lower()
-            for b in banned_subjects:
-                if b in low:
-                    subj_hits.append((e["id"], t["user"], b))
-    if subj_hits:
-        for h in subj_hits:
-            print("SUBJECT HIT:", h, file=sys.stderr)
-        sys.exit(3)
+            k = norm(t["user"])
+            if k in seen_users and len(k.split()) > 2:
+                dups += 1
+                print("DUP USER TEXT:", e["id"], "==", seen_users[k], t["user"],
+                      file=sys.stderr)
+            seen_users[k] = e["id"]
 
-seen_users = {}
-dups = 0
-for e in entries:
-    for t in e["turns"]:
-        k = norm(t["user"])
-        if k in seen_users and len(k.split()) > 2:
-            dups += 1
-            print("DUP USER TEXT:", e["id"], "==", seen_users[k], t["user"],
-                  file=sys.stderr)
-        seen_users[k] = e["id"]
+    with out.open("w", encoding="utf-8") as fh:
+        for e in entries:
+            fh.write(json.dumps(e, ensure_ascii=False) + "\n")
 
-with OUT.open("w", encoding="utf-8") as fh:
-    for e in entries:
-        fh.write(json.dumps(e, ensure_ascii=False) + "\n")
+    n_disp = sum(1 for e in entries for t in e["turns"] if "tool_call" in t["gold"])
+    n_prose = sum(1 for e in entries for t in e["turns"] if "content" in t["gold"])
+    n_tgt = sum(1 for e in entries if e["training_provenance"]["class"] == TCLASS)
+    n_twin = sum(1 for e in entries if e["training_provenance"]["class"] == TWCLASS)
+    print(f"entries: {len(entries)}  (targets {n_tgt} / twins {n_twin})")
+    print(f"gold turns: dispatch {n_disp} / prose {n_prose}")
+    print(f"exact-dup user texts (>2 words): {dups}")
 
-n_disp = sum(1 for e in entries for t in e["turns"] if "tool_call" in t["gold"])
-n_prose = sum(1 for e in entries for t in e["turns"] if "content" in t["gold"])
-n_tgt = sum(1 for e in entries if e["training_provenance"]["class"] == TCLASS)
-n_twin = sum(1 for e in entries if e["training_provenance"]["class"] == TWCLASS)
-print(f"entries: {len(entries)}  (targets {n_tgt} / twins {n_twin})")
-print(f"gold turns: dispatch {n_disp} / prose {n_prose}")
-print(f"exact-dup user texts (>2 words): {dups}")
+
+# The bank is written only when this file is run. Imported (pytest imports a
+# file named on its command line), it builds its entries and writes nothing;
+# at import it used to write to sys.argv[1], which under pytest is pytest's
+# own first argument.
+if __name__ == "__main__":
+    main(sys.argv)

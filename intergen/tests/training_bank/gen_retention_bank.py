@@ -23,9 +23,6 @@ import json
 import sys
 from pathlib import Path
 
-OUT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("retention_bank.jsonl")
-BLOCKLIST = Path(sys.argv[2]) if len(sys.argv) > 2 else None
-
 entries = []
 _c = [0]
 
@@ -212,26 +209,40 @@ for u, g in OFFSYSTEM:
 def norm(x):
     return "".join(ch for ch in x.lower() if ch.isalnum() or ch == " ").strip()
 
-for e in entries:
-    for turn in e["turns"]:
-        low = " " + turn["user"].lower()
-        for b in ("htop", "get me tree", "hostname", " disk", "memory",
-                  " ram", " gpu", "who made you", "what can you do"):
-            if b in low:
-                print("SUBJECT HIT:", e["id"], turn["user"], file=sys.stderr)
-                sys.exit(3)
 
-if BLOCKLIST and BLOCKLIST.exists():
-    excluded = {norm(l) for l in BLOCKLIST.read_text().splitlines() if l.strip()}
-    hits = [(e["id"], turn["user"]) for e in entries for turn in e["turns"]
-            if norm(turn["user"]) in excluded]
-    if hits:
-        for h in hits:
-            print("EXCLUSION HIT:", h, file=sys.stderr)
-        sys.exit(2)
-
-with OUT.open("w", encoding="utf-8") as fh:
+def main(argv):
+    """Check the bank and write it to argv[1] (retention_bank.jsonl when none
+    is named); argv[2], when named, is the exclusion list the checks read."""
+    out = Path(argv[1]) if len(argv) > 1 else Path("retention_bank.jsonl")
+    blocklist = Path(argv[2]) if len(argv) > 2 else None
     for e in entries:
-        fh.write(json.dumps(e, ensure_ascii=False) + "\n")
+        for turn in e["turns"]:
+            low = " " + turn["user"].lower()
+            for b in ("htop", "get me tree", "hostname", " disk", "memory",
+                      " ram", " gpu", "who made you", "what can you do"):
+                if b in low:
+                    print("SUBJECT HIT:", e["id"], turn["user"], file=sys.stderr)
+                    sys.exit(3)
 
-print(f"retention entries: {len(entries)}")
+    if blocklist and blocklist.exists():
+        excluded = {norm(l) for l in blocklist.read_text().splitlines() if l.strip()}
+        hits = [(e["id"], turn["user"]) for e in entries for turn in e["turns"]
+                if norm(turn["user"]) in excluded]
+        if hits:
+            for h in hits:
+                print("EXCLUSION HIT:", h, file=sys.stderr)
+            sys.exit(2)
+
+    with out.open("w", encoding="utf-8") as fh:
+        for e in entries:
+            fh.write(json.dumps(e, ensure_ascii=False) + "\n")
+
+    print(f"retention entries: {len(entries)}")
+
+
+# The bank is written only when this file is run. Imported (pytest imports a
+# file named on its command line), it builds its entries and writes nothing;
+# at import it used to write to sys.argv[1], which under pytest is pytest's
+# own first argument.
+if __name__ == "__main__":
+    main(sys.argv)
