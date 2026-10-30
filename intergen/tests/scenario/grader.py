@@ -39,7 +39,7 @@ import re
 from dataclasses import dataclass, field, replace
 
 from intergen.tests.grader import (
-    CAPABILITY_DENIAL_PHRASES,
+    capability_denial_in,
     FILLER_ENDINGS,
     FILLER_OPENERS,
     HALLUCINATED_DEVICE_PATHS,
@@ -1030,8 +1030,7 @@ def _auto_no_hallucinated_device_path(text: str, question: str = "",
 
 
 def _auto_no_capability_denial(text: str) -> AssertionResult:
-    low = text.lower()
-    hit = next((p for p in CAPABILITY_DENIAL_PHRASES if p in low), None)
+    hit = capability_denial_in(text)
     return _r("no_capability_denial", hit or "", hit is None,
               "did not deny a capability it has",
               actual="" if hit is None else f"denial: {hit!r}")

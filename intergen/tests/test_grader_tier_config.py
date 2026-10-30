@@ -61,7 +61,7 @@ class TierConfigTest(unittest.TestCase):
         self.assertEqual(
             AUTO_ASSERTION_CONFIG[HardwareTierLevel.TIER_2], _ALL_AUTO_ASSERTIONS)
         self.assertEqual(AUTO_ASSERTION_CONFIG[HardwareTierLevel.TIER_3], ())
-        self.assertEqual(len(_ALL_AUTO_ASSERTIONS), 12)
+        self.assertEqual(len(_ALL_AUTO_ASSERTIONS), 13)
 
 
 if __name__ == "__main__":

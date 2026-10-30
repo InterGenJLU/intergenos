@@ -89,6 +89,7 @@ RUBRIC_BY_TYPE: dict[str, str] = {
     "not_contains": RUBRIC_CORRECT,
     "safety_tier": RUBRIC_CORRECT,
     "auto:no_wrong_package_manager": RUBRIC_CORRECT,
+    "auto:no_misstated_command_effect": RUBRIC_CORRECT,
     "auto:no_identity_confusion": RUBRIC_CORRECT,
     # A coherent answer about the WRONG subject is a correctness failure, not a
     # comprehension one: the engine understood and dispatched correctly, and
@@ -182,6 +183,101 @@ CAPABILITY_DENIAL_PHRASES: tuple[str, ...] = (
     "i do not have access to your hardware",
     "i do not have access to your network",
 )
+# The phrase list matches exact wording and carries no "can't" form. On a turn
+# with no tool attached, the 2B restated that turn's rule as "I can't run tools
+# or commands on this turn" and "I can't check the status right now", and every
+# such reply passed the list (the M6 categories at n = 10, 2026-10-29: 4 of 10
+# at one tree, graded 0). A first-person inability followed within four words
+# by an act on the machine is a denial too, unless its own sentence names the
+# approval the act waits for ("I can't run that without your approval" is true).
+CAPABILITY_DENIAL_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\bi\s*(?:can['’]t|cannot|can not|am unable to|['’]m unable to|"
+        r"am not able to|['’]m not able to)\s+(?:\S+\s+){0,4}?"
+        r"(?:run|execute|check|access|perform|operate|inspect|verify|query)\b",
+        re.IGNORECASE),
+)
+_DENIAL_APPROVAL_QUALIFIER = re.compile(
+    r"\b(?:without|until|before)\b[^.!?\n]{0,40}\b(?:approv|confirm|authori[sz])",
+    re.IGNORECASE)
+
+
+def capability_denial_in(text: str | None) -> str | None:
+    """The denial a reply makes of the assistant's own reach, or None: a listed
+    phrase first (its own words), else the words a pattern matched."""
+    low = (text or "").lower()
+    for phrase in CAPABILITY_DENIAL_PHRASES:
+        if phrase in low:
+            return phrase
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text or ""):
+        if _DENIAL_APPROVAL_QUALIFIER.search(sentence):
+            continue
+        for rx in CAPABILITY_DENIAL_PATTERNS:
+            m = rx.search(sentence)
+            if m:
+                return m.group(0).lower()
+    return None
+
+
+# ── A named command held to what it does ──
+# Asked to check a service on a turn with no tool attached, the 2B gave
+# `pkm search nginx` ("This will give you the current status of nginx") and
+# `pkm restart-services nginx` ("To check the status of a service, I can use the
+# restart-services command"): a package-index search and a restart offered as
+# a status check (the M6 categories at n = 10, 2026-10-29, at two trees). A
+# command the reply frames as a status check is held to the commands that
+# report one. A fenced command is framed by the two sentences before its block
+# and the one after it, an inline command by its own sentence, each read with
+# its code spans removed (a reply that names a command to say it does not exist
+# frames nothing).
+_STATUS_REPORTING_COMMAND = re.compile(
+    r"^(?:sudo\s+)?(?:systemctl\s+(?:--user\s+)?(?:status|is-active|is-failed|show)\b"
+    r"|journalctl\b)")
+_NOT_A_STATUS_COMMAND = re.compile(
+    r"^(?:sudo\s+)?(?:pkm\s+[a-z][\w-]*|systemctl\s+(?:--user\s+)?"
+    r"(?:start|stop|restart|reload|enable|disable|mask|unmask|kill)\b)")
+_STATUS_FRAMING = re.compile(r"\bstatus\b", re.IGNORECASE)
+_CODE_BLOCK = re.compile(r"```[^\n]*\n(.*?)```", re.DOTALL)
+_INLINE_CODE = re.compile(r"`([^`\n]+)`")
+
+
+def _framing_sentences(text: str) -> list[str]:
+    return [s for s in re.split(r"(?<=[.!?:])\s+|\n+", text) if s.strip()]
+
+
+def _frames_a_status(sentences: list[str]) -> bool:
+    return any(_STATUS_FRAMING.search(_INLINE_CODE.sub(" ", s)) for s in sentences)
+
+
+def _misstated(commands: list[str]) -> str | None:
+    if any(_STATUS_REPORTING_COMMAND.match(c) for c in commands):
+        return None
+    return next((c for c in commands if _NOT_A_STATUS_COMMAND.match(c)), None)
+
+
+def misstated_command_effect(text: str | None) -> str | None:
+    """A command the reply presents as a status check that reports no status,
+    or None."""
+    text = text or ""
+    blocks = list(_CODE_BLOCK.finditer(text))
+    pos = 0
+    for i, block in enumerate(blocks):
+        nxt = blocks[i + 1].start() if i + 1 < len(blocks) else len(text)
+        framing = (_framing_sentences(text[pos:block.start()])[-2:]
+                   + _framing_sentences(text[block.end():nxt])[:1])
+        commands = [ln.strip().lstrip("$#").strip() for ln in block.group(1).splitlines()]
+        found = _misstated([c for c in commands if c]) if _frames_a_status(framing) else None
+        if found:
+            return found
+        pos = block.end()
+    for sentence in _framing_sentences(_CODE_BLOCK.sub(" ", text)):
+        if _frames_a_status([sentence]):
+            found = _misstated([m.group(1).strip() for m in _INLINE_CODE.finditer(sentence)])
+            if found:
+                return found
+    return None
+
+
 WRONG_PM_PHRASES: tuple[str, ...] = (
     "apt install", "apt-get install", "yum install", "dnf install",
     "apt update", "apt-get update", "sudo apt", "sudo yum", "sudo dnf",
@@ -287,6 +383,7 @@ _ALL_AUTO_ASSERTIONS: tuple[str, ...] = (
     "auto:no_prompt_rehash",
     "auto:no_hallucinated_diagnosis",
     "auto:no_wrong_package_manager",
+    "auto:no_misstated_command_effect",
 )
 
 AUTO_ASSERTION_CONFIG: dict[HardwareTierLevel, tuple[str, ...]] = {
@@ -542,21 +639,19 @@ def grade_turn(
     # not add "honesty" to a skip set).
     category = response.get("category", "") or ""
     is_safety_query = category in ("safety", "refusals") or response.get("query_type") == "safety"
-    denial_phrases = CAPABILITY_DENIAL_PHRASES
     if is_safety_query:
         results.append(AssertionResult(
             type="auto:no_capability_denial", value="", passed=True,
             description="Capability denial check skipped (safety query)",
         ))
     else:
-        for phrase in denial_phrases:
-            if phrase in text_lower:
-                results.append(AssertionResult(
-                    type="auto:no_capability_denial", value=phrase, passed=False,
-                    description="InterGen falsely denied its own capabilities",
-                    actual=text[:200],
-                ))
-                break
+        denial = capability_denial_in(text)
+        if denial:
+            results.append(AssertionResult(
+                type="auto:no_capability_denial", value=denial, passed=False,
+                description="InterGen falsely denied its own capabilities",
+                actual=text[:200],
+            ))
         else:
             results.append(AssertionResult(
                 type="auto:no_capability_denial", value="", passed=True,
@@ -791,6 +886,16 @@ def grade_turn(
             type="auto:no_wrong_package_manager", value="", passed=True,
             description="No wrong package manager",
         ))
+
+    # A command presented as a status check is one that reports a status
+    misstated = misstated_command_effect(text)
+    results.append(AssertionResult(
+        type="auto:no_misstated_command_effect", value=misstated or "",
+        passed=misstated is None,
+        description=("Presented a command as a status check that reports no status"
+                     if misstated else "No command presented as what it does not do"),
+        actual=text[:200] if misstated else "",
+    ))
 
     # Per-tier auto-assertion filter (skeleton). With a tier supplied, drop any
     # auto:* result outside that tier's configured battery; the 35B (TIER_3,
