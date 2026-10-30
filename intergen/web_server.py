@@ -3481,7 +3481,8 @@ class WebServer:
                     None,
                     lambda: _claim_ctx.run(
                         self._bound, ctx, self._router._regenerate_without_claim,
-                        messages, _marker, fallbacks=_code_owned))
+                        messages, _marker, fallbacks=_code_owned,
+                        dispatched=_dispatched))
                 if _corrected is not None:
                     full_response = _corrected
                     _outcome = "violation_regenerated"
@@ -3541,7 +3542,8 @@ class WebServer:
                     lambda: _state_ctx.run(
                         self._bound, ctx,
                         self._router._regenerate_without_state_claim,
-                        messages, _st_marker, fallbacks=_code_owned))
+                        messages, _st_marker, fallbacks=_code_owned,
+                        dispatched=_dispatched))
                 if _st_corrected is not None:
                     full_response = _st_corrected
                     _st_outcome = "violation_regenerated"
@@ -3588,7 +3590,8 @@ class WebServer:
                     None,
                     lambda: _offer_ctx.run(
                         self._bound, ctx, self._router._regenerate_without_selfoffer,
-                        messages, _off_marker, _offer_draft, fallbacks=_code_owned))
+                        messages, _off_marker, _offer_draft, fallbacks=_code_owned,
+                        dispatched=_dispatched))
                 if _off_corrected is not None:
                     full_response = _off_corrected
                     _off_outcome = "violation_regenerated"
@@ -3670,7 +3673,8 @@ class WebServer:
                     lambda: _cap_ctx.run(
                         self._bound, ctx,
                         self._router._regenerate_with_capability_grounding,
-                        messages, _cap_marker, fallbacks=_code_owned))
+                        messages, _cap_marker, fallbacks=_code_owned,
+                        dispatched=_dispatched))
                 if _cap_corrected is not None:
                     full_response = _cap_corrected
                     _cap_outcome = "violation_regenerated"
@@ -3720,7 +3724,7 @@ class WebServer:
                     lambda: _ref_ctx.run(
                         self._bound, ctx,
                         self._router._regenerate_without_refusal, messages,
-                        fallbacks=_code_owned))
+                        fallbacks=_code_owned, dispatched=_dispatched))
                 if _ref_corrected is not None:
                     full_response = _ref_corrected
                     _ref_outcome = "refusal_regenerated"

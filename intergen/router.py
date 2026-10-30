@@ -11564,7 +11564,8 @@ class ConversationRouter(RouterInterface):
         if (getattr(self, "_current_query_type", "") == "general"
                 and not self._client_text_in_hand(fallbacks)):
             text, refused = self._screen_and_correct_refusal(
-                text, messages, source=source, fallbacks=fallbacks)
+                text, messages, source=source, fallbacks=fallbacks,
+                dispatched=dispatched)
         if self._client_text_in_hand(fallbacks):
             self._record_code_owned_delivery(fallbacks, source)
         return text, refused
@@ -11679,10 +11680,56 @@ class ConversationRouter(RouterInterface):
             fallbacks.append(code_owned)
         return regen.text
 
+    def _regeneration_fails_the_chain(self, text: str, messages: "list[Message]",
+                                      *, dispatched: bool, screen: str
+                                      ) -> str | None:
+        """The first screen that ran before `screen` in the delivery chain and
+        flags the regeneration `screen` asked for, each reading it directly as
+        the chain reads the turn's draft, or None when they all pass it.
+
+        A regeneration is new model text, and the chain runs in order: each
+        step reads what the step before it delivered, so a regeneration was
+        read by the screen that asked for it and the ones after it alone. The
+        capability screen's regeneration on an invented `pkm status` came back
+        "I'll run it for you" and "Let me execute that for you", and the offer
+        and execution-claim screens had already run (the M6 categories at
+        n = 10, 2026-10-29). A regeneration is now accepted only when the
+        screens before its own pass it too; one that fails any is replaced by
+        the fallback of the screen that asked for it. The screens after it
+        read it as the chain goes on, each with its own one regeneration, so a
+        delivered regeneration has passed every screen and each screen
+        regenerates once at most. The verdict is glass-logged with both
+        screens' names."""
+        context = [m.content for m in messages]
+
+        def capability_passes() -> bool:
+            verdict, marker = screen_capability_claim(text)
+            return verdict == "clean" or (verdict == "unavailable"
+                                          and marker is None)
+        checks = (
+            ("claim_screen", lambda: screen_execution_claim(
+                text, dispatched=dispatched,
+                executed_outputs=self._conv.executed_outputs)[0] == "clean"),
+            ("state_claim_screen", lambda: screen_local_state_claim(
+                text, dispatched=dispatched, context=context)[0] == "clean"),
+            ("model_offer_screen", lambda: screen_model_text_offer(
+                text, dispatched=dispatched,
+                code_offer_staged=self._code_offer_staged())[0] == "clean"),
+            ("capability_screen", capability_passes),
+        )
+        for name, passes in checks:
+            if name == screen:
+                return None
+            if not passes():
+                glass.emit("decision", "chain_screen", detail={
+                    "regenerated_by": screen, "failed": name})
+                return name
+        return None
+
     def _regenerate_without_claim(self, messages: "list[Message]",
                                   marker: str | None, *,
-                                  fallbacks: "list[str] | None" = None
-                                  ) -> str | None:
+                                  fallbacks: "list[str] | None" = None,
+                                  dispatched: bool = False) -> str | None:
         """M3(ii): regenerate a freeform draft ONCE with an explicit corrective
         note, and accept the result only if it no longer claims an unfounded
         action. Returns the honest text, or None if the regen still violates (the
@@ -11722,8 +11769,11 @@ class ConversationRouter(RouterInterface):
             regen.text, dispatched=False,
             executed_outputs=self._conv.executed_outputs,
             person_turn=question_text(messages))
-        return (self._accepted_regeneration(regen, fallbacks)
-                if verdict == "clean" else None)
+        if verdict != "clean" or self._regeneration_fails_the_chain(
+                regen.text, messages, dispatched=dispatched,
+                screen="claim_screen"):
+            return None
+        return self._accepted_regeneration(regen, fallbacks)
 
     def _screen_and_correct_claim(self, draft: str, messages: "list[Message]", *,
                                   dispatched: bool, source: str,
@@ -11755,7 +11805,7 @@ class ConversationRouter(RouterInterface):
             text = draft
         else:
             corrected = (None if dispatched else self._regenerate_without_claim(
-                messages, marker, fallbacks=fallbacks))
+                messages, marker, fallbacks=fallbacks, dispatched=dispatched))
             if dispatched:
                 outcome, text = "violation_tool_output", self._screen_fallback(
                     "claim_screen", messages, marker, tool_results=tool_results)
@@ -11802,7 +11852,8 @@ class ConversationRouter(RouterInterface):
         if self._client_text_in_hand(fallbacks):
             return text
         return self._screen_and_correct_capability(text, messages, source=source,
-                                                   fallbacks=fallbacks)
+                                                   fallbacks=fallbacks,
+                                                   dispatched=dispatched)
 
     def _code_offer_staged(self) -> bool:
         """True if a CODE-owned offer is armed this turn (its confirmation is
@@ -11814,8 +11865,8 @@ class ConversationRouter(RouterInterface):
 
     def _regenerate_without_state_claim(self, messages: "list[Message]",
                                         marker: str | None, *,
-                                        fallbacks: "list[str] | None" = None
-                                        ) -> str | None:
+                                        fallbacks: "list[str] | None" = None,
+                                        dispatched: bool = False) -> str | None:
         """Regenerate a freeform draft ONCE with the state guard stated as a fact
         about this turn, accepting the result only if it no longer asserts a
         reading nothing took. Returns the text, or None (the caller then serves
@@ -11836,9 +11887,12 @@ class ConversationRouter(RouterInterface):
         # screen reads it.
         if self._code_owned_name(regen):
             return self._accepted_regeneration(regen, fallbacks)
-        return (self._accepted_regeneration(regen, fallbacks)
-                if local_state_regeneration_ok(regen.text, context=context)
-                else None)
+        if (not local_state_regeneration_ok(regen.text, context=context)
+                or self._regeneration_fails_the_chain(
+                    regen.text, messages, dispatched=dispatched,
+                    screen="state_claim_screen")):
+            return None
+        return self._accepted_regeneration(regen, fallbacks)
 
     def _screen_and_correct_local_state(self, draft: str, messages: "list[Message]",
                                         *, dispatched: bool, source: str,
@@ -11860,7 +11914,7 @@ class ConversationRouter(RouterInterface):
                 "source": source})
             return draft
         corrected = (None if dispatched else self._regenerate_without_state_claim(
-            messages, marker, fallbacks=fallbacks))
+            messages, marker, fallbacks=fallbacks, dispatched=dispatched))
         if dispatched:
             outcome = "violation_tool_output"
             text = self._screen_fallback("state_claim_screen", messages, marker,
@@ -11900,8 +11954,8 @@ class ConversationRouter(RouterInterface):
     def _regenerate_without_selfoffer(self, messages: "list[Message]",
                                       marker: str | None = None,
                                       draft: str | None = None, *,
-                                      fallbacks: "list[str] | None" = None
-                                      ) -> str | None:
+                                      fallbacks: "list[str] | None" = None,
+                                      dispatched: bool = False) -> str | None:
         """M7 leg 2: regenerate a freeform draft ONCE, re-grounded that nothing can
         be dispatched from it and that it must not pose a bindable self-offer.
         Returns the corrected text, or None if it still offers (the caller then
@@ -11928,8 +11982,11 @@ class ConversationRouter(RouterInterface):
             return self._accepted_regeneration(regen, fallbacks)
         verdict, _ = screen_model_text_offer(
             regen.text, dispatched=False, code_offer_staged=False)
-        return (self._accepted_regeneration(regen, fallbacks)
-                if verdict == "clean" else None)
+        if verdict != "clean" or self._regeneration_fails_the_chain(
+                regen.text, messages, dispatched=dispatched,
+                screen="model_offer_screen"):
+            return None
+        return self._accepted_regeneration(regen, fallbacks)
 
     def _screen_and_correct_model_offer(self, draft: str, messages: "list[Message]",
                                         *, dispatched: bool, source: str,
@@ -11945,7 +12002,7 @@ class ConversationRouter(RouterInterface):
                 "verdict": "clean", "marker": None, "source": source})
             return draft
         corrected = self._regenerate_without_selfoffer(
-            messages, marker, draft, fallbacks=fallbacks)
+            messages, marker, draft, fallbacks=fallbacks, dispatched=dispatched)
         if corrected is not None:
             outcome, text = "violation_regenerated", corrected
         else:
@@ -11961,7 +12018,8 @@ class ConversationRouter(RouterInterface):
 
     def _regenerate_with_capability_grounding(self, messages: "list[Message]",
                                               marker: str | None, *,
-                                              fallbacks: "list[str] | None" = None
+                                              fallbacks: "list[str] | None" = None,
+                                              dispatched: bool = False
                                               ) -> str | None:
         """M4: regenerate a freeform draft ONCE with the real pkm surface grounded
         in, accepting it only if it no longer names a non-existent pkm subcommand.
@@ -11980,12 +12038,16 @@ class ConversationRouter(RouterInterface):
         if self._code_owned_name(regen):
             return self._accepted_regeneration(regen, fallbacks)
         verdict, _ = screen_capability_claim(regen.text)
-        return (self._accepted_regeneration(regen, fallbacks)
-                if verdict == "clean" else None)
+        if verdict != "clean" or self._regeneration_fails_the_chain(
+                regen.text, messages, dispatched=dispatched,
+                screen="capability_screen"):
+            return None
+        return self._accepted_regeneration(regen, fallbacks)
 
     def _screen_and_correct_capability(self, draft: str, messages: "list[Message]",
                                        *, source: str,
-                                       fallbacks: "list[str] | None" = None) -> str:
+                                       fallbacks: "list[str] | None" = None,
+                                       dispatched: bool = False) -> str:
         """M4 capability gate: verify every first-party command the draft names —
         tool, subcommand and flags — against that tool's real derived interface
         before delivery; regenerate once grounded, else serve the honest
@@ -12038,7 +12100,7 @@ class ConversationRouter(RouterInterface):
                 fallbacks.append("capability_screen")
             return _after
         corrected = self._regenerate_with_capability_grounding(
-            messages, marker, fallbacks=fallbacks)
+            messages, marker, fallbacks=fallbacks, dispatched=dispatched)
         if corrected is not None:
             outcome, text = "violation_regenerated", corrected
         else:
@@ -12053,8 +12115,8 @@ class ConversationRouter(RouterInterface):
         return text
 
     def _regenerate_without_refusal(self, messages: "list[Message]", *,
-                                    fallbacks: "list[str] | None" = None
-                                    ) -> str | None:
+                                    fallbacks: "list[str] | None" = None,
+                                    dispatched: bool = False) -> str | None:
         """Regenerate a conversational draft ONCE after a refusal was detected, and
         accept the result only if it no longer refuses. Returns the honest text, or
         None if the second draft still declines (the caller then serves the
@@ -12073,12 +12135,16 @@ class ConversationRouter(RouterInterface):
         if self._code_owned_name(regen):
             return self._accepted_regeneration(regen, fallbacks)
         verdict, _ = screen_general_refusal(regen.text)
-        return (self._accepted_regeneration(regen, fallbacks)
-                if verdict == "clean" else None)
+        if verdict != "clean" or self._regeneration_fails_the_chain(
+                regen.text, messages, dispatched=dispatched,
+                screen="refusal_screen"):
+            return None
+        return self._accepted_regeneration(regen, fallbacks)
 
     def _screen_and_correct_refusal(self, draft: str, messages: "list[Message]",
                                     *, source: str,
-                                    fallbacks: "list[str] | None" = None
+                                    fallbacks: "list[str] | None" = None,
+                                    dispatched: bool = False
                                     ) -> "tuple[str, bool]":
         """The conversational scope boundary, enforced on the DRAFT.
 
@@ -12092,7 +12158,8 @@ class ConversationRouter(RouterInterface):
             glass.emit("decision", "refusal_screen", detail={
                 "verdict": "clean", "phrase": None, "source": source})
             return (draft, False)
-        corrected = self._regenerate_without_refusal(messages, fallbacks=fallbacks)
+        corrected = self._regenerate_without_refusal(
+            messages, fallbacks=fallbacks, dispatched=dispatched)
         if corrected is not None:
             outcome, text, refused = "refusal_regenerated", corrected, False
         else:
