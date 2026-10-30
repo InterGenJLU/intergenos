@@ -672,7 +672,11 @@ def _register_system_info(matcher: SemanticMatcher) -> None:
             # and the how-to lead-in ("how do I find my public ip", which teaches)
             # out. Runtime is unchanged — _is_ip_query still preempts at the route.
             r"\b(?:what(?:'s| is)|show me|get|check|display)\s+(?:my|your)\s+(?:current|local|external|public|private|internal|wan|lan)\s+ip(?:\s+address)?\b",
-            r"(?:hostname|kernel version|ip address|os version|what kernel)",
+            # Not a word inside a path: "analyze the file /etc/hostname" asks
+            # analyze_file, which registers after this intent, and this
+            # unanchored pattern claimed it first and ran hostname (measured
+            # 2026-10-29).
+            r"(?<!/)(?:hostname|kernel version|ip address|os version|what kernel)",
             r"how long.*(?:running|been up|uptime|been on)",
             r"what(?:'s| is) this (?:box|machine|computer|system) called",
             r"(?:name of|identify) (?:this |my )?(?:machine|computer|box|system)",
