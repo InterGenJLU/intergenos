@@ -2031,11 +2031,18 @@ _ABILITY_ONLY_RE = re.compile(
 # answer is the person's own procedure (their sudo, their commands), so it
 # declines, and the turn reaches the model with the capability facts. An
 # impersonal how-to ("how do you install a package") names neither the asking
-# nor what the assistant itself runs, and is still explained.
+# nor what the assistant itself runs, and is still explained. The question
+# can open with the act ("when you carry out an update for me, do you need
+# elevated privileges"), or name the assistant only as the one asked ("how
+# are updates performed when I ask you to update").
 _ASSISTANT_ACTOR_RE = re.compile(
-    r"^\s*(?:(?:so|and|but|well|ok(?:ay)?|hey|also)[\s,]+)*"
+    r"^\s*(?:(?:so|and|but|well|ok(?:ay)?|hey|also)[\s,]+)*(?:"
     r"(?:how|what|which|when|where|why)\b[^.?!]{0,30}?\b"
-    r"(?:do|did|does|would|will|can|could|should)\s+you\b", re.IGNORECASE)
+    r"(?:do|did|does|would|will|can|could|should)\s+you\b"
+    r"|(?:when|whenever|if|once)\s+you\b[^.?!]{0,60}?\b(?:do|does|did)\s+you\b"
+    r"|(?:how|what|which|when|where|why)\b[^.?!]{0,60}?"
+    r"\b(?:when|if|whenever|once)\s+i\s+(?:ask|tell|want|need)\s+you\b)",
+    re.IGNORECASE)
 _ASKED_OF_THE_ASSISTANT_RE = re.compile(
     r"\b(?:when|if|whenever|once)\s+i\s+(?:ask|tell|want|need)\s+you\b|"
     r"\basked\s+you\s+to\b|\bfor\s+me\b|"
@@ -4801,6 +4808,46 @@ class ConversationRouter(RouterInterface):
                 return self._try_llm_freeform(user_input, decide_only=True, record_started_at=t0)
             result = self._try_llm_freeform(user_input)
             self._won("llm_freeform", explain_prior=True)
+            self._record(result, t0, "llm_freeform")
+            return result
+        if assistant_actor and not instructional_compound:
+            # A QUESTION ABOUT WHAT THE ASSISTANT DOES IS ANSWERED, NEVER ACTED
+            # ON. Explain declined it above, and every stage below reads the act
+            # the question names as the person's request to perform it: the
+            # semantic stage matched "how do you update the system when I ask
+            # you to" to manage_packages and staged the full upgrade's review
+            # card as the person's direct request (measured 2026-10-29 through a
+            # lane daemon). The model answers it here, with the capability facts
+            # (_freeform_guards), and no stage below is asked. An instructional
+            # compound goes to the clause router, which answers such a clause
+            # the same way (_route_single). What the assistant is and can do
+            # ("what can you do") keeps its code-owned answer, which acts on
+            # nothing.
+            identity_response = self._try_self_awareness(
+                user_input.lower().strip())
+            if identity_response:
+                self._stage("explain", "skipped", _s, reason=_explain_skip)
+                self._won("identity")
+                self._stage("identity", "matched", _s, source="identity",
+                            pattern="_try_self_awareness")
+                return RouteResult(
+                    text=identity_response, source="identity", handled=True,
+                    answer_linkage=AnswerLinkage(
+                        kind="code", renderer="self_awareness_template"),
+                )
+            self._stage("explain", "matched", _s, reason=(
+                (_explain_skip or "") + "; answered by the model with the "
+                "capability facts, never acted on"),
+                answered_by="llm_freeform")
+            if decide_only:
+                glass.emit("route", "decided", detail={
+                    "source": "llm_freeform", "decide_only": True, "streamed": True,
+                    "query_type": self._current_query_type,
+                    "semantic_score": self._last_semantic_score})
+                return self._try_llm_freeform(user_input, decide_only=True,
+                                              record_started_at=t0)
+            result = self._try_llm_freeform(user_input)
+            self._won("llm_freeform", assistant_actor=True)
             self._record(result, t0, "llm_freeform")
             return result
         if _explain_skip:
@@ -8175,10 +8222,21 @@ class ConversationRouter(RouterInterface):
             _note("memory", "won")
             return memory_answer
         # A clause asking what the assistant itself does is not the person's
-        # how-to, here as on a turn of its own.
-        if (_EXPLAIN_PRIOR_RE.search(user_input)
-                and not getattr(self, "_turn_asks_what_the_assistant_does", False)
-                and not _asks_what_the_assistant_does(user_input)):
+        # how-to, here as on a turn of its own, and it is answered, never acted
+        # on: the ladder below reads the act it names as a request.
+        instructional = bool(_EXPLAIN_PRIOR_RE.search(user_input))
+        asks_the_assistant = _asks_what_the_assistant_does(user_input) or (
+            instructional
+            and getattr(self, "_turn_asks_what_the_assistant_does", False))
+        if asks_the_assistant:
+            if decide_only:
+                _note("llm_freeform", "won", assistant_actor=True,
+                      decide_only=True)
+                return self._try_llm_freeform(user_input, decide_only=True)
+            answer = self._try_llm_freeform(user_input)
+            _note("llm_freeform", "won", assistant_actor=True)
+            return answer
+        if instructional:
             explanation, explain_prior = self._try_explain(
                 user_input, offer_action=trail_scope is None)
             if explanation is not None:
@@ -9272,7 +9330,11 @@ class ConversationRouter(RouterInterface):
         # lane is not a folklore surface, and a 9B asked "do you have root
         # access on this system" answered "Yes — I run with full privileges".
         # A native-lane turn reaches this route when its own text forbids tools.
-        if is_system_category_conversation(user_input):
+        # A question about what the assistant itself does is answered here,
+        # never acted on, and with these facts, whatever act it names.
+        if (is_system_category_conversation(user_input)
+                or getattr(self, "_turn_asks_what_the_assistant_does", False)
+                or _asks_what_the_assistant_does(user_input)):
             guards.append("SYSTEM_CAPABILITY_GUARD")
         return guards
 
