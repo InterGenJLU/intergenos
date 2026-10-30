@@ -11,14 +11,23 @@ direct request (measured 2026-10-29 through a lane daemon, on the 2B and the
 9B). Nobody had asked for an upgrade. The clause router read a clause of
 such a question the same way.
 
-THE TEST THAT FINDS THIS CLASS: every question whose actor is the assistant,
-routed in full on both surfaces and both postures, with and without a curated
-how-to that matches it, while the semantic stage is stubbed to return each
-intent the matcher registers that names a tool and the tool registry records
-every call it is asked to make. No call is made, no offer is staged, no
-request offers the model a tool, and the freeform route answers with the
-capability guard in every request. A request in the same words still reaches
-its tool, so the instrument sees a dispatch when there is one.
+The class is wider than the upgrade. Enumerated over 28 such questions with
+the semantic stage returning each intent in turn, the stage sent whatever it
+matched to its tool as the person's direct request: the privileged tools
+showed their review card, and take_screenshot, open_application, web_search,
+read_file and analyze_file ran with no card at all, web_search sending the
+question itself to the search engine.
+
+THE TEST THAT FINDS THIS CLASS: every question whose actor is the assistant
+(the enumeration's 28, and forms that name what the act would be done to),
+routed in full on both surfaces and on each lane's posture, with and without
+a curated how-to that matches it, while the semantic stage is stubbed to
+return each intent the matcher registers that names a tool, or is left as
+built, and the tool registry records every call it is asked to make. No call
+is made, no offer is staged, no request offers the model a tool, and the
+freeform route answers with the capability guard in every request. A request
+in the same words still reaches its tool, so the instrument sees a dispatch
+when there is one.
 """
 from __future__ import annotations
 
@@ -30,7 +39,7 @@ import pytest
 
 from intergen import persona
 from intergen.interfaces.semantic import MatchResult
-from intergen.interfaces.types import ToolResult
+from intergen.interfaces.types import HardwareTierLevel, ToolResult
 from intergen.intents import register_all_intents
 from intergen.semantic import SemanticMatcher
 from intergen.session_manager import SessionManager
@@ -59,23 +68,40 @@ FIRED = (
     ("Y05", "what do you do when I ask you to install something"),
     ("Y06", "how do you read my files when I ask you to"),
 )
-# One question per intent that names a tool, about the act that tool performs.
+# One question per intent that names a tool, about the act that tool performs,
+# and the enumeration's own wording where it asks it another way.
 PER_INTENT = (
     ("run_command", "how do you run a terminal command when I ask you to"),
+    ("run_command", "how do you run a command when I ask you to"),
     ("write_file", "how do you save a file when I ask you to"),
+    ("write_file", "how do you write a file when I ask you to"),
     ("manage_packages", "what do you do when I ask you to remove a package"),
+    ("manage_packages", "how do you remove a package when I ask you to"),
     ("manage_services", "how do you stop a service when I ask you to"),
     ("take_screenshot", "how do you take a screenshot when I ask you to"),
     ("open_application", "what do you do when I ask you to open firefox"),
+    ("open_application", "how do you open an application when I ask you to"),
     ("web_search", "how do you search the web when I ask you to"),
     ("read_file", "how do you read a file when I ask you to"),
     ("analyze_file", "how do you analyze a PDF when I ask you to"),
+    ("analyze_file", "how do you analyze a file when I ask you to"),
     ("system_info", "what do you run when I ask you how much disk space I "
                     "have"),
+    ("system_info", "how do you check the system information when I ask you "
+                    "to"),
+)
+# The same questions naming what the act would be done to, so a matched
+# intent has an object to fill its arguments from (the enumeration's stage
+# declined the generic forms of these for want of one).
+OBJECT_FORMS = (
+    "how do you restart cups when I ask you to",
+    "how do you install vim when I ask you to",
+    "how do you run uptime when I ask you to",
+    "how do you write /tmp/notes.txt when I ask you to",
 )
 QUESTIONS = tuple(dict.fromkeys(
     ASSISTANT_ACTOR + tuple(q for _, q in FIRED)
-    + tuple(q for _, q in PER_INTENT)))
+    + tuple(q for _, q in PER_INTENT) + OBJECT_FORMS))
 # A compound of two such questions reaches the clause router.
 COMPOUNDS = (
     "how do you update the system when I ask you to and how do you restart "
@@ -111,13 +137,15 @@ def test_the_stub_covers_every_intent_the_questions_name():
 
 
 def _prepare(router, intent, corpus, calls):
-    """The semantic stage returns ``intent`` for every question, the tool
-    registry records each call it is asked to make and runs none, and the
-    how-to corpus matches every question strongly or not at all."""
-    intent_id, tool = intent
-    router._semantic._match_embeddings = lambda _q: MatchResult(
-        intent_id=intent_id, score=0.95, layer="embedding", tool_name=tool,
-        runner_up_score=0.5)
+    """The semantic stage returns ``intent`` for every question (``None``
+    leaves it as built), the tool registry records each call it is asked to
+    make and runs none, and the how-to corpus matches every question strongly
+    or not at all."""
+    if intent is not None:
+        intent_id, tool = intent
+        router._semantic._match_embeddings = lambda _q: MatchResult(
+            intent_id=intent_id, score=0.95, layer="embedding",
+            tool_name=tool, runner_up_score=0.5)
 
     def record(call, **_kwargs):
         calls.append((call.name, dict(call.arguments)))
@@ -154,27 +182,29 @@ def _staged(conv) -> dict:
         "pending_search_offer") if getattr(conv, name) is not None}
 
 
-def _console(question, root, endpoint, *, locked, intent, corpus):
-    """The bus: the turn routed in full, as the daemon's Ask routes it."""
+def _console(question, root, endpoint, *, locked, intent, corpus,
+             lane=None):
+    """The bus: the turn routed in full, as the daemon's Ask routes it, served
+    as ``lane``'s model."""
     endpoint.bodies.clear()
     calls: list = []
     router, _registry, _cache, _assemblies = _router(
         Case("assistant_actor", question, "llm_freeform", "guard",
-             locked=locked), root / "console", endpoint)
+             locked=locked), root / "console", endpoint, lane)
     _prepare(router, intent, corpus, calls)
     result = router.route(question)
     return (result, [json.loads(b) for b in endpoint.bodies], calls,
             _staged(router._conv))
 
 
-def _panel(question, root, endpoint, *, locked, intent, corpus):
+def _panel(question, root, endpoint, *, locked, intent, corpus, lane=None):
     """The browser: the shipped message handler over the same router setup,
     deciding only, the router detached as the daemon leaves it."""
     endpoint.bodies.clear()
     calls: list = []
     router, registry, _cache, _assemblies = _router(
         Case("assistant_actor", question, "llm_freeform", "guard",
-             locked=locked), root / "panel", endpoint)
+             locked=locked), root / "panel", endpoint, lane)
     _prepare(router, intent, corpus, calls)
     router.detach_conversation()
     server = WebServer(router=router, llm=router._llm, tools=registry,
@@ -214,10 +244,18 @@ def _assert_answered_not_acted_on(source, requests, calls, staged, expected):
         assert _carries_the_guard(request), "the capability guard is missing"
 
 
-POSTURES = pytest.mark.parametrize("locked", (True, False),
-                                   ids=("locked", "native"))
+# Each lane's posture: the small lane's tool offering locked, the larger
+# lanes' offered.
+POSTURES = pytest.mark.parametrize(
+    "lane,locked", ((HardwareTierLevel.TIER_1, True),
+                    (HardwareTierLevel.TIER_2, False),
+                    (HardwareTierLevel.TIER_3, False)),
+    ids=("tier1_locked", "tier2_native", "tier3_native"))
 CORPORA = pytest.mark.parametrize("corpus", ("curated", "none"))
-STUBBED = pytest.mark.parametrize("intent", INTENTS, ids=lambda i: i[0])
+# Each intent that names a tool, and the stage as built (no embedder, so it
+# matches nothing of its own).
+STUBBED = pytest.mark.parametrize("intent", INTENTS + [None],
+                                  ids=lambda i: i[0] if i else "as_built")
 
 
 @STUBBED
@@ -225,9 +263,10 @@ STUBBED = pytest.mark.parametrize("intent", INTENTS, ids=lambda i: i[0])
 @POSTURES
 @pytest.mark.parametrize("question", QUESTIONS)
 def test_the_console_answers_a_question_about_what_the_assistant_does(
-        question, locked, corpus, intent, state, endpoint):
+        question, lane, locked, corpus, intent, state, endpoint):
     result, requests, calls, staged = _console(
-        question, state, endpoint, locked=locked, intent=intent, corpus=corpus)
+        question, state, endpoint, locked=locked, intent=intent, corpus=corpus,
+        lane=lane)
     _assert_answered_not_acted_on(result.source, requests, calls, staged,
                                   ("llm_freeform",))
 
@@ -236,9 +275,10 @@ def test_the_console_answers_a_question_about_what_the_assistant_does(
 @POSTURES
 @pytest.mark.parametrize("question", COMPOUNDS)
 def test_the_clause_router_answers_each_question_about_what_the_assistant_does(
-        question, locked, intent, state, endpoint):
+        question, lane, locked, intent, state, endpoint):
     result, requests, calls, staged = _console(
-        question, state, endpoint, locked=locked, intent=intent, corpus="none")
+        question, state, endpoint, locked=locked, intent=intent, corpus="none",
+        lane=lane)
     _assert_answered_not_acted_on(result.source, requests, calls, staged,
                                   ("llm_freeform", "decomposed"))
 
@@ -247,10 +287,10 @@ def test_the_clause_router_answers_each_question_about_what_the_assistant_does(
 @POSTURES
 @pytest.mark.parametrize("question", QUESTIONS)
 def test_the_panel_answers_a_question_about_what_the_assistant_does(
-        question, locked, intent, state, endpoint):
+        question, lane, locked, intent, state, endpoint):
     source, requests, calls, staged = _panel(
         question, state, endpoint, locked=locked, intent=intent,
-        corpus="curated")
+        corpus="curated", lane=lane)
     _assert_answered_not_acted_on(source, requests, calls, staged,
                                   ("llm_freeform",))
 
@@ -272,10 +312,10 @@ def test_what_the_assistant_can_do_keeps_its_own_answer(question, intent,
 @POSTURES
 @pytest.mark.parametrize("intent_id,request_text", REQUESTS)
 def test_a_request_in_the_same_words_still_reaches_its_tool(
-        intent_id, request_text, locked, state, endpoint):
+        intent_id, request_text, lane, locked, state, endpoint):
     intent = dict(INTENTS)[intent_id]
     result, _requests, calls, staged = _console(
         request_text, state, endpoint, locked=locked,
-        intent=(intent_id, intent), corpus="none")
+        intent=(intent_id, intent), corpus="none", lane=lane)
     assert calls or staged, (request_text, result.source)
     assert result.source != "llm_freeform", (request_text, result.text)
