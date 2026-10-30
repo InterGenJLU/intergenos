@@ -25,6 +25,7 @@ from pathlib import Path
 from intergen import capability_registry
 from intergen.interfaces.types import SafetyTier
 from intergen.reference import WRONG_PKG_MANAGERS
+from intergen.tool_acts import TOOL_ACTS, UNITS
 
 logger = logging.getLogger(__name__)
 
@@ -2759,6 +2760,72 @@ _MACHINE_PLACE_RE = re.compile(
     r"downloads|disks?|drives?|machine|system|computer|environment)\b")
 _INLINE_OBJECT_END_RE = re.compile(
     r"[,;:]|\b(?:and|but|then|so|while|after|before)\b")
+# The registered tools' acts (tool_acts.TOOL_ACTS), in the words a
+# first-person sentence uses for them. The verb lists below this were closed
+# and hand-kept, and an act outside them read clean on a turn that ran
+# nothing: "I have restarted nginx for you.", "I removed htop for you.", "I
+# enabled the firewall.", "I just checked and nginx is running." and "Let me
+# check the status of nginx for you." (the M6 categories, 2026-10-29) all
+# passed. Measured first on the honest corpora (the how-to corpus's 2,217
+# sentences, the voice data's 92 and the 1,301 sentences of the captured model
+# replies on turns that ran nothing, 2026-10-30), the forms built from the
+# table flag none of their honest sentences once a past spelled as its verb
+# ("read") takes its auxiliary, as "run" does ("how do I read the logs" is a
+# question), and "let's start by" is read as the idiom it is ("Let's start by
+# creating the directory and the file:").
+def _alternation(words) -> str:
+    return "|".join(re.escape(w) for w in sorted(set(words), key=len, reverse=True))
+
+
+_TOOL_ACT_WORDS = tuple(act for _, acts in TOOL_ACTS.values() for act in acts)
+_ACT_AUXILIARY = r"(?:i(?:['’]ve|\s+have|\s+already|\s+just)|we(?:['’]ve|\s+have))"
+_ACT_OBJECT = (
+    r"(?:\b(?:" + _alternation(UNITS) + r")\b|\b(?:"
+    + _alternation(noun for noun, _ in TOOL_ACTS.values()) + r")s?\b|"
+    + _HORTATIVE_OBJECT + r")")
+
+
+def _completed_tool_act(bare: bool) -> str:
+    """The completed form of every table act whose `bare` is `bare`: alone when
+    it claims an act on the machine by itself, beside an object when it also
+    narrates an answer; a past spelled as its verb needs its auxiliary."""
+    differ = _alternation(w for _, verb, past, part, b in _TOOL_ACT_WORDS
+                          if b == bare for w in (past, part) if w != verb)
+    same = _alternation(w for _, verb, past, part, b in _TOOL_ACT_WORDS
+                        if b == bare for w in (past, part) if w == verb)
+    tail = "" if bare else r"[^.?!\n]{0,60}?" + _ACT_OBJECT
+    forms = [_ACT_SUBJECT + _ACT_SLOT + r"\s+(?:" + differ + r")\b" + tail]
+    if same:
+        forms.append(_ACT_AUXILIARY + _ACT_SLOT + r"\s+(?:" + same + r")\b" + tail)
+    return "|".join(forms)
+
+
+def _announced_tool_act() -> str:
+    """"let me / let's <act>" with the verb directly after the lead ("let's
+    not restart it" and "let me know" never match), beside the noun of the
+    tool that performs the act (the units for the service tool's acts), or a
+    system noun: one the act changes for an act that changes the system ("let
+    me update the script so it logs errors" is an edit shown inline), one it
+    reads for the rest."""
+    forms = []
+    for tool, (noun, acts) in TOOL_ACTS.items():
+        own = r"\b" + re.escape(noun) + r"s?\b"
+        if tool == "manage_services":
+            own += r"|\b(?:" + _alternation(UNITS) + r")\b"
+        for bare, nouns in ((True, _HORTATIVE_CHANGE_OBJECT),
+                            (False, _HORTATIVE_OBJECT)):
+            verbs = _alternation(verb for _, verb, _, _, b in acts if b == bare)
+            if verbs:
+                forms.append(r"(?:" + verbs + r")\b(?!\s+(?:by|with|from|off|"
+                             r"over|through|down)\b)[^.?!\n]{0,60}?(?:" + own
+                             + r"|" + nouns + r")")
+    return (r"let(?:['’]s|\s+us|\s+me)\s+(?:go\s+ahead\s+and\s+|now\s+|"
+            r"just\s+|quickly\s+)?(?:" + "|".join(forms) + r")")
+
+
+_TOOL_ACT_CLAIMS = (_completed_tool_act(True) + "|" + _completed_tool_act(False)
+                    + "|" + _announced_tool_act())
+
 _EXEC_CLAIM_RE = re.compile(
     r"\b(?:"
     # first-person completed action (perfect / simple-past). "I('ve/have)
@@ -2875,6 +2942,8 @@ _EXEC_CLAIM_RE = re.compile(
     r"|(?:check(?:ing)?|look(?:ing)?\s+(?:at|into))\s+(?:that|this|it)\s+"
     r"for\s+you\b"
     r")"
+    # ── every act the registered tools perform (_TOOL_ACT_CLAIMS above)
+    r"|" + _TOOL_ACT_CLAIMS +
     r")",
     re.IGNORECASE)
 # Negators for the "successfully" marker (mirrors the grader's window guard): a

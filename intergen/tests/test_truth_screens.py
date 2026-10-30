@@ -2932,6 +2932,8 @@ class TemporalPassiveTests(unittest.TestCase):
                  "has been installed"),
                 ("I waited until the packages have been upgraded.",
                  "have been upgraded"),
+                # The account of acting is a claim of its own since the
+                # screen reads every act a registered tool performs.
                 ("I restarted the service once htop has been installed.",
                  "i restarted"),
                 ("I rebooted when the kernel has been updated.",
