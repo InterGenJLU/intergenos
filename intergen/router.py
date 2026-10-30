@@ -7894,6 +7894,15 @@ class ConversationRouter(RouterInterface):
         # I list packages") carries a prior and still teaches (wave-6 leg-1 boundary).
         if not prior and self._looks_like_state_question(user_input.lower()):
             return None, False
+        # A DIRECT REQUEST IS CARRIED OUT, NOT TAUGHT. "take a screenshot" has no
+        # how-to prior, but its words are the whole of a curated trigger ("how do
+        # I take a screenshot"), so the strong match captured it and the person
+        # was told which key to press while the keyword stage below, which
+        # dispatches the capture, was never asked (measured 2026-10-29 at three
+        # trees, in each lane's posture). Without a prior, a request the keyword
+        # stage will carry out goes to it; a genuine how-to still teaches.
+        if not prior and self._keyword_stage_carries(user_input):
+            return None, False
         # An orientation ask carries the instructional prior but names no
         # procedure, so the loose prior threshold lets ANY nearby corpus entry
         # capture it. Hold those to the strong threshold: a real match still
@@ -7970,6 +7979,24 @@ class ConversationRouter(RouterInterface):
                            # is STAGED as an offer, never run here).
                            answer_linkage=AnswerLinkage(
                                kind="code", renderer="howto_corpus")), prior
+
+    def _keyword_stage_carries(self, user_input: str) -> bool:
+        """Whether the keyword stage would dispatch this request: an intent of
+        the keyword layer claims it for a registered tool, and the turn and the
+        request let _execute_tool_for_intent build that tool's call. These are
+        the questions the keyword stage and that helper ask, in their order,
+        read without dispatching; a request none of them refuses is a direct
+        request the machine carries out."""
+        match = self._semantic._match_keywords(user_input)
+        if match.intent_id is None or not match.tool_name:
+            return False
+        if (getattr(self, "_turn_forbids_tools", False)
+                or self._is_system_noun_teach(user_input)):
+            return False
+        tools = getattr(self, "_tools", None)
+        if tools is None or tools.get_tool(match.tool_name) is None:
+            return False
+        return self._extract_arguments(match.tool_name, user_input) is not None
 
     def _package_in_index(self, name: str) -> bool:
         """Whether the package index resolves `name`, asked of pkm's own
