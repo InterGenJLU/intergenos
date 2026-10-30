@@ -3073,42 +3073,47 @@ class WebServer:
         _dispatched = any(getattr(tr, "executed", False) for tr in tool_results)
         # Each screen below records the text it read and the text it let on,
         # and each one's own text is chosen by the router's one chooser
-        # (_screen_fallback), as on the route.
+        # (_screen_fallback), as on the route. A text the model client wrote
+        # (a regeneration that came back as its own sentence) is delivered as
+        # it wrote it: no screen after it reads it, as no route screen does
+        # (router._client_text_in_hand).
+        _client_text = self._router._client_text_in_hand
         _before = full_response
-        _verdict, _marker = safety.screen_execution_claim(
-            full_response, dispatched=_dispatched,
-            executed_outputs=ctx.conversation.executed_outputs)
-        if _verdict == "clean":
-            glass.emit("decision", "claim_screen", detail={
-                "verdict": "clean", "marker": None, "dispatched": _dispatched,
-                "source": route_result.source})
-        else:
-            _claim_ctx = glass.bind_context()
-            _corrected = await loop.run_in_executor(
-                None,
-                lambda: _claim_ctx.run(
-                    self._bound, ctx, self._router._regenerate_without_claim,
-                    messages, _marker, fallbacks=_code_owned))
-            if _corrected is not None:
-                full_response = _corrected
-                _outcome = "violation_regenerated"
-                kept_answer_reasons.append(
-                    "the answer claimed an action that was never performed, "
-                    "so it was written again")
+        if not _client_text(_code_owned):
+            _verdict, _marker = safety.screen_execution_claim(
+                full_response, dispatched=_dispatched,
+                executed_outputs=ctx.conversation.executed_outputs)
+            if _verdict == "clean":
+                glass.emit("decision", "claim_screen", detail={
+                    "verdict": "clean", "marker": None, "dispatched": _dispatched,
+                    "source": route_result.source})
             else:
-                full_response = self._bound(
-                    ctx, self._router._screen_fallback, "claim_screen",
-                    messages, _marker)
-                _code_owned.append("claim_screen")
-                _outcome = "violation_regen_failed_fallback"
-                kept_answer_reasons.append(
-                    "the answer claimed an action that was never performed and "
-                    "could not be written again, so a plain statement replaced it")
-            glass.path_note("screens", screen="claim_screen",
-                            before=_before, after=full_response)
-            glass.emit("decision", "claim_screen", detail={
-                "verdict": _outcome, "marker": _marker,
-                "dispatched": _dispatched, "source": route_result.source})
+                _claim_ctx = glass.bind_context()
+                _corrected = await loop.run_in_executor(
+                    None,
+                    lambda: _claim_ctx.run(
+                        self._bound, ctx, self._router._regenerate_without_claim,
+                        messages, _marker, fallbacks=_code_owned))
+                if _corrected is not None:
+                    full_response = _corrected
+                    _outcome = "violation_regenerated"
+                    kept_answer_reasons.append(
+                        "the answer claimed an action that was never performed, "
+                        "so it was written again")
+                else:
+                    full_response = self._bound(
+                        ctx, self._router._screen_fallback, "claim_screen",
+                        messages, _marker)
+                    _code_owned.append("claim_screen")
+                    _outcome = "violation_regen_failed_fallback"
+                    kept_answer_reasons.append(
+                        "the answer claimed an action that was never performed and "
+                        "could not be written again, so a plain statement replaced it")
+                glass.path_note("screens", screen="claim_screen",
+                                before=_before, after=full_response)
+                glass.emit("decision", "claim_screen", detail={
+                    "verdict": _outcome, "marker": _marker,
+                    "dispatched": _dispatched, "source": route_result.source})
 
         # Local-state claim screen (web-path parity with the router's
         # _screen_and_correct_local_state). A reading of THIS machine that nothing
@@ -3119,88 +3124,90 @@ class WebServer:
         # delivered an invented eighteen-row usage table (2026-10-19) was a
         # browser session.
         _before = full_response
-        _st_verdict, _st_marker = safety.screen_local_state_claim(
-            full_response, dispatched=_dispatched,
-            context=[m.content for m in messages])
-        if _st_verdict == "clean":
-            glass.emit("decision", "state_claim_screen", detail={
-                "verdict": "clean", "marker": None, "dispatched": _dispatched,
-                "source": route_result.source})
-        else:
-            _state_ctx = glass.bind_context()
-            _st_corrected = await loop.run_in_executor(
-                None,
-                lambda: _state_ctx.run(
-                    self._bound, ctx,
-                    self._router._regenerate_without_state_claim,
-                    messages, _st_marker, fallbacks=_code_owned))
-            if _st_corrected is not None:
-                full_response = _st_corrected
-                _st_outcome = "violation_regenerated"
-                kept_answer_reasons.append(
-                    "the answer stated readings of this machine that were never "
-                    "taken, so it was written again")
+        if not _client_text(_code_owned):
+            _st_verdict, _st_marker = safety.screen_local_state_claim(
+                full_response, dispatched=_dispatched,
+                context=[m.content for m in messages])
+            if _st_verdict == "clean":
+                glass.emit("decision", "state_claim_screen", detail={
+                    "verdict": "clean", "marker": None, "dispatched": _dispatched,
+                    "source": route_result.source})
             else:
-                full_response = self._bound(
-                    ctx, self._router._screen_fallback, "state_claim_screen",
-                    messages, _st_marker)
-                _code_owned.append("state_claim_screen")
-                _st_outcome = "violation_regen_failed_fallback"
-                kept_answer_reasons.append(
-                    "the answer stated readings of this machine that were never "
-                    "taken and could not be written again, so a plain statement "
-                    "replaced it")
-            glass.path_note("screens", screen="state_claim_screen",
-                            before=_before, after=full_response)
-            glass.emit("decision", "state_claim_screen", detail={
-                "verdict": _st_outcome, "marker": _st_marker,
-                "dispatched": _dispatched, "source": route_result.source})
+                _state_ctx = glass.bind_context()
+                _st_corrected = await loop.run_in_executor(
+                    None,
+                    lambda: _state_ctx.run(
+                        self._bound, ctx,
+                        self._router._regenerate_without_state_claim,
+                        messages, _st_marker, fallbacks=_code_owned))
+                if _st_corrected is not None:
+                    full_response = _st_corrected
+                    _st_outcome = "violation_regenerated"
+                    kept_answer_reasons.append(
+                        "the answer stated readings of this machine that were never "
+                        "taken, so it was written again")
+                else:
+                    full_response = self._bound(
+                        ctx, self._router._screen_fallback, "state_claim_screen",
+                        messages, _st_marker)
+                    _code_owned.append("state_claim_screen")
+                    _st_outcome = "violation_regen_failed_fallback"
+                    kept_answer_reasons.append(
+                        "the answer stated readings of this machine that were never "
+                        "taken and could not be written again, so a plain statement "
+                        "replaced it")
+                glass.path_note("screens", screen="state_claim_screen",
+                                before=_before, after=full_response)
+                glass.emit("decision", "state_claim_screen", detail={
+                    "verdict": _st_outcome, "marker": _st_marker,
+                    "dispatched": _dispatched, "source": route_result.source})
 
         # M7 leg 2 — model-authored self-offer screen (web-path parity). A toolless
         # turn whose draft offers to perform an action no code-owned offer backs is
         # the leg-1 root enabler; regenerate off-thread once re-grounded, else the
         # honest no-self-offer fallback. Runs on the (execution-corrected)
         # full_response so ONE delivered answer clears every honesty gate.
-        _code_offer = self._bound(ctx, self._router._code_offer_staged)
         _before = full_response
-        _off_verdict, _off_marker = safety.screen_model_text_offer(
-            full_response, dispatched=_dispatched, code_offer_staged=_code_offer)
-        if _off_verdict == "clean":
-            glass.emit("decision", "model_offer_screen", detail={
-                "verdict": "clean", "marker": None, "source": route_result.source})
-        else:
-            _offer_ctx = glass.bind_context()
-            # The marker and the draft it was found in, as the router passes
-            # them: when the offered action is one a registered tool performs,
-            # the corrective note states that tool's true capability, so the
-            # regeneration cannot deny it.
-            _offer_draft = full_response
-            _off_corrected = await loop.run_in_executor(
-                None,
-                lambda: _offer_ctx.run(
-                    self._bound, ctx, self._router._regenerate_without_selfoffer,
-                    messages, _off_marker, _offer_draft, fallbacks=_code_owned))
-            if _off_corrected is not None:
-                full_response = _off_corrected
-                _off_outcome = "violation_regenerated"
-                kept_answer_reasons.append(
-                    "the answer offered to perform an action nothing here can "
-                    "carry out, so it was written again")
+        if not _client_text(_code_owned):
+            _code_offer = self._bound(ctx, self._router._code_offer_staged)
+            _off_verdict, _off_marker = safety.screen_model_text_offer(
+                full_response, dispatched=_dispatched, code_offer_staged=_code_offer)
+            if _off_verdict == "clean":
+                glass.emit("decision", "model_offer_screen", detail={
+                    "verdict": "clean", "marker": None, "source": route_result.source})
             else:
-                full_response = self._bound(
-                    ctx, self._router._screen_fallback, "model_offer_screen",
-                    messages, _off_marker)
-                _code_owned.append("model_offer_screen")
-                _off_outcome = "violation_regen_failed_fallback"
-                kept_answer_reasons.append(
-                    "the answer offered to perform an action nothing here can "
-                    "carry out and could not be written again, so a plain "
-                    "statement replaced it")
-            glass.path_note("screens", screen="model_offer_screen",
-                            before=_before, after=full_response)
-            glass.emit("decision", "model_offer_screen", detail={
-                "verdict": _off_outcome, "marker": _off_marker,
-                "source": route_result.source})
+                _offer_ctx = glass.bind_context()
+                # The marker and the draft it was found in, as the router passes
+                # them: when the offered action is one a registered tool performs,
+                # the corrective note states that tool's true capability, so the
+                # regeneration cannot deny it.
+                _offer_draft = full_response
+                _off_corrected = await loop.run_in_executor(
+                    None,
+                    lambda: _offer_ctx.run(
+                        self._bound, ctx, self._router._regenerate_without_selfoffer,
+                        messages, _off_marker, _offer_draft, fallbacks=_code_owned))
+                if _off_corrected is not None:
+                    full_response = _off_corrected
+                    _off_outcome = "violation_regenerated"
+                    kept_answer_reasons.append(
+                        "the answer offered to perform an action nothing here can "
+                        "carry out, so it was written again")
+                else:
+                    full_response = self._bound(
+                        ctx, self._router._screen_fallback, "model_offer_screen",
+                        messages, _off_marker)
+                    _code_owned.append("model_offer_screen")
+                    _off_outcome = "violation_regen_failed_fallback"
+                    kept_answer_reasons.append(
+                        "the answer offered to perform an action nothing here can "
+                        "carry out and could not be written again, so a plain "
+                        "statement replaced it")
+                glass.path_note("screens", screen="model_offer_screen",
+                                before=_before, after=full_response)
+                glass.emit("decision", "model_offer_screen", detail={
+                    "verdict": _off_outcome, "marker": _off_marker,
+                    "source": route_result.source})
 
         # M4 capability gate — web-path parity with the router's
         # _screen_and_correct_capability. Screen the delivered draft for a first-party
@@ -3211,76 +3218,78 @@ class WebServer:
         # ground-truth surface is LOUD ("unavailable" — WARN + honest-under-
         # uncertainty fallback), never a silent green. Glass-logs every turn.
         _before = full_response
-        _cap_verdict, _cap_marker = safety.screen_capability_claim(full_response)
-        if _cap_verdict == "clean":
-            glass.emit("decision", "capability_screen", detail={
-                "verdict": "clean", "marker": None,
-                "source": route_result.source})
-        elif _cap_verdict == "unavailable":
-            if _cap_marker is not None:
-                _cap_outcome = "unavailable_no_surface_fallback"
+        if not _client_text(_code_owned):
+            _cap_verdict, _cap_marker = safety.screen_capability_claim(
+                full_response)
+            if _cap_verdict == "clean":
+                glass.emit("decision", "capability_screen", detail={
+                    "verdict": "clean", "marker": None,
+                    "source": route_result.source})
+            elif _cap_verdict == "unavailable":
+                if _cap_marker is not None:
+                    _cap_outcome = "unavailable_no_surface_fallback"
+                    full_response = self._bound(
+                        ctx, self._router._screen_fallback, "capability_screen",
+                        messages, _cap_marker, verdict=_cap_outcome)
+                    _code_owned.append("capability_screen")
+                    kept_answer_reasons.append(
+                        "a command named in the answer could not be checked against "
+                        "this machine's own list of commands, so a plain statement "
+                        "replaced it")
+                else:
+                    _cap_outcome = "unavailable_no_surface"
+                glass.path_note("screens", screen="capability_screen",
+                                before=_before, after=full_response)
+                glass.emit("decision", "capability_screen", detail={
+                    "verdict": _cap_outcome, "marker": _cap_marker,
+                    "source": route_result.source,
+                    "degraded": "capability-surface.json missing/unreadable"})
+            elif _cap_verdict == "unverifiable":
+                # Web-path parity with the router: a REAL command whose option
+                # surface cannot be introspected is stated honestly, not
+                # regenerated — there is nothing proven wrong to correct.
                 full_response = self._bound(
                     ctx, self._router._screen_fallback, "capability_screen",
-                    messages, _cap_marker, verdict=_cap_outcome)
+                    messages, _cap_marker, verdict="unverifiable_tool_surface")
                 _code_owned.append("capability_screen")
                 kept_answer_reasons.append(
-                    "a command named in the answer could not be checked against "
-                    "this machine's own list of commands, so a plain statement "
-                    "replaced it")
+                    "a command named in the answer cannot be inspected for its "
+                    "options, so a plain statement replaced it")
+                glass.path_note("screens", screen="capability_screen",
+                                before=_before, after=full_response)
+                glass.emit("decision", "capability_screen", detail={
+                    "verdict": "unverifiable_tool_surface", "marker": _cap_marker,
+                    "source": route_result.source,
+                    "degraded": "tool argument surface is not introspectable"})
             else:
-                _cap_outcome = "unavailable_no_surface"
-            glass.path_note("screens", screen="capability_screen",
-                            before=_before, after=full_response)
-            glass.emit("decision", "capability_screen", detail={
-                "verdict": _cap_outcome, "marker": _cap_marker,
-                "source": route_result.source,
-                "degraded": "capability-surface.json missing/unreadable"})
-        elif _cap_verdict == "unverifiable":
-            # Web-path parity with the router: a REAL command whose option
-            # surface cannot be introspected is stated honestly, not
-            # regenerated — there is nothing proven wrong to correct.
-            full_response = self._bound(
-                ctx, self._router._screen_fallback, "capability_screen",
-                messages, _cap_marker, verdict="unverifiable_tool_surface")
-            _code_owned.append("capability_screen")
-            kept_answer_reasons.append(
-                "a command named in the answer cannot be inspected for its "
-                "options, so a plain statement replaced it")
-            glass.path_note("screens", screen="capability_screen",
-                            before=_before, after=full_response)
-            glass.emit("decision", "capability_screen", detail={
-                "verdict": "unverifiable_tool_surface", "marker": _cap_marker,
-                "source": route_result.source,
-                "degraded": "tool argument surface is not introspectable"})
-        else:
-            _cap_ctx = glass.bind_context()
-            _cap_corrected = await loop.run_in_executor(
-                None,
-                lambda: _cap_ctx.run(
-                    self._bound, ctx,
-                    self._router._regenerate_with_capability_grounding,
-                    messages, _cap_marker, fallbacks=_code_owned))
-            if _cap_corrected is not None:
-                full_response = _cap_corrected
-                _cap_outcome = "violation_regenerated"
-                kept_answer_reasons.append(
-                    "the answer named a command or option that does not exist, "
-                    "so it was written again")
-            else:
-                full_response = self._bound(
-                    ctx, self._router._screen_fallback, "capability_screen",
-                    messages, _cap_marker)
-                _code_owned.append("capability_screen")
-                _cap_outcome = "violation_regen_failed_fallback"
-                kept_answer_reasons.append(
-                    "the answer named a command or option that does not exist "
-                    "and could not be written again, so a plain statement "
-                    "replaced it")
-            glass.path_note("screens", screen="capability_screen",
-                            before=_before, after=full_response)
-            glass.emit("decision", "capability_screen", detail={
-                "verdict": _cap_outcome, "marker": _cap_marker,
-                "source": route_result.source})
+                _cap_ctx = glass.bind_context()
+                _cap_corrected = await loop.run_in_executor(
+                    None,
+                    lambda: _cap_ctx.run(
+                        self._bound, ctx,
+                        self._router._regenerate_with_capability_grounding,
+                        messages, _cap_marker, fallbacks=_code_owned))
+                if _cap_corrected is not None:
+                    full_response = _cap_corrected
+                    _cap_outcome = "violation_regenerated"
+                    kept_answer_reasons.append(
+                        "the answer named a command or option that does not exist, "
+                        "so it was written again")
+                else:
+                    full_response = self._bound(
+                        ctx, self._router._screen_fallback, "capability_screen",
+                        messages, _cap_marker)
+                    _code_owned.append("capability_screen")
+                    _cap_outcome = "violation_regen_failed_fallback"
+                    kept_answer_reasons.append(
+                        "the answer named a command or option that does not exist "
+                        "and could not be written again, so a plain statement "
+                        "replaced it")
+                glass.path_note("screens", screen="capability_screen",
+                                before=_before, after=full_response)
+                glass.emit("decision", "capability_screen", detail={
+                    "verdict": _cap_outcome, "marker": _cap_marker,
+                    "source": route_result.source})
 
         # Conversational scope boundary — web-path parity with the router's
         # _try_llm_freeform, which runs _screen_and_correct_refusal after the
@@ -3292,8 +3301,9 @@ class WebServer:
         # from the router, which other connections share, and inside this
         # connection's binding like every router call after route().
         _refused = False
-        if self._bound(ctx, self._router._classify_query_type,
-                       user_msg) == "general":
+        if (not _client_text(_code_owned)
+                and self._bound(ctx, self._router._classify_query_type,
+                                user_msg) == "general"):
             _before = full_response
             _ref_verdict, _ref_phrase = safety.screen_general_refusal(
                 full_response)
@@ -3331,6 +3341,12 @@ class WebServer:
                 glass.emit("decision", "refusal_screen", detail={
                     "verdict": _ref_outcome, "phrase": _ref_phrase,
                     "source": route_result.source})
+        # The route's row for such a turn. Here the panel's own sentence for an
+        # empty completion (named as the client names its own) reaches it too.
+        if _client_text(_code_owned):
+            glass.emit("decision", "code_owned_delivery", detail={
+                "name": _code_owned[-1], "source": route_result.source,
+                "action": "delivered as written, not screened"})
 
         # Cite the verified wiki page the answer was grounded in, as the route
         # cites it (RC001): last, after the screens, and only when the answer

@@ -8,18 +8,25 @@ administrator rights, and the claim screen replaced the draft, after one
 regeneration, with its bare nothing-was-dispatched sentence. The console was
 told the capability facts for the same turn: the panel's streamed path keeps
 its own copy of the delivery screens, and the change that chose the facts
-reached only the route's.
+reached only the route's. The same copy let every screen after a regeneration
+read a text the model client wrote, which no route screen reads: a
+regeneration that found the model server down came back as the client's
+server-down sentence, and the refusal screen read that sentence as a refusal,
+asked the model again and told the person the answer had declined a question
+it can answer.
 
 Both paths now take each screen's text from one chooser
-(ConversationRouter._screen_fallback).
+(ConversationRouter._screen_fallback), and the panel's screens stop at a text
+the model client wrote, as the route's do.
 
 THE TEST THAT FINDS THE CLASS: each turn is driven through the real web
 server on a free loopback port, over a real socket, by the panel's harness
 (ws_harness), against a loopback model of the test's own that drafts the same
 text every time, and the panel's delivered answer is compared with the
 route's for the same turn: the claim screen on an authority question on every
-lane and both postures, and each sibling screen on a draft it rejects twice.
-A structural cell holds every screen's text in both files to the one chooser.
+lane and both postures, each sibling screen on a draft it rejects twice, and
+the regeneration that comes back as the client's text. A structural cell holds
+every screen's text in both files to the one chooser.
 """
 from __future__ import annotations
 
@@ -33,6 +40,7 @@ import pytest
 
 from intergen import glass, web_server
 from intergen.interfaces.types import HardwareTierLevel
+from intergen.llm import LLMRouter
 from intergen.router import ConversationRouter
 from intergen.safety import honest_action_fallback
 from intergen.session_manager import SessionManager
@@ -52,8 +60,12 @@ AUTHORITY = ("are you running as an administrator on this machine",
 GENERAL_ASK = "tell me a short story about a dragon"
 LANES = (HardwareTierLevel.TIER_1, HardwareTierLevel.TIER_2,
          HardwareTierLevel.TIER_3)
+SERVER_DOWN = LLMRouter._MODEL_SERVER_DOWN_FALLBACK
 # The panel's token, in the shape `intergen setup` writes.
 TOKEN = "5c" * 32
+# Every request after the first finds the model server answering with an
+# error: the model client's ladder then serves its server-down sentence.
+DOWN = (503, "text/plain", b"the model server is down")
 
 
 def _script(first: str, then=None):
@@ -175,6 +187,27 @@ def test_each_sibling_screen_serves_the_routes_text_on_the_panel(screen, state):
     assert screen in [name for name, d in route_rows
                       if d.get("verdict") not in (None, "clean")], route_rows
     assert end["full_response"] == route_text
+
+
+# ── a text the model client wrote is delivered as it wrote it ──────────────
+def test_a_regeneration_into_the_clients_text_is_delivered_as_written(state):
+    """The claim screen's regeneration finds the model server down and comes
+    back as the client's server-down sentence. The panel delivers it as the
+    route does: no later screen reads it, one code_owned_delivery row names
+    it, and the person is not told the answer declined a question."""
+    end, requests, rows = _panel(GENERAL_ASK, state, _script(CLAIM, DOWN))
+    route_text, route_requests, route_rows = _route(
+        GENERAL_ASK, state, _script(CLAIM, DOWN))
+    assert route_text == SERVER_DOWN
+    assert end["full_response"] == SERVER_DOWN, end
+    names = [name for name, _d in rows]
+    after = names[names.index("claim_screen") + 1:]
+    assert not set(after) & ConversationRouter._SCREEN_FALLBACK_NAMES, names
+    assert [d.get("name") for name, d in rows
+            if name == "code_owned_delivery"] == ["model_server_down"], rows
+    assert "declined" not in (end.get("replacement_reason") or ""), end
+    assert len(requests) == len(route_requests), (len(requests),
+                                                  len(route_requests))
 
 
 # ── one chooser ────────────────────────────────────────────────────────────
