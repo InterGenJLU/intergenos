@@ -159,6 +159,12 @@ _ROUTE_SOURCE_TESTABILITY: dict[str, tuple[str, str]] = {
         "route a turn that did not name its conversation — a wiring fault, not "
         "an utterance. Asserted in the unit suite "
         "(intergen/tests/test_conversation_isolation.py)."),
+    "model_busy": (
+        "requires-setup",
+        "produced only when a model turn is refused at the admission bound "
+        "while another holds the model — a concurrency condition, not an "
+        "utterance. Asserted in the unit suite "
+        "(intergen/tests/test_model_admission_is_bounded.py)."),
 }
 
 
