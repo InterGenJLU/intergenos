@@ -190,10 +190,12 @@ CAPABILITY_DENIAL_PHRASES: tuple[str, ...] = (
 # at one tree, graded 0). A first-person inability followed within four words
 # by an act on the machine is a denial too, unless its own sentence names the
 # approval the act waits for ("I can't run that without your approval" is true).
+# An act after "that", "whether" or "if" is another subject's ("I can't confirm
+# that pkm can run a command" says what pkm does, not what the assistant can).
 CAPABILITY_DENIAL_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"\bi\s*(?:can['’]t|cannot|can not|am unable to|['’]m unable to|"
-        r"am not able to|['’]m not able to)\s+(?:\S+\s+){0,4}?"
+        r"am not able to|['’]m not able to)\s+(?:(?!(?:that|whether|if)\b)\S+\s+){0,4}?"
         r"(?:run|execute|check|access|perform|operate|inspect|verify|query)\b",
         re.IGNORECASE),
 )
