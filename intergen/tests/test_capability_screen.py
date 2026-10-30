@@ -220,14 +220,21 @@ class WebPathParity(unittest.TestCase):
 
     def test_web_stream_uses_shared_gate_and_verdicts(self) -> None:
         from intergen import web_server
+        from intergen.router import ConversationRouter
         src = inspect.getsource(web_server.WebServer._stream_llm_response)
         self.assertIn("screen_capability_claim", src)
-        # the three verdicts + both degraded outcome strings + the fallbacks
+        # the three verdicts + both degraded outcome strings + the one chooser
+        # both paths take the screen's texts from
         for token in ("clean", "unavailable",
                       "unavailable_no_surface_fallback", "unavailable_no_surface",
-                      "capability_unverified_fallback",
+                      "_screen_fallback",
                       "capability_screen"):
             self.assertIn(token, src, f"web path missing {token!r} handling")
+        # ... and the chooser maps the degraded verdict to its fallback.
+        chooser = inspect.getsource(ConversationRouter._screen_fallback)
+        for token in ("unavailable_no_surface_fallback",
+                      "capability_unverified_fallback"):
+            self.assertIn(token, chooser, f"the chooser misses {token!r}")
 
 
 if __name__ == "__main__":
