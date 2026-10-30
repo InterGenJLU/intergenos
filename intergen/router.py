@@ -11461,9 +11461,15 @@ class ConversationRouter(RouterInterface):
             "usb devices": "lsusb",
             "block devices": "lsblk",
             # The system summaries were three commands joined by "&&", which the
-            # executor refuses; no one command answers them, so they build none
-            # and the question goes on to the model's turn.
-            "system info": None,
+            # executor refuses. The information summary has one command that
+            # answers it, the one "hardware" and "specs" use below: the host,
+            # the operating system, the kernel, the architecture and the
+            # machine. Without it "show me the system information" matched the
+            # system_info intent (0.8535) and its handler built nothing, so the
+            # model answered a request the machine answers itself (measured
+            # 2026-10-29). Status and health have no one command, so they build
+            # none and the question goes on to the model's turn.
+            "system info": "hostnamectl",
             "system status": None,
             "system health": None,
             # Command-selector recall (intents match these but the selector had no
