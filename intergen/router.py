@@ -661,6 +661,26 @@ def _package_name_after(parts: "list[str]", idx: int) -> str:
     return ""
 
 
+# A launch request's frame around the application's name, in the words the
+# open_application keyword patterns lead with (intents.py): a courtesy lead,
+# the verb, an article, "app"/"application", and a courtesy tail.
+_APPLICATION_FRAME_RE = re.compile(
+    r"^\s*(?:(?:please|can\s+you|could\s+you|would\s+you|will\s+you)\s+)*"
+    r"(?:open|launch|start|run|show)\s+(?:up\s+)?(?:the\s+|my\s+)?"
+    r"(?:app(?:lication)?\s+)?(?P<name>.*?)(?:\s+app(?:lication)?)?"
+    r"(?:\s+(?:for\s+me|please|now))*\s*[.!?]*\s*$", re.IGNORECASE)
+
+
+def _application_named(text: str) -> str:
+    """The application a launch request names: "open firefox for me" →
+    firefox, "open the application calculator" → calculator, "start the
+    terminal" → terminal. A sentence in no launch frame is returned whole, as
+    it was handed to the tool before; a frame around nothing → ""."""
+    m = _APPLICATION_FRAME_RE.match(text or "")
+    name = (m.group("name") if m else (text or "")).strip()
+    return "" if name.lower() in ("app", "application") else name
+
+
 # "do it" / "go ahead" / "run it" with NOTHING staged: the person is asking for
 # the thing they asked last turn to be done — not a bare affirmative with
 # nothing to confirm (turn 7 of the 2026-10-19 session: "can YOU do it for me?"
@@ -10668,7 +10688,15 @@ class ConversationRouter(RouterInterface):
             return self._a_unit_the_manager_knows(
                 "status", self._scan_service_name(user_input), user_input)
         if tool_name == "open_application":
-            return {"name": user_input}
+            # {name} — the application the request names, not the request. The
+            # tool matches a name against the installed applications' names, so
+            # handed "open firefox" it found nothing and the person was told no
+            # installed application matched, with Firefox installed (measured
+            # 2026-10-29 for every launch the keyword stage claims, each of
+            # whose patterns leads with its verb). A request that names no
+            # application builds nothing, and the turn asks which one.
+            name = _application_named(user_input)
+            return {"name": name} if name else None
         if tool_name == "analyze_file":
             # {path} — the first path-like token. NOT last-token (read_file's
             # shortcut), because analyze phrasings trail words after the path
