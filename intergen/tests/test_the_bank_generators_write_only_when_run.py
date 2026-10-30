@@ -20,9 +20,16 @@ working directory or at the output path, the named bank stays as it was, the
 import raises nothing and no request leaves for the embedding server. The
 control: each generator run as a script with the exclusion list writes its
 bank, byte for byte the bank committed beside it; dedup_pass.py run as a
-script with no bank named writes an empty bank at the named path. Its
+script with an empty bank named writes an empty bank at the named path. Its
 committed outputs are regenerated only against the machine's embedding
 server, which this directory refuses on a routine run (conftest.py).
+
+Run with fewer than two arguments, dedup_pass.py took its last argument
+for the output; with none, that was its own file, and it wrote its empty
+survivors over its own source. It now writes nothing and exits 2 with a
+usage line. THE TEST THAT FINDS THIS CLASS: a copy of the script, run from
+a scratch directory with no argument and with one, exits 2, writes nothing
+and stays byte for byte the script.
 """
 from __future__ import annotations
 
@@ -105,11 +112,34 @@ def test_the_control_run_as_a_script_it_writes_its_bank(script, tmp_path):
 
 def test_the_control_run_as_a_script_the_dedup_pass_writes_its_survivors(
         tmp_path):
+    bank = tmp_path / "empty_bank.jsonl"
+    bank.write_bytes(b"")
     out = tmp_path / "bank.jsonl"
     run = subprocess.run(
-        [sys.executable, "-I", str(BANK / "dedup_pass.py"), str(out)],
+        [sys.executable, "-I", str(BANK / "dedup_pass.py"), str(bank),
+         str(out)],
         cwd=tmp_path, capture_output=True, text=True, timeout=120)
     assert run.returncode == 0, run.stderr
     assert out.read_bytes() == b""
     assert "entries in: 0  dropped (qualified): 0  survivors: 0" in run.stdout
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["bank.jsonl"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["bank.jsonl",
+                                                          "empty_bank.jsonl"]
+
+
+@pytest.mark.parametrize("arguments", [[], ["bank.jsonl"]],
+                         ids=["no_argument", "one_argument"])
+def test_the_dedup_pass_run_with_fewer_than_two_arguments_writes_nothing(
+        arguments, tmp_path):
+    # A copy, so that a run that writes over its own source writes over the
+    # copy and never over the file in the tree.
+    script = tmp_path / "dedup_pass.py"
+    script.write_bytes((BANK / "dedup_pass.py").read_bytes())
+    before = script.read_bytes()
+    run = subprocess.run([sys.executable, "-I", str(script), *arguments],
+                         cwd=tmp_path, capture_output=True, text=True,
+                         timeout=120)
+    assert script.read_bytes() == before, "the run wrote over its own source"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["dedup_pass.py"], (
+        "the run wrote a file")
+    assert run.returncode == 2, run.stderr
+    assert run.stderr.startswith("usage: dedup_pass.py "), run.stderr

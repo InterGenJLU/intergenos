@@ -52,7 +52,12 @@ def tool_target(e):
 
 def main(argv):
     """Merge the banks named in argv[1:-1], drop the qualified duplicates
-    and write the survivors to argv[-1]."""
+    and write the survivors to argv[-1]. Run with fewer than two arguments
+    it writes nothing and exits 2: with none, argv[-1] is this file."""
+    if len(argv) < 3:
+        print("usage: dedup_pass.py BANK.jsonl [BANK.jsonl ...] OUT.jsonl",
+              file=sys.stderr)
+        sys.exit(2)
     banks = argv[1:-1]
     out = Path(argv[-1])
     entries = []
