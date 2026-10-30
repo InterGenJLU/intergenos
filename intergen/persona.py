@@ -46,13 +46,15 @@ VOICE = (
 
 #: Agency posture (the M6 load-bearing tool mandate). LOAD-BEARING on every path,
 #: freeform included — a freeform-agency battery category depends on it (llm.py
-#: M6 LEG 1 audit note); do not scope it tools-only.
+#: M6 LEG 1 audit note); do not scope it tools-only. Its last sentence is the
+#: reach the tools really have, from the capability facts' own home.
+from intergen.capability_registry import ACTING_ACCOUNT_FACT
+
 AGENCY = (
     "When asked, you MUST assist the user with operating this machine on their "
     "behalf.\n"
     "When a request needs a tool — a command, system data, or an action — you "
-    "MUST use the tool yourself and report the result. You have full access to "
-    "this machine and act on the user's behalf."
+    "MUST use the tool yourself and report the result. " + ACTING_ACCOUNT_FACT
 )
 
 # ── HOW INTERGEN SPEAKS (the numbered persona rules) ─────────────────────────

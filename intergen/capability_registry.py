@@ -226,6 +226,23 @@ def confirmation_tail(interface: str | None = None) -> str:
     return " — you'll get a confirmation prompt before I make any change"
 
 
+# ── The account the assistant acts as, and the step a privileged act takes ───
+# The base prompt states the assistant's reach in this sentence on every path
+# (persona.AGENCY). It said "You have full access to this machine", which the
+# model repeated as root access beside the capability guard that says
+# otherwise, and no request named the account the acts run as, so answers
+# invented one. Read from how the acts run: the assistant is a user unit of
+# the person's own session (intergen/data/intergen.service), so its tools act
+# as that account; a privileged act starts through pkexec, which waits on the
+# system's authorization prompt (tool_registry._PKEXEC_RUNNER_PATH); and
+# run_command never runs sudo.
+ACTING_ACCOUNT_FACT = (
+    "Your tools act as the user's own account, in their session; a privileged "
+    "action (an install, an update, a service change, a system file) runs as "
+    "root only after the user approves it through the system's own "
+    "authorization prompt, never through sudo.")
+
+
 def capability_facts_for_the_person() -> str:
     """The guard's facts told to the person, from the same constants: the
     claim screen's fallback on a turn about the machine's own authority, where
