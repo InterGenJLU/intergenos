@@ -1233,7 +1233,7 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
         self.assertEqual(regenerated[0].role, MessageRole.SYSTEM)
         self.assertNotIn("TOOL CALL PROVENANCE", regenerated[0].content)
         self.assertNotIn("Use your tools", regenerated[0].content)
-        self.assertIn("You cannot run tools or commands on this turn",
+        self.assertIn("No tool output is attached to this turn",
                       regenerated[0].content)
         self.assertEqual([(m.role, m.content) for m in regenerated[1:-1]],
                          [(m.role, m.content) for m in drafted[1:]])

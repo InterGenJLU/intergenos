@@ -267,13 +267,23 @@ _MODIFIER_RULES = {
 # about that instead of action it cannot take. Any future modifier that
 # instructs tool use gets its toolless twin here. Same rule-body convention as
 # _MODIFIER_RULES: no numbers in the text, numbers composed below.
+# Reworded 2026-10-29: the rule opened "You cannot run tools or commands on
+# this turn" and ordered "say plainly that you could not check right now", and
+# the 2B restated both to the person as a capability denial ("I can't run tools
+# or commands on this turn") on an urgent service request in 4 of 10 replies at
+# n = 10, while the assistant runs commands when it is asked directly. It now
+# states the turn's fact (no tool output is attached) and the real path: the
+# exact command, and that the assistant runs it when the user asks for it
+# directly (the offer screen's own capability sentence,
+# router._true_capability_sentence). It still forbids any claim to have
+# checked, and orders no offer: the toolless offer screen regenerates one
+# (safety.model_offer_correction_note).
 _TOOLLESS_MODIFIER_RULES = {
     "diagnostic": (
-        "You cannot run tools or commands on this turn. If the question "
-        "needs live system state you have not been given, say plainly that you "
-        "could not check right now — NEVER say you checked, ran, or verified "
-        "anything. Offer the command the user could run, or offer to check "
-        "when you are able.",
+        "No tool output is attached to this turn. If the question needs live "
+        "system state you have not been given, give the exact command that "
+        "shows it, and say you can run it when the user asks for it directly "
+        "— NEVER say you checked, ran, or verified anything.",
     ),
 }
 

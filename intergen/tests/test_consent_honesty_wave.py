@@ -123,7 +123,7 @@ class ToollessDiagnosticModifier(unittest.TestCase):
         p = build_system_prompt("diagnostic", with_tools=False)
         self.assertNotIn("Act immediately", p)
         self.assertNotIn("Use your tools", p)
-        self.assertIn("could not check right now", p)
+        self.assertIn("give the exact command that shows it", p)
         self.assertIn("NEVER say you checked", p)
 
     def test_no_modifier_orders_tools_on_any_toolless_path(self):
