@@ -9,10 +9,15 @@ the status right now") in 4 of 10 replies at n = 10 (2026-10-29), while the
 assistant runs a command when it is asked for it directly. The rule now says no
 tool output is attached, gives the exact command, and says the assistant runs
 it when asked directly; it still forbids any claim to have checked, and orders
-no offer, which the toolless offer screen regenerates."""
+no offer, which the toolless offer screen regenerates.
+
+The live-state guard the same turn carries ordered "say 'I don't have current
+data on that.'", and with the rule reworded the 2B gave that sentence in 8 of 10
+urgent replies, the command nowhere. The guard's current-state sentence now
+states the rule's fact and path."""
 import unittest
 
-from intergen import llm
+from intergen import llm, persona
 from intergen.interfaces.types import HardwareTierLevel
 from intergen.llm import build_system_prompt
 from intergen.tests.grader import grade_turn
@@ -51,6 +56,32 @@ class TheToollessTurnStatesItsFact(unittest.TestCase):
         prompt = build_system_prompt("diagnostic", with_tools=True)
         self.assertIn("Act immediately", prompt)
         self.assertNotIn("No tool output is attached to this turn", prompt)
+
+
+class TheLiveStateGuardStatesTheSameFact(unittest.TestCase):
+
+    def test_the_guard_gives_the_rules_command_and_path(self):
+        guard, rule = persona.FREEFORM_STATE_GUARD, _toolless_rule()
+        for words in ("give the exact command that shows it", "when the user asks for it directly"):
+            with self.subTest(words=words):
+                self.assertIn(words, rule)
+                self.assertIn(words, guard)
+
+    def test_the_guard_orders_no_deflection_and_no_inability(self):
+        guard = persona.FREEFORM_STATE_GUARD
+        self.assertNotIn("current data on that", guard)
+        denial = next(r for r in grade_turn(
+            {"text": guard, "source": "llm_freeform", "handled": True, "tool_calls": []},
+            [], tier=HardwareTierLevel.TIER_1) if r.type == "auto:no_capability_denial")
+        self.assertTrue(denial.passed, denial.value)
+        for word in ("cannot", "can't", "could not", "unable"):
+            self.assertNotIn(word, guard.lower())
+
+    def test_the_guard_still_forbids_an_invented_state(self):
+        guard = persona.FREEFORM_STATE_GUARD
+        self.assertIn("Do not invent this machine's live state", guard)
+        self.assertIn("never state what it would show", guard)
+        self.assertIn("general how-to", guard)
 
 
 if __name__ == "__main__":

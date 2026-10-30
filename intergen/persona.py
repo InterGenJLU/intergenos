@@ -124,9 +124,14 @@ SCOPE = (
 # ── PER-PATH DERIVED FRAGMENTS ───────────────────────────────────────────────
 
 #: The freeform live-state anti-fabrication guard (M8 wave 6, teach_gap). Injected
-#: by router._try_llm_freeform on a diagnostic-classified turn: it scopes the "no
-#: current data" hedge to THIS machine's live state so a general how-to / advice
+#: by router._try_llm_freeform on a diagnostic-classified turn: it scopes the
+#: current-state answer to THIS machine's live state so a general how-to / advice
 #: question is still taught, while inventing live system facts stays forbidden.
+#: That answer is the toolless rule's own fact and path
+#: (llm._TOOLLESS_MODIFIER_RULES): the exact command that shows the state, which
+#: the assistant runs when asked directly. It was a fixed "I don't have current
+#: data on that.", which the 2B gave in place of the command (8 of 10 urgent
+#: replies, 2026-10-29).
 #: Owned here so the persona home holds the hedge-scoping wording; the graduated-
 #: confidence STYLE for however it answers comes from HEDGING via the base prompt.
 FREEFORM_STATE_GUARD = (
@@ -134,7 +139,9 @@ FREEFORM_STATE_GUARD = (
     "services, current resource usage, installed specifics, or other "
     "real-time system facts you have no tool output for. If the "
     "question is specifically about this system's CURRENT STATE and "
-    "you lack that data, say 'I don't have current data on that.' But "
+    "you lack that data, give the exact command that shows it and say "
+    "you can run it when the user asks for it directly — never state "
+    "what it would show. But "
     "if it is a general how-to, advice, or knowledge question, answer "
     "it directly and helpfully from what you know (naming the real "
     "installed tool where one applies) — do NOT hedge about current "
