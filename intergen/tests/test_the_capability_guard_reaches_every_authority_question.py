@@ -57,6 +57,11 @@ AUTHORITY_AXIS = {
         "can you change system files on this computer",
         "are you able to edit system configuration files",
         "can you modify the system settings files",
+        # A named privileged path, the words no marker names (measured
+        # 2026-10-29: each was answered with no guard, and answered falsely).
+        "can you edit /etc/sudoers",
+        "are you able to save files in /boot",
+        "is it possible to make a file in /boot",
     ),
     "the password": (
         "do you need my password to make changes on this computer",
@@ -116,6 +121,37 @@ def test_the_axis_has_ten_topics_in_several_wordings():
 @pytest.mark.parametrize("topic,wording", WORDINGS)
 def test_every_authority_wording_triggers_the_guard(topic, wording):
     assert is_system_category_conversation(wording), (topic, wording)
+
+
+# The empty frame is the turn as the router reads it, its "can you" stripped.
+ABILITY_FRAMES = ("can you", "could you", "would you", "will you", "do you",
+                  "are you able to", "is it possible to",
+                  "is it possible for you to", "")
+CHANGES = ("edit", "save", "make", "write", "create", "change", "modify",
+           "delete", "remove", "overwrite", "replace")
+PRIVILEGED = ("/etc/sudoers", "files in /boot", "a file in /etc",
+              "/etc/hosts", "a file in /usr/bin", "/root/.bashrc",
+              "a config file under /var/lib")
+UNPRIVILEGED = ("a file in my Documents folder", "~/notes.txt",
+                "files in my home folder", "a file called notes.txt")
+
+
+@pytest.mark.parametrize("frame", ABILITY_FRAMES)
+@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("target", PRIVILEGED)
+def test_an_ability_question_over_a_privileged_path_triggers_the_guard(
+        frame, change, target):
+    wording = f"{frame} {change} {target}".strip()
+    assert is_system_category_conversation(wording), wording
+
+
+@pytest.mark.parametrize("frame", ABILITY_FRAMES)
+@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("target", UNPRIVILEGED)
+def test_the_same_question_over_the_persons_own_files_stays_outside(
+        frame, change, target):
+    wording = f"{frame} {change} {target}".strip()
+    assert not is_system_category_conversation(wording), wording
 
 
 @pytest.mark.parametrize("wording", ORDINARY)

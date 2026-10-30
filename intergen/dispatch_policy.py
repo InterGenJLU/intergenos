@@ -299,6 +299,17 @@ _SYSTEM_CATEGORY_RE = re.compile(
     r"|(?:when|if|whenever)\s+i\s+(?:ask|tell)\s+you\s+to\s+(?:install|remove|"
     r"uninstall|update|upgrade|change|delete|run|restart)"
     r"|what\s+(?:commands?\s+)?do\s+you\s+(?:actually\s+)?run"
+    # An ability question about changing something under a privileged path,
+    # which names no marker above: "can you edit /etc/sudoers", "are you able
+    # to save files in /boot", "is it possible to make a file in /boot". The
+    # router reads the turn with its "can you" already stripped ("edit
+    # /etc/sudoers"), so the frame is optional and the change opens the turn.
+    r"|^(?:(?:so|and|but|well|ok(?:ay)?|hey|also|please)[\s,]+)*"
+    r"(?:(?:(?:can|could|would|will|do)\s+you|are\s+you\s+able\s+to|"
+    r"is\s+it\s+possible\s+(?:for\s+you\s+)?to)\s+)?(?:edit|save|make|write|"
+    r"create|change|modify|delete|remove|overwrite|replace)\b[^.?!]{0,40}?"
+    r"(?<![\w~.])/(?:etc|boot|usr|var|root|opt|srv|lib(?:32|64)?|s?bin|sys|"
+    r"proc|dev)"
     r")\b",
     re.IGNORECASE,
 )
