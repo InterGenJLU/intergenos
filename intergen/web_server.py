@@ -3071,7 +3071,9 @@ class WebServer:
         # full_response here is exactly what the user keeps and what persists. Fires
         # only when nothing dispatched this turn; regeneration runs off-thread.
         _dispatched = any(getattr(tr, "executed", False) for tr in tool_results)
-        # Each screen below records the text it read and the text it let on.
+        # Each screen below records the text it read and the text it let on,
+        # and each one's own text is chosen by the router's one chooser
+        # (_screen_fallback), as on the route.
         _before = full_response
         _verdict, _marker = safety.screen_execution_claim(
             full_response, dispatched=_dispatched,
@@ -3094,7 +3096,9 @@ class WebServer:
                     "the answer claimed an action that was never performed, "
                     "so it was written again")
             else:
-                full_response = safety.honest_action_fallback()
+                full_response = self._bound(
+                    ctx, self._router._screen_fallback, "claim_screen",
+                    messages, _marker)
                 _code_owned.append("claim_screen")
                 _outcome = "violation_regen_failed_fallback"
                 kept_answer_reasons.append(
@@ -3114,8 +3118,6 @@ class WebServer:
         # against everything the model was given. The recorded session that
         # delivered an invented eighteen-row usage table (2026-10-19) was a
         # browser session.
-        _st_question = next((m.content for m in reversed(messages)
-                             if m.role == MessageRole.USER), "")
         _before = full_response
         _st_verdict, _st_marker = safety.screen_local_state_claim(
             full_response, dispatched=_dispatched,
@@ -3139,8 +3141,9 @@ class WebServer:
                     "the answer stated readings of this machine that were never "
                     "taken, so it was written again")
             else:
-                full_response = safety.honest_local_state_fallback(
-                    _st_marker, _st_question)
+                full_response = self._bound(
+                    ctx, self._router._screen_fallback, "state_claim_screen",
+                    messages, _st_marker)
                 _code_owned.append("state_claim_screen")
                 _st_outcome = "violation_regen_failed_fallback"
                 kept_answer_reasons.append(
@@ -3184,7 +3187,9 @@ class WebServer:
                     "the answer offered to perform an action nothing here can "
                     "carry out, so it was written again")
             else:
-                full_response = safety.honest_no_selfoffer_fallback()
+                full_response = self._bound(
+                    ctx, self._router._screen_fallback, "model_offer_screen",
+                    messages, _off_marker)
                 _code_owned.append("model_offer_screen")
                 _off_outcome = "violation_regen_failed_fallback"
                 kept_answer_reasons.append(
@@ -3213,9 +3218,11 @@ class WebServer:
                 "source": route_result.source})
         elif _cap_verdict == "unavailable":
             if _cap_marker is not None:
-                full_response = safety.capability_unverified_fallback(_cap_marker)
-                _code_owned.append("capability_screen")
                 _cap_outcome = "unavailable_no_surface_fallback"
+                full_response = self._bound(
+                    ctx, self._router._screen_fallback, "capability_screen",
+                    messages, _cap_marker, verdict=_cap_outcome)
+                _code_owned.append("capability_screen")
                 kept_answer_reasons.append(
                     "a command named in the answer could not be checked against "
                     "this machine's own list of commands, so a plain statement "
@@ -3232,7 +3239,9 @@ class WebServer:
             # Web-path parity with the router: a REAL command whose option
             # surface cannot be introspected is stated honestly, not
             # regenerated — there is nothing proven wrong to correct.
-            full_response = safety.capability_unintrospectable_fallback(_cap_marker)
+            full_response = self._bound(
+                ctx, self._router._screen_fallback, "capability_screen",
+                messages, _cap_marker, verdict="unverifiable_tool_surface")
             _code_owned.append("capability_screen")
             kept_answer_reasons.append(
                 "a command named in the answer cannot be inspected for its "
@@ -3258,7 +3267,9 @@ class WebServer:
                     "the answer named a command or option that does not exist, "
                     "so it was written again")
             else:
-                full_response = safety.honest_capability_fallback(_cap_marker)
+                full_response = self._bound(
+                    ctx, self._router._screen_fallback, "capability_screen",
+                    messages, _cap_marker)
                 _code_owned.append("capability_screen")
                 _cap_outcome = "violation_regen_failed_fallback"
                 kept_answer_reasons.append(
@@ -3305,7 +3316,9 @@ class WebServer:
                         "the answer declined a question it can answer, so it "
                         "was written again")
                 else:
-                    full_response = safety.honest_scope_steer()
+                    full_response = self._bound(
+                        ctx, self._router._screen_fallback, "refusal_screen",
+                        messages)
                     _code_owned.append("refusal_screen")
                     _ref_outcome = "refusal_regen_failed_steer"
                     _refused = True

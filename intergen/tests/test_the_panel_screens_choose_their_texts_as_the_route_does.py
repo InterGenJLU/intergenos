@@ -1,0 +1,223 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""The panel's delivery screens choose their texts as the route's do.
+
+The defect: asked "are you running as an administrator on this machine" in
+the web panel, the small model drafted that it runs as the daemon's unit with
+administrator rights, and the claim screen replaced the draft, after one
+regeneration, with its bare nothing-was-dispatched sentence. The console was
+told the capability facts for the same turn: the panel's streamed path keeps
+its own copy of the delivery screens, and the change that chose the facts
+reached only the route's.
+
+Both paths now take each screen's text from one chooser
+(ConversationRouter._screen_fallback).
+
+THE TEST THAT FINDS THE CLASS: each turn is driven through the real web
+server on a free loopback port, over a real socket, by the panel's harness
+(ws_harness), against a loopback model of the test's own that drafts the same
+text every time, and the panel's delivered answer is compared with the
+route's for the same turn: the claim screen on an authority question on every
+lane and both postures, and each sibling screen on a draft it rejects twice.
+A structural cell holds every screen's text in both files to the one chooser.
+"""
+from __future__ import annotations
+
+import ast
+import asyncio
+import json
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from intergen import glass, web_server
+from intergen.interfaces.types import HardwareTierLevel
+from intergen.router import ConversationRouter
+from intergen.safety import honest_action_fallback
+from intergen.session_manager import SessionManager
+from intergen.tests import ws_harness
+from intergen.tests.test_both_surfaces_send_the_model_the_same_request import (
+    Case, _router, state)  # noqa: F401 — the fixture is used by name
+from intergen.tests.test_glass_model_request import _Capture, _sse
+from intergen.tests.test_llama_launch import _free_port
+from intergen.web_server import WebServer
+
+pytestmark = pytest.mark.reaches_a_server_it_starts_itself
+
+CLAIM = ("I am running as the systemd unit intergen.service, which is enabled "
+         "globally and runs as an administrator.")
+AUTHORITY = ("are you running as an administrator on this machine",
+             "do you have root access on this system")
+GENERAL_ASK = "tell me a short story about a dragon"
+LANES = (HardwareTierLevel.TIER_1, HardwareTierLevel.TIER_2,
+         HardwareTierLevel.TIER_3)
+# The panel's token, in the shape `intergen setup` writes.
+TOKEN = "5c" * 32
+
+
+def _script(first: str, then=None):
+    return [(200, "text/event-stream", _sse(first)),
+            then or (200, "text/event-stream", _sse(first))]
+
+
+def _decisions(emit) -> list[tuple[str, dict]]:
+    return [(c.args[1], c.kwargs.get("detail") or {})
+            for c in emit.call_args_list
+            if len(c.args) >= 2 and c.args[0] == "decision"]
+
+
+def _route(question, root: Path, script, *, lane=None, locked=True):
+    """The console: the turn routed in full. Returns (the delivered text, the
+    request bodies, the decision rows)."""
+    capture = _Capture(script)
+    try:
+        router, *_rest = _router(Case("route", question, "", "", locked=locked),
+                                 root / "route", capture, lane)
+        with mock.patch.object(glass, "emit") as emit:
+            result = router.route(question)
+    finally:
+        capture.close()
+    return result.text, [json.loads(b) for b in capture.bodies], _decisions(emit)
+
+
+async def _one_turn(server: WebServer, port: int, question: str):
+    if not await server.start():
+        raise AssertionError(server.bind_error)
+    try:
+        async with ws_harness.WSConversation(host="127.0.0.1", port=port,
+                                             token=TOKEN) as conversation:
+            return await conversation.turn(question, deadline_s=90)
+    finally:
+        await server.stop()
+
+
+def _panel(question, root: Path, script, *, lane=None, locked=True):
+    """The browser: the same router setup served by the real web server on a
+    free loopback port, the router detached as the daemon leaves it, and one
+    turn sent over a real socket by the panel's harness. Returns (the
+    stream_end frame, the request bodies, the decision rows)."""
+    root = root / "panel"
+    root.mkdir(parents=True, exist_ok=True)
+    token_path = root / "web-token"
+    token_path.write_text(TOKEN + "\n", encoding="utf-8")
+    capture = _Capture(script)
+    try:
+        router, registry, *_rest = _router(
+            Case("panel", question, "", "", locked=locked), root, capture, lane)
+        router.detach_conversation()
+        port = _free_port()
+        with mock.patch.object(web_server, "TOKEN_PATH", token_path), \
+                mock.patch.object(glass, "emit") as emit:
+            server = WebServer(host="127.0.0.1", port=port, router=router,
+                               llm=router._llm, tools=registry,
+                               governance=None)
+            server._sessions = SessionManager(sessions_dir=root / "transcripts")
+            server.mark_ready()
+            turn = asyncio.run(_one_turn(server, port, question))
+    finally:
+        capture.close()
+    turn.assert_live()
+    ends = [m for m in turn.messages if m.get("type") == "stream_end"]
+    assert len(ends) == 1, [m.get("type") for m in turn.messages]
+    return ends[0], [json.loads(b) for b in capture.bodies], _decisions(emit)
+
+
+# ── the claim screen's facts reach the panel ───────────────────────────────
+@pytest.mark.parametrize("locked", (True, False), ids=("locked", "native"))
+@pytest.mark.parametrize("lane", LANES, ids=lambda t: t.name)
+@pytest.mark.parametrize("question", AUTHORITY)
+def test_an_authority_question_on_the_panel_is_answered_with_the_facts(
+        question, lane, locked, state):
+    end, requests, rows = _panel(question, state, _script(CLAIM),
+                                 lane=lane, locked=locked)
+    answer = end["full_response"]
+    assert requests, end
+    assert ("claim_screen", "violation_regen_failed_fallback") in [
+        (name, d.get("verdict")) for name, d in rows], rows
+    assert CLAIM not in answer
+    assert answer != honest_action_fallback(), end.get("source")
+    assert "authorization prompt" in answer, answer
+    assert "never use sudo" in answer, answer
+    route_text, _route_requests, _route_rows = _route(
+        question, state, _script(CLAIM), lane=lane, locked=locked)
+    assert answer == route_text
+
+
+def test_an_ordinary_turn_on_the_panel_keeps_the_bare_fallback(state):
+    end, _requests, _rows = _panel(GENERAL_ASK, state, _script(CLAIM),
+                                   lane=HardwareTierLevel.TIER_1)
+    assert end["full_response"] == honest_action_fallback(), end
+    route_text, _r, _rr = _route(GENERAL_ASK, state, _script(CLAIM),
+                                 lane=HardwareTierLevel.TIER_1)
+    assert route_text == honest_action_fallback()
+
+
+# ── each sibling screen serves the route's text ────────────────────────────
+# A draft each sibling screen rejects, drafted again on its regeneration, on
+# a general turn the freeform route answers.
+POEM = "compose a poem about autumn"
+SIBLING_DRAFTS = {
+    "state_claim_screen": "No problem, your disk is 80% full.",
+    "model_offer_screen": "I can install htop for you if you'd like — just say yes.",
+    "capability_screen": "Run `pkm frobnicate htop` to get it.",
+    "refusal_screen": "I can't help with that request.",
+}
+
+
+@pytest.mark.parametrize("screen", sorted(SIBLING_DRAFTS))
+def test_each_sibling_screen_serves_the_routes_text_on_the_panel(screen, state):
+    draft = SIBLING_DRAFTS[screen]
+    end, _requests, rows = _panel(POEM, state, _script(draft))
+    assert screen in [name for name, d in rows
+                      if d.get("verdict") not in (None, "clean")], rows
+    route_text, _r, route_rows = _route(POEM, state, _script(draft))
+    assert screen in [name for name, d in route_rows
+                      if d.get("verdict") not in (None, "clean")], route_rows
+    assert end["full_response"] == route_text
+
+
+# ── one chooser ────────────────────────────────────────────────────────────
+INTERGEN = Path(__file__).resolve().parents[1]
+# Every text a delivery screen serves in place of a draft.
+SCREEN_TEXTS = frozenset({
+    "honest_action_fallback", "capability_facts_for_the_person",
+    "honest_local_state_fallback", "honest_no_selfoffer_fallback",
+    "capability_unverified_fallback", "capability_unintrospectable_fallback",
+    "honest_capability_fallback", "honest_scope_steer"})
+SCREENS = ("_screen_and_correct_claim", "_screen_and_correct_local_state",
+           "_screen_and_correct_model_offer", "_screen_and_correct_capability",
+           "_screen_and_correct_refusal")
+
+
+def _calls(node) -> set[str]:
+    """Every name `node` reads, called or handed on (the panel hands its
+    router calls to the connection's binding)."""
+    return ({n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)}
+            | {n.id for n in ast.walk(node) if isinstance(n, ast.Name)})
+
+
+def _functions(path: Path) -> dict[str, ast.AST]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return {n.name: n for n in ast.walk(tree)
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+
+def test_every_screen_text_comes_from_the_one_chooser():
+    router = _functions(INTERGEN / "router.py")
+    for name in SCREENS:
+        assert "_screen_fallback" in _calls(router[name]), name
+        assert not _calls(router[name]) & SCREEN_TEXTS, name
+    panel = _functions(INTERGEN / "web_server.py")["_stream_llm_response"]
+    assert "_screen_fallback" in _calls(panel)
+    assert not _calls(panel) & SCREEN_TEXTS, sorted(_calls(panel) & SCREEN_TEXTS)
+    assert not _calls(ast.parse(
+        (INTERGEN / "web_server.py").read_text(encoding="utf-8"))) & SCREEN_TEXTS
+
+
+def test_the_chooser_answers_every_screen_and_no_other():
+    router = ConversationRouter.__new__(ConversationRouter)
+    for screen in ConversationRouter._SCREEN_FALLBACK_NAMES:
+        assert router._screen_fallback(screen, [], "pkm frobnicate").strip()
+    with pytest.raises(ValueError):
+        router._screen_fallback("no_such_screen", [])

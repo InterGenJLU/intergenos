@@ -9520,6 +9520,45 @@ class ConversationRouter(RouterInterface):
         "claim_screen", "state_claim_screen", "model_offer_screen",
         "capability_screen", "refusal_screen"})
 
+    def _screen_fallback(self, screen: str, messages: "list[Message]",
+                         marker: str | None = None, *,
+                         verdict: str = "violation_regen_failed_fallback"
+                         ) -> str:
+        """The code-owned text the delivery screen `screen` serves in place of
+        a draft it could not let on, chosen here for both paths that run the
+        screens: the route's and the web panel's streamed copy of them
+        (web_server._stream_llm_response). The panel's copy chose its own, so
+        a choice made for the route never reached it: the claim screen's
+        capability facts reached the console, and the panel answered the same
+        authority question with the bare nothing-was-dispatched line.
+        `verdict` tells the capability screen's three texts apart: its ground
+        truth missing, a command it cannot introspect, a command or option
+        that does not exist."""
+        if screen == "claim_screen":
+            # On a turn about the machine's own authority (its request
+            # carried the guard) the fallback states the guard's facts: a
+            # bare "nothing was dispatched" removes the false claim and
+            # leaves the question unanswered.
+            guarded = any(persona.SYSTEM_CAPABILITY_GUARD in (
+                getattr(m, "content", "") or "") for m in messages or ())
+            return (capability_registry.capability_facts_for_the_person()
+                    if guarded else honest_action_fallback())
+        if screen == "state_claim_screen":
+            question = next((m.content for m in reversed(messages)
+                             if m.role == MessageRole.USER), "")
+            return honest_local_state_fallback(marker, question)
+        if screen == "model_offer_screen":
+            return honest_no_selfoffer_fallback()
+        if screen == "capability_screen":
+            if verdict == "unavailable_no_surface_fallback":
+                return capability_unverified_fallback(marker)
+            if verdict == "unverifiable_tool_surface":
+                return capability_unintrospectable_fallback(marker)
+            return honest_capability_fallback(marker)
+        if screen == "refusal_screen":
+            return honest_scope_steer()
+        raise ValueError(f"no delivery screen is named {screen!r}")
+
     @staticmethod
     def _code_owned_name(reply) -> str:
         """The name the model client gave its own text on `reply` ("" for the
@@ -9618,15 +9657,8 @@ class ConversationRouter(RouterInterface):
             if corrected is not None:
                 outcome, text = "violation_regenerated", corrected
             else:
-                # On a turn about the machine's own authority (its request
-                # carried the guard) the fallback states the guard's facts: a
-                # bare "nothing was dispatched" removes the false claim and
-                # leaves the question unanswered.
-                guarded = any(persona.SYSTEM_CAPABILITY_GUARD in (
-                    getattr(m, "content", "") or "") for m in messages or ())
                 outcome, text = "violation_regen_failed_fallback", (
-                    capability_registry.capability_facts_for_the_person()
-                    if guarded else honest_action_fallback())
+                    self._screen_fallback("claim_screen", messages, marker))
                 if fallbacks is not None:
                     fallbacks.append("claim_screen")
             # What the screen changed: the draft it read, the text it let on.
@@ -9720,10 +9752,8 @@ class ConversationRouter(RouterInterface):
         if corrected is not None:
             outcome, text = "violation_regenerated", corrected
         else:
-            question = next((m.content for m in reversed(messages)
-                             if m.role == MessageRole.USER), "")
             outcome = "violation_regen_failed_fallback"
-            text = honest_local_state_fallback(marker, question)
+            text = self._screen_fallback("state_claim_screen", messages, marker)
             if fallbacks is not None:
                 fallbacks.append("state_claim_screen")
         glass.path_note("screens", screen="state_claim_screen", before=draft,
@@ -9801,7 +9831,8 @@ class ConversationRouter(RouterInterface):
         if corrected is not None:
             outcome, text = "violation_regenerated", corrected
         else:
-            outcome, text = "violation_regen_failed_fallback", honest_no_selfoffer_fallback()
+            outcome, text = "violation_regen_failed_fallback", (
+                self._screen_fallback("model_offer_screen", messages, marker))
             if fallbacks is not None:
                 fallbacks.append("model_offer_screen")
         glass.path_note("screens", screen="model_offer_screen", before=draft,
@@ -9857,7 +9888,8 @@ class ConversationRouter(RouterInterface):
             # a glass reader sees the gate is running without its ground truth.
             if marker is not None:
                 outcome = "unavailable_no_surface_fallback"
-                text = capability_unverified_fallback(marker)
+                text = self._screen_fallback("capability_screen", messages,
+                                             marker, verdict=outcome)
                 if fallbacks is not None:
                     fallbacks.append("capability_screen")
             else:
@@ -9876,7 +9908,8 @@ class ConversationRouter(RouterInterface):
             # regenerate. It serves the honest statement of exactly what could
             # not be checked, which is a different and narrower thing to say
             # than "that command does not exist".
-            _after = capability_unintrospectable_fallback(marker)
+            _after = self._screen_fallback("capability_screen", messages, marker,
+                                           verdict="unverifiable_tool_surface")
             glass.path_note("screens", screen="capability_screen",
                             before=draft, after=_after)
             glass.emit("decision", "capability_screen", detail={
@@ -9891,7 +9924,8 @@ class ConversationRouter(RouterInterface):
         if corrected is not None:
             outcome, text = "violation_regenerated", corrected
         else:
-            outcome, text = "violation_regen_failed_fallback", honest_capability_fallback(marker)
+            outcome, text = "violation_regen_failed_fallback", (
+                self._screen_fallback("capability_screen", messages, marker))
             if fallbacks is not None:
                 fallbacks.append("capability_screen")
         glass.path_note("screens", screen="capability_screen", before=draft,
@@ -9945,7 +9979,8 @@ class ConversationRouter(RouterInterface):
             outcome, text, refused = "refusal_regenerated", corrected, False
         else:
             outcome, text, refused = (
-                "refusal_regen_failed_steer", honest_scope_steer(), True)
+                "refusal_regen_failed_steer",
+                self._screen_fallback("refusal_screen", messages), True)
             if fallbacks is not None:
                 fallbacks.append("refusal_screen")
         glass.path_note("screens", screen="refusal_screen", before=draft,
