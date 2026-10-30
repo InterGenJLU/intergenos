@@ -9508,10 +9508,19 @@ class ConversationRouter(RouterInterface):
             text, refused = self._screen_and_correct_refusal(
                 text, messages, source=source, fallbacks=fallbacks)
         if self._client_text_in_hand(fallbacks):
-            glass.emit("decision", "code_owned_delivery", detail={
-                "name": fallbacks[-1], "source": source,
-                "action": "delivered as the model client wrote it, not screened"})
+            self._record_code_owned_delivery(fallbacks, source)
         return text, refused
+
+    @staticmethod
+    def _record_code_owned_delivery(fallbacks: "list[str]", source: str) -> None:
+        """The glass row of a turn whose text the screens delivered unread
+        because code wrote it (the last name on `fallbacks`): one row shape for
+        the route and the web panel's streamed copy of the screens. On the
+        panel the text can be its own sentence for an empty completion, named
+        as the model client names its own."""
+        glass.emit("decision", "code_owned_delivery", detail={
+            "name": fallbacks[-1], "source": source,
+            "action": "delivered as written, not screened"})
 
     # The names the delivery screens give their own code-owned texts. Any other
     # name on a turn's `fallbacks` is the model client's, read from the

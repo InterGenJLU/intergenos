@@ -3341,12 +3341,9 @@ class WebServer:
                 glass.emit("decision", "refusal_screen", detail={
                     "verdict": _ref_outcome, "phrase": _ref_phrase,
                     "source": route_result.source})
-        # The route's row for such a turn. Here the panel's own sentence for an
-        # empty completion (named as the client names its own) reaches it too.
         if _client_text(_code_owned):
-            glass.emit("decision", "code_owned_delivery", detail={
-                "name": _code_owned[-1], "source": route_result.source,
-                "action": "delivered as written, not screened"})
+            self._router._record_code_owned_delivery(
+                _code_owned, route_result.source)
 
         # Cite the verified wiki page the answer was grounded in, as the route
         # cites it (RC001): last, after the screens, and only when the answer
