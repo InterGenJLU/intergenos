@@ -11413,17 +11413,19 @@ class ConversationRouter(RouterInterface):
         persona names, in the order they are appended."""
         guards: list[str] = []
         if self._current_query_type == "diagnostic":
-            # M8 wave 6 (teach_gap): the anti-fabrication guard must scope the "no
-            # current data" hedge to THIS machine's live state — otherwise it
+            # M8 wave 6 (teach_gap): the anti-fabrication guard must scope its
+            # current-state answer to THIS machine's live state — otherwise it
             # over-rotates and suppresses a teaching answer to a general how-to /
             # advice question ("how do I make a secure password", "back up my
             # files", "lock my screen") that general knowledge already answers. The
-            # guard against inventing live system facts STAYS; the hedge no longer
-            # blankets general-knowledge asks. Cause: OUR injected instruction, not
-            # the model. M7 persona leg 1: the guard text is owned by the persona
-            # home (persona.FREEFORM_STATE_GUARD) so the hedge-scoping wording lives
-            # in one place; the graduated-confidence STYLE comes from the base
-            # prompt's RULE 2 (persona.HEDGING).
+            # guard against inventing live system facts STAYS; its answer, the
+            # exact command that shows the state, which the assistant runs when
+            # asked directly (a fixed "I don't have current data on that." until
+            # 2026-10-29), no longer blankets general-knowledge asks. Cause: OUR
+            # injected instruction, not the model. M7 persona leg 1: the guard text
+            # is owned by the persona home (persona.FREEFORM_STATE_GUARD) so the
+            # scoping wording lives in one place; the graduated-confidence STYLE
+            # comes from the base prompt's RULE 2 (persona.HEDGING).
             guards.append("FREEFORM_STATE_GUARD")
         # System-category turns (administration, privileges, the authorization/
         # safety layer, or InterGen's own ability to change system state) drew
