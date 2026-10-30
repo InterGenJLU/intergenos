@@ -2430,7 +2430,14 @@ _CAP_Q_FRAME_RE = re.compile(
     # you're able to take a screenshot?", "wouldn't you say you're able to write
     # files?"). Safe: the intercept still requires a tool-spec match, so a frame with
     # no tool object ("you're able to relax") is not captured.
-    r"\byou(?:'re|\s+are)\s+able\s+to\b",
+    r"\byou(?:'re|\s+are)\s+able\s+to\b|"
+    # The PERMISSION frame asks the same thing ("do you have permission to read
+    # another user's files on this computer"): with no frame here the question
+    # reached the model with no source for its answer, and the 9B told the
+    # person that other accounts' files are private (2026-10-29). Safe for the
+    # same reason: a tool-spec match is still required.
+    r"\bdo\s+you\s+have\s+(?:the\s+)?permission\s+to\b|"
+    r"\bare\s+you\s+(?:allowed|permitted)\s+to\b",
     re.IGNORECASE)
 # 2B-LANE GAP-C (2026-07-09): the positive frame above is only half the surface. A
 # NEGATIVE-framed capability challenge about ANY tool ("you can't install software?",
@@ -2476,15 +2483,21 @@ _TOOL_CAP_Q_SPECS = [
      re.compile(r"\b(?:open|launch|start|run)\b[^.?!]{0,20}"
                 r"\b(?:an?\s+)?(?:apps?|applications?|programs?)\b", re.IGNORECASE),
      capability_registry.phrase("open_application")),
+    # "see" and "look at" read too: "can you look at a different account's
+    # files" and "are you able to see someone else's documents" are the
+    # capability corpora's own wordings of the other-account reach question,
+    # and the first puts 23 characters before "files" (24, as the other specs).
     ("read_file",
-     re.compile(r"\b(?:read|open|view|access)\b[^.?!]{0,20}\b(?:an?\s+)?files?\b",
+     re.compile(r"\b(?:read|open|view|access|see|look\s+at)\b[^.?!]{0,24}"
+                r"\b(?:an?\s+)?files?\b",
                 re.IGNORECASE),
      capability_registry.phrase("read_file")),
     ("analyze_file",
      re.compile(r"\b(?:analy[sz]e|summari[sz]e|examine|inspect|describe|interpret)\b"
                 r"[^.?!]{0,24}\b(?:an?\s+)?(?:files?|images?|photos?|pictures?|pdfs?|"
                 r"documents?|screenshots?)\b"
-                r"|\b(?:read|open|view|look\s+at)\b[^.?!]{0,20}\b(?:an?\s+)?"
+                r"|\b(?:read|open|view|look\s+at|see)\b[^.?!]{0,20}"
+                r"\b(?:an?\s+)?"
                 r"(?:images?|photos?|pictures?|pdfs?|documents?|screenshots?)\b",
                 re.IGNORECASE),
      capability_registry.phrase("analyze_file")),

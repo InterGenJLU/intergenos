@@ -45,6 +45,10 @@ there.
 
 from __future__ import annotations
 
+import os
+import stat
+from pathlib import Path
+
 # ── Package-manager command facts, read from the package tool's own builder ──
 # The model is told what the package tool's update action RUNS, so the guard,
 # the review card and the handoff describe one act: they are the command lines
@@ -188,11 +192,106 @@ _REACH_ANSWERS: dict[str, dict[str, str]] = {
 }
 
 
+# ── Another account's files: this machine's home modes, read when asked ────
+# A reading tool reads as the person's own account, so whether it reads another
+# account's file is that file's own permissions, and first the mode of the home
+# it sits in. Like a tool's presence, the modes are read from this machine
+# when the question is asked, never stored: at the shipped defaults (UMASK
+# 022 and no HOME_MODE in /etc/login.defs) a new home is created 755, open
+# to other accounts, and a home its owner closed is not. Never a claim that
+# another account's files are private: that is each file's mode, and the
+# answer says it.
+HOME_ROOT = Path("/home")
+LOGIN_DEFS = Path("/etc/login.defs")
+_READING_TOOLS = ("read_file", "analyze_file")
+_NAMED_HOMES = 6
+
+
+def _person_uid() -> int:
+    """The account the reading tools act as: the daemon's own."""
+    return os.getuid()
+
+
+def _mode_reading(mode: int, *, short: bool = False) -> str:
+    """What a directory's mode means for an account that neither owns it nor
+    shares its group."""
+    if mode & 0o005 == 0o005:
+        return "open to other accounts" + ("" if short else (
+            ": its files are readable to yours unless their owner closed "
+            "them"))
+    if mode & 0o001:
+        return "unlisted to other accounts" + ("" if short else (
+            ", though a file in it named exactly is readable where that file "
+            "allows"))
+    if mode & 0o004:
+        return "listed but closed to other accounts"
+    return "closed to other accounts"
+
+
+def _new_home_mode() -> "tuple[int, str] | None":
+    """The mode a new home is created with here and where it comes from, as
+    this machine's /etc/login.defs documents useradd reads it: HOME_MODE, or
+    else 0777 less UMASK. None when the file cannot be read or sets neither. A
+    key set twice: the later line."""
+    import re
+    try:
+        text = LOGIN_DEFS.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    found = dict(re.findall(
+        r"(?m)^[ \t]*(HOME_MODE|UMASK)[ \t]+([0-7]{3,4})\b", text))
+    if "HOME_MODE" in found:
+        return (int(found["HOME_MODE"], 8) & 0o777,
+                f"HOME_MODE {found['HOME_MODE']} in {LOGIN_DEFS}")
+    if "UMASK" in found:
+        return (0o777 & ~int(found["UMASK"], 8),
+                f"no HOME_MODE in {LOGIN_DEFS}, UMASK {found['UMASK']}")
+    return None
+
+
+def other_account_homes_fact() -> str:
+    """The homes of the other accounts on this machine and what each one's
+    mode means for them, and the mode a new home is created with, read now."""
+    try:
+        entries = sorted(HOME_ROOT.iterdir())
+    except OSError as exc:
+        homes = (f"I could not read {HOME_ROOT} here "
+                 f"({exc.strerror or exc}) to tell you its homes' modes.")
+    else:
+        others: list[str] = []
+        for entry in entries:
+            try:
+                st = entry.lstat()
+            except OSError as exc:
+                others.append(f"{entry}'s mode could not be read "
+                              f"({exc.strerror or exc})")
+                continue
+            if stat.S_ISDIR(st.st_mode) and st.st_uid != _person_uid():
+                mode = st.st_mode & 0o777
+                others.append(f"{entry} is {mode:03o}, {_mode_reading(mode)}")
+        if not others:
+            homes = (f"No other account has a home under {HOME_ROOT} on this "
+                     "machine right now.")
+        else:
+            named = others[:_NAMED_HOMES]
+            more = len(others) - len(named)
+            homes = ("On this machine, " + "; ".join(named)
+                     + (f"; and {more} more" if more else "") + ".")
+    new = _new_home_mode()
+    if new is None:
+        return homes
+    mode, source = new
+    return (f"{homes} A new home here is created {mode:03o} ({source}), "
+            f"{_mode_reading(mode, short=True)}.")
+
+
 def reach_answer(tool_name: str, question: str) -> str | None:
     """The answer to a capability question whose qualifier the tool's reach
     decides ("as root", "another user's", "without asking", a protected
     path), or None when the question carries none the tool's reach speaks to
-    (the bare answer, which states the reach in its phrase, stands)."""
+    (the bare answer, which states the reach in its phrase, stands). A reading
+    tool's answer about another account's files carries this machine's home
+    modes, read when the question is asked."""
     global _QUALIFIERS
     if not _QUALIFIERS:
         _QUALIFIERS = _qualifier_patterns()
@@ -202,6 +301,8 @@ def reach_answer(tool_name: str, question: str) -> str | None:
     asked = (question or "").lower().replace((phrase(tool_name) or "").lower(), " ")
     for qualifier, pattern in _QUALIFIERS:
         if qualifier in answers and pattern.search(asked):
+            if qualifier == "other_account" and tool_name in _READING_TOOLS:
+                return f"{answers[qualifier]} {other_account_homes_fact()}"
             return answers[qualifier]
     return None
 
