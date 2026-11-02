@@ -3348,6 +3348,19 @@ class WebServer:
             _gate_reason = _gate(
                 full_response, question_text(messages),
                 finish_reason=_stream_finish[0] if _stream_finish else None)
+        # The bus's client serves a text answer through _strip_filler once its
+        # gate has read it (LLMRouter.chat), and this draft is joined here from
+        # the streamed tokens, so it meets the same function here: without it
+        # one completion was delivered with its closing "Let me know if you
+        # need anything else!" on the page and without it on the desktop. The
+        # line was shown while it streamed, so the kept answer says why.
+        _strip = getattr(self._llm, "_strip_filler", None)
+        if _strip is not None and full_response and not tool_results:
+            _kept = _strip(full_response)
+            if _kept != full_response.rstrip():
+                full_response = _kept
+                kept_answer_reasons.append(
+                    "a closing courtesy line was left out of the answer")
         _draft = LLMResponse(
             text=full_response, model="local", local=True,
             quality_passed=not _gate_reason and all(
