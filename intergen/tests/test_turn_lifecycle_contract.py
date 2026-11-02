@@ -158,6 +158,33 @@ class DeadlineInvariantTests(unittest.TestCase):
             f"than the client failsafe {client}s, or the browser gives up "
             "first and the server's explanation never reaches the user.")
 
+    def test_work_under_way_ends_inside_the_window_its_last_frame_opened(self):
+        # While a tool's work is under way the deadline is not charged, and
+        # each work_under_way frame re-arms the client's failsafe. When the
+        # work ends, the deadline is charged again from at most one interval
+        # after the last frame, so the interval and the whole deadline
+        # together must fit inside the window that frame opened, or the
+        # browser gives up on a server that is about to say why.
+        interval = web_server_module._WORK_PROGRESS_INTERVAL_S
+        deadline = web_server_module.SERVER_ROUTE_DEADLINE_S
+        client = _client_failsafe_seconds()
+        self.assertLess(interval + deadline, client,
+                        f"{interval}s between work_under_way frames plus the "
+                        f"{deadline}s deadline must be shorter than the client "
+                        f"failsafe {client}s")
+
+    def test_the_shipped_client_rearms_its_failsafe_on_work_under_way(self):
+        # The re-arm is checked in the SHIPPED client: the frame reaches a
+        # handler, and that handler arms the failsafe at RESPONSE_TIMEOUT_MS,
+        # the window the ordering above is measured against.
+        src = _APP_JS.read_text(encoding="utf-8")
+        self.assertRegex(src, r"case 'work_under_way':\s*handleWorkUnderWay\(msg\)")
+        body = re.search(r"function handleWorkUnderWay\(msg\) \{(.*?)\n  \}\n",
+                         src, re.S)
+        self.assertIsNotNone(body, "handleWorkUnderWay not found in app.js")
+        self.assertRegex(body.group(1),
+                         r"armResponseTimeout\(\s*RESPONSE_TIMEOUT_MS\b")
+
 
 class AcknowledgementTests(unittest.TestCase):
     """Property 1 — the turn is acknowledged before routing finishes."""

@@ -68,6 +68,11 @@
     // the buffer is empty; a frame of that turn already on its way belongs to
     // the buffer that was emptied and is not shown.
     endedTurns: new Set(),
+    // The work under way the pill is counting for (handleWorkUnderWay): its
+    // line, its seconds when the frame was sent and when it arrived; and the
+    // one-second timer that moves the count.
+    work: null,
+    workTimer: null,
   };
 
   // ── DOM refs ───────────────────────────────────────────────────────────
@@ -314,6 +319,7 @@
       case 'stream_start':  handleStreamStart(msg); break;
       case 'tool_ack':      handleToolFiller(msg); break;
       case 'tool_progress': handleToolFiller(msg); break;
+      case 'work_under_way': handleWorkUnderWay(msg); break;
       case 'stream_token':  handleStreamToken(msg); break;
       case 'stream_end':    handleStreamEnd(msg); break;
       case 'gate_prompt':   handleGatePrompt(msg); break;
@@ -372,6 +378,7 @@
 
   function handleStreamStart(msg) {
     clearResponseTimeout();  // server is responding — disarm the failsafe
+    clearWorkCount();
     state.streaming = true;
     state.streamingContent = '';
     state.turnId = msg.turn_id || '';
@@ -403,6 +410,7 @@
     // operator mistook for a timestamp because it appeared instantly. Cancel
     // any in-flight type-out first (a hop-2 nudge replacing a hop-1 ack).
     if (state.typeTimer) { clearInterval(state.typeTimer); state.typeTimer = null; }
+    clearWorkCount();
     dom.thinking.classList.remove('hidden');
     dom.headerMark.style.animation = MARK_THINKING_ANIM;
     state.typeTimer = typeText(dom.thinkingText, msg.text, {
@@ -417,6 +425,7 @@
     // may have been re-shown by a hop-2 nudge after leading text) and cancel an
     // in-flight filler type-out so it can't keep ticking on the hidden pill.
     if (state.typeTimer) { clearInterval(state.typeTimer); state.typeTimer = null; }
+    clearWorkCount();
     dom.thinking.classList.add('hidden');
     // First token of the stream — reveal the streaming bubble. The container's
     // hidden state is the "first token" flag (set hidden at stream_start).
@@ -510,6 +519,7 @@
     // the socket while the card is still on screen and lose the decision with
     // it. handleGateResolved re-arms once the answer is back with the server.
     clearResponseTimeout();
+    clearWorkCount();
     state.streaming = false;
     dom.streamingContainer.classList.add('hidden');
     dom.headerMark.style.animation = '';
@@ -1010,6 +1020,7 @@
   function stopThinking() {
     state.turnInFlight = false;
     clearResponseTimeout();
+    clearWorkCount();
     if (state.typeTimer) { clearInterval(state.typeTimer); state.typeTimer = null; }
     dom.headerMark.style.animation = '';
     dom.thinking.classList.add('hidden');
@@ -1033,6 +1044,46 @@
       // Force the (likely half-open) socket closed; onclose → scheduleReconnect.
       try { if (state.ws) state.ws.close(); } catch (e) { /* already gone */ }
     }, wait);
+  }
+
+  // A part of a tool's work is under way on the server — the tool itself, the
+  // check of a picture it took, or the model putting its result into words —
+  // or, for a message queued behind another request, that request's. The
+  // server sends the frame at once and every few seconds while the work runs
+  // (web_server._WORK_PROGRESS_INTERVAL_S), so each one re-arms the liveness
+  // failsafe at its own window, RESPONSE_TIMEOUT_MS: the server is
+  // demonstrably there, and once the work ends its own deadline still runs out
+  // first (test_turn_lifecycle_contract.py). The pill shows the one line the
+  // server names and a count of seconds kept here, beside its moving dots;
+  // nothing is added to the conversation.
+  function handleWorkUnderWay(msg) {
+    if (!state.turnInFlight || !dom.thinkingText) return;
+    armResponseTimeout(
+      RESPONSE_TIMEOUT_MS,
+      'InterGen stopped responding partway through that — reconnecting…');
+    if (state.typeTimer) { clearInterval(state.typeTimer); state.typeTimer = null; }
+    state.work = {
+      text: msg.text || THINKING_DEFAULT,
+      seconds: Number(msg.elapsed_s) || 0,
+      at: Date.now(),
+    };
+    dom.thinking.classList.remove('hidden');
+    dom.headerMark.style.animation = MARK_THINKING_ANIM;
+    renderWorkCount();
+    if (!state.workTimer) state.workTimer = setInterval(renderWorkCount, 1000);
+    scrollToBottom();
+  }
+
+  function renderWorkCount() {
+    if (!state.work || !dom.thinkingText) return;
+    const seconds = Math.floor(
+      state.work.seconds + (Date.now() - state.work.at) / 1000);
+    dom.thinkingText.textContent = `${state.work.text} · ${seconds} s`;
+  }
+
+  function clearWorkCount() {
+    if (state.workTimer) { clearInterval(state.workTimer); state.workTimer = null; }
+    state.work = null;
   }
 
   // The server received the turn and has started work on it. Swap the "did the
