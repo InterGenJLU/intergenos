@@ -1,5 +1,5 @@
 name: nodejs
-version: "22.22.0"
+version: "22.23.4"
 release: 4  # r4: `check()` is changed to invoke upstream's offline `default` suite through `tools/test.py` instead of the make target that tried to fetch documentation tooling before any test ran. Static recipe tests pin that invocation; a post-change package build and upstream-suite run were not recorded in this change. Installed bytes are unchanged. HAND bump: pinned-upstream recipe, untracked by bump-changed-releases.py.  # r3: the test-suite policy is declared instead of every failure being masked, and the stale failure count in the comment beside it is corrected to what the suite actually reports.  # hook-contract wave: doc symlink moved post_install -> do_install (owned payload)
 description: JavaScript runtime built on V8
 license: MIT
@@ -9,10 +9,7 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://nodejs.org/dist/v${version}/node-v${version}.tar.xz
-  sha256: 4c138012bb5352f49822a8f3e6d1db71e00639d0c36d5b6756f91e4c6f30b683
-patches:
-  - file: node-v22.22.0-python_build_fix-1.patch
-    sha256: 2e9bbd25cbf3841907e9d5bb601bf74450e91bc2f833d64340db2683ffa2e1c4
+  sha256: 7b9adc82d612d0a2a863d96c46de2292552e250cee51956ebbe0146c42aacae9
 dependencies:
   build:
   - brotli
