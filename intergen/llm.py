@@ -1116,33 +1116,39 @@ class LLMRouter(LLMInterface):
             )
             response = urllib.request.urlopen(req, timeout=self._request_timeout)
         except urllib.error.HTTPError as e:
-            if e.code == 400:
-                self._handle_context_overflow(e, payload)
-                # The retry sends the payload the overflow handler changed: a
-                # second request, recorded as the bytes it sends, naming the
-                # call it retries.
-                _body = json.dumps(payload).encode()
-                _call_id = glass.model_request(
-                    self._endpoint, payload, _body, retry_of=_call_id,
-                    retry_reason="context_overflow")
-                try:
-                    req = urllib.request.Request(
-                        self._endpoint,
-                        data=_body,
-                        headers={"Content-Type": "application/json"},
-                    )
-                    response = urllib.request.urlopen(req, timeout=self._request_timeout)
-                except Exception as e2:
-                    # The retry after a context overflow is still a model call
-                    # that got no response, and it is recorded as one.
+            # The error holds the open 400 response; it is closed on every
+            # way out of this handler, the retry and a raise alike, rather
+            # than left for a finalizer to close.
+            try:
+                if e.code == 400:
+                    self._handle_context_overflow(e, payload)
+                    # The retry sends the payload the overflow handler changed: a
+                    # second request, recorded as the bytes it sends, naming the
+                    # call it retries.
+                    _body = json.dumps(payload).encode()
+                    _call_id = glass.model_request(
+                        self._endpoint, payload, _body, retry_of=_call_id,
+                        retry_reason="context_overflow")
+                    try:
+                        req = urllib.request.Request(
+                            self._endpoint,
+                            data=_body,
+                            headers={"Content-Type": "application/json"},
+                        )
+                        response = urllib.request.urlopen(req, timeout=self._request_timeout)
+                    except Exception as e2:
+                        # The retry after a context overflow is still a model call
+                        # that got no response, and it is recorded as one.
+                        self._record_a_model_call_that_got_no_response(
+                            e2, what="tool request retried after a context overflow",
+                            call_id=_call_id)
+                        return
+                else:
                     self._record_a_model_call_that_got_no_response(
-                        e2, what="tool request retried after a context overflow",
-                        call_id=_call_id)
+                        e, what="tool request", call_id=_call_id)
                     return
-            else:
-                self._record_a_model_call_that_got_no_response(
-                    e, what="tool request", call_id=_call_id)
-                return
+            finally:
+                e.close()
         except Exception as e:
             self._record_a_model_call_that_got_no_response(
                 e, what="tool request", call_id=_call_id)
