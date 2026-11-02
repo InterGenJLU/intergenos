@@ -23,6 +23,7 @@ landed is in the repository README, not here.
 ### Security
 
 - Update Brotli to 1.2.1 and Node.js to 22.23.4 for CVE-2026-111497. Remove the Node.js Python 3.14 patch declaration because the new source includes that change.
+- Update PHP to 8.4.27 for CVE-2026-109618 and CVE-2026-109619.
 - Update Go to 1.26.10: crypto/x509 refuses a certificate chain through any of eight compromised intermediate certificates (CVE-2026-111943), and 1.26.9's security fixes to the go command, crypto/tls, html/template, net/http, net/textproto and os come with it. The 17 packages built with Go are rebuilt against it, so each of their binaries carries the same refusal.
 - Update APR-util to 1.6.4 for CVE-2025-49506, CVE-2026-32327, CVE-2026-34191, CVE-2026-34501 and CVE-2026-34502.
 - Update the BIND utilities to 9.20.30 for CVE-2026-1519, CVE-2026-3039, CVE-2026-3104, CVE-2026-3119, CVE-2026-3591, CVE-2026-3592, CVE-2026-3593, CVE-2026-5946, CVE-2026-5947, CVE-2026-5950, CVE-2026-10723, CVE-2026-10822, CVE-2026-11331, CVE-2026-11605, CVE-2026-11622, CVE-2026-11721, CVE-2026-12617, CVE-2026-13204, CVE-2026-13321, CVE-2026-19033, CVE-2026-19630, CVE-2026-19662, CVE-2026-19666, CVE-2026-19667, CVE-2026-19668, CVE-2026-19941, CVE-2026-75029, CVE-2026-76163, CVE-2026-77119, CVE-2026-77692, CVE-2026-78301, CVE-2026-80274, CVE-2026-81563, CVE-2026-81736, CVE-2026-94300, CVE-2026-96888 and CVE-2026-97313.
