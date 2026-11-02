@@ -52,6 +52,11 @@ ACTIONS = ("list", "search", "info", "install", "remove", "verify", "update")
 COMMAND_TIMEOUT_SECONDS = 120
 UPGRADE_TIMEOUT_SECONDS = 720
 
+
+def _command_timeout(cmd: list[str]) -> int:
+    return (UPGRADE_TIMEOUT_SECONDS if cmd[1:2] == ["upgrade"]
+            else COMMAND_TIMEOUT_SECONDS)
+
 #: How execute names each command of a sequence above that command's own
 #: output, and the commands a failed one left unrun after it. The record of
 #: what ran reads both (conversation_state.ConversationState.record_execution),
@@ -197,6 +202,13 @@ class ManagePackagesTool(BaseTool):
             return SafetyTier.CONFIRM
         return SafetyTier.CONFIRM
 
+    def run_bound_s(self, arguments: dict[str, Any]) -> float | None:
+        # Each command of the call's sequence under its own limit, in turn.
+        commands = self.build_commands(arguments)
+        if not commands:
+            return None
+        return float(sum(_command_timeout(cmd) for cmd in commands))
+
     def execute(self, arguments: dict[str, Any]) -> ToolResult:
         """Execute the package management action."""
         action = arguments.get("action", "")
@@ -298,8 +310,7 @@ class ManagePackagesTool(BaseTool):
         output_parts: list[str] = []
         returncode = 0
         for index, cmd in enumerate(commands):
-            timeout = (UPGRADE_TIMEOUT_SECONDS if cmd[1:2] == ["upgrade"]
-                       else COMMAND_TIMEOUT_SECONDS)
+            timeout = _command_timeout(cmd)
             # A command of a sequence is named above its own output, so the
             # refresh's lines are never read as the upgrade's.
             if len(commands) > 1:

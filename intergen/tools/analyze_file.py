@@ -29,6 +29,8 @@ log = logging.getLogger(__name__)
 
 MAX_FILE_SIZE = 65536  # 64 KB — files larger than this are too big for LLM context
 LLM_ENDPOINT = "http://127.0.0.1:8080/v1/chat/completions"
+# The analysis request to the model server.
+MODEL_REQUEST_TIMEOUT_SECONDS = 120
 
 
 class AnalyzeFileTool(BaseTool):
@@ -73,6 +75,11 @@ class AnalyzeFileTool(BaseTool):
             },
             safety_tier=SafetyTier.AUTO,
         )
+
+    def run_bound_s(self, arguments: dict[str, Any]) -> float | None:
+        # The read is of a file this tool caps at MAX_FILE_SIZE; the model
+        # request is the part that can run long.
+        return float(MODEL_REQUEST_TIMEOUT_SECONDS)
 
     def execute(self, arguments: dict[str, Any]) -> ToolResult:
         """Read the file and analyze it with the LLM."""
@@ -247,7 +254,8 @@ class AnalyzeFileTool(BaseTool):
                 headers={"Content-Type": "application/json"},
             )
 
-            with urllib.request.urlopen(req, timeout=120) as resp:
+            with urllib.request.urlopen(
+                    req, timeout=MODEL_REQUEST_TIMEOUT_SECONDS) as resp:
                 result = json.loads(resp.read())
 
             content = result["choices"][0]["message"].get("content", "")

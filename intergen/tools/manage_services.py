@@ -164,6 +164,10 @@ ACTIONS_NAMING_NO_UNIT = frozenset({
 # route reaches the review gate.
 _SYSTEMCTL = "/usr/bin/systemctl"
 _SERVICE_READ_TIMEOUT_SECONDS = 5
+# How long one systemctl action may run: a privileged action waits on the
+# person at the polkit dialog; any other is the manager's own work.
+PRIVILEGED_ACTION_TIMEOUT_SECONDS = 120.0
+ACTION_TIMEOUT_SECONDS = 30.0
 # systemd's unit-name characters. A word outside them ("over?", "sshd*") is a
 # glob to `systemctl show`, which answers a pattern that matches nothing with
 # no output at all, so such a word is refused here as no unit name.
@@ -430,6 +434,15 @@ class ManageServicesTool(BaseTool):
             return SafetyTier.CONFIRM
         return SafetyTier.CONFIRM
 
+    def run_bound_s(self, arguments: dict[str, Any]) -> float | None:
+        # A privileged action blocks on the interactive polkit dialog, so the
+        # person is given time to authenticate (execute's systemctl wait).
+        is_privileged = (canonical_action(arguments.get("action", ""))
+                         in CONFIRM_ACTIONS
+                         and not runs_on_the_users_own_manager(arguments))
+        return (PRIVILEGED_ACTION_TIMEOUT_SECONDS if is_privileged
+                else ACTION_TIMEOUT_SECONDS)
+
     def build_command(self, arguments: dict[str, Any]) -> list[str] | None:
         """THE builder: the systemctl command line this call runs, or None when
         it names no act this tool can run. Every consent surface describes the
@@ -499,14 +512,10 @@ class ManageServicesTool(BaseTool):
         # process, never through the privileged runner, where --user would
         # reach root's manager instead of theirs (tool_registry
         # _classify_risk_tier).
-        is_privileged = action in CONFIRM_ACTIONS and not user_mode
-
         try:
             result = subprocess.run(
-                # A privileged action blocks on the interactive polkit dialog,
-                # so give the user time to authenticate.
                 cmd, capture_output=True, text=True,
-                timeout=120 if is_privileged else 30,
+                timeout=self.run_bound_s(arguments),
             )
             output_parts = []
             if result.stdout:

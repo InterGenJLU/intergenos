@@ -60,6 +60,8 @@ PORTAL_REQUEST_PATH_PREFIX = "/org/freedesktop/portal/desktop/request"
 # the request is closed, so the dialog cannot take a capture after the tool has
 # given up, and the tool fails with the reason.
 SCREENSHOT_TIMEOUT_MS = 300_000
+# One webcam frame, by whichever capture program is installed.
+WEBCAM_TIMEOUT_SECONDS = 10
 
 # Every PNG begins with these eight bytes. The result is handed on labelled
 # as a PNG, so the label is checked rather than assumed.
@@ -270,13 +272,15 @@ def _capture_webcam(method: str) -> tuple[bytes, str]:
             subprocess.run(
                 ["fswebcam", "-q", "--png", "9", "-r", "1280x720",
                  str(tmp_path)],
-                check=True, capture_output=True, timeout=10,
+                check=True, capture_output=True,
+                timeout=WEBCAM_TIMEOUT_SECONDS,
             )
         elif method == "ffmpeg":
             subprocess.run(
                 ["ffmpeg", "-y", "-f", "v4l2", "-i", "/dev/video0",
                  "-vframes", "1", str(tmp_path)],
-                check=True, capture_output=True, timeout=10,
+                check=True, capture_output=True,
+                timeout=WEBCAM_TIMEOUT_SECONDS,
             )
         else:
             raise RuntimeError("No webcam tool available")
@@ -345,6 +349,13 @@ class TakeScreenshotTool(BaseTool):
 
     def classify_safety(self, arguments: dict[str, Any]) -> SafetyTier:
         return SafetyTier.CONFIRM
+
+    def run_bound_s(self, arguments: dict[str, Any]) -> float | None:
+        # The capture only: the check of the picture it produces is the
+        # image gate's, marked by the model client with its own limit.
+        if arguments.get("source", "screenshot") == "webcam":
+            return float(WEBCAM_TIMEOUT_SECONDS)
+        return SCREENSHOT_TIMEOUT_MS / 1000
 
     def validate_arguments(self, arguments: dict[str, Any]) -> str | None:
         source = arguments.get("source", "screenshot")

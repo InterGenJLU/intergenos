@@ -63,6 +63,19 @@ class BaseTool(ABC):
         """
         return self.schema.safety_tier
 
+    def run_bound_s(self, arguments: dict[str, Any]) -> float | None:
+        """The longest one call with these arguments may run under this
+        tool's own limits, in seconds, or None when the tool sets none.
+
+        A surface that bounds a turn by its own working time does not charge
+        the turn for a call within this limit (intergen.turn_work): the call
+        is the person's request being carried out, not the server stalling.
+        A call with no limit of its own is charged as the server's time, as
+        before. Declared by the tool, from the same values it enforces,
+        because only the tool knows them.
+        """
+        return None
+
     def validate_arguments(self, arguments: dict[str, Any]) -> str | None:
         """Validate arguments before execution.
 

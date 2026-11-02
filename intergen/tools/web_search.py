@@ -48,6 +48,8 @@ _PAGE_TEXT_CHARS = 8000
 _PAGE_MODEL_CHARS = 2400
 _PAGE_TIMEOUT = 8
 _PAGE_REDIRECTS = 3
+# One search request (Serper's or DuckDuckGo's).
+_SEARCH_REQUEST_TIMEOUT = 10
 
 
 class _PageText(HTMLParser):
@@ -278,6 +280,11 @@ class WebSearchTool(BaseTool):
             safety_tier=SafetyTier.AUTO,
         )
 
+    def run_bound_s(self, arguments: dict[str, Any]) -> float | None:
+        # The longest path: the Serper request, the DuckDuckGo request after
+        # it fails, then the first result's page under its own deadline.
+        return float(2 * _SEARCH_REQUEST_TIMEOUT + _PAGE_TIMEOUT)
+
     def execute(self, arguments: dict[str, Any]) -> ToolResult:
         """Execute the web search."""
         query = arguments.get("query", "").strip()
@@ -341,7 +348,8 @@ class WebSearchTool(BaseTool):
                     "Content-Type": "application/json",
                 },
             )
-            with urllib.request.urlopen(req, timeout=10) as resp:
+            with urllib.request.urlopen(
+                    req, timeout=_SEARCH_REQUEST_TIMEOUT) as resp:
                 result = json.loads(resp.read())
 
             organic = result.get("organic", [])
@@ -373,7 +381,8 @@ class WebSearchTool(BaseTool):
                 headers={"User-Agent": USER_AGENT},
                 method="POST",
             )
-            with urllib.request.urlopen(req, timeout=10) as resp:
+            with urllib.request.urlopen(
+                    req, timeout=_SEARCH_REQUEST_TIMEOUT) as resp:
                 html = resp.read().decode("utf-8", errors="replace")
 
             results = self._parse_ddg_html(html, num)

@@ -55,6 +55,16 @@ SHELL_CONSTRUCT_WORDS = (
 UNPARSEABLE_WORDS = ("the command could not be split into words (a quote left "
                      "open?)")
 
+# How long a command may run: the seconds it asks for, 30 when it asks for
+# none, never more than 300 (the schema's "timeout" parameter).
+DEFAULT_TIMEOUT_SECONDS = 30
+MAX_TIMEOUT_SECONDS = 300
+
+
+def _command_timeout(arguments: dict[str, Any]) -> int:
+    return min(arguments.get("timeout", DEFAULT_TIMEOUT_SECONDS),
+               MAX_TIMEOUT_SECONDS)
+
 # AI-4: the safety tier tables + destructive-pattern denylist + compound
 # decomposition that used to live here now live in the single strong
 # classifier intergen.safety.classify_command (a strict superset of the
@@ -125,10 +135,16 @@ class RunCommandTool(BaseTool):
             return SafetyTier.BLOCKED
         return classify_command(command)
 
+    def run_bound_s(self, arguments: dict[str, Any]) -> float | None:
+        # The command's own limit, then the client's grace for the unit's
+        # answer (the subprocess wait below).
+        return float(_command_timeout(arguments)
+                     + tool_process.CLIENT_GRACE_SECONDS)
+
     def execute(self, arguments: dict[str, Any]) -> ToolResult:
         """Execute the command."""
         command = arguments.get("command", "").strip()
-        timeout = min(arguments.get("timeout", 30), 300)
+        timeout = _command_timeout(arguments)
 
         if not command:
             return ToolResult(
