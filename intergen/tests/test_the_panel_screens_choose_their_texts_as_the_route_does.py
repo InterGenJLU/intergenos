@@ -244,6 +244,21 @@ def test_each_screen_meets_a_client_written_text_as_the_route_does(screen,
     assert len(requests) == len(route_requests)
 
 
+@pytest.mark.parametrize("screen", sorted(CLIENT_TEXT_DRAFTS))
+def test_the_note_names_the_model_servers_message_as_the_reason(screen, state):
+    """A screen's regeneration came back as the client's server-down
+    sentence. The page's note gives that as the reason the answer changed:
+    the model server could not be reached when the answer was written again.
+    It used to say the answer was written again, of a text the model never
+    wrote."""
+    end, _requests, _rows = _panel(POEM, state,
+                                   _script(CLIENT_TEXT_DRAFTS[screen], DOWN))
+    note = end.get("replacement_reason") or ""
+    assert end["full_response"] == SERVER_DOWN, end
+    assert "the model server could not be reached" in note, note
+    assert "so it was written again" not in note, note
+
+
 # ── one chooser ────────────────────────────────────────────────────────────
 INTERGEN = Path(__file__).resolve().parents[1]
 # Every text a delivery screen serves in place of a draft.

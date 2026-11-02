@@ -3022,6 +3022,28 @@ class WebServer:
         with self._router.bind_conversation(ctx.conversation):
             return fn(*args, **kwargs)
 
+    # The reason the page gives when the text a screen's regeneration brought
+    # back is the model client's own, by the name the client gave it.
+    _CLIENT_TEXT_REASONS = {
+        "model_server_down": "the model server could not be reached",
+        "empty_response": "the model gave no answer it could serve",
+    }
+
+    def _rewritten_reason(self, ctx: ConnectionContext, head: str,
+                          code_owned: "list[str]") -> str:
+        """The page's reason for an answer a screen had written again: `head`
+        and that it was written again, unless what came back is the model
+        client's own message (the name it gave last on `code_owned`). Then the
+        reason the answer changed is that message, and the page names it: a
+        server-down sentence was told to the person as the answer written
+        again."""
+        if self._bound(ctx, self._router._client_text_in_hand, code_owned):
+            why = self._CLIENT_TEXT_REASONS.get(
+                code_owned[-1], "the model client answered with its own message")
+            return f"{head}, and when it was written again {why}, so that " \
+                   "message replaced it"
+        return f"{head}, so it was written again"
+
     # -- Streaming LLM response ---------------------------------------------
 
     def _record_memory_turn(self, ctx: ConnectionContext, delivered: str,
@@ -3373,9 +3395,9 @@ class WebServer:
                 if _corrected is not None:
                     full_response = _corrected
                     _outcome = "violation_regenerated"
-                    kept_answer_reasons.append(
-                        "the answer claimed an action that was never performed, "
-                        "so it was written again")
+                    kept_answer_reasons.append(self._rewritten_reason(
+                        ctx, "the answer claimed an action that was never "
+                        "performed", _code_owned))
                 else:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "claim_screen",
@@ -3419,9 +3441,9 @@ class WebServer:
                 if _st_corrected is not None:
                     full_response = _st_corrected
                     _st_outcome = "violation_regenerated"
-                    kept_answer_reasons.append(
-                        "the answer stated readings of this machine that were never "
-                        "taken, so it was written again")
+                    kept_answer_reasons.append(self._rewritten_reason(
+                        ctx, "the answer stated readings of this machine that "
+                        "were never taken", _code_owned))
                 else:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "state_claim_screen",
@@ -3466,9 +3488,9 @@ class WebServer:
                 if _off_corrected is not None:
                     full_response = _off_corrected
                     _off_outcome = "violation_regenerated"
-                    kept_answer_reasons.append(
-                        "the answer offered to perform an action nothing here can "
-                        "carry out, so it was written again")
+                    kept_answer_reasons.append(self._rewritten_reason(
+                        ctx, "the answer offered to perform an action nothing "
+                        "here can carry out", _code_owned))
                 else:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "model_offer_screen",
@@ -3548,9 +3570,9 @@ class WebServer:
                 if _cap_corrected is not None:
                     full_response = _cap_corrected
                     _cap_outcome = "violation_regenerated"
-                    kept_answer_reasons.append(
-                        "the answer named a command or option that does not exist, "
-                        "so it was written again")
+                    kept_answer_reasons.append(self._rewritten_reason(
+                        ctx, "the answer named a command or option that does "
+                        "not exist", _code_owned))
                 else:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "capability_screen",
@@ -3598,9 +3620,9 @@ class WebServer:
                 if _ref_corrected is not None:
                     full_response = _ref_corrected
                     _ref_outcome = "refusal_regenerated"
-                    kept_answer_reasons.append(
-                        "the answer declined a question it can answer, so it "
-                        "was written again")
+                    kept_answer_reasons.append(self._rewritten_reason(
+                        ctx, "the answer declined a question it can answer",
+                        _code_owned))
                 else:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "refusal_screen",
