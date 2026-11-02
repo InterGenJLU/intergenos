@@ -354,6 +354,29 @@ def test_a_closed_request_hands_the_tool_the_same_object(stage, asked,
     assert verdict == "CARRIED", (request_, built)
 
 
+# A file named first is written the words after its connector: the pattern's
+# own "with", and "containing", which the pattern claims as well and which
+# built nothing (the turn asked what to write). Both arguments are asserted:
+# the pattern's row above reads the path alone.
+WRITES = (
+    ("create /tmp/enum366-list.txt with milk and eggs",
+     "/tmp/enum366-list.txt", "milk and eggs"),
+    ("create /tmp/enum366-notes.txt containing milk and eggs",
+     "/tmp/enum366-notes.txt", "milk and eggs"),
+)
+
+
+@pytest.mark.parametrize("request_,path,content", WRITES,
+                         ids=[w[0] for w in WRITES])
+def test_a_file_named_first_is_handed_the_words_after_its_connector(
+        stage, request_, path, content):
+    router, calls, _launcher = stage
+    calls.clear()
+    router._try_keyword_match(request_)
+    assert calls == [("write_file", {"path": path, "content": content})], (
+        request_, calls)
+
+
 def test_every_keyword_pattern_is_exercised_by_a_request(stage):
     router, _calls, _launcher = stage
     asked_of: dict = {}
