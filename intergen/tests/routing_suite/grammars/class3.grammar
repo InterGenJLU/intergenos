@@ -1,0 +1,33 @@
+# class 3 — what takes the space: the bounded disk-usage probe (the free-space direct answer is class 2)
+class 3
+
+slot taking_verb = what is taking up | what's taking up | what is using | what's using | what is eating | what's eating up | what is hogging | what takes up | what's taking | what is consuming | what's consuming | what is occupying
+slot space_obj = the space | the disk space | my disk space | all the space | all my space | the room on the disk | the most space | the most disk space | so much space | the space on the disk | the space on my drive | space in my home folder | space on the root partition | space in /home | space in /var | the most room
+slot fill_verb = what is filling up | what's filling up | what is filling | what is clogging | what's bloating | what is cluttering | what fills
+slot disk = the disk | my disk | the drive | my drive | the hard drive | the ssd | the root partition | / | /home | my home folder | /var | the system drive | the main partition | the boot partition | this machine's disk
+slot where_go = where did my disk space go | where did all the space go | where has the disk space gone | where did the free space go | where is my space going | where did 20 gb go | what happened to my free space | where has all my space gone | why do i have no space left
+slot biggest_q = what are the biggest folders | what are the largest directories | which folders are the biggest | which directories take the most space | what are the largest files | which files are the biggest | which folder is the largest | what are the top space users | what is the biggest thing
+slot biggest_imp = show me the biggest files | list the largest directories | find the big files | find what's big | show the disk usage breakdown | break down the disk usage | show me what is using the disk | list the biggest directories | show me the biggest folders | find the space hogs
+slot in_place = _ | on the disk | in my home | in /home | under /var | on this machine | on the root partition | here | on the drive | under /
+slot ellip3 = disk usage breakdown | biggest folders | largest files | what's taking space | disk hogs | space hogs | du | where the space went | disk space usage by folder | biggest directories | disk usage by directory | what's eating the disk
+slot and_which = and which folder is the worst | and which one is the biggest | and what can i clear | and how big is it | and is it the logs | and is it my downloads | and what can go
+slot full_word = full | so full | almost full | out of space | running out of space | nearly out of room | at 100 percent | full again
+slot followup3 = the other partition | in /home | which one is the biggest | the rest | what's in there | the downloads folder | under /var | the biggest one
+slot ellip3n = free space | disk free | space left | df | running processes | memory usage | uptime | load
+
+template 3.p01 = {lead_q} {taking_verb} {space_obj} {time}{q}
+template 3.p02 = {lead_q} {fill_verb} {disk} {time}{q}
+template 3.p03 = {lead_q} {where_go}{q}
+template 3.p04 = {lead_q} {biggest_q} {in_place} {time}{q}
+template 3.p05 = {noweb} {taking_verb} {space_obj}{q}
+template 3.p06 = {ellip3}{q}
+template 3.p07 = {taking_verb} {space_obj} {and_which}{q}
+template 3.p08 = {lead_q} why is {disk} {full_word} {time}{q}
+template 3.p09 = {noweb} {biggest_q} {in_place}{q}
+template 3.p10 = {polite} {biggest_imp} {in_place} {time_imp}
+followup 3.f01 prior=3.p01 = and {followup3}{q}
+followup 3.f02 prior=3.p04 = and {followup3}{q}
+
+negative 3.n01 class=2 = {lead_q} {nm_run} {time}{q}
+negative 3.n02 class=2 = {lead_yn} {nm_state} {time}{q}
+negative 3.n03 class=2 = {ellip3n}{q}

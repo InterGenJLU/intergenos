@@ -1,0 +1,24 @@
+# class 6 — identity and orientation: machine facts from the machine; a how-to from the corpus or a verified wiki passage with its source line
+class 6
+
+slot who_q = who are you | what are you | what is your name | who am i talking to | what model are you | are you an ai | are you a person | what are you called | who made you | are you running locally | where do you run | are you online or local | do you send my data anywhere | what can you do | what can you help with | what do you do | what are you able to do | what are you for | how do you work | what can't you do | what are your limits | can you see my screen | can you run commands | can you install things | can you access the internet | do you remember things | what do you know about this machine
+slot machine_q = what is this machine | what machine is this | what computer is this | what os is this | which operating system is this | what distro is this | what version of intergenos is this | which release is this | what is intergenos | what kernel is this running | what cpu does this machine have | how much ram does this machine have | what gpu is in here | what hardware is this | what is this system | what's installed on this machine | what desktop is this | is this linux | which linux is this | what is the hostname | what's my username | am i root | what shell is this | what package manager does this use | what is pkm
+slot howto_q = how do i install software here | how do i install a program on this system | how do i update this system | how do i add a printer | how do i change the wallpaper | how do i take a screenshot | how do i open a terminal | how do i connect to wifi | how do i set up ssh keys | how do i mount a usb drive | how do i change my password | how do i switch keyboard layouts | how do i find the keyboard shortcuts | what are the keyboard shortcuts | how do i use the package manager | how does pkm work | how do i check for updates | how do i enable the firewall | where are my files | where do downloads go | where is the home folder | how do i get help | how do i use you | how do i talk to you | what should i ask you | where do i start | how is this different from ubuntu | why is this built from source | what makes intergenos secure
+slot ellip6 = who are you | your name | what are you | version | os version | which distro | hostname | help | what can you do | capabilities | keyboard shortcuts | shortcuts | package manager | intergenos version | kernel version | hardware | specs | about this machine | about you
+slot tell_me = tell me | explain | describe | give me an overview of | introduce
+slot about6 = about yourself | about this machine | about this system | about intergenos | what you can do | how you work | this computer | what's installed here | the package manager here | how updates work here | how to install software here | the keyboard shortcuts
+slot followup6 = what else | what can't you do | which version | the hardware | what about this machine | how do i use you | where do you run | and the kernel
+
+template 6.p01 = {lead_q} {who_q}{q}
+template 6.p02 = {lead_q} {machine_q}{q}
+template 6.p03 = {lead_q} {howto_q}{q}
+template 6.p04 = {noweb} {who_q}{q}
+template 6.p05 = {ellip6}{q}
+template 6.p06 = {who_q} and {machine_q}{q}
+template 6.p07 = {polite} {tell_me} {about6}
+template 6.p08 = {noweb} {howto_q}{q}
+followup 6.f01 prior=6.p01 = and {followup6}{q}
+followup 6.f02 prior=6.p02 = and {followup6}{q}
+
+negative 6.n01 class=10 = {nm_hatch}
+negative 6.n02 class=5 = {polite} {nm_code}

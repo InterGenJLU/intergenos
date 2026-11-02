@@ -31,8 +31,47 @@ negative templates and the capture matrix know which confusions to measure.
 A cell is a comma-separated set; `-` is the empty set. The table carries no
 phrasing: the held-out seed set is never read by anything in this directory.
 
+## grammars/ and grammar.py — the template expander (leg 2.2)
+
+One grammar file per class (`class<N>.grammar`), with the shared slots in
+`_common.grammar`. A grammar file is plain text:
+
+```
+class 2
+slot time = _ | now | right now            # alternatives; _ is the empty one
+template 2.p01 = {lead_q} {running_q} {time}{q}
+negative 2.n01 class=3 = {lead_q} {nm_space}{q}   # a near-miss of another class
+followup 2.f01 prior=2.p01 = and {followup2}{q}   # runs after a prior turn
+```
+
+A positive template is a phrasing of the grammar's class; a negative is a
+near-miss labelled with the class it belongs to (one of the contract's
+`near_miss_classes` for that grammar — the test holds the two tables together);
+a follow-up names the positive template whose canonical expansion precedes it.
+The forms every grammar carries: a question, an imperative or elliptical form,
+a compound, a negated-web form (`{noweb}`: the person forbids the web answerer,
+property P3's direction), and a follow-up.
+
+`grammar.py` expands a grammar deterministically from a seed: every slot
+combination of a template is enumerated when there are few, drawn with the
+seeded generator when there are many (`PER_TEMPLATE_BUDGET`), and every second
+combination also gets one perturbation — a casing variant (`CASES`) or one typo
+from the fixed set (`TYPO_OPS`: a dropped letter, a swapped pair, a doubled
+letter, on one word of four or more letters). The perturbations are two more
+positions in the choice sequence, so `render(grammar, template, choices)`
+reproduces any phrasing from its recorded choices, and `shrink_candidates`
+yields the one-step-smaller sequences the shrinker walks. Per class the
+positives are capped (`DEFAULT_CAP`, 2,000), negatives at a quarter and
+follow-ups at an eighth, taken round-robin across templates so no template is
+starved. `python3 -m intergen.tests.routing_suite.expand --out corpus.tsv`
+writes the corpus (`CORPUS_COLUMNS`); the same seed gives the same file.
+
+The held-out rule is mechanised outside this directory: nothing here reads the
+seed set, and a check run after generation asserts that no generated phrasing
+equals a seed-set line (it prints counts and template ids only).
+
 ## What follows
 
-The expander and the grammars (leg 2.2), the whole-ladder and per-stage
-harness (leg 2.3), the properties and the first run at three trees (leg 2.4),
-and the mutation gate (leg 2.5) are added beside this file as they land.
+The whole-ladder and per-stage harness (leg 2.3), the properties and the first
+run at three trees (leg 2.4), and the mutation gate (leg 2.5) are added beside
+this file as they land.

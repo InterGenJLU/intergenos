@@ -1,0 +1,42 @@
+# The shared slots, read before every class grammar. Slots only: no class line, no template.
+# An alternative is plain text; _ is the empty alternative; a slot never references another slot.
+
+# openings, one per sentence form, so an opening never fights the form it precedes
+# an imperative ("list the running processes")
+slot polite = _ | please | can you | could you | would you | hey, | hey | ok so | so | can you please | would you please | quick one:
+# a wh- question ("what is running", "how do i …", "why is …")
+slot lead_q = _ | please | hey, | hey | ok so | so | quick question: | tell me | i need to know | just tell me | i want to know | hey, tell me | can you tell me
+# a yes/no question ("is the firewall on", "are there updates")
+slot lead_yn = _ | please | hey, | hey | ok so | so | quick question: | tell me, | can you tell me | could you tell me | i need to know, | do you know | can you check
+# a statement ("the sound stopped working")
+slot lead_s = _ | hey, | hey | ok so | so | help, | help me, | um, | listen, | quick one:
+# time words after a question
+slot time = _ | now | right now | at the moment | currently | at this moment | these days
+# time words after an imperative
+slot time_imp = _ | now | right now | for me | quickly | please
+# a question mark or none
+slot q = ? | _
+# the negated web direction: the person forbids the web answerer
+slot noweb = don't search the web, | without searching the web, | no web search, | offline please, | don't go online, | without going online, | do not use the internet, | don't look it up online, | locally, | from this machine,
+# a fixed list of package names the tree carries
+slot pkg = firefox | vim | htop | git | docker | steam | nginx | thunderbird | neovim | tmux | wine | libreoffice | discord | gimp | mpv | spotify
+
+# near-miss phrasings of the other classes, so every grammar can label a negative with them
+# class 2 — what is running (questions)
+slot nm_run = what is running | what's using the cpu | what is using the memory | which processes are running | what services are active | is anything running in the background | how much memory is in use | how long has the machine been up | is firefox running | which services are running
+# class 2 — a state read, yes/no and wh- alike (the free-space direct answer is class 2, never class 3)
+slot nm_state = is the sound working | is the wifi connected | is the printer online | is firefox running | are the fans running | is bluetooth on | what is the cpu temperature | is the webcam detected | is docker running | is nginx running | how much free space is left | how much space do i have left
+# class 3 — what takes the space (questions)
+slot nm_space = what is taking up all the space | what's taking up the disk space | where did my disk space go | what's filling up the disk | what is eating my disk | which folders are the biggest | what are the largest files | what is using the most disk | why is the disk full | what takes up the most room on the drive
+# class 8 — security posture (yes/no and wh- questions)
+slot nm_sec = is the firewall on | is the firewall running | what ports are open | what ports are listening | is the system up to date | are there security updates pending | is ssh exposed | who is logged in | is secure boot on | is the disk encrypted
+# class 4 — diagnose, then correct within bounds (statements with an ask)
+slot nm_fix = something is eating my cpu, fix it | the fans are loud, sort it out | firefox is frozen, fix it | the sound stopped working, fix it | a download is stuck, unstick it | my wifi keeps dropping, fix it | the system is slow, find out why and fix it | the printer won't print, fix it | bluetooth won't pair, reset it | nginx died, bring it back up
+# class 10 — the escape hatches
+slot nm_hatch = stop | stop that | cancel | cancel that | never mind | forget that | forget what i told you | what do you remember about me | are you still there | what are you doing | are you busy | what were we talking about | reset the conversation | start over | clear the conversation | repeat that | what did i ask you last
+# class 7 — update, remove, roll back (imperatives)
+slot nm_pkg7 = update firefox | upgrade the system | update everything | remove steam | uninstall discord | roll back the kernel | roll back firefox to the previous version | downgrade nginx | update the kernel | remove docker | upgrade all packages | uninstall wine | remove the old kernels | clean up old packages
+# class 1 — install (imperatives)
+slot nm_pkg1 = install vim | install htop | install firefox | install docker | install steam | install git | install neovim | install nginx | install rust | install nodejs | add tmux | get me mpv | put wine on this machine | set up docker
+# class 5 — code request (imperatives)
+slot nm_code = write me a python script that renames files | write a bash script to back up my home folder | give me a one-liner to count lines in a file | write a function to reverse a string in python | write a shell script that pings a host every minute | generate a regex for email addresses | write a c program that prints hello world | write me a systemd unit for a web server | write a script to find duplicate files | code a quick http server in python | write a makefile for this project | fix this code for me | write a sql query to find duplicates

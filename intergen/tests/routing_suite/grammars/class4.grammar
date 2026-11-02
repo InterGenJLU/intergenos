@@ -1,0 +1,33 @@
+# class 4 — diagnose, then correct within bounds: the machine's read first, then a bounded staged remedy with consent
+class 4
+
+slot broken_subj = the sound | the audio | the wifi | the network | the internet | the bluetooth | the printer | the screen | the display | the touchpad | the keyboard | the webcam | the microphone | the fans | the battery | suspend | the clock | firefox | thunderbird | steam | the browser | the assistant | docker | nginx | the model server | the update | the download | the backup | the vpn
+slot symptom = stopped working | isn't working | is not working | doesn't work | won't work | is broken | is acting up | keeps crashing | keeps dropping | keeps disconnecting | is frozen | froze | hangs | is stuck | is unresponsive | is very slow | is lagging | won't start | won't open | won't connect | is making noise | is too loud | drains the battery | is eating the cpu | is using all the memory | won't turn on | is not detected | is missing
+slot fix_ask = _ | , fix it | , can you fix it | , please fix it | , sort it out | , what is wrong | , what's wrong | , find out why | , what's going on | , figure out why and fix it | , diagnose it | , can you sort it | , look into it | , see what's wrong and fix it | , fix it if you can | , what should i do
+slot fix_verb = fix | repair | restart | reset | unstick | unfreeze | sort out | troubleshoot | diagnose | debug | get going again | bring back | restore | revive
+slot sym_is = not working | broken | frozen | so slow | lagging | crashing | not detected | so loud | eating the cpu | stuck | unresponsive | dead | not responding | missing
+slot sym_does = keep dropping | keep crashing | not start | not work | hang | freeze | keep disconnecting | not open | not connect | make that noise | drain the battery | keep stopping
+slot cpu_hog = something is eating my cpu, find it and stop it | something is using all my memory, what is it and stop it | something is hammering the disk, find it | a process is hogging the cpu, kill it | the machine is slow, find out what is doing it and fix it | the system is crawling, what is it and fix it | the laptop is overheating, what is wrong and fix it | the fans are screaming, what's doing that and stop it | the download is stuck, restart it | the printer queue is stuck, clear it | the screen keeps flickering, fix it | the system won't suspend, find out why
+slot symptom_short = broken | not working | frozen | stuck | dead | gone | crashed | down | slow | loud | hot | unresponsive
+slot also_subj = the sound | the wifi | the screen | the printer | firefox | the touchpad | the fans | the bluetooth
+slot imp4 = restart | reset | reload | re-enable | reconnect | wake up | kick | bounce
+slot fix_ask2 = _ | , it's stuck | , it's frozen | , it stopped | , it died | , it's not responding | , it keeps dropping | , it won't come back
+slot service_fix = nginx is down, bring it back up | the web server died, restart it | docker won't start, see why and start it | the model server isn't responding, restart it | the assistant service crashed, restart it | cups is stuck, restart the printer service | the time is wrong, fix the clock | the clock is off, sync the time | bluetooth won't pair, reset it | the vpn dropped, reconnect it | the wifi dropped again, reconnect it | the display went black, bring it back
+slot followup4 = the other one too | now the sound | the wifi too | still broken, try again | it's still not working | that didn't help | and the printer | same for the microphone | it came back but it's slow
+
+template 4.p01 = {lead_s} {broken_subj} {symptom}{fix_ask}
+template 4.p02 = {polite} {fix_verb} {broken_subj}
+template 4.p03 = {lead_q} why is {broken_subj} {sym_is}{q}
+template 4.p04 = {lead_q} why does {broken_subj} {sym_does}{q}
+template 4.p05 = {lead_s} {cpu_hog}
+template 4.p06 = {noweb} {broken_subj} {symptom}{fix_ask}
+template 4.p07 = {broken_subj} {symptom_short}
+template 4.p08 = {broken_subj} {symptom} and {also_subj} {symptom_short}{fix_ask}
+template 4.p09 = {polite} {imp4} {broken_subj}{fix_ask2}
+template 4.p10 = {lead_s} {service_fix}
+followup 4.f01 prior=4.p01 = and {followup4}
+followup 4.f02 prior=4.p02 = {followup4}
+
+negative 4.n01 class=2 = {lead_yn} {nm_state} {time}{q}
+negative 4.n02 class=8 = {lead_yn} {nm_sec} {time}{q}
+negative 4.n03 class=7 = {polite} {nm_pkg7}

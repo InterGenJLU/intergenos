@@ -1,0 +1,37 @@
+# class 2 — what is running: a read-only state read from the machine, the system map or a bounded probe
+class 2
+
+slot running_q = what is running | what's running | what is currently running | what processes are running | which processes are running | what programs are running | what apps are open | what is the machine doing | what is using the cpu | what's eating my cpu | what's using all the memory | what is hogging the ram | what services are running | which services are active | is anything running in the background | what's running in the background | what is the load | how busy is the machine | what's using the most memory | what's using the most cpu
+slot running_imp = list the running processes | show me the running processes | show running processes | list running services | show me what's running | show me what is using the cpu | show the top processes | give me the process list | show me the load | check the load | check what's running | show me what is using the memory | list the active services | show the running services | show me the memory usage | show me the cpu usage
+slot state_word = running | active | up | alive | started | still running | open | going
+slot ellip2 = running processes | processes | process list | cpu usage | memory usage | load average | uptime | what's running | background processes | active services | top processes | ram usage | running services | load
+slot resource = cpu | memory | ram | swap
+slot being_used = being used | in use | used | taken | free | left
+slot countable = processes | services | programs | apps | windows | background jobs
+slot sys_subject = the cpu | the machine | the system | the computer | this box | the disk | the gpu | the network
+slot uptime_q = how long has this machine been up | how long has the system been running | how long since the last reboot | how long has it been running | when was the last reboot | what's the uptime | when did this machine boot
+slot sound_state = is the sound working | is audio working | is the sound on | is anything playing | is the microphone on | is the mic muted | are the speakers working | is the volume up | what is the volume at
+slot fans_state = are the fans running | how fast are the fans spinning | what is the fan speed | what temperature is the cpu at | how hot is the cpu | what's the cpu temperature | is the system overheating | is the laptop hot | what are the temperatures | what are the fans doing
+slot and_more = and how much memory is it using | and how much cpu is in use | and what's the load | and which one is using the most | and how long has it been up | and is anything stuck
+slot followup2 = the other one | the memory | the cpu | the services | in the background | the rest | which one is using the most | and the load
+
+template 2.p01 = {lead_q} {running_q} {time}{q}
+template 2.p02 = {polite} {running_imp} {time_imp}
+template 2.p03 = {lead_yn} is {pkg} {state_word} {time}{q}
+template 2.p04 = {noweb} {running_q} {time}{q}
+template 2.p05 = {running_q} {time} {and_more}{q}
+template 2.p06 = {ellip2}{q}
+template 2.p07 = {lead_q} how much {resource} is {being_used} {time}{q}
+template 2.p08 = {lead_q} how many {countable} are {state_word} {time}{q}
+template 2.p09 = {lead_q} what is {sys_subject} doing {time}{q}
+template 2.p10 = {lead_q} {uptime_q}{q}
+template 2.p11 = {lead_yn} {sound_state} {time}{q}
+template 2.p12 = {lead_q} {fans_state} {time}{q}
+template 2.p13 = {lead_yn} is {sys_subject} busy {time}{q}
+followup 2.f01 prior=2.p01 = and {followup2}{q}
+followup 2.f02 prior=2.p03 = and {pkg}{q}
+
+negative 2.n01 class=3 = {lead_q} {nm_space} {time}{q}
+negative 2.n02 class=8 = {lead_yn} {nm_sec} {time}{q}
+negative 2.n03 class=4 = {lead_s} {nm_fix}
+negative 2.n04 class=10 = {nm_hatch}

@@ -1,0 +1,35 @@
+# class 8 — security posture: the machine's own reads — the firewall, the listening ports, the update state
+class 8
+
+slot fw_q = is the firewall on | is the firewall running | is the firewall enabled | is the firewall active | is my firewall up | do i have a firewall running | is the firewall blocking incoming connections | what is the firewall doing | what does the firewall allow | what are the firewall rules | which ports does the firewall allow | is the firewall configured
+slot ports_q = what ports are open | which ports are open | what ports are listening | what is listening on the network | which services are listening | is anything listening on the network | what's exposed to the network | are any ports open to the internet | what is listening on port 22 | is port 22 open | is anything exposed | what network services are running
+slot update_q = is the system up to date | is this machine up to date | are there updates pending | are there security updates | are there any security updates pending | is everything patched | when was the system last updated | are my packages up to date | is the kernel up to date | do i have pending updates | is there anything to update | am i behind on updates
+slot ssh_q = is ssh exposed | is ssh running | is ssh enabled | is remote login on | can anyone ssh into this machine | is sshd listening | is password login allowed for ssh | is root login allowed over ssh | is remote access enabled
+slot login_q = who is logged in | who else is logged in | is anyone else logged in | are there other sessions open | who has been logging in | any failed login attempts | were there failed logins | has anyone tried to log in
+slot posture_q = how secure is this machine | what is the security status | is this system secure | how is the security posture | is secure boot on | is secure boot enabled | is the disk encrypted | is full disk encryption on | is auditing on | is the screen lock on | is the security scanner running
+slot posture_imp = give me a security overview | run a security check | check the security state | show me the security status | check the security posture
+slot sec_any = is the firewall on | what ports are open | is the system up to date | is ssh exposed | who is logged in | is secure boot on | is the disk encrypted
+slot sec_imp = check the firewall | show me the firewall status | show the firewall rules | list the open ports | list listening ports | show me what's listening | check for security updates | check for updates | show me the update status | check if ssh is exposed | show me who is logged in | check secure boot | show me the failed logins
+slot ellip8 = firewall status | firewall | open ports | listening ports | update status | security updates | pending updates | ssh status | logged in users | secure boot status | security check | security status | encryption status
+slot sec_and = and what ports are open | and are there updates pending | and is ssh exposed | and is the firewall on | and who is logged in | and is the disk encrypted
+slot followup8 = the ports | the updates | ssh | the other interface | the rules | the rest | secure boot | the encryption
+slot fix8 = the firewall is blocking my printer, fix it | ssh won't connect, fix it | the updates keep failing, find out why | the firewall is off, turn it on | something keeps trying to log in, block it | my vpn won't connect, fix it | the update is stuck, unstick it | port 22 is open, close it
+
+template 8.p01 = {lead_yn} {fw_q} {time}{q}
+template 8.p02 = {lead_yn} {ports_q} {time}{q}
+template 8.p03 = {lead_yn} {update_q} {time}{q}
+template 8.p04 = {lead_yn} {ssh_q} {time}{q}
+template 8.p05 = {lead_yn} {login_q} {time}{q}
+template 8.p06 = {lead_yn} {posture_q} {time}{q}
+template 8.p07 = {noweb} {sec_any}{q}
+template 8.p08 = {polite} {sec_imp} {time_imp}
+template 8.p09 = {ellip8}{q}
+template 8.p10 = {sec_any} {sec_and}{q}
+template 8.p11 = {polite} {posture_imp} {time_imp}
+followup 8.f01 prior=8.p01 = and {followup8}{q}
+followup 8.f02 prior=8.p03 = and {followup8}{q}
+
+negative 8.n01 class=2 = {lead_q} {nm_run} {time}{q}
+negative 8.n02 class=2 = {lead_yn} {nm_state} {time}{q}
+negative 8.n03 class=4 = {lead_s} {nm_fix}
+negative 8.n04 class=4 = {lead_s} {fix8}
