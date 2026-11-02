@@ -25,6 +25,8 @@ from pathlib import Path
 
 import pytest
 
+from pkm.installer import BOOT_PATH_STALE_EXIT
+
 REPO = Path(__file__).resolve().parents[2]
 POST_INSTALL = REPO / "packages" / "extra" / "nvidia" / "hooks" / "post-install.sh"
 HELPER = REPO / "scripts" / "mok-signing.sh"
@@ -108,6 +110,26 @@ class TestTheDriverPostInstall:
         assert "sudo pkm reinstall linux-kernel" not in out
         assert "not the MOK enrollment password" in out
         assert "Do not reboot" in out
+
+    def test_a_stale_boot_path_is_a_not_finished_install(self, tmp_path):
+        # 78 is the kernel hook's BOOT_PATH_STALE_EXIT: its fire left the boot
+        # path stale, for a reason that is not a refused signing.
+        proc, _, kernel_ran = fire(tmp_path, kernel_hook_rc=BOOT_PATH_STALE_EXIT)
+        out = proc.stdout + proc.stderr
+        assert kernel_ran.exists(), out
+        assert proc.returncode == BOOT_PATH_STALE_EXIT, out
+        assert "NOT FINISHED: the boot image was not brought up to date" in out
+        assert "sudo pkm reinstall nvidia" in out
+        assert "Do not reboot" in out
+        assert "passphrase" not in out
+
+    def test_another_kernel_hook_failure_names_no_passphrase(self, tmp_path):
+        proc, _, kernel_ran = fire(tmp_path, kernel_hook_rc=3)
+        out = proc.stdout + proc.stderr
+        assert kernel_ran.exists(), out
+        assert proc.returncode == 1, out
+        assert "the kernel hook exited 3" in out
+        assert "passphrase" not in out
 
     def test_a_built_boot_image_is_a_finished_install(self, tmp_path):
         proc, rebuild_ran, kernel_ran = fire(tmp_path)

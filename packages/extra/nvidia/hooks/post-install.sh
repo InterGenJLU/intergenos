@@ -205,7 +205,10 @@ fi
 # exit 0: the package reported installed and the next step said reboot
 # (measured on a real install, 2026-10-16: the boot-image signer refused the
 # key, modeset read N after the reboot). The kernel's hook says why and how to
-# finish; this passes its status on.
+# finish; this passes its status on: 77 for a refused signing, 78
+# (BOOT_PATH_STALE_EXIT) when its fire left the boot path stale for another
+# reason, each with its own sentence.
+BOOT_PATH_STALE_EXIT=78
 if [ -n "${PKM_PACKAGE_ROOT:-}" ] && [ "$PKM_PACKAGE_ROOT" = "/" ]; then
     if [ -x "$KERNEL_HOOK" ]; then
         log "triggering UKI rebuild via $KERNEL_HOOK so cmdline.d/40-nvidia.conf takes effect"
@@ -213,14 +216,22 @@ if [ -n "${PKM_PACKAGE_ROOT:-}" ] && [ "$PKM_PACKAGE_ROOT" = "/" ]; then
             log "UKI rebuild complete — nvidia cmdline params active on next boot"
         else
             KERNEL_HOOK_RC=$?
+            if [ "$KERNEL_HOOK_RC" -eq "$BOOT_PATH_STALE_EXIT" ]; then
+                log "NOT FINISHED: the boot image was not brought up to date (the kernel hook's reasons are"
+                log "  above), so the driver's cmdline may not be in the image this machine boots and the"
+                log "  outputs wired to the NVIDIA GPU could stay dark. Do not reboot for the driver yet."
+                log "  Once what they name is put right, at the console: sudo pkm reinstall nvidia"
+                exit "$BOOT_PATH_STALE_EXIT"
+            fi
             log "REFUSED: the boot image was NOT rebuilt (the kernel hook exited $KERNEL_HOOK_RC; its reason"
             log "  is above), so the driver's cmdline is not in the image this machine boots and the"
             log "  outputs wired to the NVIDIA GPU would stay dark. Do not reboot for the driver yet."
-            log "  To finish it with the signing key passphrase in hand (the one set at install,"
-            log "  not the MOK enrollment password): sudo pkm reinstall nvidia"
             if [ "$KERNEL_HOOK_RC" -eq "$MOK_REFUSED_EXIT" ]; then
+                log "  To finish it with the signing key passphrase in hand (the one set at install,"
+                log "  not the MOK enrollment password): sudo pkm reinstall nvidia"
                 exit "$MOK_REFUSED_EXIT"
             fi
+            log "  To finish it, at the console: sudo pkm reinstall nvidia"
             exit 1
         fi
     else

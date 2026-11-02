@@ -24,8 +24,10 @@
 # marks the package degraded — the new microcode is on disk but not in the
 # image this machine boots. It used to be a warning and exit 0, so a microcode
 # update reported installed while the boot image kept the old microcode
-# (found by a second read, 2026-10-17). Any other failure of the chained hook
-# is passed on as 1, which the package manager reports as a warning; every
+# (found by a second read, 2026-10-17). A fire of the chained hook that left
+# the boot path stale (its status 78, BOOT_PATH_STALE_EXIT) is passed on as 78
+# for the same reason, with its own sentence. Any other failure of the chained
+# hook is passed on as 1, which the package manager reports as a warning; every
 # other path exits 0.
 
 set -uo pipefail
@@ -47,6 +49,7 @@ log() {
 KERNEL_HOOK="${KERNEL_HOOK:-/var/lib/pkm/hooks/linux-kernel/post-install}"
 MICROCODE_HELPER=/usr/lib/intergen/build-microcode-cpio.sh
 MOK_REFUSED_EXIT=77
+BOOT_PATH_STALE_EXIT=78
 
 if [ -x "$KERNEL_HOOK" ]; then
     log "chaining to $KERNEL_HOOK (microcode cpio regeneration + UKI rebuild for the installed kernel)"
@@ -62,6 +65,13 @@ if [ -x "$KERNEL_HOOK" ]; then
         log "  signing key passphrase in hand (the one set at install, not the MOK enrollment password):"
         log "  sudo pkm reinstall intel-ucode"
         exit "$MOK_REFUSED_EXIT"
+    fi
+    if [ "$KERNEL_HOOK_RC" -eq "$BOOT_PATH_STALE_EXIT" ]; then
+        log "NOT FINISHED: the boot image was not brought up to date (the kernel hook's reasons are above),"
+        log "  so the image this machine boots may not carry the new microcode. Once what they name is put"
+        log "  right, at the console:"
+        log "  sudo pkm reinstall intel-ucode"
+        exit "$BOOT_PATH_STALE_EXIT"
     fi
     log "WARNING: chained kernel hook exited $KERNEL_HOOK_RC — the boot path may still carry the prior microcode image; manual re-run: sudo $KERNEL_HOOK"
     exit 1

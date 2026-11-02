@@ -23,8 +23,11 @@ from pathlib import Path
 
 import pytest
 
+from pkm.installer import BOOT_PATH_STALE_EXIT
+
 REPO = Path(__file__).resolve().parents[2]
 POST_INSTALL = REPO / "packages" / "core" / "intel-ucode" / "hooks" / "post-install.sh"
+KERNEL_HOOK = REPO / "packages" / "core" / "linux-kernel" / "hooks" / "post-install.sh"
 HELPER = REPO / "scripts" / "mok-signing.sh"
 
 
@@ -61,6 +64,18 @@ def test_a_refused_signing_is_passed_on_as_the_refusal_status(tmp_path):
     assert "WARNING" not in r.stderr
 
 
+def test_a_stale_boot_path_is_passed_on_as_the_stale_status(tmp_path):
+    # 78 is the kernel hook's BOOT_PATH_STALE_EXIT: its fire left the boot path
+    # stale. The package manager reports this package's install as not
+    # finished for it too, and the reason is not a refused signing.
+    r = fire(tmp_path, BOOT_PATH_STALE_EXIT)
+    assert r.returncode == BOOT_PATH_STALE_EXIT, r.stderr
+    assert "NOT FINISHED: the boot image was not brought up to date" in r.stderr
+    assert "sudo pkm reinstall intel-ucode" in r.stderr
+    assert "passphrase" not in r.stderr
+    assert "WARNING" not in r.stderr
+
+
 def test_another_failure_is_passed_on_as_a_failure(tmp_path):
     r = fire(tmp_path, 3)
     assert r.returncode == 1, r.stderr
@@ -77,3 +92,9 @@ def test_the_refusal_status_is_the_signing_helpers():
     helper = HELPER.read_text()
     assert "\nMOK_REFUSED_EXIT=77\n" in helper
     assert "\nMOK_REFUSED_EXIT=77\n" in POST_INSTALL.read_text()
+
+
+def test_the_stale_status_is_the_kernel_hooks_and_the_package_managers():
+    line = f"\nBOOT_PATH_STALE_EXIT={BOOT_PATH_STALE_EXIT}\n"
+    assert line in KERNEL_HOOK.read_text()
+    assert line in POST_INSTALL.read_text()
