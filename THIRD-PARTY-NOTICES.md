@@ -399,7 +399,7 @@ GNU parser generator
 
 - License: `GPL-3.0-or-later`
 
-### brotli (1.2.0)
+### brotli (1.2.1)
 
 Brotli compression library
 
@@ -1699,7 +1699,7 @@ Small build system with focus on speed
 
 - License: `Apache-2.0`
 
-### nodejs (22.22.0)
+### nodejs (22.23.4)
 
 JavaScript runtime built on V8
 
@@ -6978,7 +6978,7 @@ WebDAV server library with chezdav and spice-webdavd for VM folder sharing
 - License: `LGPL-2.1-or-later`
 - Homepage: https://gitlab.gnome.org/GNOME/phodav
 
-### php (8.4.11)
+### php (8.4.27)
 
 PHP general-purpose scripting language and runtime
 
