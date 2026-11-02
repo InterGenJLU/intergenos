@@ -429,6 +429,29 @@ def tool_request_messages(messages: list[Message]) -> tuple[Message, ...]:
     return system, user, question
 
 
+def question_index(messages: list[Message]) -> int | None:
+    """Where the person's question stands in a request: the last user
+    message that is not a ContextMessage, or None when there is none.
+
+    A route appends its guards AFTER the question (router._append_guards,
+    the panel's handed guards), so the last user message is often the
+    code's guard, not the person's words. A reader that wants the question
+    — a screen's probe subject, the output budget, the quality gate, the
+    health screen, the message that carries a picture — reads this one."""
+    for i in range(len(messages) - 1, -1, -1):
+        m = messages[i]
+        if m.role == MessageRole.USER and not isinstance(m, ContextMessage):
+            return i
+    return None
+
+
+def question_text(messages: list[Message]) -> str:
+    """The person's question in a request (question_index), or "" when the
+    request holds none."""
+    i = question_index(messages)
+    return "" if i is None else messages[i].content
+
+
 class StreamEndedEarly(Exception):
     """The model server closed a streamed reply before finishing it.
 
@@ -678,9 +701,12 @@ class LLMRouter(LLMInterface):
     def _run_semantic_health(self, response_text: str,
                              messages: list[Message]) -> None:
         """Screen one served generation for corruption (G9) — the conversational
-        entry point, taking the turn's Message list."""
-        self._screen_semantic_health(response_text,
-                                     self._to_openai_messages(messages))
+        entry point, taking the turn's Message list. The code's guards and
+        grounding blocks are not the person's turn: the screen reads the
+        person's words as the question and as the text a reply's script is
+        measured against."""
+        self._screen_semantic_health(response_text, self._to_openai_messages(
+            [m for m in messages if not isinstance(m, ContextMessage)]))
 
     def _screen_semantic_health(self, response_text: str,
                                 msg_dicts: list[dict]) -> None:
@@ -765,7 +791,8 @@ class LLMRouter(LLMInterface):
         msg_dicts = self._to_openai_messages(messages)
         if image_data and msg_dicts:
             msg_dicts, _attached = self._inject_image(
-                msg_dicts, image_data, marker=image_ingress.ADMISSION_MARKER)
+                msg_dicts, image_data, marker=image_ingress.ADMISSION_MARKER,
+                at=question_index(messages))
             if not _attached:
                 yield self._image_not_attached()
                 return
@@ -955,7 +982,8 @@ class LLMRouter(LLMInterface):
         msg_dicts = self._to_openai_messages(tool_messages)
         if image_data and msg_dicts:
             msg_dicts, _attached = self._inject_image(
-                msg_dicts, image_data, marker=image_ingress.ADMISSION_MARKER)
+                msg_dicts, image_data, marker=image_ingress.ADMISSION_MARKER,
+                at=question_index(tool_messages))
             if not _attached:
                 yield self._image_not_attached()
                 return
@@ -2446,10 +2474,14 @@ class LLMRouter(LLMInterface):
             return None
 
         if image_data:
-            for msg in reversed(messages):
-                if msg.role == MessageRole.USER:
-                    msg.image_data = image_data
-                    break
+            # The picture rides on the person's question, never on a guard
+            # the route appended after it.
+            at = question_index(messages)
+            if at is None:
+                at = next((i for i in range(len(messages) - 1, -1, -1)
+                           if messages[i].role == MessageRole.USER), None)
+            if at is not None:
+                messages[at].image_data = image_data
 
         stop = _TURN_STOP.get()
         # A caller that binds nothing calls every provider exactly as before.
@@ -2747,17 +2779,22 @@ class LLMRouter(LLMInterface):
 
     @staticmethod
     def _inject_image(msg_dicts: list[dict], image_data: str,
-                       marker: str = "") -> tuple[list[dict], bool]:
-        """Inject base64 image data into the last user message.
+                       marker: str = "", at: int | None = None
+                       ) -> tuple[list[dict], bool]:
+        """Inject base64 image data into the person's message: the one at
+        ``at`` (the question's place, question_index, when the request was
+        converted one message per message), else the last.
 
-        Converts the last user message's content from a simple string
+        Converts that user message's content from a simple string
         to a multimodal content array with both text and image parts.
         This is the llama.cpp multimodal format compatible with Qwen2-VL
         and other vision-capable models. ``marker`` is placed before the
         person's words (the image gate's admission marker: the picture's
-        words are not the person's request).
+        words are not the person's request). A guard the route appended
+        after the question is the code's words: the picture and the marker
+        go on the question, not on it.
 
-        Returns the messages and whether the picture was ATTACHED. A last
+        Returns the messages and whether the picture was ATTACHED. A
         message that is not a plain user turn cannot carry it; the caller
         answers that case loudly instead of sending the turn without the
         picture (the silent drop measured 2026-10-20).
@@ -2765,7 +2802,8 @@ class LLMRouter(LLMInterface):
         if not msg_dicts or not image_data:
             return msg_dicts, False
         result = list(msg_dicts)
-        last = dict(result[-1])
+        where = at if at is not None and 0 <= at < len(result) else len(result) - 1
+        last = dict(result[where])
         if last.get("role") == "user" and isinstance(last.get("content"), str):
             text = last["content"]
             if marker:
@@ -2776,7 +2814,7 @@ class LLMRouter(LLMInterface):
                 {"type": "text",
                  "text": text},
             ]
-            result[-1] = last
+            result[where] = last
             return result, True
         return result, False
 
@@ -2846,11 +2884,11 @@ class LLMRouter(LLMInterface):
 
     @staticmethod
     def _extract_user_message(messages: list[Message]) -> str:
-        """Extract the last user message text."""
-        for msg in reversed(messages):
-            if msg.role == MessageRole.USER:
-                return msg.content
-        return ""
+        """The person's question: the last user message that is not a
+        ContextMessage (question_text). chat() sizes its output budget and
+        judges its draft against it; a guard appended after the question is
+        neither."""
+        return question_text(messages)
 
     @staticmethod
     def _estimate_max_tokens(query: str) -> int:

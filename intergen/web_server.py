@@ -55,7 +55,7 @@ from aiohttp import WSCloseCode, WSMsgType, web
 
 from intergen import glass, image_ingress, safety, turn_work
 from intergen.governance import GovernanceEngine
-from intergen.llm import bind_turn_stop, unbind_turn_stop
+from intergen.llm import bind_turn_stop, question_text, unbind_turn_stop
 from intergen.router import correct_identity_collision
 from intergen.session_manager import SessionManager
 from intergen.conversation_state import (
@@ -3284,9 +3284,9 @@ class WebServer:
         _gate_reason = ""
         _gate = getattr(self._llm, "_gate_reason", None)
         if _gate is not None and full_response and not tool_results:
-            _gate_reason = _gate(full_response, next(
-                (m.content for m in reversed(messages)
-                 if m.role == MessageRole.USER), ""))
+            # Judged against the person's question, not a handed guard
+            # appended after it.
+            _gate_reason = _gate(full_response, question_text(messages))
         _draft = LLMResponse(
             text=full_response, model="local", local=True,
             quality_passed=not _gate_reason and all(

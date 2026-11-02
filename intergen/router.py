@@ -63,7 +63,8 @@ from intergen.interfaces.provenance import (
     Provenance,
     escalate_provenance,
 )
-from intergen.llm import ContextMessage, LLMRouter, system_prompt_char_budget
+from intergen.llm import (
+    ContextMessage, LLMRouter, question_text, system_prompt_char_budget)
 from intergen.metrics import EventLogger, MetricsTracker
 from intergen.trace import get_tracer
 from intergen.safety import (
@@ -9650,9 +9651,9 @@ class ConversationRouter(RouterInterface):
             return (capability_registry.capability_facts_for_the_person()
                     if guarded else honest_action_fallback())
         if screen == "state_claim_screen":
-            question = next((m.content for m in reversed(messages)
-                             if m.role == MessageRole.USER), "")
-            return honest_local_state_fallback(marker, question)
+            # The probe is offered for the person's question, never for a
+            # guard the route appended after it.
+            return honest_local_state_fallback(marker, question_text(messages))
         if screen == "model_offer_screen":
             return honest_no_selfoffer_fallback()
         if screen == "capability_screen":
@@ -9821,8 +9822,8 @@ class ConversationRouter(RouterInterface):
         the honest line and the probe offer). getattr-safe for the web path's
         executor thread, like the other regenerations."""
         context = [m.content for m in messages]
-        question = next((m.content for m in reversed(messages)
-                         if m.role == MessageRole.USER), "")
+        # The note names the person's question, not a guard appended after it.
+        question = question_text(messages)
         corrective = Message(role=MessageRole.USER,
                              content=local_state_correction_note(marker, question))
         try:
