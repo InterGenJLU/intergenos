@@ -51,8 +51,9 @@ from intergen.tools import open_application
 from intergen.tools.manage_services import ManageServicesTool
 
 # (the tool asked for, the request, the argument, the object it names): the
-# fifty-three requests of the enumeration, then the two the service grammar's
-# patterns had none for.
+# fifty-three requests of the enumeration, the two the service grammar's
+# patterns had none for, then one request for each pattern no request
+# exercised (sixty-five).
 ROWS = (
     ("open_application", "open firefox", "name", "firefox"),
     ("open_application", "open firefox for me", "name", "firefox"),
@@ -109,6 +110,86 @@ ROWS = (
     ("system_info", "what's my memory usage", "command", "free -h"),
     ("manage_services", "systemctl status cups", "service", "cups"),
     ("manage_services", "what services are running", "action", "list"),
+    # One request per pattern no request above exercised.
+    ("run_command", "execute uname -r", "command", "uname -r"),
+    ("run_command", "shell whoami", "command", "whoami"),
+    ("run_command", "$ ls ~/Documents", "command", "ls ~/Documents"),
+    ("run_command", "kill 4242", "command", "kill 4242"),
+    ("run_command", "find the largest files in my home folder", "command", ""),
+    ("run_command", "copy the contents of notes.txt into backup.txt", "command",
+     "cp notes.txt backup.txt"),
+    ("run_command", "copy report.pdf to ~/Documents", "command",
+     "cp report.pdf ~/Documents"),
+    ("write_file", "create /tmp/enum366-list.txt with milk and eggs", "path",
+     "/tmp/enum366-list.txt"),
+    ("manage_packages", "pkm search gimp", "query", "gimp"),
+    ("manage_packages", "search for the package inkscape", "query", "inkscape"),
+    ("manage_packages", "get me vlc", "package", "vlc"),
+    ("manage_packages", "what packages are installed", "action", "list"),
+    ("manage_packages", "show me my installed packages", "action", "list"),
+    ("manage_packages", "check if gimp is installed", "package", "gimp"),
+    ("manage_packages", "do I have python3 installed", "package", "python3"),
+    ("manage_packages", "is there a package for blender", "query", "blender"),
+    ("manage_packages", "do you have a package for kdenlive", "query", "kdenlive"),
+    ("manage_packages", "what version of the curl package is installed",
+     "package", "curl"),
+    ("manage_packages", "find me a pdf reader", "query", "pdf reader"),
+    ("manage_packages", "is there a markdown editor", "query", "markdown editor"),
+    ("take_screenshot", "take a picture of my screen", "source", "screenshot"),
+    ("take_screenshot", "use that to take a screenshot", "source", "screenshot"),
+    ("take_screenshot", "use it to capture the screen", "source", "screenshot"),
+    ("web_search", "what is the latest linux kernel release", "query",
+     "latest linux kernel release"),
+    ("web_search", "find reviews of the framework laptop online", "query",
+     "reviews of the framework laptop"),
+    ("web_search", "do a web search for rust async tutorials", "query",
+     "rust async tutorials"),
+    ("web_search", "show me pictures of the northern lights", "query",
+     "pictures of the northern lights"),
+    ("web_search", "find me a recipe for banana bread", "query",
+     "a recipe for banana bread"),
+    ("system_info", "lsblk", "command", "lsblk"),
+    ("system_info", "system health", "command", ""),
+    ("system_info", "what is my kernel", "command", "uname -r"),
+    ("system_info", "what's my local ip address", "command", ""),
+    ("system_info", "how long has this computer been running", "command", "uptime"),
+    ("system_info", "what is this machine called", "command", "hostname"),
+    ("system_info", "tell me the name of this computer", "command", "hostname"),
+    ("system_info", "show the computer name", "command", "hostname"),
+    ("system_info", "how full is my disk", "command", "df -h"),
+    ("system_info", "am I running low on memory", "command", "free -h"),
+    ("system_info", "what is eating my disk", "command", ""),
+    ("system_info", "how much space do I have", "command", "df -h"),
+    ("system_info", "how much space remaining on my laptop", "command", "df -h"),
+    ("system_info", "how much room do I have on my drive", "command", "df -h"),
+    ("system_info", "is there room left on my disk", "command", "df -h"),
+    ("system_info", "what version of the os is this", "command",
+     "cat /etc/os-release"),
+    ("system_info", "what os is this", "command", "cat /etc/os-release"),
+    ("system_info", "is my computer 64-bit", "command", "uname -m"),
+    ("system_info", "is this machine 32 or 64 bit", "command", "uname -m"),
+    ("system_info", "what is my cpu architecture", "command", "lscpu"),
+    ("system_info", "which processor do I have", "command", "lscpu"),
+    ("system_info", "how many cores do I have", "command", "nproc"),
+    ("system_info", "tell me about my hardware", "command", "hostnamectl"),
+    ("system_info", "what are the laptop's specs", "command", "hostnamectl"),
+    ("system_info", "show me the specs", "command", "hostnamectl"),
+    ("system_info", "how much free space is left", "command", "df -h"),
+    ("system_info", "what is taking up all my disk", "command", ""),
+    ("system_info", "what graphics card is in this laptop", "command", "lspci"),
+    ("system_info", "tell me about my graphics card", "command", "lspci"),
+    ("system_info", "show the cpu usage", "command",
+     "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers"),
+    ("system_info", "why is my cpu so busy", "command",
+     "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers"),
+    ("system_info", "my processor is too high", "command",
+     "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers"),
+    ("system_info", "what's the time", "command", "date"),
+    ("system_info", "what time is it", "command", "date"),
+    ("system_info", "tell me the current time", "command", "date"),
+    ("system_info", "what time of day is it", "command", "date"),
+    ("system_info", "why is my laptop taking so long to boot", "command",
+     "systemd-analyze time"),
 )
 _TOOL_OF_INTENT = {"system_info": "run_command"}
 
@@ -124,6 +205,21 @@ REMAINDER = {
     # No keyword pattern claims it; the semantic stage carries it
     # (test_a_direct_request_is_carried_out).
     "show me the system information": "NOT CLAIMED",
+    # The command selector builds no command for these by design
+    # (router._natural_language_to_command): the answer needs a sorted du or
+    # find listing, a pipeline the shell-free executor refuses, or has no one
+    # command; the question goes on to the model's turn.
+    "find the largest files in my home folder": "UNRESOLVED",
+    "what is eating my disk": "UNRESOLVED",
+    "what is taking up all my disk": "UNRESOLVED",
+    "system health": "UNRESOLVED",
+    # The route's code-owned IP answer serves an IP ask before this stage
+    # (router._IP_QUERY_RE: a composite of several reads, never one command).
+    "what's my local ip address": "UNRESOLVED",
+    # The pattern also claims "give me the time" and "get me the weather", so
+    # a builder that installed the word after it would offer to install
+    # "time"; nothing is built until the pattern names a package.
+    "get me vlc": "UNRESOLVED",
 }
 
 # The installed applications the launch requests are matched against: the
@@ -139,13 +235,9 @@ APPLICATIONS = {
     "org.gnome.Settings.desktop": "Settings",
 }
 
-# The keyword patterns no request exercises yet, counted per intent. The
-# builders this class fixed (read_file, analyze_file, manage_services,
-# open_application, and run_command's leading run) have none.
-NOT_YET_EXERCISED = {
-    "run_command": 7, "write_file": 1, "manage_packages": 12,
-    "take_screenshot": 3, "web_search": 5, "system_info": 37,
-}
+# The keyword patterns no request exercises yet, counted per intent: none.
+# A pattern added without a request fails here.
+NOT_YET_EXERCISED: dict = {}
 
 
 @pytest.fixture(autouse=True)
