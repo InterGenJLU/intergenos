@@ -37,6 +37,7 @@ from typing import Any, Callable
 from intergen import glass
 from intergen import persona
 from intergen import capability_registry
+from intergen import turn_work
 from intergen.conversation_state import (
     ConversationState, new_conversation_state,
 )
@@ -11838,7 +11839,16 @@ class ConversationRouter(RouterInterface):
         screen_turn = self._llm.build_system_messages()
         screen_turn.append(Message(role=MessageRole.SYSTEM, content=instruction))
         screen_turn.append(Message(role=MessageRole.USER, content=user_input))
-        with glass.calling("tool_synthesis"):
+        # The synthesis is the last part of the tool's work: the tool has
+        # acted, and the person is waiting for its result in words. It is
+        # marked under the model request's own limit (turn_work), so a surface
+        # that bounds the turn by its own working time does not charge it.
+        _request_limit = getattr(self._llm, "_request_timeout", None)
+        with glass.calling("tool_synthesis"), turn_work.under_way(
+                tool_name,
+                _request_limit if isinstance(_request_limit, (int, float))
+                else None,
+                turn_work.SYNTHESIS):
             response = self._llm.chat(messages, screen_messages=screen_turn)
         text = self._strip_tool_result_preamble(response.text)
 

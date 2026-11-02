@@ -127,6 +127,7 @@ from intergen.spotlighting import is_wrapped, wrap_ingress_content
 from intergen import glass
 from intergen import privileged_request
 from intergen import tool_process
+from intergen import turn_work
 from intergen.interfaces.scanner import (
     ScanContext,
     ScanDirection,
@@ -2117,70 +2118,78 @@ class ToolRegistry:
         # provenance gate (intent) ran upstream of this point and
         # PolicyKit (authentication) runs at pkexec invocation; both
         # fire for privileged operations.
-        if tool is not None:
-            try:
-                if decision.needs_pkexec:
-                    result = self._dispatch_via_pkexec(
-                        call, tool_name, arguments, dispatch_token_value,
-                    )
-                    if not result.executed and not result.effective_provenance:
-                        # A refusal before anything started (the escalation
-                        # posture) is told under the provenance the gate read,
-                        # as every other refusal is (handoff_withheld).
-                        result.effective_provenance = (
-                            decision.effective_provenance.value)
-                else:
-                    # Read-through cache for AUTO read-only calls: a fresh hit
-                    # skips the system call (and downstream re-synthesis). Privileged
-                    # (pkexec) calls are never cached — they take the branch above.
-                    _uid = os.getuid()
-                    result = self._cache.get(tool_name, arguments, _uid)
-                    if result is None:
-                        result = tool.execute(arguments)
-                        self._cache.put(tool_name, arguments, _uid, result)
-                exit_code = 0 if result.success else 1
-                if getattr(result, "image_data", None):
-                    # A picture the tool produced meets the image gate here,
-                    # before the result leaves the registry (intergen.image_ingress).
-                    result = self._gate_tool_picture(result, tool_name, arguments)
+        #
+        # THE CALL IS UNDER WAY from here until its result is in hand, and the
+        # turn's mark says so (intergen.turn_work): which tool, since when, and
+        # the longest its own limits let it run. A surface that bounds the turn
+        # by its own working time reads the mark and does not charge the turn
+        # for it.
+        with turn_work.under_way(tool_name,
+                                 self._run_bound_s(tool, arguments, decision)):
+            if tool is not None:
+                try:
+                    if decision.needs_pkexec:
+                        result = self._dispatch_via_pkexec(
+                            call, tool_name, arguments, dispatch_token_value,
+                        )
+                        if not result.executed and not result.effective_provenance:
+                            # A refusal before anything started (the escalation
+                            # posture) is told under the provenance the gate read,
+                            # as every other refusal is (handoff_withheld).
+                            result.effective_provenance = (
+                                decision.effective_provenance.value)
+                    else:
+                        # Read-through cache for AUTO read-only calls: a fresh hit
+                        # skips the system call (and downstream re-synthesis). Privileged
+                        # (pkexec) calls are never cached — they take the branch above.
+                        _uid = os.getuid()
+                        result = self._cache.get(tool_name, arguments, _uid)
+                        if result is None:
+                            result = tool.execute(arguments)
+                            self._cache.put(tool_name, arguments, _uid, result)
                     exit_code = 0 if result.success else 1
-                # Invalidate cached reads after a successful state-changing call
-                # (no-op for read-only tools). Covers both dispatch paths above.
-                if result.success:
-                    self._cache.invalidate_for_write(
-                        tool_name, arguments, os.getuid())
-            except Exception as e:  # noqa: BLE001 — wrap into ToolResult
-                elapsed_ms = (time.monotonic() - t0) * 1000
-                logger.error(
-                    "Tool %s failed in %.0fms: %s", tool_name, elapsed_ms, e
-                )
-                result = ToolResult(
-                    call_id=call.call_id,
-                    name=tool_name,
-                    content=f"Error executing {tool_name}: {e}",
-                    success=False,
-                )
-                exit_code = 1
-        else:
-            # External handler dispatch (MCP / cloud / etc.)
-            try:
-                result_text = external_handler(arguments)  # type: ignore[misc]
-                result = ToolResult(
-                    call_id=call.call_id,
-                    name=tool_name,
-                    content=result_text,
-                    success=True,
-                )
-                exit_code = 0
-            except Exception as e:  # noqa: BLE001
-                logger.error("External tool %s failed: %s", tool_name, e)
-                result = ToolResult(
-                    call_id=call.call_id,
-                    name=tool_name,
-                    content=f"Error: {e}",
-                    success=False,
-                )
-                exit_code = 1
+                    if getattr(result, "image_data", None):
+                        # A picture the tool produced meets the image gate here,
+                        # before the result leaves the registry (intergen.image_ingress).
+                        result = self._gate_tool_picture(result, tool_name, arguments)
+                        exit_code = 0 if result.success else 1
+                    # Invalidate cached reads after a successful state-changing call
+                    # (no-op for read-only tools). Covers both dispatch paths above.
+                    if result.success:
+                        self._cache.invalidate_for_write(
+                            tool_name, arguments, os.getuid())
+                except Exception as e:  # noqa: BLE001 — wrap into ToolResult
+                    elapsed_ms = (time.monotonic() - t0) * 1000
+                    logger.error(
+                        "Tool %s failed in %.0fms: %s", tool_name, elapsed_ms, e
+                    )
+                    result = ToolResult(
+                        call_id=call.call_id,
+                        name=tool_name,
+                        content=f"Error executing {tool_name}: {e}",
+                        success=False,
+                    )
+                    exit_code = 1
+            else:
+                # External handler dispatch (MCP / cloud / etc.)
+                try:
+                    result_text = external_handler(arguments)  # type: ignore[misc]
+                    result = ToolResult(
+                        call_id=call.call_id,
+                        name=tool_name,
+                        content=result_text,
+                        success=True,
+                    )
+                    exit_code = 0
+                except Exception as e:  # noqa: BLE001
+                    logger.error("External tool %s failed: %s", tool_name, e)
+                    result = ToolResult(
+                        call_id=call.call_id,
+                        name=tool_name,
+                        content=f"Error: {e}",
+                        success=False,
+                    )
+                    exit_code = 1
 
         elapsed_ms = (time.monotonic() - t0) * 1000
         logger.debug(
@@ -2364,6 +2373,27 @@ class ToolRegistry:
                     result.model_summary, source, source_type)
 
         return result
+
+    @staticmethod
+    def _run_bound_s(tool: BaseTool | None, arguments: dict[str, Any],
+                     decision: DispatchDecision) -> float | None:
+        """The longest this call may run under its own limits: the wait on
+        the privileged runner for a call dispatched through it, else the
+        tool's own (BaseTool.run_bound_s); None when neither sets one, or
+        when the tool cannot say. The value only decides how a waiting
+        surface accounts for the call, so a tool that cannot say is told as
+        one with no limit and the call runs exactly as before."""
+        if tool is None:
+            return None
+        if decision.needs_pkexec:
+            return float(_DISPATCH_WAIT_MAX_SECONDS)
+        try:
+            return tool.run_bound_s(arguments)
+        except Exception as exc:  # noqa: BLE001 — accounting only, never a stop
+            logger.warning("%s could not state its own limit for this call "
+                           "(%r); it is charged as the server's time",
+                           tool.name, exc)
+            return None
 
     @staticmethod
     def _gate_tool_picture(result: ToolResult, tool_name: str,

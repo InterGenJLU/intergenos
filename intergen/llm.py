@@ -27,6 +27,7 @@ from typing import Any, Iterator
 from intergen import glass
 from intergen import image_ingress
 from intergen import persona
+from intergen import turn_work
 from intergen.coherence import degeneracy_reason
 from intergen.interfaces.cloud import CloudCallStopped, CloudProviderAdapter
 from intergen.interfaces.llm import LLMInterface
@@ -2812,7 +2813,11 @@ class LLMRouter(LLMInterface):
             headers={"Content-Type": "application/json"},
         )
         _t0 = time.monotonic()
-        with urllib.request.urlopen(req, timeout=self._request_timeout) as resp:
+        # Part of the work of the tool that produced the picture, when one did
+        # (a screen capture), under the request's own limit: one request whose
+        # reply arrives whole (turn_work).
+        with turn_work.under_way(None, self._request_timeout, turn_work.PICTURE), \
+                urllib.request.urlopen(req, timeout=self._request_timeout) as resp:
             body = json.loads(resp.read().decode("utf-8"))
         text = ((body.get("choices") or [{}])[0].get("message") or {}).get("content")
         if not isinstance(text, str):

@@ -1,0 +1,133 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""The work a turn has under way: marked where it runs, read where the turn
+is waited on.
+
+A surface that bounds a turn by its own working time (the web panel's routing
+deadline, web_server.SERVER_ROUTE_DEADLINE_S) charged the turn for a tool it
+had already started. Measured on the 2B: a screenshot's picture check took
+188 s inside the route, the 20 s deadline told the person the assistant had
+stopped and asked them to try again, and the routing thread ran on, wrote the
+screenshot's answer into the conversation and held the route lock against
+the person's next turn. A tool under way is the person's request being
+carried out, not the server stalling, and it is bounded by its own limits.
+
+So each part of a tool's work is marked by the code that runs it: the
+registry marks the tool's run, the model client marks the check of a picture
+the tool produced, the router marks the synthesis that puts the tool's result
+into words. A mark names the tool, when the tool's work began, when this part
+began and the part's own limit: the longest it may run under the limits that
+code enforces, or None when it sets none.
+
+The surface that waits binds one TurnWork for its turn (bind), as the turn's
+stop is bound (llm.bind_turn_stop), and reads it from its own thread; the
+marks are written on the worker thread that runs the route, so they are kept
+under a lock. A surface that binds none (the desktop bus, the command line)
+is unaffected: under_way() then marks nothing.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import contextvars
+import threading
+import time
+from dataclasses import dataclass
+from typing import Iterator
+
+# The parts of a tool's work a mark can name.
+RUN = "run"              # the tool itself
+PICTURE = "picture"      # the check of a picture the tool produced
+SYNTHESIS = "synthesis"  # the model putting the tool's result into words
+
+
+@dataclass(frozen=True)
+class WorkUnderWay:
+    """One part of a tool's work under way on a turn."""
+
+    tool: str
+    part: str
+    # time.monotonic() when the tool's work began: the outermost mark's start,
+    # so a part nested in the run (the picture check) counts from the run.
+    since: float
+    # time.monotonic() when this part began; its own limit counts from here.
+    started: float
+    # This part's own limit in seconds; None when the code that runs it sets
+    # none, and then nothing exempts it from the surface's own deadline.
+    bound_s: float | None
+
+    def elapsed_s(self, now: float | None = None) -> float:
+        """Seconds since the tool's work began."""
+        return (time.monotonic() if now is None else now) - self.since
+
+    def past_its_bound(self, grace_s: float, now: float | None = None) -> bool:
+        """Whether this part has run past its own limit by more than
+        `grace_s`, the time the code that enforces the limit may take to
+        answer once it fires. A part with no limit is never past it."""
+        if self.bound_s is None:
+            return False
+        now = time.monotonic() if now is None else now
+        return now - self.started > self.bound_s + grace_s
+
+
+class TurnWork:
+    """The marks of one turn's work under way, innermost last."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._marks: list[WorkUnderWay] = []
+
+    def current(self) -> WorkUnderWay | None:
+        """The innermost part under way, or None when nothing is."""
+        with self._lock:
+            return self._marks[-1] if self._marks else None
+
+    def _enter(self, tool: str | None, part: str,
+               bound_s: float | None) -> WorkUnderWay:
+        now = time.monotonic()
+        with self._lock:
+            outer = self._marks[0] if self._marks else None
+            mark = WorkUnderWay(
+                tool=tool or (outer.tool if outer is not None else ""),
+                part=part,
+                since=outer.since if outer is not None else now,
+                started=now,
+                bound_s=None if bound_s is None else float(bound_s))
+            self._marks.append(mark)
+            return mark
+
+    def _leave(self, mark: WorkUnderWay) -> None:
+        with self._lock:
+            # By identity: two parts begun in the same instant compare equal.
+            self._marks = [m for m in self._marks if m is not mark]
+
+
+_TURN_WORK: "contextvars.ContextVar[TurnWork | None]" = contextvars.ContextVar(
+    "intergen_turn_work", default=None)
+
+
+def bind(work: TurnWork) -> contextvars.Token:
+    """Bind `work` as the current turn's, for every call this context makes
+    (a worker thread sees it through glass.bind_context's copy)."""
+    return _TURN_WORK.set(work)
+
+
+def unbind(token: contextvars.Token) -> None:
+    _TURN_WORK.reset(token)
+
+
+@contextlib.contextmanager
+def under_way(tool: str | None, bound_s: float | None,
+              part: str = RUN) -> Iterator[WorkUnderWay | None]:
+    """Mark `part` of `tool`'s work under way for the block, on the turn's
+    TurnWork when one is bound. `tool` None names the tool of the mark the
+    block runs inside (the picture check inside the run that took it)."""
+    work = _TURN_WORK.get()
+    if work is None:
+        yield None
+        return
+    mark = work._enter(tool, part, bound_s)
+    try:
+        yield mark
+    finally:
+        work._leave(mark)
