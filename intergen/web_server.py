@@ -53,7 +53,7 @@ from intergen import attribution
 import aiohttp
 from aiohttp import WSCloseCode, WSMsgType, web
 
-from intergen import glass, image_ingress, safety
+from intergen import glass, image_ingress, safety, turn_work
 from intergen.governance import GovernanceEngine
 from intergen.llm import bind_turn_stop, unbind_turn_stop
 from intergen.router import correct_identity_collision
@@ -148,6 +148,100 @@ SERVER_ROUTE_DEADLINE_S = 20.0
 # Small enough that the deadline is accurate to a fraction of a second, large
 # enough that the poll costs nothing next to a routing round-trip.
 _ROUTE_DEADLINE_TICK_S = 0.05
+
+# A TOOL UNDER WAY IS NOT A STALL. Once a turn's tool has started (the
+# registry's mark, intergen.turn_work), the time it runs is the person's
+# request being carried out, bounded by the tool's own limits, so the deadline
+# above is not charged for it: on the 2B a screenshot's picture check took
+# 188 s, and the deadline told the person the assistant had stopped while the
+# work ran on. While the mark is set the browser is sent a work_under_way frame
+# naming the work and its seconds, at once and then every
+# _WORK_PROGRESS_INTERVAL_S; each re-arms the browser's failsafe at
+# CLIENT_RESPONSE_TIMEOUT_S. The interval plus the whole deadline stays
+# shorter than that failsafe, so when the work ends and the deadline is
+# charged again the server still gives up first, and says why
+# (intergen/tests/test_turn_lifecycle_contract.py holds the order).
+_WORK_PROGRESS_INTERVAL_S = 5.0
+
+# How long past its own limit a part of a tool's work is waited for before
+# the turn ends as that tool's failure: the time the code enforcing a limit
+# takes to answer once it fires (run_command's client grace,
+# tool_process.CLIENT_GRACE_SECONDS, 10 s, and the privileged runner's manager
+# probe, 5 s, after a dispatch wait).
+_WORK_GRACE_S = 15.0
+
+# What the person reads while a tool's work is under way: one declaration line
+# for the part running, beside the count of seconds and the moving dots the
+# page keeps (app.js handleWorkUnderWay); nothing is added to the conversation.
+_WORK_RUN_WORDS = {
+    "take_screenshot": "Taking the screenshot",
+    "run_command": "Running the command",
+    "manage_services": "Working on the service",
+    "manage_packages": "Working on the packages",
+    "web_search": "Searching the web",
+    "analyze_file": "Analyzing the file",
+    "open_application": "Opening the application",
+    "read_file": "Reading the file",
+    "write_file": "Writing the file",
+}
+# The same work named as the subject of a sentence, for the failure the person
+# reads when a part runs past its own limit.
+_WORK_NOUNS = {
+    "take_screenshot": "The screenshot",
+    "run_command": "The command",
+    "manage_services": "The service action",
+    "manage_packages": "The package action",
+    "web_search": "The web search",
+    "analyze_file": "The file analysis",
+    "open_application": "The application launch",
+    "read_file": "Reading the file",
+    "write_file": "Writing the file",
+}
+
+
+def _work_words(mark: "turn_work.WorkUnderWay") -> str:
+    """The declaration line for the part of a tool's work under way."""
+    if mark.part == turn_work.PICTURE:
+        return ("Checking the screenshot's contents"
+                if mark.tool == "take_screenshot"
+                else "Checking the picture's contents")
+    if mark.part == turn_work.SYNTHESIS:
+        return "Putting the result into words"
+    return _WORK_RUN_WORDS.get(mark.tool, f"Running {mark.tool}")
+
+
+def _waiting_words(mark: "turn_work.WorkUnderWay") -> str:
+    """The declaration line for a message queued behind another request's
+    work."""
+    what = _work_words(mark)
+    return f"Waiting for another request to finish: {what[0].lower()}{what[1:]}"
+
+
+def _work_past_its_limit_words(mark: "turn_work.WorkUnderWay") -> str:
+    """The tool failure the person reads when a part of its work ran past its
+    own limit: what did not finish, the limit, and that it may still finish
+    unseen. It never says the assistant stopped: the assistant waited out the
+    tool's own limit."""
+    noun = _WORK_NOUNS.get(mark.tool, f"The {mark.tool} tool")
+    limit = f"{mark.bound_s:g} seconds"
+    if mark.part == turn_work.PICTURE:
+        head = (f"{noun} was taken, but checking its contents did not finish "
+                f"within its limit of {limit}")
+    elif mark.part == turn_work.SYNTHESIS:
+        head = (f"{noun} finished, but putting its result into words did not "
+                f"finish within the model request's limit of {limit}")
+    else:
+        head = f"{noun} did not finish within its own limit of {limit}"
+    return (f"{head}, so I've stopped waiting for it. It may still finish; if "
+            "it does, its result won't be shown here.")
+
+
+class _WorkPastItsLimit(Exception):
+    """A part of the turn's tool work ran past its own limit."""
+
+    def __init__(self, mark: "turn_work.WorkUnderWay") -> None:
+        super().__init__(f"{mark.tool} {mark.part} past {mark.bound_s} s")
+        self.mark = mark
 
 # How long a conversation boundary (/new, a session switch, /clear) waits for
 # the ended turn's route worker to finish before it gives up on it. route()
@@ -294,6 +388,9 @@ class ConnectionContext:
     # The turn's route() worker. It runs in a thread, so cancelling turn_task
     # does not stop it; a conversation boundary waits for it, or fences it off.
     route_worker: "asyncio.Future | None" = None
+    # The current turn's work under way (intergen.turn_work), bound for the
+    # turn in _run_turn and marked by whatever runs a tool's work.
+    turn_work: "turn_work.TurnWork | None" = None
     model_tier: str = "medium"                 # "small", "medium", "large"
     current_session_id: str = "default"
     auth_token: str = ""
@@ -418,6 +515,13 @@ class WebServer:
         # created on the loop in _handle_client_message so it binds to the right
         # loop (same convention as ConnectionContext.cmd_lock).
         self._route_lock: asyncio.Lock | None = None
+        # Who holds the route lock, while it is held: the connection whose
+        # turn took it and that turn's TurnWork. A turn queued behind the lock
+        # reads the holder's work to tell the person what it waits behind,
+        # and for how long it may wait. The TurnWork is kept, not read from
+        # the connection, because a worker its turn stopped waiting for still
+        # holds the lock while the connection's next turn has its own.
+        self._route_holder: "tuple[ConnectionContext, turn_work.TurnWork] | None" = None
         self._governance = governance
         self._metrics = metrics
         self._event_logger = event_logger
@@ -1459,6 +1563,11 @@ class WebServer:
         # instead of keeping the chat server's one slot busy (llm.py).
         _turn_stop = threading.Event()
         _turn_stop_token = bind_turn_stop(_turn_stop)
+        # THE TURN'S WORK UNDER WAY, bound the same way: the route worker's
+        # registry, model client and router mark the tool's work on it, and
+        # the deadline below reads it (intergen.turn_work).
+        ctx.turn_work = turn_work.TurnWork()
+        _turn_work_token = turn_work.bind(ctx.turn_work)
         try:
             # M1 Glass Pipeline: mint ONE turn id for the whole web turn and
             # bind it for the task's duration. Everything downstream — router
@@ -1524,6 +1633,7 @@ class WebServer:
             # so the hook's own work is never taken for the ended turn's.
             _turn_stop.set()
             unbind_turn_stop(_turn_stop_token)
+            turn_work.unbind(_turn_work_token)
             self._run_after_turn()
 
     def _run_after_turn(self) -> None:
@@ -1546,14 +1656,24 @@ class WebServer:
         self,
         ctx: ConnectionContext,
         route_future: "asyncio.Future",
+        *,
+        turn_id: str = "",
+        charged: float = 0.0,
     ) -> Any:
         """Await routing, charging the deadline only for time the SERVER spent.
 
         A turn may legitimately sit inside route() for minutes with a consent
         card on screen while the person decides. That wait is theirs, not a
         stall — the browser has the card in hand and is not waiting on us — so
-        the clock is charged only while no card is pending. Raises TimeoutError
-        once the server's own working time passes SERVER_ROUTE_DEADLINE_S.
+        the clock is charged only while no card is pending. Nor is it charged
+        while a tool's work is under way within its own limit (the turn's
+        mark, intergen.turn_work): that is the person's request being carried
+        out, and the browser is told so by a work_under_way frame at once and
+        every _WORK_PROGRESS_INTERVAL_S. Raises TimeoutError once the server's
+        own working time passes SERVER_ROUTE_DEADLINE_S, counting the `charged`
+        seconds the turn already spent queued for the route, and
+        _WorkPastItsLimit once a part of the tool's work runs past its own
+        limit.
 
         What this bounds is what the USER experiences, not what the machine
         does: route() runs in a worker thread and cannot be interrupted, so on a
@@ -1562,7 +1682,8 @@ class WebServer:
         truthful terminal frame instead of silence, and that is the guarantee
         the person in front of the browser actually needs.
         """
-        charged = 0.0
+        declared = None
+        declared_at = 0.0
         while True:
             done, _pending = await asyncio.wait(
                 {route_future}, timeout=_ROUTE_DEADLINE_TICK_S)
@@ -1570,11 +1691,134 @@ class WebServer:
                 return route_future.result()
             if ctx.open_gates:
                 continue  # a card is on screen; the person's time is not ours
+            mark = ctx.turn_work.current() if ctx.turn_work is not None else None
+            if mark is not None and mark.bound_s is not None:
+                # The tool's work, within its own limit: not the server's
+                # time. Past that limit it is the tool's failure.
+                if mark.past_its_bound(_WORK_GRACE_S):
+                    raise _WorkPastItsLimit(mark)
+                now = time.monotonic()
+                if mark is not declared or (
+                        now - declared_at >= _WORK_PROGRESS_INTERVAL_S):
+                    if mark is not declared:
+                        glass.emit("route", "work_under_way", detail={
+                            "iface": "web", "tool": mark.tool,
+                            "part": mark.part, "bound_s": mark.bound_s})
+                    await self._send_work_under_way(ctx, turn_id, mark,
+                                                    waiting=False)
+                    declared, declared_at = mark, now
+                continue
             charged += _ROUTE_DEADLINE_TICK_S
             if charged >= SERVER_ROUTE_DEADLINE_S:
                 raise TimeoutError(
                     f"routing exceeded {SERVER_ROUTE_DEADLINE_S}s of server "
                     f"working time")
+
+    async def _send_work_under_way(self, ctx: ConnectionContext, turn_id: str,
+                                   mark: "turn_work.WorkUnderWay", *,
+                                   waiting: bool) -> None:
+        """One work_under_way frame: the work under way (this turn's, or for
+        a turn queued behind the route lock, the holder's), its seconds so
+        far and its own limit, and the line the page shows for it."""
+        await ctx.ws.send_json({
+            "type": "work_under_way",
+            "turn_id": turn_id,
+            "tool": mark.tool,
+            "part": mark.part,
+            "elapsed_s": round(mark.elapsed_s(), 1),
+            "bound_s": mark.bound_s,
+            "waiting": waiting,
+            "text": _waiting_words(mark) if waiting else _work_words(mark),
+        })
+
+    async def _acquire_route_lock_within_deadline(
+        self, ctx: ConnectionContext, turn_id: str,
+    ) -> float | None:
+        """Take the route lock, waiting behind the turn that holds it for no
+        longer than that turn's own bound allows.
+
+        The lock is held until the holder's route worker ends, which can be
+        long after its turn stopped waiting. A turn queued behind it used to
+        wait with no bound and no word. Now, while the holder's tool work is
+        under way within its own limit, the queued turn is told what it waits
+        behind (a work_under_way frame with `waiting`, which re-arms the
+        browser's failsafe) and is not charged; it gives up only when that
+        work passes its own limit. Any other wait is charged to the queued
+        turn's own deadline, so the wait always has a bound. Returns the
+        seconds charged, for the route's deadline to continue from, or None
+        when the wait ended the turn (its terminal frame sent)."""
+        acquiring = asyncio.ensure_future(self._route_lock.acquire())
+        acquired = False
+        charged = 0.0
+        declared = None
+        declared_at = 0.0
+        try:
+            while True:
+                done, _pending = await asyncio.wait(
+                    {acquiring}, timeout=_ROUTE_DEADLINE_TICK_S)
+                if done:
+                    acquiring.result()
+                    acquired = True
+                    return charged
+                holder = self._route_holder
+                mark = holder[1].current() if holder is not None else None
+                if mark is not None and mark.bound_s is not None:
+                    if mark.past_its_bound(_WORK_GRACE_S):
+                        await self._end_queued_turn(
+                            ctx, "work_past_its_limit", mark,
+                            "Your message is waiting behind another request "
+                            f"({_work_words(mark).lower()}) that has run past "
+                            "its own limit, so I've stopped waiting rather "
+                            "than leave you with nothing. Please ask again in "
+                            "a little while.")
+                        return None
+                    now = time.monotonic()
+                    if mark is not declared or (
+                            now - declared_at >= _WORK_PROGRESS_INTERVAL_S):
+                        if mark is not declared:
+                            glass.emit("route", "queued_behind_work", detail={
+                                "iface": "web", "tool": mark.tool,
+                                "part": mark.part, "bound_s": mark.bound_s})
+                        await self._send_work_under_way(ctx, turn_id, mark,
+                                                        waiting=True)
+                        declared, declared_at = mark, now
+                    continue
+                charged += _ROUTE_DEADLINE_TICK_S
+                if charged >= SERVER_ROUTE_DEADLINE_S:
+                    carded = holder is not None and bool(holder[0].open_gates)
+                    await self._end_queued_turn(
+                        ctx, "deadline_exceeded", mark,
+                        "Your message is waiting behind another request "
+                        + ("whose review card has not been answered yet"
+                           if carded else
+                           "that is taking longer than it should")
+                        + ", so I've stopped waiting rather than leave you "
+                        "with nothing. Please ask again in a moment.")
+                    return None
+        finally:
+            if not acquiring.done():
+                # A cancelled acquire never takes the lock (asyncio.Lock).
+                acquiring.cancel()
+            elif (not acquired and not acquiring.cancelled()
+                    and acquiring.exception() is None):
+                self._route_lock.release()
+
+    async def _end_queued_turn(self, ctx: ConnectionContext, why: str,
+                               mark: "turn_work.WorkUnderWay | None",
+                               text: str) -> None:
+        """End a turn that gave up waiting for the route lock, in the record's
+        ending vocabulary (a timeout, accounted for) and in the person's
+        words: what it waited behind."""
+        detail = {"iface": "web", "queued": True,
+                  "deadline_s": SERVER_ROUTE_DEADLINE_S}
+        if mark is not None:
+            detail.update(tool=mark.tool, part=mark.part, bound_s=mark.bound_s)
+        glass.emit("route", why, detail=detail)
+        glass.emit("delivery", "timeout", detail={
+            **detail, "abandoned": "the turn was never routed"})
+        logger.warning("A queued web turn gave up waiting for the route lock "
+                       "(%s) for client=%s", why, ctx.client_id)
+        await ctx.ws.send_json(_make_error("queued_timeout", text))
 
     async def _handle_client_message(self, ctx: ConnectionContext,
                                       data: dict[str, Any]) -> None:
@@ -1671,7 +1915,13 @@ class WebServer:
         # a conversation boundary, or abandoned at the server's deadline, stops
         # waiting while route() runs on, and releasing the lock then let the
         # next route run beside it on the shared router.
-        await self._route_lock.acquire()
+        # The wait for the lock is bounded and named: behind another turn's
+        # tool work, by that work's own limit; otherwise by this turn's own
+        # deadline, which the route below continues from.
+        _charged = await self._acquire_route_lock_within_deadline(ctx, turn_id)
+        if _charged is None:
+            return
+        self._route_holder = (ctx, ctx.turn_work)
         _route_future = None
         try:
             # A ContextVar does not cross a thread, so route() ran with no turn
@@ -1707,7 +1957,28 @@ class WebServer:
             ctx.route_worker = _route_future
             try:
                 result = await self._await_route_within_deadline(
-                    ctx, _route_future)
+                    ctx, _route_future, turn_id=turn_id, charged=_charged)
+            except _WorkPastItsLimit as past:
+                # The tool's own limit passed with its work unfinished. The
+                # person is told that tool's failure, never that the assistant
+                # stopped; the worker runs on, as at the deadline below.
+                _detail = {"iface": "web", "tool": past.mark.tool,
+                           "part": past.mark.part, "bound_s": past.mark.bound_s,
+                           "grace_s": _WORK_GRACE_S}
+                glass.emit("route", "work_past_its_limit", detail=_detail)
+                glass.emit("delivery", "timeout", detail={
+                    **_detail,
+                    "abandoned": "the routing thread runs on; its result is "
+                                 "discarded",
+                })
+                logger.warning(
+                    "%s's %s ran past its own %.0fs limit for client=%s; ending "
+                    "the turn as that tool's failure and abandoning the "
+                    "routing thread.", past.mark.tool, past.mark.part,
+                    past.mark.bound_s, ctx.client_id)
+                await ctx.ws.send_json(_make_error(
+                    "tool_timeout", _work_past_its_limit_words(past.mark)))
+                return
             except TimeoutError:
                 # The server has now spent longer routing than it allows itself,
                 # and the browser's own failsafe is still ahead of us. Say so and
@@ -1745,6 +2016,7 @@ class WebServer:
             if _route_future is not None and not _route_future.done():
                 _route_future.add_done_callback(self._release_route_lock)
             else:
+                self._route_holder = None
                 self._route_lock.release()
 
         # M3(i): a prefixed "yes" over a live offer routed the tail through the
@@ -2609,6 +2881,7 @@ class WebServer:
         if not worker.cancelled() and worker.exception() is not None:
             logger.warning("A route worker whose turn had ended raised: %r",
                            worker.exception())
+        self._route_holder = None
         self._route_lock.release()
 
     def _buffer_for_next(self, ctx: ConnectionContext) -> None:
