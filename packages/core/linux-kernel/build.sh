@@ -465,6 +465,11 @@ do_install() {
         "${DESTDIR}/usr/lib/intergen/fde-init.sh"
     install -vm755 "/mnt/intergenos/installer/init/build-fde-initramfs.sh" \
         "${DESTDIR}/usr/lib/intergen/build-fde-initramfs.sh"
+    # The command gate the FDE builder runs before it packs. The builder
+    # resolves the gate beside itself, so the build, the installer and this
+    # package's hook each check the initramfs they assemble.
+    install -vm755 "/mnt/intergenos/scripts/check-initramfs-commands.py" \
+        "${DESTDIR}/usr/lib/intergen/check-initramfs-commands.py"
 }
 
 # Post-install: runs on the live system AFTER deploy

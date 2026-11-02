@@ -55,6 +55,7 @@ reboot_required: true
 source_tree:
 - installer/init/fde-init.sh
 - installer/init/build-fde-initramfs.sh
+- scripts/check-initramfs-commands.py
 # The kernel config fragments ARE this package's build input: configure() reads
 # every fragments/*.config, concatenates them and runs olddefconfig, so their
 # content decides which drivers the shipped kernel has.
@@ -131,6 +132,7 @@ sources_extra:
 - scripts/build-microcode-cpio.sh
 - installer/init/fde-init.sh
 - installer/init/build-fde-initramfs.sh
+- scripts/check-initramfs-commands.py
 - scripts/check-fabricated-devices.py
 - config/kernel/fabricated-device-module-allowlist.txt
 - docs/research/kernel_configs/analyze_convergence.py
@@ -166,3 +168,4 @@ verify_paths:
   - /usr/lib/intergen/build-microcode-cpio.sh
   - /usr/lib/intergen/fde-init.sh
   - /usr/lib/intergen/build-fde-initramfs.sh
+  - /usr/lib/intergen/check-initramfs-commands.py
