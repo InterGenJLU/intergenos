@@ -144,6 +144,27 @@ def test_the_local_request_carries_the_picture_on_the_question(state):
     assert sent[2]["content"] == GUARD
 
 
+@pytest.mark.parametrize("after", ("a reply", "a reply and a guard"))
+def test_a_picture_never_rides_past_a_reply_onto_an_earlier_question(state, after):
+    """The picture goes on the person's turn: the question when only the
+    code's guards follow it. A request that ends on a reply, with or without
+    a guard after it, is not the person's turn: the picture is answered
+    loudly, never sent on the earlier question or on the guard."""
+    messages = _request()[:2] + [Message(role=MessageRole.ASSISTANT, content="Hello.")]
+    if after == "a reply and a guard":
+        messages.append(ContextMessage(role=MessageRole.USER, content=GUARD))
+    cap = _Capture()
+    try:
+        llm = _llm(cap)
+        llm._has_vision = True
+        with mock.patch.object(image_ingress, "admitted", return_value=object()):
+            out = list(llm.stream(messages, image_data=IMAGE))
+    finally:
+        cap.close()
+    assert out == [LLMRouter._IMAGE_NOT_ATTACHED_MSG], out
+    assert cap.bodies == [], cap.bodies
+
+
 # ── the panel ──────────────────────────────────────────────────────────────
 def test_the_panel_judges_its_draft_against_the_question(state):
     seen = []
