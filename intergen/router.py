@@ -77,7 +77,7 @@ from intergen.safety import (
     honest_local_state_fallback, local_state_regeneration_ok,
     screen_general_refusal, scope_grounding_note, honest_scope_steer,
 )
-from intergen.semantic import SemanticMatcher
+from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
 from intergen.tool_registry import (
     CallOrigin, SearchAsk, ToolRegistry, is_search_hold,
 )
@@ -679,6 +679,27 @@ def _application_named(text: str) -> str:
     m = _APPLICATION_FRAME_RE.match(text or "")
     name = (m.group("name") if m else (text or "")).strip()
     return "" if name.lower() in ("app", "application") else name
+
+
+# The courtesy a request closes with, in the matcher's own words for it (the
+# trailing filler its normalizer strips: "for me", "please", "thanks", …), as
+# many as close the sentence, each after a space or a comma, and the mark that
+# ends it. The normalizer strips one, from the end of a whole turn; a builder
+# is also handed a clause of a compound turn, and a sentence that ends with a
+# mark after its courtesy, so the builders strip it themselves.
+_COURTESY_TAIL_RE = re.compile(
+    r"(?:[\s,]+(?:" + "|".join(
+        r"\s+".join(map(re.escape, t.split()))
+        for t in sorted(_TRAILING_FILLER, key=len, reverse=True))
+    + r"))+[\s.!?]*$", re.IGNORECASE)
+
+
+def _without_courtesy(text: str) -> str:
+    """The request without the courtesy it closes with: "run ls -la for me" →
+    "run ls -la", "show me /etc/os-release, please" → "show me
+    /etc/os-release". Whole words at the end only; a sentence that closes
+    with none is returned as it is."""
+    return _COURTESY_TAIL_RE.sub("", text or "").rstrip()
 
 
 # "do it" / "go ahead" / "run it" with NOTHING staged: the person is asking for
@@ -10462,8 +10483,12 @@ class ConversationRouter(RouterInterface):
                 self._semantic._expand_fragment(user_input))
             if cmd:
                 return {"command": cmd}
+            # The command is what the verb is followed by, without the courtesy
+            # that closes the sentence: "run ls -la for me" handed ls "for" and
+            # "me" as two more arguments (measured 2026-10-29).
             raw_match = re.match(
-                r"^(?:run|execute|shell)\s+(.+)", user_input, re.IGNORECASE
+                r"^(?:run|execute|shell)\s+(.+)", _without_courtesy(user_input),
+                re.IGNORECASE
             )
             if raw_match:
                 rest = raw_match.group(1).strip()
