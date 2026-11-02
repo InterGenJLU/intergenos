@@ -38,6 +38,39 @@ import shutil
 from dataclasses import dataclass, field
 
 
+# The inflected and prefixed forms a keyword also stands for, each a whole
+# word: a bounded table written out by hand, never free stemming, so
+# "installing" and "reinstall" ground the install facts while "display"
+# (play), "amount" (mount), "description" (script) and "repair" (pair) stay
+# the words they are. A verb's -ing and -ed forms, the prefixed acts (re-,
+# un-, de-) and the nouns that name the same act or program. "installed" is
+# left out: it says what is already on the machine, not the act of installing.
+KEYWORD_FORMS: dict[str, tuple[str, ...]] = {
+    "install": ("installing", "installer", "installation", "reinstall",
+                "reinstalling", "reinstallation"),
+    "uninstall": ("uninstalling", "uninstaller"),
+    "remove package": ("removing package", "removed package"),
+    "print": ("printing", "printed", "reprint", "reprinting"),
+    "compress": ("compressed", "compressing", "compression", "decompress",
+                 "decompressed", "decompressing", "decompression",
+                 "uncompress", "uncompressed"),
+    "zip": ("zipped", "zipping", "gzip", "gzipped", "gunzip"),
+    "unzip": ("unzipped", "unzipping"),
+    "extract": ("extracting", "extracted"),
+    "archive": ("archived", "archiving"),
+    "mount": ("mounted", "mounting", "unmount", "unmounted", "unmounting",
+              "remount", "automount"),
+    "pair": ("pairing", "paired", "unpair", "unpaired"),
+    "compile": ("compiling", "compiled", "compiler", "recompile"),
+    "automate": ("automating", "automated", "automation"),
+    "script": ("scripting", "scripted"),
+    "play": ("playing", "played", "player", "playback"),
+    "watch": ("watching", "watched"),
+    "convert": ("converting", "converted"),
+    "phone": ("iphone", "smartphone"),
+}
+
+
 def keyword_in(keyword: str, lower: str) -> bool:
     """True when ``keyword`` stands in the lowered text as whole words: a
     hyphenated word counts as one word, and a plural ``s`` or ``es`` may
@@ -46,9 +79,12 @@ def keyword_in(keyword: str, lower: str) -> bool:
     facts, and "phone" in "microphone" and in "Phone-A-Friend" the phone
     facts — and that grounding is consulted before the wiki, so the wiki's
     page on Phone-A-Friend never reached the model. A keyword's own padding
-    ("lp " — a hand-made word boundary) is dropped: the match makes it."""
-    return re.search(r"(?<![a-z0-9-])" + re.escape(keyword.strip())
-                     + r"(?:e?s)?(?![a-z0-9-])", lower) is not None
+    ("lp " — a hand-made word boundary) is dropped: the match makes it. Its
+    forms in KEYWORD_FORMS count as it, by the same whole-word rule."""
+    word = keyword.strip()
+    return any(re.search(r"(?<![a-z0-9-])" + re.escape(form)
+                         + r"(?:e?s)?(?![a-z0-9-])", lower) is not None
+               for form in (word, *KEYWORD_FORMS.get(word, ())))
 
 
 # Package managers the model reaches for out of training habit, and the one
