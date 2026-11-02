@@ -3139,7 +3139,23 @@ class LLMRouter(LLMInterface):
 
     @staticmethod
     def _strip_filler(text: str) -> str:
-        """Strip trailing filler from responses (safety net for prompt rules)."""
+        """Strip trailing filler from responses (safety net for prompt rules).
+
+        Only whole sentences at the END of the text are removed, from the last
+        one back: a sentence goes when every clause of it opens with one of the
+        patterns below and it carries no code, address, path or number. The
+        first sentence that does not, and everything before it, stays, so a
+        filler phrase earlier in the text, or a sentence that says something
+        after its phrase, is left where it is.
+
+        The patterns used to delete from the FIRST phrase anywhere in the text
+        to its end: an answer opening "I'm here to help" was delivered empty,
+        and "If you need more room, run du -sh ~/* ..." lost the command after
+        it (the captured 2B runs of 2026-11-02: 18 of 160 completions lost more
+        than a closing line, 10 of them everything). A text whose every
+        sentence is filler is returned as it came: the delivery screens judge
+        a reply, and this strip never makes a non-empty answer empty.
+        """
         filler = [
             r"\s*(?:(?:Please )?[Ff]eel free|[Dd]on't hesitate|"
             r"(?:Please )?[Ll]et me know|[Ii]f you (?:have|need)|"
@@ -3149,9 +3165,27 @@ class LLMRouter(LLMInterface):
             r"[Ff]eel free to reach out|"
             r"[Hh]ow (?:can|may) I (?:assist|help) you (?:further|more|today)?).*$",
         ]
-        for pattern in filler:
-            text = re.sub(pattern, "", text, flags=re.IGNORECASE | re.DOTALL)
-        return text.rstrip()
+        body = text.rstrip()
+        if not body:
+            return body
+        # A sentence ends at a terminal mark (with any closing quote or
+        # bracket) and a space, or at a line break; a clause at a comma,
+        # semicolon or colon and a space, or at a spaced dash.
+        starts = [0] + [m.end() for m in re.finditer(
+            r"(?<=[.!?])[\"')\]]*\s+|\n\s*", body)]
+        end = len(body)
+        for start in reversed(starts):
+            sentence = body[start:end].strip()
+            clauses = [c for c in re.split(r"\s*[,;:]\s+|\s+[-–—]\s+", sentence)
+                       if c.strip()]
+            wholly_filler = bool(clauses) and not re.search(
+                r"`|https?://|(?:^|\s)[~/][\w./~*-]|\d", sentence) and all(
+                any(re.match(p, c, re.IGNORECASE | re.DOTALL) for p in filler)
+                for c in clauses)
+            if not wholly_filler:
+                return body[:end].rstrip()
+            end = start
+        return text
 
     def served_model_name(self) -> str | None:
         """The model serving this router right now, or None when unknown.
