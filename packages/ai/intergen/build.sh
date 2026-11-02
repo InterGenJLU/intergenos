@@ -67,6 +67,17 @@ do_install() {
     # test_scenario_seeds.py loads via load_scenarios(); the *.py globs cannot
     # pick up a data directory (same class as judge_calibration).
     cp -a /mnt/intergenos/intergen/tests/scenario/seeds/*.json "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests/scenario/seeds/"
+    # tests/routing_suite/ is a real import package (intergen.tests.routing_suite)
+    # that the shipped routing-suite tests import, with its data beside it: the
+    # contract table (TSV) and the grammars; the *.py glob above cannot pick up a
+    # directory (same class as scenario/). The curated regression set is the
+    # TSV the contract test and the curated-route test read.
+    install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests/routing_suite/grammars"
+    cp -a /mnt/intergenos/intergen/tests/routing_suite/*.py /mnt/intergenos/intergen/tests/routing_suite/*.tsv \
+          "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests/routing_suite/"
+    cp -a /mnt/intergenos/intergen/tests/routing_suite/grammars/*.grammar \
+          "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests/routing_suite/grammars/"
+    cp -a /mnt/intergenos/intergen/tests/curated_route_regressions.tsv "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests/"
     cp -a /mnt/intergenos/intergen/console/*.py "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/console/"
     cp -a /mnt/intergenos/intergen/panel/*.py "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/panel/"
     cp -a /mnt/intergenos/intergen/web/*.html /mnt/intergenos/intergen/web/*.css \
