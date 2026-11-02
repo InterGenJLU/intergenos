@@ -253,6 +253,24 @@ fi
 
 log "regenerating UKI for kernel $NEW_KVER (PKM package: ${PKM_PACKAGE_NAME:-?} ${PKM_PACKAGE_VERSION:-?})"
 
+# The image goes to the EFI system partition, mounted at /boot/efi. On a machine
+# that booted through EFI an unmounted /boot/efi is a directory on the same
+# filesystem as /boot: the image would be written there and reported built, and
+# the firmware, which never reads it, would start the previous one. Refused
+# before anything is written. The device of the filesystem each path is on is
+# what is compared, not the mount table: a table can list a mount at /boot/efi
+# that something mounted over /boot since hides, and the image would be written
+# to what is visible at the path.
+if [ -d /sys/firmware/efi ] && ! first_install_ordering; then
+    ESP_DEV=$(stat -c %d /boot/efi 2>&1) && BOOT_DEV=$(stat -c %d /boot 2>&1)
+    ESP_STAT_RC=$?
+    if [ "$ESP_STAT_RC" -ne 0 ]; then
+        boot_path_stale "the EFI system partition could not be checked at /boot/efi (${BOOT_DEV:-$ESP_DEV}), so nothing was written for $NEW_KVER"
+    elif [ "$ESP_DEV" = "$BOOT_DEV" ]; then
+        boot_path_stale "the EFI system partition is not mounted at /boot/efi: it is a directory on the same filesystem as /boot, so nothing was written for $NEW_KVER (an image written there would land where the firmware never reads it). Mount it first: sudo mount /boot/efi"
+    fi
+fi
+
 VMLINUZ="/boot/vmlinuz-$NEW_KVER"
 INITRD="/boot/initramfs.img"
 UCODE_INTEL="/boot/intel-ucode.img"

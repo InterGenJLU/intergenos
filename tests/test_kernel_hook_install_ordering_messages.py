@@ -112,15 +112,21 @@ class Fixture:
                  luks=False, cmdline=True, ukify_rc=0, microcode_helper_rc=0,
                  fde_builder_rc=None, cryptsetup_static=True, fde_cpio=False,
                  prune_rc=None, with_vmlinuz=True, esp_creatable=True,
-                 previous_image=False):
+                 previous_image=False, esp_mounted=True, efi_firmware=True):
         self.root = Path(tmp)
         for rel in ("boot/efi", "varlog", "libintergen", "bin",
                     "pkgroot/etc", "efivars", "varlibintergen/mok",
-                    "varlibpkm", "etc-upper/kernel", "etc-work"):
+                    "varlibpkm", "etc-upper/kernel", "etc-work", "sysfirmware",
+                    "espfs"):
             (self.root / rel).mkdir(parents=True, exist_ok=True)
-        if esp_creatable:
+        if efi_firmware:
+            (self.root / "sysfirmware" / "efi" / "efivars").mkdir(parents=True)
+        # An unmounted /boot/efi is the empty directory the root filesystem
+        # holds for the partition to be mounted on.
+        self.esp_mounted = esp_mounted
+        if esp_mounted and esp_creatable:
             (self.root / "boot" / "efi" / "EFI" / "Linux").mkdir(parents=True)
-        else:
+        elif esp_mounted:
             # A file where the ESP's EFI directory belongs: the hook's
             # mkdir -p of its image directory fails on it, as it does on an
             # ESP that is read-only or full.
@@ -303,6 +309,14 @@ def _run(fixture, package_version="6.18.10", package_name="linux-kernel"):
     """
     inner = (
         'mount --bind "$FIXTURE_ROOT/boot" /boot && '
+        # The EFI system partition is a filesystem of its own at /boot/efi: the
+        # fixture's directory is copied onto a tmpfs mounted there, and back
+        # after the firing, so a case reads what the hook left on it. A case
+        # where it is not mounted fires on the directory itself.
+        '{ [ "$FIXTURE_ESP_MOUNTED" != 1 ] || { '
+        'mount -t tmpfs fixture-esp "$FIXTURE_ROOT/espfs" && '
+        'cp -a "$FIXTURE_ROOT/boot/efi/." "$FIXTURE_ROOT/espfs/" && '
+        'mount --bind "$FIXTURE_ROOT/espfs" /boot/efi; }; } && '
         'mount --bind "$FIXTURE_ROOT/varlog" /var/log && '
         'mount --bind "$FIXTURE_ROOT/libintergen" /usr/lib/intergen && '
         'mount --bind "$FIXTURE_ROOT/varlibintergen" /var/lib/intergen && '
@@ -316,20 +330,28 @@ def _run(fixture, package_version="6.18.10", package_name="linux-kernel"):
         # signing key is a refusal, and every message assertion below would fail
         # for that reason instead of the one it is testing. The unreadable state
         # is also the true state of a system being composed, which is the case
-        # these install-ordering messages are about.
-        'mkdir -p /sys/firmware/efi/efivars 2>/dev/null; '
-        'mount --bind "$FIXTURE_ROOT/efivars" /sys/firmware/efi/efivars 2>/dev/null; '
+        # these install-ordering messages are about. Whether the machine booted
+        # through EFI at all is the fixture's too: its own /sys/firmware, with
+        # an efi directory unless the case is a machine without one.
+        'mount --bind "$FIXTURE_ROOT/sysfirmware" /sys/firmware && '
+        '{ [ ! -d "$FIXTURE_ROOT/sysfirmware/efi" ] || '
+        'mount --bind "$FIXTURE_ROOT/efivars" /sys/firmware/efi/efivars; } && '
         # The target's /etc/crypttab and /etc/kernel/cmdline are the fixture's,
         # laid over the machine's /etc.
         'mount -t overlay overlay -o "lowerdir=/etc,upperdir=$FIXTURE_ROOT/etc-upper,'
         'workdir=$FIXTURE_ROOT/etc-work" /etc && '
         '{ [ "$FIXTURE_CMDLINE" = 1 ] || mount --bind /dev/null /proc/cmdline; } && '
-        'PATH="$FIXTURE_ROOT/bin" exec "$FIXTURE_ROOT/bin/bash" "$HOOK_PATH"'
+        '{ PATH="$FIXTURE_ROOT/bin" "$FIXTURE_ROOT/bin/bash" "$HOOK_PATH"; rc=$?; } && '
+        '{ [ "$FIXTURE_ESP_MOUNTED" != 1 ] || { umount /boot/efi && '
+        'find "$FIXTURE_ROOT/boot/efi" -mindepth 1 -delete && '
+        'cp -a "$FIXTURE_ROOT/espfs/." "$FIXTURE_ROOT/boot/efi/"; }; } && '
+        'exit "$rc"'
     )
     env = dict(os.environ)
     env.update({
         "FIXTURE_ROOT": str(fixture.root),
         "FIXTURE_CMDLINE": "1" if fixture.cmdline else "0",
+        "FIXTURE_ESP_MOUNTED": "1" if fixture.esp_mounted else "0",
         "HOOK_PATH": str(HOOK),
         "PKM_PACKAGE_NAME": package_name,
         "PKM_PACKAGE_VERSION": package_version,
@@ -884,6 +906,27 @@ class StaleBootPathIsNotFinished(unittest.TestCase):
                 self.assertEqual(previous.read_bytes(), before)
                 self.assertEqual(sorted(p.name for p in previous.parent.iterdir()),
                                  [PREVIOUS_IMAGE])
+
+    def test_an_unmounted_efi_system_partition_is_refused_before_writing(self):
+        """An image written to an unmounted /boot/efi lands on the root
+        filesystem, where the firmware never reads it, and was reported built."""
+        f = _booted(self.tmp, esp_mounted=False, esp_menu_dir=None)
+        msgs = self._stale(f, "the EFI system partition is not mounted at /boot/efi")
+        self.assertIn("the same filesystem as /boot", msgs)
+        self.assertEqual(list((f.root / "boot" / "efi").iterdir()), [],
+                         "something was written to the unmounted /boot/efi")
+        self.assertFalse((f.root / "ukify.ran").exists())
+        self.assertNotIn("build-microcode-cpio.sh stdout+stderr", f.log.read_text(),
+                         "the refusal came after the hook had started writing")
+
+    def test_a_machine_that_did_not_boot_through_efi_is_not_asked(self):
+        """No EFI firmware: there is no system partition for /boot/efi to be."""
+        f = _booted(self.tmp, esp_mounted=False, efi_firmware=False)
+        proc = _run(f)
+        msgs = hook_lines(proc.stderr)
+        self.assertEqual(proc.returncode, 0, msgs)
+        self.assertNotIn("not mounted at /boot/efi", msgs)
+        self.assertIn("UKI built at", msgs)
 
     def test_a_package_phase_fire_still_exits_zero(self):
         """During an install the installer re-runs the hook after the package
