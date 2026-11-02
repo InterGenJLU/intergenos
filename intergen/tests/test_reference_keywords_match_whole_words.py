@@ -60,8 +60,10 @@ def test_a_keyword_that_stands_as_a_word_still_grounds(question, subject):
 
 
 def test_every_keyword_matches_itself_as_a_word():
-    """No keyword is written so that it can never match."""
+    """No keyword is written so that it can never match. The text is lowered
+    as lookup lowers the question, so a keyword written with a capital, which
+    lookup can never match, fails here."""
     from intergen.reference import keyword_in
     for cap in reference._CAPABILITIES:
         for kw in cap.keywords:
-            assert keyword_in(kw, f"about {kw.strip()} here"), kw
+            assert keyword_in(kw, f"about {kw.strip()} here".lower()), kw
