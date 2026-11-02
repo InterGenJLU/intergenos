@@ -49,12 +49,16 @@ fires the hook with a fixture that makes it write, and then asserts the bytes
 landed in the fixture and that the host's own files did not move.
 
 PATH is replaced outright, not prepended to, so "ukify is absent" is true by
-construction rather than by hoping the host has none.
+construction rather than by hoping the host has none. For the same reason the
+target's /etc/crypttab and /etc/kernel/cmdline are the fixture's, through an
+overlay on /etc inside the namespace: the hook reads both, and the machine
+running the suite has its own.
 """
 
 import hashlib
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -71,6 +75,8 @@ MOK_HELPER = REPO_ROOT / "scripts" / "mok-signing.sh"
 
 KVER = "6.18.10-igos-17"
 VALID_MACHINE_ID = "0123456789abcdef0123456789abcdef"
+# The target's own kernel command line (/etc/kernel/cmdline).
+FIXTURE_CMDLINE = "root=PARTUUID=fixture-root ro quiet"
 
 # The commands the hook reaches for through PATH. Anything not listed is
 # absent inside the fixture, which is how "ukify not on PATH" is made true.
@@ -98,12 +104,26 @@ class Fixture:
     def __init__(self, tmp, *, machine_id=None, with_ukify=False,
                  with_updater=False, esp_menu_dir=None, menu_repointable=True,
                  with_helper=True, encrypted_key=False,
-                 secure_boot_enforcing=False, driver_rebuild_rc=None):
+                 secure_boot_enforcing=False, driver_rebuild_rc=None,
+                 luks=False):
         self.root = Path(tmp)
         for rel in ("boot/efi/EFI/Linux", "varlog", "libintergen", "bin",
                     "pkgroot/etc", "efivars", "varlibintergen/mok",
-                    "varlibpkm"):
+                    "varlibpkm", "etc-upper/kernel", "etc-work"):
             (self.root / rel).mkdir(parents=True, exist_ok=True)
+
+        # The target's own configuration, laid over the machine's /etc in
+        # the namespace (an overlay, so the rest of /etc stays the machine's):
+        # whether it is an encrypted install, and its kernel command line.
+        (self.root / "etc-upper" / "crypttab").write_text(
+            "cryptroot UUID=00000000-0000-4000-8000-000000000000 none luks\n"
+            if luks else "# a plain install: no active entries\n")
+        (self.root / "etc-upper" / "kernel" / "cmdline").write_text(
+            FIXTURE_CMDLINE + "\n")
+        # The machine's command-line fragments are its own too: a whiteout
+        # (the overlay's own mark for "absent") hides that directory.
+        os.mknod(self.root / "etc-upper" / "kernel" / "cmdline.d",
+                 stat.S_IFCHR, os.makedev(0, 0))
 
         # The driver's module rebuild the hook chains to when the driver is
         # installed, at the fixed path the hook names (/var/lib/pkm/hooks/...;
@@ -244,6 +264,10 @@ def _run(fixture, package_version="6.18.10", package_name="linux-kernel"):
         # these install-ordering messages are about.
         'mkdir -p /sys/firmware/efi/efivars 2>/dev/null; '
         'mount --bind "$FIXTURE_ROOT/efivars" /sys/firmware/efi/efivars 2>/dev/null; '
+        # The target's /etc/crypttab and /etc/kernel/cmdline are the fixture's,
+        # laid over the machine's /etc.
+        'mount -t overlay overlay -o "lowerdir=/etc,upperdir=$FIXTURE_ROOT/etc-upper,'
+        'workdir=$FIXTURE_ROOT/etc-work" /etc && '
         'PATH="$FIXTURE_ROOT/bin" exec "$FIXTURE_ROOT/bin/bash" "$HOOK_PATH"'
     )
     env = dict(os.environ)
@@ -315,6 +339,47 @@ class FirmwareStateIsNotReadFromTheHost(unittest.TestCase):
                                        with_ukify=True, with_updater=True)))
         self.assertIn("UKI built at", msgs)
         self.assertIn("UNSIGNED", msgs)
+
+
+class TargetConfigurationIsNotReadFromTheHost(unittest.TestCase):
+    """The target's crypttab and kernel command line come from the fixture.
+
+    The hook reads /etc/crypttab to decide whether it is building for an
+    encrypted install, and /etc/kernel/cmdline for the image's command line.
+    The fixture supplied neither, so the hook read the machine running the
+    suite: on an encrypted host (2026-11-02, an active /etc/crypttab entry)
+    every fixture here was an encrypted install with no unlock initramfs, and
+    every image carried the host's own command line. Asserted rather than
+    assumed, as the firmware state is above.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = self._tmp.name
+        self.addCleanup(self._tmp.cleanup)
+
+    def test_a_plain_fixture_is_a_plain_install(self):
+        msgs = hook_lines(fire(Fixture(self.tmp, machine_id=VALID_MACHINE_ID,
+                                       with_ukify=True, with_updater=True)))
+        self.assertIn("UKI built at", msgs)
+        self.assertNotIn("LUKS install detected", msgs,
+                         "a fixture with no active crypttab entry was read as an "
+                         "encrypted install; the hook read the host's /etc/crypttab")
+
+    def test_an_encrypted_fixture_is_an_encrypted_install(self):
+        msgs = hook_lines(fire(Fixture(self.tmp, machine_id=VALID_MACHINE_ID,
+                                       with_ukify=True, with_updater=True,
+                                       luks=True)))
+        self.assertIn("LUKS install detected", msgs,
+                      "a fixture with an active crypttab entry was not read as an "
+                      "encrypted install; the hook read the host's /etc/crypttab")
+
+    def test_the_image_carries_the_fixtures_command_line(self):
+        out = fire(Fixture(self.tmp, machine_id=VALID_MACHINE_ID,
+                           with_ukify=True, with_updater=True))
+        self.assertIn(f"--cmdline={FIXTURE_CMDLINE}\n", out,
+                      "the image's command line is not the fixture's; the hook "
+                      "read the host's")
 
 
 class KernelHookMessages(unittest.TestCase):
