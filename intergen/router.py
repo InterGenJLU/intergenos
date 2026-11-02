@@ -10923,10 +10923,11 @@ class ConversationRouter(RouterInterface):
             path = pm.group(1) if pm else ""
             content = cm.group(1).strip() if cm else ""
             # "create /tmp/a.txt with hello" names the file first and what to
-            # write after "with" (the intent's own "<verb> /path" order).
+            # write after "with" or "containing" (the intent's own "<verb>
+            # /path" order).
             wm = re.match(r"^(?:write|save|create)\s+(?:the\s+)?(?:file\s+)?(/\S+)"
-                          r"\s+with\s+(.+)$", _without_courtesy(user_input).strip(),
-                          re.IGNORECASE)
+                          r"\s+(?:with|containing)\s+(.+)$",
+                          _without_courtesy(user_input).strip(), re.IGNORECASE)
             if not cm and wm:
                 path, content = wm.group(1), wm.group(2).strip()
             # Indeterminate content is anything that does not literally say WHAT to
