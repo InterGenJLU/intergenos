@@ -54,7 +54,7 @@ eula_helper: nvidia-eula
 # user's machine at install time + on every kernel upgrade via chained
 # call from linux-kernel's own post-install hook).
 #
-# Kernel source: /usr/src/linux-6.18.10/ + /lib/modules/<kver>/build/
+# Kernel source: /usr/src/linux-6.18.60/ + /lib/modules/<kver>/build/
 # symlink, both staged by linux-kernel-pass2 do_install.
 #
 # Signing: scripts/sign-file (kernel-native PKCS#7) with the per-machine

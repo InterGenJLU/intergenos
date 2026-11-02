@@ -4,7 +4,7 @@
 # /var/lib/pkm/hooks/nvidia/). Defines functions only; no side effects.
 #
 # An InterGenOS kernel release string is <version>-igos-<release>
-# (6.18.51-igos-1) — never a bare "-igos" suffix. The module directory is
+# (6.18.60-igos-12) — never a bare "-igos" suffix. The module directory is
 # /lib/modules/<version>-igos-<release>; the prepared kernel source the second
 # kernel pass stages is /usr/src/linux-<version> — the BARE version. Two hooks
 # got both wrong (independent review, 2026-09-11): a fallback glob of *-igos
@@ -34,7 +34,7 @@ nvidia_kver_from_modules() {
 
 # nvidia_kernel_version <kver>
 #   The bare upstream version of a release-stamped kernel string
-#   (6.18.51-igos-1 -> 6.18.51).
+#   (6.18.60-igos-12 -> 6.18.60).
 nvidia_kernel_version() {
     printf '%s\n' "${1%%-igos-*}"
 }
