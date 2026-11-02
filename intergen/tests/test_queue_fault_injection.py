@@ -104,6 +104,9 @@ def test_invalid_control_preserves_the_pending_script(script):
     with FakeModelServer([{"fault": "empty"}]) as server:
         with pytest.raises(urllib.error.HTTPError) as error:
             _http(server, "/_control", {"script": script})
+        # The error holds the 400 reply's open response; it is closed here,
+        # before the assertions, rather than left for a finalizer to close.
+        error.value.close()
         assert error.value.code == 400
         assert server.snapshot()["pending"] == [{"latency_ms": 0, "fault": "empty"}]
 
