@@ -1,6 +1,6 @@
 name: brotli
 version: "1.2.1"
-release: 1
+release: 2  # r2: Update to Brotli 1.2.1 for CVE-2026-111497.
 description: Brotli compression library
 license: MIT
 homepage: https://github.com/google/brotli

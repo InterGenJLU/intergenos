@@ -1,6 +1,6 @@
 name: php
 version: "8.4.27"
-release: 1
+release: 2  # r2: Update to PHP 8.4.27 for CVE-2026-109618 and CVE-2026-109619.
 description: PHP general-purpose scripting language and runtime
 license: PHP-3.01
 homepage: https://www.php.net/
