@@ -437,7 +437,7 @@ def question_index(messages: list[Message]) -> int | None:
     the panel's handed guards), so the last user message is often the
     code's guard, not the person's words. A reader that wants the question
     — a screen's probe subject, the output budget, the quality gate, the
-    health screen, the message that carries a picture — reads this one."""
+    health screen — reads this one; a picture's place is picture_index."""
     for i in range(len(messages) - 1, -1, -1):
         m = messages[i]
         if m.role == MessageRole.USER and not isinstance(m, ContextMessage):
@@ -450,6 +450,21 @@ def question_text(messages: list[Message]) -> str:
     request holds none."""
     i = question_index(messages)
     return "" if i is None else messages[i].content
+
+
+def picture_index(messages: list[Message]) -> int:
+    """Where a picture goes in a request to the local model: the person's
+    turn, the last message once the code's own guards (ContextMessage)
+    appended after it are passed over; -1 when there is nothing but guards.
+
+    _inject_image attaches the picture there only when that message is the
+    person's own words. A request that does not end on the person's turn (a
+    reply after the question, or nothing but guards) is answered loudly, so
+    the picture never rides on a guard or on an earlier turn's question."""
+    i = len(messages) - 1
+    while i >= 0 and isinstance(messages[i], ContextMessage):
+        i -= 1
+    return i
 
 
 class StreamEndedEarly(Exception):
@@ -792,7 +807,7 @@ class LLMRouter(LLMInterface):
         if image_data and msg_dicts:
             msg_dicts, _attached = self._inject_image(
                 msg_dicts, image_data, marker=image_ingress.ADMISSION_MARKER,
-                at=question_index(messages))
+                at=picture_index(messages))
             if not _attached:
                 yield self._image_not_attached()
                 return
@@ -983,7 +998,7 @@ class LLMRouter(LLMInterface):
         if image_data and msg_dicts:
             msg_dicts, _attached = self._inject_image(
                 msg_dicts, image_data, marker=image_ingress.ADMISSION_MARKER,
-                at=question_index(tool_messages))
+                at=picture_index(tool_messages))
             if not _attached:
                 yield self._image_not_attached()
                 return
@@ -2782,8 +2797,9 @@ class LLMRouter(LLMInterface):
                        marker: str = "", at: int | None = None
                        ) -> tuple[list[dict], bool]:
         """Inject base64 image data into the person's message: the one at
-        ``at`` (the question's place, question_index, when the request was
-        converted one message per message), else the last.
+        ``at`` (the person's turn, picture_index, when the request was
+        converted one message per message), else the last; an ``at`` outside
+        the request carries nothing.
 
         Converts that user message's content from a simple string
         to a multimodal content array with both text and image parts.
@@ -2802,7 +2818,9 @@ class LLMRouter(LLMInterface):
         if not msg_dicts or not image_data:
             return msg_dicts, False
         result = list(msg_dicts)
-        where = at if at is not None and 0 <= at < len(result) else len(result) - 1
+        where = len(result) - 1 if at is None else at
+        if not 0 <= where < len(result):
+            return result, False
         last = dict(result[where])
         if last.get("role") == "user" and isinstance(last.get("content"), str):
             text = last["content"]
