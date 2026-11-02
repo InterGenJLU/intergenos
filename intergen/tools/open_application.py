@@ -189,6 +189,24 @@ class OpenApplicationTool(BaseTool):
                 success=False,
             )
 
+    def installed_application_named(self, name: str) -> tuple[str, Path] | None:
+        """The installed application a name IS, or None: its display name
+        ("GNU Image Manipulation Program", "Calculator"), its desktop file's
+        id ("gimp", "org.gnome.Calculator") or that id's last part
+        ("calculator"), in any case. Exact, never the substring match a
+        launch falls back to, which reads "ps" as Maps: a name found only
+        inside another is no application's name. Reads the desktop files
+        and launches nothing."""
+        wanted = (name or "").strip().lower()
+        if not wanted:
+            return None
+        for display_name, desktop_file in self._discover_apps():
+            desktop_id = desktop_file.stem.lower()
+            if wanted in (display_name.lower(), desktop_id,
+                          desktop_id.rsplit(".", 1)[-1]):
+                return display_name, desktop_file
+        return None
+
     def _discover_apps(self) -> list[tuple[str, Path]]:
         """Discover installed .desktop files and extract display names.
 

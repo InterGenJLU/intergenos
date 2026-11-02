@@ -47,6 +47,7 @@ from intergen.intents import BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN
 from intergen.memory import (MemoryManager, _FORGET_DECLINED, fact_cache_text,
                              fact_key)
 from intergen.interfaces.router import RouterInterface
+from intergen.interfaces.semantic import MatchResult
 from intergen.state_cache import StateCache
 from intergen.reference import ReferenceIndex
 from intergen import disk_usage as _disk_usage
@@ -86,6 +87,7 @@ from intergen.tool_registry import (
 # unit the tool would act on; and the tool's own reader of the service manager,
 # which the tool also asks before a state-changing call reaches the review gate.
 from intergen.tools.manage_services import _SERVICE_ALIASES, read_service_unit
+from intergen.tools.open_application import OpenApplicationTool
 from intergen.voice import FillerPicker
 
 logger = logging.getLogger(__name__)
@@ -740,6 +742,12 @@ def _service_named_after(parts: "list[str]", idx: int) -> str:
         if word and word not in _SERVICE_GRAMMAR_WORDS:
             return word
     return after[0] if after else ""
+
+
+# A request that opens with "run": run_command's keyword pattern claims it,
+# registered first, and open_application's grammar admits "run
+# <application>" too (intents.py).
+_LEADING_RUN_RE = re.compile(r"^\s*run\s+", re.IGNORECASE)
 
 
 # "do it" / "go ahead" / "run it" with NOTHING staged: the person is asking for
@@ -8061,6 +8069,33 @@ class ConversationRouter(RouterInterface):
                            answer_linkage=AnswerLinkage(
                                kind="code", renderer="howto_corpus")), prior
 
+    def _keyword_claim(self, user_input: str) -> MatchResult:
+        """The keyword stage's claim on a request: the first registered
+        pattern's, and the one precedence the patterns cannot hold. A leading
+        "run" is run_command's, which registers first, and open_application's
+        grammar admits "run <application>" as well; only this machine's
+        installed applications tell the two apart. So a leading run whose
+        object is an installed application's name is a launch: "run gimp" was
+        handed to run_command as a command (measured 2026-10-29), while "run
+        uptime" names no application and stays a command."""
+        match = self._semantic._match_keywords(user_input)
+        if (match.tool_name == "run_command" and _LEADING_RUN_RE.match(user_input)
+                and self._installed_application_named(
+                    _application_named(user_input)) is not None):
+            return MatchResult(intent_id="open_application", score=match.score,
+                               layer=match.layer, tool_name="open_application")
+        return match
+
+    def _installed_application_named(self, name: str):
+        """The installed application ``name`` is, asked of the registered
+        open_application tool's own reading of the desktop files, or None
+        when no such tool is registered."""
+        tools = getattr(self, "_tools", None)
+        tool = tools.get_tool("open_application") if tools is not None else None
+        if not isinstance(tool, OpenApplicationTool):
+            return None
+        return tool.installed_application_named(name)
+
     def _keyword_stage_carries(self, user_input: str) -> bool:
         """Whether the keyword stage would dispatch this request: an intent of
         the keyword layer claims it for a registered tool, and the turn and the
@@ -8068,7 +8103,7 @@ class ConversationRouter(RouterInterface):
         the questions the keyword stage and that helper ask, in their order,
         read without dispatching; a request none of them refuses is a direct
         request the machine carries out."""
-        match = self._semantic._match_keywords(user_input)
+        match = self._keyword_claim(user_input)
         if match.intent_id is None or not match.tool_name:
             return False
         if (getattr(self, "_turn_forbids_tools", False)
@@ -8396,7 +8431,7 @@ class ConversationRouter(RouterInterface):
         Uses template synthesis for known query types (instant, no LLM).
         Falls back to LLM synthesis only for unexpected output.
         """
-        match = self._semantic._match_keywords(user_input)
+        match = self._keyword_claim(user_input)
         if match.intent_id is None:
             return RouteResult(handled=False, decline_reason="no_intent")
 
