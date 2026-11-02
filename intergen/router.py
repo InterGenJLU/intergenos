@@ -11460,15 +11460,45 @@ class ConversationRouter(RouterInterface):
         return []
 
     @staticmethod
+    def _the_persons_message_at(messages: "list[Message]") -> int:
+        """Where the person's message is in an assembled request: the last
+        user message the code did not add as context. len(messages) when
+        there is none, so what goes ahead of it goes at the end."""
+        for at in range(len(messages) - 1, -1, -1):
+            m = messages[at]
+            if m.role == MessageRole.USER and not isinstance(m, ContextMessage):
+                return at
+        return len(messages)
+
+    @staticmethod
+    def _ahead_of_the_question(messages: "list[Message]",
+                               added: "Message") -> "list[Message]":
+        """The turn's request with ``added`` placed directly ahead of the
+        person's message, which stays the last message the model reads."""
+        at = ConversationRouter._the_persons_message_at(messages)
+        return list(messages[:at]) + [added] + list(messages[at:])
+
+    @staticmethod
     def _append_guards(messages: "list[Message]", guards, *,
                        caller: str) -> None:
-        """Append the named guards to an assembled prompt. They come AFTER the
-        assembly was recorded; the decision path names them, and the request
-        the model receives is recorded whole where it is sent
-        (glass.model_request)."""
-        for name in guards:
-            messages.append(ContextMessage(role=MessageRole.USER,
-                                           content=getattr(persona, name)))
+        """Add the named guards to an assembled prompt, directly ahead of the
+        person's message. They come AFTER the assembly was recorded; the
+        decision path names them, and the request the model receives is
+        recorded whole where it is sent (glass.model_request).
+
+        AHEAD OF THE PERSON'S MESSAGE, never after it. Appended at the end,
+        the guard was the last thing the model read, and the small model
+        answered it instead of the person: "oh great, another permission
+        denied error, wonderful" came back "Understood. I'll proceed based on
+        the provided guidelines." (the captured 2B requests of 2026-11-02: 25
+        of the 123 that ended with an instruction opened by acknowledging
+        it). Every check that takes the question as the last user message
+        read the guard as the question too. A tool request folds the same
+        messages ahead of the question (llm.tool_request_messages)."""
+        at = ConversationRouter._the_persons_message_at(messages)
+        messages[at:at] = [ContextMessage(role=MessageRole.USER,
+                                          content=getattr(persona, name))
+                           for name in guards]
         if guards:
             glass.path_entry("prompts", kind="appended_after_assembly",
                              caller=caller, appended=list(guards),
@@ -11765,7 +11795,8 @@ class ConversationRouter(RouterInterface):
                 "words what that result means for them and what they can do next."))
         try:
             with glass.calling("claim_screen_regeneration"):
-                regen = self._llm.chat(list(messages) + [corrective])
+                regen = self._llm.chat(
+                    self._ahead_of_the_question(messages, corrective))
         except Exception as e:  # noqa: BLE001 — a regen failure must not crash the turn
             logger.error("claim-screen regeneration failed: %s", e)
             return None
@@ -11898,7 +11929,8 @@ class ConversationRouter(RouterInterface):
                              content=local_state_correction_note(marker, question))
         try:
             with glass.calling("state_claim_screen_regeneration"):
-                regen = self._llm.chat(list(messages) + [corrective])
+                regen = self._llm.chat(
+                    self._ahead_of_the_question(messages, corrective))
         except Exception as e:  # noqa: BLE001 — a regen failure must not crash the turn
             logger.error("state-claim-screen regeneration failed: %s", e)
             return None
@@ -11991,7 +12023,8 @@ class ConversationRouter(RouterInterface):
                                  self._true_capability_sentence(tool)))
         try:
             with glass.calling("model_offer_screen_regeneration"):
-                regen = self._llm.chat(list(messages) + [corrective])
+                regen = self._llm.chat(
+                    self._ahead_of_the_question(messages, corrective))
         except Exception as e:  # noqa: BLE001 — a regen failure must not crash the turn
             logger.error("model-offer-screen regeneration failed: %s", e)
             return None
@@ -12048,7 +12081,8 @@ class ConversationRouter(RouterInterface):
                              content=capability_grounding_note(marker))
         try:
             with glass.calling("capability_screen_regeneration"):
-                regen = self._llm.chat(list(messages) + [corrective])
+                regen = self._llm.chat(
+                    self._ahead_of_the_question(messages, corrective))
         except Exception as e:  # noqa: BLE001 — a regen failure must not crash the turn
             logger.error("capability-screen regeneration failed: %s", e)
             return None
@@ -12155,7 +12189,8 @@ class ConversationRouter(RouterInterface):
                                  phrase, dispatched=dispatched))
         try:
             with glass.calling("capability_denial_screen_regeneration"):
-                regen = self._llm.chat(list(messages) + [corrective])
+                regen = self._llm.chat(
+                    self._ahead_of_the_question(messages, corrective))
         except Exception as e:  # noqa: BLE001 — a regen failure must not crash the turn
             logger.error("capability-denial-screen regeneration failed: %s", e)
             return None
@@ -12216,7 +12251,8 @@ class ConversationRouter(RouterInterface):
         corrective = Message(role=MessageRole.USER, content=scope_grounding_note())
         try:
             with glass.calling("refusal_screen_regeneration"):
-                regen = self._llm.chat(list(messages) + [corrective])
+                regen = self._llm.chat(
+                    self._ahead_of_the_question(messages, corrective))
         except Exception as e:  # noqa: BLE001 — a regen failure must not crash the turn
             logger.error("refusal-screen regeneration failed: %s", e)
             return None
@@ -15061,18 +15097,18 @@ class ConversationRouter(RouterInterface):
                                                content=getattr(persona, name)))
                 _sources.append(f"guard:{name}")
 
-        messages.append(Message(role=MessageRole.USER, content=user_input))
-        _sources.append("question")
         # M3(ii) option B + PI-Z29 (b): a toolless (zero-dispatch) generation that
         # follows a recent action offer is the context in which the small model
         # fabricates an execution narrative off the offer text in history. Inject the
-        # factual no-dispatch note LAST (most emphatic) — but ONLY when THIS turn
-        # plausibly relates to the live offer (an affirmative that could read as
-        # acceptance, or an overlap with the offered command's terms). On an
-        # UNRELATED turn while the window is open (the stock-market over-steer repro)
-        # the note stole the answer; narrowing injection restores helpfulness, and
-        # claim_screen stays the honesty backstop. with_tools turns can genuinely
-        # dispatch, so the note (which asserts nothing ran) is scoped to toolless only.
+        # factual no-dispatch note directly ahead of the person's message — but ONLY
+        # when THIS turn plausibly relates to the live offer (an affirmative that
+        # could read as acceptance, or an overlap with the offered command's terms).
+        # On an UNRELATED turn while the window is open (the stock-market over-steer
+        # repro) the note stole the answer; narrowing injection restores helpfulness,
+        # and claim_screen stays the honesty backstop. It used to go LAST, after the
+        # question, and an instruction the model reads last is what a small model
+        # answers (see _append_guards). with_tools turns can genuinely dispatch, so
+        # the note (which asserts nothing ran) is scoped to toolless only.
         _window_open = (not with_tools
                         and self._conv.offer_in_recent_history)
         _preventive = _window_open and self._turn_relates_to_offer(user_input)
@@ -15080,6 +15116,8 @@ class ConversationRouter(RouterInterface):
             messages.append(Message(role=MessageRole.USER,
                                     content=self._PREVENTIVE_GROUNDING_NOTE))
             _sources.append("preventive_grounding_note")
+        messages.append(Message(role=MessageRole.USER, content=user_input))
+        _sources.append("question")
         # M1 (bullet 4): the prompt as THIS ASSEMBLY built it, with the source
         # of every message — the assembly's view, named so in the row. It is not
         # the request: a route may append to the prompt after this row is

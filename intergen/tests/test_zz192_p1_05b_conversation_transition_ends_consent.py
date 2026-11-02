@@ -918,7 +918,8 @@ class AnEndedTurnsRegenerationStopsWithinOneItem(unittest.TestCase):
                     finally:
                         chat.finish()
                 reply = asyncio.run(scenario())
-                self.assertIn(carried, chat.requests[1][-1]["content"],
+                # The corrective is directly ahead of the person's message, which stays last.
+                self.assertIn(carried, chat.requests[1][-2]["content"],
                               f"the {screen} screen did not ask for the "
                               "regeneration")
                 self.assertEqual(reply.produced, len(reply.words))
@@ -957,7 +958,8 @@ class AnEndedTurnsRegenerationStopsWithinOneItem(unittest.TestCase):
                         finally:
                             chat.finish()
                     after, closed, opened_after = asyncio.run(scenario())
-                    self.assertIn(carried, chat.requests[1][-1]["content"])
+                    # The corrective is directly ahead of the person's message, which stays last.
+                    self.assertIn(carried, chat.requests[1][-2]["content"])
                     self.assertTrue(
                         closed,
                         f"the ended turn's {screen} regeneration was not "
@@ -2548,7 +2550,8 @@ class AnEndedTurnsCloudRegenerationStopsWithinOneItem(unittest.TestCase):
                 chat.finish()
                 cloud.finish.set()
         asyncio.run(scenario())
-        self.assertIn("You did NOT run", chat.requests[1][-1]["content"])
+        # The corrective is directly ahead of the person's message, which stays last.
+        self.assertIn("You did NOT run", chat.requests[1][-2]["content"])
         self.assertTrue(cloud.answered)
         ends = [f for f in ctx.ws.sent if f.get("type") == "stream_end"]
         self.assertEqual(len(ends), 1, _frames(ctx.ws))

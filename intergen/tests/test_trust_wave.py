@@ -287,8 +287,9 @@ class _StubLLM:
 
 class M3iiPreventiveGrounding(unittest.TestCase):
     """Option B: a toolless generation that follows a recent action offer gets the
-    factual no-dispatch note injected LAST — deterministic + in the assembled
-    prompt bytes. It never fires on tool turns or when no offer is in history."""
+    factual no-dispatch note injected directly ahead of the person's message —
+    deterministic + in the assembled prompt bytes. It never fires on tool turns or
+    when no offer is in history."""
 
     NOTE = ConversationRouter._PREVENTIVE_GROUNDING_NOTE
 
@@ -308,17 +309,21 @@ class M3iiPreventiveGrounding(unittest.TestCase):
         r._llm = _StubLLM()
         return r
 
-    def test_injected_last_on_toolless_after_offer(self):
+    def test_injected_ahead_of_the_question_on_toolless_after_offer(self):
         # PI-Z29 (b) narrowed M3(ii) to RELATED-only injection: a toolless turn that
         # follows a recent action offer AND relates to it gets the no-dispatch note
-        # injected LAST (most emphatic). A status follow-up overlapping the offered
+        # injected directly ahead of the person's message, which stays last (an
+        # instruction read last is what the small model answers; see
+        # test_the_persons_message_is_the_last_message_of_every_model_request.py).
+        # A status follow-up overlapping the offered
         # command's terms ("pkm"/"upgrade") is the genuinely-related case the note
         # must still fire on. (The unrelated-turn WITHHOLD, affirmative-relates, and
         # TTL-decay behavior are pinned in test_preventive_grounding_window.py — the
         # older "always inject after any offer" premise here was superseded by r27.)
         r = self._router(True)
         msgs = r._build_messages("did the pkm upgrade finish?", with_tools=False)
-        self.assertEqual(msgs[-1].content, self.NOTE)   # LAST = most emphatic
+        self.assertEqual(msgs[-2].content, self.NOTE)
+        self.assertEqual(msgs[-1].content, "did the pkm upgrade finish?")
 
     def test_not_injected_without_recent_offer(self):
         r = self._router(False)

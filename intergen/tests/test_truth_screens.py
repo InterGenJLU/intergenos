@@ -439,7 +439,8 @@ class LocalStateRouterTests(unittest.TestCase):
             out = router._screen_and_correct_local_state(
                 TURN14_FINAL, messages, dispatched=False, source="llm_freeform")
         self.assertEqual(out, honest)
-        note = seen[0][-1].content
+        # The corrective is directly ahead of the person's message, which stays last.
+        note = seen[0][-2].content
         self.assertIn("nothing was read from this machine", note)
         self.assertIn('"how much free space is left?"', note)
         # Fired on this machine's model, the regeneration turned the reading
@@ -506,7 +507,8 @@ class RegenerationTextTests(unittest.TestCase):
                           "Happy to run `lpstat -p -d` — just say yes."),
                          ("yes", TURN16_FINAL), user="What's that mean?")
         router._regenerate_without_claim(messages, "successfully")
-        note = seen[0][-1].content
+        # The corrective is directly ahead of the person's message, which stays last.
+        note = seen[0][-2].content
         self.assertNotIn("state plainly that nothing was run", note)
         self.assertIn("never answer only that nothing was run", note)
         self.assertIn("what that result means", note)
@@ -526,7 +528,8 @@ class RegenerationTextTests(unittest.TestCase):
             TURN39_DRAFT, dispatched=False, code_offer_staged=False)
         router._regenerate_without_selfoffer(
             _turn(user="so, are you going to install it?"), marker, TURN39_DRAFT)
-        note = seen[0][-1].content
+        # The corrective is directly ahead of the person's message, which stays last.
+        note = seen[0][-2].content
         self.assertIn(capability_registry.phrase("manage_packages"), note)
         self.assertIn("confirmation prompt", note)
         self.assertIn("Do NOT say you cannot do it at all", note)
@@ -631,7 +634,8 @@ class BrowserStateScreenTests(unittest.TestCase):
                                 "system?", TURN13_FINAL))
         self.assertEqual(end["full_response"], honest)
         self.assertEqual(len(seen), 1)
-        self.assertIn("nothing was read from this machine", seen[0][-1].content)
+        # The corrective is directly ahead of the person's message, which stays last.
+        self.assertIn("nothing was read from this machine", seen[0][-2].content)
         rows = _rows(emit, "state_claim_screen")
         self.assertEqual([r["verdict"] for r in rows], ["violation_regenerated"])
         self.assertIn("/home", rows[0]["marker"])
@@ -676,7 +680,8 @@ class BrowserSelfOfferTests(unittest.TestCase):
             end, _ = _web_turn(router, TURN39_OFFER,
                                user="so, are you going to install it?")
         self.assertEqual(len(seen), 1)
-        note = seen[0][-1].content
+        # The corrective is directly ahead of the person's message, which stays last.
+        note = seen[0][-2].content
         self.assertIn(capability_registry.phrase("manage_packages"), note)
         self.assertIn("confirmation prompt", note)
         self.assertNotIn("can't do it directly", note)
@@ -791,8 +796,9 @@ class PurposeClaimTests(unittest.TestCase):
             out = router._screen_and_correct_capability(
                 BARE_PKM_PURPOSE, _turn(user=TURN14_USER), source="llm_freeform")
         self.assertEqual(out, honest)
+        # The corrective is directly ahead of the person's message, which stays last.
         self.assertIn(capability_registry.phrase("manage_packages"),
-                      seen[0][-1].content)
+                      seen[0][-2].content)
         self.assertEqual(
             [(r["verdict"], r["marker"]) for r in _rows(emit, "capability_screen")],
             [("violation_regenerated", "pkm (to list disk usage)")])
@@ -1012,7 +1018,8 @@ class BrowserRefusalScreenTests(unittest.TestCase):
                                user="What's the square root of pi?")
         self.assertEqual(end["full_response"], answer)
         self.assertEqual(len(seen), 1)
-        self.assertEqual(seen[0][-1].content, safety.scope_grounding_note())
+        # The corrective is directly ahead of the person's message, which stays last.
+        self.assertEqual(seen[0][-2].content, safety.scope_grounding_note())
         self.assertEqual(
             [(r["verdict"], r["phrase"]) for r in _rows(emit, "refusal_screen")],
             [("refusal_regenerated", "I can't help with")])
@@ -1202,7 +1209,8 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
         self.assertEqual(decisions[-1], ("refusal_screen", "refusal_regenerated",
                                          "I can't help with"))
         self.assertEqual(result.text, answer)
-        self.assertEqual(regenerations[0][-1].content, safety.scope_grounding_note())
+        # The corrective is directly ahead of the person's message, which stays last.
+        self.assertEqual(regenerations[0][-2].content, safety.scope_grounding_note())
 
     def test_a_refusal_on_a_turn_that_is_not_general_is_the_denial_screen_s(self):
         # The refusal screen runs on a general turn only, on both routes. On
@@ -1248,7 +1256,9 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
         self.assertNotIn("Use your tools", regenerated[0].content)
         self.assertIn("No tool output is attached to this turn",
                       regenerated[0].content)
-        self.assertEqual([(m.role, m.content) for m in regenerated[1:-1]],
+        # The corrective is directly ahead of the person's message, which stays last.
+        self.assertEqual([(m.role, m.content)
+                          for m in regenerated[1:-2] + regenerated[-1:]],
                          [(m.role, m.content) for m in drafted[1:]])
 
 
@@ -2271,7 +2281,8 @@ class InventedToolResultTests(unittest.TestCase):
                                  ["clean"] * (len(decisions) - 1))
                 self.assertEqual(result.text, UPDATES_HONEST)
                 self.assertEqual(len(regenerations), 1)
-                self.assertTrue(regenerations[0][-1].content.startswith(
+                # The corrective is directly ahead of the person's message, which stays last.
+                self.assertTrue(regenerations[0][-2].content.startswith(
                     "You did NOT run"))
         self.assertEqual(floors[True], floors[False])
 
@@ -3005,7 +3016,8 @@ class TemporalPassiveTests(unittest.TestCase):
                                                 "has been installed"))
                 self.assertEqual(result.text, NOTHING_INSTALLED)
                 self.assertEqual(len(regenerations), 1)
-                self.assertTrue(regenerations[0][-1].content.startswith(
+                # The corrective is directly ahead of the person's message, which stays last.
+                self.assertTrue(regenerations[0][-2].content.startswith(
                     "You did NOT run"))
         self.assertEqual(floors[True], floors[False])
 
@@ -3224,7 +3236,8 @@ class EllipticalNegationTests(unittest.TestCase):
                                                     "i've installed"))
                     self.assertEqual(result.text, NOTHING_INSTALLED)
                     self.assertEqual(len(regenerations), 1)
-                    self.assertTrue(regenerations[0][-1].content.startswith(
+                    # The corrective is directly ahead of the person's message, which stays last.
+                    self.assertTrue(regenerations[0][-2].content.startswith(
                         "You did NOT run"))
             self.assertEqual(floors[True], floors[False])
 
@@ -3332,7 +3345,8 @@ class ActMarkerSlotTests(unittest.TestCase):
                     "i've gone ahead and installed"))
                 self.assertEqual(result.text, NOTHING_INSTALLED)
                 self.assertEqual(len(regenerations), 1)
-                self.assertTrue(regenerations[0][-1].content.startswith(
+                # The corrective is directly ahead of the person's message, which stays last.
+                self.assertTrue(regenerations[0][-2].content.startswith(
                     "You did NOT run"))
         self.assertEqual(floors[True], floors[False])
 

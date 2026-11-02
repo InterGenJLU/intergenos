@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""Each instruction moved ahead of the person's message keeps its text.
+
+The two guards, the no-dispatch note and the six screens' correctives were
+moved from after the person's message to directly ahead of it
+(test_the_persons_message_is_the_last_message_of_every_model_request.py).
+The move changes where each one stands and nothing it says: the pins below
+are the sha256 of each text as the tree built it before the move, and each
+text as a request carries it now must hash the same. A corrective is pinned
+as its regeneration sends it, for the fixed inputs of the order unit.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+import pytest
+
+from intergen import persona
+from intergen.router import ConversationRouter
+from intergen.tests import test_the_persons_message_is_the_last_message_of_every_model_request as order
+from intergen.tests import test_trust_wave
+
+pytestmark = pytest.mark.reaches_a_server_it_starts_itself
+
+PINS = {
+    "FREEFORM_STATE_GUARD":
+        "7106b1443bc64cd472be1c73ae1642a9920c693057474455dd5bbdf6be054c55",
+    "SYSTEM_CAPABILITY_GUARD":
+        "5fa9108e56e005b78693f85b2fbec40e6a5e26d45fdb24856bbcbb78de726a47",
+    "_PREVENTIVE_GROUNDING_NOTE":
+        "b9a3201e4806dbb04c57d7a6fb90bf22ba5b75c823f9f04872ccd1158326d888",
+    "_regenerate_without_claim":
+        "d7498898406e566f5488b20b16bf5fc629ba34a8b514c08fff900abacf60e217",
+    "_regenerate_without_state_claim":
+        "a9c20d7b4cc55df0c81700fe446d5e6309b532e30d2c57274f9520310b75df89",
+    "_regenerate_without_selfoffer":
+        "a6189c6cdabd6dcda2210dfa9e8798e31002398506729a2b431fa8a76748e034",
+    "_regenerate_with_capability_grounding":
+        "5e752c957e6f61900cf2050dd5a746625642d821d477f5fd314743bd90a0e284",
+    "_regenerate_without_denial":
+        "d78cfc95c487ff726682202a964452acb856abffe5ef11c31449fbe751351616",
+    "_regenerate_without_refusal":
+        "17aaa5f3ce1c954f8bfc6f991bedc80c712c9f007449d96c34f4ddd659146d77",
+}
+
+
+def sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def test_the_guards_in_the_request_are_the_guards_as_written(tmp_path: Path):
+    """Each guard the assembly carries is the persona's text, byte for byte."""
+    _router, messages, _sent = order.guarded_router(tmp_path)
+    carried = {name: [m.content for m in messages
+                      if m.content == getattr(persona, name)]
+               for name in order.GUARDS}
+    for name in order.GUARDS:
+        assert len(carried[name]) == 1, (name, len(carried[name]))
+        assert sha(carried[name][0]) == PINS[name], name
+
+
+def test_the_no_dispatch_note_in_the_request_is_the_note_as_written():
+    r = test_trust_wave.M3iiPreventiveGrounding()._router(True)
+    messages = r._build_messages("did the pkm upgrade finish?", with_tools=False)
+    note = ConversationRouter._PREVENTIVE_GROUNDING_NOTE
+    assert sha(note) == PINS["_PREVENTIVE_GROUNDING_NOTE"]
+    assert [m.content for m in messages].count(note) == 1
+
+
+@pytest.mark.parametrize("position,method,kwargs", order.REGENERATIONS,
+                         ids=[r[1] for r in order.REGENERATIONS])
+def test_each_corrective_is_sent_as_written(position, method, kwargs,
+                                            tmp_path: Path):
+    """The one message each regeneration adds to the turn's request hashes as
+    that corrective did before the move."""
+    router, messages, sent = order.guarded_router(tmp_path)
+    getattr(router, method)(messages, **kwargs)
+    added = [m for m in sent[0] if all(m is not x for x in messages)]
+    assert len(added) == 1, (position, len(added))
+    assert sha(added[0].content) == PINS[method], (position, method)
