@@ -56,6 +56,10 @@ landed is in the repository README, not here.
 
 - **Documentation** — the README describes the security scanner as shipped: the rules layer always on and the local model review when its model is present and verified; the earlier text described opt-in cloud scanners and a cloud branch in the scanner diagram that the shipped assistant does not connect. The network paths named are web search, page retrieval and Phone-A-Friend, each at the user's choice. The license policy's Tier-1 model row no longer says the license is accepted at first launch: the signed manifest declares Apache-2.0 and the check accepts it without a prompt.
 
+### Security
+
+- **Kernel 6.18.60.** The kernel (`linux-kernel` and `linux-kernel-pass2`) moves from 6.18.51 to 6.18.60, the current release of the 6.18 long-term series, for CVE-2026-98432: a remote peer that sends a SYN carrying IPv4 options to a listening TCP service could race connection setup into a use-after-free of the socket's IP options, and 6.18.60 frees them only after an RCU grace period. The ASUS keyboard-handshake patch is retired because 6.18.60 carries that fix upstream, and the graphics-card display-wakeup patch is re-based onto 6.18.60 with its hunks unchanged. The kernel documentation installs under `/usr/share/doc/linux-6.18.60`, named for the version it documents. The kernel updates through `pkm upgrade` like any package and takes effect at the next reboot.
+
 ---
 
 ## [R001.4] — 2026-10-25
