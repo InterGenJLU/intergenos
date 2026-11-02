@@ -702,6 +702,26 @@ def _without_courtesy(text: str) -> str:
     return _COURTESY_TAIL_RE.sub("", text or "").rstrip()
 
 
+# An absolute path where it starts a word, or a quoted or bracketed one: the
+# object of the read and the analyze grammars ("read /etc/hostname",
+# "analyze the file /etc/fstab").
+_PATH_WORD_RE = re.compile(r"(?:^|(?<=[\s\"'(\[]))(/\S*)")
+
+
+def _path_named(text: str) -> str:
+    """The first absolute path a request names, without the mark that ends
+    the sentence after it: "what is in /etc/hostname?" → /etc/hostname,
+    "read /etc/hostname for me" → /etc/hostname. A path that ends in a dot
+    entry keeps it ("/etc/.."); "" when the request names no path."""
+    m = _PATH_WORD_RE.search(text or "")
+    if m is None:
+        return ""
+    path = m.group(1).rstrip(",;:!?\"')]")
+    while path.endswith(".") and not re.search(r"(?:^|/)\.+$", path):
+        path = path[:-1].rstrip(",;:!?\"')]")
+    return path
+
+
 # "do it" / "go ahead" / "run it" with NOTHING staged: the person is asking for
 # the thing they asked last turn to be done — not a bare affirmative with
 # nothing to confirm (turn 7 of the 2026-10-19 session: "can YOU do it for me?"
@@ -10504,7 +10524,16 @@ class ConversationRouter(RouterInterface):
                     return {"command": rest}
             return None
         if tool_name == "read_file":
-            return {"path": user_input.split()[-1] if user_input.split() else ""}
+            # {path} — the path the request names, where the keyword grammar
+            # names it. The last word was taken, so "read /etc/hostname for
+            # me" read a file called "me" and "show me /etc/os-release please"
+            # one called "please" (measured 2026-10-29). A request that names
+            # no path keeps its last word, as the semantic stage's always did.
+            path = _path_named(user_input)
+            if path:
+                return {"path": path}
+            words = _without_courtesy(user_input).split()
+            return {"path": words[-1] if words else ""}
         if tool_name == "web_search":
             # THE QUERY IS THE THING TO LOOK UP, NOT THE SENTENCE. This returned
             # `user_input`, so "can you web search and see how much a chippendale
@@ -10767,12 +10796,14 @@ class ConversationRouter(RouterInterface):
             name = _application_named(user_input)
             return {"name": name} if name else None
         if tool_name == "analyze_file":
-            # {path} — the first path-like token. NOT last-token (read_file's
-            # shortcut), because analyze phrasings trail words after the path
-            # ("analyze the file /var/log/syslog for errors").
-            m = re.search(r"(/\S+)", user_input)
-            return {"path": m.group(1) if m
-                    else (user_input.split()[-1] if user_input.split() else "")}
+            # {path} — the first path the request names. NOT the last word,
+            # because analyze phrasings trail words after the path ("analyze
+            # the file /var/log/syslog for errors"); and a path where it starts
+            # a word, without the sentence's closing mark, so "analyze
+            # /etc/fstab?" names /etc/fstab and "tcp/ip" names no path.
+            path = _path_named(user_input)
+            words = _without_courtesy(user_input).split()
+            return {"path": path or (words[-1] if words else "")}
         if tool_name == "take_screenshot":
             # The tool's only parameter is the image SOURCE, and it is optional
             # (schema "required": []), so the whole job here is to read which
