@@ -154,7 +154,7 @@ sources_extra:
 
 verify_paths:
   - /usr/include/linux/limits.h
-  - /usr/share/doc/linux-6.18.10
+  - /usr/share/doc/linux-6.18.60
   # Kernel-lifecycle helpers (package-owned since r4; previously staged by
   # chroot-build-bootloader.sh only, which a resume topology can skip —
   # ge9b-01 shipped without them). The squashfs gate proves presence on
