@@ -188,6 +188,15 @@ MOK_PASSPHRASE_VAR = "IGOS_MOK_PASSPHRASE"
 # scripts/mok-signing.sh's MOK_REFUSED_EXIT; a test holds the two equal.
 SIGNING_REFUSED_EXIT = 77
 
+# The exit status the kernel's post-install hook uses when its fire left this
+# machine's boot path stale: no boot image built for the kernel just installed,
+# one built from parts that were not regenerated for it (the unlock initramfs of
+# an encrypted install, the microcode images), the driver's modules not rebuilt
+# for it, or the boot menu not moved to it. Not finished, like a refusal, and
+# with its own sentence: the cause is not a refused signing, and the person's
+# next step is what the hook's own output names.
+BOOT_PATH_STALE_EXIT = 78
+
 # The words install() reports when its database step fails after the files
 # were deployed. It names the failure and leaves the next step to its caller,
 # which knows what the person ran and what was there before; a caller with no
@@ -2704,8 +2713,9 @@ class PackageInstaller:
             # (executable). Used by linux-kernel to rebuild + sign the UKI on
             # every install/upgrade per D-005 Option A. Pre-Q2-framework path;
             # kept for backward compatibility with linux-kernel's existing wiring.
-            # Its status is kept: a hook that refused to sign leaves this
-            # install not finished (SIGNING_REFUSED_EXIT, reported below).
+            # Its status is kept: a hook that refused to sign, or that left the
+            # boot path stale, leaves this install not finished
+            # (SIGNING_REFUSED_EXIT and BOOT_PATH_STALE_EXIT, reported below).
             post_install_rc = self._run_post_install_hook(name, version)
 
             # Q2 hook framework (approved 2026-05-19) +
@@ -2849,11 +2859,16 @@ class PackageInstaller:
             # install did not finish. This used to be a warning, and the
             # NVIDIA driver install reported success while the boot image
             # carrying its cmdline was refused — the machine rebooted into an
-            # output that stayed dark (measured 2026-10-16).
+            # output that stayed dark (measured 2026-10-16). A hook that left
+            # the boot path stale did not finish either, for its own reason.
             signing_refused = post_install_rc == SIGNING_REFUSED_EXIT
             if signing_refused:
                 critical_hook_ids = critical_hook_ids + [
                     f"{name} post-install (refused to sign)"]
+            boot_path_stale = post_install_rc == BOOT_PATH_STALE_EXIT
+            if boot_path_stale:
+                critical_hook_ids = critical_hook_ids + [
+                    f"{name} post-install (left the boot path stale)"]
             if critical_hook_ids:
                 # Critical hook failure surfaces install as failed-with-rollback-
                 # required. Deploy + DB commit already happened; the caller
@@ -2888,9 +2903,14 @@ class PackageInstaller:
                 # _unfinished_advice). A refusal alone keeps its caution here: a
                 # refusing signer writes no boot image, so the machine still
                 # boots the signed one it had and a reboot does not take this
-                # package into use.
+                # package into use. A stale boot path keeps the same caution:
+                # the next boot may start the previous kernel, or a new image
+                # whose parts were not brought up to date for this one.
                 caution = (" It refused to sign, so do not reboot for it yet."
                            if signing_refused and len(critical_hook_ids) == 1
+                           else " It left the boot path stale, so do not reboot "
+                                "for it yet."
+                           if boot_path_stale and len(critical_hook_ids) == 1
                            else "")
                 return False, (
                     f"Installed {name} {self._installed_vr(name, version)} "
@@ -3029,8 +3049,9 @@ class PackageInstaller:
 
         Failure is non-fatal: log + continue. The deploy + DB transaction
         already committed; the hook is a side-channel that can be re-run
-        manually if it fails. The one exception is a hook that REFUSED to sign
-        (exit SIGNING_REFUSED_EXIT): the caller reports that install as not
+        manually if it fails. The two exceptions are a hook that REFUSED to
+        sign (exit SIGNING_REFUSED_EXIT) and one that left the boot path stale
+        (exit BOOT_PATH_STALE_EXIT): the caller reports either install as not
         finished.
 
         Returns the hook's exit status, or None when no hook ran.
@@ -3099,6 +3120,14 @@ class PackageInstaller:
                     f"  ERROR: post-install hook for {name} REFUSED TO SIGN "
                     f"(exit {result.returncode}); its own output above says "
                     f"why and how to finish. This install is not finished.",
+                    file=sys.stderr,
+                )
+            elif result.returncode == BOOT_PATH_STALE_EXIT:
+                print(
+                    f"  ERROR: post-install hook for {name} LEFT THE BOOT PATH "
+                    f"STALE (exit {result.returncode}); its own output above "
+                    f"says what was not brought up to date and how to finish. "
+                    f"This install is not finished.",
                     file=sys.stderr,
                 )
             elif result.returncode != 0:

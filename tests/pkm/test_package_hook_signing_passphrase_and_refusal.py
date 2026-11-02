@@ -24,6 +24,13 @@ Two defects, both measured on a real R001.3 install on 2026-10-16:
 The three tests that state the change failed on the tree before it (the
 passphrase absent from the hook, the refusal installed as a success, no
 refusal status defined); the other five hold what must not change with it.
+
+3. The kernel's hook exits 78 when its fire left the boot path stale (no boot
+   image built for the new kernel, or one built from parts that were not), and
+   that installed as a success with a warning. It now marks the package
+   degraded and the install not finished, with its own sentence and its own
+   line as the hook exits; the two tests that state it failed on the tree
+   before it, and the line a refusal prints is held beside them.
 """
 
 import os
@@ -148,6 +155,21 @@ class RefusedSigningIsNotFinishedTest(unittest.TestCase):
         self.assertTrue(row["degraded"])
         self.assertIn("refused to sign", row["degraded"])
 
+    def test_a_stale_boot_path_marks_the_package_degraded_and_not_finished(self):
+        # The kernel's hook exits 78 when this fire left the machine's boot
+        # path stale (a boot image not rebuilt for the new kernel, or rebuilt
+        # from parts that were not); that is not finished either, and the
+        # sentence names that cause, not a refused signing.
+        ok, msg, row = self._install("exit 78\n")
+        self.assertFalse(ok)
+        self.assertIn("left the boot path stale", msg)
+        self.assertNotIn("refused to sign", msg)
+        self.assertIn("Package marked DEGRADED", msg)
+        self.assertIn("It left the boot path stale, so do not reboot for it yet.", msg)
+        self.assertNotIn("sudo pkm reinstall", msg)
+        self.assertTrue(row["degraded"])
+        self.assertIn("left the boot path stale", row["degraded"])
+
     def test_any_other_failure_keeps_its_warning(self):
         ok, msg, row = self._install("exit 1\n")
         self.assertTrue(ok, msg)
@@ -157,6 +179,38 @@ class RefusedSigningIsNotFinishedTest(unittest.TestCase):
         ok, msg, row = self._install("exit 0\n")
         self.assertTrue(ok, msg)
         self.assertFalse(row["degraded"])
+
+
+class HookStatusLineTest(unittest.TestCase):
+    """The line pkm prints as the hook exits, before the install's outcome."""
+
+    def _line(self, rc):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            _hook_script(root, "kpkg", f"exit {rc}\n")
+            inst = PackageInstaller(db=MagicMock(), root=str(root))
+            err = io.StringIO()
+            with patch.object(installer_mod, "_post_install_hook_cmd",
+                              _run_directly), \
+                 patch.object(installer_mod, "_TRACE_AVAILABLE", False), \
+                 contextlib.redirect_stderr(err):
+                self.assertEqual(inst._run_post_install_hook("kpkg", "1.0"), rc)
+            return err.getvalue()
+
+    def test_a_stale_boot_path_is_an_error_that_names_it(self):
+        line = self._line(78)
+        self.assertIn("ERROR: post-install hook for kpkg LEFT THE BOOT PATH STALE "
+                      "(exit 78)", line)
+        self.assertIn("This install is not finished.", line)
+        self.assertNotIn("install proceeds", line)
+        self.assertNotIn("REFUSED TO SIGN", line)
+
+    def test_a_refusal_keeps_its_own_line(self):
+        line = self._line(77)
+        self.assertIn("REFUSED TO SIGN (exit 77)", line)
+        self.assertNotIn("BOOT PATH", line)
 
 
 class RefusalStatusIsOneNumberTest(unittest.TestCase):
