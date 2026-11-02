@@ -64,6 +64,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from pkm.installer import BOOT_PATH_STALE_EXIT
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HOOK = REPO_ROOT / "packages" / "core" / "linux-kernel" / "hooks" / "post-install.sh"
 UPDATER = REPO_ROOT / "scripts" / "update-boot-menu.sh"
@@ -77,6 +79,8 @@ KVER = "6.18.10-igos-17"
 VALID_MACHINE_ID = "0123456789abcdef0123456789abcdef"
 # The target's own kernel command line (/etc/kernel/cmdline).
 FIXTURE_CMDLINE = "root=PARTUUID=fixture-root ro quiet"
+# The image an earlier release left on the ESP, where a case needs one.
+PREVIOUS_IMAGE = "intergenos-6.18.10-igos-16.efi"
 
 # The commands the hook reaches for through PATH. Anything not listed is
 # absent inside the fixture, which is how "ukify not on PATH" is made true.
@@ -105,12 +109,23 @@ class Fixture:
                  with_updater=False, esp_menu_dir=None, menu_repointable=True,
                  with_helper=True, encrypted_key=False,
                  secure_boot_enforcing=False, driver_rebuild_rc=None,
-                 luks=False):
+                 luks=False, cmdline=True, ukify_rc=0, microcode_helper_rc=0,
+                 fde_builder_rc=None, cryptsetup_static=True, fde_cpio=False,
+                 prune_rc=None, with_vmlinuz=True, esp_creatable=True,
+                 previous_image=False):
         self.root = Path(tmp)
-        for rel in ("boot/efi/EFI/Linux", "varlog", "libintergen", "bin",
+        for rel in ("boot/efi", "varlog", "libintergen", "bin",
                     "pkgroot/etc", "efivars", "varlibintergen/mok",
                     "varlibpkm", "etc-upper/kernel", "etc-work"):
             (self.root / rel).mkdir(parents=True, exist_ok=True)
+        if esp_creatable:
+            (self.root / "boot" / "efi" / "EFI" / "Linux").mkdir(parents=True)
+        else:
+            # A file where the ESP's EFI directory belongs: the hook's
+            # mkdir -p of its image directory fails on it, as it does on an
+            # ESP that is read-only or full.
+            (self.root / "boot" / "efi" / "EFI").write_text("not a directory\n")
+        self.cmdline = cmdline
 
         # The target's own configuration, laid over the machine's /etc in
         # the namespace (an overlay, so the rest of /etc stays the machine's):
@@ -118,8 +133,14 @@ class Fixture:
         (self.root / "etc-upper" / "crypttab").write_text(
             "cryptroot UUID=00000000-0000-4000-8000-000000000000 none luks\n"
             if luks else "# a plain install: no active entries\n")
-        (self.root / "etc-upper" / "kernel" / "cmdline").write_text(
-            FIXTURE_CMDLINE + "\n")
+        if cmdline:
+            (self.root / "etc-upper" / "kernel" / "cmdline").write_text(
+                FIXTURE_CMDLINE + "\n")
+        else:
+            # No command line at all: the machine's is whited out here, and
+            # /proc/cmdline is covered inside the namespace (see _run).
+            os.mknod(self.root / "etc-upper" / "kernel" / "cmdline",
+                     stat.S_IFCHR, os.makedev(0, 0))
         # The machine's command-line fragments are its own too: a whiteout
         # (the overlay's own mark for "absent") hides that directory.
         os.mknod(self.root / "etc-upper" / "kernel" / "cmdline.d",
@@ -168,7 +189,35 @@ class Fixture:
                  b"\x06\x00\x00\x00\x01")
 
         # A vmlinuz has to exist or the hook exits before anything under test.
-        (self.root / "boot" / f"vmlinuz-{KVER}").write_text("not a real kernel\n")
+        if with_vmlinuz:
+            (self.root / "boot" / f"vmlinuz-{KVER}").write_text("not a real kernel\n")
+        if previous_image:
+            (self.root / "boot" / "efi" / "EFI" / "Linux" / PREVIOUS_IMAGE).write_bytes(
+                b"the previous release's signed image\n")
+
+        # Stand-ins for the tools the hook starts from /usr/lib/intergen, each
+        # printing one line on each stream so a test can find its whole output,
+        # and exiting with the status given (None: the tool is absent). The
+        # microcode helper is present by default: the kernel package ships it.
+        def tool(name, rc, body=""):
+            if rc is None:
+                return
+            path = self.root / "libintergen" / name
+            path.write_text("#!/bin/sh\n"
+                            f"echo '{name} stand-in: its stdout'\n"
+                            f"echo '{name} stand-in: its stderr' >&2\n"
+                            + body + f"exit {rc}\n")
+            path.chmod(0o755)
+        tool("build-microcode-cpio.sh", microcode_helper_rc)
+        tool("prune-old-kernels.sh", prune_rc)
+        # The unlock initramfs builder writes its output file only on success.
+        tool("build-fde-initramfs.sh", fde_builder_rc,
+             "" if fde_builder_rc else 'printf "fresh unlock initramfs for %s\\n" "$1" > "$2"\n')
+        if cryptsetup_static:
+            tool("cryptsetup-static", 0)
+        if fde_cpio:
+            (self.root / "libintergen" / "fde-initramfs.cpio.gz").write_bytes(
+                b"an unlock initramfs made for an earlier kernel\n")
 
         for name in NEEDED:
             src = _which(name)
@@ -182,6 +231,10 @@ class Fixture:
             ukify = self.root / "bin" / "ukify"
             ukify.write_text(
                 "#!/bin/sh\n"
+                f": > '{self.root}/ukify.ran'\n"
+                "echo 'ukify stand-in: its stdout'\n"
+                "echo 'ukify stand-in: its stderr' >&2\n"
+                f"[ {ukify_rc} -eq 0 ] || exit {ukify_rc}\n"
                 "for a in \"$@\"; do\n"
                 "  case \"$a\" in --output=*) out=${a#--output=} ;; esac\n"
                 "done\n"
@@ -201,7 +254,9 @@ class Fixture:
             d = self.root / "boot" / "efi" / "EFI" / esp_menu_dir
             d.mkdir(parents=True, exist_ok=True)
             if menu_repointable:
-                body = ('menuentry "InterGenOS 6.18.10-igos-1 (UKI)" {\n'
+                # The installer's shape: the default entry is pinned by the id
+                # /etc/default/grub names, which the updater requires.
+                body = ('menuentry "InterGenOS 6.18.10-igos-1 (UKI)" --id intergenos-uki {\n'
                         "    chainloader /EFI/Linux/intergenos-6.18.10-igos-1.efi\n"
                         "}\n")
             else:
@@ -268,11 +323,13 @@ def _run(fixture, package_version="6.18.10", package_name="linux-kernel"):
         # laid over the machine's /etc.
         'mount -t overlay overlay -o "lowerdir=/etc,upperdir=$FIXTURE_ROOT/etc-upper,'
         'workdir=$FIXTURE_ROOT/etc-work" /etc && '
+        '{ [ "$FIXTURE_CMDLINE" = 1 ] || mount --bind /dev/null /proc/cmdline; } && '
         'PATH="$FIXTURE_ROOT/bin" exec "$FIXTURE_ROOT/bin/bash" "$HOOK_PATH"'
     )
     env = dict(os.environ)
     env.update({
         "FIXTURE_ROOT": str(fixture.root),
+        "FIXTURE_CMDLINE": "1" if fixture.cmdline else "0",
         "HOOK_PATH": str(HOOK),
         "PKM_PACKAGE_NAME": package_name,
         "PKM_PACKAGE_VERSION": package_version,
@@ -448,7 +505,7 @@ class KernelHookMessages(unittest.TestCase):
     def test_ukify_absent_on_a_running_system_is_a_warning(self):
         f = Fixture(self.tmp, machine_id=VALID_MACHINE_ID)
         msgs = hook_lines(fire(f))
-        self.assertIn("WARNING", msgs,
+        self.assertIn("NOT FINISHED", msgs,
                       "a missing UKI builder on a system that has already booted "
                       "is a real failure and must be reported as one")
         self.assertIn(KVER, msgs)
@@ -456,13 +513,12 @@ class KernelHookMessages(unittest.TestCase):
                          "a booted system is not a first install and must not be "
                          "told its ordering explains anything")
 
-    def test_ukify_absent_still_exits_zero(self):
-        """Degrading must never fail the kernel install, on either path."""
-        for machine_id in (None, VALID_MACHINE_ID):
-            with self.subTest(machine_id=machine_id):
-                f = Fixture(os.path.join(self.tmp, f"mid-{machine_id}"),
-                            machine_id=machine_id)
-                self.assertEqual(fire_rc(f), 0)
+    def test_ukify_absent_during_an_install_still_exits_zero(self):
+        """The expected order during an install never fails the kernel install.
+
+        On a system that has booted the same absence leaves the boot path
+        stale and exits 78 (StaleBootPathIsNotFinished below)."""
+        self.assertEqual(fire_rc(Fixture(self.tmp)), 0)
 
     # ---------- I-04: the boot-menu message ----------
 
@@ -668,6 +724,224 @@ class RefusalsNameTheInstallThatDidNotFinish(unittest.TestCase):
                 self.assertNotIn("rebuild-modules", "\n".join(_recovery_lines(msgs)),
                                  "the refusal still offers the rebuild alone, which "
                                  "leaves the install marked unfinished")
+
+
+def _booted(tmp, **kwargs):
+    """A booted system whose kernel upgrade has everything it needs.
+
+    The menu is the installer's, naming an earlier release, so the shipped
+    updater repoints it; every case below changes one thing from this."""
+    opts = dict(machine_id=VALID_MACHINE_ID, with_ukify=True, with_updater=True,
+                esp_menu_dir="InterGenOS")
+    opts.update(kwargs)
+    return Fixture(tmp, **opts)
+
+
+def _tool_output_logged(fixture, name):
+    """Both lines a stand-in printed are in the hook's log file."""
+    log = fixture.log.read_text()
+    return (f"{name} stand-in: its stdout" in log
+            and f"{name} stand-in: its stderr" in log)
+
+
+class StaleBootPathIsNotFinished(unittest.TestCase):
+    """A fire that leaves this machine's boot path stale exits 78.
+
+    78 is the package manager's BOOT_PATH_STALE_EXIT: a package whose
+    post-install hook exits with it is reported as an install that did not
+    finish and is marked degraded, where any other non-zero status is a warning
+    and zero a success. On the tree before the change every case below exited
+    0 on a system that had booted, most of them with a WARNING in the log, so a
+    kernel upgrade that left the next boot on a stale path was reported
+    installed. The reason reaches the package manager's own output on the
+    hook's stderr, which the package manager passes through as the hook runs;
+    each failing tool's whole output is in the hook's log file.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = self._tmp.name
+
+    def _stale(self, fixture, reason, package_name="linux-kernel", **kwargs):
+        proc = _run(fixture, package_name=package_name, **kwargs)
+        msgs = hook_lines(proc.stderr)
+        self.assertEqual(proc.returncode, BOOT_PATH_STALE_EXIT, msgs)
+        self.assertIn("NOT FINISHED", msgs)
+        self.assertIn(reason, msgs)
+        self.assertIn("Do not reboot until this is finished", msgs)
+        self.assertIn(f"sudo pkm reinstall {package_name}", _recovery_lines(msgs))
+        return msgs
+
+    def test_a_complete_upgrade_exits_zero(self):
+        """The control: nothing below fires on the fixture it starts from."""
+        proc = _run(_booted(self.tmp))
+        msgs = hook_lines(proc.stderr)
+        self.assertEqual(proc.returncode, 0, msgs)
+        self.assertIn(f"boot menu updated to {KVER}", msgs)
+        self.assertNotIn("NOT FINISHED", msgs)
+
+    def test_a_failed_unlock_initramfs_build(self):
+        f = _booted(self.tmp, luks=True, fde_builder_rc=3, fde_cpio=True)
+        msgs = self._stale(f, "the unlock initramfs was not rebuilt for")
+        self.assertIn("exit 3", msgs)
+        self.assertTrue(_tool_output_logged(f, "build-fde-initramfs.sh"),
+                        "the builder's own output is not in the hook's log")
+        # The fallback is unchanged: the image is built with the existing one.
+        self.assertIn("UKI built at", msgs)
+        self.assertIn("bundling FDE initramfs", msgs)
+
+    def test_an_incomplete_unlock_chain(self):
+        for name, kwargs in (("no-builder", {}),
+                             ("no-cryptsetup", dict(fde_builder_rc=0,
+                                                    cryptsetup_static=False))):
+            with self.subTest(name):
+                f = _booted(os.path.join(self.tmp, name), luks=True,
+                            fde_cpio=True, **kwargs)
+                msgs = self._stale(f, "the unlock initramfs was not rebuilt for")
+                missing = "cryptsetup-static" if kwargs else "build-fde-initramfs.sh"
+                self.assertIn(f"/usr/lib/intergen/{missing} is missing", msgs)
+                self.assertIn("UKI built at", msgs)
+
+    def test_a_failed_microcode_refresh(self):
+        f = _booted(self.tmp, microcode_helper_rc=4)
+        msgs = self._stale(f, "the microcode images were not refreshed")
+        self.assertIn("exit 4", msgs)
+        self.assertTrue(_tool_output_logged(f, "build-microcode-cpio.sh"),
+                        "the helper's own output is not in the hook's log")
+        self.assertIn("UKI built at", msgs)
+
+    def test_a_missing_microcode_helper(self):
+        f = _booted(self.tmp, microcode_helper_rc=None)
+        self._stale(f, "/usr/lib/intergen/build-microcode-cpio.sh is missing")
+
+    def test_no_ukify(self):
+        for name in ("linux-kernel", "intel-ucode"):
+            with self.subTest(package=name):
+                f = _booted(os.path.join(self.tmp, name), with_ukify=False)
+                msgs = self._stale(f, "ukify absent on a system that has already booted",
+                                   package_name=name)
+                # One command finishes it: the reinstall of the package pkm ran.
+                self.assertEqual(_recovery_lines(msgs), [f"sudo pkm reinstall {name}"])
+
+    def test_a_failed_unsigned_build(self):
+        f = _booted(self.tmp, ukify_rc=1)
+        msgs = self._stale(f, "the boot image could not be built (builder exit 1")
+        self.assertTrue(_tool_output_logged(f, "ukify"))
+        self.assertNotIn("UKI built at", msgs)
+
+    def test_a_failed_menu_update(self):
+        f = _booted(self.tmp, menu_repointable=False)
+        msgs = self._stale(f, f"the boot menu was not moved to {KVER}")
+        self.assertIn("boot-menu update FAILED", msgs)
+
+    def test_no_menu_updater(self):
+        f = _booted(self.tmp, with_updater=False)
+        self._stale(f, "/usr/lib/intergen/update-boot-menu.sh is missing")
+
+    def test_a_failed_driver_rebuild(self):
+        f = _booted(self.tmp, driver_rebuild_rc=1)
+        msgs = self._stale(f, f"the NVIDIA driver's modules were not rebuilt for {KVER}")
+        self.assertIn("exit 1", msgs)
+
+    def test_a_failed_prune_stays_a_warning(self):
+        """Kernels kept, not kernels lost: the boot path is the new one."""
+        f = _booted(self.tmp, prune_rc=2)
+        proc = _run(f)
+        msgs = hook_lines(proc.stderr)
+        self.assertEqual(proc.returncode, 0, msgs)
+        self.assertIn("WARNING: kernel retention prune reported an error", msgs)
+        self.assertNotIn("NOT FINISHED", msgs)
+        self.assertTrue(_tool_output_logged(f, "prune-old-kernels.sh"))
+
+    def test_no_new_kernel(self):
+        f = _booted(self.tmp, with_vmlinuz=False)
+        self._stale(f, "no /boot/vmlinuz-*-igos* found")
+
+    def test_no_command_line_source(self):
+        f = _booted(self.tmp, cmdline=False)
+        self._stale(f, "no kernel command line to build the boot image with")
+
+    def test_an_image_directory_that_cannot_be_created(self):
+        f = _booted(self.tmp, esp_creatable=False, esp_menu_dir=None)
+        msgs = self._stale(f, "cannot create /boot/efi/EFI/Linux")
+        # mkdir's own reason, not a guess at it.
+        self.assertIn("Not a directory", msgs)
+
+    def test_no_unlock_initramfs_builds_no_image(self):
+        """An image without the unlock initramfs would stop at its unlock, so
+        none is built or signed and the previous one stays the boot target."""
+        for name, kwargs in (("no-builder", {}), ("failed-builder", dict(fde_builder_rc=3))):
+            with self.subTest(name):
+                f = _booted(os.path.join(self.tmp, name), luks=True,
+                            previous_image=True, **kwargs)
+                previous = f.root / "boot" / "efi" / "EFI" / "Linux" / PREVIOUS_IMAGE
+                before = previous.read_bytes()
+                msgs = self._stale(f, "there is no unlock initramfs at "
+                                      "/usr/lib/intergen/fde-initramfs.cpio.gz")
+                self.assertFalse((f.root / "ukify.ran").exists(),
+                                 "the image builder ran with no unlock initramfs")
+                self.assertEqual(previous.read_bytes(), before)
+                self.assertEqual(sorted(p.name for p in previous.parent.iterdir()),
+                                 [PREVIOUS_IMAGE])
+
+    def test_a_package_phase_fire_still_exits_zero(self):
+        """During an install the installer re-runs the hook after the package
+        phase and checks that image, so a package-phase fire never marks the
+        install; it says what it left and who finishes it."""
+        f = Fixture(self.tmp, with_ukify=True, with_updater=True,
+                    microcode_helper_rc=4, ukify_rc=1)     # not yet booted
+        proc = _run(f)
+        msgs = hook_lines(proc.stderr)
+        self.assertEqual(proc.returncode, 0, msgs)
+        self.assertIn("the microcode images were not refreshed", msgs)
+        self.assertIn("the installer runs this hook again after the package", msgs)
+
+
+class TheInstallersFinalFire(unittest.TestCase):
+    """The installer's own build of the boot image stops the install.
+
+    installer/backend/bootloader.py build_final_uki runs the hook in the target
+    (PKM_PACKAGE_VERSION=installer-final) and raises on any status but zero, the
+    hook's stderr in the error. A stale boot artifact there is a real failure of
+    the install, so the hook's 78 reaches it as one. Only the chroot transport
+    is replaced here: the hook and build_final_uki are the real ones.
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = self._tmp.name
+
+    def test_a_failed_unlock_initramfs_build_stops_the_install(self):
+        from unittest import mock
+        from installer.backend import bootloader
+        f = _booted(os.path.join(self.tmp, "fixture"), luks=True,
+                    fde_builder_rc=3, fde_cpio=True)
+        target = Path(self.tmp) / "target"
+        hook = target / "var" / "lib" / "pkm" / "hooks" / "linux-kernel" / "post-install"
+        hook.parent.mkdir(parents=True)
+        shutil.copy2(HOOK, hook)
+        fired = []
+
+        def run_in_target(_target, cmd, **_kwargs):
+            if "/var/lib/pkm/hooks/linux-kernel/post-install" not in cmd:
+                return 0, "", ""
+            self.assertIn("PKM_PACKAGE_VERSION=installer-final", cmd)
+            proc = _run(f, package_version="installer-final")
+            fired.append(proc.returncode)
+            return proc.returncode, proc.stdout, proc.stderr
+
+        with mock.patch.object(bootloader.trace, "traced_run_chroot", run_in_target), \
+                mock.patch.object(bootloader, "ingest_kernel_hook_log", lambda _t: None), \
+                mock.patch.object(bootloader.mok, "signing_env", lambda _p: {}):
+            with self.assertRaises(RuntimeError) as raised:
+                bootloader.build_final_uki(str(target), {"efi": "/dev/fixture-esp",
+                                                         "luks_enabled": True},
+                                           mok_passphrase="fixture-passphrase")
+        self.assertEqual(fired, [BOOT_PATH_STALE_EXIT])
+        self.assertIn(f"rc={BOOT_PATH_STALE_EXIT}", str(raised.exception))
+        self.assertIn("the unlock initramfs was not rebuilt for", str(raised.exception))
 
 
 if __name__ == "__main__":

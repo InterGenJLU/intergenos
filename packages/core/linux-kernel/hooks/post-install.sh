@@ -21,6 +21,11 @@
 #     no builder or no signing helper yet during first-install ordering, or no key
 #     on a machine whose firmware is not enforcing Secure Boot. Each says which case
 #     it is.
+#   - Exit 78 (BOOT_PATH_STALE_EXIT, below) on a system that has booted when this
+#     fire leaves the boot path stale: no image built for the new kernel, one built
+#     from parts that were not regenerated for it, its driver modules not rebuilt,
+#     or the boot menu not moved to it. The package manager reports that install as
+#     not finished.
 #
 # The D-005 phases this header used to list as still to be done have landed,
 # and saying otherwise above code that runs them sent readers away from it:
@@ -171,6 +176,53 @@ refuse_to_sign() {
     exit "$MOK_REFUSED_EXIT"
 }
 
+# The status for a fire that leaves this machine's boot path stale. The package
+# manager reports a package whose post-install exits with it as an install that
+# did not finish, with its own sentence (pkm/installer.py BOOT_PATH_STALE_EXIT),
+# and every hook that starts this one passes it on. 77 keeps its one meaning.
+BOOT_PATH_STALE_EXIT=78
+STALE_BOOT_PATH=()
+
+# A step that left the boot path stale where the steps after it still run: the
+# previous artifact stays in use, as it always has, the step's own line says so
+# where it happened, and boot_path_stale reports the reason again at the end.
+stale_boot_path() {
+    STALE_BOOT_PATH+=("$1")
+}
+
+# Report, in one place, every reason this fire left the boot path stale, and exit
+# with the status that says so. A fire during an install (first-install ordering)
+# exits zero instead, as it always has there: the installer runs this hook again
+# once the package phase is over and checks the image that fire builds
+# (installer/backend/bootloader.py build_final_uki), and stops the install on it.
+boot_path_stale() {
+    [ "$#" -eq 0 ] || STALE_BOOT_PATH+=("$1")
+    log "NOT FINISHED: this fire left the boot path${NEW_KVER:+ for kernel $NEW_KVER} stale:"
+    local why
+    for why in "${STALE_BOOT_PATH[@]}"; do
+        log "  - $why"
+    done
+    if first_install_ordering; then
+        log "  This system has not booted yet: the installer runs this hook again after the package"
+        log "  phase and checks the boot image it builds, so this fire does not mark the install."
+        exit 0
+    fi
+    log "  Do not reboot until this is finished. Put right what is named above, then, at the console:"
+    log "      sudo pkm reinstall ${PKM_PACKAGE_NAME:-linux-kernel}"
+    exit "$BOOT_PATH_STALE_EXIT"
+}
+
+# A tool's whole output, into the log file between lines naming it and its
+# status, as the boot-image builder's is below; never to /dev/null, because when
+# the tool fails its own output is where the reason is.
+log_tool_output() {
+    {
+        echo "----- $1 stdout+stderr (rc=$2) -----"
+        printf '%s\n' "$3"
+        echo "----- end $1 output -----"
+    } >> "$LOGFILE" 2>/dev/null || true
+}
+
 # Identify the newly-installed kernel — pick the most-recently-modified
 # /boot/vmlinuz-*-igos* image. Forge install + pkm install land vmlinuz at
 # /boot/vmlinuz-<version>-igos-<release> per the package's do_install convention
@@ -196,8 +248,7 @@ for vmlinuz_path in /boot/vmlinuz-*-igos*; do
 done
 shopt -u nullglob
 if [ -z "$NEW_KVER" ]; then
-    log "no /boot/vmlinuz-*-igos found; nothing to do"
-    exit 0
+    boot_path_stale "no /boot/vmlinuz-*-igos* found, so no boot image was built: the kernel this package installs is not in /boot"
 fi
 
 log "regenerating UKI for kernel $NEW_KVER (PKM package: ${PKM_PACKAGE_NAME:-?} ${PKM_PACKAGE_VERSION:-?})"
@@ -223,18 +274,24 @@ MICROCODE_HELPER="/usr/lib/intergen/build-microcode-cpio.sh"
 # post-install would already have written /boot/intel-ucode.img after its
 # own install, but linux-firmware ships AMD microcode blobs without a
 # parallel cpio-generation step — the helper covers both vendors and is
-# idempotent. Best-effort: failure here drops back to whatever cpios
-# (if any) already exist at /boot/ from prior runs or intel-ucode's
-# install-time generation.
+# idempotent. A failure here drops back to whatever cpios (if any) already
+# exist at /boot/ from prior runs or intel-ucode's install-time generation, and
+# is reported as a stale boot path at the end: the helper is shipped by this
+# package (verify_paths), so a missing one is an incomplete payload.
 if [ -x "$MICROCODE_HELPER" ]; then
     log "regenerating microcode early-load cpios via $MICROCODE_HELPER"
-    if OUTPUT_DIR=/boot "$MICROCODE_HELPER" >/dev/null 2>&1; then
+    MICROCODE_OUTPUT=$(OUTPUT_DIR=/boot "$MICROCODE_HELPER" 2>&1)
+    MICROCODE_RC=$?
+    log_tool_output "$MICROCODE_HELPER" "$MICROCODE_RC" "$MICROCODE_OUTPUT"
+    if [ "$MICROCODE_RC" -eq 0 ]; then
         log "microcode cpios refreshed (intel=$( [ -f "$UCODE_INTEL" ] && echo yes || echo no ), amd=$( [ -f "$UCODE_AMD" ] && echo yes || echo no ))"
     else
-        log "WARNING: $MICROCODE_HELPER failed (exit $?) — falling back to existing /boot/{intel,amd}-ucode.img if present"
+        log "WARNING: $MICROCODE_HELPER failed (exit $MICROCODE_RC; its output is in $LOGFILE) — falling back to existing /boot/{intel,amd}-ucode.img if present"
+        stale_boot_path "the microcode images were not refreshed ($MICROCODE_HELPER exit $MICROCODE_RC; its output is in $LOGFILE), so the boot image carries the ones already in /boot"
     fi
 else
     log "$MICROCODE_HELPER absent — using existing /boot/{intel,amd}-ucode.img if present (intel-ucode package may have written intel-ucode.img; amd-ucode.img is only produced when the helper is staged)"
+    stale_boot_path "$MICROCODE_HELPER is missing, so the microcode images were not refreshed and the boot image carries the ones already in /boot; it is shipped by linux-kernel"
 fi
 
 # D-005 Phase D: LUKS install detection. Presence of /etc/crypttab implies
@@ -262,11 +319,11 @@ fi
 # Regeneration on every hook fire ensures freshness across pkm-upgrade
 # kernel changes (the build-time cpio's modules would be stale otherwise).
 # If the packager or cryptsetup-static are absent (Phase D activation
-# chain incomplete on this host), the existing /usr/lib/intergen/
-# fde-initramfs.cpio.gz (if any) is used as-is; if no cpio exists, the
-# UKI is built without an FDE initramfs and the LUKS install will fail
-# to unlock at boot — recovery via grub-loads-vmlinuz with a manually-
-# provided initramfs per D-005 fallback semantics.
+# chain incomplete on this host), or the packager fails, the existing
+# /usr/lib/intergen/fde-initramfs.cpio.gz (if any) is used as-is and the
+# boot path is reported stale; if no cpio exists, no UKI is built at all,
+# because one without the unlock initramfs would stop at its unlock, and the
+# ESP keeps the previous release's image.
 FDE_INITRD_PATH="/usr/lib/intergen/fde-initramfs.cpio.gz"
 FDE_BUILDER="/usr/lib/intergen/build-fde-initramfs.sh"
 CRYPTSETUP_STATIC="/usr/lib/intergen/cryptsetup-static"
@@ -278,22 +335,30 @@ if [ -f /etc/crypttab ] && grep -qE "^[^#]" /etc/crypttab 2>/dev/null; then
     # Regenerate FDE initramfs against the freshly-installed kernel's
     # /lib/modules/$NEW_KVER. Required for pkm-upgrade correctness;
     # build-time cpio is keyed to the original install's KVER and would
-    # ship stale modules after kernel upgrade. Graceful degrade if the
-    # activation-chain pieces are absent — fall through to whatever
-    # cpio (if any) exists at FDE_INITRD_PATH.
+    # ship stale modules after kernel upgrade. If the activation-chain pieces
+    # are absent or the packager fails, fall through to whatever cpio (if
+    # any) exists at FDE_INITRD_PATH, and report the boot path stale.
     if [ -x "$FDE_BUILDER" ] && [ -x "$CRYPTSETUP_STATIC" ]; then
         log "regenerating FDE initramfs for $NEW_KVER via $FDE_BUILDER"
-        if INIT_SCRIPT=/usr/lib/intergen/fde-init.sh \
+        FDE_OUTPUT=$(INIT_SCRIPT=/usr/lib/intergen/fde-init.sh \
            BUSYBOX=/usr/bin/busybox.static \
            CRYPTSETUP_STATIC="$CRYPTSETUP_STATIC" \
            MODULES_DIR="/lib/modules/$NEW_KVER" \
-           "$FDE_BUILDER" "$NEW_KVER" "$FDE_INITRD_PATH" >/dev/null 2>&1; then
+           "$FDE_BUILDER" "$NEW_KVER" "$FDE_INITRD_PATH" 2>&1)
+        FDE_RC=$?
+        log_tool_output "$FDE_BUILDER" "$FDE_RC" "$FDE_OUTPUT"
+        if [ "$FDE_RC" -eq 0 ]; then
             log "FDE initramfs regenerated at $FDE_INITRD_PATH"
         else
-            log "WARNING: $FDE_BUILDER failed (exit $?) — using existing $FDE_INITRD_PATH if present"
+            log "WARNING: $FDE_BUILDER failed (exit $FDE_RC; its output is in $LOGFILE) — using existing $FDE_INITRD_PATH if present"
+            stale_boot_path "the unlock initramfs was not rebuilt for $NEW_KVER ($FDE_BUILDER exit $FDE_RC; its output is in $LOGFILE), so the boot image carries the one made for an earlier kernel, if there is one, and may stop at its unlock"
         fi
     else
-        log "Phase D activation chain incomplete on this host (missing $FDE_BUILDER or $CRYPTSETUP_STATIC) — using existing $FDE_INITRD_PATH if present"
+        FDE_MISSING=()
+        [ -x "$FDE_BUILDER" ] || FDE_MISSING+=("$FDE_BUILDER")
+        [ -x "$CRYPTSETUP_STATIC" ] || FDE_MISSING+=("$CRYPTSETUP_STATIC")
+        log "Phase D activation chain incomplete on this host (missing ${FDE_MISSING[*]}) — using existing $FDE_INITRD_PATH if present"
+        stale_boot_path "the unlock initramfs was not rebuilt for $NEW_KVER: ${FDE_MISSING[*]} is missing ($FDE_BUILDER is shipped by linux-kernel, $CRYPTSETUP_STATIC by cryptsetup-static), so the boot image carries the one made for an earlier kernel, if there is one, and may stop at its unlock"
     fi
 fi
 
@@ -304,14 +369,14 @@ fi
 # the install ships no UKI builder at all and that the grub-loads-vmlinuz
 # entry is this host's canonical boot path, and neither is true. The signed
 # UKI is the canonical path; that entry is the recovery fallback D-005
-# preserves. Either way this is never fatal to the kernel install.
+# preserves. During an install the absence is the expected order and exits
+# zero; on a system that has booted it leaves the boot path stale.
 if ! command -v ukify >/dev/null 2>&1; then
     if first_install_ordering; then
         log "ukify not yet deployed (first-install ordering) — skipping UKI generation; it is shipped by the desktop-tier systemd-pass2 package, which extracts after this core-tier one, and this hook fires again with the builder present later in the same install."
-    else
-        log "WARNING: ukify absent on a system that has already booted — NO UKI was built or signed for $NEW_KVER, so the ESP still holds the previous release's UKI and the next boot will run the previous kernel. The signed UKI is this system's canonical boot path; the grub-loads-vmlinuz entry is the recovery fallback only. Fix: install the package that provides ukify (systemd-pass2), then re-run this hook with 'sudo pkm reinstall linux-kernel'."
+        exit 0
     fi
-    exit 0
+    boot_path_stale "ukify absent on a system that has already booted — NO UKI was built or signed for $NEW_KVER, so the ESP still holds the previous release's UKI and the next boot will run the previous kernel. The signed UKI is this system's canonical boot path; the grub-loads-vmlinuz entry is the recovery fallback only. Fix: install the package that provides ukify (systemd-pass2)."
 fi
 
 # Determine cmdline (B-041 resolution: cmdline travels with UKI .cmdline section).
@@ -323,8 +388,7 @@ elif [ -f /proc/cmdline ]; then
     CMDLINE=$(echo "$CMDLINE" | tr ' ' '\n' | grep -v -E '^(BOOT_IMAGE|initrd)=' | tr '\n' ' ')
     log "no /etc/kernel/cmdline; sourced from /proc/cmdline (stripped boot-time injections)"
 else
-    log "no cmdline source (/etc/kernel/cmdline or /proc/cmdline) — aborting UKI generation"
-    exit 0
+    boot_path_stale "no kernel command line to build the boot image with (neither /etc/kernel/cmdline nor /proc/cmdline exists), so no boot image was built for $NEW_KVER; /etc/kernel/cmdline holds the command line this machine boots with"
 fi
 
 # Concatenate /etc/kernel/cmdline.d/*.conf fragments (sorted) onto the base cmdline.
@@ -353,9 +417,8 @@ if [ -d "$CMDLINE_FRAG_DIR" ]; then
 fi
 
 # Ensure ESP UKI directory exists
-if ! mkdir -p "$ESP_UKI_DIR" 2>/dev/null; then
-    log "cannot create $ESP_UKI_DIR — ESP not mounted? Aborting UKI generation; grub-loads-vmlinuz fallback applies."
-    exit 0
+if ! MKDIR_OUTPUT=$(mkdir -p "$ESP_UKI_DIR" 2>&1); then
+    boot_path_stale "cannot create $ESP_UKI_DIR ($MKDIR_OUTPUT), so no boot image was built for $NEW_KVER and the ESP keeps the previous release's image"
 fi
 
 # Build ukify args
@@ -394,7 +457,10 @@ if [ "$IS_LUKS_INSTALL" = "yes" ]; then
         UKIFY_ARGS+=("--initrd=$FDE_INITRD_PATH")
         log "bundling FDE initramfs ($FDE_INITRD_PATH) into UKI"
     else
-        log "LUKS install but $FDE_INITRD_PATH missing AND regen-chain absent. UKI will be built WITHOUT FDE initramfs; root unlock at boot will fail. grub-loads-vmlinuz fallback path with manual cryptsetup unlock is the operator recovery per D-005 fallback semantics."
+        # Refused before anything is built or signed: an image without the
+        # unlock initramfs would stop at its unlock, and the boot menu would
+        # move to it. The ESP keeps the previous release's image as the target.
+        boot_path_stale "this is an encrypted install and there is no unlock initramfs at $FDE_INITRD_PATH, so no boot image was built for $NEW_KVER (one without it would stop at its unlock); the ESP keeps the previous release's image. $FDE_BUILDER builds it, with $CRYPTSETUP_STATIC"
     fi
 else
     # Plain install — generic initramfs.img is optional
@@ -543,8 +609,7 @@ else
         # kernel upgrade and then boot the previous kernel with no one told.
         refuse_to_sign "the boot image could not be built or signed (builder exit $UKIFY_RC); its output is in $LOGFILE"
     fi
-    log "ukify failed (exit $UKIFY_RC); output above. grub-loads-vmlinuz path remains as recovery per D-005 fallback semantics."
-    exit 0  # an UNSIGNED build failing does not break the kernel install
+    boot_path_stale "the boot image could not be built (builder exit $UKIFY_RC; its output is in $LOGFILE), so the ESP keeps the previous release's image and the next boot runs the previous kernel"
 fi
 
 log "D-005 Phase A complete for kernel $NEW_KVER"
@@ -556,8 +621,12 @@ log "D-005 Phase A complete for kernel $NEW_KVER"
 # that can load no modules, and the boot drops to emergency mode. (Incident:
 # 2026-07-24, the first kernel-release transition taken through a fleet
 # upgrade round; this was the documented-but-unbuilt Phase B item.)
-# Failure here does not fail the kernel install, but it is the one degrade
-# path that leaves the NEXT BOOT broken — so the warning says exactly that.
+# On a system that has booted a failure here leaves the NEXT BOOT broken, so the
+# warning says exactly that and the boot path is reported stale. During an
+# install, and at the installer's own build of the image, the updater failing is
+# the expected order: the installer composes the menu after this fire. The
+# updater itself is shipped by this package, so its absence is reported stale
+# wherever it happens.
 MENU_UPDATER=/usr/lib/intergen/update-boot-menu.sh
 if [ -x "$MENU_UPDATER" ]; then
     if "$MENU_UPDATER" "$NEW_KVER" 2>&1 | tee -a "$LOGFILE" >&2; then
@@ -579,10 +648,12 @@ if [ -x "$MENU_UPDATER" ]; then
             log "boot menu not updated to $NEW_KVER — the updater's own reason is on the line above. This system has not booted yet, and on an install the boot menu at $MENU_PATH is composed by the installer AFTER the package hooks run, from the installed kernel, so a menu that is not there yet is the expected order and nothing is lost. To check it afterwards: sudo $MENU_UPDATER $NEW_KVER"
         else
             log "WARNING: boot-menu update FAILED — the updater's own reason is on the line above. The GRUB default entry may still chainload a PREVIOUS kernel whose modules were just removed, or nothing that starts $NEW_KVER; the next boot can drop to emergency mode. Manual fix: put right what that reason names in $MENU_PATH (for a menu still naming an earlier release, every kernel-release token pointed at $NEW_KVER), then run the updater again: sudo $MENU_UPDATER $NEW_KVER"
+            stale_boot_path "the boot menu was not moved to $NEW_KVER (the updater's reason and the manual fix are above)"
         fi
     fi
 else
     log "WARNING: $MENU_UPDATER absent — boot menu NOT updated; the GRUB default entry may still chainload a previous kernel (see the 2026-07-24 emergency-mode incident class)."
+    stale_boot_path "the boot menu was not moved to $NEW_KVER: $MENU_UPDATER is missing; it is shipped by linux-kernel"
 fi
 
 # Chain to nvidia module rebuild if the nvidia package is installed.
@@ -591,9 +662,9 @@ fi
 # kernel. Without this, a kernel upgrade leaves /lib/modules/<new>/extra/
 # nvidia/ unpopulated and `modprobe nvidia` fails on the next boot.
 #
-# Best-effort: nvidia rebuild failure does NOT roll back the kernel
-# install. The kernel install is the load-bearing operation here; nvidia
-# can be rebuilt manually via /var/lib/pkm/hooks/nvidia/rebuild-modules.
+# A failed rebuild does NOT roll back the kernel install, and it is reported
+# as a stale boot path: the new kernel would boot with no NVIDIA driver. The
+# modules can be rebuilt by hand via /var/lib/pkm/hooks/nvidia/rebuild-modules.
 #
 # The one exception is a REFUSED signing, said at the end of this hook with the
 # refusal status: the kernel is fine, but the driver's modules for it were not
@@ -615,6 +686,7 @@ if [ -x "$NVIDIA_REBUILD" ]; then
         # the unfinished mark; the rebuild alone would leave that mark.
         if [ "$NVIDIA_RC" -ne "$MOK_REFUSED_EXIT" ]; then
             log "  Manual rebuild path: sudo $NVIDIA_REBUILD $NEW_KVER"
+            stale_boot_path "the NVIDIA driver's modules were not rebuilt for $NEW_KVER (exit $NVIDIA_RC; its output is above and in $LOGFILE), so this kernel would boot with no NVIDIA driver"
         fi
     fi
 fi
@@ -631,6 +703,9 @@ fi
 KERNEL_PRUNE=/usr/lib/intergen/prune-old-kernels.sh
 if [ -x "$KERNEL_PRUNE" ]; then
     log "kernel retention (keep-2): pruning superseded kernels beyond the 2 newest"
+    # The one failure here that leaves the boot path as it should be: the new
+    # kernel's image and menu entry are already in place, and what a failed
+    # prune leaves is kernels kept, never kernels lost. It stays a warning.
     "$KERNEL_PRUNE" "$NEW_KVER" 2>&1 | tee -a "$LOGFILE" >&2 || \
         log "WARNING: kernel retention prune reported an error (non-fatal; install proceeds)"
 else
@@ -647,5 +722,8 @@ if [ "$NVIDIA_RC" -eq "$MOK_REFUSED_EXIT" ]; then
     log "      sudo pkm reinstall ${PKM_PACKAGE_NAME:-linux-kernel}"
     exit "$MOK_REFUSED_EXIT"
 fi
+
+# Every step above that left the boot path stale and let the hook go on.
+[ "${#STALE_BOOT_PATH[@]}" -eq 0 ] || boot_path_stale
 
 exit 0
