@@ -1,0 +1,27 @@
+# The class: a web turn whose tool has already acted when the route deadline fires is told the assistant stopped and asked to try again, while
+# the routing thread runs on, completes the tool's work, records an answer the person never sees and holds the route lock against the next turn.
+# Every tool, every part of a tool's work, every surface and every provenance, with its own limit and its verdict at this tree. The tool rows'
+# limits are what each tool's run_bound_s returns for the arguments given, held so by
+# test_a_tool_under_way_is_charged_to_its_own_bound.py; a registered tool missing from this table fails there.
+leg	row	arguments	own_bound_s	verdict
+tool	take_screenshot	{}	300	HELD: the capture under the portal's 300 s, then its picture check (part row); each named in a work_under_way frame; past its limit with the grace it ends as the tool's failure (tool_timeout)
+tool	take_screenshot	{"source": "webcam"}	10	HELD: one webcam frame under its 10 s, then its picture check (part row)
+tool	run_command	{"command": "uname -a"}	40	HELD: the command's own timeout (30 s unasked, at most 300 s) and the client grace of 10 s
+tool	manage_services	{"action": "restart", "service": "sshd"}	120	HELD: a privileged action waits on the polkit dialog for 120 s; a read or a unit of the person's own, 30 s
+tool	manage_packages	{"action": "update"}	840	HELD: each pkm command under its own limit in turn (the sync's 120 s, the upgrade's 720 s); a mutating action goes through the privileged runner (part row)
+tool	web_search	{"query": "linux"}	28	HELD: two search requests of 10 s and the first page under its 8 s deadline
+tool	analyze_file	{"path": "/etc/hostname"}	120	HELD: the analysis request's 120 s
+tool	open_application	{"name": "calculator"}	none	CHARGED: no limit of its own; its two 5 s launch probes are the server's time inside the deadline; the synthesis after it is held (part row)
+tool	read_file	{"path": "/etc/hostname"}	none	CHARGED: a local read is the server's time; the synthesis after it is held (part row)
+tool	write_file	{"path": "/tmp/notes.txt", "content": "x"}	none	CHARGED: a local write is the server's time; the synthesis after it is held (part row)
+part	the picture check of a picture a tool produced	-	300	HELD: marked by the model client around its one request (llm.transcribe_image, the request's own limit)
+part	the synthesis of a tool's result	-	300	HELD: marked by the router around its model request (_synthesize_tool_result: the keyword, semantic and deterministic stages and an accepted offer all synthesise there)
+part	a privileged dispatch	-	960	HELD: the registry's wait on the privileged runner (_DISPATCH_WAIT_MAX_SECONDS) replaces the tool's own limit
+surface	the web panel	-	20	FIXED: the deadline is not charged while bounded work is under way; the browser is told what runs at once and every 5 s, inside its 30 s failsafe; a turn queued on the route lock is told what it waits behind and waits no longer than that work's own limit, else its own deadline
+surface	the desktop bus Ask	-	none	OUT: the bus has no route deadline and takes no route lock of the panel's
+surface	the command line	-	320	IN CLASS BY BOUND, NOT THIS LANE: its 320 s wait on the bus is shorter than a screenshot's 300 s capture and 300 s picture check, and its message on expiry asks the person to try again (the delivery's (c))
+provenance	the keyword dispatch	-	the tool's own	HELD: the registry's mark (D01 of the firing)
+provenance	the semantic dispatch	-	the tool's own	HELD: the registry's mark (D02 of the firing)
+provenance	an accepted offer (a staged action's yes)	-	the tool's own	HELD by reading: the staged run goes through the registry inside route()
+provenance	the run after a consent card	-	the tool's own	HELD: the card's wait is the person's, never charged; the run after it is marked
+provenance	the model's own tool calls (the streamed path)	-	outside the route deadline	OUT: the route returns the decision only; generation and its tools run in the streaming caller
