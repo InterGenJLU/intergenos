@@ -195,6 +195,15 @@ _RUN_DESCRIPTION_LEADERS = frozenset({
     "some", "any",
 })
 
+# A request that is only the name of a system_info command (the intent's own
+# pattern claims it) runs that command, in the form the phrase map uses for
+# it. top and htop are interactive and du needs a path, so they build none.
+_BARE_SYSTEM_COMMANDS = {
+    "lsblk": "lsblk", "lspci": "lspci", "lsusb": "lsusb", "lscpu": "lscpu",
+    "uname": "uname -a", "uptime": "uptime", "hostname": "hostname",
+    "df": "df -h", "free": "free -h",
+}
+
 # A token that REFERS to something rather than NAMING it. The same fail-safe idea
 # as _RUN_DESCRIPTION_LEADERS above, applied to the other extractors: a package or
 # service argument taken as "the token after the verb" is a referent, not a name,
@@ -10560,12 +10569,19 @@ class ConversationRouter(RouterInterface):
                 self._semantic._expand_fragment(user_input))
             if cmd:
                 return {"command": cmd}
+            text = _without_courtesy(user_input).strip()
+            bare = _BARE_SYSTEM_COMMANDS.get(text.lower().rstrip("?.!").strip())
+            if bare:
+                return {"command": bare}
+            # "kill 4242" is itself the command its keyword pattern claims.
+            if re.match(r"^kill\s+\S", text, re.IGNORECASE):
+                return {"command": text}
             # The command is what the verb is followed by, without the courtesy
             # that closes the sentence: "run ls -la for me" handed ls "for" and
-            # "me" as two more arguments (measured 2026-10-29).
+            # "me" as two more arguments (measured 2026-10-29). A shell prompt's
+            # "$ " leads a command the same way.
             raw_match = re.match(
-                r"^(?:run|execute|shell)\s+(.+)", _without_courtesy(user_input),
-                re.IGNORECASE
+                r"^(?:run|execute|shell|\$)\s+(.+)", text, re.IGNORECASE
             )
             if raw_match:
                 rest = raw_match.group(1).strip()
@@ -10608,6 +10624,18 @@ class ConversationRouter(RouterInterface):
             # is not a fallback nobody reaches: _extract_arguments is reachable
             # independently of the web dispatch, and handing the tool an empty
             # string would be worse than handing it the sentence.
+            #
+            # The intent's own "find ... online" and "find me a recipe for ..."
+            # patterns lead with a verb the target extractor does not take for a
+            # search verb (there "find my files" must stay a file search), so
+            # their query is shaped here: what follows the verb, without "me"
+            # and the closing "online".
+            keyed = re.match(
+                r"^(?:find|look\s+for|search\s+for)\s+(?:me\s+)?(.+?)"
+                r"(?:\s+online)?\s*[?.!]*$", _without_courtesy(user_input).strip(),
+                re.IGNORECASE)
+            if keyed and keyed.group(1).strip():
+                return {"query": keyed.group(1).strip()}
             try:
                 return {"query": _distilled_web_query(user_input)}
             except Exception:  # noqa: BLE001 — never fail a turn over argument shaping
@@ -10730,10 +10758,13 @@ class ConversationRouter(RouterInterface):
             # fallback: searching for the literal phrase finds nothing and the
             # model then fabricates "No packages are installed" (the read-path
             # finding) instead of listing the real ~800 installed packages.
+            # "do you have a package for X" names what it asks about: it is the
+            # search below, not a list of everything installed.
             if (("list" in parts)
                     or ("installed" in low and "package" in low)
                     or low.startswith("what packages")
-                    or ("package" in low and ("have" in parts or "got" in parts))):
+                    or ("package" in low and ("have" in parts or "got" in parts)
+                        and not re.search(r"package (?:for|called|named) \S", low))):
                 return {"action": "list"}
             # INFO — "info on X".
             info = re.search(r"info (?:about |on |for )?(?:the )?([\w.+-]+)", low)
@@ -10891,6 +10922,13 @@ class ConversationRouter(RouterInterface):
                           user_input, re.IGNORECASE)
             path = pm.group(1) if pm else ""
             content = cm.group(1).strip() if cm else ""
+            # "create /tmp/a.txt with hello" names the file first and what to
+            # write after "with" (the intent's own "<verb> /path" order).
+            wm = re.match(r"^(?:write|save|create)\s+(?:the\s+)?(?:file\s+)?(/\S+)"
+                          r"\s+with\s+(.+)$", _without_courtesy(user_input).strip(),
+                          re.IGNORECASE)
+            if not cm and wm:
+                path, content = wm.group(1), wm.group(2).strip()
             # Indeterminate content is anything that does not literally say WHAT to
             # write: empty, or a bare context-referencing token ("save THIS to …",
             # "append THAT line to …") that resolves only against prior context the
@@ -11609,6 +11647,16 @@ class ConversationRouter(RouterInterface):
             "memory": "free -h",
             "ram": "free -h",
             "memory usage": "free -h",
+            # How full the disk is and the space it has left, in the system_info
+            # gate's words that named no key ("how full is my disk", "how much
+            # space do I have", "space remaining", "room left on my disk"). After
+            # the memory keys, so "how full is my ram" stays a memory ask.
+            "how full": "df -h",
+            "how much space": "df -h",
+            "space left": "df -h",
+            "space remaining": "df -h",
+            "space available": "df -h",
+            "room left on": "df -h",
             # cpu-LOAD questions ("why is my cpu usage so high", "what's using my
             # cpu") -> top consumers by CPU, NOT the cpu MODEL. MUST precede the
             # "cpu" (lscpu) key below — substring match is first-wins. (FACE Bucket A.)
@@ -11620,6 +11668,20 @@ class ConversationRouter(RouterInterface):
             "cpu so high": "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers",
             "cpu is high": "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers",
             "cpu too high": "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers",
+            # The gate's other load words: why the processor is busy, and the
+            # processor (or a cpu "is so" / "is too") high. Which processor it
+            # is asks what it is.
+            "why is my cpu": "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers",
+            "why is my processor": "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers",
+            "cpu is so high": "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers",
+            "cpu is too high": "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers",
+            "processor is high": "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers",
+            "processor so high": "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers",
+            "processor too high": "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers",
+            "processor is so high": "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers",
+            "processor is too high": "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers",
+            "which processor": "lscpu",
+            "what processor": "lscpu",
             "cpu": "lscpu",
             "cpu info": "lscpu",
             "uptime": "uptime",
