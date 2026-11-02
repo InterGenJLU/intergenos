@@ -722,6 +722,26 @@ def _path_named(text: str) -> str:
     return path
 
 
+# The service grammar's own words between its verb and the unit: "status of
+# cups", "restart the cups service" (intents.py, the manage_services keyword
+# patterns).
+_SERVICE_GRAMMAR_WORDS = frozenset({"the", "of", "service"})
+
+
+def _service_named_after(parts: "list[str]", idx: int) -> str:
+    """The unit a service request names after its verb at ``parts[idx]``,
+    without the sentence's marks: "status of cups" → cups, "restart the cups
+    service" → cups, "status of cups?" → cups. A verb followed only by the
+    grammar's words keeps the first of them ("start the service" → the, a
+    referent for the caller), and a verb followed by nothing → ""."""
+    after = parts[idx + 1:]
+    for tok in after:
+        word = tok.strip(".,;:!?'\"")
+        if word and word not in _SERVICE_GRAMMAR_WORDS:
+            return word
+    return after[0] if after else ""
+
+
 # "do it" / "go ahead" / "run it" with NOTHING staged: the person is asking for
 # the thing they asked last turn to be done — not a bare affirmative with
 # nothing to confirm (turn 7 of the 2026-10-19 session: "can YOU do it for me?"
@@ -10743,11 +10763,14 @@ class ConversationRouter(RouterInterface):
                 return {"action": "search", "query": term}
             return None
         if tool_name == "manage_services":
-            parts = user_input.lower().split()
+            parts = _without_courtesy(user_input).lower().split()
             for action in ("start", "stop", "restart", "status", "enable", "disable"):
                 if action in parts:
                     idx = parts.index(action)
-                    svc = parts[idx + 1] if idx + 1 < len(parts) else ""
+                    # The unit after the grammar's own words: the word after
+                    # the verb was taken, so "status of cups" asked the
+                    # manager about a unit called "of" (measured 2026-10-29).
+                    svc = _service_named_after(parts, idx)
                     # The scan fallback below was already the right answer for
                     # "restart the one that's stopped" and could never run: the
                     # guard tested EMPTINESS, and "the" is a non-empty string, so
