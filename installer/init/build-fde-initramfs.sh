@@ -276,6 +276,47 @@ if [ "$HAVE_FIDO2_TOOLS" = "yes" ] || [ "$HAVE_TPM2_TOOLS" = "yes" ]; then
     done
 fi
 
+# ---- Every command /init runs must exist in this initramfs (fail-closed) ----
+# fde-init.sh runs under `set -e`, so a command word with no executable here
+# ends PID 1 with status 127 and the kernel panics ("Attempted to kill init!")
+# before the encrypted root is unlocked; the R001.3 live medium did exactly
+# that on a chmod call. The gate reads the staged /init and resolves every
+# command word inside $WORK: the applet links against this busybox's own
+# applet list, the copied binaries, and the shell builtins as this busybox's
+# shell reports them. It refuses the build here, before anything is packed.
+#
+# fde-init.sh probes for the experimental unlock tools (command -v) and falls
+# through to the passphrase without them, so the programs of a set this build
+# did not bundle (the two blocks above) are declared optional; the programs
+# of a bundled set must resolve like every other command.
+#
+# The gate is installed beside this script in /usr/lib/intergen, the copy the
+# build, the installer and the kernel hook run, and is scripts/ in the source
+# tree.
+GATE_HOME="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+GATE_DEFAULT="$GATE_HOME/check-initramfs-commands.py"
+[ -f "$GATE_DEFAULT" ] || GATE_DEFAULT="$GATE_HOME/../../scripts/check-initramfs-commands.py"
+INITRAMFS_COMMAND_GATE="${INITRAMFS_COMMAND_GATE:-$GATE_DEFAULT}"
+[ -f "$INITRAMFS_COMMAND_GATE" ] || {
+    echo "ERROR: the initramfs command gate is missing: $INITRAMFS_COMMAND_GATE (the kernel package installs it beside this script, as $GATE_HOME/check-initramfs-commands.py)" >&2
+    exit 1
+}
+GATE_OPTIONAL=()
+if [ "$HAVE_TPM2_TOOLS" != "yes" ]; then
+    for name in tpm2 tpm2_createprimary tpm2_create tpm2_load tpm2_unseal tpm2_flushcontext; do
+        GATE_OPTIONAL+=(--optional "$name")
+    done
+fi
+if [ "$HAVE_FIDO2_TOOLS" != "yes" ]; then
+    for name in fido2-token fido2-cred fido2-assert; do
+        GATE_OPTIONAL+=(--optional "$name")
+    done
+fi
+python3 -I "$INITRAMFS_COMMAND_GATE" --root "$WORK" "${GATE_OPTIONAL[@]}" || {
+    echo "ERROR: the initramfs command gate refused this initramfs (its lines above); nothing was packed" >&2
+    exit 1
+}
+
 # ---- Kernel modules — required for LUKS unlock + ext4 root mount ----------
 # Modules and their transitive dependencies must be physically present in
 # the cpio (initramfs has no module-loader fallback to disk).

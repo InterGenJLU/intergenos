@@ -6,12 +6,13 @@ Measured 2026-10-16: the R001.3 live medium panicked at boot ("Attempted to
 kill init! exitcode=0x00007f00") because init.sh had gained a chmod call the
 live builder's busybox applet list did not link, and PID 1 exited 127 under
 set -e. These tests read scripts the way the gate reads them, run the gate
-over staged trees, and run both real builders: the live builder's archive
-must carry every command its /init runs, and the builder must refuse an init
-that runs a command the archive lacks; the FDE builder's archive must carry
-every command fde-init.sh runs, its two experimental unlock tool sets being
-optional exactly when the build environment does not have them (the archive
-is built with neither set, with each one alone and with both).
+over staged trees, and run both real builders: each builder's archive must
+carry every command its /init runs, and each builder must refuse an init that
+runs a command the archive lacks; the FDE builder's two experimental unlock
+tool sets are optional exactly when the build environment does not have them
+(the archive is built with neither set, with each one alone and with both),
+and the FDE builder runs the gate installed beside it, as the kernel package
+installs both, and packs nothing without it.
 """
 import gzip
 import importlib.util
@@ -72,6 +73,13 @@ def _programs(src):
 def _run_gate(*args):
     return subprocess.run([sys.executable, "-I", str(GATE), *map(str, args)],
                           capture_output=True, text=True, timeout=60)
+
+
+def _declared_absent(stdout):
+    """The names a gate's PASS line reports optional and absent, by declaration (none: an empty set)."""
+    if "(optional and absent, by declaration: " not in stdout:
+        return set()
+    return set(stdout.split("(optional and absent, by declaration: ", 1)[1].split(")", 1)[0].split(", "))
 
 
 def _stage(tmp_path, init_text, applets=("sh", "echo")):
@@ -309,7 +317,7 @@ def _build_live(tmp_path, init_script):
     return r, out
 
 
-def _build_fde(tmp_path, init_script, present=()):
+def _build_fde(tmp_path, init_script, present=(), builder=FDE_BUILDER):
     kver = "0.0.0-initramfs-gate-test"
     modules = tmp_path / "modules" / kver
     modules.mkdir(parents=True)
@@ -325,9 +333,19 @@ def _build_fde(tmp_path, init_script, present=()):
                CRYPTSETUP_STATIC=str(_stub(tmp_path / "cryptsetup-static")), MODULES_DIR=str(modules),
                TPM2_TOOLS_DIR=str(tool_dirs["tpm2"]), FIDO2_TOOLS_DIR=str(tool_dirs["fido2"]),
                CRYPTTAB_SRC=str(tmp_path / "absent-crypttab"))
-    r = subprocess.run(["bash", str(FDE_BUILDER), kver, str(out)], capture_output=True, text=True, timeout=180,
+    r = subprocess.run(["bash", str(builder), kver, str(out)], capture_output=True, text=True, timeout=180,
                        env=env, stdin=subprocess.DEVNULL)
     return r, out
+
+
+def _install_fde_builder(tmp_path, gate):
+    """The FDE builder where the kernel package installs it, usr/lib/intergen/, with the command gate beside it or not."""
+    lib = tmp_path / "usr" / "lib" / "intergen"
+    lib.mkdir(parents=True)
+    shutil.copy2(FDE_BUILDER, lib / FDE_BUILDER.name)
+    if gate:
+        shutil.copy2(GATE, lib / GATE.name)
+    return lib / FDE_BUILDER.name
 
 
 @needs_busybox
@@ -361,13 +379,15 @@ def test_the_live_builder_refuses_an_init_that_runs_a_command_the_archive_lacks(
 def test_the_fde_builder_archive_carries_every_command_fde_init_runs(tmp_path):
     r, out = _build_fde(tmp_path, FDE_INIT)
     assert r.returncode == 0, r.stdout + r.stderr
+    # the builder ran the gate over its staged tree, the two unlock tool sets it did not bundle declared optional
+    assert "[initramfs-commands] PASS: every command word /init runs resolves inside" in r.stdout, r.stdout
+    assert _declared_absent(r.stdout) == set(FDE_OPTIONAL)
     args = ["--cpio", out]
     for name in FDE_OPTIONAL:
         args += ["--optional", name]
     g = _run_gate(*args)
     assert g.returncode == 0, g.stdout + g.stderr
-    clause = g.stdout.split("(optional and absent, by declaration: ", 1)[1].split(")", 1)[0]
-    assert set(clause.split(", ")) == set(FDE_OPTIONAL)
+    assert _declared_absent(g.stdout) == set(FDE_OPTIONAL)
     # without the declaration the same archive is refused on exactly those names
     bare = _run_gate("--cpio", out)
     assert bare.returncode == 1
@@ -384,6 +404,9 @@ def test_a_probed_unlock_tool_is_optional_exactly_while_its_set_is_absent(tmp_pa
     for name in FDE_BUNDLES:
         assert ("bundling %s-tools-static" % name in r.stdout) == (name in present), r.stdout
     absent = [t for name, (_, tools) in FDE_BUNDLES.items() if name not in present for t in tools]
+    # the builder's own gate run declared exactly the sets it did not bundle
+    assert "[initramfs-commands] PASS: every command word /init runs resolves inside" in r.stdout, r.stdout
+    assert _declared_absent(r.stdout) == set(absent)
     args = ["--cpio", out]
     for t in absent:
         args += ["--optional", t]
@@ -394,8 +417,7 @@ def test_a_probed_unlock_tool_is_optional_exactly_while_its_set_is_absent(tmp_pa
         for t in FDE_BUNDLES[name][1]:
             assert "  program     %-14s -> sbin/" % t in g.stdout, g.stdout
     if absent:
-        clause = g.stdout.split("(optional and absent, by declaration: ", 1)[1].split(")", 1)[0]
-        assert set(clause.split(", ")) == set(absent)
+        assert _declared_absent(g.stdout) == set(absent)
     else:
         assert "by declaration" not in g.stdout
     bare = _run_gate("--cpio", out)
@@ -405,19 +427,35 @@ def test_a_probed_unlock_tool_is_optional_exactly_while_its_set_is_absent(tmp_pa
 
 @needs_busybox
 @needs_build_tools
-def test_the_fde_check_refuses_an_fde_init_that_runs_a_command_the_archive_lacks(tmp_path):
+def test_the_fde_builder_refuses_an_fde_init_that_runs_a_command_the_archive_lacks(tmp_path):
     plant = tmp_path / "fde-init-with-frobnicate.sh"
     plant.write_text(FDE_INIT.read_text().replace(
         "exec switch_root /newroot /sbin/init\n", "frobnicate --now\nexec switch_root /newroot /sbin/init\n", 1))
     assert "frobnicate --now" in plant.read_text()
     r, out = _build_fde(tmp_path, plant)
+    assert r.returncode != 0, r.stdout + r.stderr
+    assert "[initramfs-commands] REFUSED: 1 command word(s)" in r.stdout
+    assert "frobnicate (no executable in sbin/, usr/sbin/, bin/, usr/bin/;" in r.stdout
+    assert "nothing was packed" in r.stderr
+    assert not out.exists()
+
+
+@needs_busybox
+@needs_build_tools
+def test_the_installed_fde_builder_runs_the_gate_installed_beside_it(tmp_path):
+    r, out = _build_fde(tmp_path, FDE_INIT, builder=_install_fde_builder(tmp_path, gate=True))
     assert r.returncode == 0, r.stdout + r.stderr
-    args = ["--cpio", out]
-    for name in FDE_OPTIONAL:
-        args += ["--optional", name]
-    g = _run_gate(*args)
-    assert g.returncode == 1, g.stdout + g.stderr
-    assert "frobnicate (no executable in sbin/, usr/sbin/, bin/, usr/bin/;" in g.stdout
+    assert "[initramfs-commands] PASS: every command word /init runs resolves inside" in r.stdout, r.stdout
+    assert out.exists()
+
+
+@needs_busybox
+@needs_build_tools
+def test_the_installed_fde_builder_packs_nothing_without_its_gate(tmp_path):
+    r, out = _build_fde(tmp_path, FDE_INIT, builder=_install_fde_builder(tmp_path, gate=False))
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "ERROR: the initramfs command gate is missing: " in r.stderr, r.stderr
+    assert not out.exists()
 
 
 # ---- the UKI build reads the staged initramfs before packing it ------------------------------------------------
