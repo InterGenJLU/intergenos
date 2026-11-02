@@ -189,6 +189,13 @@ TURN41_FINAL = (
     'availability does not mean the client is already installed on '
     'your machine. \n\nLet me know if you need anything else!')
 
+# Turn 39's offer alone. Since 2026-11-02 the claim screen reads the draft's
+# "Let's get started with the installation." first (a go-ahead on a turn that
+# ran nothing), so the offer screen's own note is read on the draft without it.
+TURN39_OFFER = TURN39_DRAFT.replace("Let's get started with the installation. \n", "")
+assert TURN39_OFFER != TURN39_DRAFT
+
+
 CORPUS = Path(__file__).resolve().parents[1] / "data" / "howto"
 
 
@@ -666,7 +673,7 @@ class BrowserSelfOfferTests(unittest.TestCase):
         router = _router()
         router._llm.chat, seen = _model("I can install packages when you ask.")
         with mock.patch("intergen.router.glass.emit") as emit:
-            end, _ = _web_turn(router, TURN39_DRAFT,
+            end, _ = _web_turn(router, TURN39_OFFER,
                                user="so, are you going to install it?")
         self.assertEqual(len(seen), 1)
         note = seen[0][-1].content
@@ -1176,7 +1183,7 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
         # whether a regeneration may deny a capability is not this screen's
         # question.
         result, decisions, regenerations, _ = self._both_floors(
-            TURN39_DRAFT, TURN39_REGEN, TURN39_USER, ())
+            TURN39_OFFER, TURN39_REGEN, TURN39_USER, ())
         self.assertEqual(decisions, [
             ("claim_screen", "clean", None),
             ("state_claim_screen", "clean", None),

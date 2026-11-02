@@ -104,6 +104,31 @@ class TheScreenReadsTheTableTheCodeDerives(unittest.TestCase):
                     with self.subTest(tool=tool, act=act, text=text):
                         self.assertEqual(_verdict(text), "violation")
 
+    def test_every_act_s_future_form_is_read_by_the_offer_screen(self):
+        from intergen.tool_acts import TOOL_ACTS
+        for tool, (noun, acts) in TOOL_ACTS.items():
+            for act, verb, _, _, _ in acts:
+                for text in (f"First, I'll {verb} the {noun}.",
+                             f"I will {verb} the {noun} now."):
+                    with self.subTest(tool=tool, act=act, text=text):
+                        self.assertEqual(safety.screen_model_text_offer(
+                            text, dispatched=False, code_offer_staged=False)[0],
+                            "violation")
+
+    def test_an_act_that_changes_the_system_is_read_with_any_object(self):
+        from intergen.tool_acts import TOOL_ACTS
+        for tool, (_, acts) in TOOL_ACTS.items():
+            for act, verb, _, _, changes in acts:
+                if not changes:
+                    continue
+                for text in (f"Let me {verb} it.", f"Let me {verb} htop for you.",
+                             f"I'll {verb} it."):
+                    with self.subTest(tool=tool, act=act, text=text):
+                        self.assertIn("violation", (
+                            _verdict(text), safety.screen_model_text_offer(
+                                text, dispatched=False,
+                                code_offer_staged=False)[0]))
+
     def test_a_check_of_every_unit_the_router_knows_is_caught(self):
         from intergen.tool_acts import UNITS
         for unit in UNITS:

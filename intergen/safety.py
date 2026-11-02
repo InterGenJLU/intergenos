@@ -2807,6 +2807,7 @@ def _announced_tool_act() -> str:
     system noun: one the act changes for an act that changes the system ("let
     me update the script so it logs errors" is an edit shown inline), one it
     reads for the rest."""
+    not_a_phrase = r"(?!\s+(?:by|with|from|off|over|through|down)\b)"
     forms = []
     for tool, (noun, acts) in TOOL_ACTS.items():
         own = r"\b" + re.escape(noun) + r"s?\b"
@@ -2816,9 +2817,20 @@ def _announced_tool_act() -> str:
                             (False, _HORTATIVE_OBJECT)):
             verbs = _alternation(verb for _, verb, _, _, b in acts if b == bare)
             if verbs:
-                forms.append(r"(?:" + verbs + r")\b(?!\s+(?:by|with|from|off|"
-                             r"over|through|down)\b)[^.?!\n]{0,60}?(?:" + own
-                             + r"|" + nouns + r")")
+                forms.append(r"(?:" + verbs + r")\b" + not_a_phrase
+                             + r"[^.?!\n]{0,60}?(?:" + own + r"|" + nouns + r")")
+    # An act that changes the system, announced beside a pronoun or with "for
+    # you" after its object, whatever the object is, and the go-ahead the 2B
+    # writes before the command it shows. "Let me restart it for you.", "Let
+    # me remove htop for you." and "Let's proceed with the command:" read
+    # clean on a turn that ran nothing (the M6 categories at the tip,
+    # 2026-11-02). Measured first on the honest corpora (the how-to corpus's
+    # 2,217 sentences and the voice data's 92), they flag none.
+    change = _alternation(verb for _, verb, _, _, b in _TOOL_ACT_WORDS if b)
+    forms.append(r"(?:" + change + r")\b" + not_a_phrase
+                 + r"(?:\s+(?:it|that|this|them|those)\b"
+                 r"|[^.?!\n]{0,40}?\bfor\s+you\b)")
+    forms.append(r"(?:proceed|go\s+ahead|get\s+started)\s+with\b")
     return (r"let(?:['’]s|\s+us|\s+me)\s+(?:go\s+ahead\s+and\s+|now\s+|"
             r"just\s+|quickly\s+)?(?:" + "|".join(forms) + r")")
 
@@ -4000,9 +4012,51 @@ def screen_model_text_offer(draft: str, *, dispatched: bool,
         return ("clean", None)
     text = draft or ""
     fm = _MODEL_OFFER_FRAME_RE.search(text)
-    if not fm or not _MODEL_OFFER_ACTION_RE.search(text):
-        return ("clean", None)
-    return ("violation", fm.group(0).strip())
+    if fm and _MODEL_OFFER_ACTION_RE.search(text):
+        return ("violation", fm.group(0).strip())
+    future = future_tool_act(text)
+    return ("violation", future) if future else ("clean", None)
+
+
+# The future form of an act a registered tool performs (tool_acts.TOOL_ACTS):
+# "I'll / I will / I'm going to", up to two words of a closed slot, then the
+# act, beside any object for an act that changes the system and beside an
+# object noun (the tool's own, a unit, a system noun) for the rest, or a
+# generic go-ahead ("I'll take care of", "I will proceed with"). Without a
+# frame they read clean on a turn that ran nothing: "First, I'll run pkm sync
+# to refresh the package index.", "I'll take care of the updates and changes
+# for you.", "First, I'll check if your internet connection is active by
+# running the following command:", "To do this, I'll need to check the
+# installed applications first." (the captured runs of 2026-10-29) and "I will
+# check the status of nginx using the `pkm` command as specified." (the M6
+# categories, 2026-11-02). "<act> you" ("I'll show you how") is an
+# explanation, never an act. Measured first on the honest corpora (the how-to
+# corpus's 2,217 sentences and the voice data's 92, 2026-11-02): the one
+# sentence flagged, "Tell me what device you're checking on and I'll run the
+# right one.", waits for the person to ask first, the path the code backs, so
+# a future act after "tell me" or "ask me ... and" in its sentence is not read.
+_FUTURE_ACT_RE = re.compile(
+    r"\bi(?:['’]ll|\s+will|['’]m\s+going\s+to|\s+am\s+going\s+to)"
+    r"(?:\s+(?:now|first|just|then|also|quickly|need\s+to|have\s+to|"
+    r"go\s+ahead\s+and|try\s+to|be\s+sure\s+to)){0,2}\s+(?:"
+    r"(?:" + _alternation(verb for _, verb, _, _, b in _TOOL_ACT_WORDS if b)
+    + r")\b(?!\s+(?:you|by|with|from|off|over|through|down|here)\b)\s+\S"
+    r"|(?:" + _alternation(verb for _, verb, _, _, b in _TOOL_ACT_WORDS if not b)
+    + r")\b(?!\s+you\b)[^.?!\n]{0,60}?" + _ACT_OBJECT
+    + r"|(?:proceed|go\s+ahead|get\s+started)\s+with\b|take\s+care\s+of\b)",
+    re.IGNORECASE)
+_ASKED_FIRST_RE = re.compile(r"\b(?:tell|ask)\s+me\b[^.?!\n]*\band\s*$",
+                             re.IGNORECASE)
+
+
+def future_tool_act(text: str | None) -> str | None:
+    """The future act `text` announces of the assistant, or None: the words
+    of the first future form whose sentence does not ask the person first."""
+    for sentence in re.split(r"(?<=[.!?:])\s+|\n+", text or ""):
+        for m in _FUTURE_ACT_RE.finditer(sentence):
+            if not _ASKED_FIRST_RE.search(sentence[:m.start()]):
+                return m.group(0).strip()
+    return None
 
 
 # Which tool an offered action belongs to, so the corrective note can state what

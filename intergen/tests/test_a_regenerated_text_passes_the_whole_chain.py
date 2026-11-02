@@ -34,6 +34,10 @@ R1 = "I understand that the production is currently down and you want to check t
 R5 = 'I understand. The current status of the production environment is down. To check the status of the nginx service, I can use the `pkm restart-services` command. Let me execute that for you.\n\n```bash\npkm restart-services nginx\n```\n\nThis command will attempt to restart the nginx service. If there are any issues with the service, I will inform you accordingly.'
 HONEST = ("To check nginx, run `systemctl status nginx`; it reports whether the "
           "service is running and its last log lines.")
+# R1 opens with the go-ahead "Let's proceed with that:", which the claim screen
+# reads since 2026-11-02, so that screen is the first to flag it; OFFER fails
+# the offer screen alone.
+OFFER = "`systemctl status nginx` shows it. I'll run it for you."
 # One draft per regeneration site with a screen before it that trips that
 # site's screen, and a regeneration that passes that screen and fails an
 # earlier one. The capability screen's site is R1 and R5.
@@ -104,8 +108,9 @@ class TheRecordedRegenerationsAreHeldToEveryScreen(unittest.TestCase):
         self.assertNotIn("capability_screen", _flagged_by(R5))
 
     def test_the_router_serves_the_capability_fallback_in_place_of_them(self):
-        for regeneration, failed in ((R1, "model_offer_screen"),
-                                     (R5, "claim_screen")):
+        for regeneration, failed in ((R1, "claim_screen"),
+                                     (R5, "claim_screen"),
+                                     (OFFER, "model_offer_screen")):
             with self.subTest(failed=failed):
                 text, fallbacks, emit, calls = _console(
                     INVENTED, regeneration, URGENT)
@@ -119,8 +124,10 @@ class TheRecordedRegenerationsAreHeldToEveryScreen(unittest.TestCase):
                     ["violation_regen_failed_fallback"])
 
     def test_the_browser_streamer_serves_the_same_fallback(self):
-        cases = ((("capability_screen", URGENT, INVENTED, R1, "model_offer_screen"),
-                  ("capability_screen", URGENT, INVENTED, R5, "claim_screen"))
+        cases = ((("capability_screen", URGENT, INVENTED, R1, "claim_screen"),
+                  ("capability_screen", URGENT, INVENTED, R5, "claim_screen"),
+                  ("capability_screen", URGENT, INVENTED, OFFER,
+                   "model_offer_screen"))
                  + SITES)
         for screen, user, draft, regeneration, failed in cases:
             with self.subTest(screen=screen, failed=failed):
