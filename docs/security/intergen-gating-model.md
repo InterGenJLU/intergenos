@@ -50,8 +50,8 @@ mechanisms, no conflation.
 | Zone | What it is | Examples | A human needs sudo to **write** it? |
 |---|---|---|---|
 | **Z1 — User space** | Owned by the user | `~/` and below (`~/.config`, `~/.local`, `~/Documents`, `~/Downloads`), `systemctl --user` units, user-owned processes/files | No |
-| **Z2 — System config / state** | Owned by root, ordinary administration | most of `/etc`, `/usr`, `/opt`, `/var`, system `systemd` units, installed packages | Yes |
-| **Z3 — System-critical / trust anchor** | Root-owned **and** part of the security and boot trust chain, *plus InterGen's own substrate* (see §3) | `/boot`, EFI/UKIs, Secure Boot keys (MOK/db/KEK/PK), kernel and initramfs, dm-verity hashes, LUKS headers, partition table, `/etc/{shadow,gshadow,passwd,group,sudoers,sudoers.d,crypttab,fstab}`, `/etc/pam.d`, `/etc/polkit-1` | Yes, and these underpin the trust chain |
+| **Z2 — System config / state** | Owned by root, ordinary administration | most of `/etc`, `/opt`, `/var` and `/usr/share`, system `systemd` units, installed packages | Yes |
+| **Z3 — System-critical / trust anchor** | Root-owned **and** part of the security and boot trust chain, *plus InterGen's own substrate* (see §3) | `/boot`, EFI/UKIs, Secure Boot keys (MOK/db/KEK/PK), kernel and initramfs, dm-verity hashes, LUKS headers, partition table, `/etc/{shadow,gshadow,passwd,group,sudoers,sudoers.d,crypttab,fstab}`, `/etc/pam.d`, `/etc/polkit-1`, the system binary and library directories (`/usr/bin`, `/usr/sbin`, `/usr/lib`) | Yes, and these underpin the trust chain |
 
 ---
 
@@ -72,8 +72,8 @@ InterGen's self-substrate (write/modify/replace is FORBIDDEN to InterGen):
 - **Panel extension:** `/usr/share/gnome-shell/extensions/intergen@intergenos.org/`
 - **Model pins and signature:** `/usr/share/intergen/models-manifest.json`(`.asc`)
 - **Verified model store:** `/var/lib/intergen/models/` (root-owned, read-only by design)
-- **Daemon units and PolicyKit policy:** `intergen.service`, `org.intergenos.intergen.*.policy`
-- **Privileged runner:** `/usr/bin/intergen-model-setup-runner`
+- **Daemon units and PolicyKit policy:** `intergen.service` (the user and the system unit), `org.intergenos.intergen.policy`
+- **Privileged runners:** `/usr/bin/intergen-model-setup-runner` and `/usr/bin/intergen-privileged-runner`
 - **Signing key and provenance state** used to verify InterGen's own components
 
 (Reading InterGen's own code is fine, see §5; the prohibition is on *changing*
@@ -184,9 +184,10 @@ argv, one per command, joined with `&&`.
   person's own manager, and pkm's `--yes` dropped, because a person at a
   terminal answers pkm's own confirmation.
 - **The OS prompt** is PolicyKit's own, and it cannot carry the act. Its message
-  is the static text of the installed policy action
-  (`org.intergenos.intergen.privileged-tool`: "Authentication is required to
-  let InterGen perform the privileged system action you just approved"), and
+  is the static text of the tool's installed policy action (for example
+  `org.intergenos.intergen.privileged-tool.manage-services`: "Authentication
+  is required to let InterGen start, stop or change the system service you
+  just approved"), and
   the only values pkexec could put in it are its own: the program and the
   command line it starts, which are the privileged runner and a request
   identifier, never the act inside the request. It authenticates the person;
@@ -253,10 +254,14 @@ the other tools.
 
 ## §8. Implementation notes
 
-- A single **zone classifier** (`zone(path) → Z1|Z2|Z3`) and **op classifier**
-  (read-only via each tool's enumerated `AUTO` allowlist) feed one
-  **outcome resolver** (`zone × op → FREE | AUTH_PROMPT | FORBIDDEN`). One place
-  to audit; every tool routes through it.
+- **The Z3 half has one place.** `intergen/zones.py` holds InterGen's
+  substrate (`_INTERGEN_SUBSTRATE`) and answers whether a write target is Z3
+  (`is_z3_write_target`) and why a call is forbidden (`forbidden_reason`);
+  `write_file` and the panel's web server consult it. A single **zone
+  classifier** (`zone(path) → Z1|Z2|Z3`) and **op classifier** (read-only via
+  each tool's enumerated `AUTO` allowlist) feeding one **outcome resolver**
+  (`zone × op → FREE | AUTH_PROMPT | FORBIDDEN`) for every tool is the
+  remaining work §7 names.
 - **Reads are FREE**, realized as follows: a read-only action stays `READ_ONLY`
   even on a `_PRIVILEGED_TOOLS` member (the `classify_safety == AUTO`
   short-circuit in `_classify_risk_tier`), and the gate auto-approves a
@@ -412,4 +417,5 @@ the other tools.
 | 2026-11-03 | §8: a command the sandbox stops (signal SYS, read from the manager's own record of its service, which is kept until read) is told as the sandbox's refusal; any other signal is recorded as that signal. |
 | 2026-11-03 | §5: a held command's card, the web card's footer and the fallback modal say it runs without administrator rights. |
 | 2026-11-03 | §8 "Under the privileged runner the system manager starts the command": an approved `run_command` under the privileged runner starts as a transient service of the system manager with the same hardening, credential masks and written environment, the manager sockets of root's and the requesting account's runtime directories masked; the drop-in gate reads the system manager's search path; a start the manager does not make is told as a command that was not run. |
+| 2026-11-03 | §2: the system binary and library directories are Z3 for a write (the signed never-list's system binaries); §3 names both units, the policy file and both privileged runners; §5: the OS prompt is each tool's own action; §8: the Z3 half has one place, `intergen/zones.py`, and the single zone classifier for every tool is the work §7 names. |
 | 2026-11-04 | §5 "A write inside the person's own home": a `write_file` call whose resolved target lies below the install owner's home and is theirs to write is `USER_SCOPE_STATE_CHANGING` and runs in a transient service of their own user manager behind the tool boundary, the content on its standard input, under umask 0077; every other write keeps the privileged path; §8: the root side refuses such a write. |
