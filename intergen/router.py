@@ -676,10 +676,12 @@ def _package_name_after(parts: "list[str]", idx: int) -> str:
     "install package vlc" → vlc; "install it" → it (a referent, for the caller
     to resolve). Articles and kind nouns ahead of the name are the sentence's;
     the name is the first token that is neither, with the sentence's trailing
-    punctuation stripped. Nothing after the verb → "".
+    punctuation stripped, and the backticks of a command the person quoted
+    ("run `pkm install steam` for me" → steam, never "steam`"). Nothing after
+    the verb → "".
     """
     for tok in parts[idx + 1:]:
-        word = tok.strip(".,;:!?'\"").rstrip("-")
+        word = tok.strip(".,;:!?'\"`").rstrip("-")
         if not word or word.lower() in _PACKAGE_NAME_SKIP:
             continue
         return word
