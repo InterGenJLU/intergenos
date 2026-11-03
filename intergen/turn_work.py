@@ -34,7 +34,7 @@ import math
 import threading
 import time
 from dataclasses import dataclass
-from typing import Iterator
+from typing import Callable, Iterator
 
 # The parts of a tool's work a mark can name.
 RUN = "run"              # the tool itself
@@ -74,11 +74,12 @@ class WorkUnderWay:
 class TurnWork:
     """The marks of one turn's work under way, innermost last."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_change: Callable[[], None] | None = None) -> None:
         self._lock = threading.Lock()
         self._marks: list[WorkUnderWay] = []
         self._accounted_at = time.monotonic()
         self._bounded_s = 0.0
+        self._on_change = on_change
 
     def _account(self, now: float) -> None:
         """Count each interval once, against the innermost part's limit."""
@@ -119,13 +120,17 @@ class TurnWork:
                 started=now,
                 bound_s=None if bound_s is None else float(bound_s))
             self._marks.append(mark)
-            return mark
+        if self._on_change is not None:
+            self._on_change()
+        return mark
 
     def _leave(self, mark: WorkUnderWay) -> None:
         with self._lock:
             self._account(time.monotonic())
             # By identity: two parts begun in the same instant compare equal.
             self._marks = [m for m in self._marks if m is not mark]
+        if self._on_change is not None:
+            self._on_change()
 
 
 _TURN_WORK: "contextvars.ContextVar[TurnWork | None]" = contextvars.ContextVar(

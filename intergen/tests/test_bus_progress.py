@@ -121,3 +121,19 @@ def test_server_progress_is_sent_only_to_its_caller_and_unbound():
     assert "tool" not in seen[-1][2]
     with turn_work.under_way("after", 5) as mark:
         assert mark is None
+
+
+def test_a_part_is_reported_before_work_begins_even_between_heartbeats():
+    seen = []
+
+    class Connection:
+        def emit_signal(self, destination, path, interface, member, parameters):
+            seen.append(json.loads(parameters.unpack()[1]))
+
+    def operation():
+        with turn_work.under_way("late_part", 5):
+            assert seen[-1].get("tool") == "late_part"
+        assert "tool" not in seen[-1]
+
+    with mock.patch.object(bus_progress, "PROGRESS_INTERVAL_S", 100):
+        bus_progress.serve(operation, Connection(), ":1.42", "request")

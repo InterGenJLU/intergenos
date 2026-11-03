@@ -31,21 +31,32 @@ def serve(operation, connection, sender: str, request_id: str):
     """
     from gi.repository import GLib
 
-    work = turn_work.TurnWork()
-    token = turn_work.bind(work)
     stopped = threading.Event()
+    report_lock = threading.Lock()
 
     def report():
-        mark, bounded_s, now = work.snapshot()
-        detail = {"bounded_s": bounded_s}
-        if mark is not None:
-            detail.update(tool=mark.tool, part=mark.part,
-                          elapsed_s=mark.elapsed_s(now),
-                          part_elapsed_s=now - mark.started,
-                          bound_s=mark.bound_s)
-        connection.emit_signal(
-            sender, OBJECT_PATH, BUS_NAME, SIGNAL,
-            GLib.Variant("(ss)", (request_id, json.dumps(detail))))
+        # A mark transition and the periodic reporter can run on different
+        # threads. Keep their readings and sends in the same order.
+        with report_lock:
+            mark, bounded_s, now = work.snapshot()
+            detail = {"bounded_s": bounded_s}
+            if mark is not None:
+                detail.update(tool=mark.tool, part=mark.part,
+                              elapsed_s=mark.elapsed_s(now),
+                              part_elapsed_s=now - mark.started,
+                              bound_s=mark.bound_s)
+            connection.emit_signal(
+                sender, OBJECT_PATH, BUS_NAME, SIGNAL,
+                GLib.Variant("(ss)", (request_id, json.dumps(detail))))
+
+    def changed():
+        try:
+            report()
+        except Exception:
+            log.exception("The question's work transition could not be sent")
+
+    work = turn_work.TurnWork(on_change=changed)
+    token = turn_work.bind(work)
 
     def report_until_done():
         while not stopped.wait(PROGRESS_INTERVAL_S):
