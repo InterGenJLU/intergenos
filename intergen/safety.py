@@ -4493,12 +4493,12 @@ def _check_invocation(tool: str, args: "list[str]", spec: "dict"
 # exists. A command named as the MEANS to an end is a capability claim with or
 # without a subcommand, and a subcommand's existence says nothing of the end.
 #
-# Read: the command, bare or with up to two subcommand words, after "use / run
-# / try / with ... to|for <purpose>", before "can / can be used to / lets you /
-# allows you to / helps you / is used to <purpose>", and after a fronted
-# purpose ("To <purpose>, you can use <command>"). A negated clause is not a
-# claim, and a first word that is not a real subcommand is the invocation
-# check's to judge.
+# Read: the command, bare or with up to two subcommand words and the options
+# written with them, after "use / run / try / with ... to|for <purpose>",
+# before "can / can be used to / lets you / allows you to / helps you / is used
+# to <purpose>", and after a fronted purpose ("To <purpose>, you can use
+# <command>"). A negated clause is not a claim, and a first word that is not a
+# real subcommand is the invocation check's to judge.
 #
 # The claim is judged only for a command whose capability the registry states
 # (capability_registry: the package manager's phrase), because that phrase is
@@ -4514,12 +4514,19 @@ def _check_invocation(tool: str, args: "list[str]", spec: "dict"
 # asserts that the command cannot do it: the note asks for a command only for
 # what it does, and the fallback says the claim could not be confirmed.
 _REGISTRY_TOOL_OF_COMMAND = {"pkm": "manage_packages"}
-# The command as a purpose names it: the tool (group 1), then up to two words
-# (group 2) that are not the frame's own ("command", "to"), in a code span or
-# not.
+# The command as a purpose names it: the tool (group 1), then (group 2) up to
+# two words that are not the frame's own ("command", "to"), with the options
+# written before, between and after them, in a code span or not. An option's
+# value is its "=" part or the word after it; which options take one is read
+# from the surface (_command_words), so the purpose after "Run `pkm upgrade
+# --all` to ..." is read, as the purpose after "Run `pkm upgrade` to ..." is.
+_PURPOSE_NOT_FRAME = (r"(?!(?:command|tool|utility|program|package|cli|to|for|"
+                      r"can|lets|allows|helps|is)\b)")
+_PURPOSE_OPTION = (r"(?:[ \t]+--?[a-z0-9][a-z0-9-]*(?:=[^\s`]+)?"
+                   r"(?:[ \t]+" + _PURPOSE_NOT_FRAME + r"[^\s`-][^\s`]*)?){0,4}")
 _PURPOSE_COMMAND = (
-    r"`?" + _TOOL_NAME + r"((?:[ \t]+(?!(?:command|tool|utility|program|"
-    r"package|cli|to|for|can|lets|allows|helps|is)\b)[a-z][a-z0-9-]*){0,2})`?"
+    r"`?" + _TOOL_NAME + r"(" + _PURPOSE_OPTION + r"(?:[ \t]+"
+    + _PURPOSE_NOT_FRAME + r"[a-z][a-z0-9-]*" + _PURPOSE_OPTION + r"){0,2})`?"
     r"(?![\w./\-(*'’])")
 _PURPOSE_AFTER_RE = re.compile(
     r"\b(?:use|run|try|using|with|via)\s+(?:the\s+)?" + _PURPOSE_COMMAND
@@ -4563,6 +4570,16 @@ _GUARD_PURPOSE_OF_SUBCOMMAND = {
 }
 _PURPOSE_MAX_WORDS = 12
 _PURPOSE_MARKER_RE = re.compile(r"^(\S+)((?: [a-z][a-z0-9-]*)*) \(to (.+)\)$")
+# "Up to date" is the state "update" names, so a purpose of bringing something
+# up to date names the registry phrase's "update" ("Run `pkm upgrade --all
+# --yes` to bring everything up to date").
+_UP_TO_DATE_RE = re.compile(r"\bup[\s-]+to[\s-]+date\b", re.IGNORECASE)
+# A purpose whose words after its verb are only words that point back ("Run
+# `pkm upgrade --all --yes` to apply them") names no end of its own: what it
+# points to is named elsewhere, so there is nothing in it to judge.
+_PURPOSE_POINTS_BACK_RE = re.compile(
+    r"^\S+(?:\s+(?:it|them|this|that|these|those|all|both|again|now))+$",
+    re.IGNORECASE)
 
 
 def _registry_phrase(tool: str) -> str | None:
@@ -4608,6 +4625,40 @@ def _subcommand_name(tool: str, word: str) -> str:
                  if word in (spec.get("aliases") or [])), word)
 
 
+def _command_words(tool: str, written: str) -> "list[str] | None":
+    """The words of `tool`'s command as a purpose names it (`written`, after
+    the tool): its subcommands and their arguments, each option left out with
+    the value it takes, as the surface records at the level each option is
+    written; or None when a word left is not one the purpose frame reads (a
+    path, a number)."""
+    spec = _tool_surface().get(tool) or {}
+    global_flags = _flag_table(spec.get("global_flags"))
+    flags = dict(global_flags)
+    level = spec.get("subcommands") or {}
+    words: list[str] = []
+    value_next = False
+    for token in written.split():
+        if value_next:
+            value_next = False
+            continue
+        if token.startswith("-"):
+            name, equals, _value = token.partition("=")
+            value_next = flags.get(name, False) and not equals
+            continue
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", token):
+            return None
+        words.append(token)
+        entry = level.get(token) or next(
+            (s for s in level.values() if token in (s.get("aliases") or [])),
+            None)
+        if entry is None:
+            level = {}  # an argument; the words after it are arguments too
+            continue
+        flags = {**global_flags, **_flag_table(entry.get("flags"))}
+        level = entry.get("subcommands") or {}
+    return words
+
+
 def _content_words(text: str) -> "set[str]":
     return {w for w in re.findall(r"[a-z]{5,}", text.lower())
             if w not in _DESCRIPTION_GENERIC}
@@ -4643,8 +4694,8 @@ def _purpose_is_served(tool: str, purpose: str, words: "list[str]" = (),
     on and that it removes it (`pkm cache clean`);
     a word of the capability guard's stated purpose of the named subcommand in
     any of its forms ("refresh" for "refreshes"); or a word of the named
-    subcommand's description."""
-    low = purpose.lower()
+    subcommand's description. "Up to date" reads as "update"."""
+    low = _UP_TO_DATE_RE.sub("update", purpose.lower())
     phrase = [w.rstrip("s") for w in
               re.findall(r"[a-z]{4,}", (_registry_phrase(tool) or "").lower())
               if w != "and"]
@@ -4687,11 +4738,14 @@ def _unserved_purpose(text: str) -> str | None:
                    for m in rx.finditer(text))
     fronted_first = [(m.start(), m.end(), m.group(1), m.group(2), m.group(3))
                      for m in _PURPOSE_FRONTED_RE.finditer(text)]
-    found = [(start, end, fronted, tool.lower(), words.lower().split())
-             for start, end, fronted, tool, words in named + fronted_first]
+    found = [(start, end, fronted, tool.lower(), written.lower())
+             for start, end, fronted, tool, written in named + fronted_first]
     low = _lower_keeping_offsets(text)
-    for start, end, fronted, tool, words in found:
+    for start, end, fronted, tool, written in found:
         if tool not in _REGISTRY_TOOL_OF_COMMAND:
+            continue
+        words = _command_words(tool, written)
+        if words is None:
             continue
         # Read from the last sentence end in the 48 characters before the
         # purpose, through its end.
@@ -4708,8 +4762,9 @@ def _unserved_purpose(text: str) -> str | None:
             stop = _PURPOSE_END_RE.search(rest)
             fronted = rest[:stop.start() if stop else len(rest)]
         purpose = _purpose_text(fronted)
-        if purpose and not _purpose_is_served(tool, purpose, words,
-                                              description):
+        if not purpose or _PURPOSE_POINTS_BACK_RE.match(purpose):
+            continue
+        if not _purpose_is_served(tool, purpose, words, description):
             return f"{' '.join([tool, *words])} (to {purpose})"
     return None
 
