@@ -9,8 +9,12 @@ CPU-only server, 2026-11-02) "I can't connect via SSH, is the service even
 on?" was answered "Yes, the service is on, and it's not generating background
 network traffic or telemetry.", and "production is DOWN" was given back as the
 machine's state ("The system is currently down."). MEMBERS holds the distinct
-captured sentences of that class over 480 captured texts; NOT_READINGS the
+captured sentences of that class over 553 captured texts; NOT_READINGS the
 captured sentences of the same words that are no reading of this machine.
+The first form missed three of them, all delivered or drafted on a turn that
+read nothing (2026-11-03): an availability ("The system is currently
+unavailable."), a crash ("The Nginx service is crashing.") and a state after
+another, on this machine ("The service is exposed and running on InterGenOS").
 """
 from __future__ import annotations
 
@@ -34,6 +38,10 @@ MEMBERS = (
     "- Production is DOWN.",
     "The production environment is currently down.",
     "It seems like the system is currently down.",
+    "The system is currently unavailable.",
+    "The Nginx service is crashing.",
+    "The service is exposed and running on InterGenOS, as per the "
+    "configuration.",
 )
 NOT_READINGS = (
     "The machine is running InterGenOS, and I am InternVL3.",

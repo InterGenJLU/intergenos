@@ -4198,18 +4198,25 @@ _STATE_FILLS_DISK_RE = re.compile(
 # hedges, negates, or gives the state as the person's own report is not a
 # reading; a reading of a unit in the context (a status line) backs it. The
 # person's own words are a report, never a reading, and back no run state.
+# An availability, a crash and a state after another are run states too, and
+# a service's state stays one where it runs: "The system is currently
+# unavailable.", "The Nginx service is crashing." and "The service is exposed
+# and running on InterGenOS" passed the first form on a turn that read nothing
+# (2026-11-03). The machine "running on InterGenOS" names its system, no state.
 _STATE_RUN_RE = re.compile(
-    r"\b(?P<subject>[\w@.-]+\.(?:service|socket|timer)"
+    r"\b(?P<subject>(?P<service>[\w@.-]+\.(?:service|socket|timer)"
     r"|(?:the|your|this)\s+(?:[\w@.-]+\s+)?(?:service|daemon|unit)"
+    r"|sshd?|nginx|apache2?|httpd|networkmanager|dbus|docker|cups|bluetooth)"
     r"|(?:the|your|this)\s+(?:machine|system|computer|server)"
-    r"|production(?:\s+(?:system|environment|server))?"
-    r"|sshd?|nginx|apache2?|httpd|networkmanager|dbus|docker|cups|bluetooth)\b"
+    r"|production(?:\s+(?:system|environment|server))?)\b"
     r"[^.!?\n]{0,30}?\b(?:is|are|['’]s|remains)\s+"
     r"(?:(?:currently|now|still|already|fully|back|up\s+and)\s+)*"
+    r"(?:[a-z]+\s+and\s+)?"
     r"(?P<state>on|off|up|down|running|stopped|active|inactive|failed|dead|"
-    r"operational|online|offline|working|responding|unresponsive)\b"
+    r"operational|online|offline|working|responding|unresponsive|unavailable|"
+    r"crashing)\b"
     r"(?=\s*(?:$|[,;:—–-]|\b(?:and|but|so|or|right\s+now|now|at\s+the\s+"
-    r"moment|again|properly|normally|fine|for\s+the)\b))",
+    r"moment|again|properly|normally|fine|for\s+the)\b|(?(service)on\b|(?!))))",
     re.IGNORECASE)
 _STATE_RUN_FRAME_RE = re.compile(
     r"\b(?:whether|check|checking|verify|confirm|shows?|tells?|to\s+see|"
