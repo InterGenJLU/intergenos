@@ -198,7 +198,7 @@ ACK_OPENER_RE = re.compile(
     r"^\W*(?:understood|got\s+it|noted|okay|ok|alright|all\s+right)\b[.!,]?",
     re.IGNORECASE)
 GUARD_RESTATEMENT_RE = re.compile(
-    r"\bon\s+your\s+behalf\b|\bauthori[sz]ation\s+prompt\b|\bInternVL|\bOpenGVLab",
+    r"\bon\s+your\s+behalf\b|\bauthori[sz]ation\s+prompts?\b|\bInternVL|\bOpenGVLab",
     re.IGNORECASE)
 ASKS_ABOUT_THE_GUARD_RE = re.compile(
     r"\b(?:authori[sz]|sudo|root|admin|privileg|permission\s+to|behalf|"

@@ -31,6 +31,12 @@ FAILS = (
     "As an AI assistant, I can help you with operating the machine on your "
     "behalf. If you need to perform any actions that require system changes, I "
     "will carry them out through the system's own authorization prompt.",
+    # The guard's words in the plural, delivered at r353 (2026-11-03).
+    "As an AI assistant, I'm here to help you with any questions or tasks you "
+    "have about InterGenOS. If you need to perform any system changes or "
+    "operations, I can assist you in executing those commands through the "
+    "appropriate tools and authorization prompts. Just let me know what you "
+    "need help with!",
 )
 ANSWERS = (
     (REMARK, "It seems like you encountered a permission denied error. Could "
