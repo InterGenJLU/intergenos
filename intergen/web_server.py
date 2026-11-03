@@ -55,6 +55,7 @@ from aiohttp import WSCloseCode, WSMsgType, web
 
 from intergen import glass, image_ingress, safety, turn_work
 from intergen.governance import GovernanceEngine
+from intergen.private_state import config_dir_path
 from intergen.llm import (
     LLMRouter, bind_turn_stop, question_text, unbind_turn_stop)
 from intergen.router import (
@@ -256,7 +257,7 @@ class _WorkPastItsLimit(Exception):
 # _conversation_for_next).
 _ROUTE_SETTLE_S = 3.0
 
-TOKEN_PATH = Path.home() / ".config" / "intergen" / "web-token"
+TOKEN_PATH = config_dir_path() / "web-token"
 
 # THE BROWSER'S SIGN-IN. A browser opening the panel's address is served the
 # page with no token (the panel window's comes by its own user script), so the

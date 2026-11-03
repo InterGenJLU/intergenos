@@ -76,7 +76,7 @@ def test_the_writers_resolve_into_the_cases_directory(tmp_path_factory):
     assert _inside(glass.default_glass_path(), root / "state")
     assert _inside(private_state.state_dir_path(), root / "state")
     assert _inside(private_state.data_dir_path(), root / "data")
-    assert _inside(private_state.config_dir_path(), root / "config")
+    assert _inside(private_state.config_dir_path(), root / "home")
     assert _inside(private_state.cache_dir_path(), root / "cache")
     assert Path.home() == root / "home"
 

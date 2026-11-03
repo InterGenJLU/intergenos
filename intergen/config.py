@@ -22,6 +22,7 @@ from typing import Any
 from intergen.private_state import (
     PrivateFileHandler,
     PrivateRotatingFileHandler,
+    config_dir_path,
     private_dir,
     state_dir_path,
 )
@@ -29,7 +30,7 @@ from intergen.private_state import (
 logger = logging.getLogger(__name__)
 
 _SYSTEM_CONFIG = Path("/etc/intergen/config.yml")
-_USER_CONFIG = Path.home() / ".config" / "intergen" / "config.yml"
+_USER_CONFIG = config_dir_path() / "config.yml"
 
 _DEFAULTS = {
     "llm": {

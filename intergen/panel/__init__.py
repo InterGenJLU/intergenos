@@ -33,7 +33,6 @@ import json
 import logging
 import signal
 import sys
-from pathlib import Path
 from typing import Any
 
 import gi
@@ -45,6 +44,7 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gtk, WebKit, Gdk, Gio, GLib  # noqa: E402
 
 from intergen.config import Config, panel_address, panel_netloc  # noqa: E402
+from intergen.private_state import config_dir_path  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +112,7 @@ class PanelWindow:
         self._drag_start_x = 0
         self._drag_start_y = 0
         self._monitor_geometry: tuple[int, int, int, int] = (0, 0, 1920, 1080)
-        self._prefs_path = Path.home() / ".config" / "intergen" / "panel.json"
+        self._prefs_path = config_dir_path() / "panel.json"
 
     # -- Gtk.Application callbacks -------------------------------------------
 
@@ -567,7 +567,7 @@ class PanelWindow:
 
     def _load_token(self) -> str | None:
         """Read the web auth token. Returns None if unavailable."""
-        token_path = Path.home() / ".config" / "intergen" / "web-token"
+        token_path = config_dir_path() / "web-token"
         try:
             if token_path.exists():
                 token = token_path.read_text().strip()
@@ -607,7 +607,7 @@ def _resolve_mode(argv: list[str] | None = None) -> str:
         return args.mode
     # Fall back to the config key, then to basic.
     try:
-        prefs_path = Path.home() / ".config" / "intergen" / "panel.json"
+        prefs_path = config_dir_path() / "panel.json"
         if prefs_path.exists():
             mode = json.loads(prefs_path.read_text()).get("mode")
             if mode in ("basic", "dock"):

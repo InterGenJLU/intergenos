@@ -13,16 +13,16 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from pathlib import Path
 from typing import Any, AsyncIterator
 
 import aiohttp
 
 from intergen.config import Config, panel_address, panel_netloc
+from intergen.private_state import config_dir_path
 
 logger = logging.getLogger(__name__)
 
-TOKEN_PATH = Path.home() / ".config" / "intergen" / "web-token"
+TOKEN_PATH = config_dir_path() / "web-token"
 RECONNECT_DELAYS = [1.0, 2.0, 4.0, 8.0, 16.0, 30.0]
 PING_INTERVAL = 30.0
 

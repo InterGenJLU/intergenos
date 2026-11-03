@@ -29,7 +29,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from intergen.private_state import data_dir_path, private_dir, private_write_text
+from intergen.private_state import (config_dir_path, data_dir_path, private_dir,
+                                     private_write_text)
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +93,7 @@ def _user_token_path() -> Path:
 # Default (current-user) locations; the generators below resolve the INVOKING
 # user at runtime via _invoking_user() so pkexec/sudo setup lands per-user files
 # in the caller's home, not root's.
-TOKEN_PATH = Path.home() / ".config" / "intergen" / "web-token"
+TOKEN_PATH = config_dir_path() / "web-token"
 # Where the daemon files conversations: the data home's sessions directory
 # (session_manager.SESSIONS_DIR), which the session manager creates itself.
 SESSIONS_DIR = data_dir_path() / "sessions"

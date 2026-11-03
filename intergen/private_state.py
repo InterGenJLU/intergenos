@@ -117,8 +117,20 @@ def data_dir_path() -> Path:
 
 
 def config_dir_path() -> Path:
-    """``$XDG_CONFIG_HOME/intergen`` (token, signing key). Not created."""
-    return _xdg_base("XDG_CONFIG_HOME", (".config",)) / _TREE_NAME
+    """``~/.config/intergen`` (the config file, the web token, the panel's
+    preferences; the dispatch signing key beside them). Not created.
+
+    Deliberately HOME's, whatever XDG_CONFIG_HOME says. Every guard over these
+    files is anchored there: the signed never-list's ``system_ai`` entry and
+    write_file's floor name ``~/.config/intergen/``, and the web token's secret
+    screen, the tool-process mask and the file boundary's descriptor check name
+    the token under the owning account's home (intergen.dispatch_token). The
+    privileged side takes that home from the password database, never from the
+    environment, so no guard on that side could follow a relocated config home.
+    A location an environment variable could move would take the files out from
+    under all five.
+    """
+    return Path.home() / ".config" / _TREE_NAME
 
 
 def cache_dir_path() -> Path:

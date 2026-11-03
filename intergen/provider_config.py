@@ -19,9 +19,9 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from intergen.private_state import private_dir
+from intergen.private_state import config_dir_path, private_dir
 
-_USER_CONFIG = Path.home() / ".config" / "intergen" / "config.yml"
+_USER_CONFIG = config_dir_path() / "config.yml"
 
 # The adapters the factory knows (intergen/cloud/factory.py). Surfaced to the
 # panel so the UI offers a closed set, and validated on write.
