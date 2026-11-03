@@ -26,11 +26,12 @@
 # module-cache lookup short-circuits to vendor/ and never reaches
 # proxy.golang.org. CGO is not required (gh is pure-Go).
 #
-# GOTOOLCHAIN=local: gh's go.mod declares `toolchain go1.26.4`, which would
-# otherwise make `go build` try to FETCH go1.26.4 over the network. Pinning
-# to local forces the in-tree go (packages/core/go = 1.26.4), which satisfies
-# the `go >= 1.26.0` floor. GH_VERSION is set so script/build.go's version()
-# does not fall back to `git describe` (the chroot has no .git tree).
+# GOTOOLCHAIN=local: gh's go.mod declares `toolchain go1.26.4`, and a go
+# older than that line would otherwise try to FETCH that toolchain over the
+# network. Pinning to local makes the build use the in-tree go
+# (packages/core/go) and never fetch one; the in-tree go satisfies the
+# `go 1.26.0` floor. GH_VERSION is set so script/build.go's version() does
+# not fall back to `git describe` (the chroot has no .git tree).
 
 BUILD_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 

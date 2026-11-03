@@ -28,8 +28,8 @@ chroot can compile `gh` without network access.
 
 `gh`'s `go.mod` declares `toolchain go1.26.4` but its language floor is
 `go 1.26.0`. `build.sh` sets `GOTOOLCHAIN=local` so the build uses the
-in-tree `packages/core/go` (1.26.4) instead of fetching a toolchain over
-the network. `CGO_ENABLED=0` → a pure-Go static binary.
+in-tree `packages/core/go` instead of fetching a toolchain over the
+network. `CGO_ENABLED=0` → a pure-Go static binary.
 
 ## Refresh procedure (manual, on demand)
 
