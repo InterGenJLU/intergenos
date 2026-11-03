@@ -307,6 +307,19 @@ class RowsAreReadFromTheMachinesData(unittest.TestCase):
                 self.assertEqual(
                     screened("Your system is running fine.", context), "violation")
 
+    def test_a_block_labelled_stale_is_still_the_machines_data(self):
+        """The state cache keeps an old reading and labels it with its age."""
+        label = ("Failed systemd units (systemctl --failed): [STALE — this reading "
+                 "is from 5 minutes ago; say so rather than presenting it as the "
+                 "current state]")
+        lead = "Current live system data for this machine (the ONLY source):\n\n"
+        for body, verdict in (("(none — all units are healthy)", "clean"),
+                              (FAILED, "violation")):
+            with self.subTest(body=body):
+                self.assertEqual(
+                    screened("Your system is running fine.",
+                             [f"{lead}{label}\n{body}"]), verdict)
+
     def test_prose_that_says_active_is_no_status_reading(self):
         """The wiki's own sentence (troubleshooting/service-hardware)."""
         sentence = ("AppArmor profiles ship active: on the default ISO "
