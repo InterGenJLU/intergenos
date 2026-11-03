@@ -377,7 +377,9 @@ def _register_manage_packages(matcher: SemanticMatcher) -> None:
             r"^is\s+there\s+" + PROGRAM_KIND_OBJECT,
         ],
         tool_name="manage_packages",
-        leading_forms={"checking": "check", "finding": "find"},
+        leading_forms={"checking": "check", "seeing": "see", "finding": "find",
+                       "getting": "get", "grabbing": "grab",
+                       "fetching": "fetch", "giving": "give"},
         read_forms={"updating": "update"},
     )
     matcher.register_intent(
@@ -587,8 +589,8 @@ def _register_web_search(matcher: SemanticMatcher) -> None:
         ],
         tool_name="web_search",
         leading_forms={"looking": "look", "finding": "find", "doing": "do",
-                       "performing": "perform", "making": "make",
-                       "showing": "show"},
+                       "running": "run", "performing": "perform",
+                       "making": "make", "showing": "show"},
         read_forms={"searching": "search"},
     )
     matcher.register_intent(
