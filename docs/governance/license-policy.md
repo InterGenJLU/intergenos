@@ -211,7 +211,7 @@ or component that enters the InterGenOS tree:
 ### 4.4 Project-incompatible
 
 - **Proprietary EULAs** for components shipped on the ISO — never
-  acceptable for default-installed packages. The closed-source
+  acceptable for default-installed packages. The
   helper-payload pattern (see § 6) is the only acceptable path
   for proprietary software, and it is **never** part of the
   default install.
@@ -261,10 +261,10 @@ metadata + on-disk LICENSE files, no manual list maintenance.
 
 ---
 
-## 6. Helper-payload policy (proprietary downstream)
+## 6. Helper-payload policy
 
 Some helper packages, each a recipe that declares a
-`payload_license:` field, exist to install proprietary software on
+`payload_license:` field, exist to install third-party software on
 user demand. These packages exist because users frequently want
 them, and because the alternative — silently leaving users to install
 proprietary software via vendor scripts that bypass all of our
@@ -281,7 +281,7 @@ The policy:
   redistribute the vendor's binary.
 - **The payload's license is declared separately.** Each helper
   `package.yml` declares a **`payload_license:`** field naming
-  the upstream EULA or terms-of-service that the user is accepting
+  the payload's upstream license that the user is accepting
   by running the helper.
 - **The user accepts the payload license before fetch.** Each
   helper's first install invocation displays a click-through (in
@@ -340,7 +340,7 @@ is required in the same change.
 See [`docs/legal/PATENTS.md`](../legal/PATENTS.md) for the user-facing
 patent posture.
 
-### 7.3 Proprietary-payload helpers (P-006)
+### 7.3 Download helpers (P-006)
 
 The helpers and their `payload_license:` values are the table in
 the coverage summary of
@@ -475,7 +475,7 @@ When adding a new package to InterGenOS, the author confirms:
    bundles or vendors dependencies (§ 8).
 3. ☐ The `build.sh` includes a step that extracts the upstream
    LICENSE file to `$DESTDIR/usr/share/licenses/<package>/`.
-4. ☐ For helper packages with proprietary payloads: the
+4. ☐ For download helpers: the
    `payload_license:` field is set, and a click-through acceptance
    gate is implemented in the helper's install path (§ 6).
 5. ☐ If the upstream is AGPL: the package is not wrapped as a

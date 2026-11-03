@@ -55,9 +55,9 @@ changes.
 Each entry lists the package name, the SPDX license expression
 declared by the package's `package.yml`, a one-line description,
 and the upstream homepage where applicable. For helper packages
-that fetch a proprietary payload at install time, the
-`payload_license:` field is shown separately — that is the EULA the
-user accepts when running the helper, distinct from the GPL-3
+that fetch a payload at install time, the `payload_license:`
+field is shown separately — that is the payload's license, which
+the user accepts when running the helper, distinct from the GPL-3
 license of the helper script itself.
 
 The full upstream LICENSE text of each shipped package is bundled
@@ -179,7 +179,7 @@ def main(check_only: bool = False) -> int:
     parts.append("")
 
     if payload_helpers:
-        parts.append("**Helpers with proprietary payloads:**\n")
+        parts.append("**Helpers that fetch a payload at install time:**\n")
         parts.append(
             "| Helper | Helper license | Payload license (user-accepted) |"
         )

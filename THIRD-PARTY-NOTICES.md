@@ -10,9 +10,9 @@ changes.
 Each entry lists the package name, the SPDX license expression
 declared by the package's `package.yml`, a one-line description,
 and the upstream homepage where applicable. For helper packages
-that fetch a proprietary payload at install time, the
-`payload_license:` field is shown separately — that is the EULA the
-user accepts when running the helper, distinct from the GPL-3
+that fetch a payload at install time, the `payload_license:`
+field is shown separately — that is the payload's license, which
+the user accepts when running the helper, distinct from the GPL-3
 license of the helper script itself.
 
 The full upstream LICENSE text of each shipped package is bundled
@@ -68,7 +68,7 @@ The aggregate ships on the installed system at
 | `OFL-1.1` | 4 |
 | `ZPL-2.0 AND LGPL-2.1-or-later AND BSD-3-Clause` | 4 |
 
-**Helpers with proprietary payloads:**
+**Helpers that fetch a payload at install time:**
 
 | Helper | Helper license | Payload license (user-accepted) |
 |---|---|---|
