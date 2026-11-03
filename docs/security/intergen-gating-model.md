@@ -149,8 +149,21 @@ argv, one per command, joined with `&&`.
 - **A call that will be refused is refused before any card,** with its reason:
   an install or removal that names no package, a command line with a shell
   construct, a write to a relative path, a `daemon-reload` that names a unit,
-  an unknown unit. A card names the act as resolved: `sshd` for `ssh`, the
-  absolute path of a write, the manager's configuration for `daemon-reload`.
+  an unknown unit, a path under the assistant's own /tmp (below). A card names
+  the act as resolved: `sshd` for `ssh`, the absolute path of a write, the
+  manager's configuration for `daemon-reload`.
+- **The assistant's /tmp and /var/tmp are its own.** The daemon's unit and every
+  tool's service carry `PrivateTmp=yes`, so the /tmp and /var/tmp they see are
+  private ones, never the person's. A call that names a path under either is
+  refused before any card, in words that say so and point to a folder in the
+  home directory: any word of a `run_command` command, since a command's
+  service always has one (`safety.names_private_tmp`: the path itself, an
+  option's value, a value clustered onto a short option, a `file://` URL, and
+  a command line carried inside a word), and the path of `read_file`,
+  `analyze_file` and `write_file` while the assistant's own /tmp is private, as
+  its mount table says (`tool_process.in_the_assistants_tmp`, the path as asked
+  and as resolved). A write there would land in the person's /tmp, where the
+  assistant could not read it back.
 - **No raw argument dump.** A tool with no command line (`read_file`,
   `analyze_file`, `web_search`, `take_screenshot`) is shown as a fixed sentence
   naming its argument; an external handler as its name and the exact payload it
@@ -359,3 +372,4 @@ tools.
 | 2026-10-22 | §8 "The root side holds a named object before it opens it": the backup engine's own `chronicle.held_open` carries the contract to its user-data capture, scoped captures, diff and restore; a store is adopted and used only when no other account can change it; the greeter's layout sync holds the layout before it opens it, and the first-boot seed lands at the sync's modes. |
 | 2026-10-22 | §8 "The root side says what it did when it did not succeed": the privileged dispatcher ends every non-zero exit with one result line (the request, `executed`, `blocked`, `outcome`, `refusal`), and the registry reads it from the final line only and only for its own request, so a refusal made under the runner arrives as a refusal. |
 | 2026-11-03 | §5 and §8: a held command runs as root only when its act needs root; every other held command runs in the person's own process behind a card that says it runs as them and why it asks, and the root side refuses one that reaches it. |
+| 2026-11-03 | §5: the assistant's /tmp and /var/tmp are its own (`PrivateTmp=yes`), so a call naming a path under either is refused before any card in words that say so: any word of a command, and the path of `read_file`, `analyze_file` and `write_file` while the assistant's /tmp is private. |

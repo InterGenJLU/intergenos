@@ -15,7 +15,11 @@ unknown-command default. Per form: the act its program performs and whether
 that act needs root.
 
 * held (187): the act needs no root. Carded in all six cells, never through
-  the privileged runner; approved, it runs in the person's own process.
+  the privileged runner; approved, it runs in the person's own process. The 74
+  whose representative path is under /tmp are refused before any card instead,
+  since the /tmp a command sees is the assistant's own
+  (test_a_tool_says_what_its_sandbox_does); the card readings here are of the 113
+  that name no such path.
 * root (21): the act is root's own. It keeps the privileged runner and its
   administrator prompt in all six cells.
 * conditional (9): root only for a target that is the system's or another
@@ -61,6 +65,9 @@ with FORMS_TSV.open(encoding="utf-8", newline="") as _f:
     ROWS = list(csv.DictReader(_f, delimiter="\t"))
 BY_CLASS = {c: [r for r in ROWS if r["class"] == c]
             for c in ("held", "root", "conditional", "refused-or-free")}
+#: The held forms a card is drawn for: those that name no path under /tmp, which
+#: is the assistant's own and refused before any card.
+HELD_CARDED = [r for r in BY_CLASS["held"] if "/tmp/" not in r["form"]]
 HELD_COMMAND_SENTENCE = getattr(tool_registry, "HELD_COMMAND_SENTENCE", None)
 ADMIN_SENTENCE = ("This changes system software or settings and needs "
                   "administrator approval.")
@@ -155,7 +162,7 @@ def test_the_table_is_the_measured_class():
     assert {r["root_needed"] for r in BY_CLASS["conditional"]} == {"by-target"}
 
 
-@pytest.mark.parametrize("row", BY_CLASS["held"], ids=_ids(BY_CLASS["held"]))
+@pytest.mark.parametrize("row", HELD_CARDED, ids=_ids(HELD_CARDED))
 def test_a_held_form_is_carded_in_every_cell_and_never_reaches_the_runner(row, monkeypatch):
     tool = RunCommandTool()
     command = row["form"]
@@ -175,7 +182,7 @@ def test_a_held_form_is_carded_in_every_cell_and_never_reaches_the_runner(row, m
     assert rec.ran == [] and rec.privileged == []
 
 
-@pytest.mark.parametrize("row", BY_CLASS["held"], ids=_ids(BY_CLASS["held"]))
+@pytest.mark.parametrize("row", HELD_CARDED, ids=_ids(HELD_CARDED))
 def test_an_approved_held_form_runs_in_the_persons_own_process(row, monkeypatch):
     rec = _Recorders(monkeypatch, "allow_once")
     for ingress, declared in CELLS:
@@ -270,8 +277,8 @@ def test_a_form_refused_before_any_card_or_free_is_unchanged(row, monkeypatch):
     assert rec.cards == [] or tier == "auto"
 
 
-@pytest.mark.parametrize("row", BY_CLASS["held"] + BY_CLASS["root"],
-                         ids=_ids(BY_CLASS["held"] + BY_CLASS["root"]))
+@pytest.mark.parametrize("row", HELD_CARDED + BY_CLASS["root"],
+                         ids=_ids(HELD_CARDED + BY_CLASS["root"]))
 def test_the_card_says_what_the_form_does_and_where_it_runs(row):
     command = row["form"]
     tool = RunCommandTool()
@@ -295,8 +302,8 @@ def test_the_card_says_what_the_form_does_and_where_it_runs(row):
         assert tier_needs_admin(tier)
 
 
-@pytest.mark.parametrize("row", BY_CLASS["held"] + BY_CLASS["root"],
-                         ids=_ids(BY_CLASS["held"] + BY_CLASS["root"]))
+@pytest.mark.parametrize("row", HELD_CARDED + BY_CLASS["root"],
+                         ids=_ids(HELD_CARDED + BY_CLASS["root"]))
 def test_the_desktop_card_and_the_modal_say_where_the_form_runs(row, monkeypatch):
     # The decision the gate produced for the form, the request the daemon hands
     # the desktop card's program for it, and the copy the card and the fallback

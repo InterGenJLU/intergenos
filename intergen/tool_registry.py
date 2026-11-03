@@ -720,6 +720,15 @@ def describe_call(tool_call: "ToolCall",
                 "", (), root,
                 f"Could not parse the command (unbalanced quotes?): {exc}", True,
                 UNPARSEABLE_WORDS, "invalid_arguments")
+        from intergen.safety import names_private_tmp
+        named = names_private_tmp(words)
+        if named:
+            # A path under the assistant's own /tmp or /var/tmp names nothing
+            # the person sees: run_command's own refusal (its execute()), given
+            # here, before any card.
+            from intergen.tools.run_command import private_tmp_record
+            return ActDescription("", (), root, private_tmp_record(*named), False,
+                                  tool_process.PRIVATE_TMP_WORDS, "private_tmp")
         program = words[0]
         # Resolved as run_command's execute resolves it, in the person's process
         # and under the privileged runner alike: on the fixed TOOL_PATH, so the
@@ -749,6 +758,17 @@ def describe_call(tool_call: "ToolCall",
             target = dispatch_token.resolved_for_a_write(named)
         except Exception as exc:  # noqa: BLE001 — the tool's own refusal path
             return ActDescription("", (), root, f"{type(exc).__name__}: {exc}")
+        # The file would land in the person's /tmp, but the assistant reads only
+        # its own private one (tool_process.in_the_assistants_tmp): it could
+        # never read back or show what it wrote there.
+        directory = tool_process.in_the_assistants_tmp(named, target)
+        if directory:
+            return ActDescription(
+                "", (), root,
+                f"{target} is under {directory}, and the {directory} the "
+                f"assistant reads is its own private one, so it could not read "
+                f"back or show the file; nothing was proposed", False,
+                tool_process.PRIVATE_TMP_WORDS, "private_tmp")
         # The act as the tool will do it, from what is at the target now: a
         # card never says "if it exists" about a file the tool can see.
         size = len(str(args.get("content", "") or ""))
@@ -782,6 +802,21 @@ def describe_call(tool_call: "ToolCall",
         if args.get("create_dirs"):
             sentence += "; missing parent directories are created"
         return ActDescription(sentence + ".", (), root)
+    if name in ("read_file", "analyze_file"):
+        path_text = str(args.get("path", "") or "")
+        if path_text:
+            # The path as the tool resolves it (its execute()), and as asked:
+            # under the assistant's own /tmp or /var/tmp, it is not the file
+            # the person means, and the tool refuses it in the same words.
+            asked = os.path.abspath(os.path.expanduser(path_text))
+            directory = tool_process.in_the_assistants_tmp(asked, Path(asked).resolve())
+            if directory:
+                return ActDescription(
+                    "", (), root,
+                    f"{path_text!r} is under {directory}, and the {directory} "
+                    f"the assistant reads is its own private one, not the one "
+                    f"the person sees; nothing was proposed", False,
+                    tool_process.PRIVATE_TMP_WORDS, "private_tmp")
     sentence = _no_argv_sentence(name, args)
     if sentence is not None:
         return ActDescription(sentence, (), root)

@@ -1404,6 +1404,49 @@ def command_needs_root(command: str) -> bool:
     return classify_command(command, _root=found) is SafetyTier.CONFIRM and bool(found)
 
 
+def names_private_tmp(argv: list[str], _depth: int = 0) -> tuple[str, str] | None:
+    """(word, directory) for the first word of a command's argv that names a
+    path under /tmp or /var/tmp, or None.
+
+    A command's service has a /tmp and a /var/tmp of the assistant's own, never
+    the person's (tool_process.TOOL_TMP_IS_PRIVATE), so a path there that any
+    word names is one the person cannot see and the command cannot reach as
+    theirs. A word names one as the path itself, as an option's value after =
+    (or one of a list of them, split at =, : and ,, so an assignment carried
+    as a value is read too), as a value clustered onto a short option
+    (-o/tmp/x), or as a file:// URL; a word that carries a command
+    line of its own (sh -c, env -S, watch) is read the same way, word by word.
+    Read from the words alone (tool_process.under_private_tmp, no link
+    followed), so the description before a card and the executor give the same
+    answer. Whether the command is held, refused or free is classify_command's;
+    this asks only where its paths are."""
+    from intergen import tool_process
+    if not tool_process.TOOL_TMP_IS_PRIVATE:
+        return None
+    for word in argv:
+        candidates = [word]
+        if word.startswith("file://"):
+            candidates.append(word[len("file://"):])
+        _name, equals, value = word.partition("=")
+        if equals:
+            candidates += re.split(r"[=:,]", value)
+        if word.startswith("-") and not word.startswith("--") and "/" in word:
+            candidates.append(word[word.index("/"):])
+        for candidate in candidates:
+            directory = tool_process.under_private_tmp(candidate)
+            if directory:
+                return word, directory
+        if _depth < 3 and any(c.isspace() for c in word):
+            try:
+                inner = shlex.split(word)
+            except ValueError:
+                inner = word.split()
+            found = names_private_tmp(inner, _depth + 1)
+            if found:
+                return found
+    return None
+
+
 def classify_command(command: str, _piped: bool = False,
                      _egress: list[str] | None = None,
                      _root: list[str] | None = None) -> SafetyTier:

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -123,6 +124,23 @@ class ReadFileTool(BaseTool):
             )
 
         path = Path(path_str).expanduser().resolve()
+
+        # The /tmp and /var/tmp this process reads are the assistant's own when
+        # its unit gives it private ones (tool_process.in_the_assistants_tmp):
+        # a file there is not the person's, and "there is no file" would say it
+        # is absent from theirs. Refused before anything is read, as the card's
+        # refusal before review is (describe_call).
+        directory = tool_process.in_the_assistants_tmp(
+            os.path.abspath(os.path.expanduser(path_str)), path)
+        if directory:
+            return ToolResult(
+                call_id="", name=self.name,
+                content=(f"Not read: {str(path)!r} is under {directory}, and the "
+                         f"{directory} the assistant reads is its own private "
+                         f"one, not the one the person sees."),
+                success=False, executed=False, outcome="private_tmp",
+                refusal=tool_process.PRIVATE_TMP_WORDS,
+            )
 
         if not path.exists():
             return ToolResult(

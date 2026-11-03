@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -98,6 +99,20 @@ class AnalyzeFileTool(BaseTool):
             )
 
         path = Path(path_str).expanduser().resolve()
+
+        # As read_file: a path under the assistant's own /tmp or /var/tmp is not
+        # the person's file, so it is refused before anything is read.
+        directory = tool_process.in_the_assistants_tmp(
+            os.path.abspath(os.path.expanduser(path_str)), path)
+        if directory:
+            return ToolResult(
+                call_id="", name=self.name,
+                content=(f"Not analyzed: {str(path)!r} is under {directory}, and "
+                         f"the {directory} the assistant reads is its own private "
+                         f"one, not the one the person sees."),
+                success=False, executed=False, outcome="private_tmp",
+                refusal=tool_process.PRIVATE_TMP_WORDS,
+            )
 
         if not path.exists():
             return ToolResult(

@@ -44,6 +44,13 @@ test until it is added here). When the daemon itself runs as a service of the
 same manager, the tool's service joins its private /tmp, so a tool sees the
 /tmp it saw as the daemon's child.
 
+WHAT THE SANDBOX DOES IS SAID, NEVER LEFT TO SURPRISE. The /tmp and /var/tmp a
+tool's service sees are private ones of the assistant's, not the person's, so a
+call that names a path under either is refused before any card, in words that
+say so (PRIVATE_TMP_WORDS): a command naming one (run_command, any word of it),
+and a path a tool reads or writes in a process whose own /tmp is private
+(in_the_assistants_tmp).
+
 THE ENVIRONMENT IS WRITTEN HERE. A transient service inherits the user
 manager's environment block, which any process of the account can change
 without asking anyone, and the daemon's own environment came from the same
@@ -257,11 +264,103 @@ ACCOUNT_DATABASE_FILES = ("/etc/passwd", "/etc/group")
 #: from holding the daemon.
 CLIENT_GRACE_SECONDS = 10
 
+#: The directories PrivateTmp=yes makes private to a service: systemd mounts a
+#: /tmp and a /var/tmp of the unit's own over the machine's (systemd.exec(5),
+#: PrivateTmp=). The daemon's unit carries the line, and so does every tool's
+#: service (DAEMON_HARDENING).
+PRIVATE_TMP_DIRECTORIES = ("/tmp", "/var/tmp")
+
+#: True while a tool's service is given a private /tmp and /var/tmp, which is as
+#: long as DAEMON_HARDENING carries the line: a command naming a path under
+#: either is refused before it runs (run_command), so the refusal holds exactly
+#: as long as what it says does.
+TOOL_TMP_IS_PRIVATE = "PrivateTmp=yes" in DAEMON_HARDENING
+
+#: What a person is told when a call names a path under the assistant's own
+#: /tmp or /var/tmp (ToolResult.refusal): why, and what to use instead, and
+#: nothing of the call itself.
+PRIVATE_TMP_WORDS = (
+    "the assistant keeps out of /tmp and /var/tmp, because its sandbox gives it "
+    "a private /tmp and /var/tmp of its own: it cannot see what is in yours, and "
+    "could not show you or check anything it did there. Use a folder in your "
+    "home directory instead")
+
 _LINK_COUNTS_READ_BACK = False
 
 
 class ToolProcessNotStarted(RuntimeError):
     """The tool's process was not started, because the boundary could not be made."""
+
+
+def under_private_tmp(path: str,
+                      directories: tuple[str, ...] = PRIVATE_TMP_DIRECTORIES) -> str | None:
+    """The directory of `directories` that `path` is, or lies under, read from
+    its spelling alone; None for a relative path and for any other.
+
+    The path's repeated slashes and its . and .. components are collapsed
+    (os.path.normpath, a leading // read as /) and the result compared whole,
+    component by component: /var/./tmp/x and /usr/../tmp are under /var/tmp
+    and /tmp, and /tmpfiles is under neither. No link is followed here; a
+    caller that resolves its path asks this of the resolved path as well.
+    """
+    if not path.startswith("/"):
+        return None
+    spelled = os.path.normpath("/" + path.lstrip("/"))
+    for directory in directories:
+        if spelled == directory or spelled.startswith(directory + "/"):
+            return directory
+    return None
+
+
+def private_tmp_directories(mountinfo: str | None = None) -> tuple[str, ...]:
+    """The directories of PRIVATE_TMP_DIRECTORIES this process sees as private
+    ones of its own.
+
+    Read from this process's mount table (/proc/self/mountinfo, or `mountinfo`
+    as its text): a directory is private when its top mount is systemd's
+    PrivateTmp directory for a unit, a mount whose root ends in
+    systemd-private-<boot>-<unit>-<random>/tmp. Under the daemon's unit both
+    are; in a process started from a terminal neither is, and its /tmp is the
+    one the person sees. A table that cannot be read is taken to name both,
+    since the daemon's unit asks for both, and the reason is logged.
+    """
+    if mountinfo is None:
+        try:
+            mountinfo = Path("/proc/self/mountinfo").read_text(encoding="utf-8")
+        except OSError as exc:
+            logger.warning("this process's mount table could not be read (%s); "
+                           "its /tmp and /var/tmp are taken as private", exc)
+            return PRIVATE_TMP_DIRECTORIES
+    top: dict[str, str] = {}
+    for line in mountinfo.splitlines():
+        fields = line.split()
+        if len(fields) > 4 and fields[4] in PRIVATE_TMP_DIRECTORIES:
+            # A later line is a mount made over the earlier ones there.
+            top[fields[4]] = fields[3]
+    private = []
+    for directory in PRIVATE_TMP_DIRECTORIES:
+        parent, _, leaf = top.get(directory, "").rstrip("/").rpartition("/")
+        if leaf == "tmp" and parent.rpartition("/")[2].startswith("systemd-private-"):
+            private.append(directory)
+    return tuple(private)
+
+
+def in_the_assistants_tmp(*paths: object) -> str | None:
+    """The private directory (private_tmp_directories) that any of `paths`
+    names or lies under (under_private_tmp); None when this process has no
+    private one, or no path is under one.
+
+    Asked of a path a tool reads in this process (read_file, analyze_file), and
+    of a write's path (write_file), whose file the assistant could not read
+    back either, each as it was asked and as it resolves."""
+    directories = private_tmp_directories()
+    if not directories:
+        return None
+    for path in paths:
+        found = under_private_tmp(os.fspath(path), directories)
+        if found:
+            return found
+    return None
 
 
 def credential_paths() -> tuple[Path, ...]:

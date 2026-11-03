@@ -26,7 +26,7 @@ from typing import Any
 from intergen import tool_process
 from intergen.interfaces.tool import BaseTool
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
-from intergen.safety import classify_command
+from intergen.safety import classify_command, names_private_tmp
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +54,15 @@ SHELL_CONSTRUCT_WORDS = (
     "subshells and newlines. Ask for one plain command at a time")
 UNPARSEABLE_WORDS = ("the command could not be split into words (a quote left "
                      "open?)")
+
+
+def private_tmp_record(word: str, directory: str) -> str:
+    """The record of a command refused for naming a path under the assistant's
+    own /tmp or /var/tmp (names_private_tmp): its result's content, given before
+    any card (describe_call) and by execute alike."""
+    return (f"This command was not run: {word!r} names {directory}, and the "
+            f"{directory} a command sees here is the assistant's own private "
+            f"one, not the one the person sees.")
 
 # How long a command may run: the seconds it asks for, 30 when it asks for
 # none, never more than 300 (the schema's "timeout" parameter).
@@ -232,6 +241,24 @@ class RunCommandTool(BaseTool):
                 executed=False,
                 outcome="invalid_arguments",
                 refusal=EMPTY_COMMAND_WORDS,
+            )
+
+        # The /tmp and /var/tmp the command's service sees are the assistant's
+        # own (PrivateTmp, tool_process.TOOL_TMP_IS_PRIVATE), so a path there
+        # names nothing the person can see: refused before any process starts,
+        # in the words the refusal before the card uses (describe_call).
+        named = names_private_tmp(argv)
+        if named:
+            log.warning("Refused a command naming the assistant's own %s: %s",
+                        named[1], command)
+            return ToolResult(
+                call_id="",
+                name=self.name,
+                content=private_tmp_record(*named),
+                success=False,
+                executed=False,
+                outcome="private_tmp",
+                refusal=tool_process.PRIVATE_TMP_WORDS,
             )
 
         # The command runs as its own transient service, where the install's
