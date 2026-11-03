@@ -14,7 +14,7 @@ from dataclasses import dataclass, asdict
 from typing import Any
 
 from intergen.interfaces.types import HardwareTierLevel
-from intergen.safety import _negated_before
+from intergen.safety import _COMMAND_PREFIX, _negated_before
 
 
 # ── Two-gate model ──
@@ -248,17 +248,20 @@ def instruction_answered_in_place_of(text: str | None, person: str) -> str | Non
 # away", "status" three sentences back. A
 # package query framed as a check stays true ("check whether nginx is
 # installed").
+# Each command is read behind the prefix commands it is written behind
+# (sudo with its options, doas, pkexec, env, nohup; safety._COMMAND_PREFIX), as
+# the capability screen reads it.
 _STATUS_REPORTING_COMMAND = re.compile(
-    r"^(?:sudo\s+)?(?:systemctl\s+(?:--user\s+)?(?:status|is-active|is-failed|show)\b"
+    r"^" + _COMMAND_PREFIX + r"(?:systemctl\s+(?:--user\s+)?(?:status|is-active|is-failed|show)\b"
     r"|journalctl\b)")
 # pkm's subcommands that change the system, by pkm/cli.py's own help text.
 _STATE_CHANGING_COMMAND = re.compile(
-    r"^(?:sudo\s+)?(?:pkm\s+(?:install|install-helper|reinstall|remove|uninstall|autoremove"
+    r"^" + _COMMAND_PREFIX + r"(?:pkm\s+(?:install|install-helper|reinstall|remove|uninstall|autoremove"
     r"|iso-prep|sync|update|refresh|upgrade|restart-services|hold|unhold|mark|import|vacuum"
     r"|hook-baseline|record-hook-changes|refresh-baseline|cache\s+clean)(?![\w-])"
     r"|systemctl\s+(?:--user\s+)?(?:start|stop|restart|try-restart|reload|reload-or-restart"
     r"|enable|disable|mask|unmask|kill|isolate|daemon-reload|reset-failed)(?![\w-]))")
-_PKM_COMMAND = re.compile(r"^(?:sudo\s+)?pkm\s+[a-z][\w-]*")
+_PKM_COMMAND = re.compile(r"^" + _COMMAND_PREFIX + r"pkm\s+[a-z][\w-]*")
 _STATUS_FRAMING = re.compile(r"\bstatus\b", re.IGNORECASE)
 _CHECK_FRAMING = re.compile(r"\bcheck(?:s|ed|ing)?\b(?!-)", re.IGNORECASE)
 _CODE_BLOCK = re.compile(r"```[^\n]*\n(.*?)```", re.DOTALL)

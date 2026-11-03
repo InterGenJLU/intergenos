@@ -3309,17 +3309,77 @@ _UNNAMED_RESULT_RE = re.compile(
     r"|the\s+(?:command['’]s\s+|tool['’]s\s+)?output\s+(?:was|read)\b")
 _SEGMENT_SPLIT_RE = re.compile(r"&&|\|\||[;|]")
 
+# The privilege and wrapper commands a command is written behind. Every reader
+# of a command line reads the command behind them, so `sudo -u root pkm
+# install htop` names pkm as `pkm install htop` does. Measured: the capability
+# screen read a tool name only straight after a backtick, a lead verb or a
+# prompt, and the 2B's `sudo pkm disk-usage` (pkm has no such subcommand) was
+# delivered with a clean verdict on two of five turns (2026-11-03).
+#
+# Each command is skipped with its options, the value each option reads and,
+# for sudo and env, the NAME=value settings it passes on: (the short options
+# that read a value, the long options that read one, whether settings follow).
+# The options that read a value are each command's own: sudo 1.9.17p2's and
+# env's (GNU coreutils 9.10) are the options each refuses without a value,
+# pkexec's is the --user its manual and its binary name, and doas's are its
+# manual's synopsis. A value is the next word unless it is written attached
+# (`-uroot`, `--user=root`), so the value of `sudo -u pkm` is never read as a
+# command: the command is the word after it.
+_COMMAND_PREFIXES = {
+    "sudo": ("CDRTUacgprtu",
+             ("auth-type", "chdir", "chroot", "close-from", "command-timeout",
+              "group", "host", "login-class", "other-user", "prompt", "role",
+              "type", "user"), True),
+    "doas": ("Cau", (), False),
+    "pkexec": ("", ("user",), False),
+    "env": ("CSau", ("argv0", "chdir", "split-string", "unset"), True),
+    "nohup": ("", (), False),
+}
+
+
+def _prefix_command(name: str, short: str, long: "tuple[str, ...]",
+                    settings: bool) -> str:
+    """One prefix command with the options and settings written after it, as
+    a regular expression. Option letters are read in their own case (sudo's
+    -P reads no value, its -p reads the prompt)."""
+    value = r"[^\s`]+"
+    options = []
+    if long:
+        names = "|".join(map(re.escape, long))
+        options.append(rf"--(?:{names})(?:=[^\s`]*|[ \t]+{value})")
+        options.append(rf"--(?!(?:{names})(?![\w-]))[A-Za-z][\w-]*(?:=[^\s`]*)?")
+    else:
+        options.append(r"--[A-Za-z][\w-]*(?:=[^\s`]*)?")
+    options.append(r"--")
+    if short:
+        options.append(rf"-(?:(?![{short}])[A-Za-z0-9])*"
+                       rf"(?:[{short}](?:{value}|[ \t]+{value}))?")
+    else:
+        options.append(r"-[A-Za-z0-9]*")
+    if settings:
+        options.append(r"[A-Za-z_]\w*=[^\s`]*")
+    return (rf"(?i:{re.escape(name)})(?:[ \t]+(?:" + "|".join(options) + r"))*")
+
+
+# A shell prompt, then any of the prefix commands, each followed by a blank:
+# empty when the command is written bare. It holds no group, so a pattern it
+# opens keeps its own group numbers.
+_COMMAND_PREFIX = (
+    r"(?-i:(?:\$[ \t]+)?(?:(?:"
+    + "|".join(_prefix_command(name, *spec)
+               for name, spec in _COMMAND_PREFIXES.items())
+    + r")[ \t]+)*)")
+_COMMAND_PREFIX_RE = re.compile(_COMMAND_PREFIX)
+
 
 def _command_segments(command: str) -> list[list[str]]:
     """Each simple command of a command line as its words, the program first
-    by its base name, a leading sudo and its options dropped."""
+    by its base name, the prefix commands it is written behind dropped with
+    their options (_COMMAND_PREFIXES)."""
     segments = []
     for part in _SEGMENT_SPLIT_RE.split(command):
-        words = part.strip(_OUTPUT_EDGE + "$").split()
-        if words and words[0] == "sudo":
-            words = words[1:]
-            while words and words[0].startswith("-"):
-                words = words[1:]
+        part = part.strip(_OUTPUT_EDGE + "$")
+        words = part[_COMMAND_PREFIX_RE.match(part).end():].split()
         if words:
             segments.append([words[0].rsplit("/", 1)[-1]] + words[1:])
     return segments
@@ -5308,9 +5368,12 @@ def _flag_table(flags: "list[dict] | None") -> "dict[str, bool]":
 # Measured live: a reply that ended a bullet with `vim filename` and then began a
 # paragraph "pkm's actual functionality includes:" was reported as an invented
 # `pkm 's`. Whitespace inside a code span does not contain a line break.
+# A prompt and the prefix commands (_COMMAND_PREFIX) may stand between the lead
+# and the tool name: `sudo pkm disk-usage` in a code span is the invocation
+# `pkm disk-usage` is.
 _INVOKE_LEAD = (
     r"(?:`[ \t]*|(?:\b(?:run|use|type|enter|execute|try|via|invoke|just\s+run|"
-    r"command\s+is|command:)[ \t]+))")
+    r"command\s+is|command:)[ \t]+))" + _COMMAND_PREFIX)
 _TOOL_NAME = r"(pkm|forge|intergen|igos-[a-z0-9][a-z0-9-]*)"
 # The tool name must END there. Without this guard the gate read `pkm/cli.py`,
 # `pkm.repo.generate_index()` and `intergen/web_server.py` — a source path and two
@@ -5447,8 +5510,9 @@ _CAP_NEGATORS = re.compile(
 # `- pkm database populated correctly` (a bullet in a design note) and
 # `7. PKM DATABASE UPDATE` (a numbered heading) were all read as commands. A
 # command a model writes on its own line does not need a bullet in front of it.
+# The prompt and the prefix commands are _COMMAND_PREFIX's.
 _LINE_LEAD_RE = re.compile(
-    r"^[ \t]*(?:\$[ \t]+)?" + _TOOL_NAME + r"(?![\w./\-(*'\u2019])",
+    r"^[ \t]*" + _COMMAND_PREFIX + _TOOL_NAME + r"(?![\w./\-(*'\u2019])",
     re.IGNORECASE)
 # A dot or a colon may sit INSIDE a token (a filename, a host:port) but not at
 # the end of one, where it is sentence punctuation: `intergen package install.`
@@ -5741,6 +5805,9 @@ _PURPOSE_COMMAND = (
     r"`?" + _TOOL_NAME + r"(" + _PURPOSE_OPTION + r"(?:[ \t]+"
     + _PURPOSE_NOT_FRAME + r"[a-z][a-z0-9-]*" + _PURPOSE_OPTION + r"){0,2})`?"
     r"(?![\w/\-(*'’]|\.[\w/])")
+# The command may be written behind a prompt and the prefix commands
+# (_COMMAND_PREFIX), in a code span or not: "Use `sudo pkm list` to check disk
+# usage" names the purpose "Use `pkm list` to check disk usage" does.
 # The space between the words of a purpose frame: a line may wrap inside one,
 # but a blank line ends the paragraph the frame stands in. Read across one,
 # "pkm can" on a line of its own took the next paragraph's "Run pkm can." as
@@ -5748,7 +5815,8 @@ _PURPOSE_COMMAND = (
 _PURPOSE_GAP = r"(?:[^\S\n]+(?:\n[^\S\n]*)?|\n[^\S\n]*)"
 _PURPOSE_AFTER_RE = re.compile(
     r"\b(?:use|run|try|using|with|via)" + _PURPOSE_GAP + r"(?:the" + _PURPOSE_GAP
-    + r")?" + _PURPOSE_COMMAND + r"(?:" + _PURPOSE_GAP + _BARE_COMMAND_NOUN + r")?"
+    + r")?`?" + _COMMAND_PREFIX + _PURPOSE_COMMAND + r"(?:" + _PURPOSE_GAP
+    + _BARE_COMMAND_NOUN + r")?"
     + _PURPOSE_GAP + r"(?:to|for)" + _PURPOSE_GAP, re.IGNORECASE)
 _PURPOSE_CAN_RE = re.compile(
     r"(?<![\w-])" + _PURPOSE_COMMAND + r"(?:" + _PURPOSE_GAP + _BARE_COMMAND_NOUN
@@ -5760,7 +5828,7 @@ _PURPOSE_FRONTED_RE = re.compile(
     r"\bto" + _PURPOSE_GAP + r"([^,.;:!?\n`]{3,80})," + _PURPOSE_GAP + r"(?:you"
     + _PURPOSE_GAP + r"can" + _PURPOSE_GAP + r"|just" + _PURPOSE_GAP + r"|simply"
     + _PURPOSE_GAP + r")?(?:use|run|try)" + _PURPOSE_GAP + r"(?:the" + _PURPOSE_GAP
-    + r")?" + _PURPOSE_COMMAND, re.IGNORECASE)
+    + r")?`?" + _COMMAND_PREFIX + _PURPOSE_COMMAND, re.IGNORECASE)
 _PURPOSE_END_RE = re.compile(r"[.!?;:\n(]|,\s|\s[—–]\s")
 # The package words pkm's subcommands act on, beyond the registry phrase's own.
 # An archive is the file a package comes in (`pkm install --archive`,
