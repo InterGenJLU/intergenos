@@ -42,6 +42,7 @@ landed is in the repository README, not here.
 - Update libXtst to 1.2.6 for CVE-2026-94286 and CVE-2026-109088.
 - Update libexif to 0.6.26 for CVE-2026-32775, CVE-2026-40385 and CVE-2026-40386.
 - Update libpcap to 1.10.7 for CVE-2026-0799, CVE-2026-6244, CVE-2026-6554, CVE-2026-18238, CVE-2026-18313, CVE-2026-31911 and CVE-2026-31912.
+- Update libpcap-pass1, the bootstrap libpcap without Bluetooth capture, to 1.10.7 for CVE-2026-0799, CVE-2026-6244, CVE-2026-6554, CVE-2026-18238, CVE-2026-18313, CVE-2026-31911 and CVE-2026-31912.
 
 ### Changed
 
