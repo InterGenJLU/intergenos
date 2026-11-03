@@ -2,7 +2,7 @@
 
 ![InterGenOS — Security is not first. It is only.](images/intergenos_hero.png)
 
-**A Linux distribution built entirely from source with a custom package manager, a tiered local AI assistant, and integrated AI-driven security auditing.**
+**A Linux distribution built from source (the only binary inputs are the Microsoft-signed shim and vendor firmware and microcode, each pinned by hash) with a custom package manager, a tiered local AI assistant, and an integrated local security scanner.**
 
 **[Website](https://intergenos.org)** · **[Updates](https://intergenos.org/news.html)** · **[Documentation](https://wiki.intergenos.org)** · **[InterGen Studios](https://intergenstudios.com)**
 
@@ -15,7 +15,7 @@ InterGenOS puts the user in control of their own machine. Every package is compi
 
 **InterGen**, the local AI assistant, doesn't just help you use your system — it helps you understand and secure it. It runs on everything from a laptop with no discrete graphics to a GPU workstation, fully offline, choosing its model tier from the graphics hardware it finds. Every tier is multimodal. **InterGen Sentinel** — its security-scanner layer — scans the web search results, files and screenshots that enter a conversation before the model acts on them: a deterministic rules scanner that is always on, and a local model-backed classifier (`Local-Qwen`, which uses InternVL3.5-2B by default) that attaches when its configured model is present and verified.
 
-"Fully offline" means the local model: web searches and page retrieval you request, and Phone-A-Friend requests you approve, are the only paths that touch the network, and each is your choice.
+"Fully offline" means the local model: model setup when you start it, web searches and page retrieval you request, network commands you ask for, and Phone-A-Friend requests you approve are the only paths that touch the network, and each is your choice.
 
 ![InterGenOS desktop — GNOME 49.4 on Wayland](images/screenshots/gnome-desktop.png)
 
@@ -65,12 +65,12 @@ The Prime Directive and the security-only alignment above are complementary: a m
 - **System installer** (`forge`) — graphical and text installer powered by pkm, from partition to bootable desktop
 - **Custom build system** (`igos-build`) — Python orchestrator with YAML templates, dependency resolution, and full build logging
 - **BLFS package database** — 1,000+ packages with 3,900+ dependencies queryable via SQL, plus a meson feature database for auditing build options across packages
-- **5-distro kernel convergence** — kernel config derived from Ubuntu, Fedora, Arch, Debian, and openSUSE consensus (3,400+ universal options)
+- **5-distro kernel convergence** — kernel config derived from Ubuntu, Fedora, Arch, Debian, and openSUSE consensus (9,000+ options: drivers by union across Ubuntu, Fedora and openSUSE, policy where at least 4 of the 5 agree)
 - **GNOME desktop** — Wayland-native with dark theme and InterGenOS branding
 - **Transparent boot** — no Plymouth splash. You watch the kernel hand off to systemd and every service start with `[OK]`/`[FAILED]`; if a mount breaks or a module misbehaves you see it the moment it happens. Spotting odd boot output is a real practice for catching compromise or hardware change — we give you that surface rather than hide it behind a logo. See [docs/users/desktop-experience.md](docs/users/desktop-experience.md).
 - **Forge Secure Boot chain** — signed shim → MOK-signed GRUB → MOK-signed kernel → `MODULE_SIG_FORCE=y` modules. The user's own MOK key is the trust anchor; the installer generates it per machine. See [SECURITY.md](SECURITY.md).
-- **Test harness** — over 600 tests in `installer/tests/` covering installer backend, MOK validation, install-integrity, and Class 1 signing-chain verification; Phase A scaffold for GRUB `check_signatures=enforce` empirical validation. A further over 4,900 tests across the repo-level suites under `tests/` (preflight, repo-publish, SBOM, upstream-check, download-sources, and more).
-- **Extra tier** — 190+ packages spanning nine install-helpers for proprietary software (Brave, Chrome, Claude Code, Discord, Edge, Signal, Spotify, VS Code, Zoom) plus open-source applications (Firefox, LibreOffice, Audacity, GIMP, Inkscape, Thunderbird, MPV, Rhythmbox, Transmission), the Rust CLI suite (ripgrep, bat, eza, fd, hyperfine, just, starship, zoxide, and more), and container runtimes (podman, crun, conmon, netavark). Proprietary packages are fetched transparently via pkm.
+- **Test harness** — over 700 tests in `installer/tests/` covering installer backend, MOK validation, install-integrity, and Class 1 signing-chain verification; Phase A scaffold for GRUB `check_signatures=enforce` empirical validation. A further over 6,800 tests across the repo-level suites under `tests/` (preflight, repo-publish, SBOM, upstream-check, download-sources, and more).
+- **Extra tier** — 190+ packages spanning install-helpers for proprietary software (Brave, ChatGPT, Chrome, Claude Code, Codex, Discord, Edge, Signal, Spotify, Steam, VS Code, Zoom) plus open-source applications (Firefox, LibreOffice, Audacity, GIMP, Inkscape, Thunderbird, MPV, Rhythmbox, Transmission), the Rust CLI suite (eza, hyperfine, just, starship, zoxide, and more; ripgrep, bat and fd sit in the base tier), and container runtimes (podman, crun, conmon, netavark). Proprietary packages are fetched transparently via pkm.
 - **InterGen** — tiered local AI assistant with permission-gated tool calling, D-Bus activation, and a local LLM stack (llama.cpp). Hardware-detected, fully offline, and **multimodal on every tier** — each pinned model ships a paired vision projector, and a tier whose projector is not pinned in the signed manifest is refused fail-closed rather than served without vision.
 - **InterGen Sentinel** — Security-scanner layer. `Local-Rules` (rule-based, deterministic) is always on, and `Local-Qwen` (a local classifier, InternVL3.5-2B by default, reviewing what comes in) attaches when its configured model is present and verified — fully offline. Audit logging and sandbox enforcement are local plumbing — they apply regardless of which scanner is active.
 
@@ -136,7 +136,7 @@ See `intergen(1)` for the full command surface and `/etc/intergen/config.yml` fo
 | core | Full system: kernel, shell, coreutils, systemd, GCC, SSH — 300+ packages |
 | base | CLI tools: htop, rsync, strace, screen — 30+ packages |
 | desktop | GNOME on Wayland: GTK, Mesa, GStreamer, GNOME Shell — 450+ packages |
-| extra | User applications: Node.js, Google Chrome, VS Code, Claude Code — 190+ packages |
+| extra | User applications: Firefox, Google Chrome, VS Code, Claude Code — 190+ packages |
 | compute | GPU compute platform: the ROCm stack and its SDKs — 50+ packages |
 | ai | Local AI assistant: llama.cpp, InterGen, InterGen Sentinel, and the model-tooling stack — 55+ packages |
 
@@ -144,7 +144,7 @@ Tiers build in that order. A tier's default decides whether its packages ship on
 the installation image or are available from the mirror only, and individual
 packages override that default either way — so **the tier is the rule, not the
 shipped reality.** Of the 1,100+ package definitions, roughly three quarters ship on the image and
-the rest are mirror-only, with a couple of hundred packages overriding their tier
+the rest are mirror-only, apart from the toolchain tier's build intermediates, which ship nowhere, with a couple of hundred packages overriding their tier
 default in one direction or the other. `compute` is
 mirror-only in full; the `ai` tier ships `intergen` and `llama-cpp` on the image
 and keeps the rest of the model-tooling stack on the mirror.
@@ -220,7 +220,7 @@ A virtual machine is the fastest way to evaluate InterGenOS without dedicated ha
 | Firmware | EFI enabled | EFI enabled |
 | Memory | 8 GB | 8 GB |
 | Processors | 4 cores | 4 cores |
-| Disk | 30 GB or larger | 30 GB or larger |
+| Disk | 36 GB or larger | 36 GB or larger |
 | Graphics | VMSVGA, 256 MB VRAM, 3D acceleration on | VMware SVGA |
 | Network | NAT | NAT |
 | Guest integration | none — do not install Guest Additions | `open-vm-tools` (not bundled VMware Tools) |
@@ -256,7 +256,7 @@ intergenos/
 ├── scripts/             # Build orchestrator, chroot scripts, BLFS tools
 ├── data/                # Curated metadata (meson option-to-dep mappings)
 ├── config/              # Kernel config, systemd units, gsettings overrides
-├── build/               # Sources, patches, logs, archives (not committed)
+├── build/               # Patches (committed), plus sources, logs and archives (not committed)
 └── docs/                # Project documentation, governance, security policy, and research
 ```
 
@@ -278,7 +278,7 @@ R001.x is the first public release line; the project is in active development. T
 
 **Mirror and signing.** The public binary mirror is live at `repo.intergenos.org`, serving package archives whose SHA-256 values are covered by a signed `InterGenOS.db` index; the archives are not individually signed. That is by design: the index signature covers every archive's SHA-256, `pkm` refuses any archive whose hash is not in the signed index, and the installation image carries its own signed archive manifest, so every archive is authenticated through one signature. The signing-key ceremony is complete (RSA-4096 master with hardware-token signing subkeys).
 
-**Test harness.** over 600 tests in `installer/tests/` covering installer backend, MOK validation, install-integrity, and Class 1 signing-chain verification, plus over 4,900 tests across the repo-level suites under `tests/` (preflight, repo-publish, SBOM, upstream-check, download-sources, and more).
+**Test harness.** over 700 tests in `installer/tests/` covering installer backend, MOK validation, install-integrity, and Class 1 signing-chain verification, plus over 6,800 tests across the repo-level suites under `tests/` (preflight, repo-publish, SBOM, upstream-check, download-sources, and more).
 
 **External reviews:** Full codebase reviewed by four external LLMs (ChatGPT, DeepSeek, Gemini, Grok) across build system, installer, orchestration, and package management. Initial audit findings have all been remediated, and hardening continues as new edge cases surface.
 
@@ -332,7 +332,7 @@ here is a substitute for those documents.
 | Brand assets (name, logo, color palette, shell-theme name) | Common-law trademark; **carved out of GPL-3** | [TRADEMARK.md](TRADEMARK.md) |
 | AGPL-licensed packages shipped (ghostscript, mupdf) | AGPL-3.0-or-later, with project posture not exposing as network service | [docs/governance/license-policy.md](docs/governance/license-policy.md) § 3 |
 | Patent-encumbered codecs (FDK-AAC, H.264/H.265 — opt-in) | Various; default ISO ships without FDK-AAC linkage | [docs/legal/PATENTS.md](docs/legal/PATENTS.md) |
-| Proprietary-fetched helpers (Chrome, Edge, VS Code, Spotify, Discord, Brave, Claude Code) | Each vendor's EULA, accepted at install time | [docs/legal/payload-licenses.md](docs/legal/payload-licenses.md) |
+| Proprietary-fetched helpers (Brave, ChatGPT, Chrome, Claude Code, Codex, Discord, Edge, Spotify, Steam, VS Code, Zoom) | Each vendor's EULA, accepted at install time | [docs/legal/payload-licenses.md](docs/legal/payload-licenses.md) |
 | Fetched-at-runtime LLM weights (via InterGen) | As declared per model in the signed model manifest — currently Apache-2.0 for every shipped entry, which the acceptance gate treats as permissive and auto-accepts | [docs/legal/payload-licenses.md](docs/legal/payload-licenses.md) |
 | Privacy posture | Local-first, no telemetry; GDPR / CCPA disclosures | [PRIVACY.md](PRIVACY.md) |
 | Export-control posture | ECCN 5D002 self-classified, TSU + ENC license exceptions | [EXPORT-NOTICE.md](EXPORT-NOTICE.md) |

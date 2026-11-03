@@ -2,9 +2,9 @@
 
 Thanks for your interest in InterGenOS. R001.x is the first public release line; the project is in active development. The current release is always stated at https://intergenos.org/news.html.
 
-InterGenOS is a Linux distribution built entirely from
-source, with a custom package manager (`pkm`), the Forge installer, a mandatory
-Secure Boot chain, and a tiered local AI assistant (InterGen). Today it ships
+InterGenOS is a Linux distribution built from
+source (the only binary inputs are the Microsoft-signed shim and vendor firmware and microcode, each pinned by hash), with a custom package manager (`pkm`), the Forge installer, a signed
+boot chain that Secure Boot can enforce, and a tiered local AI assistant (InterGen). Today it ships
 GNOME 49 on Wayland; contributions of all kinds are welcome.
 
 ## Our Guiding Principle
@@ -33,7 +33,7 @@ If a change adds complexity that doesn't serve the user, it's not welcome, regar
 
 ### Code Contributions
 
-InterGenOS is currently maintained by a single developer. If you'd like to contribute:
+InterGenOS is currently maintained by a small team. If you'd like to contribute:
 
 1. Open an issue first to discuss the change
 2. Fork the repo and create a branch
@@ -44,12 +44,12 @@ InterGenOS is currently maintained by a single developer. If you'd like to contr
 ### Package Templates
 
 The most impactful contributions are package templates. Each package lives under
-`packages/<tier>/<name>/` and needs two files:
+`packages/<tier>/<name>/` with a `package.yml`, and a `build.sh` when the build style is custom:
 
 - `package.yml` — metadata: source URL, SHA256, dependencies, and build style
 - `build.sh` — bash functions `configure()`, `build()`, `check()`, and `do_install()`
 
-Follow the BLFS 13.0 book for build instructions, and use `DESTDIR=""` for all installs.
+Follow the BLFS 13.0 book for build instructions, and stage every install into `${DESTDIR}`.
 
 ### Security Standards
 

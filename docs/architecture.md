@@ -2,7 +2,7 @@
 
 Welcome to InterGenOS. This document provides a high-level architectural overview of the system, designed to orient new contributors to the repository structure, build pipeline, packaging system, AI-runtime stack, and installation flow.
 
-InterGenOS is an AI-integrated Linux distribution built entirely from source. It emphasizes a strict "user-control posture" and supply-chain defense-in-depth. Every component is designed to ensure the user retains ultimate authority over their machine and data.
+InterGenOS is an AI-integrated Linux distribution built from source (the only binary inputs are the Microsoft-signed shim and vendor firmware and microcode, each pinned by hash). It emphasizes a strict "user-control posture" and supply-chain defense-in-depth. Every component is designed to ensure the user retains ultimate authority over their machine and data.
 
 ## Repository Structure
 

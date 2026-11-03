@@ -1,6 +1,6 @@
 # InterGenOS Documentation
 
-InterGenOS is an AI-integrated Linux distribution built entirely from source. This directory contains the project's working documentation, governance records, and research notes.
+InterGenOS is an AI-integrated Linux distribution built from source (the only binary inputs are the Microsoft-signed shim and vendor firmware and microcode, each pinned by hash). This directory contains the project's working documentation, governance records, and research notes.
 
 If you're new to the project, start here. Otherwise, jump to the section relevant to your role.
 

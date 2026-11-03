@@ -3,7 +3,7 @@
 ## 1. General Questions
 
 **What is InterGenOS?**
-InterGenOS is an AI-integrated, privacy-respecting Linux distribution built entirely from source. It combines a hardened, verifiable boot path with a deeply integrated local AI assistant that never phones home without permission.
+InterGenOS is an AI-integrated, privacy-respecting Linux distribution built from source (the only binary inputs are the Microsoft-signed shim and vendor firmware and microcode, each pinned by hash). It combines a hardened, verifiable boot path with a deeply integrated local AI assistant that never phones home without permission.
 
 **Why a custom Linux distribution?**
 Mainstream distributions often trade security for convenience or tie AI features to cloud telemetry. InterGenOS exists to give users a high-security environment where they explicitly own and understand their trust boundaries. For more details on the project philosophy, see our [Contributor Guide](contributor-guide.md).
