@@ -45,6 +45,8 @@ from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analyze_query,
                                  DecomposedQuery, turn_forbids_tools)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
+                              WRITE_CONTENT_FIRST, WRITE_TARGET_FIRST,
+                              WRITE_THE_FOLLOWING,
                               another_place_named, names_a_program_context,
                               names_another_account_place,
                               names_another_machine, names_own_account_facts,
@@ -747,6 +749,116 @@ def _path_named(text: str) -> str:
     while path.endswith(".") and not re.search(r"(?:^|/)\.+$", path):
         path = path[:-1].rstrip(",;:!?\"')]")
     return path
+
+
+# The write-to-path ask, read by the keyword stage's own grammar
+# (intents.WRITE_*): the builder reads the ask the stage claimed.
+_WRITE_THE_FOLLOWING_RE = re.compile(WRITE_THE_FOLLOWING, re.IGNORECASE)
+_WRITE_TARGET_FIRST_RE = re.compile(WRITE_TARGET_FIRST, re.IGNORECASE)
+_WRITE_CONTENT_FIRST_RE = re.compile(WRITE_CONTENT_FIRST, re.IGNORECASE)
+# The words that lead literal content: "the word hello" writes hello.
+_WRITE_CONTENT_INTRO_RE = re.compile(
+    r"^the\s+(?:words?|text|line|phrase|sentence|string)\s+(?=\S)",
+    re.IGNORECASE)
+_WRITE_QUOTES = {'"': '"', "'": "'", "“": "”", "‘": "’"}
+
+
+def _unquoted(text: str) -> "str | None":
+    """``text`` without the one pair of quotes around it, the sentence's own
+    mark after the closing one set aside; None when it is not quoted."""
+    body = text.rstrip(".!?")
+    if len(body) >= 2 and _WRITE_QUOTES.get(body[0]) == body[-1]:
+        return body[1:-1]
+    return None
+
+
+def _write_target(raw: str) -> "str | None":
+    """The file a write-to-path ask names, as write_file reads a path: an
+    absolute path or one under ~ as typed, $HOME as ~, and a relative or bare
+    name under the home, where every lifecycle offer places one (write_file
+    refuses a relative path, since no card can show the working directory it
+    would land in; the card shows this one whole). None for ~name, another
+    account's home, and for a relative name that climbs with "..", whose
+    place the request does not state."""
+    target = raw.strip()
+    quoted = _unquoted(target)
+    if quoted is not None:
+        target = quoted.strip()
+    target = target.rstrip(_ASK_TRAILING_PUNCT)
+    for spelling in ("${HOME}", "$HOME"):
+        if target == spelling or target.startswith(spelling + "/"):
+            target = "~" + target[len(spelling):]
+            break
+    if not target:
+        return None
+    if target.startswith("/") or target == "~" or target.startswith("~/"):
+        return target
+    if target.startswith("~") or ".." in target.split("/"):
+        return None
+    while target.startswith("./"):
+        target = target[2:]
+    return "~/" + target if target else None
+
+
+def _write_content(raw: str, *, given: bool = False) -> "str | None":
+    """The literal text a write-to-path ask gives, or None when it gives none
+    the code can write as it stands. "the following:" and an introducer ("the
+    word hello") lead the text, and one pair of quotes delimits it. Unquoted
+    words that only refer to something ("this", "the output") or describe it
+    ("my resume", "a poem about cats") are not the text: writing them into
+    the person's file would be a silent wrong write, so they are left
+    indeterminate and the turn asks what to write. ``given`` is text that
+    followed "the following", which the person set out as the text itself."""
+    content = raw.strip()
+    following = re.match(r"^the\s+following\s*(?::|\n)\s*", content,
+                         re.IGNORECASE)
+    if following:
+        content, given = content[following.end():], True
+    intro = _WRITE_CONTENT_INTRO_RE.match(content)
+    if intro:
+        content, given = content[intro.end():], True
+    content = content.strip()
+    quoted = _unquoted(content)
+    if quoted is not None:
+        return quoted or None
+    if not content:
+        return None
+    if content.lower().rstrip(".!").strip() in _WRITE_CONTENT_REFERENTIAL:
+        return None
+    if not given and content.split()[0].lower() in _RUN_DESCRIPTION_LEADERS:
+        return None
+    return content
+
+
+def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
+    """write_file's {path, content} for a write-to-path ask, or None.
+
+    Both are required. Under the lockdown there is NO model rescue, so a
+    write with no content would be an empty, truncating write to a file the
+    person named: when the path or the content is indeterminate, None, the
+    keyword stage dispatches nothing and the turn asks what to write. A
+    create and an append carry create_only: a create never replaces a file,
+    and write_file has no append, so an append onto a file already there is
+    refused by the tool before any card instead of being proposed as a
+    replace of the file's content. An ask either destructive barrier
+    declines (is_destructive_execution, is_destructive_intent) is not built
+    here: the barrier, later in the ladder, keeps every ask it declines."""
+    text = _without_courtesy(user_input).strip()
+    if is_destructive_execution(text) or is_destructive_intent(text):
+        return None
+    following = _WRITE_THE_FOLLOWING_RE.match(text)
+    match = (following or _WRITE_TARGET_FIRST_RE.match(text)
+             or _WRITE_CONTENT_FIRST_RE.match(text))
+    if match is None:
+        return None
+    path = _write_target(match.group("target"))
+    content = _write_content(match.group("content"), given=bool(following))
+    if path is None or content is None:
+        return None
+    arguments: "dict[str, Any]" = {"path": path, "content": content}
+    if match.group("verb").lower() in ("create", "append"):
+        arguments["create_only"] = True
+    return arguments
 
 
 # The service grammar's own words between its verb and the unit: "status of
@@ -12255,40 +12367,15 @@ class ConversationRouter(RouterInterface):
                 return {"source": "webcam"}
             return {"source": "screenshot"}
         if tool_name == "write_file":
-            # {path, content} — both required. path prefers the token after "to";
-            # content is the span between the verb and "to <path>" ("write hello
-            # to /tmp/a.txt" -> hello).
-            #
-            # Fail-safe guard: under the lockdown there is NO model rescue,
-            # so a write_file dispatch with EMPTY content is a silent WRONG ACTION
-            # — an empty/truncating write to a user-named file. When path OR content
-            # is indeterminate, return None: _execute_tool_for_intent then yields
-            # no dispatch and the turn falls to a freeform clarify where InterGen
-            # ASKS what to write, rather than truncating a file. A well-formed
-            # {path, content} dispatches; an indeterminate one NEVER does.
-            pm = re.search(r"\bto\s+(/\S+)", user_input) or re.search(r"(/\S+)", user_input)
-            cm = re.match(r"^(?:write|save|append|create|add)\s+(.*?)\s+to\s+/\S",
-                          user_input, re.IGNORECASE)
-            path = pm.group(1) if pm else ""
-            content = cm.group(1).strip() if cm else ""
-            # "create /tmp/a.txt with hello" names the file first and what to
-            # write after "with" or "containing" (the intent's own "<verb>
-            # /path" order).
-            wm = re.match(r"^(?:write|save|create)\s+(?:the\s+)?(?:file\s+)?(/\S+)"
-                          r"\s+(?:with|containing)\s+(.+)$",
-                          _without_courtesy(user_input).strip(), re.IGNORECASE)
-            if not cm and wm:
-                path, content = wm.group(1), wm.group(2).strip()
-            # Indeterminate content is anything that does not literally say WHAT to
-            # write: empty, or a bare context-referencing token ("save THIS to …",
-            # "append THAT line to …") that resolves only against prior context the
-            # code does not have. Writing the literal word "this" is a silent wrong
-            # write (a residual case, same fail-safe class as empty). Return None so the
-            # turn clarifies — "what should I write to <path>?" — never truncating.
-            ref = content.lower().rstrip(".!").strip()
-            if not path or not content or ref in _WRITE_CONTENT_REFERENTIAL:
-                return None
-            return {"path": path, "content": content}
+            # {path, content} from the write-to-path grammar the keyword stage
+            # claimed the ask by (_write_to_path_arguments). The span between
+            # the verb and "to /path" was read as the content and any slash
+            # word as the path: the quotes, "the word" and "the following:"
+            # were written into the file, an ask naming ~, $HOME or a bare
+            # name was never read, and a create replaced a file already there.
+            # An indeterminate ask still builds nothing and the turn asks
+            # what to write, never truncating a file.
+            return _write_to_path_arguments(user_input)
 
         return {"query": user_input}
 

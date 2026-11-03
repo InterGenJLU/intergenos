@@ -124,6 +124,8 @@ ROWS = (
      "cp report.pdf ~/Documents"),
     ("write_file", "create /tmp/enum366-list.txt with milk and eggs", "path",
      "/tmp/enum366-list.txt"),
+    ("write_file", "write the following to ~/enum376-list.txt: milk and eggs",
+     "path", "~/enum376-list.txt"),
     ("manage_packages", "pkm search gimp", "query", "gimp"),
     ("manage_packages", "search for the package inkscape", "query", "inkscape"),
     ("manage_packages", "get me vlc", "package", "vlc"),
@@ -384,8 +386,9 @@ def test_a_closed_request_hands_the_tool_the_same_object(stage, asked,
 
 # A file named first is written the words after its connector: the pattern's
 # own "with", and "containing", which the pattern claims as well and which
-# built nothing (the turn asked what to write). Both arguments are asserted:
-# the pattern's row above reads the path alone.
+# built nothing (the turn asked what to write). Every argument is asserted:
+# the pattern's row above reads the path alone. A create never replaces a file
+# already there, so it carries create_only.
 WRITES = (
     ("create /tmp/enum366-list.txt with milk and eggs",
      "/tmp/enum366-list.txt", "milk and eggs"),
@@ -401,8 +404,8 @@ def test_a_file_named_first_is_handed_the_words_after_its_connector(
     router, calls, _launcher = stage
     calls.clear()
     router._try_keyword_match(request_)
-    assert calls == [("write_file", {"path": path, "content": content})], (
-        request_, calls)
+    assert calls == [("write_file", {"path": path, "content": content,
+                                     "create_only": True})], (request_, calls)
 
 
 def test_every_keyword_pattern_is_exercised_by_a_request(stage):

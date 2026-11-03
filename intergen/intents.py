@@ -787,6 +787,44 @@ def without_another_place(text: str) -> str | None:
     if found is None:
         return None
     return (text[:found[1]].rstrip() + text[found[2]:]).strip()
+# THE WRITE-TO-PATH ASK, shared with the write builder for the same reason: the
+# ask the gate claims is the ask the builder reads. "write the word hello to the
+# file /tmp/note.txt" names what to write and where, and no pattern of the write
+# table claimed it: they read a target only as an absolute path directly after
+# "to", so it, every ask naming ~, $HOME or a bare file name, every put and
+# store, and every "the file <path>" went on to the model, which on the locked
+# floor answered with a claim about the file and a shell redirection it cannot
+# run (measured 2026-11-03). The target is where the request ends: a path as
+# typed, ~ or $HOME, a relative name or a bare file name, after "the file",
+# "a file at" or "a file called" when the person says so. Content-first verbs
+# give the content between the verb and the last connector before the target,
+# target-first verbs after "with" or "containing", and "the following" gives it
+# after the target.
+_WRITE_TARGET_INTRO = (
+    r"(?:(?:the|a|an|my)\s+)?(?:new\s+)?(?:text\s+)?file\s+"
+    r"(?:(?:called|named)\s+|at\s+)?")
+_WRITE_TARGET = (
+    r"(?P<target>\"[^\"]+\"|'[^']+'"
+    r"|(?:~|\$HOME|\$\{HOME\})(?:/[^\s\"']*)?"
+    r"|/[^\s\"']+"
+    r"|[\w.-]+/[^\s\"']+"
+    r"|[\w-][\w.-]*\.\w+)")
+_WRITE_CLOSING = (
+    r"(?:[\s,]+(?:" + "|".join(
+        r"\s+".join(map(re.escape, t.split()))
+        for t in sorted(_TRAILING_FILLER, key=len, reverse=True))
+    + r"))*\s*[.!?]*$")
+WRITE_CONTENT_FIRST = (
+    r"^(?P<verb>write|save|append|put|store)\s+(?P<content>.+)\s+"
+    r"(?:to|into|in)\s+(?:" + _WRITE_TARGET_INTRO + r")?" + _WRITE_TARGET
+    + _WRITE_CLOSING)
+WRITE_TARGET_FIRST = (
+    r"^(?P<verb>create|overwrite|write|save)\s+(?:" + _WRITE_TARGET_INTRO
+    + r")?" + _WRITE_TARGET + r"\s+(?:with|containing)\s+(?P<content>.+)$")
+WRITE_THE_FOLLOWING = (
+    r"^(?P<verb>write|save|append|put|store)\s+the\s+following\s+"
+    r"(?:to|into|in)\s+(?:" + _WRITE_TARGET_INTRO + r")?" + _WRITE_TARGET
+    + r"\s*(?::|\n)\s*(?P<content>[\s\S]+)$")
 
 # THE -ING FORMS OF THE LEADING VERBS. Every pattern below reads a leading
 # verb in its base form, so "executing uname -r", "capturing the screen" and
@@ -921,6 +959,10 @@ def _register_write_file(matcher: SemanticMatcher) -> None:
             # /tmp/notes.txt", "append this line to /etc/hosts") where content
             # sits between the verb and the path, so the path is not adjacent.
             r"^(?:write|save|append)\s+.*\bto\s+/\S",
+            # The write-to-path ask in every target it names (above).
+            WRITE_CONTENT_FIRST,
+            WRITE_TARGET_FIRST,
+            WRITE_THE_FOLLOWING,
         ],
         tool_name="write_file",
         leading_forms={"writing": "write", "saving": "save",
