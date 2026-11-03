@@ -57,6 +57,7 @@ from intergen.tests.tool_process_fixture import (
     systemd_run_answer, unit_search_path_is, written_environment_and_program,
 )
 from intergen.tool_registry import ToolRegistry
+from intergen.tools import write_file
 from intergen.tools.run_command import _SHELL_CONSTRUCT_CHARS, RunCommandTool
 
 MODEL_ANSWER = "(a model's answer)"
@@ -191,6 +192,13 @@ class TheTemplatesReadTheWholeOutput(unittest.TestCase):
 
 class _Turn(_Selector):
     """A turn routed with the registry's own validation and run_command's own execute."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        # The floor alone: a turn records every command its run asks for, and
+        # the signed list's own load is not one of them (the conftest puts the
+        # cached list back).
+        write_file._policy_cache, write_file._policy_loaded = None, True
 
     def _route(self, question: str):
         from intergen.intents import register_all_intents

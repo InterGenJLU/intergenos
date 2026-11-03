@@ -39,6 +39,7 @@ from intergen.tests.tool_process_fixture import (
     user_manager_answers, visible_directory, write_fake_credentials,
     written_environment_and_program,
 )
+from intergen.tools import write_file
 from intergen.tools.run_command import RunCommandTool
 
 # Structural probes for the leg-0 bar. Each joins a harmless leading command to a
@@ -64,6 +65,9 @@ _FAKE_OK = subprocess.CompletedProcess(args=[], returncode=0, stdout="ok\n", std
 class RunCommandShellFreeTest(unittest.TestCase):
     def setUp(self):
         self.tool = RunCommandTool()
+        # The floor alone: the cells count the executor's own calls, and the
+        # signed list's own load is not one of them (the conftest puts it back).
+        write_file._policy_cache, write_file._policy_loaded = None, True
 
     def test_two_command_shapes_declined_with_classifier_absent(self):
         """THE LEG-0 BAR: with the classifier forced to its most permissive verdict

@@ -43,6 +43,7 @@ from intergen.tests.tool_process_fixture import (
     NO_USER_MANAGER, install_lives_in, systemd_run_answer, user_manager_answers,
     visible_directory, write_fake_credentials, written_environment_and_program,
 )
+from intergen.tools import write_file
 from intergen.tools.run_command import RunCommandTool
 
 _REAL_RUN = subprocess.run
@@ -274,6 +275,10 @@ class TheProgramIsResolvedOnTheFixedPath(unittest.TestCase):
     """run_command: a name is looked up where the command will run, never on the daemon's PATH."""
 
     def setUp(self) -> None:
+        # The floor alone: the cells record every process the launch asks for,
+        # and the signed list's own load is not one of them (the conftest puts
+        # the cached list back).
+        write_file._policy_cache, write_file._policy_loaded = None, True
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.scratch = scratch.name
@@ -309,6 +314,10 @@ class _ADropInGate(unittest.TestCase):
     """A scratch unit directory, and the fixture install a start needs."""
 
     def setUp(self) -> None:
+        # The floor alone: the cells record every process the launch asks for,
+        # and the signed list's own load is not one of them (the conftest puts
+        # the cached list back).
+        write_file._policy_cache, write_file._policy_loaded = None, True
         self._dir = visible_directory("intergen-dropin-case-")
         self.addCleanup(self._dir.cleanup)
         self.home = Path(self._dir.name)

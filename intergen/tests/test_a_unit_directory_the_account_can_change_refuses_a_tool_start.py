@@ -34,6 +34,7 @@ from intergen.tests.tool_process_fixture import (
     install_lives_in, systemd_run_answer, unit_search_path_is, visible_directory,
     write_fake_credentials,
 )
+from intergen.tools import write_file
 from intergen.tools.run_command import RunCommandTool
 
 _UNIT = "intergen-tool-0123456789abcdef.service"
@@ -195,6 +196,9 @@ class EveryLaunchMeetsTheGate(unittest.TestCase):
         self.units = self.home / "config" / "systemd" / "user"
         self.entry = self.units / "intergen-tool-.service.wants"
         self.entry.mkdir(parents=True)
+        # The floor alone: the cells assert that nothing is started, and the
+        # signed list's own load is not a start (the conftest puts it back).
+        write_file._policy_cache, write_file._policy_loaded = None, True
 
     def test_a_command_is_refused_by_name(self) -> None:
         launched = []
