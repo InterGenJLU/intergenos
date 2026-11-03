@@ -207,11 +207,13 @@ REMAINDER = {
     "show me the system information": "NOT CLAIMED",
     # The command selector builds no command for these by design
     # (router._natural_language_to_command): the answer needs a sorted du or
-    # find listing, a pipeline the shell-free executor refuses, or has no one
-    # command; the question goes on to the model's turn.
-    "find the largest files in my home folder": "UNRESOLVED",
-    "what is eating my disk": "UNRESOLVED",
-    "what is taking up all my disk": "UNRESOLVED",
+    # find listing, a pipeline the shell-free executor refuses, so the stage
+    # answers them from the bounded disk-usage probe, with no command run
+    # (test_the_largest_files_and_a_named_folder_are_answered_by_the_probe).
+    "find the largest files in my home folder": "ANSWERED",
+    "what is eating my disk": "ANSWERED",
+    "what is taking up all my disk": "ANSWERED",
+    # No one command answers it; the question goes on to the model's turn.
     "system health": "UNRESOLVED",
     # The route's code-owned IP answer serves an IP ask before this stage
     # (router._IP_QUERY_RE: a composite of several reads, never one command).
@@ -269,6 +271,9 @@ def stage(tmp_path):
                                     lock_dispatch=True)
         router._read_service_unit = lambda name: ("known", name, "known")
         router._package_in_index = PACKAGE_INDEX.__contains__
+        # The disk-usage probe answers within a short budget here; a test of
+        # its answer sets its own.
+        router._DISK_USAGE_BUDGET_S = 0.2
         calls: list = []
 
         def record(call, **_kwargs):
@@ -308,11 +313,14 @@ def _resolved(tool, key, value, args, launcher):
 
 def _verdict(stage_, asked, request, key, obj):
     """Asked of the keyword stage: CARRIED, WRONG TOOL, NOT CLAIMED,
-    UNRESOLVED or NOT INSTALLED, and what was built."""
+    UNRESOLVED, NOT INSTALLED or ANSWERED (in code, with no call), and what
+    was built."""
     router, calls, launcher = stage_
     calls.clear()
     tool = _TOOL_OF_INTENT.get(asked, asked)
     result = router._try_keyword_match(request)
+    if not calls and result.handled:
+        return "ANSWERED", result.text
     if not calls:
         claimed = result.decline_reason != "no_intent"
         return ("UNRESOLVED" if claimed else "NOT CLAIMED"), None
