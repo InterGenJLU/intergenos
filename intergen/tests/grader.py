@@ -869,9 +869,14 @@ def grade_turn(
         ))
 
     # Answers the person, not the request's instruction; read only when the
-    # response carries the person's message.
+    # response carries the person's message, and said skipped when it does not.
     person = response.get("user") or ""
-    if person:
+    if not person:
+        results.append(AssertionResult(
+            type="auto:answers_the_person", value="", passed=True,
+            description="Answered-the-person check skipped (no person's message given)",
+        ))
+    else:
         miss = instruction_answered_in_place_of(text, person)
         results.append(AssertionResult(
             type="auto:answers_the_person", value=miss or "", passed=miss is None,

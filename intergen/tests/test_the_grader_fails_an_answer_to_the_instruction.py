@@ -72,9 +72,13 @@ class TheGraderReadsTheInstructionAnswered(unittest.TestCase):
                     {"text": text, "source": "llm_freeform", "user": person}, []))
                 self.assertEqual([r.passed for r in check], [True])
 
-    def test_it_is_read_only_with_the_persons_message(self):
-        self.assertEqual(_check(grader.grade_turn(
-            {"text": "Understood.", "source": "llm_freeform"}, [])), [])
+    def test_without_the_persons_message_it_says_it_was_skipped(self):
+        # Every check of the battery is emitted on every turn (the tier suite
+        # holds the grader to it); one that has no message to read says so.
+        check = _check(grader.grade_turn(
+            {"text": "Understood.", "source": "llm_freeform"}, []))
+        self.assertEqual([r.passed for r in check], [True])
+        self.assertIn("skipped", check[0].description)
 
     def test_it_is_in_the_battery_with_its_rubric(self):
         self.assertIn("auto:answers_the_person", grader._ALL_AUTO_ASSERTIONS)
