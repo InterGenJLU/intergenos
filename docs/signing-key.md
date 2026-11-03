@@ -68,8 +68,8 @@ gpg --fingerprint 5597A3E0587B253006D0DD7B8C50826182083050
 gpg --verify InterGenOS.db.sig InterGenOS.db
 
 # Kernel / GRUB EFI binary (uses the EFI cert, not the PGP key)
-sbverify --cert intergenos-vendor-cert.pem vmlinuz-<version>
-sbverify --cert intergenos-vendor-cert.pem grubx64.efi
+sbverify --cert intergenos-secure-boot-ca.pem vmlinuz-<version>
+sbverify --cert intergenos-secure-boot-ca.pem grubx64.efi
 ```
 
 `gpg --verify` must print the expected fingerprint and "Good signature." `sbverify` must print "Signature verification OK."
@@ -97,8 +97,8 @@ If any two sources disagree on the fingerprint, assume your network path is comp
 | GPG master (RSA-4096) | Certifies the signing subkeys, signs rollover announcements | No expiry | Offline, air-gapped — generated on Tails 7.7; LUKS USB backup; base16 paperkey; revocation cert |
 | GPG signing subkeys × 4 (RSA-4096) | Sign `pkm` repo indexes and release artifacts | 2 years (2026-05-05 → 2028-05-04) | Hardware tokens (Nitrokey 3 NFC); touch-to-sign UIF enabled |
 | GPG encryption subkey (RSA-4096) | Receive encrypted bug reports / responsible-disclosure submissions | None (rotates with master) | Disk-only on the offline keyring (not card-bound) |
-| EFI-binary X.509 (PIV slot 9c on NK#1) | Signs kernel vmlinuz and custom GRUB | 2 years | Hardware token (NK#1 PIV applet); rotated AES-256 management key |
-| Machine Owner Key (MOK) | Signs DKMS / out-of-tree modules on the end-user machine | Per-install | **End user** — generated at first-boot by Forge installer; not distro-held |
+| EFI-binary X.509 (PIV slot 9c on NK#1) | Signs the live and mirror GRUB and the media UKIs | 2 years | Hardware token (NK#1 PIV applet); rotated AES-256 management key |
+| Machine Owner Key (MOK) | Signs the installed GRUB, UKI, recovery vmlinuz and out-of-tree modules on the end-user machine | Per-install | **End user** — generated at install by Forge; not distro-held |
 
 Detailed design rationale in `docs/research/installer/signing_key_custody_2026-04-18.md`.
 

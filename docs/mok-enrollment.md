@@ -1,9 +1,9 @@
 # MOK (Machine Owner Key) Enrollment Runbook
 
 **Audience:** end users installing InterGenOS on Secure Boot hardware, and reviewers verifying our key-management posture.
-**Scope:** the full path from a freshly-installed InterGenOS system to a working MOK-enrolled keyring that DKMS / out-of-tree modules can chain against.
+**Scope:** the full path from a freshly-installed InterGenOS system to a working MOK-enrolled keyring that out-of-tree modules can chain against.
 **Last updated:** 2026-09-14
-**Status:** v1 — gating doc for the 2026-05-14 first-light trigger. Real-hardware validation against the validation-target build's ISO output performed before promotion.
+**Status:** v1.
 
 This document is the canonical end-user procedure for MOK enrollment on InterGenOS. Companion docs:
 - [docs/ephemeral-module-signing.md](ephemeral-module-signing.md) — how in-tree modules are signed (different key, different lifetime)
@@ -53,10 +53,10 @@ InterGenOS deals with four distinct keys. Confusing them is the most common sour
 
 | # | Key | Whose | Used for | Where it lives |
 |---|---|---|---|---|
-| 1 | Distro GPG | InterGenOS | Signs the package repo index + releases | Hardware tokens (NK#1/NK#2); never on your machine |
+| 1 | Distro GPG | InterGenOS | Signs the package repo index + releases | Hardware tokens (NK#1 to NK#4); never on your machine |
 | 2 | Distro EFI X.509 | InterGenOS | Signs the **live/repo** `grubx64.efi` (the ISO + mirror build-ceremony binary) via `sbsign` — NOT the installed grub (re-signed per-machine with your MOK) and NOT vmlinuz (MOK-signed) | Hardware token PIV slot 9c; never on your machine |
 | 3 | Kernel module-signing X.509 | InterGenOS, per-kernel-build | Signs in-tree `.ko` files for one specific kernel image | Ephemeral; embedded into the kernel it signs, then discarded |
-| 4 | **MOK (this document)** | **You** | **Signs DKMS / out-of-tree modules on your machine** | **`/var/lib/intergen/mok/` on your machine, never anywhere else** |
+| 4 | **MOK (this document)** | **You** | **Signs the installed GRUB, UKI, recovery vmlinuz and out-of-tree modules on your machine** | **`/var/lib/intergen/mok/` on your machine, never anywhere else** |
 
 The MOK is *yours*. The InterGenOS project has no copy and cannot recover it. If you wipe `/var/lib/intergen/mok/` you must re-enroll a new MOK.
 
@@ -86,7 +86,7 @@ UEFI firmware (verifies against its built-in cert store + MOK list)
         │
         ▼
 shim-x64.efi  ──── signed by Microsoft 2011/2023 UEFI CA
-        │           Embeds InterGenOS vendor cert (CN=InterGenOS Secure Boot CA)
+        │           Fedora's shim; the InterGenOS vendor cert is enrolled as a MOK for the live medium
         │
         ▼
 grubx64.efi   ──── signed by YOUR MOK private half (re-signed at install time)
@@ -117,16 +117,16 @@ in-tree .ko   ──── signed by ephemeral per-build kernel module key
         │           Verified by kernel against .builtin_trusted_keys
         │
         ▼
-DKMS .ko      ──── signed by YOUR MOK private half (this document)
+out-of-tree .ko ──── signed by YOUR MOK private half (this document)
                     Verified by kernel against .secondary_trusted_keys
                     (enabled by CONFIG_SECONDARY_TRUSTED_KEYRING=y)
 ```
 
-On an installed system the machine-local MOK signs **four** layers in the chain: the **installed GRUB binary**, the UKI (primary), the recovery vmlinuz (fallback), and DKMS modules. The InterGenOS distro EFI X.509 PIV slot 9c key signs only the **live/repo GRUB** — the build-ceremony binary shipped on the ISO and the mirror — and never touches an installed machine. At install time Forge rebuilds GRUB with SBAT and re-signs it with the per-machine MOK (`installer/backend/bootloader.py`, `_install_signed_efi_chain`), so the installed GRUB carries the user's own MOK signature rather than the distro PIV signature. The distro's PIV private key stays at HQ and is never present on a user's system.
+On an installed system the machine-local MOK signs **four** layers in the chain: the **installed GRUB binary**, the UKI (primary), the recovery vmlinuz (fallback), and out-of-tree modules. The InterGenOS distro EFI X.509 PIV slot 9c key signs only the **live/repo GRUB** — the build-ceremony binary shipped on the ISO and the mirror — and never touches an installed machine. At install time Forge rebuilds GRUB with SBAT and re-signs it with the per-machine MOK (`installer/backend/bootloader.py`, `_install_signed_efi_chain`), so the installed GRUB carries the user's own MOK signature rather than the distro PIV signature. The distro's PIV private key stays at HQ and is never present on a user's system.
 
 MOK enrollment is what populates `.secondary_trusted_keys` with your MOK's public half. Until enrollment completes, only modules whose pubkey matches `.builtin_trusted_keys` (i.e., the in-tree set built with the running kernel) will load.
 
-> **Note (history):** Prior versions of this document described vmlinuz as InterGenOS-distro-EFI-X.509-signed. That framing pre-dated D-005 (2026-05-18) which ratified UKI parity for installed systems with user-MOK signing. The InterGenOS PIV slot 9c key stays at HQ; only the **live/repo GRUB** (the ISO/mirror build-ceremony binary) carries that signature — the **installed GRUB is re-signed per-machine with the user MOK** at install time, so the installed GRUB, vmlinuz, UKI, and DKMS modules all sign with the user's machine-local MOK. Audit row B-047 closure 2026-05-22 records the vmlinuz refresh; the live-vs-installed GRUB distinction was added 2026-06-27 (code-verified against the `sign_efi_binary` call at `installer/backend/bootloader.py:1019-1025`; RESOLUTION PROPOSED, pending confirmation).
+> **Note (history):** Prior versions of this document described vmlinuz as InterGenOS-distro-EFI-X.509-signed. That framing pre-dated D-005 (2026-05-18) which ratified UKI parity for installed systems with user-MOK signing. The InterGenOS PIV slot 9c key stays at HQ; only the **live/repo GRUB** (the ISO/mirror build-ceremony binary) carries that signature — the **installed GRUB is re-signed per-machine with the user MOK** at install time, so the installed GRUB, vmlinuz, UKI, and DKMS modules all sign with the user's machine-local MOK. Audit row B-047 closure 2026-05-22 records the vmlinuz refresh; the live-vs-installed GRUB distinction was added 2026-06-27 (code-verified against the `sign_efi_binary` call at `sign_efi_binary` in `installer/backend/bootloader.py`; RESOLUTION PROPOSED, pending confirmation).
 
 For a deeper treatment of the ephemeral kernel-module key (#3) and why it is distinct from the MOK, see [docs/ephemeral-module-signing.md](ephemeral-module-signing.md).
 
@@ -174,7 +174,7 @@ The Forge installer (`installer/backend/mok.py`) handles install-time MOK setup.
 
 ### What the installer does
 
-1. **Generate keypair** ([mok.py:generate_mok_keypair](../installer/backend/mok.py#L54)):
+1. **Generate keypair** ([mok.py, function generate_mok_keypair](../installer/backend/mok.py)):
    - RSA-2048 X.509 self-signed cert, valid 100 years. The long validity is deliberate, and the reason is worth knowing: **nothing verifies those dates.** shim disables the certificate time check when it verifies a signature, and accepts an expired certificate by design — there is no trustworthy clock before the system starts. The kernel does not compare a certificate's validity window against the clock either when it checks a module signature. Neither does any part of InterGenOS. A shorter validity would therefore state a boundary nothing enforces, while risking a machine that will not boot the day some layer begins enforcing it.
    - **A key is retired by removing it, not by letting it expire.** Reinstalling generates a new key and leaves the old one enrolled and trusted, so a machine reinstalled several times trusts several keys. Forge offers to remove the earlier ones during an install, and `mokutil --export` followed by `mokutil --delete <file>` does the same thing by hand at any time; either way the firmware asks you to confirm the removal at the same prompt that confirms an addition. A removal that is asked for and then missed at that prompt is dropped and changes nothing, and the Welcomer's first page says so at the next login, with the command that asks again. The install writes what was decided about each earlier key to `/etc/intergenos/mok-prior-keys`, a world-readable record with one fingerprint per line, `kept=` or `retired=`, and the first page reads it to report a retirement that did not happen.
    - Subject is `CN=InterGenOS Machine Owner Key` by default. The installer allows you to override the CN with a label of your choice (e.g., `CN=Christopher's laptop MOK`), constrained to a safe-character whitelist to prevent shell injection.
@@ -197,7 +197,7 @@ The Forge installer (`installer/backend/mok.py`) handles install-time MOK setup.
    - **You are asked for it again every time this machine signs something**, which in practice means at a kernel update and at a graphics-driver rebuild. Keep it where you can find it.
    - Forge does not generate it, does not display it back, and does not write it to any log or to the install trace. It reaches the signing tools through a process environment variable and through a pipe, never as a command-line argument, because an argument is readable in the process table by every user on the machine.
 
-3. **Queue MOK for enrollment** ([mok.py:queue_mok_enrollment](../installer/backend/mok.py#L150)):
+3. **Queue MOK for enrollment** ([mok.py, function queue_mok_enrollment](../installer/backend/mok.py)):
    - Invokes `mokutil --import /var/lib/intergen/mok/mok.der` inside the install chroot.
    - The chroot has `/sys/firmware/efi/efivars` bind-mounted (see [installer/backend/hooks.py:mount_efivars](../installer/backend/hooks.py)), which is what allows `mokutil` to write the staged enrollment into EFI variables.
    - The password is piped to `mokutil` on stdin (it requires two confirmations); this is why the installer enforces printable-ASCII-only passwords — embedded control chars would split the stdin reads.
@@ -308,7 +308,7 @@ On that first boot with Secure Boot re-enabled, **before** the InterGenOS boot m
                                   (10 seconds)
 ```
 
-**You have ~10 seconds** to press a key. If you miss the prompt, the system continues to boot to InterGenOS, but the MOK remains un-enrolled. You can re-trigger the prompt by running `mokutil --import` again from inside InterGenOS and rebooting.
+**You have ~10 seconds** to press a key. If you miss the prompt with Secure Boot on, the queued request is dropped and the boot stops at a "Verification failed" menu; with Secure Boot off, the system boots with the MOK still queued and you can re-trigger the prompt by running `mokutil --import` again and rebooting. See §7.
 
 ### The MokManager menu
 
@@ -336,7 +336,7 @@ Navigate to **"Enroll MOK"** with arrow keys and press **Enter**.
 
                        Subject: CN=InterGenOS Machine Owner Key
                        Issuer:  CN=InterGenOS Machine Owner Key
-                       SHA256:  <40-char hash>
+                       SHA1:    <40-char hash>
                        Valid from: <date>
                        Valid to:   <date + 100 years>
 
@@ -383,7 +383,7 @@ When you confirmed enrollment, MokManager:
 2. Wrote the cert into the `MokListRT` UEFI runtime variable, which the kernel reads at startup to populate `.secondary_trusted_keys`.
 3. Cleared the staging variable (`MokNew`), so the cert is no longer pending enrollment.
 
-The next boot reads the MOK list into kernel keyring before any modules load. From here forward, any DKMS-built module signed with your MOK's private half (kept at `/var/lib/intergen/mok/mok.key`) will load.
+The next boot reads the MOK list into kernel keyring before any modules load. From here forward, any out-of-tree module signed with your MOK's private half (kept at `/var/lib/intergen/mok/mok.key`) will load.
 
 ---
 
@@ -435,14 +435,14 @@ sudo modprobe test_user_copy 2>&1 | head
 # expect: "Key was rejected by service" or "Required key not available"
 ```
 
-### End-to-end DKMS chain test
+### End-to-end out-of-tree module chain test
 
-If you've installed a DKMS-built package (NVIDIA, ZFS, VirtualBox host modules), the test is whether `modprobe <name>` loads it.
+If you've installed an out-of-tree module package such as NVIDIA, the test is whether `modprobe <name>` loads it.
 
 ```bash
 sudo modprobe nvidia 2>&1 | head
-# No error → DKMS module signed by your MOK loaded successfully.
-# "Key was rejected" → either DKMS didn't sign with your MOK, or your MOK
+# No error → the module signed by your MOK loaded successfully.
+# "Key was rejected" → either the module's hook didn't sign it with your MOK, or your MOK
 #                      isn't enrolled. Check `mokutil --list-enrolled` first.
 ```
 
@@ -527,18 +527,11 @@ Recovery: in firmware setup, find "Restore factory keys" or "Reset Secure Boot k
 | Acer Aspire / Predator | Standard text-mode | Some models need "Secure Boot Mode: Custom" rather than "Standard" |
 | Apple Mac (Intel) | Not supported | Mac firmware does not implement MokManager prompts |
 
-### "I see 'invalid signature' on a DKMS module after enrollment"
+### "I see 'invalid signature' on an out-of-tree module after enrollment"
 
-Three causes in descending order of likelihood:
+Two causes in descending order of likelihood:
 
-**(a) DKMS didn't sign the module.** DKMS module signing is configured per-distribution; InterGenOS configures it to sign with your MOK by default, but if you upgraded from a pre-MOK installer, the config may be missing. Check:
-
-```bash
-grep -E "^MOK|^DKMS_SIGN|^sign_tool" /etc/dkms/framework.conf
-# Should reference /var/lib/intergen/mok/mok.key + mok.der
-```
-
-**(b) DKMS signed with a different key than the one you enrolled.** Happens if `/var/lib/intergen/mok/` was regenerated after install (e.g., manual `openssl req` run). Match the fingerprints:
+**(a) The module was signed with a different key than the one you enrolled.** Happens if `/var/lib/intergen/mok/` was regenerated after install (e.g., manual `openssl req` run). Match the fingerprints:
 
 ```bash
 modinfo <module> | grep sig_key
@@ -546,7 +539,7 @@ openssl x509 -in /var/lib/intergen/mok/mok.crt -noout -fingerprint
 # Should match. If not, re-enroll the current cert via mokutil --import.
 ```
 
-**(c) The MOK was enrolled but the kernel hasn't picked it up.** Reboot. (`.secondary_trusted_keys` is populated at kernel init; it does not hot-add MOKs after boot.)
+**(b) The MOK was enrolled but the kernel hasn't picked it up.** Reboot. (`.secondary_trusted_keys` is populated at kernel init; it does not hot-add MOKs after boot.)
 
 ### "I want to revoke a MOK"
 
@@ -568,81 +561,6 @@ sudo rm -rf /var/lib/intergen/mok/
 #   from backend.mok import generate_mok_keypair
 #   generate_mok_keypair("/")
 ```
-
----
-
-## 8. Real-hardware test plan
-
-This section is the procedure used to validate the runbook against a real machine. It is what will be run against the validation-target build's ISO output as the gating evidence for the 2026-05-14 first-light trigger.
-
-### Test environment
-
-- **Hardware:** HP 14-dq laptop running InterGenOS 1.0-dev (the test laptop). Pre-existing MOK from prior install present at `/var/lib/intergen/mok/`. Secure Boot enabled in firmware.
-- **Build artifact under test:** the validation-target build's ISO (path TBD when build completes). Current target: Build #9 (master `0cadd8c`); the Build #N-of-the-moment is what gets validated.
-- **Witness host:** a separate witness host — receives copies of validation logs via rsync.
-
-### Test procedure
-
-1. **Pre-flight baseline — capture from the validation-target build's live-ISO env, NOT from the installed host.**
-
-   The test host's installed OS is a dev-state InterGenOS 1.0-dev build that
-   pre-dates `mokutil`/`sbverify`/`sbsign` landing in the package tree. The
-   validation-target live-ISO env ships these tools as part of the standard image,
-   so baseline capture runs from the live env.
-
-   - `dd` the validation-target ISO to USB; boot the laptop from the USB.
-   - At the live shell, run and capture each:
-     - `mokutil --list-enrolled` — baseline enrolled-key set (firmware cert store
-       + any preexisting MOKs from prior installs on this hardware).
-     - `mokutil --sb-state` — must report `SecureBoot enabled`.
-     - `bootctl status | grep -E 'Secure Boot|Setup Mode|Vendor'` — must show
-       `Setup Mode: user`.
-   - Write outputs to `/run/mok-validation/baseline-<timestamp>.log` (live env is
-     tmpfs). Before reboot/install, rsync the log to the witness host per the
-     "Witness + reproducibility" subsection below so the baseline survives the
-     live-env teardown.
-
-2. **Boot the validation-target ISO from USB:**
-   - dd the ISO to a USB stick.
-   - **Media check (Secure Boot ON):** boot from USB once with Secure Boot enabled, to prove the shipped media chain verifies.
-   - **Pass criterion 1:** ISO boots without disabling Secure Boot. Failure here means shim or the kernel signing chain is broken.
-   - Then **turn Secure Boot OFF** in firmware setup before installing (§0 step 1) and boot the USB again. The install runs with Secure Boot disabled.
-
-3. **Run Forge installer through MOK provisioning step:**
-   - Target a spare partition (do not overwrite the current InterGenOS install on the laptop's primary disk).
-   - In the **Secure Boot enrollment** section, **set** an enrollment password and note what you set (§0 step 2).
-   - **Pass criterion 2:** `/var/lib/intergen/mok/{mok.key, mok.crt, mok.der}` present in installed target with correct modes (0600 on the key).
-   - **Pass criterion 3:** `mokutil --list-new` (run against the install chroot before reboot) shows the staged cert.
-
-4. **First boot — re-enable Secure Boot, then MokManager:**
-   - **Enter firmware setup and turn Secure Boot back ON** (§0 step 3), save, exit.
-   - Boot, selecting the newly-installed partition.
-   - **Pass criterion 4:** MokManager prompt appears within 10s of POST, on the first boot after the Secure Boot re-enable.
-   - Navigate Enroll MOK → review cert → confirm → enter the password set in step 3 → reboot.
-   - **Pass criterion 5:** Reboot completes to InterGenOS login without errors, with Secure Boot enforcing.
-
-5. **Post-enrollment validation:**
-   - `mokutil --list-enrolled` includes the new MOK CN.
-   - `sudo keyctl list %:.secondary_trusted_keys` shows the MOK pubkey.
-   - `cat /proc/sys/kernel/module_sig_enforce` returns `1`.
-   - Run the smoke-test framework at `installer/smoke/smoke-test.sh` — all signing-chain checks must PASS or WARN, none FAIL.
-   - **Pass criterion 6:** all of the above.
-
-6. **DKMS chain end-to-end (optional, if a DKMS module is available in the test build):**
-   - Install a DKMS-built module (test harness ships a no-op `intergenos-test-mok` DKMS module for this purpose).
-   - `sudo modprobe intergenos_test_mok` loads without error.
-   - `modinfo intergenos_test_mok | grep signer` shows the MOK CN.
-   - **Pass criterion 7:** module loads + signer matches MOK CN.
-
-### Pass/fail criteria summary
-
-The runbook is **validated for the first-light trigger** when criteria 1-6 pass on the validation-target build's ISO output. Criterion 7 is a stronger gate that we will run when a DKMS test module is available; not blocking on its own.
-
-Failure at any of criteria 1-3 indicates a build / installer bug; failure at 4-6 indicates a documentation gap in this runbook (real-hardware step diverges from what's documented). In both cases, the runbook does not promote past v1 until the gap closes.
-
-### Witness + reproducibility
-
-Validation runs produce logs written to `~/tmp/mok-validation/run-<timestamp>/`. After each run, contents are rsync'd to a separate witness host at `~/intergenos/validation/mok-enrollment/run-<timestamp>/` for independent review.
 
 ---
 

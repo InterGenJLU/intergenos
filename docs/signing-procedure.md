@@ -1,6 +1,6 @@
 # InterGenOS Signing Procedure
 
-**Last updated:** 2026-05-07
+**Last updated:** 2026-11-03
 **Applies to:** the signing workstation (primary maintainer) during a release-signing window.
 
 This is the operational runbook for signing an InterGenOS release. It covers the distro GPG repo-index signature, the EFI-binary signatures for the kernel and GRUB, and the install-time archive integrity manifest signature. Kernel module signing is ephemeral per-build and is handled inside the kernel build itself — it does not appear in this procedure.
@@ -12,7 +12,7 @@ For the decisions and rationale behind this architecture, see `docs/research/ins
 Each signature this procedure produces attests to one layer of the InterGenOS trust chain:
 
 - **`InterGenOS.db.sig`** (distro GPG subkey [S1] on Nitrokey #1) — signs the pkm repository index. The index records per-file SHA-256 for every file in every package, so signing the index is a transitive attestation of every file in the distribution. Recipients verifying the index signature can subsequently run `pkm verify --strict <package>` to re-check any installed file against its signed hash. (Index format extended for per-file content-hash at commit `c9534f7`.)
-- **`vmlinuz-<version>-intergenos.sig`** (PIV slot 9c X.509 via `sbsign`) — signs the kernel EFI binary. shim verifies this signature against the embedded vendor cert when Secure Boot is active.
+- **the media UKIs** (PIV slot 9c X.509 via `sbsign`, signature embedded in the PE binary) — sign the unified kernel images of the live and install media. shim verifies them against the enrolled vendor cert when Secure Boot is active.
 - **`grubx64.efi.sig`** (PIV slot 9c X.509 via `sbsign`) — signs the GRUB EFI binary. Same shim verification path.
 - **`intergenos-archive-manifest.txt.sig`** (distro GPG subkey [S1] on Nitrokey #1; optionally cosigned by master key for tagged releases) — signs the build-emitted archive integrity manifest. The manifest contains BSD-style sha256 sums for every `.igos.tar.gz` archive shipped on the install media. At install time, Forge's `PHASE_VERIFY` validates this signature before trusting any per-archive sha256 — manifest tampering at any point between signing and install fails non-overridably. See `docs/research/security/install-integrity-verification.md` for the full design (status: APPROVED 2026-05-07).
 
@@ -87,7 +87,7 @@ Before starting a signing window:
 2. **PIN unlocked.** `gpg --card-status` should list the card and its serial. `pkcs11-tool --list-slots` should list the PIV interface.
 3. **Artifacts staged (by the maintainer).** The maintainer assembles the build orchestrator's unsigned output into a single staging directory and verifies its freshness (see "UKI staging freshness" below) before the key holder is brought in to sign. The key holder never stages, copies, or moves any artifact. Staged files:
    - `InterGenOS.db` — the pkm repository index
-   - `vmlinuz-<version>-intergenos` — one or more kernel images
+   - the media UKIs — the unified kernel images of the live and install media
    - `grubx64.efi` — the custom GRUB build
    - `intergenos-archive-manifest.txt` — the unsigned archive integrity manifest emitted by `phase_manifest` of `scripts/build-intergenos.sh`
    - `vendor-cert.pem` — the EFI vendor cert that pairs with the PIV-slot-9c private key
@@ -261,8 +261,8 @@ The release plan uses four physical Nitrokeys:
 
 - **#1** — primary daily-driver (lives with the maintainer)
 - **#2** — home-safe backup
-- **#3** — bank safety-deposit-box backup
-- **#4** — spare / test card
+- **#3** — secondary maintainer's daily-driver
+- **#4** — secondary maintainer's backup
 
 This checklist runs on each of the four. The test-cert dry-run in step 7 runs **only on #4** before any real ceremony key material exists on any device, so a flow that fails leaves no key material at risk.
 

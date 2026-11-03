@@ -143,7 +143,7 @@ file may be left behind. The next invocation detects this:
 ```sh
 bash scripts/sign-with-gpg.sh \
     --file intergen/data/models-manifest.json \
-    --sha256 a7869c9a2d64d12bbb349bd24588ee02e7a61f1542458487297609c4bba74c36
+    --sha256 <the sha256 of the file you are signing>
 # -> produces intergen/data/models-manifest.json.asc
 ```
 

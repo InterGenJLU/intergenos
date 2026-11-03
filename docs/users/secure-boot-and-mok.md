@@ -66,7 +66,7 @@ A Machine Owner Key is a per-machine signing key generated on your machine. MokM
 It exists for two reasons:
 
 1. **Your machine signs the kernels you install.** Whenever pkm installs, reinstalls, or upgrades the `linux-kernel` package, InterGenOS rebuilds the UKI and signs it with your MOK. The InterGenOS release key never sees the kernels you install; it only signs the live ISO and install media that ship from us.
-2. **You can trust your own third-party drivers.** If you build out-of-tree modules (e.g., proprietary GPU drivers via DKMS), they can be signed by your MOK and load on a Secure Boot system without disabling enforcement.
+2. **You can trust your own third-party drivers.** If you build out-of-tree modules (e.g., a proprietary GPU driver through its package's hook), they can be signed by your MOK and load on a Secure Boot system without disabling enforcement.
 
 The MOK is yours. It lives at `/var/lib/intergen/mok/` on the installed system. If you reinstall, Forge generates a fresh MOK; if you migrate to a new machine, you generate a new MOK there.
 
