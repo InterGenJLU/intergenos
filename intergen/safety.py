@@ -6466,13 +6466,39 @@ def capability_unintrospectable_fallback(marker: str | None = None) -> str:
     checked is the options given to it. Saying so exactly is the point; telling
     the user the command might not exist would be its own fabrication. It is
     said as the fact, never as an inability ("I can't verify the options in
-    that command" failed the chain's own capability-denial check, 2026-11-03)."""
+    that command" failed the chain's own capability-denial check, 2026-11-03).
+    A download helper is named the path its own error names (_helper_package)."""
     cmd = marker or "that command"
     tool = _tool_of(marker)
+    package = _helper_package(tool)
+    if package is None:
+        return (f"`{tool}` is a real InterGenOS command, but the options in "
+                f"`{cmd}` have not been checked: there is no record of its "
+                "options to check them against, so don't take those options as "
+                "confirmed.")
     return (f"`{tool}` is a real InterGenOS command, but the options in `{cmd}` "
             "have not been checked: there is no record of its options to check "
-            f"them against. Run `{tool}` on its own, or check its manual page, "
-            "rather than trusting those options.")
+            f"them against. It runs through `sudo pkm install {package}`, the "
+            "path its own error names when it is started directly, rather than "
+            "with those options.")
+
+
+def _helper_package(tool: str) -> str | None:
+    """The package a download helper installs, or None for any other tool:
+    the recipe directory the surface read the helper's installed path from,
+    when the helper is that package's `igos-install-<package>`.
+
+    Run on its own, a helper stops with "ERROR: Run via 'sudo pkm install
+    <package>' instead." and exits 1, and no igos- manual page is installed,
+    so the line named a path that shows no options ("Run `igos-install-chrome`
+    on its own, or check its manual page", 2026-11-03); a tool that is no
+    helper is given no path at all."""
+    spec = _tool_surface().get(tool) or {}
+    parts = str(spec.get("source") or "").split(":", 1)[0].split("/")
+    if (len(parts) >= 3 and parts[0] == "packages"
+            and tool == f"igos-install-{parts[2]}"):
+        return parts[2]
+    return None
 
 
 def answer_command_capability_question(token: str) -> tuple[str, str | None]:
