@@ -1,20 +1,53 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
-"""Launch desktop applications via .desktop files or direct command.
+"""Open the installed desktop applications, and list them.
 
-Uses GIO (gio launch) for .desktop file launches, falling back to
-direct subprocess execution. Discovers installed applications by
-scanning standard XDG directories.
+Installed applications are found by scanning the standard XDG directories
+for desktop entries.
+
+WHERE AN APPLICATION STARTS. In the person's own session, the way their
+desktop starts one: as a transient service of their systemd user manager
+(systemd-run --user, the launcher intergen.tool_process already uses), with
+the manager's environment, outside the assistant service's own unit, sandbox
+and mount namespace. Started as a child of the daemon, through gio launch, an
+application inherited the daemon's system-call filter, and GNOME Calculator
+was killed by it on fchown while the tool reported a launch from gio's exit
+alone (measured on a reference machine, 2026-11-03). The service is named as
+systemd's convention names a launched application (unit_name) and collected
+by the manager once it ends.
+
+WHAT STARTS. The program the desktop entry's Exec line names, read as the
+Desktop Entry Specification reads it (desktop_entry_argv): nothing is opened
+with it, so the field codes that would name files are dropped, and the
+application starts with no arguments of the assistant's. A name is resolved
+on the fixed tool_process.TOOL_PATH, never on an inherited PATH. An entry that
+runs in a terminal runs in GNOME Terminal, which waits for its program.
+
+WHEN IT IS A LAUNCH. Only when the application's service is still running
+after SETTLE_SECONDS. A service that ended sooner is told with the result the
+user manager gave it; one whose program exited at once with status 0 while
+the application holds its own name on the session bus handed the request to
+an instance already running, and is told as that.
+
+WHAT IT DOES NOT COVER, named rather than claimed:
+  * an application that ends after the settle has been reported launched;
+  * an entry's TryExec and DBusActivatable keys are not read: the program its
+    Exec line names is started, which a single-instance application turns
+    into a hand-off to its running instance.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import re
+import secrets
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
 
+from intergen import tool_process
 from intergen.interfaces.tool import BaseTool
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
@@ -26,6 +59,168 @@ APP_DIRS = [
     Path("/usr/local/share/applications"),
     Path(os.path.expanduser("~/.local/share/applications")),
 ]
+
+#: How long a started application must still be running before its start is
+#: reported as a launch. Measured on a reference machine (2026-11-03, systemd
+#: 259.1): a start that failed in GTK's own startup ended its service 0.064 s
+#: after it began (3 of 3), a program killed by a signal 0.019 s after, and the
+#: second start of a single-instance application handed over to the first and
+#: ended 0.164 s after; GNOME Calculator was running at 0.5, 1, 2 and 3 s in
+#: each of three starts. Two seconds is twelve times the slowest of those ends.
+SETTLE_SECONDS = 2.0
+
+# The Exec line's field codes (Desktop Entry Specification 1.5, "The Exec
+# key"). With no file or URL to open, the file codes name nothing, and the
+# deprecated codes are removed.
+_FILE_CODES = frozenset({"%f", "%F", "%u", "%U"})
+_DEPRECATED_CODES = frozenset({"%d", "%D", "%n", "%N", "%v", "%m"})
+
+# What systemd-run --wait prints once the service it started has ended
+# (measured at systemd 259.1).
+_FINISHED = re.compile(r"^\s*Finished with result: (\S+)\s*$", re.MULTILINE)
+_TERMINATED = re.compile(
+    r"^\s*Main processes terminated with: code=(\S+), status=(\S+)\s*$", re.MULTILINE)
+
+# A well-known name on the bus: two or more dot-separated elements, none
+# starting with a digit (the D-Bus Specification, "Bus names").
+_BUS_NAME = re.compile(r"[A-Za-z_-][A-Za-z0-9_-]*(?:\.[A-Za-z_-][A-Za-z0-9_-]*)+")
+
+
+class LaunchNotStarted(RuntimeError):
+    """The application was not started; the words say why."""
+
+
+def _installed(program: str) -> str | None:
+    """The executable a desktop entry's program word names, or None: an
+    absolute path as written, a name looked up on tool_process.TOOL_PATH, whose
+    directories are root's, so a directory the account can write never
+    decides which program a name starts."""
+    path = program if program.startswith("/") else shutil.which(program, path=tool_process.TOOL_PATH)
+    if path and os.path.isfile(path) and os.access(path, os.X_OK):
+        return path
+    return None
+
+
+def _entry_keys(desktop_file: Path) -> dict[str, Any]:
+    """The [Desktop Entry] keys a start reads (Exec, Icon, Path and Terminal),
+    read by GLib's own key-file reader, as gio reads them: its string escapes
+    undone, and a value it cannot interpret refused. A key the entry does not
+    have is left out. Raises LaunchNotStarted when the file cannot be read."""
+    import gi
+    gi.require_version("GLib", "2.0")
+    from gi.repository import GLib
+
+    keyfile = GLib.KeyFile()
+    keys: dict[str, Any] = {}
+    try:
+        keyfile.load_from_file(str(desktop_file), GLib.KeyFileFlags.NONE)
+        for key, read in (("Exec", keyfile.get_string), ("Icon", keyfile.get_string),
+                          ("Path", keyfile.get_string), ("Terminal", keyfile.get_boolean)):
+            try:
+                keys[key] = read("Desktop Entry", key)
+            except GLib.Error as exc:
+                if not exc.matches(GLib.key_file_error_quark(), GLib.KeyFileError.KEY_NOT_FOUND):
+                    raise
+    except GLib.Error as exc:
+        raise LaunchNotStarted(f"its desktop entry could not be read ({exc.message})") from exc
+    return keys
+
+
+def _expanded(word: str, display_name: str, desktop_file: Path) -> str:
+    """One Exec word with its field codes filled for a start that opens
+    nothing: %c the name, %k the entry's own path, %% a percent sign, and
+    every other code, a file's or a deprecated one, nothing."""
+    out: list[str] = []
+    i = 0
+    while i < len(word):
+        if word[i] == "%" and i + 1 < len(word):
+            code = word[i + 1]
+            out.append({"%": "%", "c": display_name, "k": str(desktop_file)}.get(code, ""))
+            i += 2
+            continue
+        out.append(word[i])
+        i += 1
+    return "".join(out)
+
+
+def desktop_entry_argv(desktop_file: Path, display_name: str) -> tuple[list[str], str | None]:
+    """The command an application's desktop entry starts with when it opens
+    nothing, and its working directory (the entry's Path, or None).
+
+    The Exec value is read as gio reads it: GLib's key-file reader undoes its
+    string escapes (_entry_keys), and GLib's g_shell_parse_argv reads its
+    quoting; then the field codes are filled (_expanded), a word that was a
+    code alone and names nothing is dropped, and %i alone becomes --icon and
+    the entry's Icon. An entry with Terminal=true runs in GNOME Terminal with
+    --wait, so the terminal's service lives as long as the program in it.
+    Raises LaunchNotStarted when the entry or its Exec line cannot be read or
+    its program is not installed.
+    """
+    import gi
+    gi.require_version("GLib", "2.0")
+    from gi.repository import GLib
+
+    keys = _entry_keys(desktop_file)
+    try:
+        _, words = GLib.shell_parse_argv(keys.get("Exec", ""))
+    except GLib.Error as exc:
+        if exc.matches(GLib.shell_error_quark(), GLib.ShellError.EMPTY_STRING):
+            words = []
+        else:
+            raise LaunchNotStarted(f"its Exec line could not be read ({exc.message})") from exc
+    argv: list[str] = []
+    for word in words:
+        if word in _FILE_CODES or word in _DEPRECATED_CODES:
+            continue
+        if word == "%i":
+            if keys.get("Icon"):
+                argv += ["--icon", keys["Icon"]]
+            continue
+        expanded = _expanded(word, display_name, desktop_file)
+        if expanded or not word:
+            argv.append(expanded)
+    if not argv:
+        raise LaunchNotStarted("its desktop entry names no program to start")
+    program = _installed(argv[0])
+    if program is None:
+        raise LaunchNotStarted(
+            f"the program its desktop entry names, {argv[0]!r}, is not installed "
+            f"({'as that path' if argv[0].startswith('/') else 'in ' + tool_process.TOOL_PATH})")
+    argv[0] = program
+    if keys.get("Terminal"):
+        terminal = _installed("gnome-terminal")
+        if terminal is None:
+            raise LaunchNotStarted(
+                "it runs in a terminal, and GNOME Terminal, the terminal it is "
+                "started in, is not installed")
+        argv = [terminal, "--wait", "--", *argv]
+    return argv, keys.get("Path") or None
+
+
+def unit_name(desktop_file: Path) -> str:
+    """The service an application starts as: app-intergen-<id>@<random>.service,
+    systemd's convention for a launched application (app-<launcher>-<application
+    id>@<random>.service), the id the desktop entry's own, escaped as
+    systemd-escape escapes a string, and cut whole escapes at a time so the name
+    stays within systemd's 255 characters."""
+    escaped = ""
+    for i, char in enumerate(desktop_file.stem):
+        piece = (char if (char.isascii() and (char.isalnum() or char in ":_" or (char == "." and i)))
+                 else "".join(f"\\x{byte:02x}" for byte in char.encode()))
+        if len(escaped) + len(piece) > 200:
+            break
+        escaped += piece
+    return f"app-intergen-{escaped}@{secrets.token_hex(8)}.service"
+
+
+def _client_environment() -> dict[str, str]:
+    """systemd-run's, systemctl's and busctl's own environment: the fixed PATH,
+    the C locale (their reports are read here) and the account's runtime
+    directory, through which they reach its user manager. Nothing of the
+    daemon's own environment is handed on; the application takes the user
+    manager's, as one the desktop starts does."""
+    return {"PATH": tool_process.TOOL_PATH, "LANG": "C",
+            "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
 
 
 class OpenApplicationTool(BaseTool):
@@ -145,49 +340,149 @@ class OpenApplicationTool(BaseTool):
 
         display_name, desktop_file = match
         log.info("Launching application: %s (%s)", display_name, desktop_file.name)
+        return self._start(display_name, desktop_file)
 
-        # Launch via gio
+    def _not_started(self, display_name: str, why: str) -> ToolResult:
+        # Nothing of the application ran: told in its own words, never
+        # narrated as a launch that went wrong.
+        return ToolResult(
+            call_id="", name=self.name,
+            content=f"{display_name} was not started: {why}",
+            success=False,
+            executed=False, outcome="not_started",
+            refusal=f"{display_name} was not started: {why}",
+        )
+
+    def _start(self, display_name: str, desktop_file: Path) -> ToolResult:
+        """Start the application as its own service of the person's user
+        manager and read, after the settle, whether it is still running.
+
+        The starting client is systemd-run --wait: it holds the service until
+        it ends and then reports the result the manager gave it, which a
+        collected service no longer has once it is gone. A client still
+        waiting at the settle means a service still running; the client is
+        then let go, and the service runs on without it (measured at systemd
+        259.1: a client sent SIGTERM or SIGKILL leaves its service active).
+        """
         try:
-            result = subprocess.run(
-                ["gio", "launch", str(desktop_file)],
-                capture_output=True, text=True, timeout=5,
-            )
-            if result.returncode == 0:
-                return ToolResult(
-                    call_id="", name=self.name,
-                    content=f"Launched {display_name}",
-                    success=True,
-                )
-            # gio failed — try gtk-launch
-            desktop_id = desktop_file.stem
-            result = subprocess.run(
-                ["gtk-launch", desktop_id],
-                capture_output=True, text=True, timeout=5,
-            )
-            if result.returncode == 0:
-                return ToolResult(
-                    call_id="", name=self.name,
-                    content=f"Launched {display_name}",
-                    success=True,
-                )
-            return ToolResult(
-                call_id="", name=self.name,
-                content=f"Failed to launch {display_name}: {result.stderr}",
-                success=False,
-            )
+            argv, workdir = desktop_entry_argv(desktop_file, display_name)
+        except LaunchNotStarted as exc:
+            return self._not_started(display_name, str(exc))
+        unit = unit_name(desktop_file)
+        command = [tool_process.SYSTEMD_RUN, "--user", "--collect", "--wait",
+                   "--expand-environment=no", f"--unit={unit}",
+                   "--property=Type=exec", "--property=ExitType=cgroup"]
+        if workdir:
+            command.append(f"--working-directory={workdir}")
+        command += ["--", *argv]
+        try:
+            client = subprocess.Popen(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE, text=True, env=_client_environment())
+        except OSError as exc:
+            return self._not_started(
+                display_name, f"the user manager could not be asked to start it ({exc})")
+        try:
+            _, report = client.communicate(timeout=SETTLE_SECONDS)
         except subprocess.TimeoutExpired:
-            # For GUI apps, a timeout on launch is normal (app is running)
+            state = self._unit_state(unit)
+            if state.get("ActiveState") == "active":
+                self._release(client, unit)
+                log.info("%s is running as %s", display_name, unit)
+                return ToolResult(
+                    call_id="", name=self.name,
+                    content=f"Launched {display_name}",
+                    success=True,
+                )
+            # It ended between the settle and the read: its client reports it.
+            try:
+                _, report = client.communicate(timeout=tool_process.CLIENT_GRACE_SECONDS)
+            except subprocess.TimeoutExpired:
+                self._release(client, unit)
+                return ToolResult(
+                    call_id="", name=self.name,
+                    content=(f"{display_name} did not stay running: its service "
+                             f"{unit} reads {state.get('ActiveState', 'unknown')} "
+                             f"after the settle"),
+                    success=False,
+                )
+        return self._ended(display_name, desktop_file, unit, report or "")
+
+    def _ended(self, display_name: str, desktop_file: Path, unit: str,
+               report: str) -> ToolResult:
+        """What a start whose service ended within the settle was, from the
+        starting client's report of the result the manager gave it."""
+        finished = _FINISHED.search(report)
+        if finished is None:
+            # No service ran: the manager refused the start, or could not be
+            # reached; its own words say which.
+            why = " ".join(report.split()) or "the user manager gave no reason"
+            return self._not_started(display_name, f"the user manager did not start it ({why})")
+        result = finished.group(1)
+        terminated = _TERMINATED.search(report)
+        code, status = terminated.groups() if terminated else ("unknown", "unknown")
+        if result == "success" and code == "exited" and status.startswith("0"):
+            if self._instance_running(desktop_file):
+                return ToolResult(
+                    call_id="", name=self.name,
+                    content=f"{display_name} was already running; the new start handed over to it.",
+                    success=True,
+                )
             return ToolResult(
                 call_id="", name=self.name,
-                content=f"Launched {display_name}",
-                success=True,
-            )
-        except OSError as e:
-            return ToolResult(
-                call_id="", name=self.name,
-                content=f"Launch failed: {e}",
+                content=(f"{display_name} did not stay running: its program exited at "
+                         f"once with status 0, and no running {display_name} took the "
+                         f"request."),
                 success=False,
             )
+        return ToolResult(
+            call_id="", name=self.name,
+            content=(f"{display_name} did not stay running: its service ended within "
+                     f"{SETTLE_SECONDS:g} s of its start, with the result {result} "
+                     f"({code}, status {status})."),
+            success=False,
+        )
+
+    def _unit_state(self, unit: str) -> dict[str, str]:
+        """The service's state as the user manager reports it; empty when it
+        cannot be read."""
+        try:
+            done = subprocess.run(
+                [tool_process.SYSTEMCTL, "--user", "show", unit,
+                 "--property=ActiveState,SubState,Result"],
+                capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+                timeout=tool_process.CLIENT_GRACE_SECONDS, env=_client_environment())
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            log.warning("could not read the state of %s: %s", unit, exc)
+            return {}
+        return dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+
+    def _instance_running(self, desktop_file: Path) -> bool:
+        """Whether the application's own name, its desktop entry's id, has an
+        owner on the person's session bus: a single-instance application holds
+        it while it runs, and a second start of it hands over and exits 0."""
+        name = desktop_file.stem
+        if len(name) > 255 or not _BUS_NAME.fullmatch(name):
+            return False
+        try:
+            done = subprocess.run(
+                [tool_process.BUSCTL, f"--address=unix:path=/run/user/{os.getuid()}/bus",
+                 "call", "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                 "org.freedesktop.DBus", "NameHasOwner", "s", name],
+                capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL,
+                timeout=tool_process.CLIENT_GRACE_SECONDS, env=_client_environment())
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            log.warning("could not ask the session bus for %s: %s", name, exc)
+            return False
+        return done.stdout.strip() == "b true"
+
+    def _release(self, client: Any, unit: str) -> None:
+        """Let the starting client go; the service it started runs on."""
+        client.terminate()
+        try:
+            client.communicate(timeout=tool_process.CLIENT_GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            log.warning("the starting client of %s did not end when asked", unit)
 
     def installed_application_named(self, name: str) -> tuple[str, Path] | None:
         """The installed application a name IS, or None: its display name

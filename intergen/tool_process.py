@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
 """Every process the assistant starts for a tool starts where the install's
-credential files cannot be opened.
+credential files cannot be opened, but one: the application open_application
+opens, the person's own installed program started with no arguments, starts
+in the person's session as their desktop starts one, outside this boundary
+and the daemon's sandbox alike (intergen/tools/open_application.py).
 
 WHY A PROCESS BOUNDARY. A tool that runs as its own process performs its own
 opens. The dispatcher's screen sees only a call's arguments, and the file
