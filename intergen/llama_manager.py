@@ -1328,8 +1328,20 @@ class LlamaManager(LlamaManagerInterface):
         try:
             self._process.send_signal(signal.SIGTERM)
             try:
-                self._process.wait(timeout=SHUTDOWN_TIMEOUT)
-                log.info("llama-server stopped gracefully")
+                try:
+                    self._process.wait(timeout=SHUTDOWN_TIMEOUT / 2)
+                    log.info("llama-server stopped gracefully")
+                except subprocess.TimeoutExpired:
+                    # The server handles a further interrupt itself. Give that
+                    # path the remaining half of the existing graceful budget
+                    # before resorting to a kill; a single unanswered request
+                    # does not establish that both graceful signals will fail.
+                    log.info("llama-server has not exited after SIGTERM; "
+                             "requesting SIGINT within the stop budget")
+                    self._process.send_signal(signal.SIGINT)
+                    status = self._process.wait(timeout=SHUTDOWN_TIMEOUT / 2)
+                    log.info("llama-server (PID %d) exited after the SIGINT "
+                             "request (status %s)", pid, status)
             except subprocess.TimeoutExpired:
                 # Force kill
                 log.warning("Graceful shutdown timed out, sending SIGKILL")
