@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# libxml2 2.15.1 — XML parsing library
+# libxml2 2.15.4 — XML parsing library
 # BLFS 13.0 (meson build with Python bindings)
 
 configure() {

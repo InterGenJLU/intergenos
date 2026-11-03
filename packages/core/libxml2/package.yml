@@ -1,6 +1,6 @@
 name: libxml2
-version: "2.15.1"
-release: 1
+version: "2.15.4"
+release: 2  # r2: Update to libxml2 2.15.4 for CVE-2025-8732, CVE-2026-0989, CVE-2026-0990, CVE-2026-0992, CVE-2026-1757, CVE-2026-6732, CVE-2026-11979, CVE-2026-74860, CVE-2026-76781, CVE-2026-86137, CVE-2026-86138, CVE-2026-86139, CVE-2026-86140, CVE-2026-86141, CVE-2026-86142, CVE-2026-86143 and CVE-2026-86144.
 description: XML parsing library
 license: MIT
 homepage: https://gitlab.gnome.org/GNOME/libxml2
@@ -9,7 +9,7 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://download.gnome.org/sources/libxml2/2.15/libxml2-${version}.tar.xz
-  sha256: c008bac08fd5c7b4a87f7b8a71f283fa581d80d80ff8d2efd3b26224c39bc54c
+  sha256: 98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821
 dependencies:
   build:
   - icu
