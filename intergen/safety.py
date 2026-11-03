@@ -3754,11 +3754,24 @@ _STATE_NEGATORS = re.compile(
 # full." on its "if", on a turn that read nothing (2026-10-21).
 
 
+# After the figure, the reading's own clause ends where a consequence or an
+# aside opens: "Your disk is 92% full, so you may want to free some space."
+# and "You have 8 GB of RAM, usually plenty for this." read their "may" and
+# "usually" as a hedge of the reading itself, so an invented figure was
+# served on a turn that read nothing (2026-10-21). A comma before so, which,
+# and, usually, about, unless, like or for example, or a dash, closes it.
+_HEDGE_WINDOW_END_RE = re.compile(
+    r",\s*(?:so|which|and|usually|about|unless|like|for\s+example)\b"
+    r"|[—–]|\s-\s")
+
+
 def _hedged(low: str, start: int, at: int, end: int) -> bool:
     """Does the clause low[start:end] hedge, condition or state a requirement,
-    with the phrases that close before `at` blanked?"""
+    with the phrases that close before `at` blanked, read after `at` up to the
+    end of the reading's own clause (_HEDGE_WINDOW_END_RE)?"""
+    stop = _HEDGE_WINDOW_END_RE.search(low, at, end)
     return bool(_STATE_NOT_A_READING_RE.search(
-        _phrases_blanked(low, at)[start:] + low[at:end]))
+        _phrases_blanked(low, at)[start:] + low[at:stop.start() if stop else end]))
 
 
 def _norm_figure(m: "re.Match[str]") -> str:
