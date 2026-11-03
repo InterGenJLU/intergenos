@@ -17,11 +17,16 @@ configure() {
     mkdir -p gimp-build
     cd    gimp-build
 
+    # check-update=no: GIMP never asks gimp.org for a newer version, at start
+    # or from its About dialog; pkm is how this system updates GIMP. It states
+    # the choice GIMP's own platform default already makes on Linux
+    # (meson.build:1407-1421), so a change of that default cannot turn it on.
     meson setup ..              \
           --prefix=/usr         \
           --libdir=/usr/lib     \
           --buildtype=release   \
-          -D headless-tests=disabled
+          -D headless-tests=disabled \
+          -D check-update=no
 }
 
 build() {
