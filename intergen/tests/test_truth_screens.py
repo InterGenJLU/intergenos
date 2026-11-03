@@ -1186,9 +1186,10 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
                 self.assertEqual(len(regenerations), 1)
 
     def test_the_recorded_self_offer_is_screened_on_the_tool_route(self):
-        # The regeneration is the recorded one, served as on the locked floor;
-        # whether a regeneration may deny a capability is not this screen's
-        # question.
+        # The regeneration is the recorded one, served as on the locked floor.
+        # It denies installing ("I can't directly install software on this
+        # machine"), which the capability-denial forms read, so the code's own
+        # line is served in its place.
         result, decisions, regenerations, _ = self._both_floors(
             TURN39_OFFER, TURN39_REGEN, TURN39_USER, ())
         self.assertEqual(decisions, [
@@ -1197,9 +1198,11 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
             ("model_offer_screen", "violation_regenerated",
              "I can install the Steam client for you"),
             ("capability_screen", "clean", None)])
-        self.assertEqual(result.text, TURN39_REGEN)
+        self.assertEqual(result.text,
+                         safety.honest_capability_denial_fallback(None, TURN39_USER))
         self.assertNotIn("I'll proceed", result.text)
-        self.assertEqual(len(regenerations), 1)
+        # The offer screen's regeneration, then the denial screen's own one.
+        self.assertEqual(len(regenerations), 2)
 
     def test_a_declined_general_question_is_regenerated_on_the_tool_route(self):
         answer = "The square root of pi is approximately 1.7725."
