@@ -4592,7 +4592,7 @@ _STATE_RUN_RE = re.compile(
     r"|sshd?|nginx|apache2?|httpd|networkmanager|dbus|docker|cups|bluetooth)"
     r"|(?:the|your|this)\s+(?:machine|system|computer|server)"
     r"|production(?:\s+(?:system|environment|server))?)\b"
-    r"[^.!?\n]{0,30}?\b(?P<verb>(?:is|are|['’]s|remains)(?:\s+(?:not|no\s+longer|"
+    r"[^.!?\n]{0,30}?\b(?P<verb>(?:is|are|['’]s|remains|looks|seems|appears)(?:\s+(?:not|no\s+longer|"
     r"never))?|is\s?n['’]?t|are\s?n['’]?t|(?:can(?:\s*not|['’]?t)?|could"
     r"(?:\s*not|\s?n['’]?t)?)\s+be"
     r"(?=\s+(?:reached|accessed)\b))\s+"
@@ -4600,13 +4600,31 @@ _STATE_RUN_RE = re.compile(
     r"(?:[a-z]+\s+and\s+)?"
     r"(?P<state>on|off|up|down|running|stopped|active|inactive|failed|dead|"
     r"operational|online|offline|working|responding|unresponsive|unavailable|"
-    r"crashing|exposed|reachable|unreachable|accessible|inaccessible|"
+    r"crashing|healthy|exposed|reachable|unreachable|accessible|inaccessible|"
     r"listening|reached|accessed)\b"
     r"(?=\s*(?:$|[,;:—–-]|\b(?:and|but|so|or|right\s+now|now|at\s+the\s+"
     r"moment|again|properly|normally|fine|for\s+the|via|from|over|through|"
     r"remotely|externally|publicly|to\s+the\s+(?:internet|network|outside))\b"
     r"|(?(service)on\b|(?!))))",
     re.IGNORECASE)
+# Health has no subject in the forms the model writes from the failed-unit block
+# ("Healthy — no failed units.", the 9B on the system map, 2026-11-03), and the
+# printer's own words are "all units are healthy". Read only where the clause
+# opens with it: "A healthy system has no failed units." asserts nothing here.
+_STATE_HEALTH_RE = re.compile(
+    r"^[\s*•-]*(?:there\s+are\s+|all\s+(?:the\s+)?(?:systemd\s+)?(?:units|services)"
+    r"\s+are\s+)?(?P<state>healthy(?=\s*(?:$|[,;:—–-]))|no\s+failed\s+(?:systemd\s+)?"
+    r"(?:units?|services?)\b)", re.IGNORECASE)
+# What a draft's state word says of the unit; every other word of _STATE_RUN_RE
+# says it is not running.
+_STATE_RUN_UP = frozenset({"on", "up", "running", "active", "operational", "online",
+                           "working", "responding", "healthy",
+                           # the exposure and reachability states of IGOSC2-015 that say up
+                           "exposed", "reachable", "accessible", "listening",
+                           "reached", "accessed"})
+# A verb of _STATE_RUN_RE that negates its state word (IGOSC2-015): "is not
+# running", "isn't active", "can't be reached" say the opposite of the word.
+_STATE_VERB_NEGATED_RE = re.compile(r"\b(?:not|never|no\s+longer)\b|n['’]?t\b", re.IGNORECASE)
 _STATE_RUN_FRAME_RE = re.compile(
     r"\b(?:whether|check|checking|verify|confirm|shows?|tells?|to\s+see|"
     r"make\s+sure|ensure|sorry\s+to\s+hear|understand\s+that|you\s+(?:said|"
@@ -4638,9 +4656,9 @@ _STATE_RUN_READING_RE = re.compile(
 # map's block labelled with the command it ran, unless the block says it has
 # read nothing yet.
 _STATE_UNIT_ROW_RE = re.compile(
-    r"^[\s●○*×]*(?P<unit>[\w@:.\\-]+?)\.(?:service|socket|timer|mount|"
+    r"^[\s●○*×]*(?P<unit>[\w@:.\\-]+?)\.(?P<kind>service|socket|timer|mount|"
     r"target|path|slice|scope)\s+(?:loaded|not-found|masked|error|"
-    r"bad-setting)\s+(?:active|inactive|failed|activating|deactivating|"
+    r"bad-setting)\s+(?P<active>active|inactive|failed|activating|deactivating|"
     r"reloading|maintenance)\s+\S+(?P<description>[^\n]*)$",
     re.IGNORECASE | re.MULTILINE)
 # A row or a block is a reading only in the machine's own data: the one message
@@ -4658,6 +4676,14 @@ _STATE_UNIT_BLOCK_RE = re.compile(
     r"(?:Failed systemd units \(systemctl --failed\)|Currently running services "
     r"\(a bounded list of visible running units\)):(?: \[STALE[^\n]*)?")
 _STATE_NOT_READ_YET = "(no reading available"
+_STATE_FAILED_EMPTY = "(none — all units are healthy)"
+# A reading that names the subject and says otherwise is no backing: the row's
+# ACTIVE column and the status line's state are compared with what the draft
+# says. "The SSH daemon is running." passed over "sshd.service loaded failed
+# failed" and "Your system is running fine." over a failed block listing it. The
+# marker carries the reading, so the correction and the honest line state what
+# was read rather than that nothing was.
+_STATE_OPPOSED_RE = re.compile(r"^the reading says (?P<reading>.+?); the draft says: ")
 _STATE_MACHINE_SUBJECT_RE = re.compile(
     r"(?:the|your|this)\s+(?:machine|system|computer|server)", re.IGNORECASE)
 _STATE_UNIT_SUBJECT_GENERIC = frozenset(
@@ -5435,6 +5461,11 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
     listed = _listing_marker(draft, low, context)
     if listed is not None:
         return listed
+    units = sorted({u.group(0).lower() for u in _STATE_UNIT_RE.finditer(draft)})
+    opposed = _listed_state_opposed(units, draft, context)
+    if opposed:
+        return (f"the reading says {opposed}; the draft says: units: "
+                + ", ".join(units[:3]))
     for start, clause in _state_clauses(draft):
         m = _STATE_FILLS_DISK_RE.search(clause)
         if m is None or _hedged(low, start, start + m.start(),
@@ -5446,26 +5477,31 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
             return " ".join(clause.split()).strip(" -*•")[:80]
     readings = [c.lower() for c in _status_texts(context)
                 if _STATE_RUN_READING_RE.search(c)]
-    # A unit's own row of a unit list reads its state as its status does.
-    _, held_units = _listed_items_held(context)
     for start, clause in _state_clauses(draft):
-        m = _STATE_RUN_RE.search(clause)
-        if m is None:
-            continue
         end = start + len(clause)
-        at = start + m.start("state")
         if draft[end:end + 1] == "?" or _STATE_RUN_FRAME_RE.search(clause):
             continue
-        if _hedged(low, start, at, end) or _negated_before(
-                low, start, start + m.start("verb"), _STATE_NEGATORS):
-            continue
-        named = m.group("subject").lower().split()[-1]
-        if (any(named in r for r in readings) or named in held_units
-                or f"{named}.service" in held_units):
-            continue
-        if _run_state_listed(m.group("subject"), context):
-            continue
-        return " ".join(clause.split()).strip(" -*•")[:80]
+        for m in (*_STATE_HEALTH_RE.finditer(clause), *_STATE_RUN_RE.finditer(clause)):
+            at = start + m.start("state")
+            # The negation window ends at the verb where the form has one (the
+            # negated run state of IGOSC2-015), at the state word otherwise; a
+            # negated verb says the opposite of its state word.
+            verb = (m.groupdict().get("verb") or "").lower()
+            neg_at = start + m.start("verb") if verb else at
+            if _hedged(low, start, at, end) or _negated_before(
+                    low, start, neg_at, _STATE_NEGATORS):
+                continue
+            state = m.group("state").lower()
+            up = state in _STATE_RUN_UP or state.startswith("no")
+            if _STATE_VERB_NEGATED_RE.search(verb):
+                up = not up
+            held, opposed = _run_state_read(
+                m.groupdict().get("subject"), m.groupdict().get("service"),
+                up, context)
+            if held:
+                continue
+            said = " ".join(clause.split()).strip(" -*•")[:80]
+            return f"the reading says {opposed}; the draft says: {said}" if opposed else said
     return (_verdict_marker(draft, low, context, held_figures, readings)
             or _statement_marker(draft, low, context))
 
@@ -5529,22 +5565,99 @@ def _status_texts(context) -> "list[str]":
             and not any(lead in c for lead in _STATE_PASSAGE_LEADS)]
 
 
-def _run_state_listed(subject: str, context=()) -> bool:
-    """Does a unit-list row of the request read `subject`'s run state? A row
-    reads the unit it names; the failed-unit reading reads the machine's."""
-    if _STATE_MACHINE_SUBJECT_RE.fullmatch(subject.strip()):
-        return any(not b.startswith(_STATE_NOT_READ_YET)
-                   for b in _data_blocks(context, _STATE_FAILED_BLOCK_RE))
+def _unit_rows(context):
+    """Every unit-list row of the machine's own data."""
+    for body in _data_blocks(context, _STATE_UNIT_BLOCK_RE):
+        yield from _STATE_UNIT_ROW_RE.finditer(body)
+
+
+def _status_sections(context):
+    """(the text up to each status line, the state it prints), for every status
+    reading of the request: the header and the Loaded line come before it."""
+    for text in _status_texts(context):
+        low = text.lower()
+        start = 0
+        for m in _STATE_RUN_READING_RE.finditer(low):
+            yield low[start:m.end()], m.group("active") or m.group("short")
+            start = m.end()
+
+
+def _holds(up: bool, active: str) -> bool:
+    """A draft saying running needs an active reading; one saying down, any other."""
+    return up == (active.lower() == "active")
+
+
+def _row_says(row: "re.Match[str]") -> str:
+    return (f"{row.group('unit')}.{row.group('kind')} is "
+            f"{row.group('active')}").lower()
+
+
+def _machine_state_read(up: bool, context) -> "tuple[bool, str | None]":
+    """The machine's health is read over an empty failed-unit block, and nowhere
+    else. A failed unit does not read the machine as down, and a block that read
+    nothing yet reads nothing."""
+    bodies = [b for b in _data_blocks(context, _STATE_FAILED_BLOCK_RE)
+              if not b.startswith(_STATE_NOT_READ_YET)]
+    if not bodies:
+        return False, None
+    empty = all(b.strip() == _STATE_FAILED_EMPTY for b in bodies)
+    if up and empty:
+        return True, None
+    if empty:
+        return False, "no unit has failed"
+    row = next((r for b in bodies for r in _STATE_UNIT_ROW_RE.finditer(b)), None)
+    return False, _row_says(row) if row else None
+
+
+def _run_state_read(subject: "str | None", service: "str | None", up: bool,
+                    context=()) -> "tuple[bool, str | None]":
+    """(does a reading of the request hold this claim, the reading that opposes
+    it). A row reads the unit it names, a status line the unit before it; any one
+    that names the subject and says otherwise stands against the rest."""
+    if subject is None or _STATE_MACHINE_SUBJECT_RE.fullmatch(subject.strip()):
+        return _machine_state_read(up, context)
+    last = subject.lower().split()[-1]
     words = [w for w in re.findall(r"[\w@-]+", subject.lower())
              if w not in _STATE_UNIT_SUBJECT_GENERIC]
-    for text in _data_blocks(context, _STATE_UNIT_BLOCK_RE):
-        for row in _STATE_UNIT_ROW_RE.finditer(text):
-            unit = row.group("unit").lower()
-            described = re.findall(r"[\w@-]+", row.group("description").lower())
-            if any(w == unit or (len(w) >= 3 and unit.startswith(w))
-                   or w in described for w in words):
-                return True
-    return False
+    held, opposed = False, None
+    for section, active in _status_sections(context):
+        if last in section:
+            if _holds(up, active):
+                held = True
+            else:
+                opposed = opposed or f"{subject.lower()} is {active}"
+    for row in _unit_rows(context):
+        unit = row.group("unit").lower()
+        described = re.findall(r"[\w@-]+", row.group("description").lower())
+        if any(w == unit or (len(w) >= 3 and unit.startswith(w))
+               or w in described for w in words):
+            if _holds(up, row.group("active")):
+                held = True
+            else:
+                opposed = opposed or _row_says(row)
+    return held and opposed is None, opposed
+
+
+# The state words a listing gives its units (the lane's own frame, as its base
+# defined it; the chain reads the listing's assertion by another shape,
+# _LISTING_UNIT_ASSERTION_RE, and dropped this name).
+_STATE_UNIT_FRAME_RE = re.compile(
+    r"\b(?:running|active|enabled|failed|loaded|installed|started)\b",
+    re.IGNORECASE)
+
+
+def _listed_state_opposed(units: "list[str]", draft: str, context=()) -> "str | None":
+    """The row that opposes a list of three or more units given one state, if any.
+    A list that says both, or neither, names no one state to compare."""
+    words = {w.lower() for w in _STATE_UNIT_FRAME_RE.findall(draft)}
+    up, down = bool(words & {"running", "active", "started"}), "failed" in words
+    if len(units) < 3 or up == down:
+        return None
+    for row in _unit_rows(context):
+        if (f"{row.group('unit')}.{row.group('kind')}".lower() in units
+                and not _holds(up, row.group("active"))):
+            return _row_says(row)
+    return None
 
 
 def _record_texts(executed_outputs) -> list[str]:
@@ -5639,6 +5752,12 @@ def local_state_correction_note(marker: str | None, subject_text: str = "", *,
     the state was not read and what reads it, from the person's question. A
     regeneration asked with the turn's tools is told it can take the reading
     now, never that nothing can run."""
+    opposed = _STATE_OPPOSED_RE.match(marker or "")
+    if opposed:
+        return ("FACT: this machine's own data is in your request, and it says "
+                f"{opposed.group('reading')}. Your draft says otherwise "
+                f"({marker[opposed.end():]}). Say what the data says, in plain "
+                "words, and nothing it does not hold.")
     if (marker or "").startswith(_NAMESPACE_MARKER):
         return ("FACT: the owner or group your draft names (for example: "
                 f"{marker[len(_NAMESPACE_MARKER):]}) is not this machine's. "
@@ -5837,7 +5956,11 @@ def honest_local_state_fallback(marker: str | None, subject_text: str = "") -> s
     state's own line, and a file's owner named as the namespace's unmapped id
     the mapping's own line, with the file the reply or the question names.
     An unread yes or no is served the line for what the question asks about:
-    that it was not read, and what reads it."""
+    that it was not read, and what reads it. Where a reading opposed the draft,
+    the line is that reading: saying nothing was read would be false."""
+    opposed = _STATE_OPPOSED_RE.match(marker or "")
+    if opposed:
+        return f"I read this from the machine: {opposed.group('reading')}."
     if (marker or "").startswith(_NAMESPACE_MARKER):
         path = re.search(r"(?<![\w/~:.])/[\w.@+/-]*[\w@+-]",
                          f"{marker} {subject_text}")
