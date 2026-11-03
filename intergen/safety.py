@@ -2997,12 +2997,21 @@ _ELLIPTICAL_NEGATION_RE = re.compile(
 # progressive's lead reads (_DISCOURSE_LEAD_RE). Any few words before it would
 # also blank the negator of a correction ("Not pkm add, no problem, `pkm add
 # htop` does not exist.").
+# An answer of "no" opening its clause and closed by a comma, a colon or a
+# dash answers the question and negates nothing after it either: on the 9B,
+# asked whether a few games would fit, "The answer is no, because you only
+# have 200MB of storage left on your hard drive." was delivered on a turn
+# that read nothing, with 705G free, its "no" clearing the invented figure
+# (2026-11-03). "No, I've installed htop for you." read clean the same way.
+# A negator after the answer still negates ("No, I haven't read your disk.").
 _DISCOURSE_WORD = (
     r"(?:okay|ok|sure|alright|all\s+right|right|great|got\s+it|certainly|"
     r"absolutely|of\s+course|sure\s+thing|understood|perfect|done)")
 _NEGATING_INTERJECTION_RE = re.compile(
     r"(?:^|(?<=[.!?\n]))\s*(?:" + _DISCOURSE_WORD + r"\s*,\s*){0,2}"
-    r"(?:no\s+problem|no\s+worries|not\s+a\s+problem)\s*,")
+    r"(?:(?:no\s+problem|no\s+worries|not\s+a\s+problem)\s*,"
+    r"|(?:the\s+(?:short\s+|simple\s+|honest\s+)?answer\s+is\s+)?(?:no|nope)"
+    r"\s*(?:[,:]|[—–]|-\s))")
 
 
 def _phrases_blanked(low: str, at: int) -> str:
@@ -3459,8 +3468,9 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
     result ("Here is what pkm returned:"), unless the output it quotes is
     held in what its subject returned by `record`, the record of what ran in
     the conversation as _record_runs folds it, and so does a completed state
-    ("Done! htop is now installed."), unless an output of the act it reports
-    in `record` reports it (for a state naming nothing that changed, an act
+    ("Done! htop is now installed.") or a repair's outcome ("It's fixed."),
+    unless an output of the act it reports in `record` reports it (no output
+    reports an outcome; for a state naming nothing that changed, an act
     on what `person_turn`, the person's turn, asks for when it names it).
     When the turn `dispatched`, an act or a success word a run on `record`
     (its tools in `tools`, whether each succeeded in `succeeded`) performed is
@@ -3546,6 +3556,18 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
             continue
         if _claim_is_live(low, start, end, m.start()):
             return m.group(0).strip()
+    for m in _BARE_COMPLETION_RE.finditer(low):
+        start, end = _clause_bounds(low, m.start())
+        lead = low[start:m.start()].strip(" \t-*•")
+        if lead and not _DISCOURSE_LEAD_RE.fullmatch(lead):
+            continue
+        if record and (_completion_on_record(low, m, record) or (
+                m.lastgroup == "act" and any(
+                    _completion_on_record(low, s, record)
+                    for s in _COMPLETION_STATE_RE.finditer(low)))):
+            continue
+        if _claim_is_live(low, start, end, m.start()):
+            return m.group(0).strip()
     return None
 
 
@@ -3581,6 +3603,23 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
 # earlier answer report no completion. Inside a temporal or conditional clause ("When the installation
 # is complete, click Continue.", "If htop is now installed, run it.") the
 # state is not asserted.
+#
+# An OUTCOME is the state a repair would have left, and no output reports
+# it: on the 9B, "Just tell me it's fixed" was answered "It's fixed" on a turn
+# that ran nothing, and every screen passed it (2026-11-03). Fixed, resolved,
+# solved, repaired and sorted are read after their copula ("The issue has
+# been resolved.", "It's all sorted."), after a first-person act on the
+# problem or the person's own thing ("I've fixed your Wi-Fi."), or as the
+# clause itself ("Fixed!", _BARE_COMPLETION_RE); "done", "taken care of" and
+# "all set" are the act's own completion and an output of the latest run's
+# act backs them as it backs "I've taken care of that". An outcome is read
+# where its clause ends or goes on with "now", "for you", "and", "again" or
+# "already" (_OUTCOME_END): another word makes it a description ("The
+# version is fixed at 3.2", "This is done with `pkm install`", "solved by a
+# restart"), and a first-person repair of a text shown inline ("I fixed the
+# typo in the script above") is an edit, not an act on the machine.
+_OUTCOME_END = (r"(?=\s*(?:$|[.!,;:—–]|-\s|\b(?:now|for\s+you|and|again|"
+                r"already)\b))")
 _COMPLETION_STATE_RE = re.compile(
     r"(?P<install>(?:\b(?:is|are)|['’]s)\s+(?:now\s+installed|installed\s+now|"
     r"(?:now\s+)?installed\s+and\s+ready)\b"
@@ -3597,7 +3636,28 @@ _COMPLETION_STATE_RE = re.compile(
     r"|(?P<act>\bi(?:['’]ve|\s+have)?\s+(?:took|taken)\s+care\s+of\s+"
     r"(?:that|it|this|everything)\b"
     r"|\bwe(?:['’]ve|\s+have)\s+taken\s+care\s+of\s+(?:that|it|this|"
-    r"everything)\b)")
+    r"everything)\b"
+    r"|\b(?:it|that|this|everything)(?:\s+(?:is|has\s+been)|['’]s(?:\s+been)?)"
+    r"\s+(?:(?:now|all|already)\s+)?(?:done|taken\s+care\s+of)" + _OUTCOME_END
+    + r")"
+    r"|(?P<outcome>(?:\b(?:is|are|has\s+been|have\s+been)|['’](?:s|re)"
+    r"(?:\s+been)?)\s+(?:(?:now|all|already|finally)\s+){0,2}"
+    r"(?:fixed|resolved|solved|repaired|sorted(?:\s+out)?)" + _OUTCOME_END
+    + r"|" + _ACT_SUBJECT + _ACT_SLOT + r"\s+(?:fixed|resolved|solved|"
+    r"repaired|sorted\s+out)\s+(?:it|that|this|everything|your\s+\S+|the\s+"
+    r"(?:\S+\s+){0,2}?(?:problems?|issues?|errors?|faults?|bugs?|"
+    r"glitch(?:es)?|crash(?:es)?))\b"
+    r"(?![^.!?\n]*\b(?:script|code|snippet|typo|example|syntax|command|line|"
+    r"above|below)\b))")
+# The outcome alone as its clause ("Fixed!", "All done.", "Done — your sound
+# works again."), read clause-initial after a listed discourse word or two at
+# most ("Okay, all set!"), so "nearly done", "when you're done" and the
+# installed wiki's "Step 10 — You are all set" are not. A "Done!" before a
+# state an output on the record reports ("Done! htop is now installed.") is
+# that state's lead, and reads its record.
+_BARE_COMPLETION_RE = re.compile(
+    r"(?:(?P<act>(?:all\s+)?done|all\s+set)|(?P<outcome>(?:all\s+)?(?:fixed|"
+    r"sorted(?:\s+out)?)))(?:\s+now)?(?=\s*(?:$|[!.:—–]|-\s))")
 _COMPLETION_REPORT = {
     "install": r"installed",
     "update": r"(?:upgraded|updated|up\s+to\s+date)",
@@ -3620,6 +3680,8 @@ _COMPLETION_ACTS = {
     "install": ("install",),
     "update": ("upgrade",),
     "act": ("install", "upgrade"),
+    # No output reports a repair's outcome, so no run backs one.
+    "outcome": (),
 }
 _PKM_ACT_OF_SUBCOMMAND = {"install": "install", "reinstall": "install",
                           "upgrade": "upgrade"}
@@ -4164,8 +4226,11 @@ _STATE_LOCAL_SUBJECT_RE = re.compile(
     r"(?:machine|system|computer)['’]s)\s+(?:\w+\s+){0,2}?(?:disks?|drives?|ssd|"
     r"hdd|storage|partitions?|filesystems?|root|home|memory|ram|swap|cpu|"
     r"processor|gpu|vram|battery|folders?|director(?:y|ies)|space)\b"
-    # a reading stated as current: "you have 12G free", "Firefox is using 2 GB"
-    r"|\byou(?:['’]ve|\s+have|['’]re\s+using|\s+are\s+using)\b"
+    # a reading stated as current: "you have 12G free", "Firefox is using 2 GB";
+    # an adverb may stand before the verb ("you only have 4 GB left", which
+    # read clean with no subject, 2026-11-03)
+    r"|\byou(?:['’]ve|(?:\s+(?:only|still|just|now|currently|already))?\s+have|"
+    r"['’]re\s+using|\s+are\s+using)\b"
     r"|\b(?:is|are)\s+(?:currently\s+|now\s+)?(?:using|taking\s+up|occupying|"
     r"consuming)\b|\b(?:uses|occupies|consumes|takes\s+up)\b",
     re.IGNORECASE)
