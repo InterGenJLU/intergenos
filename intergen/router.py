@@ -14379,7 +14379,7 @@ class ConversationRouter(RouterInterface):
             full_output=result.content, tool_calls=[call] if call else [],
             tool_results=[result], confidence=confidence, used_llm=used_llm,
             answer_linkage=AnswerLinkage(
-                kind="code", tool=result.name, call_id=result.call_id,
+                kind="dispatch", tool=result.name, call_id=result.call_id,
                 renderer="tool_content"))
 
     @staticmethod

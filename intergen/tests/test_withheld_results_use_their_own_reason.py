@@ -6,6 +6,7 @@ import dataclasses
 import pytest
 from types import SimpleNamespace
 from intergen import tool_registry as reg
+from intergen import safety
 from intergen.interfaces.types import ToolCall, ToolResult, ToolSchema, SafetyTier, LLMResponse
 from intergen.interfaces.provenance import Provenance, INGRESS_TOOLS_V1
 from intergen.tools.web_search import WebSearchTool
@@ -144,7 +145,11 @@ def consumer(path, call, result):
         answer = r._try_deterministic_fallback(QUERY)
     elif path == 'agentic':
         answer = r._try_llm_tools(QUERY)
-    return {'path': path, 'handled': answer.handled, 'text': answer.text, 'synthesis_calls': r._llm.synth_calls, 'answer_linkage': dataclasses.asdict(answer.answer_linkage) if answer.answer_linkage else None}
+    return {'path': path, 'handled': answer.handled, 'text': answer.text, 'synthesis_calls': r._llm.synth_calls, 'answer_linkage': dataclasses.asdict(answer.answer_linkage) if answer.answer_linkage else None,
+            'delivery_issues': [reason for _, reason in
+                               safety.find_unconsumed_dispatches(
+                                   answer.text, answer.tool_results,
+                                   answer.answer_linkage)]}
 
 @pytest.fixture(autouse=True)
 def isolated_audit(monkeypatch, tmp_path):
@@ -157,7 +162,8 @@ def test_each_result_is_answered_before_synthesis(shape, path):
     row = consumer(path, call, result)
     assert row['handled']
     assert not row['synthesis_calls'], row
-    assert row['answer_linkage']['kind'] == 'code'
+    assert not row['delivery_issues'], row
+    assert row['answer_linkage']['kind'] == 'dispatch'
     assert row['answer_linkage']['renderer'] != 'llm_synth'
     if shape == 'snippets':
         assert 'search snippets' in row['text'].lower()
@@ -317,7 +323,10 @@ def test_panel_delivers_the_result_reason_to_frames_history_and_trace(
               if args == ("delivery", "final")]
     assert final["text"] == text
     assert final["tool_calls"] == 1
-    assert final["answer_linkage"]["kind"] == "code"
+    from intergen.interfaces.types import AnswerLinkage
+    assert not safety.find_unconsumed_dispatches(
+        text, [result], AnswerLinkage(**final["answer_linkage"]))
+    assert final["answer_linkage"]["kind"] == "dispatch"
     assert final["answer_linkage"]["renderer"] == "tool_content"
     if prefix:
         assert any(kw.get("detail", {}).get("verdict") == "tool_content_reason"

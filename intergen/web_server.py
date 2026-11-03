@@ -3347,7 +3347,7 @@ class WebServer:
                 ctx, turn_id, user_msg, route_result, content_answer,
                 collected_tokens, tool_calls_made, tool_results,
                 kept_answer_reasons, (time.monotonic() - stream_started) * 1000,
-                AnswerLinkage(kind="code", tool=tr.name, call_id=tr.call_id,
+                AnswerLinkage(kind="dispatch", tool=tr.name, call_id=tr.call_id,
                               renderer="tool_content"), None)
             return
 
