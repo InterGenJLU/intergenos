@@ -67,3 +67,50 @@ def test_tailscaled_installs_a_policy_that_turns_its_own_updater_off(tmp_path):
     unit = (dest / "usr/lib/systemd/system/tailscaled.service").read_text()
     defaults = (dest / "etc/default/tailscaled").read_text()
     assert "syspolicy-file" not in unit + defaults
+
+
+def _environment_file(path):
+    """The assignments systemd's EnvironmentFile= reads: KEY=VALUE lines,
+    '#' and ';' comment lines skipped, one pair of enclosing quotes removed."""
+    env = {}
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line[0] in "#;":
+            continue
+        key, sep, value = line.partition("=")
+        assert sep, f"not an assignment: {line!r}"
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        env[key.strip()] = value
+    return env
+
+
+def test_tailscaled_installs_defaults_that_turn_its_log_upload_off(tmp_path):
+    """tailscaled uploads its own logs to Tailscale unless TS_NO_LOGS_NO_SUPPORT is true.
+
+    The daemon reads the switch from its environment at every start. The unit's
+    cleanup run after a stop (ExecStopPost) passes no $FLAGS and starts the log
+    policy before it cleans up, so the switch lives in the environment file the
+    unit reads for every command it runs, not in FLAGS.
+    """
+    source, dest = tmp_path / "source", tmp_path / "dest"
+    source.mkdir()
+    for name in ("tailscale", "tailscaled", "LICENSE"):
+        (source / name).write_text(f"package fixture: {name}\n")
+    recipe = REPO / "packages/extra/tailscale"
+    subprocess.run(
+        ["/usr/bin/bash", "-c", 'source "$1"; DESTDIR="$2"; do_install',
+         "tailscale-package-test", str(recipe / "build.sh"), str(dest)],
+        cwd=source, check=True, capture_output=True, text=True,
+    )
+    unit = configparser.ConfigParser(interpolation=None)
+    unit.read(dest / "usr/lib/systemd/system/tailscaled.service")
+    service = unit["Service"]
+    assert service["EnvironmentFile"] == "/etc/default/tailscaled"
+    assert service["ExecStart"].split()[0] == "/usr/sbin/tailscaled"
+    assert service["ExecStopPost"].split()[0] == "/usr/sbin/tailscaled"
+    env = _environment_file(dest / "etc/default/tailscaled")
+    assert env.get("TS_NO_LOGS_NO_SUPPORT") == "true", (
+        "/etc/default/tailscaled does not turn tailscaled's log upload off"
+    )
