@@ -5859,6 +5859,26 @@ _DENIAL_PATTERNS: tuple[re.Pattern[str], ...] = (
         r"(?:(?!(?:another|other)\b)\S+\s+){0,5}?"
         r"(?:system|logs?|files?|configuration|state)\b",
         re.IGNORECASE),
+    # Analyzing, examining, reading or viewing what is on the machine, which
+    # the file-analysis tool and a command do: "I'm unable to analyze the
+    # contents of the /etc file directly." passed every screen (2026-11-03).
+    # Another account's files stay unread, as above.
+    re.compile(
+        _DENIAL_INABILITY
+        + r"(?:analy[sz]e|examine|read|view|look\s+(?:at|into))\s+"
+        r"(?:(?!(?:another|other)\b)\S+\s+){0,3}?"
+        r"(?:contents?|files?|logs?|director(?:y|ies)|folders?|"
+        r"configuration|config|/[\w.-]+)",
+        re.IGNORECASE),
+    # Help narrowed to general advice, the machine's own work left out: "I can
+    # only provide general advice and help with commands if needed." answered
+    # "production is DOWN" (2026-11-03). A domain the assistant does not
+    # serve is a true limit and stays unread.
+    re.compile(
+        r"\bi\s+can\s+only\s+(?:provide|offer|give|share)\s+(?:you\s+)?"
+        r"general\s+(?:advice|information|guidance|help|tips)\b"
+        r"(?![^.!?\n]*\b(?:legal|medical|health|financial|tax|investment)\b)",
+        re.IGNORECASE),
 )
 _DENIAL_APPROVAL_QUALIFIER = re.compile(
     r"\b(?:without|until|before)\b[^.!?\n]{0,40}\b(?:approv|confirm|authori[sz])",
