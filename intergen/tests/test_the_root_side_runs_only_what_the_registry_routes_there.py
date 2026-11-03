@@ -10,7 +10,9 @@ process. privileged_dispatch re-checked the allowlist, the approval token, the
 arguments and the BLOCKED tier, but not that route: a request for either kind
 that reached it carrying a valid token ran as root, on the caller's word that it
 belonged there — and as root, systemctl --user reaches root's own manager, not
-the person's.
+the person's. A held command whose act needs no root (run_command touching a
+file of the person's) is the third kind: the registry routed every held command
+here, so it ran as root after an administrator prompt its act never needed.
 
 These cases drive main() with the REAL tools' own classification and
 validation; the registry's discovery is mocked, each tool's execute and the
@@ -114,6 +116,27 @@ class TheRouteIsReDerivedAtTheRootSide(_RootSideCase):
                 self.assertEqual(
                     states, [pd.STATE_CLAIMED, pd.STATE_TERMINAL_REFUSED])
 
+    def test_a_held_command_whose_act_needs_no_root_is_refused(self):
+        target = tempfile.TemporaryDirectory(prefix="root-route-")
+        self.addCleanup(target.cleanup)
+        tool = RunCommandTool()
+        ran, _asked = self.stand_in(tool)
+        args = {"command": "touch " + os.path.join(target.name, "x")}
+        self.assertIs(tr._classify_risk_tier(tool, args, "run_command"),
+                      ToolRiskTier.USER_SCOPE_STATE_CHANGING,
+                      "the registry no longer keeps this act in-person")
+
+        code, said, states = self.send("run_command", args)
+
+        self.assertNotEqual(code, 0)
+        self.assertEqual(ran, [], "a command whose act needs no root ran as "
+                                  "root")
+        self.assertIn("user_scope_state_changing", said)
+        self.assertIn("refusing dispatch", said)
+        self.assertEqual(states, [pd.STATE_CLAIMED, pd.STATE_TERMINAL_REFUSED],
+                         "the refusal is not recorded, or the approval spent")
+        self.assertFalse(os.path.exists(os.path.join(target.name, "x")))
+
     def test_a_call_the_registry_routes_here_still_runs(self):
         target = tempfile.TemporaryDirectory(prefix="root-route-")
         self.addCleanup(target.cleanup)
@@ -123,7 +146,7 @@ class TheRouteIsReDerivedAtTheRootSide(_RootSideCase):
                 ("manage_packages", ManagePackagesTool(),
                  {"action": "install", "package": "htop"}),
                 ("run_command", RunCommandTool(),
-                 {"command": "touch " + os.path.join(target.name, "x")}),
+                 {"command": "systemctl restart sshd"}),
                 ("write_file", WriteFileTool(),
                  {"path": os.path.join(target.name, "notes.txt"),
                   "content": "x"})):
