@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# libinput 1.31.0 — Input device management and event handling library
+# libinput 1.31.3 — Input device management and event handling library
 # BLFS 13.0
 
 configure() {
