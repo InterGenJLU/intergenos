@@ -92,7 +92,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from intergen.held_open import HeldOpenRefused, held_directory, open_held_at
-from intergen.private_state import private_dir
+from intergen.private_state import STATE_TREE_RELATIVE_PATHS, owned_roots, private_dir
 
 logger = logging.getLogger(__name__)
 
@@ -561,6 +561,35 @@ def install_secret_paths() -> tuple[Path, ...]:
     except (KeyError, ValueError, OSError) as exc:
         raise InstallOwnerUnresolved(str(exc)) from exc
     return tuple(home.joinpath(*relative) for relative in SECRET_RELATIVE_PATHS)
+
+
+def install_owner_state_roots() -> tuple[Path, ...]:
+    """Every per-user tree in which InterGen keeps its own state, for this install.
+
+    The person's daemon keeps its records, pins, ledger, logs and guards in these
+    trees (private_state.owned_roots), so a tool path that writes into one is the
+    assistant rewriting its own state. owned_roots() answers from HOME and the XDG
+    variables of the asking process: in the daemon those are the person's, but
+    under the privileged runner HOME is root's and pkexec passes no XDG variable,
+    so its answer there names root's home. The plain spellings are therefore also
+    read at the owning account's home from the password database, as
+    install_secret_paths reads the credential files, so neither the runner nor a
+    HOME changed in the daemon's environment moves where the trees are looked
+    for. Duplicates are collapsed and order is stable.
+
+    Raises InstallOwnerUnresolved under the runner when the owner cannot be
+    established; outside it, an account with no password entry is left with the
+    trees its own HOME names.
+    """
+    roots = list(owned_roots())
+    try:
+        home = _owning_home()
+    except (KeyError, ValueError, OSError) as exc:
+        if _under_the_privileged_runner():
+            raise InstallOwnerUnresolved(str(exc)) from exc
+    else:
+        roots += [home.joinpath(*relative) for relative in STATE_TREE_RELATIVE_PATHS]
+    return tuple(dict.fromkeys(roots))
 
 
 #: Every secret identity this process has established, per owning home. It only grows:

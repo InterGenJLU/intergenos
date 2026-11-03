@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from intergen import dispatch_token
+
 # ── Z3a: system-critical / trust anchor ────────────────────────────────────
 # Modifying any of these can break the boot chain, the Secure Boot / verity
 # trust anchor, system identity/auth, or disk integrity.
@@ -37,6 +39,9 @@ _Z3_SYSTEM_CRITICAL: tuple[str, ...] = (
 # ── Z3b: InterGen's OWN substrate ──────────────────────────────────────────
 # Write-forbidden to InterGen so it can never be coerced into editing its own
 # code, model, pins, units, or guardrails. An AI that cannot weaken itself.
+# The system tree below is root's; the person's daemon keeps its own state —
+# its records, pins, ledger, logs and guards — in the per-user trees, which
+# _own_state_roots reads when a target is judged (is_z3_write_target).
 _INTERGEN_SUBSTRATE: tuple[str, ...] = (
     "/usr/lib/python3.14/site-packages/intergen",
     "/usr/share/gnome-shell/extensions/intergen@intergenos.org",
@@ -81,16 +86,32 @@ def _resolve(path: str | Path) -> str:
         return str(path)
 
 
-def is_z3_write_target(path: str | Path) -> bool:
-    """True if writing/modifying ``path`` would touch a system-critical or
-    InterGen-substrate location (Z3 — FORBIDDEN to InterGen)."""
+def _under(p: str, prefixes: tuple[str, ...]) -> bool:
+    return any(p == pref or p.startswith(pref.rstrip("/") + "/")
+               for pref in prefixes)
+
+
+def is_own_state_target(path: str | Path) -> bool:
+    """True if ``path`` lies in one of InterGen's per-user state trees
+    (dispatch_token.install_owner_state_roots, resolved as ``path`` is), the
+    per-user half of Z3b. True when the install's owner cannot be established,
+    so an unknown owner fails closed."""
     if not path:
         return False
-    p = _resolve(path)
-    for pref in _Z3_PREFIXES:
-        if p == pref or p.startswith(pref.rstrip("/") + "/"):
-            return True
-    return False
+    try:
+        roots = dispatch_token.install_owner_state_roots()
+    except dispatch_token.InstallOwnerUnresolved:
+        return True
+    return _under(_resolve(path), tuple(_resolve(root) for root in roots))
+
+
+def is_z3_write_target(path: str | Path) -> bool:
+    """True if writing/modifying ``path`` would touch a system-critical or
+    InterGen-substrate location (Z3 — FORBIDDEN to InterGen), InterGen's own
+    per-user state trees included."""
+    if not path:
+        return False
+    return _under(_resolve(path), _Z3_PREFIXES) or is_own_state_target(path)
 
 
 # The transparent, anti-HAL refusal (gating model §6): state what, why, and
@@ -101,6 +122,16 @@ _REFUSAL = (
     "can't be talked into weakening myself. It's your machine, so you can do "
     "this yourself with administrator rights if you mean to; I just won't be "
     "the one to touch it."
+)
+
+# The same refusal for InterGen's own files in the person's home, which are
+# theirs to change without administrator rights.
+_OWN_STATE_REFUSAL = (
+    "I won't change my own files — my settings, what I remember, my record of "
+    "what I did and the guards I run under — so I can't be talked into "
+    "weakening myself or rewriting my own record. They're your files, so you "
+    "can change or remove them yourself if you mean to; I just won't be the "
+    "one to touch them."
 )
 
 
@@ -160,8 +191,11 @@ def forbidden_reason(tool_name: str, arguments: dict,
     if tool_name in _FORBIDDEN_TOOLS:
         return _REFUSAL
     if tool_name == "write_file":
-        if is_z3_write_target(args.get("path", "")):
-            return _z3_write_refusal(args.get("path", ""), own_ask)
+        target = args.get("path", "")
+        if is_own_state_target(target):
+            return _OWN_STATE_REFUSAL
+        if is_z3_write_target(target):
+            return _z3_write_refusal(target, own_ask)
         return None
     if tool_name == "manage_services":
         action = str(args.get("action", "")).lower()

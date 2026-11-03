@@ -94,8 +94,10 @@ def _canon_prefix(prefix: str) -> str:
 # governance) could be self-rewritten by the AI through the user-override config
 # that SUPERSEDES the system one.
 #
-# These three prefixes mirror the operator-SIGNED manifest's system_ai set and now
-# serve as the DEFENSE-IN-DEPTH FLOOR: the signed-manifest destructive_policy
+# The first three prefixes mirror the operator-SIGNED manifest's system_ai set and
+# serve as the DEFENSE-IN-DEPTH FLOOR, beside the per-user trees the daemon keeps
+# its own state in, which _classify_path reads when it runs
+# (dispatch_token.install_owner_state_roots): the signed-manifest destructive_policy
 # matcher (wired into _classify_path below) is the primary, comprehensive never-list,
 # but if the manifest cannot be established from a trusted source (missing / bad
 # signature / wrong key — load_policy returns None) these critical InterGen-config
@@ -299,6 +301,14 @@ def _never_written(path: Path) -> tuple[str, str, str] | None:
     for prefix in (_canon_prefix(spelling) for spelling in AI_IMMUTABLE_PREFIXES):
         if p == prefix.rstrip("/") or p.startswith(prefix):
             return "system_ai", "prefix", prefix
+    # The same floor over the per-user trees the person's daemon actually keeps
+    # its state in — the data, state, config and cache homes, wherever the XDG
+    # variables put them, and their plain spellings at the owner's home
+    # (dispatch_token.install_owner_state_roots). Canonicalized like every other
+    # prefix here, so a symlinked parent cannot make the two sides diverge.
+    for prefix in _state_root_prefixes():
+        if p == prefix.rstrip("/") or p.startswith(prefix):
+            return "system_ai", "prefix", prefix
     # Decision #5 — the signed-manifest never-list (PRIMARY). The destructive_policy
     # matcher is the full operator-signed system_ai + boot/identity set; it
     # canonicalizes both pattern and candidate, so symlink/.. tricks cannot launder
@@ -419,6 +429,14 @@ def runs_as_the_person(arguments: dict[str, Any]) -> bool:
     except (dispatch_token.InstallOwnerUnresolved, KeyError, OSError,
             RuntimeError, ValueError):
         return False
+
+
+def _state_root_prefixes() -> list[str]:
+    """The per-user state trees as canonical prefixes, read when a path is
+    classified, so the home and XDG variables are the ones of the context the
+    check runs in."""
+    return [_canon_prefix(f"{root}/")
+            for root in dispatch_token.install_owner_state_roots()]
 
 
 class WriteFileTool(BaseTool):

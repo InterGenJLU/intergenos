@@ -72,6 +72,15 @@ _FORBIDDEN_BITS = stat.S_IRWXG | stat.S_IRWXO
 
 _TREE_NAME = "intergen"
 
+#: The four owned trees in their plain spelling, each relative to a home: the
+#: state, data, config and cache trees, in owned_roots' order.
+STATE_TREE_RELATIVE_PATHS = (
+    (".local", "state", _TREE_NAME),
+    (".local", "share", _TREE_NAME),
+    (".config", _TREE_NAME),
+    (".cache", _TREE_NAME),
+)
+
 #: Bumped when a release needs the one-time pass to run again over homes that
 #: already carry a marker. The marker records the value it was written with.
 MIGRATION_VERSION = 1
@@ -155,12 +164,7 @@ def owned_roots() -> tuple[Path, ...]:
     candidates: list[Path] = [state_dir_path(), data_dir_path(),
                               config_dir_path(), cache_dir_path()]
     home = Path.home()
-    candidates += [
-        home / ".local" / "state" / _TREE_NAME,
-        home / ".local" / "share" / _TREE_NAME,
-        home / ".config" / _TREE_NAME,
-        home / ".cache" / _TREE_NAME,
-    ]
+    candidates += [home.joinpath(*relative) for relative in STATE_TREE_RELATIVE_PATHS]
     seen: dict[Path, None] = {}
     for path in candidates:
         seen.setdefault(path, None)
