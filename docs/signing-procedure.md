@@ -244,7 +244,7 @@ If the signing window is interrupted (token removed mid-run, process killed, pow
 If the token is lost, stolen, or believed compromised:
 
 - Stop using the primary subkey immediately.
-- Follow the trust-anchor compromise policy in `SECURITY.md` (immediate acknowledgment, 6-hour revocation + new keyring package, simultaneous public disclosure).
+- Follow the trust-anchor compromise policy in `SECURITY.md` (immediate acknowledgment, revocation + new keyring package within 12 hours, simultaneous public disclosure).
 - Publish the revocation certificate (pre-generated at root-key ceremony, stored offline) to `keys.openpgp.org`.
 - Issue a new subkey signed by the offline root.
 - Push a keyring update via `pkm` so users rotate before the dbx update path takes effect.

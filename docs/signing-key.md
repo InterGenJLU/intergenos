@@ -126,7 +126,7 @@ Subkeys rotate on a 2-year cadence; next rotation 2028-05-04.
 5. Continue signing releases with the old subkey for a 30-day overlap window so `pkm update` clients pick up the new keyring before the old subkey is revoked.
 6. Revoke the old subkey.
 
-Emergency rollover (compromise): see the trust-anchor compromise policy in [SECURITY.md](../SECURITY.md). 6-hour-to-revocation SLA applies; the orderly 30-day overlap does not.
+Emergency rollover (compromise): see the trust-anchor compromise policy in [SECURITY.md](../SECURITY.md). its 12-hour revocation window applies; the orderly 30-day overlap does not.
 
 ### Multi-Key Trust Window (Maintainer Procedure)
 
