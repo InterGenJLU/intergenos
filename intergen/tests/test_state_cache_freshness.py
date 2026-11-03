@@ -25,6 +25,7 @@ Two independent mechanisms are pinned here.
    now carry their age when stale, and a never-populated key says so instead of
    rendering as a clean bill of health.
 """
+import sys
 import time
 import unittest
 from unittest import mock
@@ -178,6 +179,72 @@ class ColdCacheGuardTests(unittest.TestCase):
         cache._cache["failed_services"] = _entry("nginx.service loaded failed")
         self.assertIsNone(
             cache.get_system_map_data("is anything failing on this machine?"))
+
+
+class AFailedStageIsNoReading(unittest.TestCase):
+    """A multi-stage read reported its last stage's exit, so `systemctl --failed`
+    failing before `head -8` (the bus down, or the sandbox killing the child) was
+    stored as a successful empty read and printed "(none — all units are healthy)":
+    a health answer from a read that failed. These run real processes: a mocked
+    _run_pipeline never sees a pipeline.
+
+    THE TEST THAT FINDS THIS CLASS: a real failing first stage through
+    _run_pipeline for each multi-stage pipeline of the two tables."""
+
+    FAILS = [sys.executable, "-c", "import sys; sys.exit(3)"]
+    PRINTS = [sys.executable, "-c", "print('cups.service loaded failed failed')"]
+    PIPELINES = ("cpu_info", "failed_services", "service_list", "top_processes")
+
+    def _polled(self, commands, cache=None):
+        cache = cache or StateCache()
+        with mock.patch("intergen.state_cache.os.getloadavg", return_value=(0.1, 0.1, 0.1)):
+            cache._poll_all(commands, sc._DYNAMIC_INTERVAL)
+        return cache
+
+    def test_the_tables_hold_the_pipelines_this_suite_names(self):
+        """A new multi-stage read joins PIPELINES, and so these cells."""
+        tables = {**sc._STATIC_COMMANDS, **sc._DYNAMIC_COMMANDS}
+        self.assertEqual(
+            sorted(k for k, stages in tables.items() if len(stages) > 1),
+            sorted(self.PIPELINES))
+
+    def test_a_failing_first_stage_is_the_pipelines_exit(self):
+        tables = {**sc._STATIC_COMMANDS, **sc._DYNAMIC_COMMANDS}
+        for key in self.PIPELINES:
+            with self.subTest(pipeline=key):
+                result = StateCache._run_pipeline([self.FAILS, *tables[key][1:]], 5)
+                self.assertEqual(result.returncode, 3)
+
+    def test_a_failed_read_stores_nothing_for_each_pipeline(self):
+        tables = {**sc._STATIC_COMMANDS, **sc._DYNAMIC_COMMANDS}
+        for key in self.PIPELINES:
+            with self.subTest(pipeline=key):
+                cache = self._polled({key: [self.FAILS, *tables[key][1:]]})
+                self.assertIsNone(cache.get_dated(key)[0])
+
+    def test_a_failed_read_does_not_erase_the_last_reading(self):
+        tail = sc._DYNAMIC_COMMANDS["failed_services"][1:]
+        cache = self._polled({"failed_services": [self.PRINTS, *tail]})
+        self.assertIn("cups.service", cache.get_dated("failed_services")[0])
+        self._polled({"failed_services": [self.FAILS, *tail]}, cache)
+        self.assertIn("cups.service", cache.get_dated("failed_services")[0])
+
+    def test_the_failed_block_prints_no_clean_bill_of_health(self):
+        tail = sc._DYNAMIC_COMMANDS["failed_services"][1:]
+        cache = self._polled({"failed_services": [self.FAILS, *tail]})
+        block = cache._dated_block("failed_services", "L:", "(none — healthy)")
+        self.assertNotIn("(none", block)
+        self.assertIn("no reading available", block)
+
+    def test_every_stage_succeeding_is_still_a_reading(self):
+        """The controls: an empty success is the true negative, and a stage after
+        a success still has its say."""
+        tail = sc._DYNAMIC_COMMANDS["failed_services"][1:]
+        empty = [sys.executable, "-c", "pass"]
+        cache = self._polled({"failed_services": [empty, *tail]})
+        self.assertEqual(cache.get_dated("failed_services")[0], "")
+        result = StateCache._run_pipeline([self.PRINTS, self.FAILS], 5)
+        self.assertEqual(result.returncode, 3)
 
 
 if __name__ == "__main__":

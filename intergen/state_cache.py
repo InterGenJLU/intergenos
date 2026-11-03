@@ -710,7 +710,11 @@ class StateCache:
         stage's stdin. shell=False on every exec — the executor never speaks
         shell, so no command string (code-owned here, but the invariant is
         caller-agnostic) can carry a shell construct to a shell. Returns the
-        final stage's CompletedProcess (its .stdout is the pipeline output).
+        final stage's CompletedProcess (its .stdout is the pipeline output), or
+        the first stage that exited non-zero: a stage that failed ends the read.
+        Reporting only the last stage's exit made `systemctl --failed` failing
+        before `head -8` a successful empty read, printed as a clean bill of
+        health; the caller treats a non-zero exit as a read that did not happen.
 
         Behaviour vs the prior `a | b` shell pipe: identical OUTPUT. The only
         internal difference is stage a runs to completion before stage b trims
@@ -732,6 +736,8 @@ class StateCache:
                     argv, input=prev_stdout, capture_output=True,
                     text=True, timeout=timeout,
                 )
+            if result.returncode != 0:
+                return result
             prev_stdout = result.stdout
         return result
 
