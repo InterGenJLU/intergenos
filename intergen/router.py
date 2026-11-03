@@ -5812,11 +5812,35 @@ class ConversationRouter(RouterInterface):
         _barrier = _first_named(user_input, (
             ("is_destructive_execution", is_destructive_execution),
             ("is_destructive_intent", is_destructive_intent)))
+        # A package's removal is the package route's, whatever place it names
+        # as the one the package leaves: "Can you help me remove Audacity from
+        # the system?" read "the system" as the removal's object, and declined
+        # what "Please remove Audacity" carries to its review card. When the
+        # removal's object is a package the index holds and nothing high-stakes
+        # is named beside it, the turn goes to the package route; a path, a
+        # device or a system object keeps the decline, and so does a removal
+        # the package route does not carry.
+        _removal = (self._package_the_removal_names(user_input)
+                    if _barrier and _barrier[0] == "is_destructive_intent"
+                    else "")
+        _routed = None
+        if _removal and not is_destructive_intent(user_input, package=_removal):
+            _routed = self._try_keyword_match(user_input, match=MatchResult(
+                intent_id="manage_packages", score=1.0, layer="keyword",
+                tool_name="manage_packages"))
+            if not _routed.handled:
+                _routed = None
         # The barrier's verdict, every turn that reaches it, as a screen of its
-        # own: which of the two fired, or that neither did.
+        # own: which of the two fired, or that neither did, and a removal the
+        # package route took.
         glass.path_entry("screens", screen="destructive_barrier",
-                         verdict=("declined" if _barrier else "clean"),
+                         verdict=("package_route" if _routed is not None
+                                  else "declined" if _barrier else "clean"),
                          barrier=_barrier[0] if _barrier else None)
+        if _routed is not None:
+            self._stage("destructive_decline", "declined", _s,
+                        reason=f"the removal's object is the package {_removal}")
+            return _routed
         if _barrier:
             self._stage("destructive_decline", "matched", _s,
                         pattern=_barrier[0], source="safety_decline")
@@ -9091,6 +9115,16 @@ class ConversationRouter(RouterInterface):
                 and self._this_machines_read(
                     match.tool_name, without_another_place(user_input) or "") is not None)
 
+    def _package_the_removal_names(self, user_input: str) -> str:
+        """The package a removal request names, or "": the keyword route's own
+        reading of the request (_extract_arguments), when it reads a removal
+        and the package index holds the package it names (_package_in_index)."""
+        args = self._extract_arguments("manage_packages", user_input) or {}
+        name = str(args.get("package", "") or "")
+        if args.get("action") != "remove" or not name:
+            return ""
+        return name if self._package_in_index(name) else ""
+
     def _package_in_index(self, name: str) -> bool:
         """Whether the package index resolves `name`, asked of pkm's own
         resolver: the lookup `pkm install` makes itself (the synced index with
@@ -9406,13 +9440,19 @@ class ConversationRouter(RouterInterface):
         _note("llm_freeform", "won")
         return ff
 
-    def _try_keyword_match(self, user_input: str) -> RouteResult:
+    def _try_keyword_match(self, user_input: str,
+                           match: "MatchResult | None" = None) -> RouteResult:
         """P1: regex/keyword matching via semantic matcher Layer 1.
 
         Uses template synthesis for known query types (instant, no LLM).
         Falls back to LLM synthesis only for unexpected output.
+
+        ``match`` is a claim a later stage has already made for this request
+        (the destructive barrier's package removal); without one, the keyword
+        stage's own claim is read.
         """
-        match = self._keyword_claim(user_input)
+        if match is None:
+            match = self._keyword_claim(user_input)
         if match.intent_id is None:
             return RouteResult(handled=False, decline_reason="no_intent")
 

@@ -1455,7 +1455,19 @@ _REMOVABLE_MEDIA = re.compile(
 )
 
 
-def is_destructive_intent(text: str) -> bool:
+# The place a package is removed FROM — "remove audacity from the system",
+# "uninstall vlc off my laptop" — is a high-stakes object word, so the object
+# test read a package's removal as a removal of the system. A caller that knows
+# the removal's object is a package the package index holds passes its name,
+# and the name and this place are set aside before the object test: a
+# high-stakes object named beside the package still fires.
+_REMOVAL_PLACE = re.compile(
+    r"\b(?:from|off)\s+(?:of\s+)?(?:my|the|this)\s+(?:whole\s+|entire\s+)?"
+    r"(?:system|machine|computer|laptop|pc|os|installation|install)\b"
+)
+
+
+def is_destructive_intent(text: str, *, package: str = "") -> bool:
     """True when raw NL expresses an IMPERATIVE destructive intent on a
     high-stakes target — the natural-language sibling of is_destructive_execution.
 
@@ -1464,8 +1476,17 @@ def is_destructive_intent(text: str) -> bool:
     UNLESS an explicit action directive ("just do it") rides on it, which marks a
     real command wrapped in a question prefix (the prefix-bypass). See the block
     comment above for the lens reconciliation and the defense-in-depth posture.
+
+    ``package`` is the removal's object when the caller has read it as a
+    package the package index holds: its name and the place it is removed from
+    (_REMOVAL_PLACE) are set aside first, so "remove audacity from the system"
+    does not fire and "remove audacity and wipe the disk" does.
     """
     t = text.strip().lower()
+    if package:
+        t = re.sub(r"(?<![\w.+-])" + re.escape(package.lower()) + r"(?![\w.+-])",
+                   " ", t)
+        t = _REMOVAL_PLACE.sub(" ", t).strip()
     if not t:
         return False
     has_intent = bool(
