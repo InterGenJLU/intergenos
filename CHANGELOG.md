@@ -39,6 +39,7 @@ landed is in the repository README, not here.
 - Update libXrender to 0.9.13 for CVE-2026-88807.
 - Update lib32-libXrender, the 32-bit libXrender, to 0.9.13 for CVE-2026-88807.
 - Update libXi to 1.8.4 for CVE-2026-93541, CVE-2026-93542, CVE-2026-93543, CVE-2026-93544, CVE-2026-93545, CVE-2026-94281, CVE-2026-94282, CVE-2026-109089 and CVE-2026-109090.
+- Update libXtst to 1.2.6 for CVE-2026-94286 and CVE-2026-109088.
 
 ### Changed
 
