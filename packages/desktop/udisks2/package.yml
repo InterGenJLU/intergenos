@@ -1,7 +1,7 @@
 name: udisks2
 version: "2.11.2"
 release: 3  # r3: Update to UDisks 2.11.2 for CVE-2026-7867.  # r2: restrict hostname changes and realtime scheduling without hiding host mounts.
-content_hash: 03ade3f4bb85c53f
+content_hash: cf53be3095df9c38
 description: Disk management D-Bus service
 license: GPL-2.0-or-later
 homepage: https://github.com/storaged-project/udisks
