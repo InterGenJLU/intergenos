@@ -211,10 +211,14 @@ _BLOCK_TAGS = frozenset((
 class _WikiTextExtractor(HTMLParser):
     """Extract the visible body text of a rendered wiki page.
 
-    Prefers the ``<main>`` region (mdBook's article body) when present so the
-    sidebar navigation is excluded; falls back to all non-chrome text on a page
-    with no ``<main>``. Dependency-free (stdlib ``html.parser``) — the mirror-
-    first, no-new-runtime-dep path.
+    On a page with a ``<main>`` region (mdBook's article body) only the text
+    inside it is kept: text after it AND text before it. The text before it
+    matters as much as the text after: a rendered page opens with the
+    keyboard-help overlay, the theme menu and the menu bar's book title, ahead
+    of the article and in no skipped tag, and until 2026-11-03 that furniture
+    opened the first passage of 87 of the 88 installed pages. A page with no
+    ``<main>`` keeps all of its non-chrome text. Dependency-free (stdlib
+    ``html.parser``) — the mirror-first, no-new-runtime-dep path.
 
     Given ``cut``, the markup read before a cut, it also records the last
     construct that begins before the cut: where it begins, whether it is text,
@@ -227,6 +231,9 @@ class _WikiTextExtractor(HTMLParser):
         self._has_main = False
         self._in_main_depth = 0
         self._parts: list[str] = []
+        # Which of _parts are text read outside any <main> before the first
+        # one began: dropped from text() once the page is known to have one.
+        self._before_main: set[int] = set()
         # The cut as the parser counts positions: (line, column), lines from 1.
         self._cut_at: "tuple[int, int] | None" = None
         if cut is not None:
@@ -285,11 +292,16 @@ class _WikiTextExtractor(HTMLParser):
         # Once a <main> has been seen, only its text counts (drop the sidebar).
         if self._has_main and self._in_main_depth == 0:
             return
+        if not self._has_main:
+            self._before_main.add(len(self._parts))
         self._parts.append(data)
 
     def text(self, parts: "int | None" = None) -> str:
         r"""The collected parts as one line of text, whitespace collapsed;
-        with ``parts``, only that many of them, from the first.
+        with ``parts``, only that many of them, from the first. On a page
+        that has a ``<main>``, the text read before it is left out (see the
+        class docstring); the block separators read there are whitespace and
+        stay, so no two words either side of what is left out are joined.
 
         ``str.split()`` with no argument splits on runs of whitespace and drops
         the leading and trailing runs, which is character for character what
@@ -307,7 +319,10 @@ class _WikiTextExtractor(HTMLParser):
         This method calls nothing in the regular-expression engine. The
         standard HTML tokenizer this class is built on still does, to find tags,
         attributes and character references while a page is fed in."""
-        return " ".join("".join(self._parts[:parts]).split())
+        kept = self._parts[:parts]
+        if self._has_main:
+            kept = [p for i, p in enumerate(kept) if i not in self._before_main]
+        return " ".join("".join(kept).split())
 
 
 def _cut_on_a_word_boundary(text: str, limit: int) -> str:
