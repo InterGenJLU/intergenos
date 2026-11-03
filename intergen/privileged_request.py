@@ -224,9 +224,12 @@ def _ensure_request_dir() -> str:
             f"the privileged-request directory {path} is not a directory"
         )
     if info.st_uid != os.getuid():
+        # Written in the daemon, whose namespace may hide the real owner.
+        from intergen.tool_process import unseen_owner_note
         raise RequestError(
             f"the privileged-request directory {path} is owned by uid "
-            f"{info.st_uid}, not this account ({os.getuid()}); refusing"
+            f"{info.st_uid}{unseen_owner_note(info.st_uid)}, not this account "
+            f"({os.getuid()}); refusing"
         )
     if stat.S_IMODE(info.st_mode) != _DIR_MODE:
         raise RequestError(

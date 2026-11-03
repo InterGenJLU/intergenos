@@ -304,7 +304,11 @@ class RunCommandTool(BaseTool):
             if result.returncode != 0:
                 output_parts.append(f"[exit code: {result.returncode}]")
 
-            content = "\n".join(output_parts) if output_parts else "(no output)"
+            # The command ran in its service's user namespace, where every owner
+            # and group but the account's own reads as nobody or nogroup: said
+            # once after an output that names one (tool_process.NAMESPACE_FACT).
+            content = tool_process.with_namespace_fact(
+                "\n".join(output_parts) if output_parts else "(no output)")
 
             if result.returncode == 0:
                 log.info("Command succeeded: %s", command)

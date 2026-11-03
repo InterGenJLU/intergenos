@@ -8,7 +8,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from intergen import dispatch_token
+from intergen import dispatch_token, tool_process
 from intergen.interfaces.tool import BaseTool
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
@@ -28,7 +28,7 @@ _SUMMARY_HEAD_LINES = 20
 _SUMMARY_TAIL_LINES = 10
 
 
-def summarize_file_read(header: str, body: str) -> str | None:
+def summarize_file_read(header: str, body: str, after: str = "") -> str | None:
     """Structural model-facing summary of a large file read, or None when the
     body is small enough to feed the model whole.
 
@@ -37,8 +37,11 @@ def summarize_file_read(header: str, body: str) -> str | None:
     dispatcher scans + spotlights this summary at the trust boundary exactly as
     it does content (intergen-structured-tool-returns-design.md §7), and the
     full body is scanned too, so injection in the omitted middle is still caught.
+    `after`, a line the read carries after its body (the namespace's fact), is
+    counted against the floor and kept whole after the cap.
     """
-    if len(header) + 1 + len(body) <= _MODEL_OVERFLOW_CHARS:
+    reserved = len(after) + 1 if after else 0
+    if len(header) + 1 + len(body) + reserved <= _MODEL_OVERFLOW_CHARS:
         return None
     lines = body.split("\n")
     head = lines[:_SUMMARY_HEAD_LINES]
@@ -52,10 +55,10 @@ def summarize_file_read(header: str, body: str) -> str | None:
     summary = "\n".join(parts)
     # Hard char-cap (handles a few-but-enormous-lines file): stay under the
     # synthesis floor so the summary is not itself re-truncated downstream.
-    cap = _MODEL_OVERFLOW_CHARS - 200
+    cap = _MODEL_OVERFLOW_CHARS - 200 - reserved
     if len(summary) > cap:
         summary = summary[:cap] + "\n[... truncated ...]"
-    return summary
+    return f"{summary}\n{after}" if after else summary
 
 
 class ReadFileTool(BaseTool):
@@ -216,9 +219,14 @@ class ReadFileTool(BaseTool):
         if start != 1 or end != total:
             header += f" [showing lines {start}-{end}]"
 
+        # Read in the daemon's own namespace: an owner or a group the file
+        # names as 65534 (a /proc/<pid>/status, for one) is told as the
+        # namespace's (tool_process.NAMESPACE_FACT), in both the person's and
+        # the model's view of the read.
+        fact = tool_process.namespace_fact_for(numbered, read_here=True)
         return ToolResult(
             call_id="", name=self.name,
-            content=f"{header}\n{numbered}",
+            content=f"{header}\n{numbered}" + (f"\n{fact}" if fact else ""),
             success=True,
-            model_summary=summarize_file_read(header, numbered),
+            model_summary=summarize_file_read(header, numbered, fact),
         )

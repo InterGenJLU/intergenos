@@ -78,6 +78,18 @@ first and names the missing file; a credential path that cannot be read at all
 is refused with that reason instead. Nothing is started directly in either case.
 If the user manager cannot be reached, the tool's process does not run.
 
+AN OWNER READ INSIDE IS THE NAMESPACE'S. The user namespace the service runs in,
+like the daemon unit's own, maps the account's id and no other, so every file,
+directory and process owned by root or another account reads there as the
+kernel's overflow id, 65534, which the password and group databases name nobody
+and nogroup; so do the account's own supplementary groups. That is a fact about
+the namespace, never the machine's state: a tool's result that names nobody,
+nogroup or 65534 carries NAMESPACE_FACT on one line after it
+(with_namespace_fact), and an owner the daemon reads that way is told as such
+wherever it is named (unseen_owner_note). Every ownership check compares with
+root's id or the account's own, so the overflow id can only refuse; it is never
+taken for root's.
+
 WHAT IT DOES NOT COVER, named rather than claimed:
   * a second name (a hard link) for either file made before this boundary
     existed reaches the same bytes under a path the mask does not name. The first
@@ -199,6 +211,25 @@ DAEMON_HARDENING = (
     "CapabilityBoundingSet=",
     "AmbientCapabilities=",
 )
+
+#: The id every owner and group a user namespace does not map reads as inside
+#: it: the kernel's overflowuid and overflowgid (/proc/sys/kernel/overflowuid,
+#: 65534 unless an administrator changed it), named nobody and nogroup.
+OVERFLOW_ID = 65534
+
+#: The line a tool's result carries when it names nobody, nogroup or 65534.
+NAMESPACE_FACT = (
+    "Inside the assistant's sandbox every user and group except you and your "
+    "main group reads as nobody or nogroup (65534), your other groups "
+    "included, so nobody, nogroup or 65534 here does not tell you the real "
+    "owner or group.")
+
+#: nobody, nogroup or 65534 as a whole name or number, the way ls -l, ls -n,
+#: stat, find -printf, ps, id and /proc/<pid>/status print an owner or a group.
+_OVERFLOW_NAMED = re.compile(r"(?<![\w.-])(?:nobody|nogroup|65534)(?![\w-])")
+
+#: Where this process reads its own user namespace's id mappings.
+ID_MAPS = ("/proc/self/uid_map", "/proc/self/gid_map")
 
 #: How long the waiting client allows beyond the service's own RuntimeMaxSec
 #: before it gives up on the user manager. The service's bound is what ends a
@@ -425,6 +456,73 @@ def unit_directory_names(unit: str) -> list[str]:
     return names
 
 
+def namespace_fact_for(output: str, *, read_here: bool = False) -> str:
+    """NAMESPACE_FACT when `output` names nobody, nogroup or 65534 and does not
+    carry it already; "" otherwise.
+
+    What a tool's process printed always ran in its service's namespace. What
+    this process read itself (`read_here`: read_file, analyze_file) is the
+    namespace's only when this process's own namespace hides other owners
+    (hides_other_owners), as the daemon's unit does.
+    """
+    if (not isinstance(output, str) or not _OVERFLOW_NAMED.search(output)
+            or NAMESPACE_FACT in output):
+        return ""
+    if read_here and not hides_other_owners():
+        return ""
+    return NAMESPACE_FACT
+
+
+def with_namespace_fact(output: str, *, read_here: bool = False) -> str:
+    """`output`, with NAMESPACE_FACT on a line after it when it names nobody,
+    nogroup or 65534 (namespace_fact_for): once for the whole output, however
+    many of its lines name one."""
+    fact = namespace_fact_for(output, read_here=read_here)
+    return f"{output.rstrip(chr(10))}\n{fact}" if fact else output
+
+
+def hides_other_owners() -> bool:
+    """Whether this process's user namespace leaves the overflow id unmapped, so
+    that a 65534 it reads stands for an owner or a group it is not shown.
+
+    Read from its own uid_map and gid_map (ID_MAPS): the daemon's unit maps the
+    account's id alone (1000 1000 1); the initial namespace maps every id
+    (0 0 4294967295), and there 65534 is the nobody account itself. A mapping
+    that cannot be read is logged and taken as hiding, the way the daemon's
+    unit runs.
+    """
+    for path in ID_MAPS:
+        try:
+            text = Path(path).read_text(encoding="ascii")
+        except OSError as exc:
+            logger.warning("%s could not be read (%s), so an owner read here is "
+                           "told as the namespace's", path, exc)
+            return True
+        if not any(len(fields) == 3 and all(f.isdigit() for f in fields)
+                   and int(fields[0]) <= OVERFLOW_ID < int(fields[0]) + int(fields[2])
+                   for fields in (line.split() for line in text.splitlines())):
+            return True
+    return False
+
+
+def unseen_owner_note(uid: int) -> str:
+    """What follows an owner's uid where it is named: when it is the overflow id
+    this process's namespace hides (hides_other_owners), that it is not the real
+    owner; "" otherwise."""
+    if uid == OVERFLOW_ID and uid != os.getuid() and hides_other_owners():
+        return (", which is how every owner other than you reads inside the "
+                "assistant's sandbox, root included, so the real owner is not "
+                "known here")
+    return ""
+
+
+class _UnseenOwner(str):
+    """_not_root_alone's reason when the owner it read is the overflow id of a
+    namespace that hides it: `path` is the entry whose real owner it is not."""
+
+    path = ""
+
+
 def _not_root_alone(path: str) -> str | None:
     """Why the directory entry at `path` is not root's alone, in words; None when it is.
 
@@ -433,7 +531,9 @@ def _not_root_alone(path: str) -> str | None:
     within it (a link within, and every directory above what it leads to), each
     owned by uid 0, none but a link writable by its group or by others. What the
     account owns is the account's to change, and an account-owned directory above
-    lets it put another entry in that place.
+    lets it put another entry in that place. Inside a namespace that hides other
+    owners, root's own entries read as the overflow id too, so such an entry is
+    never taken for root's: the reason (an _UnseenOwner) says it cannot be seen.
     """
     uid = os.getuid()
 
@@ -449,6 +549,13 @@ def _not_root_alone(path: str) -> str | None:
         except OSError as exc:
             return f"{each} could not be read ({exc.strerror or exc})"
         if st.st_uid != 0:
+            if st.st_uid != uid and st.st_uid == OVERFLOW_ID and hides_other_owners():
+                unseen = _UnseenOwner(
+                    f"{each} reads as owned by nobody (uid {st.st_uid}), which is "
+                    f"how every owner other than you reads inside the assistant's "
+                    f"sandbox, root included")
+                unseen.path = each
+                return unseen
             who = "this account" if st.st_uid == uid else "another account"
             return f"{each} is owned by {who} (uid {st.st_uid}), not root"
         if not stat.S_ISLNK(st.st_mode) and st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
@@ -501,6 +608,13 @@ def check_unit_dropins(unit: str) -> None:
                             if suffix == ".d" else
                             f"a dependency directory ({suffix}), whose entries the "
                             f"manager starts with the service")
+                    if isinstance(why, _UnseenOwner):
+                        raise ToolProcessNotStarted(
+                            f"{path} is {kind}, in the user manager's unit search path "
+                            f"and applied to the tool's service; {why}, so whether it "
+                            f"is root's alone cannot be checked from here, and the "
+                            f"tool's process was not started. Outside the sandbox, "
+                            f"ls -ld {why.path} in a terminal shows its real owner.")
                     raise ToolProcessNotStarted(
                         f"{path} is {kind}, in the user manager's unit search path "
                         f"and applied to the tool's service; {why}, so this account "

@@ -21,7 +21,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-from intergen import dispatch_token
+from intergen import dispatch_token, tool_process
 from intergen.interfaces.tool import BaseTool
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
@@ -167,12 +167,19 @@ class AnalyzeFileTool(BaseTool):
         # Detect file type for context
         file_type = self._detect_type(path, content)
 
+        # Read in the daemon's own namespace: an owner or a group the file
+        # names as 65534 (a /proc/<pid>/status, for one) is told as the
+        # namespace's (tool_process.NAMESPACE_FACT), to the model that analyzes
+        # it and after the answer.
+        fact = tool_process.namespace_fact_for(content, read_here=True)
+
         # Build analysis prompt
         prompt = (
             f"Analyze this {file_type} file ({path.name}).\n"
             f"User's question: {question}\n\n"
             f"File contents:\n```\n{content}\n```\n\n"
-            f"Provide a clear, concise analysis. If the user asked a specific "
+            + (f"{fact}\n\n" if fact else "")
+            + f"Provide a clear, concise analysis. If the user asked a specific "
             f"question, answer it directly. If they asked for an explanation, "
             f"describe what the file does and note anything important."
         )
@@ -186,13 +193,14 @@ class AnalyzeFileTool(BaseTool):
                 content=(
                     f"File: {path} ({file_type}, {size:,} bytes)\n"
                     f"LLM unavailable for analysis. File contents:\n{content}"
+                    + (f"\n{fact}" if fact else "")
                 ),
                 success=True,
             )
 
         return ToolResult(
             call_id="", name=self.name,
-            content=analysis,
+            content=f"{analysis}\n{fact}" if fact and fact not in analysis else analysis,
             success=True,
         )
 

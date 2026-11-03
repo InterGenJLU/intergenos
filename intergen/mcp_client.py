@@ -225,9 +225,12 @@ class MCPClient(MCPClientInterface):
                 server_name, tool_name, arguments, result,
                 conn.config.trust_tier,
             )
+            # The server runs in its service's user namespace, so an owner or
+            # a group it names as nobody or nogroup is told as the namespace's
+            # (tool_process.NAMESPACE_FACT).
             return ToolResult(
                 call_id="", name=tool_name,
-                content=result, success=True,
+                content=tool_process.with_namespace_fact(result), success=True,
             )
         except Exception as e:
             logger.error("MCP call %s/%s failed: %s", server_name, tool_name, e)
