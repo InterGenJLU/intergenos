@@ -50,15 +50,24 @@ from typing import Any
 from intergen import tool_process
 from intergen.interfaces.tool import BaseTool
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
+from intergen.private_state import data_dir_path
 
 log = logging.getLogger(__name__)
 
-# Standard XDG application directories
-APP_DIRS = [
+# Standard XDG application directories: the system's, then the person's own in
+# the data home (application_dirs).
+SYSTEM_APP_DIRS = (
     Path("/usr/share/applications"),
     Path("/usr/local/share/applications"),
-    Path(os.path.expanduser("~/.local/share/applications")),
-]
+)
+
+
+def application_dirs() -> list[Path]:
+    """The directories the desktop-entry search reads. The person's own is the
+    data home's (XDG_DATA_HOME, ~/.local/share when it is unset or empty),
+    resolved when the search runs: data_dir_path() is InterGen's tree in the
+    data home, so its parent is the data home itself."""
+    return [*SYSTEM_APP_DIRS, data_dir_path().parent / "applications"]
 
 #: How long a started application must still be running before its start is
 #: reported as a launch. Measured on a reference machine (2026-11-03, systemd
@@ -511,7 +520,7 @@ class OpenApplicationTool(BaseTool):
         apps = []
         seen = set()
 
-        for app_dir in APP_DIRS:
+        for app_dir in application_dirs():
             if not app_dir.is_dir():
                 continue
             for desktop_file in app_dir.glob("*.desktop"):

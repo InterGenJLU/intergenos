@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
-"""The per-user state files follow the state home XDG_STATE_HOME names.
+"""The per-user state files and the applications search follow their XDG homes.
 
 Five writers read XDG_STATE_HOME as ``os.environ.get(name, default)``, which
 hands back an EMPTY value as it is: with XDG_STATE_HOME exported but empty, the
@@ -9,7 +9,10 @@ governance tier file resolved against whatever directory the process started
 in. The XDG Base Directory rule, and private_state's resolvers, read an empty
 value as unset. Each case runs in a working directory of its own, so a path
 resolved against it is caught there rather than created wherever the run was
-started.
+started. Four of the writers, when their directory could not be created, fell
+back to HOME's ~/.local/state whatever XDG_STATE_HOME named, and the
+desktop-entry search read ~/.local/share/applications whatever XDG_DATA_HOME
+named.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ import pytest
 from intergen import governance, metrics, trace
 from intergen.config import Config
 from intergen.glass import GlassLogger, default_glass_path
+from intergen.tools.open_application import OpenApplicationTool
 
 
 @pytest.fixture
@@ -184,3 +188,40 @@ def test_a_writable_directory_takes_no_fallback(monkeypatch, tmp_path,
     assert WRITERS[name](monkeypatch, str(tmp_path / "logs")) == (
         tmp_path / "logs" / name)
     assert not (tmp_path / "state-home").exists()
+
+
+# -- The applications search reads the data home XDG_DATA_HOME names ---------
+
+def _desktop_entry(directory: Path, filename: str, name: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    entry = directory / filename
+    entry.write_text("[Desktop Entry]\nType=Application\n"
+                     f"Name={name}\nExec=true\n")
+    return entry
+
+
+def _home_applications() -> Path:
+    return Path(os.environ["HOME"]) / ".local" / "share" / "applications"
+
+
+def test_the_applications_search_reads_the_data_home_it_is_given(
+        monkeypatch, tmp_path):
+    data_home = tmp_path / "data-home"
+    monkeypatch.setenv("XDG_DATA_HOME", str(data_home))
+    entry = _desktop_entry(data_home / "applications",
+                           "org.example.relocated-probe.desktop",
+                           "Relocated Probe Application")
+    _desktop_entry(_home_applications(), "org.example.home-probe.desktop",
+                   "Home Probe Application")
+    found = dict(OpenApplicationTool()._discover_apps())
+    assert found.get("Relocated Probe Application") == entry
+    assert "Home Probe Application" not in found
+
+
+def test_an_empty_data_home_searches_the_default_one(monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", "")
+    entry = _desktop_entry(_home_applications(),
+                           "org.example.default-probe.desktop",
+                           "Default Probe Application")
+    found = dict(OpenApplicationTool()._discover_apps())
+    assert found.get("Default Probe Application") == entry
