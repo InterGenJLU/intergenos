@@ -119,7 +119,11 @@ def _register_run_command(matcher: SemanticMatcher) -> None:
     matcher.register_keyword_pattern(
         "run_command",
         [
-            r"^run\s+",
+            # Not "run a web search for ...": web_search's own grammar names
+            # that dispatch, and run_command, registered first, claimed it and
+            # built nothing, so the turn went to the model (measured
+            # 2026-11-03).
+            r"^run\s+(?!(?:a|an|another)\s+web\s*search\b)",
             r"^execute\s+",
             r"^shell\s+",
             r"^\$\s+",
