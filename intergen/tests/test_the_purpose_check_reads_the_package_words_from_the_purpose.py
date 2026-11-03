@@ -41,6 +41,8 @@ JUDGED_NOW = (
     ("Use `pkm autoremove` to check disk usage.",
      "pkm autoremove (to check disk usage)"),
     ("Use `pkm update` to check disk usage.", "pkm update (to check disk usage)"),
+    ("Use `pkm cache clean` to check disk usage.",
+     "pkm cache clean (to check disk usage)"),
 )
 # Served before the change as after it.
 SERVED = (
@@ -54,6 +56,7 @@ SERVED = (
     "Use `pkm uninstall htop` to free disk space.",
     "Use `pkm update` to refresh the index.",
     "Use `pkm sync` to refresh the package index.",
+    "Use `pkm cache clean` to free up disk space.",
 )
 DRAFT = "Run `pkm upgrade` to check disk usage."
 WRITTEN_AGAIN = "You can see how full each disk is in the Disks application."
