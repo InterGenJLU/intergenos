@@ -10,7 +10,7 @@ It is written for users who want to understand the encryption model: what is bei
 > (2026-08-08) found defects in both: FIDO2 enrollment can abort an install
 > that opts in, and the TPM2 sealed key's parent context does not survive a
 > reboot, so automatic unlock could never outlast the first power cycle.
-> Passphrase encryption is unaffected and fully supported. The sections below
+> Passphrase encryption is unaffected and supported; the graphical installer labels it EXPERIMENTAL. The sections below
 > are retained as design documentation for when the corrected methods return
 > after dedicated hardware verification.
 

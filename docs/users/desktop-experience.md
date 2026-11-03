@@ -55,7 +55,7 @@ gschema override.
 
 ## 2. What's Installed by Default
 
-The desktop installation provides a fully functional workstation out of the box — the 400+-package GNOME desktop tier plus ISO-bundled applications (such as Firefox, which ships on the ISO from the extra tier). Here are the headline applications:
+The desktop installation provides a fully functional workstation out of the box — the 450+-package GNOME desktop tier plus ISO-bundled applications (such as Firefox, which ships on the ISO from the extra tier). Here are the headline applications:
 
 | Application | Purpose |
 |---|---|
@@ -158,8 +158,8 @@ The OpenGL, Vulkan, and video drivers are installed and available by default.
 Rusticl is built and its ICD is installed, but it has zero runtime cost and no
 device enabled until `RUSTICL_ENABLE` names one. The `vainfo` command, installed by
 default, reports which VA-API driver your machine has and what it can decode; on
-Intel graphics it reports no accelerated driver until the Intel VA-API driver
-ships in the release after R001.3, which is a true reading of what is installed
+Intel graphics it reports no accelerated driver,
+which is a true reading of what is installed
 rather than a fault to fix. Firefox uses VA-API for
 hardware-accelerated video playback when the hardware and browser configuration
 support it. GNOME Shell renderers select OpenGL or Vulkan according to their
@@ -169,9 +169,9 @@ runtime configuration.
 
 NVIDIA's proprietary driver is available as the `nvidia` package — an explicit, user-initiated opt-in. The base image does ship the redistributable vendor firmware blobs in `linux-firmware` and related firmware packages that common Wi-Fi, graphics, audio, and other devices require; it does not include NVIDIA's proprietary driver. The driver is offered only on hardware with an NVIDIA GPU present. If you need CUDA or hardware-accelerated rendering on NVIDIA hardware, run `sudo pkm install nvidia`, accept the NVIDIA license when prompted, and follow the post-install instructions for enrolling the NVIDIA kernel module with your Machine Owner Key.
 
-## 6. Switchable Desktop Environments (Post-v1.0)
+## 6. Switchable Desktop Environments
 
-The v1.0 release ships GNOME only. Support for switching desktop environments is planned for a future release:
+This release line ships GNOME only. Support for switching desktop environments is planned for a future release:
 
 - **KDE Plasma** — Qt-based desktop with extensive customization
 - **Xfce** — Lightweight GTK-based desktop for resource-constrained hardware or users who prefer a classic desktop metaphor

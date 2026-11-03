@@ -9,7 +9,7 @@ InterGenOS is an AI-integrated, privacy-respecting Linux distribution built from
 Mainstream distributions often trade security for convenience or tie AI features to cloud telemetry. InterGenOS exists to give users a high-security environment where they explicitly own and understand their trust boundaries. For more details on the project philosophy, see our [Contributor Guide](contributor-guide.md).
 
 **What does "Security ONLY, not Security First" mean in practice?**
-It means that when a security control conflicts with convenience, security always wins. The system deliberately imposes friction—such as strict AppArmor boundaries, hardware-token signing, and explicit permission gates for system changes—rather than trading a verified trust boundary for a smoother user experience.
+It means that when a security control conflicts with convenience, security always wins. The system deliberately imposes friction—such as AppArmor profiles (enforce mode for the server and network packages, complain mode for the InterGenOS-authored pkm profile), hardware-token signing, and explicit permission gates for system changes—rather than trading a verified trust boundary for a smoother user experience.
 
 **What about telemetry?**
 None. InterGenOS collects zero telemetry, usage statistics, or crash reports by default. The system operates locally and stays quiet.
@@ -36,8 +36,8 @@ A Microsoft-signed shim anchors the trust chain (today that's Fedora's pre-signe
 **Do I need to enroll a Machine Owner Key (MOK) to boot the OS?**
 Only if you run with Secure Boot enabled — which is the posture InterGenOS is built for, so in practice: yes. GRUB and the kernel's Unified Kernel Image are signed with a MOK that Forge generates for your machine at install time, and enrolling it via MokManager at first boot is what lets the shim trust them. With Secure Boot off, an installed system boots normally without enrolment; Forge treats a blank MOK password as a valid choice and skips staging, and says so before you commit. The catch is deferred rather than avoided: turning Secure Boot on later means enrolling the certificate by hand with `mokutil --import`, because nothing was staged for MokManager to pick up. (In-tree kernel *modules* are a separate case: they're signed with an ephemeral key generated during the kernel build and embedded in that kernel image, so they don't need MOK enrollment on their own.) InterGenOS currently boots via Fedora's pre-signed shim while it prepares an own-shim submission; no dated submission tag or review issue exists yet. If that path completes, the base-system enrollment design will be reevaluated against the accepted shim and firmware-trust requirements.
 
-**How do I add my own kernel modules (e.g., DKMS, proprietary drivers)?**
-Out-of-tree modules (like a proprietary graphics driver) chain through the same per-machine MOK described above. During installation, the Forge installer prompts you to set the MOK enrollment password; once enrolled at first boot, DKMS modules built and signed locally will be trusted.
+**How do I add my own kernel modules (e.g., proprietary drivers)?**
+Out-of-tree modules (like a proprietary graphics driver) chain through the same per-machine MOK described above. During installation, the Forge installer prompts you to set the MOK enrollment password; once enrolled at first boot, out-of-tree modules built and signed locally will be trusted.
 
 ## 4. The InterGen AI Assistant
 
@@ -57,7 +57,7 @@ No. The AI's state caching and diagnostic tools are strictly confined locally. T
 No. Every tool call InterGen makes runs through a provenance gate first, and an action that would modify your system state stops and shows you an on-screen confirmation prompt before it proceeds — a Deny refuses the action outright. InterGen Sentinel scans the surrounding traffic for risk on top of that gate. Privileged operations that need root (installing packages, managing services) go through an additional PolicyKit authentication step.
 
 **Can I connect the AI to a cloud provider like Claude-Anthropic or ChatGPT-OpenAI?**
-Yes. While the default is local-only, the InterGen Sentinel architecture supports opt-in "Phone a Friend" cloud escalation via standard API keys. You can configure providers like Claude-Anthropic or Gemini-Google, but these require your explicit API keys and opt-in configuration.
+Yes. While the default is local-only, InterGen supports opt-in Phone-A-Friend cloud escalation with your own API key. You can configure providers like Claude-Anthropic or Gemini-Google, but these require your explicit API keys and opt-in configuration.
 
 ## 5. Support and Community
 

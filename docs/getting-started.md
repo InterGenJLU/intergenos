@@ -9,8 +9,8 @@ R001.x is the first public release line; the project is in active development. T
 InterGenOS is built for modern 64-bit hardware with the following minimum requirements:
 
 *   **CPU:** x86-64-v2 (Intel Nehalem / AMD Jaguar or newer)
-*   **RAM:** 4GB minimum (the floor InterGen's entry AI tier is built for); 8GB+ recommended for a comfortable desktop, 16GB+ to run the larger local-AI tiers
-*   **Storage:** 32GB minimum (the installer refuses smaller targets); more gives headroom for kernel updates and packages
+*   **RAM:** 4GB minimum (the floor InterGen's entry AI tier is built for); 8GB+ recommended for a comfortable desktop; the larger local-AI tiers are chosen by graphics memory, not system RAM
+*   **Storage:** 32 GiB minimum, about 34.4 GB as sold (the installer refuses smaller targets); more gives headroom for kernel updates and packages
 *   **Boot:** UEFI, with Secure Boot supported by the firmware. Turn Secure Boot **off** for the install itself and back **on** at the first reboot — see the MOK Enrollment step in section 4.
 
 ## 2. Verifying the ISO Image
@@ -91,7 +91,7 @@ The value it prints must equal the checksum you verified in section 2.
 3.  Turn Secure Boot **off** in UEFI firmware setup before you install. A Microsoft-signed shim anchors the trust chain; GRUB and the kernel's Unified Kernel Image are signed with a Machine Owner Key (MOK) that Forge generates for your machine during install, and your firmware does not trust that MOK yet — so the install runs with Secure Boot disabled and you turn it back on afterwards to enroll. See the MOK Enrollment step below.
 4.  The boot menu offers **Install InterGenOS (Graphical)** and **Install InterGenOS (Text)** — Forge ships both a graphical installer and a text (TUI) installer; choose either.
 5.  Follow the prompts to partition your disk, set your hostname, and create your user account.
-6.  **MOK Enrollment:** In the installer's **Secure Boot enrollment** section, set a one-time MOK enrollment password. You choose it; Forge never generates, displays, or logs one, and leaving the field empty skips enrollment. Then, on the first reboot after Forge finishes, **turn Secure Boot back on** in UEFI firmware setup — that re-enable is what triggers the firmware's MokManager, which prompts you for the password you set and completes enrollment. This is what lets the shim (currently Fedora's pre-signed shim; an InterGenOS submission is in preparation but has not been filed) trust the MOK-signed GRUB and kernel. It also covers any out-of-tree kernel modules (DKMS, e.g. proprietary GPU drivers) you install later. The full walkthrough is in [docs/mok-enrollment.md](mok-enrollment.md).
+6.  **MOK Enrollment:** In the installer's **Secure Boot enrollment** section, set a one-time MOK enrollment password. You choose it; Forge never generates, displays, or logs one, and leaving the field empty skips enrollment. Then, on the first reboot after Forge finishes, **turn Secure Boot back on** in UEFI firmware setup — that re-enable is what triggers the firmware's MokManager, which prompts you for the password you set and completes enrollment. This is what lets the shim (currently Fedora's pre-signed shim; an InterGenOS submission is in preparation but has not been filed) trust the MOK-signed GRUB and kernel. It also covers any out-of-tree kernel modules (for example the NVIDIA driver's) you install later. The full walkthrough is in [docs/mok-enrollment.md](mok-enrollment.md).
 
 *(For details on Forge's installer architecture, see the [Forge component reference](components/forge.md)).*
 
@@ -105,7 +105,7 @@ On your very first boot, log in with the user credentials you chose during the
 Forge install. Forge sets both your user password and the root (administrator)
 password during installation, so there is no separate first-boot password prompt.
 Day-to-day `sudo` asks for your own user password; use the administrator password
-for administrative prompts and recovery. SSH host keys are generated on first boot.
+for administrative prompts and recovery. SSH host keys are generated the first time the SSH server starts.
 
 ## 6. Keeping Your System Secure and Up To Date
 

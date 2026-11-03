@@ -46,7 +46,7 @@ InterGenOS does not rely on post-installation hardening scripts. The environment
 
 When you install software, you pull from repo.intergenos.org. This mirror is signed end-to-end to prevent tampering.
 
-Every time you run `pkm sync`, your machine cryptographically verifies the `InterGenOS.db` index signature against the offline-generated InterGenOS master release key. When downloading a package, pkm validates the file's SHA-256 hash locally before installation. InterGenOS enforces an index-only signature trust model for the v1.0 release, providing a centralized, verifiable source of truth.
+Every time you run `pkm sync`, your machine cryptographically verifies the `InterGenOS.db` index signature against the offline-generated InterGenOS master release key. When downloading a package, pkm validates the file's SHA-256 hash locally before installation. InterGenOS enforces an index-only signature trust model, providing a centralized, verifiable source of truth.
 
 For a deeper look at the repository verification process, read the [Repository Trust Model](../repository-trust.md) and the [Per-Archive Signature Decision](../architecture/per-archive-sig-decision.md).
 

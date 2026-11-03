@@ -98,13 +98,13 @@ When `polkit`, `NetworkManager`, `Node.js`, `Ruby`, `Rust`, or any other `tier: 
   - It is a build-system tool required to build a substantial fraction of the rest of the distribution (cmake, meson, ninja, pkg-config, autoconf, automake, libtool, bison, flex, gettext, perl, python + python build infrastructure).
   - It is required to satisfy the **LSB Base** ABI for runtime guarantees: glibc, libstdc++, libm, libdl, libz, libcrypt, libpthread, libgcc_s.
 
-**Examples.** kernel, glibc, gcc, binutils, systemd, shadow, bash, coreutils, util-linux, e2fsprogs, kmod, eudev, openssl, gnutls, curl, wget, git, cmake, meson, ninja, pkg-config, perl, python, ruby, rust, llvm, node.js, openssh, sudo, polkit, networkmanager-pass1, zlib, ncurses, readline, libxml2, libxslt, sqlite, lua, dbus, glib2, libffi, libidn2, libtasn1, libunistring, p11-kit, nss, nspr, make-ca, libpsl, mitkrb, popt, rpm, gnupg2, lvm2, cryptsetup, btrfs-progs, dosfstools, parted, hatchling, hatch-vcs, hatch-fancy-pypi-readme, setuptools-scm (Python build infrastructure for Python packages we ship).
+**Examples.** kernel, glibc, gcc, binutils, systemd, shadow, bash, coreutils, util-linux, e2fsprogs, kmod, openssl, gnutls, curl, wget, git, cmake, meson, ninja, pkg-config, perl, python, ruby, rust, llvm, node.js, openssh, sudo, polkit, networkmanager-pass1, zlib, ncurses, readline, libxml2, libxslt, sqlite, lua, dbus, glib2, libffi, libidn2, libtasn1, libunistring, p11-kit, nss, nspr, make-ca, libpsl, mitkrb, popt, rpm, gnupg2, lvm2, cryptsetup, btrfs-progs, dosfstools, parted, hatchling, hatch-vcs, hatch-fancy-pypi-readme, setuptools-scm (Python build infrastructure for Python packages we ship).
 
 **On low-level kernel-interface libraries (`liburing`, `libmnl`, `libndp`, `libnftnl`).** These are `tier: core`. They are thin user-space wrappers over kernel syscall interfaces (io_uring, netlink), depended on by packages spread across multiple later tiers — `liburing` is consumed by `libdex` (desktop), `fuse3` (core), and `rocksdb` (extra). Under the cross-tier rule a `tier: desktop` consumer (libdex) may not depend on a `tier: extra` provider, so such a library MUST sit at or before the earliest consumer's tier; for a kernel-interface library that means `core`. (`liburing` was re-tiered extra→core 2026-06-25 after it was found mis-grouped with the database-stack libraries — its `extra` placement silently disabled io_uring in libdex, which every mainstream distro ships enabled on x86_64.)
 
 **On language runtimes (Node.js, Ruby, Rust, Python).** These are `tier: core` because they are foundational language runtimes that many parts of the system can be authored against. They are built **feature-complete** — any build dependency they need from a naturally-later tier is satisfied via 2-pass bootstrap variants authored at the tail end of `chroot-build-core-extra.sh`. We do not strip features to make the dep graph easier.
 
-**On build-host tooling libraries (`beautifulsoup4`, `soupsieve`).** A library whose only consumer is one of our own build-host scripts is `tier: core` with `iso_include: false`. Core is what it IS — a library the distribution is built and gated with, the same category as the Python build infrastructure above — and mirror-only is how it is delivered, because the script that imports it never exists on an installed system, so shipping it in the ISO would add a package nothing on the target uses. Core already carries packages in exactly this shape: every `lib32-*` twin is `tier: core, iso_include: false`. The first members are `beautifulsoup4` and its required selector engine `soupsieve`, imported by `scripts/parse-blfs-book.py` to produce `build/blfs-packages.db`, the database `preflight-audit-coverage.py` and `preflight-silent-loss.py` read. They are carried on the mirror so that dependency comes from us rather than from a network fetch at the moment someone regenerates the database. Consumer inference cannot classify such a package (the importer is not a package), so its tier is encoded in `PYTHON_BUILD_INFRA` in `scripts/validate-package-tiers.py` alongside `pytest`, which is unreachable for the same reason.
+**On build-host tooling libraries (`beautifulsoup4`, `soupsieve`).** A library whose only consumer is one of our own build-host scripts is `tier: core` with `iso_include: false`. Core is what it IS — a library the distribution is built and gated with, the same category as the Python build infrastructure above — and mirror-only is how it is delivered, because the script that imports it never exists on an installed system, so shipping it in the ISO would add a package nothing on the target uses. Core already carries packages in this shape: its `lib32-*` twins are `iso_include: false`, apart from `lib32-glibc`. The first members are `beautifulsoup4` and its required selector engine `soupsieve`, imported by `scripts/parse-blfs-book.py` to produce `build/blfs-packages.db`, the database `preflight-audit-coverage.py` and `preflight-silent-loss.py` read. They are carried on the mirror so that dependency comes from us rather than from a network fetch at the moment someone regenerates the database. Consumer inference cannot classify such a package (the importer is not a package), so its tier is encoded in `PYTHON_BUILD_INFRA` in `scripts/validate-package-tiers.py` alongside `pytest`, which is unreachable for the same reason.
 
 **On polkit and NetworkManager.** polkit is `tier: core` because it implements a capability the running system requires (session authorization for multi-user operation). NetworkManager is split in two: `networkmanager-pass1` (`tier: core`, no desktop integration) provides the self-update-critical network connectivity every install needs; the full `networkmanager` package (`tier: desktop`, pulling in GUI/GNOME integration such as `pygobject3`, `modemmanager`, and `bluez`) supersedes it on desktop installs. Servers use `systemd-networkd` (already `tier: core`) instead of the desktop-tier NetworkManager. Any build dependencies these pull in from naturally-later tiers are resolved via 2-pass at the tail end of `chroot-build-core-extra.sh`.
 
@@ -138,7 +138,7 @@ When `polkit`, `NetworkManager`, `Node.js`, `Ruby`, `Rust`, or any other `tier: 
   - It is conventionally present on any general-purpose Linux distribution.
   - It is NOT in LFS Ch 8 and NOT a foundational library.
 
-**Examples.** htop, btop, rsync, strace, screen, tmux, file, tree, less (if not in core), nano, vim (if not in core), jq, ripgrep, fd, bat, neofetch, lsof, ncdu, dialog, dialog-derivatives, mc.
+**Examples.** htop, btop, rsync, strace, screen, jq, ripgrep, fd, bat, lsof, dialog.
 
 **Counter-examples — these MUST NOT be in `tier: base`:**
 
@@ -166,7 +166,7 @@ When `polkit`, `NetworkManager`, `Node.js`, `Ruby`, `Rust`, or any other `tier: 
   - It is a font / text rendering library (fontconfig, freetype2 pass2, harfbuzz, pango, fribidi, graphite2, cairo, pixman).
   - It is a GUI toolkit or its core dependencies (GTK 3/4, gdk-pixbuf, librsvg, libadwaita, glycin, Qt if/when we ship it).
   - It is a multimedia/audio stack package (GStreamer + plugins, PulseAudio, PipeWire, WirePlumber, ALSA library, libogg, libvorbis, libopus, flac, lame, libsndfile).
-  - It is a GNOME shell or core GNOME application/library (GNOME Shell, mutter, gnome-desktop, gnome-keyring, gvfs, gnome-control-center, evince, nautilus, totem, etc.).
+  - It is a GNOME shell or core GNOME application/library (GNOME Shell, mutter, gnome-desktop, gnome-keyring, gvfs, gnome-control-center, evince, nautilus, etc.).
   - It is a desktop integration service (polkit, udisks2, geoclue, modemmanager, networkmanager, avahi, color management, accessibility).
   - It is a desktop-only Python module or library (most Python GUI bindings, desktop-only Python helpers).
 
@@ -199,7 +199,7 @@ When `polkit`, `NetworkManager`, `Node.js`, `Ruby`, `Rust`, or any other `tier: 
   - It is NOT a GNOME-core application that ships with GNOME by default (those are `tier: desktop`).
   - It is NOT part of the AI assistant stack (that's `tier: ai`).
 
-**Examples.** LibreOffice, GIMP, Inkscape, Blender (if shipping), Code-OSS, Node.js (if user-facing — see "Open questions"), browser variants, media players beyond GNOME defaults, IDEs, communication apps.
+**Examples.** LibreOffice, GIMP, Inkscape, browser variants, media players beyond GNOME defaults, IDEs, communication apps.
 
 **Counter-examples — these MUST NOT be in `tier: extra`:**
 
@@ -232,7 +232,7 @@ When `polkit`, `NetworkManager`, `Node.js`, `Ruby`, `Rust`, or any other `tier: 
 
 **LSB mapping.** None.
 
-**Build position.** Sixth (peer of `tier: extra`).
+**Build position.** Seventh, the final package-building phase.
 
 **Wired by.** `scripts/chroot-build-ai.sh` invoking `igos-build.py --tier ai`.
 
@@ -447,4 +447,4 @@ This section gets revisited as we adopt reproducibility primitives in build scri
 
 This document is the source of truth. When the rulebook says "tier reflects what a package IS," it means the definitions above. Editing this file is a maintainer decision and requires updating the validator script accordingly.
 
-Last updated: 2026-05-11 — initial canonical definition.
+Last updated: 2026-11-03.

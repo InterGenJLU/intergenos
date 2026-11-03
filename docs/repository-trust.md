@@ -57,11 +57,9 @@ Every signed repository index publish appends an entry to an append-only git-bac
 
 The transparency log is published to a co-maintainer-accessible git repository. Each publish operation runs the existing `scripts/publish-repo.sh` which appends a commit containing:
 
-*   `index_sha256` — SHA-256 of the published `InterGenOS.db`
-*   `index_size` — byte count of the index
-*   `signer_fingerprint` — the signing subkey fingerprint used for this publish
-*   `previous_entry_hash` — SHA-256 of the prior log commit's payload (chain integrity)
-*   `log_version` — log format version (v1 today)
+*   The SHA-256 of the published `InterGenOS.db`
+*   The byte count of the index
+*   The signing subkey fingerprint used for this publish
 
 ### How to Cross-Check (Co-Maintainers)
 
