@@ -3867,6 +3867,22 @@ class WebServer:
                 })
 
             elif isinstance(item, ToolCall):
+                # A package call the model built without its object takes the
+                # object the person named, or the turn asks the one question
+                # that names what is missing and runs nothing
+                # (ConversationRouter.ground_package_call).
+                ground = getattr(self._router, "ground_package_call", None)
+                grounded = ground(item, turn_text) if callable(ground) else item
+                if isinstance(grounded, str):
+                    collected_tokens.append(grounded)
+                    await ctx.ws.send_json({
+                        "type": "stream_token",
+                        "turn_id": turn_id,
+                        "token": grounded,
+                    })
+                    break
+                if isinstance(grounded, ToolCall):
+                    item = grounded
                 # Tool call detected mid-stream — handle with gate
                 tool_calls_made.append(item)
 

@@ -3999,6 +3999,26 @@ _REFERENT_GAP_CLARIFY: dict[str, str] = {
 }
 
 
+# The one question a model-built package call that names no package is answered
+# with, in the action the call asked for: what is missing, and that nothing
+# changed. The call's own validation refusal was delivered in its place ("That
+# isn't something the tool can do as asked, so nothing ran"), which told a person
+# who had named GIMP that installing it was beyond the machine (measured on the
+# 9B, 2026-11-03).
+_PACKAGE_CALL_ASK: dict[str, str] = {
+    "install": ("Which package would you like me to install? I could not tell "
+                "from what you asked, so nothing has been installed."),
+    "remove": ("Which package would you like me to remove? I could not tell "
+               "from what you asked, so nothing has been removed."),
+    "info": ("Which package would you like me to look up? I could not tell "
+             "from what you asked, so nothing has been looked up."),
+    "verify": ("Which package would you like me to verify? I could not tell "
+               "from what you asked, so nothing has been checked."),
+    "search": ("What would you like me to search the packages for? I could not "
+               "tell from what you asked, so nothing has been searched."),
+}
+
+
 def _clarify_for_referent_gap(gap: str) -> "RouteResult | None":
     """The question a clause should ask when its referent resolved to nothing.
 
@@ -9140,6 +9160,39 @@ class ConversationRouter(RouterInterface):
                            "is staged for it", name, exc_info=True)
             return False
 
+    def ground_package_call(self, call: ToolCall,
+                            user_input: str) -> "ToolCall | str":
+        """A model-built package call that names no package (or a search with
+        no query), given the object the person named, or the one question
+        that names what is missing (_PACKAGE_CALL_ASK).
+
+        The object is the keyword route's own reading of the person's words
+        (_extract_arguments), taken only when that reading asks for the same
+        action: the model chose the act, and the person named its object. A
+        call the tool accepts as it is, a call to another tool, and a call
+        whose action the tool does not have are returned unchanged, and the
+        registry decides them as before."""
+        if getattr(call, "name", "") != "manage_packages":
+            return call
+        tools = getattr(self, "_tools", None)
+        tool = tools.get_tool("manage_packages") if tools is not None else None
+        arguments = call.arguments if isinstance(call.arguments, dict) else {}
+        action = str(arguments.get("action", "") or "")
+        if (tool is None or action not in _PACKAGE_CALL_ASK
+                or tool.validate_arguments(arguments) is None):
+            return call
+        field = "query" if action == "search" else "package"
+        read = self._extract_arguments("manage_packages", user_input or "") or {}
+        named = str(read.get(field, "") or "").strip()
+        grounded = {**arguments, field: named}
+        if (read.get("action") == action and named
+                and tool.validate_arguments(grounded) is None):
+            glass.emit("decision", "package_call_grounded", detail={
+                "action": action, field: named})
+            return dataclasses.replace(call, arguments=grounded)
+        glass.emit("decision", "package_call_asked", detail={"action": action})
+        return _PACKAGE_CALL_ASK[action]
+
     def _cite_source(self, doc_source: str) -> "str | None":
         """A verified wiki citation line for a curated answer, or None.
 
@@ -9905,10 +9958,18 @@ class ConversationRouter(RouterInterface):
         if hasattr(self._llm, "_last_semantic_flags"):
             self._llm._last_semantic_flags = []
 
+        # The one question a package call that names no package is answered
+        # with (ground_package_call); the call itself runs nothing.
+        package_ask = ""
         for chunk in glass.called("llm_tools", self._llm.stream_with_tools(
             messages, tools=tool_schema_objs
         )):
             if isinstance(chunk, ToolCall):
+                grounded = self.ground_package_call(chunk, user_input)
+                if isinstance(grounded, str):
+                    package_ask = grounded
+                    break
+                chunk = grounded
                 tool_calls.append(chunk)
                 # D-008 dispatch — the LLM-emitted ToolCall carries
                 # source_of_request per RFC §5.3 (enforced at ToolCall
@@ -9937,6 +9998,16 @@ class ConversationRouter(RouterInterface):
         # The flags of the text this call handed over, read now: a synthesis
         # call below screens its own generation and replaces them.
         stream_flags = list(getattr(self._llm, "_last_semantic_flags", None) or [])
+
+        if package_ask:
+            self._append_history(user_input, package_ask)
+            return RouteResult(
+                text=package_ask, source="llm_tools", handled=True,
+                tool_calls=tool_calls, tool_results=tool_results,
+                used_llm=True,
+                # Code-owned words; nothing was dispatched for the call.
+                answer_linkage=AnswerLinkage(
+                    kind="code", renderer="package_call_ask"))
 
         if tool_results:
             # Surface the dispatch OUTCOME on the trace (the router.llm_tools
