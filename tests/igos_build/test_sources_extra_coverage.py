@@ -23,8 +23,7 @@ What is deliberately OUT of scope:
   scripts/build-source-archives.py: no source archive is published for them;
   their whole source lives in the public git tree.
 * References under the recipe's OWN directory — build-source-archives.py
-  always bundles build.sh + package.yml + patches/, and recipe-local files
-  travel with the recipe in the git tree.
+  carries the whole recipe directory, which the archive arm below holds it to.
 * References under build/ (build outputs, not inputs) and paths that do not
   exist in the tree (a nonexistent build input fails the build loudly on its
   own; it cannot ship a silently understated archive). The patches a recipe
@@ -41,6 +40,10 @@ archive's members are read back:
   `patches:`, as the tree's own parser (scripts/parse-package-yml-patches.py)
   reads it, rides in patches/ with its declared sha256; an archive is refused
   only for a declared patch the tree holds no copy of, and the refusal names it.
+* recipe-local files — every file of the recipe directory the fingerprint
+  counts as the recipe (igos-build/content_hash.py iter_tree_files) rides at
+  its path with equal bytes, and no file the fingerprint skips as churn is one
+  build.sh names.
 """
 import hashlib
 import importlib.util
@@ -251,3 +254,28 @@ def test_only_a_patch_the_tree_lacks_refuses_an_archive(archives):
         if not lacking:
             unexpected.append(f"{rel}: {status}: {msg}")
     assert not unexpected, "\n".join(unexpected)
+
+
+def test_every_recipe_file_rides_in_the_archive(archives):
+    """Recipe-local files: the whole directory, each file at its path, equal bytes."""
+    content_hash = _load("coverage_content_hash", REPO_ROOT / "igos-build/content_hash.py")
+    findings = []
+    checked = 0
+    for rel, (status, msg, members) in sorted(archives.items()):
+        if status != "ok":
+            continue                    # accounted for by the declared-patch arms
+        pkg_dir = REPO_ROOT / rel
+        for name, path in content_hash.iter_tree_files(pkg_dir):
+            checked += 1
+            if members.get(pathlib.Path(name).as_posix()) != _sha256(path):
+                findings.append(f"{rel}/{name}")
+        build_sh = (pkg_dir / "build.sh").read_text() if (pkg_dir / "build.sh").is_file() else ""
+        carried = {name for name, _ in content_hash.iter_tree_files(pkg_dir)}
+        for path in sorted(p for p in pkg_dir.rglob("*") if p.is_file()):
+            name = path.relative_to(pkg_dir).as_posix()
+            if name not in carried and path.name in build_sh:
+                findings.append(f"{rel}/{name} (skipped as churn, yet build.sh names it)")
+    assert checked, "no recipe file was checked: the instrument is blind"
+    assert not findings, (
+        "Recipe files the published source archive does not carry as the tree "
+        "holds them:\n  " + "\n  ".join(findings))

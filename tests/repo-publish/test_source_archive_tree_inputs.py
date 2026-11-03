@@ -19,7 +19,12 @@ What is pinned here:
      written;
   3. a sources_extra entry for a declared patch stays valid and keeps its
      extras/ copy;
-  4. the status line and README.SOURCES state what the archive holds.
+  4. the recipe directory travels whole, each file at its path — the units,
+     configs and helpers build.sh reads and the files/ overlay the builder
+     deploys, which the generator used to leave behind — minus the churn the
+     fingerprint also ignores; a symbolic link, a special file or a recipe
+     file that would shadow a member the generator writes refuses the archive;
+  5. the status line and README.SOURCES state what the archive holds.
 
 The assertions read the emitted archive, not the generator's internals.
 """
@@ -257,3 +262,71 @@ class TestTheArchiveStatesWhatItCarries:
             digests.append(_sha((out / ARCHIVE).read_bytes()))
             (out / ARCHIVE).unlink()
         assert digests[0] == digests[1]
+
+
+class TestTheRecipeDirectoryTravelsWhole:
+    FILES = {
+        "files/usr/lib/sysusers.d/demo.conf": b"u demo - - /var/lib/demo\n",
+        "demo.service": b"[Service]\nExecStart=/usr/bin/demo\n",
+        "configs/nested/demo.conf": b"key = value\n",
+        "patches/series": b"0001-local.patch\n",
+    }
+
+    def _plant(self, pkg_dir):
+        for rel, payload in self.FILES.items():
+            (pkg_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+            (pkg_dir / rel).write_bytes(payload)
+
+    def test_every_recipe_file_rides_at_its_path(self, workspace):
+        _, pkg_dir, _, _ = workspace
+        self._plant(pkg_dir)
+        _emit(workspace, _package_yml())
+        members = _members(workspace)
+        for rel, payload in self.FILES.items():
+            assert members.get(rel) == payload, f"{rel} is not in the archive as the tree holds it"
+        assert "build.sh" in members and "package.yml" in members
+
+    def test_an_executable_helper_keeps_its_executable_bit(self, workspace):
+        root, pkg_dir, _, out = workspace
+        hook = pkg_dir / "hooks" / "post-install.sh"
+        hook.parent.mkdir()
+        hook.write_text("#!/bin/sh\n:\n")
+        hook.chmod(0o755)
+        _emit(workspace, _package_yml())
+        with tarfile.open(out / ARCHIVE, "r:gz") as tf:
+            mode = tf.getmember("demo-2.1-3/hooks/post-install.sh").mode
+        assert mode == 0o755
+
+    def test_the_churn_the_fingerprint_ignores_is_not_carried(self, workspace):
+        _, pkg_dir, _, _ = workspace
+        self._plant(pkg_dir)
+        (pkg_dir / "__pycache__").mkdir()
+        (pkg_dir / "__pycache__" / "helper.cpython-314.pyc").write_bytes(b"\x00bytecode")
+        (pkg_dir / "demo.service~").write_text("editor backup\n")
+        (pkg_dir / "demo.service.orig").write_text("patch leftover\n")
+        _emit(workspace, _package_yml())
+        members = _members(workspace)
+        assert not [m for m in members if "__pycache__" in m or m.endswith(("~", ".orig"))]
+        assert "demo.service" in members
+
+    def test_a_symbolic_link_is_refused(self, workspace):
+        _, pkg_dir, _, _ = workspace
+        (pkg_dir / "hosts").symlink_to("/etc/hosts")
+        msg = _emit(workspace, _package_yml(), expect="fail")
+        assert f"{RECIPE.as_posix()}/hosts" in msg
+        assert "symbolic link" in msg
+
+    def test_a_recipe_file_that_would_shadow_a_generated_member_is_refused(self, workspace):
+        _, pkg_dir, _, _ = workspace
+        (pkg_dir / "README.SOURCES").write_text("not the generated text\n")
+        msg = _emit(workspace, _package_yml(), expect="fail")
+        assert "README.SOURCES" in msg
+
+    def test_readme_lists_the_rest_of_the_recipe_directory(self, workspace):
+        _, pkg_dir, _, _ = workspace
+        self._plant(pkg_dir)
+        _emit(workspace, _package_yml())
+        readme = _members(workspace)["README.SOURCES"].decode()
+        for entry in ("configs/", "demo.service", "files/"):
+            assert f"  {entry}" in readme, f"README.SOURCES does not list {entry}"
+        assert "the rest of the recipe directory" in readme

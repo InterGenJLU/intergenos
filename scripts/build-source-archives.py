@@ -30,7 +30,11 @@ Per SOURCES.md §2 and the §3 layout, each source archive contains:
        VERIFIED against its declared sha256 (an absent or mismatched patch
        refuses the archive) — and the recipe's own patches/ directory
     4. The build script (packages/<t>/<p>/build.sh)
-    5. The package metadata (packages/<t>/<p>/package.yml)
+    5. The package metadata (packages/<t>/<p>/package.yml), and with it the
+       rest of the recipe directory: every file the fingerprint counts as the
+       recipe (igos-build/content_hash.py) — the units, configs and helpers
+       build.sh reads and the files/ overlay the builder deploys — at its
+       path in the directory
     6. Any sidecar artifacts the build composes into the final binary,
        listed via the optional `sources_extra:` field in package.yml
        (e.g., config/kernel/fragments/*.config for the kernel package)
@@ -70,6 +74,7 @@ import importlib.util
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -90,6 +95,17 @@ _patch_parser_spec = importlib.util.spec_from_file_location(
     "igos_patch_parser", Path(__file__).with_name("parse-package-yml-patches.py"))
 _patch_parser = importlib.util.module_from_spec(_patch_parser_spec)
 _patch_parser_spec.loader.exec_module(_patch_parser)
+
+# The tree's own definition of what a recipe directory holds: the files the
+# skip-built fingerprint hashes for it (igos-build/content_hash.py), with the
+# same exclusion of editor, test and bytecode churn. The archive carries exactly
+# that set, so what the fingerprint says the recipe is and what the archive
+# publishes as the recipe cannot drift apart.
+_content_hash_spec = importlib.util.spec_from_file_location(
+    "igos_content_hash",
+    Path(__file__).resolve().parent.parent / "igos-build" / "content_hash.py")
+_content_hash = importlib.util.module_from_spec(_content_hash_spec)
+_content_hash_spec.loader.exec_module(_content_hash)
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -300,6 +316,30 @@ def declared_patch_sources(
     return staged, from_sources_dir, refusals
 
 
+def recipe_sources(pkg_dir: Path, repo_root: Path) -> tuple[dict[str, Path], list[str]]:
+    """Map every file of the recipe directory to its path, or refuse.
+
+    The whole directory travels, not a chosen few of its files: the build reads
+    whatever build.sh names from it (units, configs, helpers, the patches it
+    applies itself) and the builder deploys its files/ overlay into the payload,
+    so any file left behind is source the binary was built from. A symbolic link
+    or a special file is refused rather than followed: an archive is published,
+    and following a link could publish bytes from outside the tree.
+    """
+    refusals = []
+    for root, dirs, files in os.walk(pkg_dir):
+        for name in dirs + files:
+            path = Path(root, name)
+            mode = path.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                refusals.append(f"{_shown(path, repo_root)} is a symbolic link")
+            elif name in files and not stat.S_ISREG(mode):
+                refusals.append(f"{_shown(path, repo_root)} is not a regular file")
+    members = {Path(rel).as_posix(): path
+               for rel, path in _content_hash.iter_tree_files(pkg_dir)}
+    return members, refusals
+
+
 def _readme_sources(
     name: str,
     version: str,
@@ -308,6 +348,7 @@ def _readme_sources(
     has_patches: bool,
     has_extras: bool,
     has_withheld: bool,
+    recipe_entries: list[str] = (),
 ) -> str:
     """Render README.SOURCES for one archive.
 
@@ -353,6 +394,12 @@ def _readme_sources(
         "inputs with their SHA256 pins, dependencies,",
         "and installed-file declarations",
     ]))
+    for i, entry in enumerate(recipe_entries):
+        members.append((entry, [
+            "the rest of the recipe directory, as the",
+            "tree carries it: what build.sh reads and",
+            "the files/ overlay the builder deploys",
+        ] if i == 0 else []))
     if has_extras:
         members.append(("extras/", ["sidecar inputs the build composes in"]))
     if has_withheld:
@@ -506,6 +553,28 @@ def build_source_archive(
     if refusals:
         return ("fail", "; ".join(refusals))
 
+    # The recipe directory, whole, at the archive's top level (build.sh,
+    # package.yml and patches/ where they have always been), with the declared
+    # patches merged into patches/. One member path may come from one set of
+    # bytes only, and the names this generator writes itself stay its own.
+    tree_members, refusals = recipe_sources(pkg_dir, repo_root)
+    if refusals:
+        return ("fail", "; ".join(refusals))
+    for arcname, src in patch_members.items():
+        if arcname in tree_members and _file_sha256(tree_members[arcname]) != _file_sha256(src):
+            return ("fail", f"{arcname} would be staged from two different files: "
+                            f"{_shown(tree_members[arcname], repo_root)} and {_shown(src, repo_root)}")
+        tree_members.setdefault(arcname, src)
+    generated = {"README.SOURCES", "NON-REDISTRIBUTABLE.txt"}
+    generated.update(staged)
+    generated.update(f"{f}.sha256" for f in staged)
+    clashing = sorted(a for a in tree_members
+                      if a in generated or a.split("/", 1)[0] == "extras")
+    if clashing:
+        return ("fail", f"recipe file(s) {', '.join(clashing)} would collide with a "
+                        f"member this generator writes (an upstream input, its "
+                        f".sha256, README.SOURCES, NON-REDISTRIBUTABLE.txt or extras/)")
+
     with tempfile.TemporaryDirectory() as tmp:
         # SOURCES.md §3 names the archive's top directory
         # <name>-<version>-<release>/ — the layout promise, matched here.
@@ -521,20 +590,9 @@ def build_source_archive(
             (stage / "NON-REDISTRIBUTABLE.txt").write_text(
                 _withheld_note(ship_name, version, withheld), encoding="utf-8")
 
-        patches_dir = pkg_dir / "patches"
-        if patches_dir.is_dir():
-            stage_patches = stage / "patches"
-            stage_patches.mkdir()
-            for patch in sorted(patches_dir.glob("*.patch")):
-                shutil.copy(patch, stage_patches / patch.name)
-        for arcname, src in sorted(patch_members.items()):
+        for arcname, src in sorted(tree_members.items()):
             (stage / arcname).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(src, stage / arcname)
-
-        build_sh = pkg_dir / "build.sh"
-        if build_sh.is_file():
-            shutil.copy(build_sh, stage / "build.sh")
-        shutil.copy(pkg_dir / "package.yml", stage / "package.yml")
 
         extras_field = meta.get("sources_extra", []) or []
         for extra in extras_field:
@@ -553,6 +611,9 @@ def build_source_archive(
                 ship_name, version, release,
                 bundled=sorted(staged),
                 has_patches=(stage / "patches").is_dir(),
+                recipe_entries=sorted(
+                    {a.split("/", 1)[0] + ("/" if "/" in a else "") for a in tree_members}
+                    - {"build.sh", "package.yml", "patches/"}),
                 has_extras=bool(extras_field),
                 has_withheld=bool(withheld),
             ),
