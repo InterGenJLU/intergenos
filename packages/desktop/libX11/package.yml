@@ -1,6 +1,6 @@
 name: libX11
-version: "1.8.13"
-release: 1
+version: "1.8.14"
+release: 2  # r2: Update to libX11 1.8.14 for CVE-2026-88806, CVE-2026-94283, CVE-2026-94284 and CVE-2026-94285.
 description: Core X11 client library
 license: MIT
 homepage: https://www.x.org/
@@ -9,7 +9,7 @@ build_style: autotools
 install_func: do_install
 source:
 - url: https://www.x.org/pub/individual/lib/libX11-${version}.tar.xz
-  sha256: 69606f485c2c07c14ef64f75b7bb326d48587af33795d9ab3e607c0b5f94f11c
+  sha256: bbc78c46217174655c2b32b138ad119f3ac15f50808b4d0b3a2677a4b1afc950
 dependencies:
   build:
   - libxcb

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# libX11 1.8.13 — Core X11 client library
+# libX11 1.8.14 — Core X11 client library
 # BLFS 13.0
 
 configure() {
