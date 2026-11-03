@@ -486,8 +486,7 @@ class Config:
                 handlers.append(file_handler)
                 effective_path = log_path
             except (PermissionError, OSError):
-                fallback = (Path.home() / ".local" / "state" / "intergen"
-                            / log_path.name)
+                fallback = state_dir_path() / log_path.name
                 private_dir(fallback.parent)
                 handlers.append(PrivateFileHandler(fallback))
                 effective_path = fallback

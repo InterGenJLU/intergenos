@@ -145,3 +145,42 @@ def test_a_set_state_home_holds_the_tier_file(monkeypatch, tmp_path, unprivilege
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state-home"))
     assert governance._resolve_tier_config_path() == (
         tmp_path / "state-home" / "intergen" / "governance.json")
+
+
+# -- A write failure falls back into the state home, not HOME's tree ---------
+#
+# The configured directory sits under a regular file, so creating it fails the
+# way an unwritable one does; the fallback then has to land in the state home
+# XDG_STATE_HOME names, and nothing may appear in HOME's ~/.local/state.
+
+@pytest.fixture
+def unwritable(tmp_path) -> Path:
+    blocker = tmp_path / "blocker"
+    blocker.write_text("")
+    return blocker / "logs"
+
+
+def test_the_daemon_log_falls_back_into_the_state_home(
+        monkeypatch, tmp_path, unwritable, unprivileged, root_logging):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state-home"))
+    log = _daemon_log(monkeypatch, str(unwritable / "intergen.log"))
+    assert log == tmp_path / "state-home" / "intergen" / "intergen.log"
+    assert not (Path(os.environ["HOME"]) / ".local" / "state").exists()
+
+
+@pytest.mark.parametrize("name", WRITERS)
+def test_the_record_falls_back_into_the_state_home(monkeypatch, tmp_path,
+                                                   unwritable, unprivileged, name):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state-home"))
+    assert WRITERS[name](monkeypatch, str(unwritable)) == (
+        tmp_path / "state-home" / "intergen" / name)
+    assert not (Path(os.environ["HOME"]) / ".local" / "state").exists()
+
+
+@pytest.mark.parametrize("name", WRITERS)
+def test_a_writable_directory_takes_no_fallback(monkeypatch, tmp_path,
+                                                unprivileged, name):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state-home"))
+    assert WRITERS[name](monkeypatch, str(tmp_path / "logs")) == (
+        tmp_path / "logs" / name)
+    assert not (tmp_path / "state-home").exists()

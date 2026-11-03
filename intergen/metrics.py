@@ -69,7 +69,7 @@ class EventLogger:
             # EROFS (errno 30) or PermissionError — fall back to the user's state
             # dir. If even that is unwritable, disable file events (in-memory
             # metrics still work; emit() guards on _log_file being None).
-            fallback = Path.home() / ".local" / "state" / "intergen"
+            fallback = state_dir_path()
             try:
                 private_dir(fallback)
                 self._log_file = fallback / _LOG_FILE

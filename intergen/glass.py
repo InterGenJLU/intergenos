@@ -1236,7 +1236,7 @@ class GlassLogger:
             private_dir(self._log_dir)
             self._log_file = self._create_log_file(self._log_dir / _LOG_FILE)
         except OSError as e:
-            fallback = Path.home() / ".local" / "state" / "intergen"
+            fallback = state_dir_path()
             try:
                 private_dir(fallback)
                 self._log_file = self._create_log_file(fallback / _LOG_FILE)
