@@ -27,4 +27,3 @@ verify_paths:
   - /boot/grub/backgrounds/1920x1080.png
   - /boot/grub/backgrounds/3840x2160.png
   - /boot/grub/grub_background.png
-payload_license: GPL-3.0-or-later

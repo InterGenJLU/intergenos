@@ -72,8 +72,6 @@ The aggregate ships on the installed system at
 
 | Helper | Helper license | Payload license (user-accepted) |
 |---|---|---|
-| intergenos-grub-theme | `GPL-3.0-or-later` | `GPL-3.0-or-later` |
-| intergenos-wallpapers | `GPL-3.0-or-later` | `GPL-3.0-or-later` |
 | brave | `GPL-3.0-or-later` | `LicenseRef-Brave-EULA` |
 | chatgpt | `GPL-3.0-or-later` | `LicenseRef-OpenAI-Terms-of-Use` |
 | chrome | `GPL-3.0-or-later` | `LicenseRef-Google-Chrome-ToS` |
@@ -3800,7 +3798,6 @@ InterGenOS Utilities-category GNOME Shell extensions — AppIndicator, Bluetooth
 InterGenOS GRUB boot-menu theme + resolution-aware background scaffold (design decided 2026-05-21; K1 closure) -- ships 12 Steam-hardware-survey-grounded background images + a runtime /etc/grub.d/06_intergenos_multi_background override that picks the matching PNG based on GRUB's negotiated $gfxmode + a minimal theme.txt that suppresses the menu border so the lower-right brand mark stays unobscured. Composes with upstream 05_debian_theme rather than forking it.
 
 - License: `GPL-3.0-or-later`
-- Payload license: `GPL-3.0-or-later`
 - Homepage: https://github.com/InterGenJLU/intergenos
 
 ### intergenos-icon-theme (1.0)
@@ -3836,7 +3833,6 @@ InterGenOS native metatheme — GTK 3/4 + GNOME Shell stylesheets (ECG blue on d
 InterGenOS curated desktop wallpapers (4 × 3840x2160) — ItIsOnly (default) + Helix + Overwatch + Pulse. First-party authored; ships PNGs + gnome-background-properties XML manifest so GNOME Settings → Appearance → Background surfaces them as a curated set. Default-set is keyed via picture-uri / picture-uri-dark gschema override shipped by intergenos-default-settings (D-006 SSoT).
 
 - License: `GPL-3.0-or-later`
-- Payload license: `GPL-3.0-or-later`
 - Homepage: https://github.com/InterGenJLU/intergenos
 
 ### intergenos-wiki (1.0.0)

@@ -22,4 +22,3 @@ verify_paths:
   - /usr/share/backgrounds/intergenos/InterGenOS_Wallpaper_Overwatch.png
   - /usr/share/backgrounds/intergenos/InterGenOS_Wallpaper_Pulse.png
   - /usr/share/gnome-background-properties/00-intergenos.xml
-payload_license: GPL-3.0-or-later
