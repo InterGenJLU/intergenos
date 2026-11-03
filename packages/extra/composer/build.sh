@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# composer 2.10.2 — PHP dependency manager.
+# composer 2.10.3 — PHP dependency manager.
 #
 # Vendor exception (see package.yml): Composer ships only as a sha256-pinned
 # PHP archive; there is no from-source shipping path (building the phar needs

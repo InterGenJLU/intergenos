@@ -1,6 +1,6 @@
 name: composer
-version: "2.10.2"
-release: 1
+version: "2.10.3"
+release: 2  # r2: Update to Composer 2.10.3 for CVE-2026-59944 and CVE-2026-84361.
 description: Dependency manager for PHP
 license: MIT
 homepage: https://getcomposer.org/
@@ -16,8 +16,8 @@ source:
   # itself the shipped artifact. Criteria met: capability-load-bearing (the PHP
   # ecosystem's dependency manager), no defensible from-source path, sha-pinned,
   # recipe-documented.
-  - url: https://getcomposer.org/download/2.10.2/composer.phar
-    sha256: 5ee7125f8a30a34d246cefdc0bc85b8a783b28f2aec968994118512350d28027
+  - url: https://getcomposer.org/download/2.10.3/composer.phar
+    sha256: 7a2d379d5b8ffdaa028580ef26494c36d2feef4b178d3dd1473a4dbc5e17c8d6
     filename: composer.phar
     # Plain-file source: the phar IS the artifact — checksum-verified, never
     # unpacked (first build-verify: tar inspection fails loud on phar bytes).
