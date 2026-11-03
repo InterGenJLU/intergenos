@@ -43,9 +43,12 @@ read_only_paths): the signed never-list, write_file's floor and InterGen's
 own per-user state trees. run_command's classifier refuses each such path a
 command names in a spelling it can read; a program that names its target in
 its own syntax, or a tree copied in from elsewhere, meets the kernel instead.
-A location absent at the launch is not held (the leading "-"), and a rename
-of a directory above one is not a write to it: the classifier refuses those
-it can see.
+A location absent at the launch is not held (the leading "-"), so each state
+tree that is absent is made, owner-only, before the binds are written, and
+named without the "-": held, or the service is not started
+(held_state_trees). A rename of a directory above a held location is not a
+write to it, and the kernel's limit: the classifier refuses those it can see,
+and one in a program's own syntax is a CONFIRM the person reviews.
 
 THE SAME HARDENING AS THE DAEMON. A transient service does not inherit the
 daemon's sandbox; it gets what it is given. It is given the daemon unit's own
@@ -179,7 +182,7 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import unquote
 
-from intergen import dispatch_token
+from intergen import dispatch_token, private_state
 
 logger = logging.getLogger(__name__)
 
@@ -525,6 +528,47 @@ def read_only_paths() -> tuple[Path, ...]:
         else:
             paths.append(Path(location.rstrip("/") or "/"))
     return tuple(dict.fromkeys(paths))
+
+
+def held_state_trees() -> tuple[Path, ...]:
+    """InterGen's own per-user state trees, each present for this launch, that
+    the launch names without the leading "-".
+
+    ReadOnlyPaths= skips a location given with the "-" when it is absent at the
+    start, and a fresh account has no data, state or cache tree until the
+    daemon first writes one, so a program in the service could make such a tree
+    and fill it where the daemon reads its state next. Each tree
+    (dispatch_token.install_owner_state_roots) that does not exist is therefore
+    made here, owner-only, in the process that writes the binds, before it
+    writes them (private_state.make_absent_root); one that exists is left as it
+    is. Named without the "-", each is held by the kernel or the service is not
+    started. A tree below PRIVATE_TMP_DIRECTORIES is made but not returned: the
+    service's own directories keep it out of reach unless the service joins the
+    daemon's, where the daemon made it, and the "-" holds it there.
+
+    Root makes nothing (the runner, among others): a tree root made in the
+    person's home would be root's. The trees are then named as any other
+    location. Raises ToolProcessNotStarted when a tree cannot be made, or is not
+    present after (a symbolic link to nothing, for one).
+    """
+    if os.geteuid() == 0:
+        return ()
+    held: list[Path] = []
+    for tree in dispatch_token.install_owner_state_roots():
+        try:
+            private_state.make_absent_root(tree)
+            present = tree.resolve(strict=True)
+        except (OSError, RuntimeError) as exc:
+            raise ToolProcessNotStarted(
+                f"{tree} is not present and could not be made "
+                f"({getattr(exc, 'strerror', None) or exc}). InterGen's own state "
+                f"is held read-only in a tool's service, and a tree that is not "
+                f"there cannot be held, so the tool's process was not started."
+            ) from exc
+        if not any(str(present).startswith(directory + "/")
+                   for directory in PRIVATE_TMP_DIRECTORIES):
+            held.append(present)
+    return tuple(dict.fromkeys(held))
 
 
 def _quoted(path: Path, *, if_present: bool = False) -> str:
@@ -1012,8 +1056,9 @@ def launch_argv(argv: list[str], *, unit: str,
     line can be read (read_launch_report).
 
     Raises ToolProcessNotStarted when a credential file is absent, cannot be
-    read or cannot be named, when the program cannot be named to env, or when
-    a drop-in or dependency directory the account can change would apply to the
+    read or cannot be named, when a state tree cannot be made present
+    (held_state_trees), when the program cannot be named to env, or when a
+    drop-in or dependency directory the account can change would apply to the
     service (check_unit_dropins), so nothing is started without its boundary.
     """
     if not argv:
@@ -1050,6 +1095,7 @@ def launch_argv(argv: list[str], *, unit: str,
             f"absent cannot be masked, so the tool's process was not started; "
             f"running intergen setup creates it.")
     read_back_link_counts(credentials)
+    held_trees = held_state_trees()
     environment = tool_environment() if write_environment else None
     check_unit_dropins(unit)
     # Under the privileged runner the system manager is the one root reaches.
@@ -1064,8 +1110,9 @@ def launch_argv(argv: list[str], *, unit: str,
             f"--unit={unit}"]
     run += [f"--property={line}" for line in DAEMON_HARDENING]
     run += [f"--property=InaccessiblePaths={_quoted(p)}" for p in credentials]
+    run += [f"--property=ReadOnlyPaths={_quoted(p)}" for p in held_trees]
     run += [f"--property=ReadOnlyPaths={_quoted(p, if_present=True)}"
-            for p in held_read_only]
+            for p in held_read_only if p not in held_trees]
     run += [f"--property=InaccessiblePaths={_quoted(p, if_present=True)}"
             for p in manager_socket_paths()]
     if runtime_max_sec is not None:

@@ -321,6 +321,26 @@ def _relative_chain(root: Path, path: Path) -> list[Path]:
     return [Path(*parts[:index + 1]) for index in range(len(parts))]
 
 
+def make_absent_root(root: Path | str) -> bool:
+    """Create the owned tree *root* if nothing is at its path. True if it made it.
+
+    The tree is created with :data:`DIR_MODE` passed to ``mkdir(2)``, and its
+    shared XDG parents the way any other program creates them, as
+    :func:`private_dir` does. Unlike :func:`private_dir`, whatever is already at
+    the path (the tree, a symbolic link the person put there, a file) is left
+    exactly as it is, its mode included: tightening an existing tree is the
+    one-time pass's alone (:func:`harden_user_state_at_startup`), since doing it
+    at every call would reverse a sharing decision that is the person's.
+    """
+    root = Path(root)
+    root.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.mkdir(root, DIR_MODE)
+    except FileExistsError:
+        return False
+    return True
+
+
 def private_touch(path: Path | str) -> Path:
     """Ensure *path* exists as an owner-only file and return it.
 

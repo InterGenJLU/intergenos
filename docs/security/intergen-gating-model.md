@@ -394,6 +394,18 @@ the other tools.
   reaches the person as a refusal in its own words, never as a run that failed,
   and no text inside a tool's output can pose as the line. A success carries no
   line and is read as before.
+- **The kernel holds InterGen's own state, to the kernel's limit.** A tool's
+  service holds the signed never-list, `write_file`'s floor and InterGen's own
+  per-user state trees read-only (`tool_process.read_only_paths`). A location
+  absent when the service starts is not held, so each state tree that is absent
+  is made, owner-only, before every launch writes its binds, and named so that
+  the kernel holds it or the service is not started
+  (`tool_process.held_state_trees`); a tree that exists is left as it is, and
+  root makes none. A rename of a directory above a held location is not a write
+  to it, and the kernel does not refuse it in any tool's service: `run_command`'s
+  classifier refuses such a rename in each spelling it can read, and one written
+  in a program's own syntax (`perl -e 'rename …'`) is a CONFIRM, which the person
+  reviews on the card before it runs.
 
 ---
 
@@ -419,4 +431,5 @@ the other tools.
 | 2026-11-03 | §8 "Under the privileged runner the system manager starts the command": an approved `run_command` under the privileged runner starts as a transient service of the system manager with the same hardening, credential masks and written environment, the manager sockets of root's and the requesting account's runtime directories masked; the drop-in gate reads the system manager's search path; a start the manager does not make is told as a command that was not run. |
 | 2026-11-03 | §2: the system binary and library directories are Z3 for a write (the signed never-list's system binaries); §3 names both units, the policy file and both privileged runners; §5: the OS prompt is each tool's own action; §8: the Z3 half has one place, `intergen/zones.py`, and the single zone classifier for every tool is the work §7 names. |
 | 2026-11-03 | §5 `run_command` row: every path a state-changing command names is matched against the never-list, `write_file`'s floor, InterGen's own per-user state trees and Z3, and refused on a match; the tool's service holds the same locations read-only. The per-user data, state, config and cache trees join `write_file`'s floor and Z3b. |
+| 2026-11-03 | §8 "The kernel holds InterGen's own state, to the kernel's limit": each per-user state tree absent at a launch is made, owner-only, before the tool's service starts, and held read-only or the service is not started; a rename of a directory above a held location is the kernel's limit, refused by the classifier where it can read it and a CONFIRM in a program's own syntax. |
 | 2026-11-04 | §5 "A write inside the person's own home": a `write_file` call whose resolved target lies below the install owner's home and is theirs to write is `USER_SCOPE_STATE_CHANGING` and runs in a transient service of their own user manager behind the tool boundary, the content on its standard input, under umask 0077; every other write keeps the privileged path; §8: the root side refuses such a write. |

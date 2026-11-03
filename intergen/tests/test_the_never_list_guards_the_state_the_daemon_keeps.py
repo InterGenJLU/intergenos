@@ -364,8 +364,10 @@ class TheToolServiceHoldsThemReadOnly(_PolicyMixin, unittest.TestCase):
         from intergen import tool_process
         for label in self._policies():
             launch = tool_process.launch_argv(["/usr/bin/true"], unit="intergen-tool-case.service")
-            held = {a[len('--property=ReadOnlyPaths="-'):-1] for a in launch
-                    if a.startswith("--property=ReadOnlyPaths=")}
+            # A state tree is named without the leading "-" (it is made present
+            # first); every other location with it.
+            held = {a[len("--property=ReadOnlyPaths="):].strip('"').removeprefix("-")
+                    for a in launch if a.startswith("--property=ReadOnlyPaths=")}
             expected = {str(self.home.joinpath(*r)) for r in
                         ((".local", "share", "intergen"), (".local", "state", "intergen"),
                          (".config", "intergen"), (".cache", "intergen"))}
