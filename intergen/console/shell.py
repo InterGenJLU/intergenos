@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from intergen.private_state import private_touch
+from intergen.private_state import data_dir_path, private_touch
 
 from prompt_toolkit import Application
 from prompt_toolkit.buffer import Buffer
@@ -55,7 +55,10 @@ from intergen.console.client import ConsoleClient
 
 logger = logging.getLogger(__name__)
 
-HISTORY_FILE = Path.home() / ".local" / "share" / "intergen" / "console_history"
+# Everything the user has typed at the console: a per-user data file, so it
+# lives in the data home beside the conversations (~/.local/share when
+# XDG_DATA_HOME is unset).
+HISTORY_FILE = data_dir_path() / "console_history"
 
 # ── InterGen OS theme colors ──────────────────────────────────────────────
 ACCENT = "#0099FF"

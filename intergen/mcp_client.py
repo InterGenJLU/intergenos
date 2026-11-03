@@ -29,7 +29,9 @@ from intergen.interfaces.mcp import (
 from intergen import tool_process
 from intergen.interfaces.types import ToolResult, ToolSchema, SafetyTier
 from intergen.tool_registry import ToolRegistry
-from intergen.private_state import private_dir, private_open, private_write_text
+from intergen.private_state import (
+    data_dir_path, private_dir, private_open, private_write_text, state_dir_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,24 +50,30 @@ def _audit_log_path():
     Root/system deployments keep the configured /var/log path. A non-root
     process resolves under $XDG_STATE_HOME/intergen, because ProtectSystem=strict
     leaves /var/log/intergen read-only to it. An audit log already sitting at the
-    older ~/.local/share/intergen location is kept in place rather than orphaned,
-    so no machine ends up with its history split across two files.
+    older data-home location — the data home's intergen directory, or HOME's
+    ~/.local/share/intergen where it was written before that followed
+    XDG_DATA_HOME — is kept in place rather than orphaned, so no machine ends up
+    with its history split across two files.
     """
     if os.geteuid() == 0 or not str(_MCP_AUDIT_LOG).startswith(("/var/", "/usr/")):
         return Path(_MCP_AUDIT_LOG)
-    legacy = Path.home() / ".local" / "share" / "intergen" / _MCP_AUDIT_FILENAME
-    if legacy.exists():
-        return legacy
-    state_home = Path(os.environ.get(
-        "XDG_STATE_HOME", Path.home() / ".local" / "state"))
-    return state_home / "intergen" / _MCP_AUDIT_FILENAME
+    for legacy in (data_dir_path() / _MCP_AUDIT_FILENAME,
+                   Path.home() / ".local" / "share" / "intergen" / _MCP_AUDIT_FILENAME):
+        if legacy.exists():
+            return legacy
+    return state_dir_path() / _MCP_AUDIT_FILENAME
 # Schema-pin store. The InterGen daemon runs in the USER context (web-token in
 # ~/.config, etc.), so the pin dir MUST be user-writable. The old root path
 # /var/lib/intergen/mcp-pins was unwritable by the user daemon -> the first-use
 # pin write silently failed -> rug-pull (TOFU) protection was silently OFF on
-# every run (AI-7 review). Use a per-user location, matching the
-# audit_log ~/.local/share/intergen fallback + setup.py's SESSIONS_DIR.
-_SCHEMA_PIN_DIR = Path.home() / ".local" / "share" / "intergen" / "mcp-pins"
+# every run (AI-7 review). Use a per-user location: the data home, beside the
+# conversations (setup.py's SESSIONS_DIR).
+_SCHEMA_PIN_DIR = data_dir_path() / "mcp-pins"
+# Where pins were written before the store followed XDG_DATA_HOME. A pin found
+# only here is still the pin: it is read while the data home holds none for the
+# tool, so relocating the data home never resets the trust-on-first-use set and
+# never lets a changed schema be pinned afresh.
+_HOME_SCHEMA_PIN_DIR = Path.home() / ".local" / "share" / "intergen" / "mcp-pins"
 
 # MCP stdio JSON-RPC protocol constants.
 # 2024-11-05 is the stable MCP protocol revision. We send raw JSON-RPC over
@@ -523,6 +531,7 @@ class SentinelGuard(SentinelGuardInterface):
         self._rate_counts: dict[str, list[float]] = {}
         self._rate_limits: dict[str, int] = {}
         self._pin_dir = Path(_SCHEMA_PIN_DIR)
+        self._home_pin_dir = Path(_HOME_SCHEMA_PIN_DIR)
 
     def validate_tool_description(self, tool: MCPToolInfo) -> tuple[bool, str]:
         """Scan for prompt injection in tool descriptions."""
@@ -558,9 +567,12 @@ class SentinelGuard(SentinelGuardInterface):
             return False, (f"Schema hash mismatch: expected {tool.schema_hash[:16]}..., "
                           f"got {current_hash[:16]}...")
 
-        pin_file = self._pin_dir / f"{tool.server_name}_{tool.tool_name}.pin"
-        if pin_file.exists():
-            pinned = pin_file.read_text().strip()
+        pin_name = f"{tool.server_name}_{tool.tool_name}.pin"
+        pin_file = self._pin_dir / pin_name
+        pinned_file = next((f for f in (pin_file, self._home_pin_dir / pin_name)
+                            if f.exists()), None)
+        if pinned_file is not None:
+            pinned = pinned_file.read_text().strip()
             if pinned != current_hash:
                 return False, f"Schema changed since pinning (rug pull detection)"
         else:
