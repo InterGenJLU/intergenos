@@ -10674,6 +10674,21 @@ class ConversationRouter(RouterInterface):
                         return None
                     pkg = resolved
                 return {"action": "remove", "package": pkg}
+            # GET ME <NAME> — the get/grab/fetch/give ask, read by the expression
+            # its keyword pattern is registered with (imported inside the method
+            # for the reason the program-kind branch below gives), so only a
+            # request whose object is one package's name reaches here with one.
+            from intergen.intents import GET_PACKAGE_REQUEST
+            got = re.match(GET_PACKAGE_REQUEST,
+                           _without_courtesy(user_input).strip(), re.IGNORECASE)
+            if got:
+                pkg = (got.group(1) or got.group(2)).lower()
+                if _is_referential_argument(pkg):
+                    pkg = self._resolved_referent()
+                    if not pkg:
+                        self._referent_gap = "package"
+                        return None
+                return {"action": "install", "package": pkg}
             # UPDATE / UPGRADE (2026-07-14) — a system-upgrade request
             # ("update this system", "update all my packages", "upgrade
             # everything", bare "update") maps to the package tool's update, the

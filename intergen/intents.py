@@ -10,7 +10,9 @@ tool calling.
 
 from __future__ import annotations
 
-from intergen.semantic import SemanticMatcher
+import re
+
+from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
 
 
 # WD-1 (2026-07-09): an optional leading courtesy / show-me / imperative prefix so a
@@ -236,6 +238,28 @@ PROGRAM_KIND_REQUEST = (
     + PROGRAM_KIND_OBJECT
 )
 
+# "get me vlc", "grab firefox", "fetch the gimp package": a get, grab, fetch or
+# give ask names a package only when its object is one package-shaped word that
+# ends the request — the name alone, or "the <name> package". The pattern read
+# "the verb, then any word" until 2026-11-03, so "give me the time", "get me the
+# date" and "give me a number" were claimed by the package tool, and since a
+# builder that installed the word after the verb would offer to install "time",
+# none was written and "get me vlc" was claimed and dropped as well. An article
+# before anything but the word "package", a possessive, a second word and a
+# number leave the request to the stages after this one. The courtesy a clause
+# keeps ("get me vlc please", "grab firefox for me?") is the matcher's own
+# trailing filler, so the end of the request is found past it. The argument
+# builder imports this, so the name it installs is the name that matched:
+# group 1 in "the <name> package", group 2 otherwise.
+GET_PACKAGE_REQUEST = (
+    r"^(?:get|grab|fetch|give)\s+(?:me\s+|us\s+)?"
+    r"(?:the\s+([a-z][\w.+-]*)\s+package|([a-z][\w.+-]*)(?:\s+package)?)"
+    r"(?:[\s,]+(?:" + "|".join(
+        r"\s+".join(map(re.escape, t.split()))
+        for t in sorted(_TRAILING_FILLER, key=len, reverse=True))
+    + r"))*\s*[.!?]*$"
+)
+
 
 def _register_manage_packages(matcher: SemanticMatcher) -> None:
     matcher.register_keyword_pattern(
@@ -252,7 +276,7 @@ def _register_manage_packages(matcher: SemanticMatcher) -> None:
             # before web_search). A package search ("search for a markdown
             # editor") still matches.
             r"^search\s+(?!(?:the\s+)?(?:web|internet|online)\b)(?:for\s+)?(?:a\s+|the\s+)?(?:package\s+)?",
-            r"^(?:get|grab|fetch|give)\s+(?:me\s+)?(?:the\s+)?\w+",
+            GET_PACKAGE_REQUEST,
             r"^what packages?\s+",
             r"^list\s+(?:installed\s+)?packages?",
             r"^show\s+(?:me\s+)?(?:my\s+|all\s+)?(?:installed\s+)?packages?\b",

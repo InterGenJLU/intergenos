@@ -216,10 +216,6 @@ REMAINDER = {
     # The route's code-owned IP answer serves an IP ask before this stage
     # (router._IP_QUERY_RE: a composite of several reads, never one command).
     "what's my local ip address": "UNRESOLVED",
-    # The pattern also claims "give me the time" and "get me the weather", so
-    # a builder that installed the word after it would offer to install
-    # "time"; nothing is built until the pattern names a package.
-    "get me vlc": "UNRESOLVED",
 }
 
 # The installed applications the launch requests are matched against: the
