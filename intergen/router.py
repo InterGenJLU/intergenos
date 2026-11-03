@@ -1323,19 +1323,40 @@ _IDENTITY_COLLISION_FIXES = (
 )
 
 
-def correct_identity_collision(text: str) -> str:
+def correct_identity_collision(text: str, tool_texts=()) -> str:
     """Resolve the InterGen↔InterGenOS identity collision in a response.
 
     Replaces a bare "I am InterGenOS" / "I am the operating system" self-claim
     with the canonical "I am InterGen ...", leaving the rest of the sentence and
     all correct possessive/membership forms untouched. A no-op on text that does
     not contain the collision, so it is safe to run on every response.
+
+    Only the model's own words are read. `tool_texts` are the outputs the
+    turn's tools returned; a match whose text, through the end of its line or
+    40 characters after it, stands in one of them is a tool's body delivered
+    as the tool wrote it, and is left as written. Asked "What packages are
+    installed?", the listing's own line "Used as InterGenOS system + document
+    + titlebar font" reached the person as "Used as InterGen ..." (2026-11-03).
     """
     if not text:
         return text
+    held = [t for t in tool_texts if isinstance(t, str) and t]
     for pattern, replacement in _IDENTITY_COLLISION_FIXES:
-        text = pattern.sub(replacement, text)
+        text = pattern.sub(
+            lambda m: (m.group(0) if _written_by_a_tool(m, held)
+                       else m.expand(replacement)), text)
     return text
+
+
+def _written_by_a_tool(m: "re.Match[str]", tool_texts: list[str]) -> bool:
+    """Does this match's text, through the end of its line or 40 characters
+    after it, its closing punctuation aside, stand in one of the turn's tool
+    outputs?"""
+    line_end = m.string.find("\n", m.end())
+    line_end = len(m.string) if line_end < 0 else line_end
+    phrase = m.string[m.start():min(line_end, m.end() + 40)].rstrip(
+        " \t.,;:!?\"')")
+    return any(phrase in t for t in tool_texts)
 
 
 # ── M8-4 SCRIPT/FILE LIFECYCLE: deterministic file/dir-create intent → a STAGED, ──

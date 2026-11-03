@@ -455,7 +455,8 @@ class InterGenDaemon(InterGenDBusInterface):
                 # InterGenOS" on ambiguous input despite the positive-framed
                 # prompt; resolve that hard constraint here, outside the LLM.
                 from intergen.router import correct_identity_collision
-                response_text = correct_identity_collision(result.text)
+                response_text = correct_identity_collision(
+                    result.text, [tr.content for tr in result.tool_results])
                 # ANSWER->DISPATCH LINKAGE on every delivered row: what the
                 # reply was actually composed from, or an explicit
                 # "undeclared" when the composing route recorded nothing. An

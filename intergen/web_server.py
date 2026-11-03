@@ -2079,7 +2079,8 @@ class WebServer:
             # → Can I add any?" fast-path miss). Idempotent against sub-paths
             # that self-appended inside route().
             self._router._append_history(
-                user_msg, correct_identity_collision(_delivered),
+                user_msg, correct_identity_collision(
+                    _delivered, [tr.content for tr in result.tool_results]),
                 state=ctx.conversation)
             await self._persist_and_list(ctx)
             return
@@ -2164,7 +2165,8 @@ class WebServer:
         # The single writer: the fallback (offer-resolution / IP / clarify)
         # web turns too — every web turn records its exchange once (idempotent).
         self._router._append_history(
-            user_msg, correct_identity_collision(_delivered),
+            user_msg, correct_identity_collision(
+                _delivered, [tr.content for tr in result.tool_results]),
             state=ctx.conversation)
         await self._persist_and_list(ctx)
 
@@ -3720,7 +3722,8 @@ class WebServer:
         # stays canonical so a rare mid-stream "I am InterGenOS" slip can't
         # re-prime later turns.
         self._router._append_history(
-            user_msg, correct_identity_collision(full_response),
+            user_msg, correct_identity_collision(
+                full_response, [tr.content for tr in tool_results]),
             state=ctx.conversation)
         # And the turn is counted, once, in this connection's own conversation's
         # memory session (see _record_memory_turn).
