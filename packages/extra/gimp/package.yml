@@ -12,7 +12,7 @@ version: "3.2.4"
 #   - the 3.0.6 security patch is fully upstreamed into 3.2.4 (all 6 referenced
 #     commits present; the guard and the four other files reverse-apply-detect as
 #     already-applied) and is retired.
-release: 3  # r3: iso_include true — ships on the ISO (2026-07-18 curation correction: the 2026-05-28 walk's "keep everything user-facing" principle applies; the mirror-only disposition was never a ruled decision). r2: rebuild against gexiv2 r2 — Gimp-3.0.gir regenerates with the corrected GExiv2 package element (and the build log clears the dead-name probe the silent-loss gate scans)
+release: 4  # r4: built with -D check-update=no: GIMP never asks gimp.org for a newer version, at start or from its About dialog, and pkm stays the way it is updated. GIMP's Linux platform default already made that choice; the recipe now makes it itself, so a change of that default cannot turn the lookup on.  # r3: iso_include true — ships on the ISO (2026-07-18 curation correction: the 2026-05-28 walk's "keep everything user-facing" principle applies; the mirror-only disposition was never a ruled decision). r2: rebuild against gexiv2 r2 — Gimp-3.0.gir regenerates with the corrected GExiv2 package element (and the build log clears the dead-name probe the silent-loss gate scans)
 description: GNU Image Manipulation Program — advanced image editor
 license: GPL-3.0-or-later
 homepage: https://www.gimp.org/
