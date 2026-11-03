@@ -50,6 +50,7 @@ landed is in the repository README, not here.
 - Update Ruby to 4.0.5 for CVE-2026-46727.
 - Update Transmission to 4.1.3 for CVE-2026-38978 and CVE-2026-116748.
 - Update UDisks to 2.11.2 for CVE-2026-7867.
+- Update xdg-dbus-proxy to 0.1.9 for CVE-2026-34080, CVE-2026-93676 and CVE-2026-94422.
 
 ### Changed
 

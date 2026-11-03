@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# xdg-dbus-proxy 0.1.6 — D-Bus proxy for sandboxed applications
+# xdg-dbus-proxy 0.1.9 — D-Bus proxy for sandboxed applications
 # BLFS 13.0
 
 configure() {
