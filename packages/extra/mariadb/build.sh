@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# mariadb 11.8.6 — MariaDB 11.8 LTS relational database server
+# mariadb 11.8.9 — MariaDB 11.8 LTS relational database server
 #
 # Why this version (11.8.6, current LTS):
 #   * Released 2026-02-04 per https://github.com/MariaDB/server/releases
@@ -228,7 +228,7 @@ configure() {
           -DWITH_EMBEDDED_SERVER=OFF                                        \
           -DCONNECT_WITH_JDBC=OFF
 
-    # Pre-stage fmt-12.1.0.zip at the path cmake's ExternalProject
+    # Pre-stage fmt-12.2.0.zip at the path cmake's ExternalProject
     # expects. mariadb's cmake/libfmt.cmake auto-falls-back to bundled
     # libfmt when no system libfmt is detected — bundled mode runs
     # ExternalProject_Add with URL pointed at github.com/fmtlib/fmt
@@ -236,12 +236,12 @@ configure() {
     # lookup error. cmake's ExternalProject download step checks
     # URL_MD5 against the pre-existing file; if the file is present
     # with matching MD5, the download is skipped. We stage the upstream
-    # zip (sha256 695fd197...; MD5 028c6979... matches the URL_MD5
+    # zip (sha256 a2f4a8d5...; MD5 60832537... matches the URL_MD5
     # pinned in cmake/libfmt.cmake exactly) after cmake -B build has
     # created the ExternalProject scaffolding directory.
     install -d build/extra/libfmt/src
-    install -m644 "${IGOS_SOURCES}/fmt-12.1.0.zip" \
-        build/extra/libfmt/src/fmt-12.1.0.zip
+    install -m644 "${IGOS_SOURCES}/fmt-12.2.0.zip" \
+        build/extra/libfmt/src/fmt-12.2.0.zip
 }
 
 build() {
