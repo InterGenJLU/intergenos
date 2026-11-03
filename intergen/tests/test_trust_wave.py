@@ -203,8 +203,15 @@ class M3iiClaimScreen(unittest.TestCase):
         self.assertEqual(len(r._llm.calls), 1)
 
     def test_real_dispatch_short_circuits_clean(self):
-        # a claim BACKED by an actual dispatch is honest — no screen, no regen
+        # a claim BACKED by an actual dispatch on the record of what ran is
+        # honest — no regen
+        from intergen.interfaces.types import Provenance, ToolCall, ToolResult
         r = self._router([])
+        r._conv.record_execution(
+            ToolResult(call_id="", name="run_command", success=True,
+                       executed=True, content="(no output)"),
+            ToolCall(name="run_command", arguments={"command": "pkm sync"},
+                     source_of_request=Provenance.USER_DIRECT))
         out = r._screen_and_correct_claim(
             "I ran it successfully.", [],
             dispatched=True, source="llm_tools")
@@ -257,9 +264,19 @@ class M3iiMarkerCoverage(unittest.TestCase):
             self.assertEqual(v, "clean", f"false positive ({m!r}): {t!r}")
 
     def test_dispatch_backed_claim_is_clean(self):
-        # even a strong claim is honest when a tool actually ran this turn
+        # even a strong claim is honest when a tool actually ran this turn,
+        # as the record of what ran holds
+        from intergen.conversation_state import ConversationState
+        from intergen.interfaces.types import Provenance, ToolCall, ToolResult
+        state = ConversationState()
+        state.record_execution(
+            ToolResult(call_id="", name="run_command", success=True,
+                       executed=True, content="Package index updated."),
+            ToolCall(name="run_command", arguments={"command": "pkm sync"},
+                     source_of_request=Provenance.USER_DIRECT))
         v, _ = self._safety.screen_execution_claim(
-            "I've kicked off the update in the background.", dispatched=True)
+            "I've kicked off the update in the background.", dispatched=True,
+            executed_outputs=state.executed_outputs)
         self.assertEqual(v, "clean")
 
 

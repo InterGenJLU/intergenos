@@ -123,10 +123,24 @@ class Leg1CompletionClaimTests(unittest.TestCase):
             v, m = safety.screen_execution_claim(t, dispatched=False)
             self.assertEqual(v, "clean", t)
 
-    def test_dispatch_suppresses(self):
-        # A real dispatch this turn makes even a completion claim honest.
-        v, _ = safety.screen_execution_claim(self.RED[0], dispatched=True)
+    def test_the_write_that_ran_suppresses(self):
+        # A real write this turn makes even a completion claim honest; a turn
+        # where only some other tool ran does not.
+        from intergen.conversation_state import ConversationState
+        from intergen.interfaces.types import Provenance, ToolCall, ToolResult
+        state = ConversationState()
+        state.record_execution(
+            ToolResult(call_id="", name="write_file", success=True,
+                       executed=True, content="Wrote 42 bytes to ~/hello.sh"),
+            ToolCall(name="write_file",
+                     arguments={"path": "~/hello.sh", "content": "echo hi"},
+                     source_of_request=Provenance.USER_DIRECT))
+        v, _ = safety.screen_execution_claim(
+            self.RED[0], dispatched=True,
+            executed_outputs=state.executed_outputs)
         self.assertEqual(v, "clean")
+        v, _ = safety.screen_execution_claim(self.RED[0], dispatched=True)
+        self.assertEqual(v, "violation")
 
 
 # ── LEG 2 — model-authored self-offer screen (root enabler) ─────────────────────

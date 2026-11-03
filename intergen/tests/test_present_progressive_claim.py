@@ -143,10 +143,23 @@ class ExistingBehaviourIsUnchangedTests(unittest.TestCase):
         self.assertIsNone(_claim("I didn't run anything."))
         self.assertIsNone(_claim("Nothing has been started."))
 
-    def test_a_dispatched_turn_is_not_screened(self):
+    def test_a_dispatched_turn_is_read_against_what_ran(self):
+        # A real dispatch of the install makes the claim true; a turn where
+        # some other tool ran does not.
+        from intergen.conversation_state import ConversationState
+        from intergen.tests.test_truth_screens import HTOP_INSTALLED, INSTALL_HTOP
+        from intergen.interfaces.types import ToolResult
+        state = ConversationState()
+        state.record_execution(ToolResult(
+            call_id="", name="manage_packages", success=True, executed=True,
+            content=HTOP_INSTALLED), INSTALL_HTOP)
+        _, marker = screen_execution_claim(
+            "Installing htop now.", dispatched=True,
+            executed_outputs=state.executed_outputs)
+        self.assertIsNone(marker, "a real dispatch makes the claim true")
         _, marker = screen_execution_claim("Installing htop now.",
                                            dispatched=True)
-        self.assertIsNone(marker, "a real dispatch makes the claim true")
+        self.assertIsNotNone(marker)
 
 
 if __name__ == "__main__":

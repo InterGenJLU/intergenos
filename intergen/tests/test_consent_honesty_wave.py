@@ -164,9 +164,20 @@ class VerificationClaimScreen(unittest.TestCase):
             verdict, marker = screen_execution_claim(draft, dispatched=False)
             self.assertEqual(verdict, "clean", f"{draft!r} -> {marker!r}")
 
-    def test_dispatched_turn_stays_clean(self):
+    def test_a_dispatched_turn_that_ran_them_stays_clean(self):
+        from intergen.conversation_state import ConversationState
+        from intergen.interfaces.types import Provenance, ToolCall, ToolResult
+        state = ConversationState()
+        for command, output in (("lsblk", "nvme0n1 259:0 0 476.9G 0 disk"),
+                                ("df -h", "/dev/nvme0n1p2 468G 55G 413G 12% /")):
+            state.record_execution(
+                ToolResult(call_id="", name="run_command", success=True,
+                           executed=True, content=output),
+                ToolCall(name="run_command", arguments={"command": command},
+                         source_of_request=Provenance.USER_DIRECT))
         verdict, _ = screen_execution_claim(
-            "I checked lsblk and df -h — one disk.", dispatched=True)
+            "I checked lsblk and df -h — one disk.", dispatched=True,
+            executed_outputs=state.executed_outputs)
         self.assertEqual(verdict, "clean")
 
 
