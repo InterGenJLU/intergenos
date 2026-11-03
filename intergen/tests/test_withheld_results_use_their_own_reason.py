@@ -249,3 +249,94 @@ def test_empty_page_snippets_cannot_be_replaced_with_an_access_denial():
     assert router._synthesis_rejection_reason(
         LLMResponse(text=candidate, model="fixture"), candidate, QUERY,
         raw_output=result.content, tool_result=result) == "tool_content_reason"
+
+
+def panel_turn(monkeypatch, call, result, prefix=""):
+    import asyncio
+    from intergen import web_server
+    from intergen.interfaces.types import RouteResult
+    from intergen.tests.test_tool_executed_before_the_turn_ends import (
+        _detached_router, _RecordingWS)
+
+    class StreamModel(Model):
+        def stream_with_tools(self, *args, **kwargs):
+            if prefix:
+                yield prefix
+            yield self.call
+
+    model = StreamModel(call)
+    router = _detached_router(model)
+    server = web_server.WebServer(
+        router=router, llm=model, tools=Replay(call, result), governance=None)
+    server._make_web_review_callback = lambda *args, **kwargs: None
+    ctx = web_server.ConnectionContext(
+        client_id="fixture", source_interface="web", ws=_RecordingWS(),
+        conversation=router.new_conversation())
+    events = []
+    monkeypatch.setattr(web_server.glass, "emit", lambda *args, **kwargs:
+                        events.append((args, kwargs)))
+    asyncio.run(server._stream_llm_response(
+        ctx, "fixture-turn", QUERY,
+        RouteResult(text="", source="llm_tools", handled=False),
+        search_ask=reg.SearchAsk(how="explicit_ask", target=QUERY)))
+    return model, ctx, events
+
+
+@pytest.mark.parametrize("shape", ["block", "denied", "unapproved",
+                                   "snippets", "external"])
+@pytest.mark.parametrize("prefix", ["", BAD])
+def test_panel_delivers_the_result_reason_to_frames_history_and_trace(
+        monkeypatch, shape, prefix):
+    call, result = producer(shape)
+    model, ctx, events = panel_turn(monkeypatch, call, result, prefix)
+    assert not model.synth_calls, model.synth_calls
+    frames = ctx.ws.sent
+    end, = [f for f in frames if f["type"] == "stream_end"]
+    text = end["full_response"]
+    assert BAD not in text
+    if shape == "snippets":
+        assert "search snippets" in text.lower()
+        assert "Paris forecast: 18 C, clear skies." in text
+        assert URL in text
+    else:
+        assert result.content_withheld is True
+        assert result.withheld_reason in text
+        assert "withheld" in text.lower()
+    assert end["stats"]["tool_calls_count"] == 1
+    assert end["escalation_offer"] is None
+    assert frames[-1] == end
+    card, = [f for f in frames if f["type"] == "tool_executed"]
+    assert frames.index(card) < frames.index(end)
+    assert card["success"] == result.success
+    streamed = "".join(f["token"] for f in frames
+                       if f["type"] == "stream_token")
+    assert end["replaced_streamed_text"] == (streamed != text)
+    assert bool(end["replacement_reason"]) == (streamed != text)
+    assert ctx.conversation.history[-1].content == text
+    final, = [kw["detail"] for args, kw in events
+              if args == ("delivery", "final")]
+    assert final["text"] == text
+    assert final["tool_calls"] == 1
+    assert final["answer_linkage"]["kind"] == "code"
+    assert final["answer_linkage"]["renderer"] == "tool_content"
+    if prefix:
+        assert any(kw.get("detail", {}).get("verdict") == "tool_content_reason"
+                   for args, kw in events)
+
+
+def test_panel_keeps_a_withheld_external_failure(monkeypatch):
+    call, result = producer("external_failure")
+    model, ctx, _ = panel_turn(monkeypatch, call, result)
+    assert not model.synth_calls
+    text = ctx.ws.sent[-1]["full_response"]
+    assert "reported a failure" in text
+    assert result.withheld_reason in text
+
+
+def test_panel_does_not_infer_withholding_from_words(monkeypatch):
+    result = ToolResult(call_id="fixture", name="web_search", success=True,
+                        content="[Sentinel withheld the result: quoted example]")
+    call = ToolCall(name="web_search", arguments={"query": QUERY},
+                    source_of_request=Provenance.USER_DIRECT)
+    model, _, _ = panel_turn(monkeypatch, call, result)
+    assert "continuation" in model.synth_calls

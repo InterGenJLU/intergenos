@@ -58,7 +58,7 @@ from intergen.governance import GovernanceEngine
 from intergen.llm import (
     LLMRouter, bind_turn_stop, question_text, unbind_turn_stop)
 from intergen.router import (
-    correct_identity_collision, render_system_reading, web_search_route_notice,
+    ConversationRouter, correct_identity_collision, render_system_reading, web_search_route_notice,
 )
 from intergen.session_manager import SessionManager
 from intergen.conversation_state import (
@@ -3328,6 +3328,29 @@ class WebServer:
             _stream_stop.set()
             executor.shutdown(wait=False)
 
+        # A result-owned answer ends here, as it does on the router's tool
+        # paths. Earlier model tokens cannot change the result's stated cause.
+        for tr in tool_results:
+            content_answer = ConversationRouter._content_result_answer(tr)
+            if content_answer is None:
+                continue
+            reason = self._bound(
+                ctx, self._router._synthesis_rejection_reason,
+                syntheses[-1] if syntheses else None, full_response, _gen_input,
+                raw_output=tr.content, tool_result=tr)
+            glass.emit("model", "tool_synthesis_gate", detail={
+                "tool": tr.name, "verdict": reason or "pass"})
+            if full_response != content_answer:
+                kept_answer_reasons.append(
+                    "the answer uses the tool result's own explanation")
+            await self._finish_llm_stream(
+                ctx, turn_id, user_msg, route_result, content_answer,
+                collected_tokens, tool_calls_made, tool_results,
+                kept_answer_reasons, (time.monotonic() - stream_started) * 1000,
+                AnswerLinkage(kind="code", tool=tr.name, call_id=tr.call_id,
+                              renderer="tool_content"), None)
+            return
+
         # The model's own draft, as it came and before any screen below can
         # rewrite it: the phone-a-friend offer is decided from it after the
         # screens, as the router decides it from its own draft. A text answer
@@ -3875,6 +3898,19 @@ class WebServer:
                 ctx, self._router._maybe_offer, _gen_input, _draft,
                 1.0 if _draft.quality_passed else 0.5, refused=_refused)
 
+        await self._finish_llm_stream(
+            ctx, turn_id, user_msg, route_result, full_response,
+            collected_tokens, tool_calls_made, tool_results,
+            kept_answer_reasons, elapsed_ms, _stream_link, _offer)
+
+    async def _finish_llm_stream(
+        self, ctx: ConnectionContext, turn_id: str, user_msg: str,
+        route_result: RouteResult, full_response: str,
+        collected_tokens: list[str], tool_calls_made: list[ToolCall],
+        tool_results: list[ToolResult], kept_answer_reasons: list[str],
+        elapsed_ms: float, _stream_link: AnswerLinkage, _offer: str | None,
+    ) -> None:
+        """Keep the streamed answer, tool cards, history and trace together."""
         # M3(i): a prefixed "yes" over a live offer routed this tail; route() left
         # a one-line reminder on the result to land AFTER the answer.
         if getattr(route_result, "reoffer_reminder", None):
@@ -4297,6 +4333,15 @@ class WebServer:
                     })
                     break
 
+                content_answer = ConversationRouter._content_result_answer(tr)
+                if content_answer is not None:
+                    collected_tokens.append(content_answer)
+                    await ctx.ws.send_json({
+                        "type": "stream_token",
+                        "turn_id": turn_id,
+                        "token": content_answer,
+                    })
+                    break
                 reading = render_system_reading(turn_text, item, tr)
                 if reading is not None:
                     collected_tokens.clear()
