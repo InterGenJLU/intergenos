@@ -109,12 +109,24 @@ source distribution, "corresponding source" under InterGenOS means
    silently dropped, and is described under "Build inputs we may not
    republish" in §5.
 
-2. **Every patch** the InterGenOS build applied to that upstream
-   source, from `packages/<tier>/<name>/patches/*.patch`. Patches
-   are applied in the same order the build applies them
-   (alphabetical, via `for p in patches/*.patch; do patch -p1 < $p; done`).
+2. **Every input the build reads from its sources directory** that
+   no `source:` entry declares: the dependency set each
+   `build_artifacts:` entry names (vendored at release time — the
+   Rust crates or Go modules a program is compiled against, say) and
+   each file or directory the build script reads from the sources
+   directory. No declaration pins these, so each is accompanied by a
+   `.sha256` file holding the SHA256 of the bytes in the archive; a
+   directory's `.sha256` lists every file in it. An archive is never
+   published with one of them missing.
 
-3. **The build script** `packages/<tier>/<name>/build.sh` that
+3. **Every patch** the InterGenOS build applied to that upstream
+   source, in `patches/`: each patch the package's `package.yml`
+   declares under `patches:` — taken from the tree's `build/patches/`
+   or the recipe's own `patches/` directory, at the SHA256 its
+   declaration pins, and applied by the build in declared order — and
+   each patch the build script applies itself.
+
+4. **The build script** `packages/<tier>/<name>/build.sh` that
    InterGenOS used to configure, compile, and install the package.
    This script encodes the build flags, link options, install
    layout, and post-install steps under which the binary was
@@ -123,11 +135,16 @@ source distribution, "corresponding source" under InterGenOS means
    associated interface definition files, plus the scripts used to
    control compilation and installation of the executable").
 
-4. **The package metadata** `packages/<tier>/<name>/package.yml`,
+5. **The package metadata** `packages/<tier>/<name>/package.yml`,
    which declares dependencies, license, and source verification
    data.
 
-5. **Any kernel configuration fragments, profile snippets, or
+6. **The rest of the recipe directory** `packages/<tier>/<name>/`, as
+   the source tree carries it: the units, configuration files and
+   helpers the build script reads, and the `files/` overlay the build
+   deploys into the package.
+
+7. **Any kernel configuration fragments, profile snippets, or
    sidecar artifacts** the build composes into the final binary
    (e.g., `config/kernel/fragments/*.config` for the kernel package).
 
@@ -153,13 +170,20 @@ containing the directory `<name>-<version>-<release>/` with:
 │                                      # built from several upstream inputs carries
 │                                      # all of them, not only the first.
 ├── <upstream-source-tarball>.sha256   # Hash file
-├── patches/
-│   └── *.patch                        # InterGenOS-applied patches
+├── <cache-side input>                 # An input the build reads from its sources
+│                                      # directory that no source: entry declares
+│                                      # (a build_artifacts: set, a file or a
+│                                      # directory build.sh reads)
+├── <cache-side input>.sha256          # The SHA256 of its bytes here; for a
+│                                      # directory, one line per file in it
+├── patches/                           # Every patch the build applies:
+│                                      # declared ones at their pinned SHA256
 ├── build.sh                           # InterGenOS build script
 ├── package.yml                        # InterGenOS package metadata
-├── extras/                            # Sidecar artifacts the build composes in
-│                                      # (the `sources_extra:` field; kernel
-│                                      # config fragments, for example)
+├── <the rest of the recipe directory> # Units, configs, helpers, files/
+├── extras/                            # Tree files outside the recipe the build
+│                                      # reads: `sources_extra:` entries and the
+│                                      # paths build.sh reads, at their tree paths
 ├── NON-REDISTRIBUTABLE.txt            # Present only when an input could not be
 │                                      # republished: names the file, the vendor
 │                                      # URL, and the SHA256 the build verified
