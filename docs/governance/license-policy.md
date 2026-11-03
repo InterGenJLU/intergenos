@@ -263,10 +263,9 @@ metadata + on-disk LICENSE files, no manual list maintenance.
 
 ## 6. Helper-payload policy (proprietary downstream)
 
-Some `packages/extra/*-helper/` packages exist to install
-proprietary software on user demand (Google Chrome, Microsoft Edge,
-Visual Studio Code, Spotify, Discord, Brave, and the Anthropic
-Claude Code CLI). These packages exist because users frequently want
+Some helper packages, each a recipe that declares a
+`payload_license:` field, exist to install proprietary software on
+user demand. These packages exist because users frequently want
 them, and because the alternative — silently leaving users to install
 proprietary software via vendor scripts that bypass all of our
 hardening — is worse for security than a transparent, audited,
@@ -291,22 +290,20 @@ The policy:
   the download begins. Re-running the helper does not re-prompt
   unless the upstream version changes.
 - **Helpers are never installed by default.** They are not part
-  of the base or desktop tier; they are tier:extra and explicitly
-  opt-in.
+  of the base or desktop tier; they are explicitly opt-in.
 - **Helpers do not enable themselves.** Installing a helper does
   not configure browsers' integrations, telemetry agreements, or
   account sign-ins; those are the upstream binary's first-run
   flows, not InterGenOS's.
 
-The `payload_license:` SPDX-style values currently used:
-
-- `LicenseRef-Google-Chrome-ToS`
-- `LicenseRef-Microsoft-Edge-EULA`
-- `LicenseRef-Microsoft-VSCode-Software-License`
-- `LicenseRef-Spotify-ToS`
-- `LicenseRef-Discord-ToS`
-- `LicenseRef-Brave-EULA`
-- `LicenseRef-Anthropic-Commercial-Terms`
+The recipes are the source for the helpers and both of their
+licenses: each helper's `package.yml` declares `license:` and
+`payload_license:`, and `scripts/generate-third-party-notices.py`
+writes every helper with both values into the table in the coverage
+summary of
+[`THIRD-PARTY-NOTICES.md`](../../THIRD-PARTY-NOTICES.md#coverage-summary).
+This policy keeps no list of its own: a helper is added or changed
+in its recipe, and the generator is re-run.
 
 Each `LicenseRef-` value is defined in
 [`docs/legal/payload-licenses.md`](../legal/payload-licenses.md)
@@ -345,15 +342,10 @@ patent posture.
 
 ### 7.3 Proprietary-payload helpers (P-006)
 
-| Helper | `payload_license:` |
-|---|---|
-| `packages/extra/chrome` | `LicenseRef-Google-Chrome-ToS` |
-| `packages/extra/edge` | `LicenseRef-Microsoft-Edge-EULA` |
-| `packages/extra/vscode` | `LicenseRef-Microsoft-VSCode-Software-License` |
-| `packages/extra/spotify` | `LicenseRef-Spotify-ToS` |
-| `packages/extra/discord` | `LicenseRef-Discord-ToS` |
-| `packages/extra/brave` | `LicenseRef-Brave-EULA` |
-| `packages/extra/claude-code` | `LicenseRef-Anthropic-Commercial-Terms` |
+The helpers and their `payload_license:` values are the table in
+the coverage summary of
+[`THIRD-PARTY-NOTICES.md`](../../THIRD-PARTY-NOTICES.md#coverage-summary),
+generated from the recipes (§ 6); the release pass checks that table.
 
 ### 7.4 Vendor-binary firmware
 
