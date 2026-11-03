@@ -21,19 +21,27 @@ tool route's own cases are:
 3. One call from a regeneration: the screens of that answer ask with no tools.
 4. A call the gate refuses is told in the code's words, never synthesized.
 
+The browser's streamer runs the same screens in worker threads, and its consent
+card can be raised only on the event loop. A regeneration's call is handed back
+there and dispatched as the stream's own calls are: the gate with the web
+review bridge, the card on the loop, the synthesis streamed to the page, then
+the screens again with nothing offered.
+
 Cells marked CONTROL hold before the change and after it; every other cell
 fails before it.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
 import unittest
 from contextlib import contextmanager
 from unittest import mock
 
 from intergen import glass
-from intergen.interfaces.types import Message, MessageRole, ToolResult
+from intergen.interfaces.types import Message, MessageRole, RouteResult, ToolResult
 from intergen.safety import (
     capability_denial_correction_note,
     local_state_correction_note,
@@ -42,6 +50,7 @@ from intergen.safety import (
 from intergen.tests import (
     test_a_tool_turn_answer_is_screened_and_a_failed_stream_is_recorded as screened,
 )
+from intergen.tool_registry import gate_refusal_message
 
 QUESTION = "what are my network interfaces?"
 OFFER = ("I can check your network interfaces for you — would you like me to "
@@ -54,13 +63,25 @@ FIXED = "Your interface eth0 is up."
 TOOLS_NOTE = "Your tools are available on this reply"
 
 
+def _denied(call):
+    """What the registry returns for a call the person denied at its card."""
+    return ToolResult(call_id=call.call_id, name=call.name, content="denied",
+                      success=False, executed=False, denied_by_user=True,
+                      outcome="denied", effective_provenance="user_direct")
+
+
 class _Registry:
     """The turn's tools, and a gate that runs nothing on this machine: it
-    records each call with what it was handed and answers a fixed result."""
+    records each call with what it was handed and answers a fixed result.
+    With `review`, it holds each call for the person's consent as the
+    registry does a call that needs a card: it asks the review callback it
+    was handed, and runs the call only on an approval."""
 
-    def __init__(self, *, refuse: bool = False):
+    def __init__(self, *, refuse: bool = False, review: bool = False):
         self.calls: list[tuple] = []
+        self.verdicts: list[str] = []
         self.refuse = refuse
+        self.review = review
 
     def get_tool_schemas(self):
         return list(screened._TOOLS)
@@ -73,6 +94,10 @@ class _Registry:
 
     def execute(self, call, **kw):
         self.calls.append((call, kw))
+        if self.review:
+            self.verdicts.append(kw["review_callback"](call, None))
+            if self.verdicts[-1] != "allow_once":
+                return _denied(call)
         if self.refuse:
             return ToolResult(call_id=call.call_id, name=call.name,
                               content="denied", success=False, executed=False)
@@ -87,14 +112,17 @@ class _Case(screened._Case):
         self.registry = _Registry()
         self.router = screened._tool_router(self.llm, self.registry)
         self.requests: list[dict] = []
+        self.request_threads: list[int] = []
 
     @contextmanager
     def answering(self, *responses):
-        """The scripted endpoint, recording each request body it is sent."""
+        """The scripted endpoint, recording each request body it is sent and
+        the thread that sent it."""
         pending = list(responses)
 
         def _urlopen(req, *_a, **_k):
             self.requests.append(json.loads(req.data))
+            self.request_threads.append(threading.get_ident())
             return pending.pop(0)
 
         with mock.patch("urllib.request.urlopen", _urlopen):
@@ -200,6 +228,166 @@ class ARegenerationWithNoToolsOfferedIsAskedAsBefore(_Case):
         res = self.ask()
         self.assertFalse(res.handled)
         self.assertEqual(self.requests, [])
+
+
+class _Socket:
+    """The browser's socket: every frame and the thread that sent it. A
+    consent card is answered with `decision` as it is raised (its waiter is
+    registered before its frame goes out), after `on_card`."""
+
+    def __init__(self):
+        self.sent: list[dict] = []
+        self.threads: list[int] = []
+        self.closed = False
+        self.decision = "deny"
+        self.ctx = None
+        self.on_card = None
+
+    async def send_json(self, payload):
+        self.sent.append(payload)
+        self.threads.append(threading.get_ident())
+        if payload.get("type") == "gate_prompt":
+            if self.on_card is not None:
+                self.on_card()
+            self.ctx.open_gates[payload["tool_call_id"]].set_result(self.decision)
+
+    def frames(self, kind):
+        return [m for m in self.sent if m.get("type") == kind]
+
+
+class _WebCase(_Case):
+    """The browser's streamer as the web tool route's own case drives it
+    (screened.test_the_web_servers_tool_route), with the turn's registry."""
+
+    def setUp(self):
+        super().setUp()
+        from intergen.web_server import ConnectionContext, WebServer
+        web_router = screened._web_router(self.llm)
+        self.server = WebServer(router=web_router, llm=self.llm,
+                                tools=self.registry, governance=None)
+        self.ws = _Socket()
+        self.ctx = ConnectionContext(client_id="c1", source_interface="web",
+                                     ws=self.ws,
+                                     conversation=web_router.new_conversation())
+        self.ws.ctx = self.ctx
+        self.loop_thread = threading.get_ident()
+
+    def stream(self, *responses, source="llm_tools"):
+        route = RouteResult(text="", source=source, handled=False)
+        with self.answering(*responses), glass.turn("turn-w", "web"):
+            asyncio.run(self.server._stream_llm_response(
+                self.ctx, "turn-w", QUESTION, route))
+        ends = self.ws.frames("stream_end")
+        self.assertEqual(len(ends), 1, self.ws.sent)
+        return ends[0]
+
+
+class OnTheBrowserTheRegenerationsCallIsDispatchedOnTheEventLoop(_WebCase):
+
+    def test_its_call_reaches_the_gate_and_the_answer_is_written_from_it(self):
+        end = self.stream(*_reply(OFFER), _call(), *_reply(ANSWER))
+        self.assertIn("tools", self.requests[1],
+                      "the browser's regeneration was asked with no tools")
+        self.assertEqual(len(self.registry.calls), 1,
+                         "the regeneration's tool call was never dispatched")
+        call, kw = self.registry.calls[0]
+        self.assertEqual(call.name, "run_command")
+        self.assertEqual(kw["origin"].name, "MODEL")
+        self.assertEqual(kw["review_callback"].__qualname__,
+                         "WebServer._make_web_review_callback.<locals>._callback")
+        self.assertEqual(end["full_response"], ANSWER)
+        self.assertEqual(self.ws.frames("stream_token")[-1]["token"], ANSWER,
+                         "the synthesis was not streamed to the page")
+        self.assertEqual([m["tool_name"] for m in self.ws.frames("tool_executed")],
+                         ["run_command"])
+        self.assertEqual(end["stats"]["tool_calls_count"], 1)
+        self.assertTrue(end["replaced_streamed_text"])
+        self.assertIn("and it used one", end["replacement_reason"])
+        after = self.events()[[e for e, _ in self.events()].index(
+            "regeneration_dispatch") + 1:]
+        claim = [d for e, d in after if e == "claim_screen"]
+        self.assertEqual([d["dispatched"] for d in claim], [True],
+                         "the answer from the dispatch was not screened as one")
+        final = [k.get("detail") for a, k in self.rows
+                 if a[:2] == ("delivery", "final")]
+        self.assertEqual([f["answer_linkage"]["kind"] for f in final],
+                         ["dispatch"])
+
+    def test_one_call_from_a_regeneration_the_answers_screens_offer_no_tool(self):
+        end = self.stream(*_reply(OFFER), _call(), *_reply(INVENTED, FIXED))
+        self.assertEqual(len(self.registry.calls), 1)
+        self.assertEqual(len(self.requests), 4,
+                         [len(r.get("tools") or ()) for r in self.requests])
+        self.assertNotIn("tools", self.requests[3],
+                         "the answer's own regeneration was offered a tool")
+        self.assertEqual(end["full_response"], FIXED)
+
+    def test_the_kept_answer_says_why_the_first_answer_was_replaced(self):
+        """What was said about the first answer goes with it: its closing line
+        was left out, and then the whole answer was replaced."""
+        end = self.stream(
+            *_reply(OFFER + " Let me know if you need anything else!"),
+            _call(), *_reply(ANSWER))
+        self.assertEqual(end["full_response"], ANSWER)
+        self.assertEqual(end["replacement_reason"],
+                         "the answer was asked for again with the assistant's "
+                         "tools, and it used one, so the answer was written "
+                         "from the result")
+
+    def test_a_call_that_needs_a_card_raises_it_on_the_loop_and_a_denial_is_told(self):
+        """Assumption (b): the card is raised by the loop's own dispatch path,
+        after the regeneration's thread has let go of its stream."""
+        self.registry.review = True
+        regen = _call()
+        at_card = []
+        self.ws.on_card = lambda: at_card.append(regen.closed)
+        end = self.stream(*_reply(OFFER), regen)
+        self.assertEqual(len(self.registry.calls), 1)
+        self.assertEqual(self.registry.verdicts, ["deny"],
+                         "the regeneration's call was never held for the card")
+        self.assertNotEqual(self.request_threads[1], self.loop_thread,
+                            "the regeneration ran on the event loop")
+        cards = [t for m, t in zip(self.ws.sent, self.ws.threads)
+                 if m.get("type") == "gate_prompt"]
+        self.assertEqual(cards, [self.loop_thread],
+                         "the card was not raised on the event loop")
+        self.assertEqual(at_card, [True],
+                         "the card was raised while the regeneration held its stream")
+        self.assertEqual([m["decision"] for m in self.ws.frames("gate_resolved")],
+                         ["deny"])
+        call = self.registry.calls[0][0]
+        self.assertEqual(end["full_response"],
+                         gate_refusal_message(call, _denied(call), None))
+        self.assertEqual(len(self.requests), 2, "a denied call was synthesized")
+        self.assertIn("did not run", end["replacement_reason"])
+
+
+class OnTheBrowserNoRegenerationIsOfferedATool(_WebCase):
+
+    def offered_none(self, source):
+        end = self.stream(*_reply(OFFER), *_reply(FIXED), source=source)
+        self.assertEqual(self.registry.calls, [])
+        self.assertEqual(len(self.requests), 2)
+        self.assertNotIn("tools", self.requests[1])
+        self.assertEqual(end["full_response"], FIXED)
+
+    def test_the_system_map_regenerates_through_chat(self):
+        """CONTROL: the system map's turn is offered no tools."""
+        self.offered_none("system_map")
+
+    def test_the_freeform_route_regenerates_through_chat(self):
+        """CONTROL: the freeform route, which the locked floor's turns take on
+        the browser (route() decides llm_freeform there), offers no tools."""
+        self.offered_none("llm_freeform")
+
+    def test_a_turn_whose_model_dispatched_regenerates_through_chat(self):
+        """CONTROL: one tool call per turn, as before; the stream's own call's
+        answer is screened with nothing offered."""
+        end = self.stream(_call(), *_reply(INVENTED, FIXED))
+        self.assertEqual(len(self.registry.calls), 1)
+        self.assertEqual(len(self.requests), 3)
+        self.assertNotIn("tools", self.requests[2])
+        self.assertEqual(end["full_response"], FIXED)
 
 
 class TheCorrectivesSayWhatTheReplyCanDo(unittest.TestCase):

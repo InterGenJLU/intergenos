@@ -58,7 +58,8 @@ from intergen.governance import GovernanceEngine
 from intergen.llm import (
     LLMRouter, bind_turn_stop, question_text, unbind_turn_stop)
 from intergen.router import (
-    ConversationRouter, correct_identity_collision, render_system_reading, web_search_route_notice,
+    ConversationRouter, RegenerationCalledATool, correct_identity_collision,
+    regenerations_offered, render_system_reading, web_search_route_notice,
 )
 from intergen.session_manager import SessionManager
 from intergen.conversation_state import (
@@ -3351,11 +3352,60 @@ class WebServer:
                               renderer="tool_content"), None)
             return
 
-        full_response, _draft, _refused, _stream_link, elapsed_ms = (
-            await self._deliver_the_streamed_answer(
-                ctx, turn_id, route_result, user_msg, messages, full_response,
-                tool_results, syntheses, collected_tokens, kept_answer_reasons,
-                _code_owned, loop=loop, stream_started=stream_started, _stream_finish=_stream_finish, refusals_told=refusals_told, tool_schemas=tool_schemas))
+        # A tool turn the model answered in text: a screen's regeneration is
+        # asked with the turn's tools (regenerations_offered; the executor runs
+        # carry the offer in their bound context), so a reading the draft
+        # offered is taken rather than offered again. A turn whose model called
+        # a tool keeps toolless regenerations: one tool call per turn.
+        try:
+            with regenerations_offered(
+                    tool_schemas if not tool_calls_made else (), messages[0]):
+                full_response, _draft, _refused, _stream_link, elapsed_ms = (
+                    await self._deliver_the_streamed_answer(
+                        ctx, turn_id, route_result, user_msg, messages,
+                        full_response, tool_results, syntheses,
+                        collected_tokens, kept_answer_reasons, _code_owned,
+                        loop=loop, stream_started=stream_started, _stream_finish=_stream_finish, refusals_told=refusals_told, tool_schemas=tool_schemas))
+        except RegenerationCalledATool as handed:
+            # The regeneration's worker thread has ended: it handed its call
+            # back here, to the event loop, where alone the consent card can be
+            # raised. The call is dispatched as the stream's own calls are
+            # (the forbidden refusal, the hard deny, the registry's gate with
+            # the web review bridge, the search hold, the gate refusal, the
+            # synthesis streamed to the page). The first answer's text and
+            # what was said about it are discarded with it; the answer from
+            # the dispatch is screened again with nothing offered, so a second
+            # call cannot follow.
+            _first = len(collected_tokens)
+            # The first answer's record goes before the handback run, so the
+            # names the dispatch's own tellings add to _code_owned survive it.
+            del _code_owned[:]
+            del kept_answer_reasons[:]
+            _handback: asyncio.Queue = asyncio.Queue()
+            _handback_end = object()
+            _handback.put_nowait(handed.call)
+            _handback.put_nowait(_handback_end)
+            await self._process_llm_stream(
+                ctx, turn_id, _handback, _handback_end,
+                collected_tokens, tool_calls_made, tool_results,
+                messages, tool_schemas, syntheses=syntheses,
+                search_ask=search_ask, turn_text=_gen_input, code_owned=_code_owned,
+                refusals_told=refusals_told,
+            )
+            full_response = "".join(collected_tokens[_first:])
+            kept_answer_reasons.append(
+                "the answer was asked for again with the assistant's tools, "
+                "and it used one, so the answer was written from the result"
+                if any(getattr(tr, "executed", False) for tr in tool_results)
+                else "the answer was asked for again with the assistant's "
+                "tools, and the action it asked for did not run, so a plain "
+                "statement replaced it")
+            full_response, _draft, _refused, _stream_link, elapsed_ms = (
+                await self._deliver_the_streamed_answer(
+                    ctx, turn_id, route_result, user_msg, messages,
+                    full_response, tool_results, syntheses, collected_tokens,
+                    kept_answer_reasons, _code_owned, loop=loop,
+                    stream_started=stream_started, _stream_finish=_stream_finish, refusals_told=refusals_told, tool_schemas=tool_schemas))
 
         # Cite the verified wiki page the answer was grounded in, as the route
         # cites it (RC001): last, after the screens, and only when the answer

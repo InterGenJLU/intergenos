@@ -2752,7 +2752,10 @@ class ExecutedResultTests(unittest.TestCase):
         turns = [first_turn, draft]
 
         def stream_with_tools(messages, **_):
-            yield turns.pop(0)
+            # The two turns' own requests, in order. A screen's regeneration of
+            # a text answer is asked with the turn's tools as well, and the
+            # model answers it as it answers chat().
+            yield turns.pop(0) if turns else regeneration
         router._llm.stream_with_tools = stream_with_tools
         server = WebServer(router=router, llm=router._llm,
                            tools=router._tools, governance=None)
