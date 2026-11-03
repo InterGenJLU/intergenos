@@ -1,6 +1,6 @@
 name: libXfont2
-version: "2.0.7"
-release: 1
+version: "2.0.9"
+release: 2  # r2: Update to libXfont2 2.0.9 for CVE-2026-44950, CVE-2026-56001, CVE-2026-56002, CVE-2026-56003 and CVE-2026-59679.
 description: X font handling library
 license: MIT
 homepage: ''
@@ -9,7 +9,7 @@ build_style: autotools
 install_func: do_install
 source:
 - url: https://www.x.org/pub/individual/lib/libXfont2-${version}.tar.xz
-  sha256: 8b7b82fdeba48769b69433e8e3fbb984a5f6bf368b0d5f47abeec49de3e58efb
+  sha256: f042a370666815e7b941e9b7019024755bd1c6c2954afbfa515af378251799e2
 dependencies:
   build:
   - freetype2

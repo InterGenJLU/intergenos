@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# libXfont2 2.0.7 — X font handling library
+# libXfont2 2.0.9 — X font handling library
 # BLFS 13.0
 
 configure() {
