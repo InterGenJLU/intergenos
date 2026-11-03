@@ -4742,10 +4742,13 @@ def _plain_number(number: str) -> str:
 # decimals, so the system map's top processes carry " 12.0  3.1 firefox", and
 # the model's "Firefox is using 12% of the CPU." held a figure the request
 # carried in another notation and was screened as one nothing read (the
-# screen read over every block the system map prints, 2026-11-03). A bare
-# decimal in the request holds the percentage it prints, and 12%, 12.0% and
-# 12.0 are read as one figure.
-_STATE_BARE_DECIMAL_RE = re.compile(r"(?<![\w.])(\d+\.\d+)(?![\w.%])")
+# screen read over every block the system map prints, 2026-11-03). The two
+# columns of the process block hold the percentages they print, and 12%, 12.0%
+# and 12.0 are read as one figure there. A bare decimal anywhere else is no
+# percentage: "Firefox is using 3.14% of the CPU." passed on "Python 3.14 is
+# installed", and 12% on a load average of 12.0.
+_STATE_PROCESS_BLOCK_RE = re.compile(r"Top processes by CPU \(%CPU %MEM COMMAND\):")
+_STATE_PROCESS_ROW_RE = re.compile(r"^\s*(\d+\.\d+)\s+(\d+\.\d+)\s+\S", re.MULTILINE)
 
 
 _STATE_PATH_RE = re.compile(r"(?<![\w/~:.])(?:/[\w.@+-]+)+/?|~/[\w./@+-]*")
@@ -4763,7 +4766,9 @@ def _context_index(context) -> "tuple[frozenset[str], str, frozenset[str]]":
     that are taking up significant space are /var, /etc, and /usr"."""
     text = "\n".join(c for c in (context or ()) if isinstance(c, str))
     figures = frozenset(_norm_figure(m) for m in _STATE_FIGURE_RE.finditer(text)) | {
-        f"{_plain_number(d)}%" for d in _STATE_BARE_DECIMAL_RE.findall(text)}
+        f"{_plain_number(d)}%"
+        for body in _data_blocks(context, _STATE_PROCESS_BLOCK_RE)
+        for row in _STATE_PROCESS_ROW_RE.findall(body) for d in row}
     read_paths = frozenset(
         p.group(0).rstrip("/").lower() or "/"
         for line in text.splitlines() if _STATE_FIGURE_RE.search(line)

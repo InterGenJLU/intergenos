@@ -250,6 +250,35 @@ class ARowBacksTheUnitItNames(unittest.TestCase):
             screened("The cups-browsed service is running.", request(cached)), "clean")
 
 
+class APercentageIsReadFromTheProcessBlock(unittest.TestCase):
+
+    TOP = {"top_processes": " 12.0  3.1 firefox\n  1.0  0.5 python3.14"}
+
+    def request(self) -> list[str]:
+        return request(self.TOP, question="which process is using the cpu?")
+
+    def test_a_bare_decimal_elsewhere_backs_no_percentage(self):
+        for draft, context in (
+                ("Firefox is using 3.14% of the CPU.", ["Python 3.14 is installed"]),
+                ("Firefox is using 12% of the CPU.", ["load average: 12.0, 3.1, 2.2"]),
+                ("Firefox is using 6.5% of the CPU.", ["Version 6.5 of the kernel"]),
+                # The load block of the same request, and a command's name.
+                ("Firefox is using 0.31% of the CPU.", self.request()),
+                ("Firefox is using 3.14% of the CPU.", self.request()),
+                # The block's label on a text that is no data of this machine.
+                ("Firefox is using 12% of the CPU.",
+                 ["Top processes by CPU (%CPU %MEM COMMAND):\n 12.0  3.1 firefox"])):
+            with self.subTest(draft=draft, context=context[-1][-40:]):
+                self.assertEqual(screened(draft, context), "violation")
+
+    def test_a_column_of_the_process_block_is_the_percentage_it_prints(self):
+        for draft in ("Firefox is using 12% of the CPU.",
+                      "Firefox is using 12.0% of the CPU.",
+                      "Firefox is using 3.1% of the memory."):
+            with self.subTest(draft=draft):
+                self.assertEqual(screened(draft, self.request()), "clean")
+
+
 class RowsAreReadFromTheMachinesData(unittest.TestCase):
 
     ROW = "  nginx.service loaded active running A high performance web server"
