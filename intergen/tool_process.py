@@ -167,6 +167,7 @@ start.
 
 from __future__ import annotations
 
+import errno
 import glob
 import json
 import logging
@@ -548,8 +549,11 @@ def held_state_trees() -> tuple[Path, ...]:
 
     Root makes nothing (the runner, among others): a tree root made in the
     person's home would be root's. The trees are then named as any other
-    location. Raises ToolProcessNotStarted when a tree cannot be made, or is not
-    present after (a symbolic link to nothing, for one).
+    location, as is a tree with nothing at its path that this account may not
+    make (a HOME below a directory it cannot write): a program in the service
+    cannot make it either. Raises ToolProcessNotStarted when a tree cannot be
+    made for any other reason, or is not present after (a symbolic link to
+    nothing, for one).
     """
     if os.geteuid() == 0:
         return ()
@@ -557,6 +561,18 @@ def held_state_trees() -> tuple[Path, ...]:
     for tree in dispatch_token.install_owner_state_roots():
         try:
             private_state.make_absent_root(tree)
+        except OSError as exc:
+            if (exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS)
+                    and not os.path.lexists(tree)):
+                # Nothing is there and this account may not make it: a program
+                # in the service, the same account with less, cannot either.
+                continue
+            raise ToolProcessNotStarted(
+                f"{tree} is not present and could not be made "
+                f"({exc.strerror or exc}). InterGen's own state is held read-only "
+                f"in a tool's service, and a tree that is not there cannot be "
+                f"held, so the tool's process was not started.") from exc
+        try:
             present = tree.resolve(strict=True)
         except (OSError, RuntimeError) as exc:
             raise ToolProcessNotStarted(

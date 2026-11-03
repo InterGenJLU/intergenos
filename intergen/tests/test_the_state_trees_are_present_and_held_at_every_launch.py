@@ -168,6 +168,18 @@ class TheTreesAreMadeBeforeTheBinds(_AFreshAccount):
         self.assertIn(str(cache), str(raised.exception))
         self.assertIn("not started", str(raised.exception))
 
+    def test_a_tree_the_account_may_not_make_keeps_the_dash(self):
+        locked = self.home / "locked"
+        locked.mkdir(mode=0o500)
+        self.addCleanup(locked.chmod, 0o700)
+        cache = locked / "cache" / "intergen"
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(cache.parent)}):
+            launch = tool_process.launch_argv(["/usr/bin/true"], unit="intergen-tool-case.service")
+        named = _read_only_paths(launch)
+        self.assertFalse(os.path.lexists(cache))
+        self.assertIs(named.get(str(cache)), False, "named with the leading '-', as before")
+        self.assertIs(named.get(str(self.home / ".cache" / "intergen")), True)
+
     def test_root_makes_nothing_and_names_the_trees_as_before(self):
         absent = [tree for tree in self.trees if not os.path.lexists(tree)]
         with mock.patch.object(tool_process.os, "geteuid", return_value=0):
