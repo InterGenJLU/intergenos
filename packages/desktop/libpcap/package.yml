@@ -1,6 +1,6 @@
 name: libpcap
-version: "1.10.6"
-release: 1
+version: "1.10.7"
+release: 2  # r2: Update to libpcap 1.10.7 for CVE-2026-0799, CVE-2026-6244, CVE-2026-6554, CVE-2026-18238, CVE-2026-18313, CVE-2026-31911 and CVE-2026-31912.
 description: Packet capture library (full — with Bluetooth capture support)
 license: BSD-3-Clause
 homepage: ''
@@ -9,7 +9,7 @@ build_style: autotools
 install_func: do_install
 source:
 - url: https://www.tcpdump.org/release/libpcap-${version}.tar.xz
-  sha256: ec97d1206bdd19cb6bdd043eaa9f0037aa732262ec68e070fd7c7b5f834d5dfc
+  sha256: 68fa62cffb974f4275641ce14c2e2d75739251f30e00e6a0900903b247d76a03
 dependencies:
   build:
   - bluez
