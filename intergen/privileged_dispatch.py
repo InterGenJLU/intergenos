@@ -514,15 +514,20 @@ def main(argv: list[str] | None = None) -> int:
 
     # THE ROUTE, RE-DERIVED HERE. The registry sends a call to this boundary
     # exactly when _classify_risk_tier calls it PRIVILEGED_STATE_CHANGING
-    # (decision.needs_pkexec); a read-only call and a change on the person's
-    # own service manager run in the person's own process. A request for either
-    # that reached this point would otherwise run as root on the caller's word
-    # that it belongs here, so the same function is asked again, of the same
-    # tool and arguments. For manage_services, manage_packages and run_command
-    # it reads nothing but the arguments, so its answer here is the registry's
-    # answer; write_file's tier reads the path it names, and is privileged
-    # whatever that path resolves to. It runs before the validation below,
-    # which for manage_services asks the service manager about the unit.
+    # (decision.needs_pkexec); a read-only call, a change on the person's own
+    # service manager and a held command whose act needs no root run in the
+    # person's own process. A request for any of them that reached this point
+    # would otherwise run as root on the caller's word that it belongs here, so
+    # the same function is asked again, of the same tool and arguments. For
+    # manage_services and manage_packages it reads nothing but the arguments,
+    # so its answer here is the registry's answer; run_command's also reads, for
+    # a command whose act depends on its target, the owners of the processes it
+    # names, the machine's ptrace policy and the person's own site-packages,
+    # each read for the account that asked (PKEXEC_UID), so a target that
+    # changed since the card is refused here; write_file's tier reads the path
+    # it names, and is privileged whatever that path resolves to. It runs before
+    # the validation below, which for manage_services asks the service manager
+    # about the unit.
     try:
         route = _classify_risk_tier(tool, arguments, tool_name)
     except Exception as exc:  # noqa: BLE001 — a route not derived is refused

@@ -134,6 +134,18 @@ argv, one per command, joined with `&&`.
   the person's own process, never through the privileged runner (where
   `--user` would reach root's manager), and its card says `--user`. It is
   reviewed like every held act of that tool: a card every time.
+- **A held command runs as root only when its act needs root.** A command
+  `run_command` holds for consent (a read that can start a program its
+  options or configuration name, or a change to the person's own files,
+  repositories or processes) runs in the person's own process behind a card
+  that says so: it runs as them, with their normal permissions, and why it
+  asks. Only an act that is root's own (the system's packages, units,
+  interfaces, journal, clock or hostname, ownership given away, another
+  account's processes, the system's site-packages, or attaching to a process
+  where the machine's ptrace policy needs root) goes to the privileged runner
+  and its administrator prompt (`safety.command_needs_root`, read from the
+  classifier's own parse; a target that cannot be read leaves the act with the
+  person).
 - **A call that will be refused is refused before any card,** with its reason:
   an install or removal that names no package, a command line with a shell
   construct, a write to a relative path, a `daemon-reload` that names a unit,
@@ -233,10 +245,12 @@ tools.
   (`privileged_dispatch.main`) asks `_classify_risk_tier` again, of the same
   tool and arguments, after the approval token verifies and before the tool's
   own argument validation, and runs only a call that the classifier's answer
-  sends across the boundary. A read-only call, and a change on the
+  sends across the boundary. A read-only call, a change on the
   person's own service manager (`manage_services` with `user_mode`, which run
-  as root would reach root's manager, not theirs), are refused there with the
-  reason, recorded, and with the approval unspent. `write_file` refuses a
+  as root would reach root's manager, not theirs), and a held command whose act
+  needs no root, are refused there with the reason, recorded, and with the
+  approval unspent; a command's targets are read there for the account that
+  asked. `write_file` refuses a
   relative path in its own validation, which the dispatcher re-runs, so that
   refusal does not rest on the caller either: under the runner a relative path
   would resolve against root's own home.
@@ -344,3 +358,4 @@ tools.
 | 2026-10-22 | §8: the drop-in gate reads every directory systemd applies to a tool's service and to the privileged dispatch's unit, dependency directories included, and takes one as the administrator's only when root owns it along its whole path. |
 | 2026-10-22 | §8 "The root side holds a named object before it opens it": the backup engine's own `chronicle.held_open` carries the contract to its user-data capture, scoped captures, diff and restore; a store is adopted and used only when no other account can change it; the greeter's layout sync holds the layout before it opens it, and the first-boot seed lands at the sync's modes. |
 | 2026-10-22 | §8 "The root side says what it did when it did not succeed": the privileged dispatcher ends every non-zero exit with one result line (the request, `executed`, `blocked`, `outcome`, `refusal`), and the registry reads it from the final line only and only for its own request, so a refusal made under the runner arrives as a refusal. |
+| 2026-11-03 | §5 and §8: a held command runs as root only when its act needs root; every other held command runs in the person's own process behind a card that says it runs as them and why it asks, and the root side refuses one that reaches it. |

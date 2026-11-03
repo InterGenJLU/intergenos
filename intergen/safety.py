@@ -1107,8 +1107,306 @@ def command_leaves_the_machine(command: str) -> bool:
     return classify_command(command, _egress=found) is SafetyTier.AUTO and bool(found)
 
 
+#: systemctl's verbs that change nothing. Every other verb on the system manager
+#: changes the system's state; with --user it is the person's own manager.
+_SYSTEMCTL_READ_VERBS = frozenset({
+    "status", "show", "cat", "help", "list-units", "list-unit-files", "list-sockets",
+    "list-timers", "list-jobs", "list-dependencies", "list-automounts", "list-paths",
+    "list-machines", "is-active", "is-enabled", "is-failed", "is-system-running",
+    "get-default", "show-environment"})
+_SYSTEMCTL_VALUE_OPTIONS = frozenset({
+    "-t", "--type", "-p", "--property", "-P", "-H", "--host", "-M", "--machine", "--state",
+    "-n", "--lines", "-o", "--output", "-s", "--signal", "--kill-whom", "--kill-value",
+    "--root", "--image", "--what", "--job-mode", "--timestamp", "--when", "--message",
+    "--drop-in", "--boot-loader-entry", "--boot-loader-menu", "--reboot-argument"})
+#: pkm's subcommands that change nothing: every other one changes the system's packages.
+_PKM_READS = frozenset({"list", "search", "info", "provides", "verify", "depends", "help"})
+#: journalctl's options that change the system journal itself (a cursor file is the
+#: person's own file).
+_JOURNALCTL_ROOT_ACTS = tuple(a for a in _JOURNALCTL_ACTS if a != "cursor-file")
+_KILL_VALUE_OPTIONS = frozenset({"-s", "--signal", "-n", "-q", "--queue", "--timeout"})
+_PKILL_VALUE_OPTIONS = frozenset({"-d", "--delimiter", "-g", "--pgroup", "-G", "--group",
+                                  "-P", "--parent", "-s", "--session", "-t", "--terminal",
+                                  "-u", "--euid", "-U", "--uid", "--ns", "--nslist",
+                                  "--signal", "-F", "--pidfile", "-O", "--older", "-Y",
+                                  "--younger", "-r", "--runstates", "-e", "--env"})
+_KILLALL_VALUE_OPTIONS = frozenset({"-s", "--signal", "-u", "--user", "-o", "--older-than",
+                                    "-y", "--younger-than", "-n", "--ns", "-Z", "--context"})
+
+
+def _persons_uid() -> int:
+    """The account a held command acts for: this process's own, or, in the
+    privileged runner's root context, the account that asked (PKEXEC_UID), so
+    the root side's re-derivation reads a target exactly as the registry did."""
+    if os.geteuid() == 0:
+        try:
+            return int(os.environ["PKEXEC_UID"])
+        except (KeyError, ValueError):
+            pass
+    return os.getuid()
+
+
+def _persons_home() -> str:
+    import pwd
+    try:
+        return pwd.getpwuid(_persons_uid()).pw_dir
+    except KeyError:
+        return ""
+
+
+def _process_uids(pid: int) -> tuple[int, int, int] | None:
+    """A process's real, effective and saved user ids, or None when it cannot be
+    read (gone, or never there)."""
+    try:
+        with open(f"/proc/{pid}/status", encoding="utf-8") as status:
+            for line in status:
+                if line.startswith("Uid:"):
+                    real, effective, saved = (int(v) for v in line.split()[1:4])
+                    return real, effective, saved
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _another_accounts(pids, fields: tuple[int, ...]) -> bool:
+    """True when one of `pids` is a process the person does not own by the ids
+    in `fields` (0 real, 1 effective, 2 saved) that the act's own rule reads. A
+    process that cannot be read is not counted: the act then runs as the person
+    and fails, if it fails, with its own error."""
+    uid = _persons_uid()
+    for pid in pids:
+        uids = _process_uids(pid)
+        if uids is not None and uid not in (uids[i] for i in fields):
+            return True
+    return False
+
+
+def _options_and_operands(args: list[str], value_options) -> tuple[list[tuple[str, str]], list[str]]:
+    """(option, value) pairs and the operands of an argv tail, an option in
+    `value_options` taking the next word (or its own =value) as its value."""
+    options, operands, i = [], [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            operands += args[i + 1:]
+            break
+        if a.startswith("--") and "=" in a:
+            name, _, value = a.partition("=")
+            options.append((name, value))
+        elif a in value_options:
+            options.append((a, args[i + 1] if i + 1 < len(args) else ""))
+            i += 1
+        elif a.startswith("-") and len(a) > 1 and not a[1:].isdigit():
+            options.append((a, ""))
+        else:
+            operands.append(a)
+        i += 1
+    return options, operands
+
+
+def _names_another_account(value: str) -> bool:
+    """True when a user selector (a name or a uid, a comma list) names anyone but
+    the person."""
+    import pwd
+    uid = _persons_uid()
+    for item in value.split(","):
+        try:
+            named = int(item) if item.isdigit() else pwd.getpwnam(item).pw_uid
+        except KeyError:
+            return True
+        if named != uid:
+            return True
+    return False
+
+
+def _matching_pids(pattern: str, *, regex: bool, full: bool, ignore_case: bool) -> list[int]:
+    """The processes a killall name or a pkill pattern reaches: the name a
+    process gives the kernel (or its whole command line with `full`), matched
+    exactly or, with `regex`, by search."""
+    try:
+        compiled = re.compile(pattern if regex else re.escape(pattern) + r"\Z",
+                              re.IGNORECASE if ignore_case else 0)
+    except re.error:
+        return []
+    found = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            if full:
+                with open(f"/proc/{name}/cmdline", "rb") as f:
+                    text = f.read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+            else:
+                with open(f"/proc/{name}/comm", encoding="utf-8", errors="replace") as f:
+                    text = f.read().rstrip("\n")
+        except OSError:
+            continue
+        if (compiled.search(text) if regex else compiled.match(text[:15] if not full else text)):
+            found.append(int(name))
+    return found
+
+
+def _signals_another_account(base_cmd: str, args: list[str]) -> bool:
+    """kill, killall and pkill: root is needed when a process the command
+    signals is another account's, or when it selects another account's."""
+    if base_cmd == "kill":
+        _, operands = _options_and_operands(args, _KILL_VALUE_OPTIONS)
+        return _another_accounts((int(p) for p in operands if p.isdigit() and int(p) > 0),
+                                 (0, 2))
+    value_options = _KILLALL_VALUE_OPTIONS if base_cmd == "killall" else _PKILL_VALUE_OPTIONS
+    options, operands = _options_and_operands(args, value_options)
+    names = {o for o, _ in options}
+    if any(o in ("-u", "--user", "--euid", "-U", "--uid") and _names_another_account(v)
+           for o, v in options):
+        return True
+    if base_cmd == "killall":
+        regex, full, icase = bool(names & {"-r", "--regexp"}), False, bool(
+            names & {"-I", "--ignore-case"})
+    else:
+        regex, full, icase = not (names & {"-x", "--exact"}), bool(
+            names & {"-f", "--full"}), bool(names & {"-i", "--ignore-case"})
+    pids = [pid for pattern in operands
+            for pid in _matching_pids(pattern, regex=regex, full=full, ignore_case=icase)]
+    return _another_accounts(pids, (0, 2))
+
+
+def _pip_needs_root(args: list[str]) -> bool:
+    """pip install and uninstall: root is needed for the system's site-packages,
+    which is where they act unless --user, or a --target, --prefix or --root
+    under the person's home, names the person's own; an uninstall of a package
+    the person's own site-packages holds is the person's."""
+    if not args:
+        return False
+    sub, rest = args[0], args[1:]
+    options, operands = _options_and_operands(
+        rest, frozenset({"-t", "--target", "--prefix", "--root", "-r", "--requirement",
+                         "-c", "--constraint", "-i", "--index-url", "--extra-index-url",
+                         "-f", "--find-links", "--python", "--log", "--cache-dir", "--src",
+                         "-e", "--editable", "--platform", "--python-version",
+                         "--implementation", "--abi", "--upgrade-strategy", "--progress-bar",
+                         "--report", "--root-user-action", "--no-binary", "--only-binary",
+                         "--config-settings", "-C", "--global-option", "--trusted-host",
+                         "--cert", "--client-cert", "--proxy", "--retries", "--timeout",
+                         "--exists-action", "--keyring-provider"}))
+    names = {o for o, _ in options}
+    home = _persons_home()
+    if sub == "install":
+        if "--user" in names:
+            return False
+        targets = [v for o, v in options if o in ("-t", "--target", "--prefix", "--root")]
+        if targets:
+            return not (home and all(
+                os.path.normpath(home + v[1:] if v.startswith("~") else v).startswith(
+                    home.rstrip("/") + "/") for v in targets))
+        return True
+    if sub == "uninstall":
+        if names & {"-r", "--requirement"} or not operands or not home:
+            return True
+        import sys
+        user_site = os.path.join(home, ".local", "lib",
+                                 f"python{sys.version_info.major}.{sys.version_info.minor}",
+                                 "site-packages")
+        try:
+            held = {re.sub(r"[-_.]+", "_", entry.split("-", 1)[0]).lower()
+                    for entry in os.listdir(user_site) if entry.endswith(".dist-info")}
+        except OSError:
+            held = set()
+        return not all(re.sub(r"[-_.]+", "_", name).lower() in held for name in operands)
+    return False
+
+
+def _act_needs_root(base_cmd: str, parts: list[str]) -> bool:
+    """True when a held command's act is root's own: the system's packages
+    (pkm), units on the system manager (systemctl without --user), ownership
+    given away (chown), another account's processes (kill, killall, pkill), the
+    system's site-packages (pip install and uninstall). A read held because it
+    can start a program, and a change to the person's own things, return False."""
+    argv = _argv(parts)
+    if argv is None:
+        return False
+    args = argv[1:]
+    if base_cmd == "pkm":
+        _, operands = _options_and_operands(args, frozenset())
+        return bool(operands) and operands[0] not in _PKM_READS
+    if base_cmd == "systemctl":
+        options, operands = _options_and_operands(args, _SYSTEMCTL_VALUE_OPTIONS)
+        if any(o == "--user" for o, _ in options):
+            return False
+        return bool(operands) and operands[0] not in _SYSTEMCTL_READ_VERBS
+    if base_cmd == "chown":
+        return True
+    if base_cmd in ("kill", "killall", "pkill"):
+        return _signals_another_account(base_cmd, args)
+    if base_cmd in ("pip", "pip3"):
+        return _pip_needs_root(args)
+    return False
+
+
+def _ptrace_scope() -> int | None:
+    try:
+        with open("/proc/sys/kernel/yama/ptrace_scope", encoding="ascii") as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _wrapper_needs_root(wrapper: str, parts: list[str]) -> bool:
+    """True when an exec wrapper's own act on running processes is root's: ionice
+    on another account's processes or into the realtime class (ioprio_set needs
+    CAP_SYS_ADMIN there), strace or ltrace attaching to a process where the
+    machine's ptrace policy (kernel.yama.ptrace_scope 1 or more) or the process's
+    owner needs root, or running the command as another user (-u)."""
+    argv = _argv(parts)
+    if argv is None or wrapper not in ("ionice", "strace", "ltrace"):
+        return False
+    args = argv[1:]
+    if wrapper == "ionice":
+        options, operands = _options_and_operands(
+            args, frozenset({"-c", "--class", "-n", "--classdata", "-p", "--pid",
+                             "-P", "--pgid", "-u", "--uid"}))
+        clustered = [(a[:2], a[2:]) for a in args
+                     if len(a) > 2 and a[:2] in ("-c", "-n", "-p", "-P", "-u")
+                     and not a.startswith("--")]
+        pairs = options + clustered
+        if any(o in ("-c", "--class") and v in ("1", "realtime") for o, v in pairs):
+            return True
+        if any(o in ("-u", "--uid") and _names_another_account(v) for o, v in pairs):
+            return True
+        pids = [v for o, v in pairs if o in ("-p", "--pid")]
+        if pids:
+            pids += operands
+        return _another_accounts((int(p) for p in pids if p.isdigit()), (0, 1))
+    options, _ = _options_and_operands(
+        args, frozenset({"-e", "-o", "-p", "-s", "-a", "-E", "-P", "-u", "-l", "-b", "-I",
+                         "-O", "-S", "-U", "-X"}))
+    if any(o in ("-u", "--user") for o, _ in options):
+        return True
+    pids = [v for o, v in options if o in ("-p", "--attach")]
+    if not pids:
+        return False
+    scope = _ptrace_scope()
+    if scope is None:
+        return False
+    if scope >= 1:
+        return True
+    return _another_accounts((int(p) for p in pids if p.isdigit()), (0, 1, 2))
+
+
+def command_needs_root(command: str) -> bool:
+    """True when a command held for the person's consent (CONFIRM) does an act
+    that needs root: the system's packages, units, interfaces, journal, clock or
+    hostname, ownership given away, or another account's processes, read from
+    classify_command's own parse, so every wrapper it sees through is seen
+    through here too. Every other held command, the reads held because they can
+    start a program and the person's own changes, needs no root: it runs in the
+    person's own process (tool_registry._classify_risk_tier)."""
+    found: list[str] = []
+    return classify_command(command, _root=found) is SafetyTier.CONFIRM and bool(found)
+
+
 def classify_command(command: str, _piped: bool = False,
-                     _egress: list[str] | None = None) -> SafetyTier:
+                     _egress: list[str] | None = None,
+                     _root: list[str] | None = None) -> SafetyTier:
     """Classify a shell command into a safety tier.
 
     This is the single strong classifier for shell commands (AI-4): it is a
@@ -1122,6 +1420,9 @@ def classify_command(command: str, _piped: bool = False,
         _egress: when a list is passed, every command reached in the parse
             that leaves the machine is appended to it (command_leaves_the_machine
             reads it); the tier returned is the same either way.
+        _root: when a list is passed, every held command reached in the parse
+            whose act needs root is appended to it (command_needs_root reads
+            it); the tier returned is the same either way.
 
     Returns:
         SafetyTier.AUTO, SafetyTier.CONFIRM, or SafetyTier.BLOCKED
@@ -1147,7 +1448,8 @@ def classify_command(command: str, _piped: bool = False,
     if len(segments) > 1:
         worst = SafetyTier.AUTO
         for segment, seg_piped in segments:
-            tier = classify_command(segment, _piped=_piped or seg_piped, _egress=_egress)
+            tier = classify_command(segment, _piped=_piped or seg_piped, _egress=_egress,
+                                    _root=_root)
             if tier == SafetyTier.BLOCKED:
                 return SafetyTier.BLOCKED
             if tier == SafetyTier.CONFIRM:
@@ -1206,6 +1508,9 @@ def classify_command(command: str, _piped: bool = False,
     # classed read-only by its first word is the same silent change as sort -o's.
     if base_cmd in ("timedatectl", "hostnamectl", "hostname", "date", "dmesg") \
             and _sets_state(base_cmd, parts):
+        # The clock, the hostname and the kernel's ring buffer are the system's.
+        if _root is not None:
+            _root.append(command)
         return SafetyTier.CONFIRM
     if two_word == "git remote" and _git_remote_changes(parts):
         return SafetyTier.CONFIRM
@@ -1214,6 +1519,12 @@ def classify_command(command: str, _piped: bool = False,
     # paginating commands with --output or creating a branch, pip's and npm's
     # options outside their reads) is CONFIRM: see _acts_through_options.
     if _acts_through_options(base_cmd, two_word, parts):
+        # An interface's settings and the system journal itself are the system's.
+        if _root is not None and (base_cmd == "ifconfig" or (
+                base_cmd == "journalctl"
+                and _long_given((_argv(parts) or parts)[1:], _JOURNALCTL_ROOT_ACTS,
+                                exact_reads=("cursor",)))):
+            _root.append(command)
         return SafetyTier.CONFIRM
     # env is an exec wrapper: classify it by its WRAPPED command (a read stays AUTO,
     # a write confirms, a dangerous one is refused), not as a flat AUTO that would
@@ -1225,7 +1536,7 @@ def classify_command(command: str, _piped: bool = False,
         wrapped = _env_wrapped_command(parts)
         if wrapped is None:
             return SafetyTier.AUTO
-        tier = classify_command(wrapped, _piped=_piped, _egress=_egress)
+        tier = classify_command(wrapped, _piped=_piped, _egress=_egress, _root=_root)
         return _at_least_confirm(tier) if _env_acts(parts) else tier
 
     # watch is an exec wrapper like env: classify by its WRAPPED command so
@@ -1233,7 +1544,7 @@ def classify_command(command: str, _piped: bool = False,
     if base_cmd == "watch":
         wrapped = _watch_wrapped_command(parts)
         tier = SafetyTier.AUTO if wrapped is None else classify_command(
-            wrapped, _piped=_piped, _egress=_egress)
+            wrapped, _piped=_piped, _egress=_egress, _root=_root)
         return _at_least_confirm(tier) if _watch_acts(parts) else tier
 
     # Shell (or `script`) with a `-c` command-string: classify the command-string
@@ -1245,7 +1556,7 @@ def classify_command(command: str, _piped: bool = False,
     if base_cmd in _CMDSTRING_WRAPPERS:
         cmd_str = _shell_c_argument(parts)
         if cmd_str:
-            tier = classify_command(cmd_str, _piped=_piped, _egress=_egress)
+            tier = classify_command(cmd_str, _piped=_piped, _egress=_egress, _root=_root)
             if base_cmd == "script" or _shell_runs_startup(parts):
                 return _at_least_confirm(tier)
             return tier
@@ -1259,8 +1570,12 @@ def classify_command(command: str, _piped: bool = False,
     if base_cmd in _PREFIX_SPECS:
         wrapped = _prefix_wrapped_command(parts)
         tier = SafetyTier.AUTO if wrapped is None else classify_command(
-            wrapped, _piped=_piped, _egress=_egress)
-        return _at_least_confirm(tier) if _wrapper_acts(base_cmd, parts) else tier
+            wrapped, _piped=_piped, _egress=_egress, _root=_root)
+        if not _wrapper_acts(base_cmd, parts):
+            return tier
+        if _root is not None and _wrapper_needs_root(base_cmd, parts):
+            _root.append(command)
+        return _at_least_confirm(tier)
 
     # Interactive-pager guard: a bare pager is a shell-escapable interactive
     # program -> CONFIRM; a piped pager is a data-sink -> AUTO.
@@ -1289,6 +1604,10 @@ def classify_command(command: str, _piped: bool = False,
     if base_cmd in _AUTO_COMMANDS_SINGLE:
         return SafetyTier.AUTO
 
+    # A held command is held for consent; whether its act also needs root is
+    # read from the act itself (_act_needs_root), never from its being held.
+    if _root is not None and _act_needs_root(base_cmd, parts):
+        _root.append(command)
     if two_word in _CONFIRM_COMMANDS_TWO_WORD:
         return SafetyTier.CONFIRM
     if base_cmd in _CONFIRM_COMMANDS_SINGLE:

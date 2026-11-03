@@ -221,6 +221,14 @@ def _on_the_users_own_manager(arguments: dict[str, Any]) -> bool:
         arguments if isinstance(arguments, dict) else {})
 
 
+def _held_command_needs_root(arguments: dict[str, Any]) -> bool:
+    """run_command's own answer to whether a held command's act needs root,
+    read from the command it names (safety.command_needs_root)."""
+    from intergen.safety import command_needs_root
+    command = arguments.get("command") if isinstance(arguments, dict) else None
+    return not isinstance(command, str) or command_needs_root(command)
+
+
 def _declared_command_leaves(tool: BaseTool, arguments: dict[str, Any]) -> bool:
     """True when a command line the tool declares sends a request off the
     machine. The same declaration the install-secret screen reads: a tool that
@@ -264,6 +272,14 @@ def _classify_risk_tier(
     executes on the person's direct ask with nothing from outside read and
     holds otherwise. An external handler is the same tier: whatever its server
     does with the arguments happens off this machine.
+
+    A HELD COMMAND RUNS AS ROOT ONLY WHEN ITS ACT NEEDS ROOT (2026-11-03). A
+    CONFIRM run_command is held so the person sees it before it runs; that is
+    not a reason to run it as root. One whose act needs no root (a read held
+    because it can start a program, a change to the person's own files,
+    repositories or processes) is USER_SCOPE_STATE_CHANGING, a card every time
+    in the person's own process; one whose act is root's own
+    (safety.command_needs_root) is PRIVILEGED_STATE_CHANGING.
     """
     if tool is None:
         # External handler or unknown — can't introspect the action. A known
@@ -284,6 +300,17 @@ def _classify_risk_tier(
         # The registry still reviews it like every held act of this tool
         # (_execute_impl, held_in_person).
         return ToolRiskTier.USER_SCOPE_STATE_CHANGING
+    if (tool_name == "run_command" and safety == SafetyTier.CONFIRM
+            and not _held_command_needs_root(arguments)):
+        # A command held for consent is held so the person sees it first: it
+        # can start a program its options or configuration name, or it changes
+        # the person's own files, repositories or processes. Asking first is
+        # all it needs. Run as root it would act with root's authority on the
+        # person's things, so it runs in the person's own process, reviewed
+        # like every held act of this tool (held_in_person); only a command
+        # whose act is root's own (safety.command_needs_root) crosses the
+        # privileged boundary.
+        return ToolRiskTier.USER_SCOPE_STATE_CHANGING
     if tool_name in _PRIVILEGED_TOOLS:
         return ToolRiskTier.PRIVILEGED_STATE_CHANGING
     if safety == SafetyTier.CONFIRM:
@@ -301,16 +328,29 @@ def _classify_risk_tier(
 # administrator-password footer is separate (tier_needs_admin gates it); this is
 # only the "what kind of change is this" line.
 
-def classification_sentence(tier: "ToolRiskTier") -> str:
+#: The sentence a held command that runs in the person's own process carries:
+#: what it can do and why it asks, true of a read held because it can start a
+#: program and of a change to the person's own things alike.
+HELD_COMMAND_SENTENCE = (
+    "This runs as you, with your normal permissions: it can change your own "
+    "files or settings, or start a program its options or settings name, so it "
+    "asks you first.")
+
+
+def classification_sentence(tier: "ToolRiskTier", tool_name: str = "") -> str:
     """Translate a computed ToolRiskTier into ONE user-language sentence.
 
     Never returns the raw label. Read-only actions do not gate, so their line is
     for completeness only; the two state-changing tiers are what a card or a
-    handoff actually surfaces."""
+    handoff actually surfaces. A held run_command in the person's own process
+    says what it can do (HELD_COMMAND_SENTENCE), since a read held because it
+    can start a program makes no change by itself."""
     if tier is ToolRiskTier.PRIVILEGED_STATE_CHANGING:
         return ("This changes system software or settings and needs "
                 "administrator approval.")
     if tier is ToolRiskTier.USER_SCOPE_STATE_CHANGING:
+        if tool_name == "run_command":
+            return HELD_COMMAND_SENTENCE
         return "This makes a change within your own account or session."
     if tier is ToolRiskTier.NETWORK_EGRESS:
         return ("This changes nothing here, but sends a request from this "
@@ -470,12 +510,6 @@ def privileged_escalation_posture() -> EscalationPosture:
 # sentence naming its argument as the tool resolves it; an external handler is
 # described by its name and the exact payload it is sent. A call that will be
 # refused is refused BEFORE any card, with the reason (refusal).
-
-#: The PATH the privileged runner gives every root-side command
-#: (intergen/data/intergen-privileged-runner, "export PATH=..."): a command a
-#: held call runs as root is resolved against this, not the daemon's PATH.
-_RUNNER_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
-
 
 class ActDescription(NamedTuple):
     """One held act, described from the argv its tool's builder returns.
@@ -687,10 +721,13 @@ def describe_call(tool_call: "ToolCall",
                 f"Could not parse the command (unbalanced quotes?): {exc}", True,
                 UNPARSEABLE_WORDS, "invalid_arguments")
         program = words[0]
+        # Resolved as run_command's execute resolves it, in the person's process
+        # and under the privileged runner alike: on the fixed TOOL_PATH, so the
+        # card names the program that starts.
         if "/" in program:
             resolved = os.path.abspath(program)
         else:
-            resolved = shutil.which(program, path=_RUNNER_PATH if root else None)
+            resolved = shutil.which(program, path=tool_process.TOOL_PATH)
         argv = (resolved or program, *words[1:])
         return ActDescription(
             f"Run {shlex.join(argv)} as its own short-lived process.",
@@ -1925,10 +1962,11 @@ class ToolRegistry:
         dispatch_token_value: str | None = None
         privileged = decision.needs_pkexec
         # A held act of a tool on the privileged list that runs in the person's
-        # own process — a change on their own service manager, which must not
-        # cross the privileged boundary (_classify_risk_tier) — is reviewed
-        # exactly as the privileged ones are: a card every time, and an
-        # approval for the conversation honoured once and never remembered.
+        # own process — a change on their own service manager, or a held
+        # command whose act needs no root, neither of which may cross the
+        # privileged boundary (_classify_risk_tier) — is reviewed exactly as
+        # the privileged ones are: a card every time, and an approval for the
+        # conversation honoured once and never remembered.
         held_in_person = (
             not privileged
             and tool_name in _PRIVILEGED_TOOLS

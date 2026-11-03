@@ -44,8 +44,6 @@ import tempfile
 import unittest
 from unittest import mock
 
-import pytest
-
 from intergen import glass, safety, tool_registry
 from intergen.audit_log import read_records
 from intergen.consent_dialog_sanitize import tier_effect_sentence
@@ -178,15 +176,11 @@ class TheRiskTierCarriesTheClass(unittest.TestCase):
                 self.assertIs(_classify_risk_tier(tool, {"command": command}, "run_command"),
                               ToolRiskTier.READ_ONLY)
 
-    @pytest.mark.xfail(strict=True, reason=(
-        "held to R002: a CONFIRM run_command form that only asks first is still read as "
-        "privileged and dispatched through the privileged runner"))
     def test_a_git_form_asks_first_and_runs_as_the_person(self):
         # Asking first is all a git form needs: it is neither the read tier nor
         # this class (both run on the direct ask without a card), and it changes
         # nothing that needs root, so it is not the privileged tier and is never
-        # sent to the privileged runner in any cell. A DECLARED EXPECTED FAILURE
-        # while the registry reads every CONFIRM command as privileged.
+        # sent to the privileged runner in any cell.
         tool = RunCommandTool()
         problems = []
         for command in GIT_FORMS:

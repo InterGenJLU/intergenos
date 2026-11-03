@@ -4338,7 +4338,7 @@ class WebServer:
         card = {
             "what": card_what,
             "command": card_command,
-            "classification": classification_sentence(risk_tier),
+            "classification": classification_sentence(risk_tier, tool_call.name),
             "footer": (
                 "When you approve, InterGenOS will ask for your administrator "
                 "password before anything runs."
