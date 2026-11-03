@@ -10,7 +10,8 @@
     "prefix_semantics": "a candidate path matches a prefix entry if, after expanduser()+resolve(), str(path) == prefix.rstrip('/') OR str(path).startswith(prefix)",
     "enforced_layers": [
       "gate-side (classify_command / classify_safety)",
-      "root-side (privileged_dispatch)"
+      "root-side (privileged_dispatch)",
+      "kernel (run_command's tool service: ReadOnlyPaths=)"
     ],
     "note": "The signed manifest is the boundary; the per-action human modal is the net for any mis-categorization."
   },
@@ -20,10 +21,13 @@
       "exact": [],
       "prefix": [
         "~/.config/intergen/",
+        "~/.local/share/intergen/",
+        "~/.local/state/intergen/",
+        "~/.cache/intergen/",
         "/var/lib/intergen/",
         "/var/log/intergen/"
       ],
-      "notes": "~/.config/intergen/ covers dispatch-key, web-token, config.yml, the destructive-policy config, and the sentinel/escalation/providers config. /var/lib/intergen/ covers memory.db, governance + governance.sha256, mcp-pins, models, the consumed-nonce store, legal. /var/log/intergen/ is the carve-out from the otherwise-fair-game /var/log (anti-evidence-tamper)."
+      "notes": "~/.config/intergen/ covers dispatch-key, web-token, config.yml, the destructive-policy config, and the sentinel/escalation/providers config. The user daemon keeps the rest of its state in the person's own trees: ~/.local/share/intergen/ (the data home) covers memory.db, the sessions, the MCP schema pins, the license acceptances and the console history; ~/.local/state/intergen/ (the state home) covers its evidence, the tool-dispatch ledger, the decision trace, glass, events, intergen.log, the MCP audit log and the governance tier file (anti-evidence-tamper); ~/.cache/intergen/ covers the last answer and the raw model output behind it. Where the XDG base-directory variables move a tree, the code guards it there as well. /var/lib/intergen/ is the system tree root keeps: the models, the MOK material, the consumed-nonce store and the dispatch states. /var/log/intergen/ holds the root side's logs, the carve-out from the otherwise-fair-game /var/log (anti-evidence-tamper)."
     },
     "boot_integrity": {
       "description": "Boot + integrity chain — system won't boot / trust base broken.",

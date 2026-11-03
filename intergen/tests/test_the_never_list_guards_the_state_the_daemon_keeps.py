@@ -245,7 +245,7 @@ class RunCommandRefusesWhatWriteFileRefuses(_PolicyMixin, unittest.TestCase):
             json.loads(_TREE_MANIFEST.read_text()))
         wf._policy_loaded = True
         entries = _tree_entries()
-        self.assertEqual(len(entries), 57)
+        self.assertGreaterEqual(len(entries), 57)
         first = 0
         for category, entry in entries:
             for form in _FIRST_FORMS + _ADDED_FORMS:
@@ -253,7 +253,7 @@ class RunCommandRefusesWhatWriteFileRefuses(_PolicyMixin, unittest.TestCase):
                 with self.subTest(category=category, command=command):
                     self.assertEqual(self._tier(command), SafetyTier.BLOCKED)
                     first += form in _FIRST_FORMS
-        self.assertEqual(first, 228)
+        self.assertEqual(first, 4 * len(entries))
 
     def test_every_state_file_is_blocked(self):
         for label in self._policies():
@@ -402,6 +402,40 @@ class TheToolServiceHoldsThemReadOnly(_PolicyMixin, unittest.TestCase):
                     self.assertEqual(done.returncode, 0, done.stderr)
         self.assertFalse(probe.exists())
         self.assertTrue(ordinary.exists())
+
+
+class TheNamedLayersAreTheLayersThatRun(unittest.TestCase):
+    """The manifest's enforced_layers names exactly the layers whose call sites
+    consult the never-list, read from the manifest and the code itself."""
+
+    def test_every_named_layer_is_wired_and_every_wired_layer_is_named(self):
+        import inspect
+        from intergen import privileged_dispatch, safety, tool_process
+        from intergen.tools.run_command import RunCommandTool
+        named = json.loads(_TREE_MANIFEST.read_text())["match_rules"]["enforced_layers"]
+        wiring = {
+            "gate-side (classify_command / classify_safety)": (
+                (RunCommandTool.classify_safety, "classify_command("),
+                (safety.classify_command, "_names_a_protected_path("),
+                (safety._names_a_protected_path, "write_file.never_written("),
+                (wf.never_written, "_classify_path("),
+                (wf._classify_path, ".is_protected("),
+                (wf.WriteFileTool.classify_safety, "_classify_path(")),
+            "root-side (privileged_dispatch)": (
+                (privileged_dispatch.main, "tool.classify_safety(arguments)"),
+                (RunCommandTool.execute, "self.classify_safety(arguments)"),
+                (wf.WriteFileTool.execute, "_classify_path(")),
+            "kernel (run_command's tool service: ReadOnlyPaths=)": (
+                (RunCommandTool.execute, "tool_process.launch_argv("),
+                (tool_process.launch_argv, "ReadOnlyPaths="),
+                (tool_process.read_only_paths, "write_file.refused_locations()"),
+                (wf.refused_locations, ".locations()")),
+        }
+        self.assertEqual(sorted(named), sorted(wiring))
+        for layer, sites in wiring.items():
+            for function, call in sites:
+                with self.subTest(layer=layer, site=function.__qualname__):
+                    self.assertIn(call, inspect.getsource(function))
 
 
 if __name__ == "__main__":

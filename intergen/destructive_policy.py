@@ -7,8 +7,9 @@ ratified 2026-05-30) enumerates the paths InterGen's AI may NEVER perform a
 destructive operation on — no config option, ever (anti-self-tamper + system
 survival + credential/boot integrity). Everything NOT on this list and not
 dm-verity read-only is fair game under per-capability opt-in + per-action human
-consent. The manifest's `system_ai` category also covers ~/.config/intergen/
-and /var/lib/intergen/, so enforcing it delivers the Sentinel decision #5
+consent. The manifest's `system_ai` category also covers ~/.config/intergen/,
+InterGen's per-user data, state and cache trees and /var/lib/intergen/, so
+enforcing it delivers the Sentinel decision #5
 AI-IMMUTABLE config protection (sentinel/escalation/providers) in the same pass.
 
 This module is the PURE matcher: given an already-loaded manifest dict, decide
