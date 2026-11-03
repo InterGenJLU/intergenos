@@ -134,10 +134,8 @@ class SessionManager:
                 data = json.load(f)
             # Convert message dicts back to Message objects if needed
             if "messages" in data:
-                data["messages"] = [
-                    self._dict_to_message(m)
-                    for m in data["messages"]
-                ]
+                data["messages"] = self._restored_messages(
+                    session_id, data["messages"])
             return data
         except (OSError, json.JSONDecodeError) as e:
             logger.warning("Failed to load session %s: %s", session_id, e)
@@ -278,6 +276,30 @@ class SessionManager:
             "role": msg.role.value if hasattr(msg, "role") else "system",
             "content": getattr(msg, "content", ""),
         }
+
+    # The roles a saved conversation holds: its writer saves the history, the
+    # person's and the assistant's messages. Any other entry read from a file
+    # is left out with a logged note. A message with no role used to come back
+    # as a system message, which every request builder then sent after the
+    # system prompt (a second system message, which the 9B's chat template
+    # refuses: HTTP 500), and a role the enum does not know, or an entry that
+    # is not a message, raised out of the load.
+    _RESTORED_ROLES = frozenset({MessageRole.USER.value,
+                                 MessageRole.ASSISTANT.value})
+
+    @classmethod
+    def _restored_messages(cls, session_id: str, entries: Any) -> list[Message]:
+        kept = []
+        for i, entry in enumerate(entries if isinstance(entries, list) else []):
+            role = entry.get("role") if isinstance(entry, dict) else None
+            if role not in cls._RESTORED_ROLES:
+                logger.warning(
+                    "Session %s: message %d (role %r) is not the person's or "
+                    "the assistant's and is left out of the restored "
+                    "conversation", session_id, i, role)
+                continue
+            kept.append(cls._dict_to_message(entry))
+        return kept
 
     @staticmethod
     def _dict_to_message(d: dict[str, Any]) -> Message:
