@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# pipewire 1.6.0 — Multimedia processing framework
+# pipewire 1.6.9 — Multimedia processing framework
 # BLFS 13.0
 
 configure() {
