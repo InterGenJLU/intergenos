@@ -427,7 +427,7 @@ Block-sorting file compressor
 
 - License: `bzip2-1.0.6`
 
-### c-ares (1.34.6)
+### c-ares (1.34.7)
 
 Asynchronous DNS resolver library
 
@@ -1302,7 +1302,7 @@ PKCS#11 wrapper library and OpenSSL engine/provider for smart cards
 - License: `LGPL-2.1-or-later`
 - Homepage: https://github.com/OpenSC/libp11
 
-### libpcap-pass1 (1.10.6)
+### libpcap-pass1 (1.10.7)
 
 Packet capture library (bootstrap — without Bluetooth capture)
 
@@ -1402,7 +1402,7 @@ Modern password hashing library
 
 - License: `LGPL-2.1-or-later`
 
-### libxml2 (2.15.1)
+### libxml2 (2.15.4)
 
 XML parsing library
 
@@ -2003,7 +2003,7 @@ Lightweight pipelining and parallelism for Python (core — Tensile build parall
 - License: `BSD-3-Clause`
 - Homepage: https://joblib.readthedocs.io/
 
-### python-msgpack (1.2.1)
+### python-msgpack (1.2.3)
 
 MessagePack serializer for Python (core — Tensile logic-file fast path)
 
@@ -2071,7 +2071,7 @@ RPM package manager — provides rpm2cpio utility for extracting Fedora's MS-sig
 - License: `GPL-2.0-or-later`
 - Homepage: https://rpm.org/
 
-### ruby (4.0.1)
+### ruby (4.0.5)
 
 Ruby programming language
 
@@ -2415,7 +2415,7 @@ A cat(1) clone with wings
 - License: `MIT OR Apache-2.0`
 - Homepage: https://github.com/sharkdp/bat
 
-### bind-utils (9.20.19)
+### bind-utils (9.20.30)
 
 BIND DNS client utilities — dig, host, nslookup, nsupdate
 
@@ -3524,7 +3524,7 @@ Graphite GTK theme — minimal flat-design GTK and gnome-shell theme (default + 
 - License: `GPL-3.0-or-later`
 - Homepage: https://github.com/vinceliuice/Graphite-gtk-theme
 
-### graphite2 (1.3.14)
+### graphite2 (1.3.15)
 
 Font rendering engine for complex scripts
 
@@ -3608,7 +3608,7 @@ GStreamer base plugins (pass 2 — with Mesa GL support)
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugins-good (1.28.1)
+### gst-plugins-good (1.28.8)
 
 GStreamer good plugins
 
@@ -3622,7 +3622,7 @@ GStreamer ugly plugins (MP3 + patent-encumbered codecs)
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gstreamer (1.28.1)
+### gstreamer (1.28.6)
 
 GStreamer multimedia framework
 
@@ -3915,7 +3915,7 @@ Free Lossless Audio Codec (32-bit multilib runtime)
 - License: `GPL-2.0-or-later`
 - Homepage: https://xiph.org/flac/
 
-### lib32-libX11 (1.8.13)
+### lib32-libX11 (1.8.14)
 
 Core X11 client library (32-bit multilib runtime)
 
@@ -3978,7 +3978,7 @@ X Resize and Rotate extension library (32-bit multilib runtime)
 - License: `MIT`
 - Homepage: https://www.x.org/
 
-### lib32-libXrender (0.9.12)
+### lib32-libXrender (0.9.13)
 
 X Render extension library (32-bit multilib runtime)
 
@@ -4104,7 +4104,7 @@ X Session Management library
 - License: `MIT`
 - Homepage: https://www.x.org/
 
-### libX11 (1.8.13)
+### libX11 (1.8.14)
 
 Core X11 client library
 
@@ -4174,7 +4174,7 @@ X Fixes extension library
 - License: `MIT`
 - Homepage: https://www.x.org/
 
-### libXfont2 (2.0.7)
+### libXfont2 (2.0.9)
 
 X font handling library
 
@@ -4187,7 +4187,7 @@ X FreeType interface library
 - License: `MIT`
 - Homepage: https://www.x.org/
 
-### libXi (1.8.2)
+### libXi (1.8.4)
 
 X Input extension library
 
@@ -4229,7 +4229,7 @@ X Resize and Rotate extension library
 - License: `MIT`
 - Homepage: https://www.x.org/
 
-### libXrender (0.9.12)
+### libXrender (0.9.13)
 
 X Render extension library
 
@@ -4250,7 +4250,7 @@ X Toolkit Intrinsics library
 - License: `MIT`
 - Homepage: https://www.x.org/
 
-### libXtst (1.2.5)
+### libXtst (1.2.6)
 
 X Test extension library
 
@@ -4463,14 +4463,14 @@ Input event device wrapper library
 - License: `MIT`
 - Homepage: https://www.freedesktop.org/wiki/Software/libevdev/
 
-### libevent (2.1.12)
+### libevent (2.1.13)
 
 Event notification library
 
 - License: `BSD-3-Clause`
 - Homepage: https://libevent.org/
 
-### libexif (0.6.25)
+### libexif (0.6.26)
 
 EXIF metadata library
 
@@ -4579,7 +4579,7 @@ Common code for libimobiledevice libraries
 - License: `LGPL-2.1-or-later`
 - Homepage: https://github.com/libimobiledevice/libimobiledevice-glue
 
-### libinput (1.31.0)
+### libinput (1.31.3)
 
 Input device management and event handling library
 
@@ -4674,7 +4674,7 @@ Ogg bitstream container library
 - License: `BSD-3-Clause`
 - Homepage: https://www.xiph.org/ogg/
 
-### libpcap (1.10.6)
+### libpcap (1.10.7)
 
 Packet capture library (full — with Bluetooth capture support)
 
@@ -4913,7 +4913,7 @@ XKB file handling library
 - License: `MIT`
 - Homepage: https://www.x.org/
 
-### libxml2-pass2 (2.15.1)
+### libxml2-pass2 (2.15.4)
 
 XML parsing library (pass 2 — rebuild with doxygen-generated Python bindings)
 
@@ -5143,7 +5143,7 @@ PIN/passphrase entry dialog
 - License: `GPL-2.0-or-later`
 - Homepage: https://www.gnupg.org/
 
-### pipewire (1.6.0)
+### pipewire (1.6.9)
 
 Multimedia processing framework
 
@@ -5557,7 +5557,7 @@ Character encoding detection library
 - License: `MPL-1.1`
 - Homepage: https://www.freedesktop.org/wiki/Software/uchardet/
 
-### udisks2 (2.11.1)
+### udisks2 (2.11.2)
 
 Disk management D-Bus service
 
@@ -5803,7 +5803,7 @@ X cursor file generator
 - License: `MIT`
 - Homepage: https://www.x.org/
 
-### xdg-dbus-proxy (0.1.6)
+### xdg-dbus-proxy (0.1.9)
 
 D-Bus proxy for sandboxed applications
 
@@ -5922,7 +5922,7 @@ X transport library
 - License: `MIT`
 - Homepage: https://www.x.org/
 
-### xwayland (24.1.9)
+### xwayland (24.1.14)
 
 X server running as a Wayland client
 
@@ -6028,7 +6028,7 @@ Apache Portable Runtime — OS-abstraction library used by apache-httpd 2.4.x
 - License: `Apache-2.0`
 - Homepage: https://apr.apache.org/
 
-### apr-util (1.6.3)
+### apr-util (1.6.4)
 
 APR Utilities — DBM/LDAP/XML/crypto helpers layered on top of apr; required by apache-httpd 2.4.x
 
@@ -6152,7 +6152,7 @@ Helper to install OpenAI Codex CLI and VS Code extension
 - Payload license: `Apache-2.0 AND LicenseRef-OpenAI-Terms-of-Use`
 - Homepage: https://developers.openai.com/codex/
 
-### composer (2.10.2)
+### composer (2.10.3)
 
 Dependency manager for PHP
 
@@ -6764,7 +6764,7 @@ Hardware monitoring — libsensors, sensors CLI, sensors-detect, fancontrol
 - License: `LGPL-2.1-or-later AND GPL-2.0-or-later`
 - Homepage: https://github.com/lm-sensors/lm-sensors
 
-### mariadb (11.8.6)
+### mariadb (11.8.9)
 
 MariaDB 11.8 LTS — GPL-2.0-only relational database server (MySQL-compatible); statically bundles fmt (MIT) via CMake ExternalProject
 
@@ -7312,7 +7312,7 @@ Training meta-package — the complete InterGen model-training stack (unsloth, t
 - License: `GPL-3.0-or-later`
 - Homepage: https://www.intergenos.org/
 
-### transmission (4.1.1)
+### transmission (4.1.3)
 
 Fast, easy, free BitTorrent client (daemon, CLI utils, GTK4 GUI)
 
