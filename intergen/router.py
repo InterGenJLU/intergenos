@@ -12607,7 +12607,9 @@ class ConversationRouter(RouterInterface):
             return ConversationRouter._summarize_disk(out)
         if ConversationRouter._asks_about(lower, "memory", "ram", "free"):
             return ConversationRouter._summarize_memory(out)
-        if ConversationRouter._asks_about(lower, "cpu", "processor"):
+        # A core-count question is lscpu's (the cores and the threads it runs);
+        # nproc counts logical CPUs, never cores.
+        if ConversationRouter._asks_about(lower, "cpu", "processor", "core"):
             return (ConversationRouter._summarize_cpu(out)
                     or ConversationRouter._summarize_top_processes(out))
         if ConversationRouter._asks_about(lower, "gpu", "vga", "graphics"):
@@ -13234,8 +13236,8 @@ class ConversationRouter(RouterInterface):
             "64-bit": "uname -m",
             "32 or 64": "uname -m",
             "architecture": "uname -m",
-            "how many cores": "nproc",
-            "cores do i have": "nproc",
+            "how many cores": "lscpu",
+            "cores do i have": "lscpu",
             "free space": "df -h",
             "graphics card": "lspci",
             "graphics": "lspci",
