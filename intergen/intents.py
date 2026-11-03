@@ -33,6 +33,16 @@ _WEB_DISPATCH_LEAD = (
 # fixture asserts as its own case.
 
 
+# A document a person asks to have fetched from the internet: "a recipe for
+# banana bread", "me a free sewing pattern". Read by web_search's "find / look
+# for / search for <document>" pattern and, as a lookahead, by the package
+# search, which registers first and must leave the request to it; defined once
+# so the two cannot drift apart.
+WEB_DOCUMENT_OBJECT = (
+    r"(?:me\s+)?(?:a|an|the|some)?\s*"
+    r"(?:\w+\s+){0,3}?(?:recipe|pattern|instructions|tutorial|manual|template)\b"
+)
+
 # Boot/startup performance complaints → real boot timing (systemd-analyze), not
 # a fabricated or deflected answer. ONE shared pattern, referenced by BOTH the
 # system_info intent gate (_register_system_info) and the command selector
@@ -297,7 +307,13 @@ def _register_manage_packages(matcher: SemanticMatcher) -> None:
             # package-search keyword (it was — registration order put packages
             # before web_search). A package search ("search for a markdown
             # editor") still matches.
-            r"^search\s+(?!(?:the\s+)?(?:web|internet|online)\b)(?:for\s+)?(?:a\s+|the\s+)?(?:package\s+)?",
+            # A document to fetch ("search for a recipe for banana bread") is
+            # web_search's too, by the same pattern it is registered with; the
+            # package search, registered first, searched the package index for
+            # "recipe for banana bread" (measured 2026-11-03).
+            r"^search\s+(?!(?:the\s+)?(?:web|internet|online)\b)"
+            r"(?!for\s+" + WEB_DOCUMENT_OBJECT + r")"
+            r"(?:for\s+)?(?:a\s+|the\s+)?(?:package\s+)?",
             GET_PACKAGE_REQUEST,
             r"^what packages?\s+",
             r"^list\s+(?:installed\s+)?packages?",
@@ -563,8 +579,7 @@ def _register_web_search(matcher: SemanticMatcher) -> None:
             # model answers itself, which does not start with a look-it-up verb and
             # is asserted as a negative in the field fixture.
             r"^" + _WEB_DISPATCH_LEAD
-            + r"(?:find|look\s+for|search\s+for)\s+(?:me\s+)?(?:a|an|the|some)?\s*"
-            + r"(?:\w+\s+){0,3}?(?:recipe|pattern|instructions|tutorial|manual|template)\b",
+            + r"(?:find|look\s+for|search\s+for)\s+" + WEB_DOCUMENT_OBJECT,
         ],
         tool_name="web_search",
         leading_forms={"looking": "look", "finding": "find", "doing": "do",
