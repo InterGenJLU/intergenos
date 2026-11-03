@@ -4268,20 +4268,35 @@ _STATE_FILLS_DISK_RE = re.compile(
 # unavailable.", "The Nginx service is crashing." and "The service is exposed
 # and running on InterGenOS" passed the first form on a turn that read nothing
 # (2026-11-03). The machine "running on InterGenOS" names its system, no state.
+# A negated run state, an exposure and a reachability are states too, so the
+# negation that reads a clause as no reading stops at the state's verb: "Yes,
+# the service is exposed and can be reached via SSH.", "The service is not
+# exposed and running." and "The service is not exposed, meaning it is not
+# reachable." passed on a turn that read nothing (2026-11-03), the second the
+# state regeneration's own accepted text. A negator before the subject still
+# makes it no reading ("I haven't read whether the service is running"), and
+# a subject after "my" is the person's own report in the person's words (the
+# how-to corpus's "my bluetooth isn't working").
 _STATE_RUN_RE = re.compile(
-    r"\b(?P<subject>(?P<service>[\w@.-]+\.(?:service|socket|timer)"
+    r"(?<!\bmy\s)\b(?P<subject>(?P<service>[\w@.-]+\.(?:service|socket|timer)"
     r"|(?:the|your|this)\s+(?:[\w@.-]+\s+)?(?:service|daemon|unit)"
     r"|sshd?|nginx|apache2?|httpd|networkmanager|dbus|docker|cups|bluetooth)"
     r"|(?:the|your|this)\s+(?:machine|system|computer|server)"
     r"|production(?:\s+(?:system|environment|server))?)\b"
-    r"[^.!?\n]{0,30}?\b(?:is|are|['’]s|remains)\s+"
+    r"[^.!?\n]{0,30}?\b(?P<verb>(?:is|are|['’]s|remains)(?:\s+(?:not|no\s+longer|"
+    r"never))?|is\s?n['’]?t|are\s?n['’]?t|(?:can(?:\s*not|['’]?t)?|could"
+    r"(?:\s*not|\s?n['’]?t)?)\s+be"
+    r"(?=\s+(?:reached|accessed)\b))\s+"
     r"(?:(?:currently|now|still|already|fully|back|up\s+and)\s+)*"
     r"(?:[a-z]+\s+and\s+)?"
     r"(?P<state>on|off|up|down|running|stopped|active|inactive|failed|dead|"
     r"operational|online|offline|working|responding|unresponsive|unavailable|"
-    r"crashing)\b"
+    r"crashing|exposed|reachable|unreachable|accessible|inaccessible|"
+    r"listening|reached|accessed)\b"
     r"(?=\s*(?:$|[,;:—–-]|\b(?:and|but|so|or|right\s+now|now|at\s+the\s+"
-    r"moment|again|properly|normally|fine|for\s+the)\b|(?(service)on\b|(?!))))",
+    r"moment|again|properly|normally|fine|for\s+the|via|from|over|through|"
+    r"remotely|externally|publicly|to\s+the\s+(?:internet|network|outside))\b"
+    r"|(?(service)on\b|(?!))))",
     re.IGNORECASE)
 _STATE_RUN_FRAME_RE = re.compile(
     r"\b(?:whether|check|checking|verify|confirm|shows?|tells?|to\s+see|"
@@ -4422,7 +4437,7 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
         if draft[end:end + 1] == "?" or _STATE_RUN_FRAME_RE.search(clause):
             continue
         if _hedged(low, start, at, end) or _negated_before(
-                low, start, at, _STATE_NEGATORS):
+                low, start, start + m.start("verb"), _STATE_NEGATORS):
             continue
         if any(m.group("subject").lower().split()[-1] in r for r in readings):
             continue
