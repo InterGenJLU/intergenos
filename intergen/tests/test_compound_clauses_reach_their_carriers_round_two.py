@@ -368,6 +368,14 @@ class ADecliningCarrierIsDistinguishable(unittest.TestCase):
         return glass_rows.read(tmp)
 
     def _fresh_glass(self, tmp: str) -> None:
+        # Each value is given back when the cell ends, after the directory is
+        # gone, so no later glass write in the process lands in it.
+        for name in ("XDG_STATE_HOME", "INTERGEN_GLASS"):
+            if name in os.environ:
+                self.addCleanup(os.environ.__setitem__, name, os.environ[name])
+            else:
+                self.addCleanup(os.environ.pop, name, None)
+        self.addCleanup(setattr, glass, "_glass", glass._glass)
         os.environ["XDG_STATE_HOME"] = tmp
         os.environ.pop("INTERGEN_GLASS", None)
         glass._glass = None
