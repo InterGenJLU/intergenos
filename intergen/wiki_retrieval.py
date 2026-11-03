@@ -147,12 +147,19 @@ _EMBED_BATCH = 32          # passages per request to the embedding server
 # computed from is unchanged: the VERIFIED page hashes of the signed manifest
 # (a page that changed, or a manifest that no longer verifies, changes the
 # key), the embedding model's identity (another model's vectors are not
-# comparable), and this format version (bumped when the chunker or the file
-# layout changes). The header carries the key, the chunk count and the
-# sha256 of the vectors file; a cache whose key, count or hash does not match
-# is never loaded, and nothing world-writable is read. A start that finds no
-# usable cache embeds exactly as before and writes a fresh one.
-_INDEX_FORMAT_VERSION = 1
+# comparable), the passage text itself (a digest over every passage, in
+# order, so a change of the text extraction or the chunker changes the key
+# without anyone having to remember to bump a number), and this format
+# version (bumped when the file layout changes). The header carries the key,
+# the inputs it was computed from, the chunk count and the sha256 of the
+# vectors file; a cache whose key, count or hash does not match is never
+# loaded, and nothing world-writable is read. A cache that is present and
+# not used is a WARNING naming the cause — the model, the pages by name, the
+# passage text or the format — because what follows it is a stretch of
+# keyword-only grounding, and an unnamed degradation is a silent one. A
+# start that finds no usable cache embeds exactly as before and writes a
+# fresh one.
+_INDEX_FORMAT_VERSION = 2
 _CACHE_HEADER_NAME = "index.json"
 _CACHE_VECTORS_NAME = "index.npy"
 _STARTUP_EMBED_BUDGET_S = 10.0   # how long index construction may spend embedding
@@ -536,6 +543,71 @@ def answer_used_passage(answer: str, passage: str, query: str = "", *,
     return len(shared) >= floor and (len(shared) / len(own)) >= thr
 
 
+def _material_key(material: dict) -> str:
+    """The cache key: the sha256 of the cache's inputs, canonically encoded."""
+    encoded = json.dumps(material, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+# How many page names a mismatch cause lists before it only counts the rest.
+_CAUSE_PAGES_NAMED = 5
+
+
+def _pages_cause(names: "list[str]", what: str) -> str:
+    """``3 verified pages changed (a, b, c)``, the list cut after a few."""
+    shown = ", ".join(names[:_CAUSE_PAGES_NAMED])
+    more = len(names) - _CAUSE_PAGES_NAMED
+    if more > 0:
+        shown += f" and {more} more"
+    noun = "verified page" if len(names) == 1 else "verified pages"
+    return f"{len(names)} {noun} {what} ({shown})"
+
+
+def _mismatch_causes(stored: object, stored_key: object,
+                     current: "dict | None") -> "list[str]":
+    """Why a cache's key is not this index's key, read from the inputs the
+    cache recorded beside it: each input that differs, by name.
+
+    A header whose recorded inputs do not hash to its own key was altered or
+    damaged after it was written; that is said instead of a comparison of
+    inputs that are not the ones the key was computed from."""
+    if current is None:
+        return ["this index has no key (no verified pages or no embedder "
+                "identity)"]
+    if not isinstance(stored, dict):
+        return ["the cache does not record the inputs its key was computed "
+                "from"]
+    if _material_key(stored) != stored_key:
+        return ["the inputs the cache records do not hash to its key (the "
+                "header was altered or damaged)"]
+    causes = []
+    if stored.get("embedder") != current["embedder"]:
+        causes.append(f"the embedding model changed ({stored.get('embedder')} "
+                      f"-> {current['embedder']})")
+    if (stored.get("chunk_words"), stored.get("chunk_overlap")) != (
+            current["chunk_words"], current["chunk_overlap"]):
+        causes.append(
+            f"the passage chunking changed ({stored.get('chunk_words')}/"
+            f"{stored.get('chunk_overlap')} -> {current['chunk_words']}/"
+            f"{current['chunk_overlap']} words)")
+    old = stored.get("pages") if isinstance(stored.get("pages"), dict) else {}
+    new = current["pages"]
+    changed = sorted(p for p in new if p in old and old[p] != new[p])
+    added = sorted(p for p in new if p not in old)
+    removed = sorted(p for p in old if p not in new)
+    if changed:
+        causes.append(_pages_cause(changed, "changed"))
+    if added:
+        causes.append(_pages_cause(added, "added"))
+    if removed:
+        causes.append(_pages_cause(removed, "removed"))
+    if not (changed or added or removed) and (
+            stored.get("passages") != current["passages"]):
+        causes.append("the passage text changed with the same verified pages "
+                      "(the text extraction changed)")
+    return causes or ["the key differs and no recorded input explains it"]
+
+
 @dataclass(frozen=True)
 class WikiChunk:
     """One retrievable passage: which verified page it came from + its text."""
@@ -581,6 +653,9 @@ class WikiRetrieval:
         # identity of the model whose vectors these are.
         self._cache_dir = Path(cache_dir) if cache_dir is not None else None
         self._embedder_identity = str(embedder_identity or "")
+        # What the cache key is computed from (see _cache_material), fixed
+        # once the index is built: the inputs the vectors are OF.
+        self._material: "dict | None" = None
         self._chunks: list[WikiChunk] = []
         self._embeddings: "np.ndarray | None" = None
         # Partial embedding progress. _vectors holds one row per chunk already
@@ -599,8 +674,9 @@ class WikiRetrieval:
         verify never enters the index."""
         from intergen.wiki_citations import _title_for_page
 
+        pages = self._citations.page_hashes()
         excluded = 0
-        for rel_html in sorted(self._citations.page_hashes()):
+        for rel_html in sorted(pages):
             html = self._citations.read_verified_page(rel_html)
             if html is None:
                 # Not in the signed manifest / hash mismatch / unreadable — the
@@ -620,6 +696,7 @@ class WikiRetrieval:
         elif self._citations.available:
             logger.info("wiki-retrieval: verified wiki present but no indexable "
                         "text extracted (%d page(s) excluded)", excluded)
+        self._material = self._cache_material(pages)
         if self._chunks and self._load_cache():
             return
         self._embed_chunks()
@@ -630,20 +707,42 @@ class WikiRetrieval:
 
     # ── the on-disk index cache ────────────────────────────────────────────
 
-    def _cache_key(self) -> "str | None":
-        """The key everything in the cache was computed from, or None when no
-        cache applies (no verified pages, no embedder identity)."""
-        pages = self._citations.page_hashes()
-        if not pages or not self._embedder_identity:
+    def _cache_material(self, pages: "dict[str, str]") -> "dict | None":
+        """Everything the vectors are computed from, or None when no cache
+        applies (no verified pages, no passages, no embedder identity).
+
+        The passage digest is built in a loop, one passage at a time, in the
+        index's order: what it covers is exactly the text that is embedded."""
+        if not pages or not self._chunks or not self._embedder_identity:
             return None
-        material = json.dumps({
+        passages = hashlib.sha256()
+        for chunk in self._chunks:
+            passages.update(chunk.rel_html.encode("utf-8") + b"\0")
+            passages.update(chunk.text.encode("utf-8") + b"\0")
+        return {
             "format": _INDEX_FORMAT_VERSION,
             "chunk_words": _CHUNK_WORDS,
             "chunk_overlap": _CHUNK_OVERLAP,
             "embedder": self._embedder_identity,
-            "pages": sorted(pages.items()),
-        }, sort_keys=True, separators=(",", ":"))
-        return hashlib.sha256(material.encode("utf-8")).hexdigest()
+            "pages": dict(sorted(pages.items())),
+            "passages": passages.hexdigest(),
+        }
+
+    def _cache_key(self) -> "str | None":
+        """The key everything in the cache was computed from, or None when no
+        cache applies (no verified pages, no embedder identity)."""
+        if self._material is None:
+            return None
+        return _material_key(self._material)
+
+    def _cache_not_read(self, reason: str) -> bool:
+        """Say why a cache that is present is not used, and return False.
+
+        A WARNING, whatever the reason: what follows is the corpus embedded
+        again, and keyword-only grounding until it is."""
+        logger.warning("wiki-retrieval: index cache not read: %s; embedding "
+                       "the corpus", reason)
+        return False
 
     @staticmethod
     def _writable_by_others(path: Path) -> bool:
@@ -658,9 +757,11 @@ class WikiRetrieval:
         return bool(st.st_mode & (stat.S_IWGRP | stat.S_IWOTH))
 
     def _load_cache(self) -> bool:
-        """Load the vectors from the cache when its key, chunk count and file
-        hash all match; otherwise say why at INFO and return False so the
-        corpus is embedded from scratch. Nothing world-writable is read."""
+        """Load the vectors from the cache when its format, key, chunk count
+        and file hash all match; otherwise say why (_cache_not_read: a key
+        mismatch names the input that changed) and return False so the corpus
+        is embedded from scratch. No cache at all is the ordinary first start
+        and is said at INFO. Nothing world-writable is read."""
         if self._cache_dir is None:
             return False
         key = self._cache_key()
@@ -674,39 +775,35 @@ class WikiRetrieval:
             return False
         for path in (self._cache_dir, header_path, vectors_path):
             if self._writable_by_others(path):
-                logger.info("wiki-retrieval: index cache not read: %s is "
-                            "writable by others (or a link); embedding the "
-                            "corpus", path)
-                return False
+                return self._cache_not_read(
+                    f"{path} is writable by others (or a link)")
         try:
             header = json.loads(header_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            logger.info("wiki-retrieval: index cache not read: header "
-                        "unreadable (%s); embedding the corpus",
-                        type(exc).__name__)
-            return False
-        if not isinstance(header, dict) or header.get("key") != key:
-            logger.info("wiki-retrieval: index cache not read: key mismatch "
-                        "(the verified pages, the embedding model or the index "
-                        "format changed); embedding the corpus")
-            return False
+            return self._cache_not_read(
+                f"header unreadable ({type(exc).__name__})")
+        if not isinstance(header, dict):
+            return self._cache_not_read("header is not a JSON object")
+        if header.get("format") != _INDEX_FORMAT_VERSION:
+            return self._cache_not_read(
+                f"key mismatch: the cache was written by index format "
+                f"{header.get('format')}, and this build uses index format "
+                f"{_INDEX_FORMAT_VERSION}")
+        if header.get("key") != key:
+            return self._cache_not_read(
+                "key mismatch: " + "; ".join(_mismatch_causes(
+                    header.get("material"), header.get("key"), self._material)))
         if header.get("chunks") != len(self._chunks):
-            logger.info("wiki-retrieval: index cache not read: chunk count "
-                        "%s != %d; embedding the corpus", header.get("chunks"),
-                        len(self._chunks))
-            return False
+            return self._cache_not_read(
+                f"chunk count {header.get('chunks')} != {len(self._chunks)}")
         try:
             raw = vectors_path.read_bytes()
         except OSError as exc:
-            logger.info("wiki-retrieval: index cache not read: vectors "
-                        "unreadable (%s); embedding the corpus",
-                        type(exc).__name__)
-            return False
+            return self._cache_not_read(
+                f"vectors unreadable ({type(exc).__name__})")
         digest = hashlib.sha256(raw).hexdigest()
         if header.get("vectors_sha256") != digest:
-            logger.info("wiki-retrieval: index cache not read: vectors file "
-                        "hash mismatch; embedding the corpus")
-            return False
+            return self._cache_not_read("vectors file hash mismatch")
         try:
             import io
             np = _np()
@@ -715,10 +812,8 @@ class WikiRetrieval:
                 raise ValueError("shape mismatch")
             arr = np.asarray(arr, dtype=np.float32)
         except Exception as exc:  # noqa: BLE001 — a bad cache is never fatal
-            logger.info("wiki-retrieval: index cache not read: vectors "
-                        "malformed (%s); embedding the corpus",
-                        type(exc).__name__)
-            return False
+            return self._cache_not_read(
+                f"vectors malformed ({type(exc).__name__})")
         self._vectors = arr.tolist()
         self._embeddings = arr
         logger.info("wiki-retrieval: index loaded from the on-disk cache "
@@ -757,6 +852,7 @@ class WikiRetrieval:
             header = {
                 "format": _INDEX_FORMAT_VERSION,
                 "key": key,
+                "material": self._material,
                 "embedder": self._embedder_identity,
                 "chunks": len(self._chunks),
                 "vectors_sha256": hashlib.sha256(raw).hexdigest(),
