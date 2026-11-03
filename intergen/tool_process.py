@@ -37,6 +37,16 @@ the privileged runner; an MCP server's tools are not in that tier, though, and
 the gate can run them without review on a user-direct or user-implied call, so
 the route is closed at the process rather than left to the review.
 
+WHAT WRITE_FILE NEVER WRITES IS READ-ONLY HERE. The service holds every
+location write_file refuses in every context read-only (ReadOnlyPaths=,
+read_only_paths): the signed never-list, write_file's floor and InterGen's
+own per-user state trees. run_command's classifier refuses each such path a
+command names in a spelling it can read; a program that names its target in
+its own syntax, or a tree copied in from elsewhere, meets the kernel instead.
+A location absent at the launch is not held (the leading "-"), and a rename
+of a directory above one is not a write to it: the classifier refuses those
+it can see.
+
 THE SAME HARDENING AS THE DAEMON. A transient service does not inherit the
 daemon's sandbox; it gets what it is given. It is given the daemon unit's own
 hardening lines, verbatim (DAEMON_HARDENING, held equal to
@@ -154,6 +164,7 @@ start.
 
 from __future__ import annotations
 
+import glob
 import json
 import logging
 import os
@@ -493,6 +504,27 @@ def manager_socket_paths() -> tuple[Path, ...]:
                 if path not in paths:
                     paths.append(path)
     return tuple(paths)
+
+
+def read_only_paths() -> tuple[Path, ...]:
+    """Every location a tool's service holds read-only.
+
+    The locations write_file refuses in every context (the signed never-list
+    when it is trusted, write_file's floor and InterGen's own per-user state
+    trees, write_file.refused_locations), a glob expanded to what it names at
+    this launch. run_command's classifier refuses each path a command it can
+    read names; inside the service the kernel refuses a write to any of them
+    whatever spelling or program reached it. Raises InstallOwnerUnresolved when
+    the trees' owner cannot be established.
+    """
+    from intergen.tools import write_file
+    paths: list[Path] = []
+    for location in write_file.refused_locations():
+        if any(character in location for character in "*?["):
+            paths += [Path(p) for p in sorted(glob.glob(location))]
+        else:
+            paths.append(Path(location.rstrip("/") or "/"))
+    return tuple(dict.fromkeys(paths))
 
 
 def _quoted(path: Path, *, if_present: bool = False) -> str:
@@ -992,6 +1024,7 @@ def launch_argv(argv: list[str], *, unit: str,
             f"tool's process was not started")
     try:
         credentials = credential_paths()
+        held_read_only = read_only_paths()
     except dispatch_token.InstallOwnerUnresolved as exc:
         raise ToolProcessNotStarted(
             f"the account that owns this install could not be established "
@@ -1031,6 +1064,8 @@ def launch_argv(argv: list[str], *, unit: str,
             f"--unit={unit}"]
     run += [f"--property={line}" for line in DAEMON_HARDENING]
     run += [f"--property=InaccessiblePaths={_quoted(p)}" for p in credentials]
+    run += [f"--property=ReadOnlyPaths={_quoted(p, if_present=True)}"
+            for p in held_read_only]
     run += [f"--property=InaccessiblePaths={_quoted(p, if_present=True)}"
             for p in manager_socket_paths()]
     if runtime_max_sec is not None:

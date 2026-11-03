@@ -24,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -342,6 +343,65 @@ class RunCommandRefusesWhatWriteFileRefuses(_PolicyMixin, unittest.TestCase):
                 self.assertEqual(
                     RunCommandTool().classify_safety({"command": f"rm {target}"}),
                     SafetyTier.BLOCKED)
+
+
+class TheToolServiceHoldsThemReadOnly(_PolicyMixin, unittest.TestCase):
+    """Inside a tool's service the kernel refuses what the classifier cannot see."""
+
+    def setUp(self):
+        super().setUp()
+        from intergen.tests.tool_process_fixture import (
+            install_lives_in, visible_directory, write_fake_credentials)
+        self._dir = visible_directory("intergen-read-only-case-")
+        self.addCleanup(self._dir.cleanup)
+        self.home = Path(self._dir.name)
+        write_fake_credentials(self.home)
+        patcher = install_lives_in(self.home)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_launch_holds_every_refused_location(self):
+        from intergen import tool_process
+        for label in self._policies():
+            launch = tool_process.launch_argv(["/usr/bin/true"], unit="intergen-tool-case.service")
+            held = {a[len('--property=ReadOnlyPaths="-'):-1] for a in launch
+                    if a.startswith("--property=ReadOnlyPaths=")}
+            expected = {str(self.home.joinpath(*r)) for r in
+                        ((".local", "share", "intergen"), (".local", "state", "intergen"),
+                         (".config", "intergen"), (".cache", "intergen"))}
+            expected |= {"/var/lib/intergen", "/var/log/intergen", "/usr/share/intergen",
+                         "/boot", "/etc/shadow"}
+            if label == "tree manifest":
+                expected |= {"/etc/pkm", "/etc/ssl", "/etc/sudoers.d", "/usr/bin"}
+            with self.subTest(policy=label):
+                self.assertEqual(expected - held, set())
+
+    def test_a_write_inside_the_service_is_refused_by_the_kernel(self):
+        from intergen import tool_process
+        from intergen.tests.tool_process_fixture import user_manager_answers
+        if not user_manager_answers():
+            self.skipTest("this session's user manager does not answer")
+        wf._policy_cache, wf._policy_loaded = None, True
+        data = self.home / ".local" / "share" / "intergen"
+        data.mkdir(parents=True)
+        probe = data / "probe-target"
+        ordinary = self.home / "ordinary-target"
+        for argv, refused in ((["/usr/bin/touch", str(probe)], True),
+                              (["/usr/bin/cat", str(self.home / ".config" / "intergen" / "dispatch-key")], True),
+                              (["/usr/bin/touch", str(ordinary)], False)):
+            launch = tool_process.launch_argv(
+                argv, unit=tool_process.new_unit_name(), runtime_max_sec=20,
+                write_environment=True)
+            done = subprocess.run(launch, capture_output=True, text=True, timeout=60,
+                                  stdin=subprocess.DEVNULL)
+            with self.subTest(argv=argv):
+                if refused:
+                    self.assertNotEqual(done.returncode, 0, done.stdout)
+                    self.assertRegex(done.stderr, "Read-only file system|Permission denied")
+                else:
+                    self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(probe.exists())
+        self.assertTrue(ordinary.exists())
 
 
 if __name__ == "__main__":
