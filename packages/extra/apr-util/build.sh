@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# apr-util 1.6.3 — APR utility extensions
+# apr-util 1.6.4 — APR utility extensions
 #
 # Wave W1 prereq for apache-httpd 2.4.x. Stacks DBM / LDAP / XML / crypto /
 # memcache utility wrappers on top of apr's OS-abstraction primitives.

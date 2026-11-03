@@ -1,6 +1,6 @@
 name: apr-util
-version: "1.6.3"
-release: 1
+version: "1.6.4"
+release: 2  # r2: Update to APR-util 1.6.4 for CVE-2025-49506, CVE-2026-32327, CVE-2026-34191, CVE-2026-34501 and CVE-2026-34502.
 description: APR Utilities — DBM/LDAP/XML/crypto helpers layered on top of apr; required by apache-httpd 2.4.x
 license: Apache-2.0
 homepage: https://apr.apache.org/
@@ -9,7 +9,7 @@ build_style: autotools
 install_func: do_install
 source:
 - url: https://archive.apache.org/dist/apr/apr-util-${version}.tar.bz2
-  sha256: a41076e3710746326c3945042994ad9a4fcac0ce0277dd8fea076fec3c9772b5
+  sha256: 3e2ae08f40efa0c3701e54a954cefa08242de22a69f91a8ae44fc1e624ba309b
 dependencies:
   build:
   - apr

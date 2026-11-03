@@ -20,6 +20,10 @@ landed is in the repository README, not here.
 
 ## [Unreleased]
 
+### Security
+
+- Update APR-util to 1.6.4 for CVE-2025-49506, CVE-2026-32327, CVE-2026-34191, CVE-2026-34501 and CVE-2026-34502.
+
 ### Changed
 
 - **Documentation** — the README describes the security scanner as shipped: the rules layer always on and the local model review when its model is present and verified; the earlier text described opt-in cloud scanners and a cloud branch in the scanner diagram that the shipped assistant does not connect. The network paths named are web search, page retrieval and Phone-A-Friend, each at the user's choice. The license policy's Tier-1 model row no longer says the license is accepted at first launch: the signed manifest declares Apache-2.0 and the check accepts it without a prompt.
