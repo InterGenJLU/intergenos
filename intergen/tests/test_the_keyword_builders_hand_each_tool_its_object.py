@@ -244,11 +244,17 @@ def _no_wiki_index(monkeypatch):
                         lambda *_args, **_kwargs: None)
 
 
+# The package index the get requests are resolved against: the names the
+# requests of this test and its siblings ask for, and nothing else.
+PACKAGE_INDEX = frozenset({"vlc", "htop", "firefox", "gimp", "obs-studio"})
+
+
 @pytest.fixture()
 def stage(tmp_path):
     """The router as the daemon builds it, with no embedder, the fixed
-    applications, a service manager that knows every unit it is asked about,
-    and a registry that records each call and runs none."""
+    applications, the fixed package index, a service manager that knows every
+    unit it is asked about, and a registry that records each call and runs
+    none."""
     for filename, display in APPLICATIONS.items():
         (tmp_path / filename).write_text(
             f"[Desktop Entry]\nType=Application\nName={display}\n"
@@ -262,6 +268,7 @@ def stage(tmp_path):
                                     semantic_matcher=matcher, llm=None,
                                     lock_dispatch=True)
         router._read_service_unit = lambda name: ("known", name, "known")
+        router._package_in_index = PACKAGE_INDEX.__contains__
         calls: list = []
 
         def record(call, **_kwargs):

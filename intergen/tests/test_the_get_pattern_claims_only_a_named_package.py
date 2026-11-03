@@ -84,3 +84,28 @@ def test_a_referent_names_no_package(stage):
     calls.clear()
     router._try_keyword_match("get me it")
     assert calls == [], calls
+
+
+# A phrasal verb's particle and an everyday noun are package-shaped words, and
+# were offered as installs ("Install the package 'started'", measured
+# 2026-11-03); a name the package index does not hold is left to the stages
+# after this one, never offered. The fixture's index holds the named packages
+# above and none of these.
+NOT_IN_THE_INDEX = (
+    "get started",
+    "give up",
+    "grab lunch",
+    "fetch water",
+    "get lost",
+    "get going",
+    "get ready",
+    "get me frobnicator",
+)
+
+
+@pytest.mark.parametrize("request_", NOT_IN_THE_INDEX)
+def test_a_name_the_index_does_not_hold_is_not_offered(stage, request_):
+    router, calls, _launcher = stage
+    calls.clear()
+    result = router._try_keyword_match(request_)
+    assert (calls, result.handled) == ([], False), (request_, calls)
