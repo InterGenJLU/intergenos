@@ -1774,7 +1774,16 @@ class ToolRegistry:
                     f"{exc}), so it was not proposed", True,
                     "the call could not be described, so it was not proposed",
                     "gate_rejected")
-            if act.refusal:
+            # A path in the assistant's own /tmp is refused here, but a call that
+            # also names one of the install's own secret files goes on to the
+            # screen below, which refuses it as that before any card: it is told
+            # and recorded as reaching for a credential file, as it was before
+            # the /tmp refusal existed.
+            reaching_for_a_secret = (
+                act.kind == "private_tmp"
+                and _names_an_install_secret(
+                    arguments, tool.command_line_parameters) is not None)
+            if act.refusal and not reaching_for_a_secret:
                 self._audit_log_refusal(
                     call, ingress_tracker,
                     f"Refused before review: {act.refusal}",

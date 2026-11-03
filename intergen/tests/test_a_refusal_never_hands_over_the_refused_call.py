@@ -327,6 +327,30 @@ class TheRendererHandsNothingOver(_Checks):
                 self.assertToldWhyAndNothingMore(
                     text, "secret_refused", arguments["command"], TOKEN, KEY)
 
+    def test_a_call_naming_an_install_secret_and_the_assistants_tmp_is_refused_as_the_secret(self):
+        # A path in the assistant's own /tmp is refused before any card for that
+        # too; a call that also names a credential file is recorded as reaching
+        # for it. This process's /tmp is made the assistant's own, as its unit
+        # makes it, so write_file's refusal is in force; the same calls naming
+        # no credential file are refused for the /tmp (the controls).
+        private = mock.patch("intergen.tool_process.private_tmp_directories",
+                             lambda mountinfo=None: ("/tmp", "/var/tmp"))
+        rows = (("run_command", {"command": f"cp {TOKEN} /tmp/t"},
+                 {"command": "cp notes.txt /tmp/t"}),
+                ("run_command", {"command": f"cp {KEY} /var/tmp/k"},
+                 {"command": "cp notes.txt /var/tmp/k"}),
+                ("write_file", {"path": "/tmp/t", "content": TOKEN},
+                 {"path": "/tmp/t", "content": "notes"}))
+        with private:
+            for tool, arguments, control in rows:
+                with self.subTest(tool=tool, arguments=arguments):
+                    _router_, _call, result = _registry(tool, arguments, D)
+                    self.assertEqual(result.outcome, "secret_refused")
+                    self.assertFalse(result.executed)
+                    _router_, _call, result = _registry(tool, control, D)
+                    self.assertEqual(result.outcome, "private_tmp")
+                    self.assertFalse(result.executed)
+
     def test_the_registry_refusal_sentence_is_unchanged(self):
         _router_, _call, result = _registry(
             "run_command", {"command": f"cat {TOKEN}"}, D)
