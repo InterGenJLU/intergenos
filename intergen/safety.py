@@ -3268,6 +3268,15 @@ _OFFER_OPENER = re.compile(
     r"if\s+you(?:['’]d| would)?\s+like|let\s+me\s+know)\b")
 
 
+# The question a clause ends on is the claim's own only when nothing parts
+# them: "Done, I've installed steam for you, anything else?" asserts the
+# install and then asks, and read clean on a turn that ran nothing, as did
+# the same claim before a dash, a semicolon or a parenthesis opening the
+# question (2026-10-21). A comma, a semicolon, a dash or an opening
+# parenthesis after the claim closes the claim's own clause there.
+_QUESTION_PARTED_RE = re.compile(r"[,;(—–]|\s-\s")
+
+
 def _clause_bounds(low: str, at: int) -> tuple[int, int]:
     """The clause containing offset `at`, as (start, end)."""
     start = 0
@@ -3289,13 +3298,16 @@ def _claim_is_live(low: str, start: int, end: int, match_start: int) -> bool:
         elliptical conditional before the claim ("If not, …") negates that
         condition and is not read, nor is the "no" of an opening "No
         problem,".
-      * INTERROGATIVE / OFFERED — the clause is a question or proposes the
-        action ("start updating the system now?", "would you like me to…"). An
-        offer asserts that nothing has happened, which is the opposite of a
-        fabrication.
+      * INTERROGATIVE / OFFERED — the claim's own clause is a question or
+        the clause proposes the action ("start updating the system now?",
+        "would you like me to…"). An offer asserts that nothing has happened,
+        which is the opposite of a fabrication. A question after the claim,
+        parted from it by a comma, a semicolon, a dash or a parenthesis
+        (_QUESTION_PARTED_RE), is not the claim's own.
     """
     clause = low[start:end]
-    if clause.rstrip().endswith("?"):
+    if clause.rstrip().endswith("?") and not _QUESTION_PARTED_RE.search(
+            low, match_start, end):
         return False
     if _OFFER_OPENER.search(clause):
         return False
