@@ -8,6 +8,7 @@ ones. Each fixture is a small real git repository with real tags, so the
 derivation runs exactly as it does on the source tree.
 """
 
+import hashlib
 import importlib
 import importlib.util
 import io
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 from contextlib import redirect_stdout
 from pathlib import Path
 
@@ -32,6 +34,18 @@ def _load(name):
 GATE = _load("check-release-currency.py")
 ALLOW = "docs/release-currency-allow.txt"
 HEADER = "# statements that stay true\n"
+
+
+def digest(release):
+    return hashlib.sha256(release.encode()).hexdigest()
+
+
+def size(release):
+    return f"{release.rpartition('.')[2]}.5 GiB"
+
+
+def image_line(release):
+    return f"> x86_64 UEFI live ISO · {size(release)} · sha256 `{digest(release)}` — checksum file\n"
 
 
 def recipe(name, version, release=1):
@@ -57,12 +71,13 @@ class Tree:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
-    def state(self, release, *, kernel=("6.18.51", 11), packages=None, readme=None, allow=HEADER):
+    def state(self, release, *, kernel=("6.18.51", 11), packages=None, readme=None, allow=HEADER, image=True):
         self.write("packages/core/intergenos-base-files/files/etc/igos-release", f"{release}\n")
         self.write("packages/core/linux-kernel/package.yml", recipe("linux-kernel", kernel[0], kernel[1]))
         for name, version in (packages or {}).items():
             self.write(f"packages/extra/{name}/package.yml", recipe(name, version))
-        self.write("README.md", readme if readme is not None else f"Download InterGenOS {release}.\n")
+        text = readme if readme is not None else f"Download InterGenOS {release}.\n"
+        self.write("README.md", text + (image_line(release) if image else ""))
         self.write(ALLOW, allow)
 
     def commit(self, tag=None):
@@ -193,6 +208,82 @@ class TheHits(Case):
         code, out = self.scan_line("brotli 1.2.0")
         self.assertEqual(code, 1, out)
         self.assertIn("-> no recipe", self.rows(out)[0])
+
+
+class TheImageFacts(Case):
+    def test_a_planted_old_image_hash_and_size_are_red(self):
+        self.tree.write("docs/guide.md", f"sha256 `{digest('R001.1')}`\nThe image is about {size('R001.1')}, so a stick holds it.\n")
+        code, out = run_gate(self.tree.root)
+        self.assertEqual(code, 1, out)
+        rows = self.rows(out)
+        self.assertEqual(len(rows), 2, out)
+        self.assertIn(f"docs/guide.md:1 image hash: {digest('R001.1')} -> the new image's hash", rows[0])
+        self.assertIn(f"docs/guide.md:2 image size: {size('R001.1')} -> the new image's size", rows[1])
+
+    def test_a_readme_left_with_the_old_image_line_is_red_on_both(self):
+        self.tree.write("README.md", "Download InterGenOS R001.2.\n" + image_line("R001.1"))
+        code, out = run_gate(self.tree.root)
+        self.assertEqual(code, 1, out)
+        rows = self.rows(out)
+        self.assertEqual(len(rows), 2, out)
+        self.assertIn("README.md:2 image hash:", rows[0])
+        self.assertIn("README.md:2 image size:", rows[1])
+
+    def test_a_longer_string_or_another_size_is_not_the_old_one(self):
+        for line in (f"0{digest('R001.1')}", f"{digest('R001.1')}0", "11.5 GiB", "1.55 GiB", "1.5 GB", "1.5 MiB", size("R001.2")):
+            self.tree.write("docs/guide.md", line + "\n")
+            code, out = run_gate(self.tree.root)
+            self.assertEqual(code, 0, line + "\n" + out)
+
+    def test_a_size_elsewhere_in_the_previous_readme_is_not_a_fact(self):
+        self.tree.state("R001.2", readme="Download InterGenOS R001.2.\nNeeds 16 GiB of memory.\n")
+        self.tree.commit("R001.2")
+        self.tree.state("R001.3")
+        self.tree.write("docs/guide.md", "Needs 16 GiB of memory.\n")
+        code, out = run_gate(self.tree.root)
+        self.assertEqual(code, 0, out)
+        self.assertIn("FACT image size: 2.5 GiB", out)
+        self.assertNotIn("FACT image size: 16", out)
+
+    def test_an_allow_listed_old_size_with_a_reason_is_not_red(self):
+        self.tree.write("docs/guide.md", f"The image is about {size('R001.1')}.\n")
+        self.tree.write(ALLOW, HEADER + r"docs/guide.md | about 1\.5 GiB | the new image measures the same" + "\n")
+        code, out = run_gate(self.tree.root)
+        self.assertEqual(code, 0, out)
+        self.assertIn("(the new image measures the same)", out)
+
+    def test_a_shared_size_entry_bound_to_the_new_hash_lapses_with_it(self):
+        # The new image measures what the old one did: the entry's match covers only the size and needs the new hash.
+        new = digest("R001.2")
+        line = f"> ISO · {size('R001.1')} · sha256 `{new}`\n"
+        entry = rf"README.md | 1\.5 GiB(?= · sha256 .{new}) | the new image measures the same" + "\n"
+        self.tree.write("README.md", "Download InterGenOS R001.2.\n" + line)
+        self.tree.write(ALLOW, HEADER + entry)
+        code, out = run_gate(self.tree.root)
+        self.assertEqual(code, 0, out)
+        self.tree.commit("R001.2")
+        self.tree.write("packages/core/intergenos-base-files/files/etc/igos-release", "R001.3\n")
+        self.tree.write("README.md", "Download InterGenOS R001.3.\n" + line)
+        code, out = run_gate(self.tree.root)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(len(self.rows(out)), 1, out)
+        self.assertIn("README.md:2 image hash:", self.rows(out)[0])
+
+    def test_a_previous_readme_with_no_image_hash_is_refused(self):
+        self.tree.state("R001.2", image=False)
+        self.tree.commit("R001.2")
+        self.tree.state("R001.3")
+        code, out = run_gate(self.tree.root)
+        self.assertEqual(code, 2, out)
+        self.assertIn("no image hash", out)
+
+    def test_a_previous_readme_with_a_hash_and_no_size_on_its_line_is_refused(self):
+        self.tree.state("R001.2", readme=f"sha256 `{digest('R001.2')}`\nThe image is 9.8 GiB.\n", image=False)
+        self.tree.commit("R001.2")
+        self.tree.state("R001.3")
+        code, out = run_gate(self.tree.root)
+        self.assertEqual(code, 2, out)
+        self.assertIn("no image size", out)
 
 
 class ThePredecessor(unittest.TestCase):
@@ -441,6 +532,10 @@ class TheControls(Case):
         self.assertIn("FACT package brotli: 1.2.0 -> 1.2.1", out)
         self.assertIn("CONTROL release R001.1: 1 in R001.1:README.md", out)
         self.assertIn("CONTROL packages: 1 name-and-version", out)
+        self.assertIn(f"FACT image hash: {digest('R001.1')} -> the new image's hash", out)
+        self.assertIn(f"FACT image size: {size('R001.1')} -> the new image's size", out)
+        self.assertIn(f"CONTROL image hash {digest('R001.1')}: read from R001.1:README.md", out)
+        self.assertIn(f"CONTROL image size {size('R001.1')}: read from R001.1:README.md", out)
 
     def test_a_caller_hook_environment_does_not_redirect_the_read(self):
         os.environ["GIT_DIR"] = str(self.tree.root / "no-such-repository")
@@ -450,6 +545,12 @@ class TheControls(Case):
 
 
 class TheRealTree(unittest.TestCase):
+    def test_the_gate_compiles_without_a_warning(self):
+        path = REPO_ROOT / "scripts" / "check-release-currency.py"
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            compile(path.read_text(encoding="utf-8"), str(path), "exec")
+
     def test_the_recipe_reader_agrees_with_the_build_parser(self):
         sys.path.insert(0, str(REPO_ROOT))
         self.addCleanup(sys.path.remove, str(REPO_ROOT))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
-"""check-release-currency.py — no public text still states the previous release's facts.
+r"""check-release-currency.py — no public text still states the previous release's facts.
 
 WHY. A release moves its name, the kernel and whichever package versions it
 carries, and the texts that state those facts are edited by hand. A sentence
@@ -20,14 +20,19 @@ THE CURRENT FACTS come from the tree, never from an argument:
 THE PREDECESSOR FACTS are the same fields read by git at the previous release's
 tag: the newest R<nnn>[.<n>] tag strictly older than the declared release. A
 tree still declaring a release that is already tagged is scanned against the
-tag before that one, and the total VERDICT line says so.
+tag before that one, and the total VERDICT line says so. The tag's README also
+gives the previous image's facts: every 64-hex string, and the GiB size on a
+line that holds one. The tree holds no record of the new image, so these are
+only refused, and a hit is answered with "the new image's hash" or "size".
 
-WHAT COUNTS AS A HIT, only where the fact differs between the two releases:
+WHAT COUNTS AS A HIT, for the first three only where the fact differs between
+the two releases:
   release   the name in either case, as in R001.4 or intergenos-r001.4.iso
   kernel    the old version alone, or the old <version>-igos-<release>
   packages  the recipe's name followed on the same line by its old version.
             A version alone is not a fact (1.2.0 names nothing), so an old
             version written under another spelling of the name is not seen.
+  image     the old hash, or the old size followed by GiB
 
 WHAT IS SCANNED: README.md and the other root *.md, docs/**/*.md, and when
 given, every *.md under --wiki and every *.html under --site.
@@ -41,7 +46,10 @@ two optional roots; a trailing slash names a directory of dated records and
 everything under it. A match of the expression must cover the hit, so an entry
 for one dated sentence does not excuse a stale statement beside it on the same
 line. A line with no reason, a pattern that does not compile, or a path that
-does not exist in the tree stops the gate.
+does not exist in the tree stops the gate. A size the new image happens to share
+takes an entry whose match covers the size alone and looks around it for the new
+hash or release, so the entry lapses with that release:
+  README.md | 9\.8 GiB(?= · sha256 .<new hash>) | the new image measures the same
 
 Usage:
   scripts/check-release-currency.py <tree> [--wiki <dir>] [--site <dir>] [--allow <file>]
@@ -51,7 +59,8 @@ Exit codes:
   1  at least one RED: file:line, the old value and the current one are printed
   2  usage error, or an input is absent or unreadable: no release tags to
      compare against, a malformed allow-list, a scan root that does not exist,
-     or an instrument control that did not detect its known sample
+     a previous README that gives no image hash or size, or an instrument
+     control that did not detect its known sample
 """
 
 from __future__ import annotations
@@ -71,6 +80,8 @@ KERNEL_RECIPE = "packages/core/linux-kernel/package.yml"
 DEFAULT_ALLOW = "docs/release-currency-allow.txt"
 RECIPE_PATH_RE = re.compile(r"^packages/[^/]+/[^/]+/package\.yml$")
 TOP_LEVEL = {key: re.compile(rf"^{key}:[ \t]*['\"]?([^'\"\s#]+)", re.M) for key in ("name", "version", "release")}
+HASH_RE = re.compile(r"(?<![0-9A-Fa-f])[0-9a-f]{64}(?![0-9A-Fa-f])")
+SIZE_RE = re.compile(r"(?<![0-9.])([0-9]+(?:\.[0-9]+)?)\s*GiB\b")
 SHOWN = 150
 
 
@@ -163,6 +174,22 @@ class Fact:
         return self.new.lower() if matched.islower() and self.kind == "release" else self.new
 
 
+def image_facts(readme: str, previous: str) -> list[Fact]:
+    """The previous image's hash strings and size, from its README: the size is the one on a hash's line."""
+    hashes, sizes = [], []
+    for line in readme.split("\n"):
+        found = HASH_RE.findall(line)
+        hashes += [h for h in found if h not in hashes]
+        if found:
+            sizes += [n for n in SIZE_RE.findall(line) if n not in sizes]
+    if not hashes:
+        raise Refusal(f"{previous}:README.md gives no image hash to compare against")
+    if not sizes:
+        raise Refusal(f"{previous}:README.md gives no image size on a line with its hash")
+    return ([Fact("image hash", h, "the new image's hash", rf"(?<![0-9A-Fa-f]){h}(?![0-9A-Fa-f])", re.I) for h in hashes]
+            + [Fact("image size", f"{n} GiB", "the new image's size", rf"(?<![0-9.]){re.escape(n)}\s*GiB\b") for n in sizes])
+
+
 def derive_facts(tree: Path, declared: str, previous: str) -> list[Fact]:
     """Every predecessor fact that differs from the tree, most specific first."""
     kernel = "linux-kernel"
@@ -184,7 +211,7 @@ def derive_facts(tree: Path, declared: str, previous: str) -> list[Fact]:
             facts.append(Fact(f"package {name}", was, now,
                               rf"(?<![A-Za-z0-9_-]){re.escape(name)}(?![A-Za-z0-9_]|-[A-Za-z]).{{0,40}}?{version_pattern(was)}",
                               re.I))
-    return facts
+    return facts + image_facts(git(tree, "show", f"{previous}:README.md").decode("utf-8", "replace"), previous)
 
 
 def read_allow(path: Path, tree: Path) -> list[tuple[str, re.Pattern, str, int]]:
@@ -247,6 +274,17 @@ def run_controls(tree: Path, facts: list[Fact], previous: str) -> list[str]:
             if not fact.pattern.search(f"linux-{fact.old}.tar.xz") or fact.pattern.search(f"{fact.old}1"):
                 raise Refusal(f"control: the kernel pattern for {fact.old} missed its sample or matched a longer version")
             lines.append(f"CONTROL kernel {fact.old}: found in linux-{fact.old}.tar.xz, not {fact.old}1")
+        elif fact.kind == "image hash":
+            if (not fact.pattern.search(f"sha256 `{fact.old}`") or fact.pattern.search(f"{fact.old}0")
+                    or fact.pattern.search(f"0{fact.old}")):
+                raise Refusal(f"control: the pattern for the image hash {fact.old} missed its sample or matched a longer string")
+            lines.append(f"CONTROL image hash {fact.old}: read from {previous}:README.md, not inside a longer string")
+        elif fact.kind == "image size":
+            number = fact.old.split()[0]
+            if (not fact.pattern.search(f"about {fact.old}, so") or fact.pattern.search(f"1{fact.old}")
+                    or fact.pattern.search(f"{number}5 GiB")):
+                raise Refusal(f"control: the pattern for the image size {fact.old} missed its sample or matched a longer number")
+            lines.append(f"CONTROL image size {fact.old}: read from {previous}:README.md, not 1{fact.old}, not {number}5 GiB")
         else:
             name = fact.kind.split(" ", 1)[1]
             if not fact.pattern.search(f"### {name} ({fact.old})") or fact.pattern.search(f"### {name}x ({fact.old})"):

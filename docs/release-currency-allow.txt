@@ -4,7 +4,10 @@
 # its root, with a wiki: or site: prefix for the two optional scan roots; a
 # trailing slash names a directory of dated records and everything under it. Give
 # an entry only to a statement that needs no change when the release moves; a line
-# that should move is corrected instead.
+# that should move is corrected instead. A size the new image happens to share takes
+# an entry whose match covers the size alone and looks around it for the new hash or
+# release, so the entry lapses with that release:
+#   README.md | 9\.8 GiB(?= · sha256 .<new hash>) | the new image measures the same
 
 CHANGELOG.md | .* | a dated record: each section keeps the names and versions it shipped with, and an upgrade note names the release it upgrades from
 README.md | From R001\.3, new installs | names the release that introduced this behaviour, which stays true
