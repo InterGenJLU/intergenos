@@ -74,7 +74,9 @@ class _Synthesis:
             return mock.MagicMock()
 
         def _parse(_resp):
-            return iter([replies.pop(0) if len(replies) > 1 else replies[0]])
+            text = replies.pop(0) if len(replies) > 1 else replies[0]
+            self.llm._last_completion_tokens = max(1, len(text.split()))
+            return iter([text])
 
         def _spy(response_text, *, system_prompt="", conversation_texts=None):
             self.screened.append({"system_prompt": system_prompt,

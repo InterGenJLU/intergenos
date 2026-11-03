@@ -153,6 +153,7 @@ class AgenticFlagsReachTheCallerTests(unittest.TestCase):
             text, flags = specs[min(calls["n"], len(specs) - 1)]
             calls["n"] += 1
             self.llm._last_semantic_flags = list(flags)
+            self.llm._last_completion_tokens = max(1, len(text.split()))
             return text
 
         return calls, _attempt

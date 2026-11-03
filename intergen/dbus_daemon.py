@@ -542,7 +542,8 @@ class InterGenDaemon(InterGenDBusInterface):
             # writer of the conversation - runs under the router's turn lock,
             # as the routing does (the route inside re-enters it); only the
             # model's call runs outside it (F-D).
-            with self._serving_turn(), glass.turn(_gturn, "dbus"):
+            from intergen.local_budget import response_window
+            with self._serving_turn(), glass.turn(_gturn, "dbus"), response_window():
                 glass.emit("route", "turn_start", detail={"user_msg": message})
                 result = self._router.route(
                     message,

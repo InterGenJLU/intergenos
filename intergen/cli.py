@@ -32,6 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from intergen.local_budget import DEFAULT_RESPONSE_WINDOW_S, REPLY_MARGIN_S
 from intergen.private_state import (
     cache_dir_path,
     private_dir,
@@ -96,12 +97,9 @@ def print_usage() -> None:
 INTERGEN_BUS_NAME = "com.intergenos.InterGen"
 INTERGEN_OBJ_PATH = "/com/intergenos/InterGen"
 
-# Ask/Escalate run the local LLM, which can take well over the old 5s on a cold
-# prompt-ingest (the daemon's own LLM timeout is 300s). Racing it with a short
-# client timeout was the G3-6 bug: the call timed out, the CLI mis-read that as
-# "daemon not running", and started a competing direct daemon that just exits as
-# a duplicate. Wait at least as long as the daemon would.
-ASK_TIMEOUT_MS = 320000  # working time; bounded tool work extends this wait
+# The client allows the local retry-planning window plus a reply margin.
+# A model transport timeout is an idle-read bound, not a whole-turn deadline.
+ASK_TIMEOUT_MS = int((DEFAULT_RESPONSE_WINDOW_S + REPLY_MARGIN_S) * 1000)  # working time; bounded tool work extends this wait
 
 
 def daemon_has_owner() -> bool:

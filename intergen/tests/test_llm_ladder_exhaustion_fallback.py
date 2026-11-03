@@ -47,6 +47,7 @@ class LadderExhaustionFallbackTests(unittest.TestCase):
             self.llm._last_finish_reason = finish
             reply = replies[min(calls["n"], len(replies) - 1)]
             calls["n"] += 1
+            self.llm._last_completion_tokens = max(1, len(reply.split()))
             return iter([reply])
 
         return calls, _stream

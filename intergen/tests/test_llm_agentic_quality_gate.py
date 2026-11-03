@@ -60,6 +60,7 @@ class AgenticQualityGateTests(unittest.TestCase):
         def _attempt(payload):
             text = texts[min(calls["n"], len(texts) - 1)]
             calls["n"] += 1
+            self.llm._last_completion_tokens = max(1, len(text.split()))
             return text
 
         return calls, _attempt
@@ -120,6 +121,7 @@ class AgenticQualityGateTests(unittest.TestCase):
 
         def _attempt(payload):
             seen.append(payload["max_tokens"])
+            self.llm._last_completion_tokens = 1  # the double's end token
             return "" if len(seen) == 1 else GOOD
 
         with mock.patch.object(self.llm, "_synthesis_attempt", _attempt):
@@ -137,6 +139,7 @@ class AgenticQualityGateTests(unittest.TestCase):
             seen.append(payload["max_tokens"])
             # A reply cut off at the cap: the text itself looks fine.
             self.llm._last_finish_reason = "length" if len(seen) == 1 else "stop"
+            self.llm._last_completion_tokens = payload["max_tokens"]
             return "htop is not installed and I was about to say" if len(seen) == 1 else GOOD
 
         with mock.patch.object(self.llm, "_synthesis_attempt", _attempt):

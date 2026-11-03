@@ -31,6 +31,9 @@ from intergen import glass
 from intergen import image_ingress
 from intergen import persona
 from intergen import turn_work
+from intergen.local_budget import (
+    DEFAULT_RESPONSE_WINDOW_S, response_deadline, retry_plan,
+)
 from intergen.coherence import degeneracy_reason
 from intergen.interfaces.cloud import CloudCallStopped, CloudProviderAdapter
 from intergen.interfaces.llm import LLMInterface
@@ -795,7 +798,7 @@ class LLMRouter(LLMInterface):
         # "didn't catch that" stub). The startup warmup (dbus_daemon) makes cold
         # ingests rare, but the timeout must still outlast one so a reply is
         # never truncated to nothing.
-        self._request_timeout = config.get("request_timeout", 300)
+        self._request_timeout = config.get("request_timeout", DEFAULT_RESPONSE_WINDOW_S)
         # The next whole minute above the measured 246 s slowest turn.
         # This is a turn budget, shared by its requests and its queue wait.
         self._turn_budget_seconds = float(config.get("turn_budget_seconds", 300))
@@ -2009,6 +2012,9 @@ class LLMRouter(LLMInterface):
         that attempt is not asked again."""
         user_msg = self._extract_user_message(messages)
         max_tok = max_tokens or self._estimate_max_tokens(user_msg)
+        _attempt_started = time.monotonic()
+        _deadline = response_deadline(_attempt_started)
+        self._last_completion_tokens = 0
 
         # Attempt 1: local
         tokens = (list(first_attempt) if first_attempt is not None else
@@ -2041,9 +2047,8 @@ class LLMRouter(LLMInterface):
         # (timeout, connection refused) and retrying the same request buys
         # nothing". Measured 2026-09-20: one stopped engine, seven attempts.
         #
-        # A TIMED-OUT attempt is the opposite case and keeps its retry — the
-        # server accepted the connection and may well answer with more room,
-        # which is what the retry was written for.
+        # Other retries must fit the remaining response window at the observed
+        # completion rate. A missing rate cannot certify another attempt.
         #
         # ONLY THE LOCAL RETRY IS SKIPPED. What follows this block is cloud
         # escalation, and a local server that is not listening is precisely
@@ -2059,34 +2064,36 @@ class LLMRouter(LLMInterface):
             # Empty (timed out / no generation) or truncated (hit the cap
             # mid-reply): give the model more room and retry.
             if quality_issue in ("empty", "truncated"):
-                logger.warning("Local model response %s — retrying with higher "
-                               "max_tokens.", quality_issue)
                 max_tok = min(max_tok * 2, 8192)
 
-            logger.warning("Local LLM quality issue (%s) — retrying",
-                           quality_issue)
+            if self._retry_fits_window(_attempt_started, _deadline, max_tok):
+                if quality_issue in ("empty", "truncated"):
+                    logger.warning("Local model response %s — retrying with higher "
+                                   "max_tokens.", quality_issue)
+                logger.warning("Local LLM quality issue (%s) — retrying",
+                               quality_issue)
 
-            # Attempt 2: retry with higher token budget, same messages
-            tokens = list(self.stream(messages, max_tokens=max_tok,
-                                       temperature=temperature,
-                                       image_data=image_data,
-                                       screen_messages=screen_messages))
-            if turn_ended():
-                return self._stopped_response()
-            response_text = self._strip_reasoning_leak(
-                self._recover_empty_content("".join(tokens)))
+                # Attempt 2: retry with higher token budget, same messages
+                tokens = list(self.stream(messages, max_tokens=max_tok,
+                                           temperature=temperature,
+                                           image_data=image_data,
+                                           screen_messages=screen_messages))
+                if turn_ended():
+                    return self._stopped_response()
+                response_text = self._strip_reasoning_leak(
+                    self._recover_empty_content("".join(tokens)))
 
-            quality_issue = self._gate_reason(response_text, user_msg)
-            if not quality_issue:
-                return LLMResponse(
-                    text=self._strip_filler(response_text),
-                    model="local", local=True, quality_passed=True,
-                    tokens_prompt=self._last_prompt_tokens,
-                    tokens_completion=self._last_completion_tokens,
-                    semantic_flags=list(self._last_semantic_flags),
-                )
+                quality_issue = self._gate_reason(response_text, user_msg)
+                if not quality_issue:
+                    return LLMResponse(
+                        text=self._strip_filler(response_text),
+                        model="local", local=True, quality_passed=True,
+                        tokens_prompt=self._last_prompt_tokens,
+                        tokens_completion=self._last_completion_tokens,
+                        semantic_flags=list(self._last_semantic_flags),
+                    )
 
-            logger.warning("Local LLM failed twice (%s)", quality_issue)
+                logger.warning("Local LLM failed twice (%s)", quality_issue)
 
         # Attempt 3: cloud escalation — only under a mode that authorises this
         # conversation leaving the machine, and in ASK mode only once somebody
@@ -2279,6 +2286,17 @@ class LLMRouter(LLMInterface):
             )
         return self._SYNTHESIS_PROMPT
 
+    def _retry_fits_window(self, started: float, deadline: float,
+                           retry_limit: int) -> bool:
+        plan = retry_plan(started, deadline, self._last_completion_tokens, retry_limit)
+        glass.emit("model", "retry_budget", detail=plan)
+        if plan["verdict"] == "admit":
+            return True
+        logger.warning("Local model retry skipped (%s); observed %.3fs, "
+                       "remaining %.3fs", plan["reason"],
+                       plan["observed_attempt_seconds"], plan["remaining_seconds"])
+        return False
+
     def continue_after_tool_call(
         self,
         messages: list[Message],
@@ -2407,6 +2425,9 @@ class LLMRouter(LLMInterface):
         user_msg = self._extract_user_message(messages)
 
         # Attempt 1
+        _attempt_started = time.monotonic()
+        _deadline = response_deadline(_attempt_started)
+        self._last_completion_tokens = 0
         text = self._synthesis_attempt(payload)
         if text is None:
             return None                     # transport failure; see _synthesis_attempt
@@ -2427,6 +2448,9 @@ class LLMRouter(LLMInterface):
         # model more room, exactly as chat() does. The same ceiling applies.
         if quality_issue in ("empty", "truncated"):
             payload["max_tokens"] = min(max_tokens * 2, 8192)
+        if not self._retry_fits_window(
+                _attempt_started, _deadline, payload["max_tokens"]):
+            return None
         logger.warning("Agentic synthesis quality issue (%s) — retrying",
                        quality_issue)
 

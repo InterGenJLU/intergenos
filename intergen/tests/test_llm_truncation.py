@@ -38,6 +38,7 @@ class TruncationRetryTests(unittest.TestCase):
         def _stream(*a, **k):
             calls["n"] += 1
             self.llm._last_reasoning = ""
+            self.llm._last_completion_tokens = k["max_tokens"]
             if calls["n"] == 1:
                 self.llm._last_finish_reason = "length"
                 return iter([truncated])
