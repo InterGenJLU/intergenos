@@ -44,6 +44,11 @@ MUTATING_SUBCOMMANDS = ("install", "remove", "update")
 #: Every action this tool takes, in the order its schema lists them.
 ACTIONS = ("list", "search", "info", "install", "remove", "verify", "update")
 
+#: The generic nouns a person names a program's kind with ("the firefox app"),
+#: which a search drops: no package's name is one of these words.
+_GENERIC_PROGRAM_NOUNS = frozenset({
+    "app", "apps", "application", "applications", "program", "programs"})
+
 #: How long pkm's upgrade may run before this tool stops it. An upgrade of every
 #: package is the longest act here, so it is bounded by the privileged dispatch
 #: unit's own ceiling (tool_registry._DISPATCH_UNIT_MAX_SECONDS, 900 s) less the
@@ -392,6 +397,12 @@ class ManagePackagesTool(BaseTool):
         if action == "list":
             return [[pkm, "list"]]
         elif action == "search":
+            # The kind of program a person names is no part of its name: pkm
+            # searched "firefox app", matched nothing, and the answer said
+            # Firefox was absent with firefox 140.9.0esr installed (measured
+            # on the 9B, 2026-11-03). The generic nouns go before the search.
+            query = " ".join(word for word in query.split()
+                             if word.lower() not in _GENERIC_PROGRAM_NOUNS)
             if not query:
                 return None
             return [[pkm, "search", query]]

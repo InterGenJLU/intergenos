@@ -12527,6 +12527,16 @@ class ConversationRouter(RouterInterface):
         if (own_account_arm(user_input) is None
                 and another_place_named(user_input) is not None):
             return None
+        # A package search that matched nothing names no package of that name,
+        # never an application absent from this machine: the search reads the
+        # package index, and over a search for "firefox app" that found nothing
+        # the model answered "there's no Firefox app on this machine" with
+        # firefox 140.9.0esr installed (measured on the 9B, 2026-11-03).
+        if tool_name == "manage_packages":
+            unmatched = re.fullmatch(r"No packages matching '(.+)'", out)
+            if unmatched:
+                return (f"There's no package named '{unmatched.group(1)}' in "
+                        f"the package index.")
 
         # Provenance gate. Output that did NOT come from the shell executor can
         # only take the tool-agnostic templates; the system-info renderers below
