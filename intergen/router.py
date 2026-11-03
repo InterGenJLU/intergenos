@@ -854,6 +854,36 @@ _ACTION_ON_REFERENT_RE = re.compile(
     r"package|command|app|application|service|program)\b", re.IGNORECASE)
 
 
+# "open the application calculator", "install the package vlc": a kind noun
+# with a name after it names the object, where the kind noun alone ("open the
+# application", "install that package") refers back. The referent pattern above
+# reads both alike, so the follow-up path takes this name before it looks back.
+_KIND_NOUN_THEN_NAME_RE = re.compile(
+    r"\b(?:(?:the|that|this)\s+)?(?P<kind>package|command|app|application|"
+    r"service|program)\s+(?P<name>\S.*)$", re.IGNORECASE)
+# Words that can stand after a kind noun without naming anything.
+_NOT_A_NAME_AFTER_KIND = frozenset({
+    "again", "now", "too", "then", "first", "here", "there", "already",
+    "anyway", "and", "or", "for", "to", "on", "in", "with", "from", "up",
+})
+
+
+def _object_the_turn_names(text: str) -> str:
+    """The name the turn gives after its kind noun ("calculator" in "open the
+    application calculator"), or "" when the kind noun refers back. A command
+    keeps the rest of the sentence; any other kind its first word."""
+    m = _KIND_NOUN_THEN_NAME_RE.search(
+        _without_courtesy(text or "").strip().rstrip(".!?").strip())
+    if m is None:
+        return ""
+    words = m.group("name").split()
+    first = words[0].strip(".,;:!?'\"")
+    if (not first or first.lower() in _NOT_A_NAME_AFTER_KIND
+            or _is_referential_argument(first)):
+        return ""
+    return " ".join(words) if m.group("kind").lower() == "command" else first
+
+
 def _acts_on_a_referent(text: str) -> bool:
     """True when the turn asks for an action whose object is a referring word
     ("install it", "run that command") — a follow-up whatever its opening."""
@@ -8141,7 +8171,14 @@ class ConversationRouter(RouterInterface):
         verb, kind = _follow_up_action(user_input)
         if verb is None:
             return None
-        resolved, origin = self._resolve_follow_up_referent(verb, kind or "")
+        # The object the turn names comes before the history: "open the
+        # application calculator" after any earlier turn asked which
+        # application, as though the turn had named none.
+        named = _object_the_turn_names(user_input)
+        if named:
+            resolved, origin = f"{verb} {named}", "named_in_turn"
+        else:
+            resolved, origin = self._resolve_follow_up_referent(verb, kind or "")
         if resolved:
             acted = self._act_on_resolved(
                 resolved, user_input, t0, origin=f"follow_up:{origin}",
