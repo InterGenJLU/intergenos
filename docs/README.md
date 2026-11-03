@@ -9,7 +9,7 @@ If you're new to the project, start here. Otherwise, jump to the section relevan
 ## For everyone
 
 - [VISION.md](VISION.md) — What InterGenOS is and why it exists.
-- [getting-started.md](getting-started.md) — How to clone, build, and run.
+- [getting-started.md](getting-started.md) — How to verify, install and update.
 
 ## For contributors
 
@@ -32,7 +32,7 @@ If you're new to the project, start here. Otherwise, jump to the section relevan
 ## For reviewers + auditors
 
 - [shim-review-submission.md](shim-review-submission.md) — Preparation for the rhboot/shim-review submission process.
-- [grub2-cve-audit.md](grub2-cve-audit.md) — CVE audit against the GRUB2 fork.
+- [grub2-cve-audit.md](grub2-cve-audit.md) — CVE audit of the shipped GRUB 2.14.
 - [signing-key.md](signing-key.md) — Canonical signing-key fingerprints.
 - [signing-procedure.md](signing-procedure.md) — Operational runbook for release signing.
 - [research/security/](research/security/) — Security research and advisories.

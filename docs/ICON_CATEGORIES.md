@@ -1,6 +1,6 @@
 # InterGenOS Icon Categories (ICON_CATEGORIES.md)
 
-**Status:** DRAFT (Leg A of the full-set campaign) — the per-category rulebook extracted
+**Status:** the per-category rulebook behind the shipped first-party icon theme, extracted
 from the 11 declared anchor icons, plus the table-generation and symbolic/system
 specifications the campaign builds on.
 **Owner:** InterGenJLU · **Author:** the icon-design workstream. **Companion to:**

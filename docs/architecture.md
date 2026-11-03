@@ -34,13 +34,13 @@ not the shipped reality.
 
 ## Build Pipeline
 
-The InterGenOS build pipeline is orchestrated primarily by `igos-build/`. The system constructs the OS from source code in a highly controlled manner.
+The InterGenOS build pipeline is orchestrated by `scripts/build-intergenos.sh`, with `igos-build/` building the recipes it hands over. The system constructs the OS from source code in a highly controlled manner.
 
 ### 1. Host Preparation and Source Fetching
 The build begins on a host system. `scripts/host-check.py` verifies that the host meets the necessary prerequisites. `scripts/download-sources.py` retrieves all upstream source tarballs and verifies their SHA256 checksums against the package definitions.
 
 ### 2. Toolchain Bootstrap
-The build orchestrator (`scripts/build-intergenos.sh`) sets up an isolated environment (often referred to as LFS - Linux From Scratch pattern). The toolchain is built in `/mnt/intergenos` (or similar staging area). This isolates the resulting binaries from the host's libraries.
+The build orchestrator (`scripts/build-intergenos.sh`) sets up an isolated environment (often referred to as LFS - Linux From Scratch pattern). The toolchain is built in `/mnt/igos`. This isolates the resulting binaries from the host's libraries.
 
 ### 3. Chroot Execution
 Once the initial toolchain is viable, the orchestrator chroots into the staging environment (`scripts/chroot-enter.sh`). From this point onward, the build relies exclusively on the newly compiled toolchain.
@@ -62,7 +62,7 @@ After staging, `builder.py` captures a file manifest and creates a `.igos.tar.gz
 `pkm` is responsible for managing the state of the installed system.
 
 *   **SQLite Database**: It maintains a local SQLite database tracking installed packages, file ownership, file hashes, and dependency relationships.
-*   **Supersede Semantics**: `pkm` supports atomic "supersedes" operations. When a package is upgraded, the transaction cleanly transfers file ownership from the old record to the new record. Overlapping files are reassigned, and the old package is marked as superseded.
+*   **Supersede Semantics**: `pkm` supports "supersedes" operations whose metadata commits in one transaction. When a package is upgraded, the transaction cleanly transfers file ownership from the old record to the new record. Overlapping files are reassigned, and the old package is marked as superseded.
 *   **Integrity Verification**: `pkm` can verify the integrity of the installed system by hashing files on disk and comparing them against the authoritative hashes stored in the database.
 *   **Content vs. Config**: `pkm` distinguishes between standard binaries/data and configuration files (typically in `/etc`). Configuration files are protected and handled differently during upgrades to prevent silent overwrites of user modifications.
 
@@ -71,7 +71,7 @@ After staging, `builder.py` captures a file manifest and creates a `.igos.tar.gz
 The `Forge` installer (`installer/`) is the mechanism for deploying the compiled artifacts onto a target drive. It supports a dual-frontend architecture over a unified backend.
 
 *   **Frontends**: A text-based UI (`installer/frontend/tui.py`) and a graphical GTK4 UI (`installer/frontend/gui/`) capture user intents (disk selection, locale, usernames, passwords). Both frontends produce a declarative YAML state.
-*   **Verification Gate (PHASE_VERIFY)**: Before touching the disk, the backend executes an anti-supply-chain integrity gate. It verifies the cryptographic signatures of the package archives against a trusted manifest. This ensures the install media hasn't been tampered with.
+*   **Verification Gate (PHASE_VERIFY)**: Before touching the disk, the backend executes an anti-supply-chain integrity gate. It verifies each package archive's SHA-256 against the signed archive manifest. This ensures the install media hasn't been tampered with.
 *   **Backend Execution (`installer/backend/install.py`)**: The backend consumes the YAML intent and executes a 13-phase pipeline:
     1.  Validate inputs.
     2.  Verify archive integrity.
@@ -98,7 +98,7 @@ The distinguishing feature of InterGenOS is its deeply integrated AI assistant, 
 *   **Llama Manager (`intergen/llama_manager.py`)**: Handles the lifecycle (start, stop, load, unload) of the `llama.cpp` inference engine.
 *   **Priority Router (`intergen/router.py`)**: Selects a response path using a P0–P4 decision ladder: compound-query handling, keyword/regex matching, semantic matching, eligible model tool calls, and freeform fallback.
 *   **Safety Classifier**: All prompts and outputs pass through a safety classifier that determines actionability (AUTO, CONFIRM, BLOCKED) based on the user-control posture.
-*   **D-Bus Integration**: The `dbus_daemon.py` exposes the assistant's capabilities to the broader desktop environment via D-Bus, allowing other applications to request completions or semantic searches securely.
+*   **D-Bus Integration**: The `dbus_daemon.py` exposes the assistant's capabilities to the broader desktop environment via D-Bus, allowing other applications to ask a question through the same router and safety classifier, and read or steer the service.
 *   **Tool Registry (`intergen/tool_registry.py`)**: Runs the built-in tools, each with a declared safety tier, through one dispatch path, where Sentinel scans the content a tool brings into the conversation.
 
 This architecture ensures that from the lowest-level compiler flag to the user-facing AI chat, InterGenOS remains auditable, secure, and under the user's control.

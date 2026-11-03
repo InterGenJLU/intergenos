@@ -165,8 +165,7 @@ for systems where Inter is not installed.
 
 For all fixed-width contexts: terminal, code blocks, any place where
 character alignment matters. The existing gsettings override specifies
-DejaVu Sans Mono as the monospace font — we will transition this to
-JetBrains Mono as part of the visual language rollout.
+JetBrains Mono as the monospace font.
 
 ### Type scale (from the shell CSS)
 
@@ -603,7 +602,7 @@ Once these seven feel right, everything else scales from them.
 Cursors are designed at **32×32** and rendered at that exact size. No
 scaling. They are drawn for pixels, not vectors.
 
-Xcursor supports multi-size cursors for HiDPI, so we ship the following
+Xcursor supports multi-size cursors for HiDPI. A first-party cursor is design intent (the shipped default is Bibata-Modern-Classic); it would carry the following
 sizes:
 
 - `24×24` (legacy, low-density)

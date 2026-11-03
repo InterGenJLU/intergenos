@@ -46,8 +46,8 @@ The installation pipeline follows a strict sequence:
 
 Removals process files cautiously:
 1.  The package's file list is retrieved from the database.
-2.  Configuration files (`/etc/`) are skipped to preserve user data unless the `--force` flag is supplied.
-3.  Regular files are unlinked. If a file's hash on disk differs from the database hash (indicating it was modified post-install), `pkm` emits a warning but proceeds with removal.
+2.  Configuration files (`/etc/`) that were modified, or could not be read to prove them unmodified, are preserved; unmodified ones are removed.
+3.  Regular files are unlinked.
 4.  Directories are removed only if they become completely empty.
 5.  The `installed`, `files`, and `depends` records are deleted.
 
@@ -78,7 +78,7 @@ upgrade nor reinstall gains support for an explicit alternate `--root`.
 2.  Files that existed in `A` but are *not* present in `B` are left alone. They remain owned by `A`'s historical record.
 3.  Package `A`'s `installed` record receives a `superseded_by` timestamp pointing to `B`.
 
-This allows for fine-grained package splits (e.g., `util-linux` splitting into `util-linux-core` and `util-linux-extra`) without orphaning files or breaking dependencies.
+This allows for fine-grained package splits (e.g., `util-linux-pass2` superseding `util-linux-core`) without orphaning files or breaking dependencies.
 
 ## Integrity and Security
 
@@ -91,7 +91,7 @@ A read-only command sees what the last command committed: the database is opened
 Before installation, the `cli.py` layer provides a `--archive-trust` flag. In `strict` or `repo-only` modes, the incoming `.igos.tar.gz` archive's SHA-256 hash is computed and checked against the trusted `available` index synced from the central repository.
 
 ### Content vs. Config
-`pkm` explicitly tracks `is_config` state for files residing in `/etc/`. The `config_files` table stores the original hash of the file as deployed. If an upgrade ships a new config file, `pkm` will attempt a safe merge or leave a `.new` file if it detects the user has modified the active configuration on disk.
+`pkm` explicitly tracks `is_config` state for files residing in `/etc/`. The `config_files` table stores the original hash of the file as deployed. If an upgrade ships a new config file, `pkm` leaves the active file alone and writes the new one beside it as `.pkmnew` if it detects the user has modified the active configuration on disk.
 
 ## Relationship to `igos-build`
 

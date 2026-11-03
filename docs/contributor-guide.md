@@ -6,10 +6,10 @@ Welcome to the InterGenOS project. This guide outlines the prerequisites, conven
 
 To build InterGenOS from source or develop core components, your host machine must meet the following requirements:
 
-*   **Operating System**: A modern Linux distribution (Ubuntu 24.04+ or Debian 12+ recommended).
-*   **Architecture**: x86_64 or aarch64.
-*   **Tools**: `git`, `python3` (3.11+), `bash`, `curl` or `wget`, `tar`, `xz`, `build-essential` (or equivalent compiler toolchain), `bison`, `gawk`, `texinfo`.
-*   **Storage**: At least 50GB of free space on a fast SSD. Building the toolchain and all packages is I/O intensive.
+*   **Operating System**: A modern Linux distribution (Ubuntu 24.04 or newer recommended).
+*   **Architecture**: x86_64.
+*   **Tools**: `git`, `python3` (3.12+), `bash`, `curl` or `wget`, `tar`, `xz`, `build-essential` (or equivalent compiler toolchain), `bison`, `gawk`, `texinfo`.
+*   **Storage**: About 300GB of free space on a fast SSD. Building the toolchain and all packages is I/O intensive.
 *   **Permissions**: Root access via `sudo` is required to manage chroot environments and perform bind mounts.
 
 Before beginning development, run the host environment checker:
@@ -43,11 +43,11 @@ If the standard build styles are insufficient, a package can declare `build_styl
 
 ## Pre-Push Gates
 
-The repository is protected by a strict set of client-side git hooks (`.githooks/pre-push`). You must run `scripts/setup-githooks.sh` after cloning the repository. The pre-push hook enforces the following gates (numbered as in the script):
+The repository is protected by a strict set of client-side git hooks (`.githooks/pre-push`). You must run `scripts/setup-githooks.sh` after cloning the repository. The pre-push hook enforces the following gates (the main ones, numbered as in the script, which also carries the lettered gates and gates 9 to 10):
 
 0.  **Force-Push Block**: Absolute block on force-pushing to the `master` branch. Master history is sacred.
 1.  **Public-Content Audit**: Scans the to-be-pushed bytes (`HEAD`, not the working tree) to ensure internal vocabulary and agent abbreviations are not leaked into published documentation or code comments. Use public-safe terms like "anti-supply-chain" or "user-control posture".
-2.  **Stale-Master Check**: Rejects pushes if your local master is behind `origin/master`. You must rebase first.
+2.  **Stale-Branch Check**: Rejects pushes if the pushed branch is behind its own remote. You must rebase first.
 3.  **Syntax Checks**: Runs `bash -n` on modified shell scripts and `python3 -m py_compile` on modified Python files to prevent pushing broken syntax.
 4.  **Documentation Scope Gate**: If a commit changes more than 50 lines in a file, that file *must* be mentioned in the commit message body to prevent under-documented architectural shifts.
 5.  **Conventional Commits**: Enforces the subject line format.
@@ -61,7 +61,7 @@ If you are performing a legitimate bulk-mechanical change (e.g., mass renaming, 
 ## Common Contributor Tasks
 
 ### How to Add a New Package
-1.  Determine the appropriate tier (`core`, `base`, `desktop`, `extra`, `ai`).
+1.  Determine the appropriate tier (`core`, `base`, `desktop`, `extra`, `compute`, `ai`).
 2.  Create a new directory: `packages/<tier>/<package-name>/`.
 3.  Create a `package.yml` detailing the source URL, SHA-256 checksum, dependencies, and build style.
 4.  If using `build_style: custom`, create a `build.sh` script containing the build functions and starting with `set -euo pipefail`.
