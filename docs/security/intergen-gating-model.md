@@ -405,7 +405,8 @@ the other tools.
   to it, and the kernel does not refuse it in any tool's service: `run_command`'s
   classifier refuses such a rename in each spelling it can read, and one written
   in a program's own syntax (`perl -e 'rename …'`) is a CONFIRM, which the person
-  reviews on the card before it runs.
+  reviews on the card before it runs. An MCP server's own code runs in its
+  service without a card for each act, so there the limit stands unreviewed.
 
 ---
 
