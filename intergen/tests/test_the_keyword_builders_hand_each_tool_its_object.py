@@ -36,7 +36,6 @@ counted per intent, so a pattern added without a request fails here.
 from __future__ import annotations
 
 import shlex
-import subprocess
 from pathlib import Path
 from unittest import mock
 
@@ -286,16 +285,22 @@ def stage(tmp_path):
 
 
 def _launches(tool, name):
-    """The desktop file the launcher's own match picks for ``name``; its
-    launch command is recorded and not run."""
-    argv: list = []
+    """The desktop file the launcher's own match picks for ``name``; the
+    start it would make is recorded and not made, so no application starts.
+    (The start is a service of the person's user manager, never a process this
+    test could fake at subprocess.run alone: faked there, the start reached
+    the manager and opened real windows.)"""
+    picked: list = []
 
-    def gio(cmd, **_kwargs):
-        argv.extend(cmd)
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-    with mock.patch.object(open_application.subprocess, "run", side_effect=gio):
+    def start(display_name, desktop_file):
+        picked.append(desktop_file)
+        return ToolResult(call_id="", name="open_application",
+                          content=f"Launched {display_name}", success=True)
+    with mock.patch.object(tool, "_start", side_effect=start), \
+            mock.patch.object(open_application.subprocess, "Popen",
+                              side_effect=AssertionError("a start was made")):
         result = tool._launch_application(name)
-    return Path(argv[-1]).name if result.success and argv else None
+    return Path(picked[-1]).name if result.success and picked else None
 
 
 def _resolved(tool, key, value, args, launcher):
