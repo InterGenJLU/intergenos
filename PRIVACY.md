@@ -248,9 +248,10 @@ or auto-download at install or at boot in the default configuration:
 the installer asks whether to turn it on, and the answer is no unless
 you say yes. Nothing is downloaded until you set InterGen up and
 agree. `intergen setup` first checks that the download sources can be
-reached (a name lookup and a connection to each), then shows the
-model, its download size and the sources in the order it will try
-them, and asks before it downloads; the Welcomer's set-up card states
+reached (a name lookup and a connection to the InterGenOS mirror,
+and to Hugging Face only if the mirror does not answer), then shows
+the model, its download size and the sources in the order it will
+try them, and asks before it downloads; the Welcomer's set-up card states
 the download size and starts only when you click it. If you decline,
 nothing is downloaded, and InterGen still answers basic system
 questions without a model.
