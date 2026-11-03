@@ -48,7 +48,7 @@ The aggregate ships on the installed system at
 | License | Count |
 |---|---:|
 | `MIT` | 277 |
-| `GPL-3.0-or-later` | 158 |
+| `GPL-3.0-or-later` | 159 |
 | `LGPL-2.1-or-later` | 155 |
 | `GPL-2.0-or-later` | 148 |
 | `BSD-3-Clause` | 98 |
@@ -85,6 +85,7 @@ The aggregate ships on the installed system at
 | ge-proton | `GPL-3.0-or-later` | `LicenseRef-GE-Proton-Mixed` |
 | signal | `GPL-3.0-or-later` | `AGPL-3.0-only` |
 | spotify | `GPL-3.0-or-later` | `LicenseRef-Spotify-ToS` |
+| steam | `GPL-3.0-or-later` | `LicenseRef-Valve-SSA` |
 | vscode | `GPL-3.0-or-later` | `LicenseRef-Microsoft-VSCode-Software-License` |
 | zoom | `GPL-3.0-or-later` | `LicenseRef-Zoom-Terms-of-Service` |
 | cuda-toolkit | `GPL-3.0-or-later` | `LicenseRef-NVIDIA-CUDA-EULA` |
@@ -7232,7 +7233,8 @@ The minimal, blazing-fast, and infinitely customizable prompt for any shell
 
 Steam client download-helper (Valve's signed apt repo; 32-bit runtime closure)
 
-- License: `LicenseRef-Valve-SSA`
+- License: `GPL-3.0-or-later`
+- Payload license: `LicenseRef-Valve-SSA`
 - Homepage: https://store.steampowered.com/
 
 ### swtpm (0.10.1)
