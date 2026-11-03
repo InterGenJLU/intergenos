@@ -50,7 +50,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, Iterator
 
-from intergen.private_state import private_dir, private_open
+from intergen.private_state import private_dir, private_open, state_dir_path
 
 logger = logging.getLogger(__name__)
 
@@ -248,10 +248,10 @@ class Tracer:
         # resolve a per-user writable path up front for a non-root process, with
         # an OSError fallback, and disable file writes if nothing is writable
         # (the tracer stays harmless rather than raising into the request path).
+        # state_dir_path() reads an empty XDG_STATE_HOME as unset, never as the
+        # working directory.
         if os.geteuid() != 0 and str(self._log_dir).startswith(("/var/", "/usr/")):
-            state_home = Path(os.environ.get(
-                "XDG_STATE_HOME", Path.home() / ".local" / "state"))
-            self._log_dir = state_home / "intergen"
+            self._log_dir = state_dir_path()
         try:
             private_dir(self._log_dir)
             self._log_file = self._create_log_file(self._log_dir / _LOG_FILE)

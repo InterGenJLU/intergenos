@@ -23,6 +23,7 @@ from intergen.private_state import (
     PrivateFileHandler,
     PrivateRotatingFileHandler,
     private_dir,
+    state_dir_path,
 )
 
 logger = logging.getLogger(__name__)
@@ -463,10 +464,10 @@ class Config:
             # process, resolve logs under the user's XDG state dir up front (the
             # correct home for a per-user service's logs) — no doomed attempt, no
             # warning. A root/system deployment keeps the configured /var/log path.
+            # state_dir_path() reads an empty XDG_STATE_HOME as unset, so the
+            # path is never resolved against the working directory.
             if os.geteuid() != 0 and str(log_path).startswith(("/var/", "/usr/")):
-                state_home = Path(os.environ.get(
-                    "XDG_STATE_HOME", Path.home() / ".local" / "state"))
-                log_path = state_home / "intergen" / log_path.name
+                log_path = state_dir_path() / log_path.name
             try:
                 private_dir(log_path.parent)
                 max_bytes = self.get("logging.max_file_size_mb", 50) * 1024 * 1024

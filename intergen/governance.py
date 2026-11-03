@@ -57,7 +57,7 @@ from enum import IntEnum
 from pathlib import Path
 from typing import Any, Callable
 
-from intergen.private_state import private_dir, private_write_text
+from intergen.private_state import private_dir, private_write_text, state_dir_path
 
 logger = logging.getLogger(__name__)
 
@@ -86,12 +86,11 @@ def _resolve_tier_config_path() -> Path:
     daemon-managed mutable state, not hand-edited config, so XDG_STATE_HOME is
     the correct home; load_tier() already refuses to trust a tampered/out-of-
     range value (falls back to OBSERVE), so a user-writable location does not
-    weaken the owner-confirmed-elevation invariant."""
+    weaken the owner-confirmed-elevation invariant. An empty XDG_STATE_HOME
+    is read as unset (state_dir_path), never as the working directory."""
     if os.geteuid() == 0:
         return TIER_CONFIG_PATH
-    state_home = Path(os.environ.get(
-        "XDG_STATE_HOME", Path.home() / ".local" / "state"))
-    return state_home / "intergen" / "governance.json"
+    return state_dir_path() / "governance.json"
 
 # How often the governance module re-verifies its own hash at runtime (seconds)
 HASH_RECHECK_INTERVAL = 300
