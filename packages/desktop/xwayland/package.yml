@@ -1,6 +1,6 @@
 name: xwayland
-version: "24.1.9"
-release: 1
+version: "24.1.14"
+release: 2  # r2: Update to Xwayland 24.1.14 for CVE-2026-33999, CVE-2026-34000, CVE-2026-34001, CVE-2026-34002, CVE-2026-34003, CVE-2026-50256, CVE-2026-50257, CVE-2026-50258, CVE-2026-50259, CVE-2026-50260, CVE-2026-50261, CVE-2026-50262, CVE-2026-50263, CVE-2026-50264, CVE-2026-55999, CVE-2026-56000, CVE-2026-88812, CVE-2026-93515, CVE-2026-93516, CVE-2026-93517, CVE-2026-93518, CVE-2026-93519, CVE-2026-93520, CVE-2026-93521, CVE-2026-93522, CVE-2026-93523, CVE-2026-93524 and CVE-2026-93536.
 description: X server running as a Wayland client
 license: MIT
 homepage: https://gitlab.freedesktop.org/xorg/xserver
@@ -9,7 +9,7 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://www.x.org/pub/individual/xserver/xwayland-${version}.tar.xz
-  sha256: f297af27a84508db9b80d1cbbcc69c3801da38eb64c72f3b5b50f582459afdd0
+  sha256: 4eb6b98d678299a4b96138d886345b294130695760345ef84596225a8224078a
 dependencies:
   build:
   - libepoxy
