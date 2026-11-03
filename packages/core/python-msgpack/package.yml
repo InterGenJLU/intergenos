@@ -1,6 +1,6 @@
 name: python-msgpack
-version: "1.2.1"
-release: 2  # r2: pip install adds --ignore-installed — populated-chroot rebuild empty-archive class sweep (DFB-01/02, 2026-07-19).
+version: "1.2.3"
+release: 3  # r3: Update to msgpack for Python 1.2.3 for CVE-2026-114613.  # r2: pip install adds --ignore-installed — populated-chroot rebuild empty-archive class sweep (DFB-01/02, 2026-07-19).
 description: MessagePack serializer for Python (core — Tensile logic-file fast path)
 license: Apache-2.0
 homepage: https://msgpack.org/
@@ -10,7 +10,7 @@ install_func: do_install
 
 source:
   - url: https://files.pythonhosted.org/packages/source/m/msgpack/msgpack-${version}.tar.gz
-    sha256: 04c721c2c7448767e9e3f2520a475663d8ee0f09c31890f6d2bd70fd636a9647
+    sha256: 32edb81a2b5eb7cd7c9d941b2bfbbb082fd2cd09e0e725930316af6b708db186
 
 dependencies:
   build:

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# python-msgpack 1.2.1
+# python-msgpack 1.2.3
 # InterGenOS core package (BLFS-class addition, core-extra tail)
 #
 # MessagePack serializer for Python. Build-time dependency of the
