@@ -54,20 +54,36 @@ from intergen.private_state import data_dir_path
 
 log = logging.getLogger(__name__)
 
-# Standard XDG application directories: the system's, then the person's own in
-# the data home (application_dirs).
-SYSTEM_APP_DIRS = (
-    Path("/usr/share/applications"),
-    Path("/usr/local/share/applications"),
+# The system data directories when XDG_DATA_DIRS is unset or empty, in their
+# order (environment.d(5); xdg-desktop-menu's search path).
+DEFAULT_DATA_DIRS = (
+    Path("/usr/local/share"),
+    Path("/usr/share"),
 )
 
 
 def application_dirs() -> list[Path]:
-    """The directories the desktop-entry search reads. The person's own is the
-    data home's (XDG_DATA_HOME, ~/.local/share when it is unset or empty),
-    resolved when the search runs: data_dir_path() is InterGen's tree in the
-    data home, so its parent is the data home itself."""
-    return [*SYSTEM_APP_DIRS, data_dir_path().parent / "applications"]
+    """The directories the desktop-entry search reads, in the order it reads
+    them, resolved when the search runs. The person's own comes first, so their
+    entry overrides a system entry of the same name: the data home's
+    (XDG_DATA_HOME, ~/.local/share when it is unset or empty; data_dir_path() is
+    InterGen's tree in the data home, so its parent is the data home itself).
+    Then each XDG_DATA_DIRS directory in order, DEFAULT_DATA_DIRS when it is
+    unset or empty. An entry that is not an absolute path is skipped, and said
+    so in the log: it would name a directory relative to wherever the process
+    started."""
+    value = os.environ.get("XDG_DATA_DIRS", "")
+    data_dirs = []
+    for entry in value.split(":"):
+        if entry.startswith("/"):
+            data_dirs.append(Path(entry))
+        elif entry:
+            log.warning("XDG_DATA_DIRS entry %r is not an absolute path; the "
+                        "desktop-entry search does not read it", entry)
+    if not value:
+        data_dirs = list(DEFAULT_DATA_DIRS)
+    return [data_dir_path().parent / "applications",
+            *(directory / "applications" for directory in data_dirs)]
 
 #: How long a started application must still be running before its start is
 #: reported as a launch. Measured on a reference machine (2026-11-03, systemd
