@@ -125,6 +125,13 @@ class _FakeMM:
         self.recorded.append(model.name)
         self.license_accepted = True
 
+    def download_sources(self, model):
+        """The sources the setup prompt names, in the real manager's order."""
+        return (("InterGenOS mirror",
+                 f"https://repo.intergenos.org/models/{model.name}.gguf"),
+                ("Hugging Face (vendor)",
+                 f"https://huggingface.co/{model.repo_id}"))
+
     def provision_model(self, model, *, progress_callback=None):
         self.provisioned.append(model.name)
         model.local_path = f"/var/lib/intergen/models/llm/{model.name}.gguf"

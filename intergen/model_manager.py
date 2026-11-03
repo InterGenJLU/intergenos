@@ -610,10 +610,7 @@ class ModelManager(ModelManagerInterface):
         # silently re-cut (the qwen35 drift incident); the HF fallback covers a
         # mirror outage without ever relaxing the integrity check — it cannot
         # serve a drifted file because the pin would reject it.
-        sources = (
-            ("InterGenOS mirror", self._mirror_url(model)),
-            ("Hugging Face (vendor)", self._huggingface_url(model)),
-        )
+        sources = self.download_sources(model)
         self.last_download_failure = None
         for label, url in sources:
             log.info("Downloading %s from %s [%s]", model.name, url, label)
@@ -695,10 +692,7 @@ class ModelManager(ModelManagerInterface):
                 return self._update_manifest(model)
             log.warning("Existing mmproj failed verification, re-downloading")
             local_path.unlink()
-        for label, url in (
-            ("InterGenOS mirror", self._mirror_url(proj)),
-            ("Hugging Face (vendor)", self._huggingface_url(proj)),
-        ):
+        for label, url in self.download_sources(proj):
             log.info("Downloading mmproj %s from %s [%s]", proj.filename, url, label)
             if self._fetch_and_verify(
                 url, local_path, proj.sha256, progress_callback
@@ -1226,6 +1220,16 @@ class ModelManager(ModelManagerInterface):
         return (
             f"https://huggingface.co/{model.repo_id}"
             f"/resolve/main/{fn}"
+        )
+
+    def download_sources(self, model: ModelInfo) -> tuple[tuple[str, str], ...]:
+        """(label, url) for each place a download of `model` is fetched from,
+        in the order the download tries them: the InterGenOS mirror, then
+        Hugging Face only when the mirror did not serve a file matching the
+        pin. The one order the downloads and the setup prompt read."""
+        return (
+            ("InterGenOS mirror", self._mirror_url(model)),
+            ("Hugging Face (vendor)", self._huggingface_url(model)),
         )
 
     def _mirror_url(self, model: ModelInfo) -> str:

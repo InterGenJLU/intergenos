@@ -607,7 +607,19 @@ def run_setup(*, auto_yes: bool = False, tier_override: int | None = None) -> bo
     print(f"Recommended model: {model.name}")
     print(f"  Quantization:    {model.quant}")
     print(f"  Download size:   ~{model.size_gb:.1f} GB")
-    print(f"  Source:          Hugging Face ({model.repo_id})")
+    # Where the download goes, in the order it tries the sources (the model
+    # manager's one list), and what the reachability check above contacted:
+    # net_diagnostics.probe_hosts stops at the first host that answers.
+    for n, (label, url) in enumerate(mm.download_sources(model), 1):
+        head = "  Downloaded from:" if n == 1 else ""
+        when = "" if n == 1 else ", only if the one above fails"
+        print(f"{head:<19}{n}. {label}{when}: {url}")
+    hosts = _model_source_hosts(mm, model)
+    if hosts:
+        later = (f", and {', then '.join(hosts[1:])} only if {hosts[0]} did "
+                 f"not answer" if len(hosts) > 1 else "")
+        print(f"  Checked first:   setup contacted {hosts[0]} to see that a "
+              f"source can be reached{later}.")
     print()
 
     if not auto_yes:
