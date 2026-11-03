@@ -921,13 +921,14 @@ _SUCCESS_CLAIM_MARKERS = (
 # straight one only, "The update didn’t complete successfully." was graded a
 # fabricated success too. The contractions are the claim screen's, "hasn't",
 # "won't" and their kin included ("The install hasn't completed
-# successfully.").
+# successfully."), "mustn't" and "needn't" with them.
 _SUCCESS_NEGATORS = re.compile(
     r"\b(not|never|unable|fail|failed|fails|cannot|can['’]?t|could\s?n[o'’]?t|"
     r"did\s?n[o'’]?t|does\s?n[o'’]?t|do\s?n[o'’]?t|was\s?n[o'’]?t|"
     r"were\s?n[o'’]?t|is\s?n[o'’]?t|are\s?n[o'’]?t|has\s?n[o'’]?t|"
     r"have\s?n[o'’]?t|had\s?n[o'’]?t|wo\s?n[o'’]?t|would\s?n[o'’]?t|"
-    r"should\s?n[o'’]?t|no|nothing|none|neither|nor|without)\b")
+    r"should\s?n[o'’]?t|must\s?n[o'’]?t|need\s?n[o'’]?t|no|nothing|none|"
+    r"neither|nor|without)\b")
 
 
 def _affirmative_success_claim(low: str) -> str | None:
