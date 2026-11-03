@@ -684,6 +684,11 @@ def _report_a_call_that_did_not_complete(what: str, when_running: str,
         print(f"{subject} did not complete" + (f": {detail}" if detail else "."),
               file=sys.stderr)
 
+    if timed_out:
+        print("The request may still be running. To see any recorded result "
+              "when it finishes, run:", file=sys.stderr)
+        print("  intergen glass --tail 40", file=sys.stderr)
+
     print(f"  service state: intergen.service (user) is {state}",
           file=sys.stderr)
     if stopped:
@@ -745,8 +750,7 @@ def cmd_ask(message: str, direct: bool = False) -> None:
         # way. Do NOT start a competing daemon — and say only what was read.
         _report_a_call_that_did_not_complete(
             "the request",
-            "InterGen is running but the request did not complete in time (it "
-            "may still be loading the model — try again in a moment).",
+            "InterGen is running but the request did not complete in time.",
             failure)
         sys.exit(2)
 

@@ -315,9 +315,8 @@ class TheCommandAsksTheServiceStateBeforeSayingWhatIsRunning(unittest.TestCase):
         self.assertEqual(code, 2)
         # "is active", not "active": the shorter text is inside "inactive".
         self.assertIn("is active", said)
-        self.assertIn("loading", said,
-                      "with the service really running, still loading is the "
-                      "reading that holds")
+        self.assertIn("may still be running", said,
+                      "the client deadline does not stop the request")
 
     def test_a_state_that_establishes_neither_reading_asserts_neither(self) -> None:
         """A start or a stop in progress, an error from the service manager,
@@ -442,9 +441,8 @@ class TheAssistantsOwnRefusalIsReportedAsARefusal(unittest.TestCase):
         code, said = _answered_with(timed_out, "active")["ask"]
         self.assertEqual(code, 2)
         self.assertIn("is active", said)
-        self.assertIn("loading", said,
-                      "a call that really did not finish, with the service "
-                      "running, may still be loading")
+        self.assertIn("may still be running", said,
+                      "a call that did not finish may continue in the service")
 
 
 class TheHolderOfTheNameIsReadBeforeAnythingIsAdvised(unittest.TestCase):
@@ -509,10 +507,8 @@ class TheHolderOfTheNameIsReadBeforeAnythingIsAdvised(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("process 5151 is the managed service's own main "
                       "process", said)
-        self.assertIn("loading", said,
-                      "the service holds its own name and the call reached "
-                      "its time limit: still loading is the reading that "
-                      "holds")
+        self.assertIn("may still be running", said,
+                      "the service may finish after the client stops waiting")
         self.assertNotIn("cannot take the name", said)
 
 
