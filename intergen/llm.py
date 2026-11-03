@@ -1733,19 +1733,27 @@ class LLMRouter(LLMInterface):
              max_tokens: int | None = None,
              temperature: float | None = None,
              image_data: str | None = None,
-             screen_messages: list[Message] | None = None) -> LLMResponse:
+             screen_messages: list[Message] | None = None,
+             first_attempt: list[str] | None = None) -> LLMResponse:
         """Generate response: local → quality gate → retry → cloud fallback.
 
         ``screen_messages`` is handed to every local attempt's screen (see
-        stream()); the request sent to the model is ``messages``, unchanged."""
+        stream()); the request sent to the model is ``messages``, unchanged.
+
+        ``first_attempt`` is the text of a local attempt the caller has
+        already made (a screen's regeneration asked with the turn's tools,
+        which answered in text): the ladder reads it as its own first attempt
+        and asks ``messages`` only for the retry, so a server that refused
+        that attempt is not asked again."""
         user_msg = self._extract_user_message(messages)
         max_tok = max_tokens or self._estimate_max_tokens(user_msg)
 
         # Attempt 1: local
-        tokens = list(self.stream(messages, max_tokens=max_tok,
+        tokens = (list(first_attempt) if first_attempt is not None else
+                  list(self.stream(messages, max_tokens=max_tok,
                                    temperature=temperature,
                                    image_data=image_data,
-                                   screen_messages=screen_messages))
+                                   screen_messages=screen_messages)))
         if turn_ended():
             return self._stopped_response()
         response_text = self._strip_reasoning_leak(

@@ -1108,7 +1108,10 @@ def _route_recorded(draft, regeneration, user, *pairs, locked, wiki=None,
     if not locked:
         def stream_with_tools(messages, **_):
             streamed.append(list(messages))
-            yield draft
+            # The turn's own request is the first. A screen's regeneration on
+            # this floor is asked with the turn's tools as well, and the model
+            # answers it as it answers the locked floor's.
+            yield draft if len(streamed) == 1 else regeneration
         router._llm.stream_with_tools = stream_with_tools
     with mock.patch("intergen.router.glass.emit") as emit, _model_answers_it():
         result = router.route(user)
@@ -1150,7 +1153,9 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
         native = _route_recorded(draft, regeneration, user, *pairs, locked=False)
         locked = _route_recorded(draft, regeneration, user, *pairs, locked=True)
         self.assertEqual(native[0].source, "llm_tools")
-        self.assertEqual(len(native[3]), 1)
+        # The tool route was asked once, and each regeneration once more with
+        # the turn's tools (its text is then the reply chat() reads).
+        self.assertEqual(len(native[3]), 1 + len(native[2]))
         self.assertEqual(locked[0].source, "llm_freeform")
         self.assertEqual(native[1], locked[1])
         return native
@@ -1543,7 +1548,9 @@ class ToolRouteOfferTests(unittest.TestCase):
         locked = _route_recorded(draft, regeneration, self.QUESTION,
                                  locked=True, escalation=_offering(providers))
         self.assertEqual(native[0].source, "llm_tools")
-        self.assertEqual(len(native[3]), 1)
+        # The tool route was asked once, and each regeneration once more with
+        # the turn's tools (its text is then the reply chat() reads).
+        self.assertEqual(len(native[3]), 1 + len(native[2]))
         self.assertEqual(locked[0].source, "llm_freeform")
         self.assertEqual(native[1], locked[1])
         return native[0], locked[0], native[1]
@@ -2643,10 +2650,10 @@ class ExecutedResultTests(unittest.TestCase):
                                   bool(writes) and all(
                                       len(w.args) == 2 for w in writes)))
         self.assertEqual(sorted(site[:2] for site in sites), [
+            ("router.py", "_execute_the_models_call"),
             ("router.py", "_execute_tool_for_intent"),
             ("router.py", "_run_fixed_command"),
             ("router.py", "_run_staged_action"),
-            ("router.py", "_try_llm_tools"),
             ("web_server.py", "_process_llm_stream"),
             ("web_server.py", "_run_user_invoked_tool")])
         self.assertEqual([site[:2] for site in sites if not site[2]], [])

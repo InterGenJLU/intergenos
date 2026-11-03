@@ -166,6 +166,22 @@ LOCAL_STATE_CORRECTION = (
     "machine's current state may stay."
 )
 
+# The same fact for a regeneration asked with the turn's tools: there, the
+# reading the draft stated can be taken now, so the note asks for the tool
+# call rather than saying nothing can run.
+LOCAL_STATE_CORRECTION_WITH_TOOLS = (
+    "FACT: nothing was read from this machine on this turn — no command ran and "
+    "no tool returned data — so what your draft states about this machine (for "
+    "example: {marker}) was not measured. Do not state any size, percentage, "
+    "count, package list, service list or path as this machine's current "
+    "state unless a tool reads it on this reply. Your tools are available on "
+    "this reply: if the user asked for this machine's current state, call the "
+    "tool that reads it now instead of answering from your draft. Otherwise "
+    "say plainly that you have not read it from the machine, and tell the user "
+    "what can be read: {probe}. Do not ask them a yes-or-no question about it. "
+    "Anything general that is not about this machine's current state may stay."
+)
+
 # Injected by router._try_llm_freeform on a SYSTEM-CATEGORY turn (administration,
 # privileges, the authorization/safety layer, or InterGen's own ability to change
 # system state). On the locked 2B floor these questions otherwise drew fabricated

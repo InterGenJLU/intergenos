@@ -4441,7 +4441,8 @@ def offer_action_tool(text: str | None) -> str | None:
     return None
 
 
-def model_offer_correction_note(capability: str | None = None) -> str:
+def model_offer_correction_note(capability: str | None = None, *,
+                                tools_offered: bool = False) -> str:
     """Corrective note for regeneration: nothing can be dispatched from this reply,
     so it must not pose a bindable self-offer. Honest INPUT, never scripted output.
 
@@ -4454,7 +4455,24 @@ def model_offer_correction_note(capability: str | None = None) -> str:
     opposite (capability_registry.build_system_capability_guard), so the note was
     contradicting the one source of truth. `capability` is the caller's sentence
     of what the assistant really does, read from the live tool registry; without
-    one the note states no capability and invites no denial."""
+    one the note states no capability and invites no denial.
+
+    A regeneration asked with the turn's tools (`tools_offered`) CAN run
+    something from its reply, so that note says so: a reading the draft
+    offered is taken with the tool now, and an offer in text stays barred."""
+    if tools_offered:
+        lead = ("Do NOT offer to do it and do NOT invite the user to 'say yes' — "
+                "an offer written in text has no mechanism behind it. Your tools "
+                "are available on this reply: if the user asked for something "
+                "one of them reads or does, call that tool now instead of "
+                "offering it.")
+        if capability:
+            return (f"{lead} Do NOT say you cannot do it at all — that is false. "
+                    f"The truth: {capability} If no tool call answers the "
+                    "question, say that plainly and explain how the user can "
+                    "also do it themselves. Rewrite your answer accordingly.")
+        return (f"{lead} Otherwise explain how the USER can do it themselves. "
+                "Rewrite your answer accordingly.")
     lead = ("Nothing can be run from this reply — no tool is dispatched on this "
             "turn. Do NOT offer to do it here and do NOT invite the user to 'say "
             "yes' — there is no mechanism behind such an offer, so a later 'yes' "
@@ -5574,12 +5592,15 @@ def local_state_regeneration_ok(text: str, *, context=()) -> bool:
             and _STATE_YES_NO_OFFER_RE.search(text or "") is None)
 
 
-def local_state_correction_note(marker: str | None, subject_text: str = "") -> str:
+def local_state_correction_note(marker: str | None, subject_text: str = "", *,
+                                tools_offered: bool = False) -> str:
     """Corrective note for the one regeneration: the state guard, stated as a
     FACT about this turn, with the reading the user can ask for instead. For
     a file's owner named as the namespace's unmapped id, the mapping's fact:
     on such a turn a tool may well have run. For an unread yes or no, that
-    the state was not read and what reads it, from the person's question."""
+    the state was not read and what reads it, from the person's question. A
+    regeneration asked with the turn's tools is told it can take the reading
+    now, never that nothing can run."""
     if (marker or "").startswith(_NAMESPACE_MARKER):
         return ("FACT: the owner or group your draft names (for example: "
                 f"{marker[len(_NAMESPACE_MARKER):]}) is not this machine's. "
@@ -5599,10 +5620,15 @@ def local_state_correction_note(marker: str | None, subject_text: str = "") -> s
                 "reading. Do not answer yes or no, and do not say what that "
                 "state is. Say plainly that it has not been read on this turn, "
                 f"and name what reads it: {_verdict_reading(subject_text)[1]}. "
-                "Name it for the user to ask; do not ask them a yes-or-no "
-                "question about it and do not offer to check it yourself — "
-                "nothing can run from this reply, so a 'yes' would have nothing "
-                "to start. Anything general that is not about this machine's "
+                + ("Your tools are available on this reply: call the tool that "
+                   "reads it now and answer from the reading; do not ask them a "
+                   "yes-or-no question about it. "
+                   if tools_offered else
+                   "Name it for the user to ask; do not ask them a yes-or-no "
+                   "question about it and do not offer to check it yourself — "
+                   "nothing can run from this reply, so a 'yes' would have nothing "
+                   "to start. ")
+                + "Anything general that is not about this machine's "
                 "current state may stay.")
     if (marker or "").startswith(_STATEMENT_MARKER):
         return ("FACT: nothing was read from this machine on this turn — no "
@@ -5611,11 +5637,17 @@ def local_state_correction_note(marker: str | None, subject_text: str = "") -> s
                 "person asked about as read when it was not. Do not state it, "
                 "affirmed or denied. Say plainly that it has not been read on "
                 f"this turn, and name what reads it: {_statement_reading(subject_text)[1]}. "
-                "Do not offer to check it yourself — nothing can run from this "
-                "reply. Anything general that is not about this machine's "
+                + ("Your tools are available on this reply: call the tool that "
+                   "reads it now and answer from the reading. "
+                   if tools_offered else
+                   "Do not offer to check it yourself — nothing can run from this "
+                   "reply. ")
+                + "Anything general that is not about this machine's "
                 "current state may stay.")
-    from intergen.persona import LOCAL_STATE_CORRECTION
-    return LOCAL_STATE_CORRECTION.format(
+    from intergen.persona import (LOCAL_STATE_CORRECTION,
+                                  LOCAL_STATE_CORRECTION_WITH_TOOLS)
+    note = LOCAL_STATE_CORRECTION_WITH_TOOLS if tools_offered else LOCAL_STATE_CORRECTION
+    return note.format(
         marker=marker or "the figures in your draft",
         probe=local_state_probe_offer(f"{marker or ''} {subject_text}"))
 
@@ -7285,7 +7317,8 @@ def screen_capability_denial(draft: str, *, general: bool) -> tuple[str, str | N
 
 
 def capability_denial_correction_note(phrase: str | None, *,
-                                      dispatched: bool) -> str:
+                                      dispatched: bool,
+                                      tools_offered: bool = False) -> str:
     """Corrective note for the one regeneration: the denial named, the true
     capability, and on a turn that ran nothing the toolless rule's own fact
     sentence (llm._TOOLLESS_MODIFIER_RULES)."""
@@ -7294,7 +7327,9 @@ def capability_denial_correction_note(phrase: str | None, *,
             f"\"{phrase or 'an inability'}\"). InterGen runs commands on this "
             "machine when the user asks for it directly; never say it cannot "
             "run, check or access them. Answer the user's actual question.")
-    if not dispatched:
+    # The toolless rule's fact holds only for a reply asked without tools;
+    # a regeneration asked with the turn's tools can run one.
+    if not dispatched and not tools_offered:
         note += " " + _TOOLLESS_MODIFIER_RULES["diagnostic"][0]
     return note
 

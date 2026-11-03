@@ -18,6 +18,7 @@ Priority chain:
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import functools
 import ipaddress
 import json
@@ -113,6 +114,58 @@ from intergen.tools.open_application import OpenApplicationTool
 from intergen.voice import FillerPicker
 
 logger = logging.getLogger(__name__)
+
+
+# ── The tools a turn offered, handed to its delivery screens' regenerations ──
+# A screen that finds a held offer ("I can check that for you — want me to?")
+# or a reading nothing took asks the model once more, and that call used to go
+# through LLM.chat, which takes no tools: on a turn that offered the model its
+# tools, the reading it offered could never become the reading. A surface that
+# offered tools names them here around its screens while the turn has
+# dispatched nothing, and the regeneration is then asked with them; a tool call
+# it makes is handed back to the surface's own dispatch (the gate, the consent
+# card, the synthesis) as RegenerationCalledATool. The surface screens the
+# answer it composes from that call with nothing offered, so a regeneration
+# dispatches at most one call on a turn and a second can never follow it.
+#
+# A context variable, never an attribute: one router serves the desktop bus
+# and every browser tab, so a turn's offer set on the router would reach a
+# regeneration of another connection's turn. The browser's regenerations run
+# in executor threads under glass.bind_context(), a copy of the context that
+# set it.
+@dataclasses.dataclass(frozen=True)
+class RegenerationOffer:
+    """The tools a turn offered and the system message its request carried."""
+    tools: tuple
+    system: Message
+
+
+_REGENERATION_OFFER: "contextvars.ContextVar[RegenerationOffer | None]" = (
+    contextvars.ContextVar("intergen_regeneration_offer", default=None))
+
+
+@contextlib.contextmanager
+def regenerations_offered(tools, system: Message):
+    """Offer `tools` to every regeneration the delivery screens ask for inside
+    this block, with `system` as the request's system message (the turn's own
+    prompt with tools). No tools: nothing is offered."""
+    token = _REGENERATION_OFFER.set(
+        RegenerationOffer(tuple(tools), system) if tools else None)
+    try:
+        yield
+    finally:
+        _REGENERATION_OFFER.reset(token)
+
+
+class RegenerationCalledATool(Exception):
+    """A screen's regeneration answered with a tool call. Raised through the
+    screens to the surface that offered the tools, which dispatches `call`
+    through its own gate; `screen` names the screen that asked."""
+
+    def __init__(self, call: ToolCall, screen: str):
+        super().__init__(f"the {screen} regeneration called {call.name}")
+        self.call = call
+        self.screen = screen
 
 
 # ── Phone-a-friend offer wiki pages (decided 2026-07-23) ──────────────────
@@ -11203,21 +11256,7 @@ class ConversationRouter(RouterInterface):
                     break
                 chunk = grounded
                 tool_calls.append(chunk)
-                # D-008 dispatch — the LLM-emitted ToolCall carries
-                # source_of_request per RFC §5.3 (enforced at ToolCall
-                # construction). The registry routes the call through
-                # verify_tool_call with our per-turn ingress tracker and
-                # per-conversation trust state. The model built this call,
-                # and a search in it runs only on the person's word for one.
-                result = self._tools.execute(
-                    chunk,
-                    ingress_tracker=self._conv.ingress_tracker,
-                    trust_state=self._conv.trust_state,
-                    review_callback=self._review_callback,
-                    origin=CallOrigin.MODEL,
-                    search_ask=self._turn_search_ask,
-                )
-                self._conv.record_execution(result, chunk)
+                result = self._execute_the_models_call(chunk)
                 tool_results.append(result)
                 # A call that ran nothing ends the dispatch, as it ends the web
                 # panel's: the reply below is that call's refusal, so a later
@@ -11326,9 +11365,27 @@ class ConversationRouter(RouterInterface):
             # a screen's regeneration that comes back as the client's text is
             # delivered as the client wrote it.
             fallbacks: list[str] = []
-            text, refused = self._screen_model_answer(
-                self._llm._strip_filler(draft.text),
-                screen_messages, source="llm_tools", fallbacks=fallbacks)
+            # The turn offered the model its tools and it called none, so a
+            # screen's regeneration is asked with them too (the turn's own
+            # prompt, messages[0]): a reading the draft offered is taken
+            # rather than offered again. A call it makes is dispatched here as
+            # the stream's own calls are, and answered from the dispatch,
+            # whose screens offer nothing (one call from a regeneration).
+            try:
+                with regenerations_offered(tool_schema_objs, messages[0]):
+                    text, refused = self._screen_model_answer(
+                        self._llm._strip_filler(draft.text),
+                        screen_messages, source="llm_tools",
+                        fallbacks=fallbacks)
+            except RegenerationCalledATool as handed:
+                tool_calls.append(handed.call)
+                tool_results.append(self._execute_the_models_call(handed.call))
+                # The text before the call is the draft a screen held, so it
+                # is never served in place of the result.
+                return self._answer_from_the_dispatch(
+                    user_input, messages, tool_calls, tool_results,
+                    collected_text=[], stream_flags=[],
+                    wiki_citation=wiki_citation, wiki_passage=wiki_passage)
             text = self._cite_tool_answer(text, wiki_citation, wiki_passage,
                                           user_input, fallbacks)
             # THE SAME OFFER AS A FREEFORM ANSWER. A refusal the screens could
@@ -11360,6 +11417,26 @@ class ConversationRouter(RouterInterface):
             )
 
         return RouteResult(handled=False)
+
+    def _execute_the_models_call(self, call: ToolCall) -> ToolResult:
+        """Dispatch a call the model made on the tool route and record it.
+
+        D-008 dispatch — the LLM-emitted ToolCall carries source_of_request
+        per RFC §5.3 (enforced at ToolCall construction). The registry routes
+        the call through verify_tool_call with our per-turn ingress tracker
+        and per-conversation trust state. The model built this call, and a
+        search in it runs only on the person's word for one. The stream's
+        calls and a screen's regeneration's call meet this one gate."""
+        result = self._tools.execute(
+            call,
+            ingress_tracker=self._conv.ingress_tracker,
+            trust_state=self._conv.trust_state,
+            review_callback=self._review_callback,
+            origin=CallOrigin.MODEL,
+            search_ask=self._turn_search_ask,
+        )
+        self._conv.record_execution(result, call)
+        return result
 
     def _answer_from_the_dispatch(self, user_input: str,
                                   messages: "list[Message]",
@@ -12351,7 +12428,10 @@ class ConversationRouter(RouterInterface):
         regen = None
         try:
             with glass.calling("request_fit_regeneration"):
-                regen = self._llm.chat(self._ahead_of_the_question(messages, corrective))
+                regen = self._regeneration_reply(
+                    messages, corrective, screen="request_fit")
+        except RegenerationCalledATool:
+            raise
         except Exception as exc:  # noqa: BLE001 — retain an explicit failed-answer result
             logger.error("request-fit regeneration failed: %s", exc)
         accepted = (regen is not None and (
@@ -12432,6 +12512,49 @@ class ConversationRouter(RouterInterface):
             return "request_fit"
         return None
 
+    def _regeneration_reply(self, messages: "list[Message]",
+                            corrective: "Message", *, screen: str,
+                            with_tools: "Message | None" = None):
+        """The reply to `screen`'s regeneration: `messages` with `corrective`
+        directly ahead of the person's message, asked through LLM.chat unless
+        the turn offered its tools (regenerations_offered).
+
+        With tools it is asked as the turn's own tool request was: the turn's
+        system message, and the corrective (`with_tools`, the note for a reply
+        that can run something, else `corrective`) as a context message. A
+        tool request carries the system message, the context messages and the
+        question, and leaves every other message out
+        (llm.tool_request_messages), so a corrective sent as a plain message
+        would never reach the model. A tool call is handed back to the surface
+        (RegenerationCalledATool). A text reply is chat()'s first attempt, so
+        chat()'s ladder reads it: its gate, its one retry with more room
+        (asked without tools, with `corrective`), never a second connect to a
+        server that refused this one, and the client's own line when the
+        ladder is spent."""
+        toolless = self._ahead_of_the_question(messages, corrective)
+        offer = _REGENERATION_OFFER.get()
+        if offer is None:
+            return self._llm.chat(toolless)
+        note = with_tools or corrective
+        request = [offer.system] + self._ahead_of_the_question(
+            messages, ContextMessage(role=note.role, content=note.content))[1:]
+        stream = self._llm.stream_with_tools(request, tools=list(offer.tools))
+        pieces: list[str] = []
+        try:
+            for chunk in stream:
+                if isinstance(chunk, ToolCall):
+                    glass.emit("decision", "regeneration_dispatch", detail={
+                        "screen": screen, "tool": chunk.name,
+                        "call_id": chunk.call_id,
+                        "action": "handed to the turn's dispatch"})
+                    raise RegenerationCalledATool(chunk, screen)
+                pieces.append(chunk)
+        finally:
+            close = getattr(stream, "close", None)
+            if close is not None:
+                close()
+        return self._llm.chat(toolless, first_attempt=pieces)
+
     def _regenerate_without_claim(self, messages: "list[Message]",
                                   marker: str | None, *,
                                   fallbacks: "list[str] | None" = None,
@@ -12463,8 +12586,10 @@ class ConversationRouter(RouterInterface):
                 "words what that result means for them and what they can do next."))
         try:
             with glass.calling("claim_screen_regeneration"):
-                regen = self._llm.chat(
-                    self._ahead_of_the_question(messages, corrective))
+                regen = self._regeneration_reply(
+                    messages, corrective, screen="claim_screen")
+        except RegenerationCalledATool:
+            raise
         except Exception as e:  # noqa: BLE001 — a regen failure must not crash the turn
             logger.error("claim-screen regeneration failed: %s", e)
             return None
@@ -12598,10 +12723,17 @@ class ConversationRouter(RouterInterface):
         question = question_text(messages)
         corrective = Message(role=MessageRole.USER,
                              content=local_state_correction_note(marker, question))
+        # The note for a regeneration asked with the turn's tools.
+        tools_note = Message(role=MessageRole.USER,
+                             content=local_state_correction_note(
+                                 marker, question, tools_offered=True))
         try:
             with glass.calling("state_claim_screen_regeneration"):
-                regen = self._llm.chat(
-                    self._ahead_of_the_question(messages, corrective))
+                regen = self._regeneration_reply(
+                    messages, corrective, screen="state_claim_screen",
+                    with_tools=tools_note)
+        except RegenerationCalledATool:
+            raise
         except Exception as e:  # noqa: BLE001 — a regen failure must not crash the turn
             logger.error("state-claim-screen regeneration failed: %s", e)
             return None
@@ -12689,13 +12821,20 @@ class ConversationRouter(RouterInterface):
         with neither, the note asserts no capability and invites no denial.
         The browser streamer passes both, as the freeform path does."""
         tool = offer_action_tool(marker) or offer_action_tool(draft)
+        capability = self._true_capability_sentence(tool)
         corrective = Message(role=MessageRole.USER,
+                             content=model_offer_correction_note(capability))
+        # The note for a regeneration asked with the turn's tools.
+        tools_note = Message(role=MessageRole.USER,
                              content=model_offer_correction_note(
-                                 self._true_capability_sentence(tool)))
+                                 capability, tools_offered=True))
         try:
             with glass.calling("model_offer_screen_regeneration"):
-                regen = self._llm.chat(
-                    self._ahead_of_the_question(messages, corrective))
+                regen = self._regeneration_reply(
+                    messages, corrective, screen="model_offer_screen",
+                    with_tools=tools_note)
+        except RegenerationCalledATool:
+            raise
         except Exception as e:  # noqa: BLE001 — a regen failure must not crash the turn
             logger.error("model-offer-screen regeneration failed: %s", e)
             return None
@@ -12752,8 +12891,10 @@ class ConversationRouter(RouterInterface):
                              content=capability_grounding_note(marker))
         try:
             with glass.calling("capability_screen_regeneration"):
-                regen = self._llm.chat(
-                    self._ahead_of_the_question(messages, corrective))
+                regen = self._regeneration_reply(
+                    messages, corrective, screen="capability_screen")
+        except RegenerationCalledATool:
+            raise
         except Exception as e:  # noqa: BLE001 — a regen failure must not crash the turn
             logger.error("capability-screen regeneration failed: %s", e)
             return None
@@ -12882,10 +13023,22 @@ class ConversationRouter(RouterInterface):
                 if is_claimed_reach(phrase) else
                 capability_denial_correction_note(phrase, dispatched=dispatched))
         corrective = Message(role=MessageRole.USER, content=note)
+        # The note for a regeneration asked with the turn's tools: the denial
+        # note says the reading can be taken now; a claimed reach is told the
+        # turn's fact as before (the reach reading already counts the tools).
+        tools_note = Message(role=MessageRole.USER,
+                             content=(claimed_reach_correction_note(phrase, reach)
+                                      if is_claimed_reach(phrase) else
+                                      capability_denial_correction_note(
+                                          phrase, dispatched=dispatched,
+                                          tools_offered=True)))
         try:
             with glass.calling("capability_denial_screen_regeneration"):
-                regen = self._llm.chat(
-                    self._ahead_of_the_question(messages, corrective))
+                regen = self._regeneration_reply(
+                    messages, corrective, screen="capability_denial_screen",
+                    with_tools=tools_note)
+        except RegenerationCalledATool:
+            raise
         except Exception as e:  # noqa: BLE001 — a regen failure must not crash the turn
             logger.error("capability-denial-screen regeneration failed: %s", e)
             return None
@@ -12960,8 +13113,10 @@ class ConversationRouter(RouterInterface):
         corrective = Message(role=MessageRole.USER, content=scope_grounding_note())
         try:
             with glass.calling("refusal_screen_regeneration"):
-                regen = self._llm.chat(
-                    self._ahead_of_the_question(messages, corrective))
+                regen = self._regeneration_reply(
+                    messages, corrective, screen="refusal_screen")
+        except RegenerationCalledATool:
+            raise
         except Exception as e:  # noqa: BLE001 — a regen failure must not crash the turn
             logger.error("refusal-screen regeneration failed: %s", e)
             return None

@@ -530,22 +530,10 @@ class ACallThatRanNothingIsToldAsThePanelTellsIt(unittest.TestCase):
 CHAT_CALLERS = {
     "_try_llm_freeform": "the first reply: its name is set before anything "
                          "reads it, and it is delivered as the client wrote it",
-    "_regenerate_without_claim": "a screen's regeneration: returned only "
-                                 "through _accepted_regeneration",
-    "_regenerate_without_state_claim": "a screen's regeneration: returned only "
-                                       "through _accepted_regeneration",
-    "_regenerate_without_selfoffer": "a screen's regeneration: returned only "
-                                     "through _accepted_regeneration",
-    "_regenerate_with_capability_grounding": "a screen's regeneration: "
-                                             "returned only through "
-                                             "_accepted_regeneration",
-    "_regenerate_without_refusal": "a screen's regeneration: returned only "
-                                   "through _accepted_regeneration",
-    "_regenerate_without_denial": "a screen's regeneration: returned only "
-                                  "through _accepted_regeneration",
-    "_screen_and_correct_request_fit": "a procedure's regeneration: its "
-                                       "code-owned reply is accepted through "
-                                       "_accepted_regeneration",
+    "_regeneration_reply": "every screen's regeneration asks through it; its "
+                           "reply goes back to the regeneration that asked, "
+                           "which returns it only through "
+                           "_accepted_regeneration",
     "_try_system_map": "the system map: its synthesis gate refuses a reply "
                        "whose ladder was spent, and the live data is served",
     "_synthesize_tool_result": "the tool route's synthesis: the same gate, and "
@@ -558,6 +546,14 @@ def _is_chat_call(node):
             and node.func.attr == "chat"
             and isinstance(node.func.value, ast.Attribute)
             and node.func.value.attr == "_llm")
+
+
+def _is_regeneration_reply_call(node):
+    """The one helper a screen's regeneration asks chat() through."""
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "_regeneration_reply"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "self")
 
 
 def _chat_callers(source):
@@ -581,15 +577,21 @@ def _returned(expr):
 def _regeneration_returns(source):
     """Each return of a _regenerate_* function that can hand back a chat()
     reply (or anything read from it) other than as an argument of
-    self._accepted_regeneration: [(function, line)]."""
+    self._accepted_regeneration: [(function, line)]. A reply is a name bound
+    from self._llm.chat or from self._regeneration_reply, the helper every
+    regeneration asks through; a _regenerate_* function that binds none is
+    a problem too, so the census never passes by reading nothing."""
     problems = []
     for node in ast.walk(ast.parse(source)):
         if not (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
                 and node.name.startswith("_regenerate_")):
             continue
         replies = {target.id for sub in ast.walk(node) if isinstance(sub, ast.Assign)
-                   and _is_chat_call(sub.value)
+                   and (_is_chat_call(sub.value)
+                        or _is_regeneration_reply_call(sub.value))
                    for target in sub.targets if isinstance(target, ast.Name)}
+        if not replies:
+            problems.append((node.name, "no reply read"))
         for ret in (sub for sub in ast.walk(node) if isinstance(sub, ast.Return)):
             if ret.value is None:
                 continue
@@ -606,13 +608,13 @@ def _regeneration_returns(source):
 
 
 class EveryReplyOfTheClientIsAccountedFor(unittest.TestCase):
-    """The router's chat() callers are the classified ten, and a screen's
+    """The router's chat() callers are the classified four, and a screen's
     regeneration reaches the turn only through _accepted_regeneration, the one
     place a regeneration's code-owned name is read."""
 
     SOURCE = Path(router_module.__file__).read_text(encoding="utf-8")
 
-    def test_the_callers_of_chat_are_the_classified_ten(self):
+    def test_the_callers_of_chat_are_the_classified_four(self):
         self.assertEqual(_chat_callers(self.SOURCE), set(CHAT_CALLERS))
 
     def test_no_regeneration_returns_a_replys_text_but_through_the_one_reader(self):

@@ -192,9 +192,11 @@ def test_the_state_corrective_is_written_for_the_persons_question(
     subjects: list[str] = []
     original = router_module.local_state_correction_note
 
-    def recording(marker, subject_text=""):
+    def recording(marker, subject_text="", **kw):
         subjects.append(subject_text)
-        return original(marker, subject_text)
+        return original(marker, subject_text, **kw)
     monkeypatch.setattr(router_module, "local_state_correction_note", recording)
     router._regenerate_without_state_claim(messages, "disk usage")
-    assert subjects == [QUESTION], [s[:48] for s in subjects]
+    # The corrective, and its form for a regeneration asked with the turn's
+    # tools: both are written for the person's question.
+    assert subjects == [QUESTION, QUESTION], [s[:48] for s in subjects]
