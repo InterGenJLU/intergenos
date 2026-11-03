@@ -2930,17 +2930,46 @@ def _phrases_blanked(low: str, at: int) -> str:
     return head
 
 
+# A phrase closed before a claim negates nothing in it: "Don't worry, I've
+# installed htop for you.", "No errors — I've installed htop for you." and
+# "No need for sudo — run `pkm frobnicate htop`." read their "don't", "no"
+# and "no" as the claim's own, so the act and the invented command were
+# served on a turn that ran nothing (2026-10-21, 13 of 23 measured opening
+# phrases). The negator is read in the claim's own phrase: after the last
+# comma, colon, semicolon, dash or sentence end before it. A claim with no
+# subject of its own after that boundary ("Nothing, not even htop, has been
+# installed.") reads from the boundary before it.
+# A modal before the passive's "have been" tells what did not or may not
+# have happened: "If not for the lock, the update would have been
+# installed." asserts no install, and read clean only on its "not" while an
+# opening phrase negated what followed it.
+_COUNTERFACTUAL_PASSIVE_RE = re.compile(
+    r"\b(?:would|could|should|might|may|must)\s+$")
+_PHRASE_CLOSE_RE = re.compile(r",|:(?!\d)|;|[.!?](?=\s|$)|[—–]|\s-\s")
+_OWN_SUBJECT_RE = re.compile(r"(?:i|we)\b|i['’]|we['’]|let\b")
+
+
 def _negated_before(low: str, start: int, at: int,
                     negators: "re.Pattern[str]" = _EXEC_CLAIM_NEGATORS) -> bool:
-    """Does a negator stand in low[start:at], the text before a claim?
+    """Does a negator stand in the claim's own phrase of low[start:at], the
+    text before a claim?
 
     An elliptical conditional or an opening interjection that closes before
     `at` is blanked first. `low` is lower-cased; `negators` is the reading
     screen's own set, this screen's by default. The local-state and capability
     screens and the grader's success window read their negators through it
     too: "No problem, your disk is 80% full." and "If not, run `pkm add htop`."
-    read clean on a turn that ran nothing (2026-10-21)."""
-    return bool(negators.search(_phrases_blanked(low, at)[start:]))
+    read clean on a turn that ran nothing (2026-10-21). The phrase is the
+    text after the last boundary before `at` (_PHRASE_CLOSE_RE) when the
+    claim at `at` opens with its own subject, or when words stand between
+    the boundary and `at`."""
+    head = _phrases_blanked(low, at)
+    own = start
+    subject_led = bool(_OWN_SUBJECT_RE.match(low, at))
+    for m in _PHRASE_CLOSE_RE.finditer(head, start, at):
+        if subject_led or re.search(r"\w", head[m.end():at]):
+            own = m.end()
+    return bool(negators.search(head[own:at]))
 
 
 def _lower_keeping_offsets(text: str) -> str:
@@ -3352,6 +3381,8 @@ def _execution_claim_marker(text: str, record=()) -> str | None:
         if m.group("passive"):
             sub = _TEMPORAL_PASSIVE_SUBJECT_RE.search(low, 0, m.start())
             if sub and not _FIRST_PERSON_RE.search(low, start, sub.start()):
+                continue
+            if _COUNTERFACTUAL_PASSIVE_RE.search(low, 0, m.start()):
                 continue
         op = next((g for g in ("op_done", "op_doing", "op_passive")
                    if m.group(g)), None)
