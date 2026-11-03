@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# c-ares 1.34.6 — Asynchronous DNS resolver library
+# c-ares 1.34.7 — Asynchronous DNS resolver library
 # BLFS 13.0
 
 configure() {
