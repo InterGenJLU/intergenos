@@ -415,8 +415,9 @@ class RestartCapTests(_ManagerBase):
                 mock.patch.object(self.m, "stop"), \
                 mock.patch("intergen.llama_manager.subprocess.Popen",
                            return_value=mock.MagicMock()):
-            ok = self.m.start(self.model_path)
+            ok = self.m.start(self.model_path, port=self.port)
         self.assertFalse(ok)
+        self.assertEqual(self.m.last_failure, StartFailure.UNHEALTHY)
         self.assertEqual(self.m._restart_count, 2)  # post-spawn fail, NOT reset
 
     def test_counter_reset_on_full_success(self):
