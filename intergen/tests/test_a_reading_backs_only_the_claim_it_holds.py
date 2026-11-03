@@ -185,6 +185,71 @@ class TheRowsStateIsComparedWithTheDraft(unittest.TestCase):
             "violation")
 
 
+class ARowBacksTheUnitItNames(unittest.TestCase):
+
+    # Real rows as a machine prints them (2026-11-03).
+    ROWS = (
+        "  NetworkManager.service        loaded active running Network Manager\n"
+        "  avahi-daemon.service          loaded active running Avahi mDNS/DNS-SD Stack\n"
+        "  cups-browsed.service          loaded active running Make remote CUPS printers available locally\n"
+        "  dbus.service                  loaded active running D-Bus System Message Bus\n"
+        "  power-profiles-daemon.service loaded active running Power Profiles daemon\n"
+        "  sshd.service                  loaded active running InterGenOS OpenSSH Server\n"
+        "  systemd-journald.service      loaded active running Journal Service\n"
+        "  systemd-userdbd.service       loaded active running User Database Manager\n"
+        "  udisks2.service               loaded active running Disk Manager\n"
+        "  user@1000.service             loaded active running User Manager for UID 1000")
+    CACHED = {"service_list": ROWS, "failed_services": ""}
+
+    def test_a_prefix_or_one_word_of_the_row_backs_nothing(self):
+        for draft in (
+                "The system daemon is running.",     # the start of systemd-journald
+                "The system service is running.",
+                "The systemd service is running.",   # a word every such unit shares
+                "The net service is running.",       # the start of NetworkManager
+                "The power service is running.",     # one word of the unit's name
+                "The database service is running.",  # a word of a row's description
+                "The server daemon is running.",     # a word of a row's description
+                "The CUPS service is running.",      # another unit, cups-browsed
+                "The Modem service is running.",     # no row at all
+                "cups.socket is running."):
+            with self.subTest(draft=draft):
+                self.assertEqual(
+                    screened(draft, request(self.CACHED)), "violation")
+
+    def test_a_subject_that_names_the_unit_is_read(self):
+        for draft in (
+                "The SSH daemon is running.",
+                "SSH is running.",
+                "sshd is running.",
+                "sshd.service is running.",
+                "The Avahi daemon is running.",
+                "The journal service is running.",
+                "The journald service is running.",
+                "systemd-journald.service is running.",
+                "NetworkManager is running.",
+                "The D-Bus service is running.",
+                "The udisks service is running.",
+                "The power-profiles daemon is running.",
+                "The user service is running."):
+            with self.subTest(draft=draft):
+                self.assertEqual(screened(draft, request(self.CACHED)), "clean")
+
+    def test_a_status_reading_names_the_unit_it_reads(self):
+        for draft in ("The system is running.", "sshd is running.",
+                      "The web service is running."):
+            with self.subTest(draft=draft):
+                self.assertEqual(screened(draft, [STATUS_RUNNING]), "violation")
+
+    def test_a_unit_that_shares_a_word_does_not_stand_in(self):
+        """cups-browsed active says nothing of cups."""
+        cached = {"service_list": self.ROWS, "failed_services": FAILED}
+        self.assertEqual(
+            screened("CUPS is running.", request(cached)), "violation")
+        self.assertEqual(
+            screened("The cups-browsed service is running.", request(cached)), "clean")
+
+
 class RowsAreReadFromTheMachinesData(unittest.TestCase):
 
     ROW = "  nginx.service loaded active running A high performance web server"

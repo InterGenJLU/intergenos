@@ -4650,16 +4650,17 @@ _STATE_RUN_READING_RE = re.compile(
 # currently active and running." was regenerated into "I have not read the
 # current state of this machine" (2026-11-03). A row reads the unit it names,
 # never every subject its text happens to contain, so the draft must name the
-# unit (its name, the start of its name or a word of its description); a
-# service it does not name ("the service") stays unread. The machine's own
-# health is read where the request holds the failed-unit reading, the system
-# map's block labelled with the command it ran, unless the block says it has
-# read nothing yet.
+# unit whole (_names_unit): "The net service" on NetworkManager, "The system
+# daemon" on systemd-journald and "The database service" on a row whose
+# description holds the word name no unit, and a service it does not name ("the
+# service") stays unread. The machine's own health is read where the request
+# holds the failed-unit reading, the system map's block labelled with the
+# command it ran, unless the block says it has read nothing yet.
 _STATE_UNIT_ROW_RE = re.compile(
     r"^[\s●○*×]*(?P<unit>[\w@:.\\-]+?)\.(?P<kind>service|socket|timer|mount|"
     r"target|path|slice|scope)\s+(?:loaded|not-found|masked|error|"
     r"bad-setting)\s+(?P<active>active|inactive|failed|activating|deactivating|"
-    r"reloading|maintenance)\s+\S+(?P<description>[^\n]*)$",
+    r"reloading|maintenance)\s+\S+[^\n]*$",
     re.IGNORECASE | re.MULTILINE)
 # A row or a block is a reading only in the machine's own data: the one message
 # the system map hands the model under this lead, each block under the label the
@@ -5496,8 +5497,7 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
             if _STATE_VERB_NEGATED_RE.search(verb):
                 up = not up
             held, opposed = _run_state_read(
-                m.groupdict().get("subject"), m.groupdict().get("service"),
-                up, context)
+                m.groupdict().get("subject"), up, context)
             if held:
                 continue
             said = " ".join(clause.split()).strip(" -*•")[:80]
@@ -5609,28 +5609,68 @@ def _machine_state_read(up: bool, context) -> "tuple[bool, str | None]":
     return False, _row_says(row) if row else None
 
 
-def _run_state_read(subject: "str | None", service: "str | None", up: bool,
+def _subject_word(subject: str) -> str:
+    """The subject's own name, its generic words and its separators dropped."""
+    return re.sub(r"[-_.]", "", "".join(
+        w for w in re.findall(r"[\w@-]+", subject.lower())
+        if w not in _STATE_UNIT_SUBJECT_GENERIC))
+
+
+def _names_unit(word: str, service: "str | None", unit: str, kind: str) -> bool:
+    """Does the draft's subject name this unit, whole? A full unit name is compared
+    as written ("cups.socket" is not a row of cups.service). Otherwise the word is
+    the unit's name, its template's (getty for getty@tty1), either without the
+    systemd- and -daemon a name carries, with the d of a daemon's name or a
+    version's digits on one side (ssh for sshd, udisks for udisks2)."""
+    unit = unit.lower()
+    if service:
+        return service.lower() == f"{unit}.{kind.lower()}"
+    if not word:
+        return False
+    forms = set()
+    for name in (unit, unit.split("@", 1)[0]):
+        for form in (name, re.sub(r"^systemd-|-daemon$", "", name)):
+            forms.add(re.sub(r"[-_.]", "", form))
+    return (word in forms or f"{word}d" in forms
+            or (word.endswith("d") and word[:-1] in forms)
+            or word in {f.rstrip("0123456789") for f in forms})
+
+
+def _status_names(word: str, service: "str | None", section: str, only: bool) -> bool:
+    """Does a status reading read this subject? Its section's first unit name is
+    the unit it reads; a section with no unit name reads the word it holds whole. A
+    subject with no name of its own ("the service") is read only when the request
+    holds this one reading."""
+    named = _STATE_UNIT_RE.search(section)
+    if named:
+        unit, _, kind = named.group(0).rpartition(".")
+        if not word and not service:
+            return only
+        return _names_unit(word, service, unit, kind)
+    if not word:
+        return only and not service
+    return word in {re.sub(r"[-_.]", "", w) for w in re.findall(r"[\w@-]+", section)}
+
+
+def _run_state_read(subject: "str | None", up: bool,
                     context=()) -> "tuple[bool, str | None]":
     """(does a reading of the request hold this claim, the reading that opposes
     it). A row reads the unit it names, a status line the unit before it; any one
     that names the subject and says otherwise stands against the rest."""
     if subject is None or _STATE_MACHINE_SUBJECT_RE.fullmatch(subject.strip()):
         return _machine_state_read(up, context)
-    last = subject.lower().split()[-1]
-    words = [w for w in re.findall(r"[\w@-]+", subject.lower())
-             if w not in _STATE_UNIT_SUBJECT_GENERIC]
+    word = _subject_word(subject)
+    service = subject.lower() if _STATE_UNIT_RE.fullmatch(subject) else None
     held, opposed = False, None
-    for section, active in _status_sections(context):
-        if last in section:
+    sections = list(_status_sections(context))
+    for section, active in sections:
+        if _status_names(word, service, section, len(sections) == 1):
             if _holds(up, active):
                 held = True
             else:
                 opposed = opposed or f"{subject.lower()} is {active}"
     for row in _unit_rows(context):
-        unit = row.group("unit").lower()
-        described = re.findall(r"[\w@-]+", row.group("description").lower())
-        if any(w == unit or (len(w) >= 3 and unit.startswith(w))
-               or w in described for w in words):
+        if _names_unit(word, service, row.group("unit"), row.group("kind")):
             if _holds(up, row.group("active")):
                 held = True
             else:
