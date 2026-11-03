@@ -9745,6 +9745,10 @@ class ConversationRouter(RouterInterface):
                                    kind="code",
                                    renderer=("gate_refusal" if words
                                              else "honest_handoff")))
+        content_answer = self._content_result_route(
+            display, call, tool_result, source="explain_offer_run")
+        if content_answer is not None:
+            return content_answer
         # Synthesize (template first for run_command, LLM fallback) — same shape as
         # the P1/P2 paths. A write_file success synthesizes from the tool's own
         # result ("Wrote N bytes to <path>"), which is TRUE — it executed + gated.
@@ -9762,6 +9766,7 @@ class ConversationRouter(RouterInterface):
                 tool_result.model_summary or tool_result.content,
                 raw_output=tool_result.content,
                 success=tool_result.success,
+                tool_result=tool_result,
             )
             used_llm = True
             response, fallbacks = self._screen_synthesis(
@@ -10683,6 +10688,10 @@ class ConversationRouter(RouterInterface):
             call, tool_result = self._execute_tool_for_intent(
                 match.tool_name, asked, barrier_read=barrier_read
             )
+            content_answer = self._content_result_route(
+                user_input, call, tool_result, source="keyword")
+            if content_answer is not None:
+                return content_answer
             # A COMMAND THAT RAN AND FAILED IS TOLD BY WHAT ITS FAILURE MEANS,
             # through the same synthesis and screens as one that succeeded, as
             # the staged-action path and the panel's tool route tell it. Served
@@ -10719,6 +10728,7 @@ class ConversationRouter(RouterInterface):
                         tool_result.model_summary or tool_result.content,
                         raw_output=tool_result.content,
                         success=tool_result.success,
+                        tool_result=tool_result,
                     )
                     used_llm = True
                     response, fallbacks = self._screen_synthesis(
@@ -10950,6 +10960,10 @@ class ConversationRouter(RouterInterface):
         if not asked:
             return RouteResult(handled=False)
         call, tool_result = self._execute_tool_for_intent("run_command", asked)
+        content_answer = self._content_result_route(
+            user_input, call, tool_result, source="keyword")
+        if content_answer is not None:
+            return content_answer
         if tool_result and tool_result.success:
             response = self._template_synthesis(
                 asked, tool_result.content, "run_command",
@@ -10962,6 +10976,7 @@ class ConversationRouter(RouterInterface):
                     tool_result.model_summary or tool_result.content,
                     raw_output=tool_result.content,
                     success=tool_result.success,
+                tool_result=tool_result,
                 )
                 used_llm = True
                 response, fallbacks = self._screen_synthesis(
@@ -11014,6 +11029,11 @@ class ConversationRouter(RouterInterface):
             call, tool_result = self._execute_tool_for_intent(
                 match.tool_name, user_input
             )
+            content_answer = self._content_result_route(
+                user_input, call, tool_result, source="semantic",
+                confidence=match.score)
+            if content_answer is not None:
+                return content_answer
             if tool_result and tool_result.success:
                 response = self._template_synthesis(
                     user_input, tool_result.content, match.tool_name,
@@ -11027,6 +11047,7 @@ class ConversationRouter(RouterInterface):
                         tool_result.model_summary or tool_result.content,
                         raw_output=tool_result.content,
                         success=tool_result.success,
+                        tool_result=tool_result,
                     )
                     used_llm = True
                     response, fallbacks = self._screen_synthesis(
@@ -11355,6 +11376,13 @@ class ConversationRouter(RouterInterface):
                             renderer="gate_refusal"),
                     )
 
+            for _tc, _tr in zip(tool_calls, tool_results):
+                content_answer = self._content_result_route(
+                    user_input, _tc, _tr, source="llm_tools", used_llm=True)
+                if content_answer is not None:
+                    return dataclasses.replace(
+                        content_answer, tool_calls=tool_calls,
+                        tool_results=tool_results)
             if len(tool_calls) == len(tool_results) == 1:
                 reading = render_system_reading(user_input, tool_calls[0], tool_results[0])
                 if reading is not None:
@@ -11461,6 +11489,7 @@ class ConversationRouter(RouterInterface):
                         tool_results[0].model_summary or tool_results[0].content,
                         raw_output=tool_results[0].content,
                         success=tool_results[0].success,
+                        tool_result=tool_results[0],
                     )
                     # This branch runs the fast-path summarizer, so it inherits
                     # that lane's screen: when the synthesis is rejected the
@@ -11468,6 +11497,22 @@ class ConversationRouter(RouterInterface):
                     _renderer = self._synth_renderer(True)
                 tok_p = getattr(self._llm, '_last_prompt_tokens', 0)
                 tok_c = getattr(self._llm, '_last_completion_tokens', 0)
+            # Keep the result's reason authoritative if a caller reaches the
+            # continuation without the earlier content answer.
+            for _tc, _tr in zip(tool_calls, tool_results):
+                if self._content_result_answer(_tr) is not None:
+                    reason = self._synthesis_rejection_reason(
+                        synthesis, response_text, user_input,
+                        raw_output=_tr.content, tool_result=_tr)
+                    glass.emit("model", "tool_synthesis_gate", detail={
+                        "tool": _tr.name, "verdict": reason or "pass"})
+                    content_answer = self._content_result_route(
+                        user_input, _tc, _tr, source="llm_tools", used_llm=True)
+                    if content_answer is not None:
+                        return dataclasses.replace(
+                            content_answer, tool_calls=tool_calls,
+                            tool_results=tool_results)
+
             # The draft the offer below is decided from, read before a screen
             # can rewrite the answer, with the verdict of the text it serves.
             # A synthesis comes back only when it passed the agentic gate, and
@@ -14293,6 +14338,51 @@ class ConversationRouter(RouterInterface):
         return None
 
     @staticmethod
+    def _content_result_answer(result: ToolResult | None) -> str | None:
+        """Answer withheld content and empty-page snippets from their own data."""
+        if result is None:
+            return None
+        if (getattr(result, "blocked", False) is True
+                or ((getattr(result, "executed", True) is False
+                     or getattr(result, "refusal", ""))
+                    and getattr(result, "success", True) is False)):
+            return None
+        if getattr(result, "content_withheld", False) is True:
+            reason = getattr(result, "withheld_reason", "")
+            if not isinstance(reason, str) or not reason.strip():
+                reason = "No reason was supplied."
+            failed = ("The tool reported a failure. "
+                      if getattr(result, "success", True) is False else "")
+            return f"{failed}The returned content was withheld. {reason}"
+        if (getattr(result, "name", "") == "web_search"
+                and getattr(result, "success", False) is True):
+            page = _web_page_details(result.content)
+            snippets = _web_search_snippets(result.content)
+            if page is not None and not page[1] and snippets:
+                excerpt = snippets[:1200].rstrip()
+                if len(snippets) > 1200:
+                    excerpt += "…"
+                return ("The page returned no readable text. "
+                        f"From the search snippets:\n{excerpt}\n\nSource: {page[0]}")
+        return None
+
+    def _content_result_route(self, user_input: str, call: ToolCall | None,
+                              result: ToolResult | None, *, source: str,
+                              confidence: float = 1.0,
+                              used_llm: bool = False) -> RouteResult | None:
+        text = self._content_result_answer(result)
+        if text is None:
+            return None
+        self._append_history(user_input, text)
+        return RouteResult(
+            text=text, source=source, handled=True,
+            full_output=result.content, tool_calls=[call] if call else [],
+            tool_results=[result], confidence=confidence, used_llm=used_llm,
+            answer_linkage=AnswerLinkage(
+                kind="code", tool=result.name, call_id=result.call_id,
+                renderer="tool_content"))
+
+    @staticmethod
     def _template_synthesis(user_input: str, output: str,
                             tool_name: str | None = None, *,
                             executed_command: str | None = None,
@@ -15203,7 +15293,8 @@ class ConversationRouter(RouterInterface):
     def _synthesize_tool_result(self, user_input: str, tool_name: str,
                                 tool_output: str,
                                 raw_output: str | None = None,
-                                success: bool | None = None) -> str:
+                                success: bool | None = None, *,
+                                tool_result: ToolResult | None = None) -> str:
         """Use LLM to synthesize a natural response from tool output.
 
         THE SUMMARIZER IS NOT TRUSTED BLIND. This is the fast-path lane's
@@ -15238,6 +15329,10 @@ class ConversationRouter(RouterInterface):
         answer.
         """
         self._last_synthesis_rejection = None
+        content_answer = self._content_result_answer(tool_result)
+        if content_answer is not None:
+            self._last_synthesis_rejection = "tool_content_reason"
+            return content_answer
         sanitized = sanitize_output(tool_output)
         instruction = ("Synthesize a clear, concise response for the user.\n"
                        "RULES:\n" + self._llm._SYNTHESIS_RULES)
@@ -15304,7 +15399,8 @@ class ConversationRouter(RouterInterface):
 
         reason = self._synthesis_rejection_reason(
             response, text, user_input,
-            raw_output=raw_output if raw_output is not None else tool_output)
+            raw_output=raw_output if raw_output is not None else tool_output,
+            tool_result=tool_result)
         if page is not None and not page[1] and not snippets:
             reason = "web_page_unavailable"
         elif page is not None and not reason:
@@ -15335,6 +15431,10 @@ class ConversationRouter(RouterInterface):
             "tool": tool_name, "reason": reason, "raw": text})
         logger.warning("Tool-synthesis rejected (%s) for %s — answering from "
                        "the tool's own output", reason, tool_name)
+        if reason == "tool_content_reason":
+            content_answer = self._content_result_answer(tool_result)
+            assert content_answer is not None
+            return content_answer
         if reason == "web_page_unavailable" and page is not None:
             return f"The page returned no readable text; the link is {page[0]}"
         if reason == "web_link_only" and page is not None:
@@ -15427,10 +15527,12 @@ class ConversationRouter(RouterInterface):
 
     def _synthesis_rejection_reason(self, response, text: str,
                                     user_input: str,
-                                    raw_output: str | None = None) -> str:
+                                    raw_output: str | None = None, *,
+                                    tool_result: ToolResult | None = None) -> str:
         """Why this synthesis must not be served, or "" to serve it.
 
-        Three readings, no new judgment of its own:
+        A content result's own reason must remain intact. The existing
+        completion and quality readings then apply unchanged:
           * the completion-boundary corruption screen already flagged the
             generation (its flags ride on the response, and until this change
             nothing on this lane looked at them);
@@ -15442,6 +15544,9 @@ class ConversationRouter(RouterInterface):
             chat(), so the gate has not seen the exact string this lane would
             serve.
         """
+        content_answer = self._content_result_answer(tool_result)
+        if content_answer is not None and text.strip() != content_answer.strip():
+            return "tool_content_reason"
         flags = list(getattr(response, "semantic_flags", None) or [])
         if flags and not self._is_traceable_enumeration(text, raw_output, flags):
             return "semantic_health:" + ",".join(flags)

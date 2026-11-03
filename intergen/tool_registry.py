@@ -2537,7 +2537,7 @@ class ToolRegistry:
         # error string, not outside text. (The scanner ALLOWs empty content, so an
         # empty result still short-circuits cleanly.)
         result_summary = result.content
-        content_withheld = False
+        content_withheld = getattr(result, "content_withheld", False) is True
         scan_ingress = self._scanner is not None and (
             external_handler is not None
             or (result.success and tool_name in INGRESS_TOOLS_V1)
@@ -2575,6 +2575,10 @@ class ToolRegistry:
                 r for r in (scan_record, untrusted_reason(ingress_verdict)) if r)
             if ingress_verdict.disposition is ScanDisposition.BLOCK:
                 content_withheld = True
+                result.content_withheld = True
+                result.withheld_reason = (
+                    "The content check blocked it "
+                    f"({ingress_verdict.reason}).")
                 user_outcome = f"{user_outcome}+ingress_blocked"
                 result_summary = (
                     f"Sentinel ingress-scan BLOCK: {ingress_shown}; "
@@ -2612,7 +2616,11 @@ class ToolRegistry:
                 # answer withholds it, an answer not known here included.
                 if choice not in REVIEW_APPROVALS:
                     content_withheld = True
+                    result.content_withheld = True
                     if choice in ("deny", "deny_conversation"):
+                        result.withheld_reason = (
+                            "You denied use of the flagged content "
+                            f"({ingress_verdict.reason}).")
                         user_outcome = f"{user_outcome}+ingress_flag_denied"
                         result_summary = (
                             f"Sentinel ingress-scan FLAG denied: {ingress_shown}; "
@@ -2625,6 +2633,9 @@ class ToolRegistry:
                             (NO_REVIEW_UI, "no review surface was available")
                             if review_callback is None
                             else review_not_decided(choice))
+                        result.withheld_reason = (
+                            "The flagged content was not approved for use: "
+                            f"{what} ({ingress_verdict.reason}).")
                         user_outcome = f"{user_outcome}+ingress_flag_{outcome}"
                         if flag_error is not None:
                             what = (f"{what}; {type(flag_error).__name__}: "

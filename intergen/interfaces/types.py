@@ -146,6 +146,11 @@ class ToolResult:
     # `executed` says. Empty for a call that ran and for the classifier's own
     # block, which `blocked` carries.
     refusal: str = ""
+    # A result may exist while its content is withheld after the tool ran.
+    # The withholding boundary declares its reason; readers do not infer it
+    # from the result's text or treat it as a failure to run the tool.
+    content_withheld: bool = False
+    withheld_reason: str = ""
 
 
 @dataclass
