@@ -4536,6 +4536,17 @@ _DESCRIPTION_GENERIC = frozenset({
     "about", "after", "before", "being", "could", "every", "other", "their",
     "there", "these", "those", "under", "using", "where", "which", "while",
     "would", "should", "system", "machine"})
+# The capability guard's own words for what the pkm subcommands it names are
+# for (capability_registry.build_system_capability_guard, and the same facts
+# told to the person by capability_facts_for_the_person). The guard is the
+# model's ground truth for these, so a draft that states one in its own plain
+# words ("I run `pkm sync` to refresh the index" for "refreshes the package
+# index") names a purpose the subcommand serves: a word of the guard's purpose
+# in any of its forms, as _purpose_is_served reads it.
+_GUARD_PURPOSE_OF_SUBCOMMAND = {
+    "sync": "refreshes the package index",
+    "upgrade": "upgrades every installed package that has a newer signed build",
+}
 _PURPOSE_MAX_WORDS = 12
 _PURPOSE_MARKER_RE = re.compile(r"^(\S+)((?: [a-z][a-z0-9-]*)*) \(to (.+)\)$")
 
@@ -4572,18 +4583,46 @@ def _content_words(text: str) -> "set[str]":
             if w not in _DESCRIPTION_GENERIC}
 
 
+def _word_root(word: str) -> str:
+    """`word` without an inflection ending, kept at four letters or more:
+    "refreshes" reads as "refresh", "installed" as "install"."""
+    for ending in ("ing", "es", "ed", "s"):
+        if word.endswith(ending) and len(word) - len(ending) >= 4:
+            return word[:-len(ending)]
+    return word
+
+
+def _guard_purpose(tool: str, words: "list[str]") -> str:
+    """The guard's stated purpose of the pkm subcommand `words` names first,
+    by its name or by a name the surface records for it, or ""."""
+    if tool != "pkm" or not words:
+        return ""
+    subcommands = (_tool_surface().get(tool) or {}).get("subcommands") or {}
+    first = words[0]
+    name = first if first in subcommands else next(
+        (n for n, spec in subcommands.items()
+         if first in (spec.get("aliases") or [])), first)
+    return _GUARD_PURPOSE_OF_SUBCOMMAND.get(name, "")
+
+
 def _purpose_is_served(tool: str, purpose: str, words: "list[str]" = (),
                        description: str = "") -> bool:
     """True when `purpose` names something `tool` does: a word of its registry
     phrase (as a word start, so "installed" counts for "install"), a package
-    word its subcommands act on (in the purpose or the command's own words), or
-    a word of the named subcommand's description."""
+    word its subcommands act on (in the purpose or the command's own words), a
+    word of the capability guard's stated purpose of the named subcommand in
+    any of its forms ("refresh" for "refreshes"), or a word of the named
+    subcommand's description."""
     low = " ".join([*words, purpose]).lower()
     phrase = re.findall(r"[a-z]{4,}", (_registry_phrase(tool) or "").lower())
     if any(re.search(r"\b" + re.escape(w.rstrip("s")), low)
            for w in phrase if w != "and"):
         return True
     if _PACKAGE_PURPOSE_RE.search(low) is not None:
+        return True
+    guard = _guard_purpose(tool, list(words))
+    if any(re.search(r"\b" + re.escape(_word_root(w)), purpose.lower())
+           for w in _content_words(guard)):
         return True
     return bool(_content_words(purpose) & _content_words(description))
 
