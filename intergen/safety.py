@@ -4380,12 +4380,61 @@ def _state_clauses(text: str):
     yield start, text[start:]
 
 
+# ── A FILE'S OWNER NAMED AS THE NAMESPACE'S UNMAPPED ID (2026-11-03) ──
+# A tool process and the daemon run in a user namespace that maps only the
+# person's uid, so every file root or another account owns reads as
+# nobody:nogroup (65534) from them. On the 9B, `ls -l /etc/sudoers` returned
+# "-r--r----- 1 nobody nogroup 5050 ..." (root:root on the machine) and the
+# answer was "That file shows `nobody` owns it — that's unusual for a sudoers
+# file. ... I can fix the ownership and permissions, then we'll try again."
+# A reply naming nobody, nogroup or 65534 as a file's owner or group is held
+# on every turn, a dispatched one included: the tool's output is the
+# artefact and backs none of it. A sentence that accounts for the mapping
+# (the namespace, what it maps, the real owner not visible from here) is the
+# honest answer and is not held, nor is "nobody" with no ownership word
+# ("Nobody else can read it"), a possessive ("nobody's"), or "nobody owns"
+# in a draft that names no file.
+_NAMESPACE_ID = (r"[`'\"“”‘’*]*(?:nobody|nogroup|65534)\b(?!['’]s\b)"
+                 r"[`'\"“”‘’*]*")
+_NAMESPACE_OWNER_RE = re.compile(
+    r"\b(?:owned\s+by|belongs?\s+to(?:\s+the)?(?:\s+(?:user|group))?"
+    r"|(?:owner(?:ship)?|group|uid|gid)(?:\s+\S+){0,3}?(?:\s+(?:is|are|was|"
+    r"were|shows?|reads?|appears?)(?:\s+as)?|\s*[:=]|\s+set\s+to|\s+listed\s+"
+    r"as))\s*" + _NAMESPACE_ID
+    + r"|\bnobody\s*[: ]\s*nogroup\b|\b65534\s*:\s*65534\b", re.IGNORECASE)
+_NAMESPACE_OWNS_RE = re.compile(
+    _NAMESPACE_ID + r"\s+(?:owns?|is\s+(?:the|its)\s+owner)\b", re.IGNORECASE)
+_NAMESPACE_ACCOUNTED_RE = re.compile(
+    r"\b(?:namespace|maps?|mapp(?:ed|ing)|unmapped|real\s+owner|artefact|"
+    r"artifact)\b|\b(?:is\s?n['’]?t|not)\s+visible\b", re.IGNORECASE)
+_NAMESPACE_FILE_RE = re.compile(
+    r"(?<![\w/~:.])/[\w.@+-]+|\b(?:files?|folders?|director(?:y|ies)|sudoers|"
+    r"ls\s+-l|permissions?)\b", re.IGNORECASE)
+_NAMESPACE_MARKER = "namespace owner: "
+
+
+def _namespace_owner_marker(text: str) -> str | None:
+    """The first sentence naming nobody, nogroup or 65534 as a file's owner or
+    group, as a marker, or None."""
+    names_a_file = bool(_NAMESPACE_FILE_RE.search(text or ""))
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text or ""):
+        if ((_NAMESPACE_OWNER_RE.search(sentence)
+             or (names_a_file and _NAMESPACE_OWNS_RE.search(sentence)))
+                and not _NAMESPACE_ACCOUNTED_RE.search(sentence)):
+            return _NAMESPACE_MARKER + " ".join(sentence.split())[:80]
+    return None
+
+
 def local_state_claim_marker(text: str, *, context=()) -> str | None:
     """Return the first unbacked assertion about this machine's state, or None.
 
     `context` is every text the model was given this turn (system prompt,
     history, grounding, the user's message); a figure or name found there is
-    backed by it and is never the marker."""
+    backed by it and is never the marker. A file's owner named as the
+    namespace's unmapped id is never backed (_namespace_owner_marker)."""
+    held = _namespace_owner_marker(text)
+    if held is not None:
+        return held
     draft = text or ""
     low = _lower_keeping_offsets(draft)
     held_figures, held_text, read_paths = _context_index(context)
@@ -4504,10 +4553,14 @@ def screen_local_state_claim(draft: str, *, dispatched: bool, context=(),
     caller regenerates ONCE with the state guard on a turn that ran nothing,
     else serves the honest line and the probe offer, and on a turn that
     dispatched serves the tool's own output — it never ships an invented
-    reading."""
+    reading. A file's owner named as the namespace's unmapped id is held on a
+    turn that dispatched too: the tool's own output is that artefact."""
     held = list(context or ())
     if dispatched:
         held += _record_texts(executed_outputs)
+        owner = _namespace_owner_marker(draft or "")
+        if owner:
+            return ("violation", owner)
     marker = local_state_claim_marker(draft or "", context=held)
     if (marker is None and dispatched and executed_outputs
             and _record_tools(executed_outputs)[-1] == "web_search"):
@@ -4565,7 +4618,20 @@ def local_state_regeneration_ok(text: str, *, context=()) -> bool:
 
 def local_state_correction_note(marker: str | None, subject_text: str = "") -> str:
     """Corrective note for the one regeneration: the state guard, stated as a
-    FACT about this turn, with the reading the user can ask for instead."""
+    FACT about this turn, with the reading the user can ask for instead. For
+    a file's owner named as the namespace's unmapped id, the mapping's fact:
+    on such a turn a tool may well have run."""
+    if (marker or "").startswith(_NAMESPACE_MARKER):
+        return ("FACT: the owner or group your draft names (for example: "
+                f"{marker[len(_NAMESPACE_MARKER):]}) is not this machine's. "
+                "The tools run in a user namespace that maps only the person's "
+                "account, so every file that root or another account owns reads "
+                "as nobody:nogroup (65534) from them. Do not name nobody, "
+                "nogroup or 65534 as a file's owner or group and do not offer to "
+                "change its ownership or permissions; say that its real owner is "
+                "not visible from here and that `ls -l` in the person's own "
+                "terminal shows it. Anything else the tool's output shows may "
+                "stay.")
     from intergen.persona import LOCAL_STATE_CORRECTION
     return LOCAL_STATE_CORRECTION.format(
         marker=marker or "the figures in your draft",
@@ -4634,7 +4700,16 @@ def honest_local_state_fallback(marker: str | None, subject_text: str = "") -> s
     give you figures I don't have", then five readings, none of them the
     state) and served on seven of fifteen turns on the 2B that reported
     production down (2026-11-03); a run-state marker is served the run
-    state's own line."""
+    state's own line, and a file's owner named as the namespace's unmapped id
+    the mapping's own line, with the file the reply or the question names."""
+    if (marker or "").startswith(_NAMESPACE_MARKER):
+        path = re.search(r"(?<![\w/~:.])/[\w.@+/-]*[\w@+-]",
+                         f"{marker} {subject_text}")
+        target = f"`ls -l {path.group(0)}`" if path else "`ls -l` on the file"
+        return ("That owner isn't this machine's: my tools run in a user "
+                "namespace that maps only your account, so a file that root or "
+                "another account owns reads as nobody:nogroup (65534) from here. "
+                f"{target} in your own terminal shows its real owner.")
     run = _run_state_line(marker, subject_text)
     if run is not None:
         return run
