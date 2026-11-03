@@ -6,7 +6,7 @@
 # Not in BLFS — InterGenOS extra tier
 #
 # Full container runtime with Docker-compatible CLI.
-# Built with Go 1.26.4 using the project's Makefile.
+# Built with the in-tree go (packages/core/go) using the project's Makefile.
 # Dependencies (all shipped today in Track P):
 #   crun (OCI runtime), netavark + aardvark-dns (network),
 #   fuse-overlayfs (storage), catatonit (container init),

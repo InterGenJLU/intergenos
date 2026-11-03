@@ -35,7 +35,7 @@ source:
   sha256: 79daf78f1107b26c0252e979038215d86a937c2dee98232d28a88c61e3e4ff2a
 dependencies:
   build:
-  - go            # >= 1.25.5 (moby) + >= 1.25.0 (cli); our 1.26.4 passes both
+  - go            # >= 1.25.5 (moby) + >= 1.25.0 (cli); packages/core/go meets both
   - go-md2man     # man-page generation in moby/man + cli scripts/docs
   - pkgconf       # cgo lookup for libseccomp / libsystemd / libnftables / libapparmor
   - libseccomp    # cgo seccomp build tag

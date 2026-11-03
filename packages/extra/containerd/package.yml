@@ -20,7 +20,7 @@ source:
   sha256: b97780bde4b01ed3596b0b0c6f55bfb130794a3db4e6fe2e0fc9719244933945
 dependencies:
   build:
-  - go            # >= 1.24.3 required; our 1.26.4 passes
+  - go            # >= 1.24.3 required; packages/core/go meets it
   - go-md2man     # man-page generation
   - pkgconf       # cgo btrfs link
   - btrfs-progs   # /usr/include/btrfs/* for vendored btrfs CGO (same need as podman)

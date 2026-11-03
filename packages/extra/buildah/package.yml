@@ -14,7 +14,7 @@ source:
   sha256: d2bc03332c9f6ad5fcc210c68ad3190fe11d358214c88fb12a233f5045d5eddd
 dependencies:
   build:
-  - go            # go.mod declares go 1.25.9; the tree ships 1.26.4
+  - go            # go.mod declares go 1.25.9; packages/core/go meets that floor
   - go-md2man     # docs/*.1.md -> man pages, via `make -C docs`
   - pkgconf       # cgo pkg-config lookups for the libraries below
   - gpgme         # containers/image signature verification through cgo

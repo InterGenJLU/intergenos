@@ -6,7 +6,7 @@
 # Not in BLFS — InterGenOS extra tier
 #
 # Builds the go-md2man tool from the Go module proxy.
-# Requires Go 1.26.4 (already in-tree as packages/extra/go/).
+# Builds with the in-tree go (packages/core/go).
 # Produces a single binary: go-md2man.
 # Used by conmon, containers-common, and other packages to
 # generate man pages from markdown sources.

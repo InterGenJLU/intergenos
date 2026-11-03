@@ -14,7 +14,7 @@ source:
   sha256: 1eea9364e344c4d6cb398fac53bc387663d19690552003b43c75819e8bb55527
 dependencies:
   build:
-  - go            # go.mod declares go 1.25.7; the tree ships 1.26.4
+  - go            # go.mod declares go 1.25.7; packages/core/go meets that floor
   - go-md2man     # docs/*.1.md -> man pages
   - pkgconf
   - gpgme         # signature creation and verification through cgo

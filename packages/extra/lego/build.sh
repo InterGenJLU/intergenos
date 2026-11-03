@@ -54,7 +54,7 @@
 #
 # Vendor-tarball provenance: built locally via `go mod vendor` against
 # lego 5.0.2 source tree using the in-tree-bootstrapped go1.26.4
-# toolchain (matches packages/core/go/package.yml anchor). 13 top-level
+# toolchain (packages/core/go when the archive was made). 13 top-level
 # direct module deps; 92MB unpacked; 7.4MB after `xz -T 1` compression.
 # Built reproducibly with --sort=name + --owner=0 + --group=0 +
 # --numeric-owner + --mtime=@${SOURCE_DATE_EPOCH}; same flags as the

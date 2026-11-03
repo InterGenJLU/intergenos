@@ -28,11 +28,10 @@ that is the reproducibility cost we accept (see "Why commit" below).
 
 ## Toolchain note
 
-`tailscale`'s `go.mod` declares `go 1.26.6`. `packages/core/go` was bumped
-1.26.4 → 1.26.8 expressly to clear that floor; `build.sh` sets
-`GOTOOLCHAIN=local` so the build uses the in-tree go (1.26.8 ≥ 1.26.6)
-instead of fetching a toolchain over the network, and refuses to build with a
-go below the floor. `CGO_ENABLED=0` → fully static `tailscale` +
+`tailscale`'s `go.mod` declares `go 1.26.6`. `build.sh` sets
+`GOTOOLCHAIN=local` so the build uses the in-tree `packages/core/go` instead
+of fetching a toolchain over the network, and refuses to build with a go
+below the floor. `CGO_ENABLED=0` → fully static `tailscale` +
 `tailscaled` binaries.
 
 ## Daemon

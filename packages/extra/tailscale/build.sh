@@ -25,8 +25,8 @@
 # the module-cache lookup to vendor/ — never reaches proxy.golang.org.
 #
 # GOTOOLCHAIN=local: tailscale's go.mod declares `go 1.26.6`; pinning to local
-# forces the in-tree go (packages/core/go = 1.26.8, bumped from 1.26.4 expressly
-# to clear this floor — 1.26.8 >= 1.26.6, satisfied). CGO_ENABLED=0 →
+# forces the in-tree go (packages/core/go), and a go below that floor stops
+# the build instead of fetching a newer toolchain. CGO_ENABLED=0 →
 # fully-static binaries (no runtime libc dep).
 #
 # UPDATES: the package manager is the installer of record for both binaries.

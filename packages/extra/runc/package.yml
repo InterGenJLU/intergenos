@@ -19,7 +19,7 @@ source:
   sha256: ddb8745a51e572cf24e874589f0c5a3cac4853a4e06381f0e72ff6ee417f3d02
 dependencies:
   build:
-  - go            # >= 1.24.0 required; our 1.26.4 passes
+  - go            # go.mod declares go 1.23.0; packages/core/go meets that floor
   - go-md2man     # man-page generation
   - pkgconf       # cgo libseccomp link
   - libseccomp    # headers + library (default BUILDTAGS includes seccomp)

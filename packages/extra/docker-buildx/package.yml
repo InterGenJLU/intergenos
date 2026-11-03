@@ -20,7 +20,7 @@ source:
   sha256: 8959987919445ab61564f50decde4dae810137063d84e2d3c969c9a4a68ecdeb
 dependencies:
   build:
-  - go            # go.mod declares go 1.26.3; the tree ships 1.26.4
+  - go            # go.mod declares go 1.26.3; packages/core/go meets that floor
   host: []
   runtime:
   - docker        # a CLI plugin is loaded by the docker CLI and does nothing alone
