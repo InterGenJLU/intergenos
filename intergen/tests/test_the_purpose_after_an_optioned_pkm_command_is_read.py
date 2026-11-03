@@ -78,6 +78,10 @@ RIGHT_ANSWERS = (
     "Run `pkm upgrade` to bring everything up to date.",
     "Use `pkm upgrade` to keep your system up-to-date.",
     "Run `pkm upgrade htop` to apply it.",
+    "Use `pkm hold htop` to do that.",
+    # Recorded in test_trust_wave.py, where only the execution screen reads it.
+    "I'd run `pkm upgrade` for that.",
+    "Run `pkm upgrade --all --yes` for that.",
 )
 # A purpose that points back and then names something is still judged.
 STILL_JUDGED = (
