@@ -3753,7 +3753,8 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
 # Such a sentence gives an account of a result when the conversation's record
 # of what ran holds an output of the act the state reports reporting that
 # state: an install state the output of a pkm install naming the package
-# when the sentence names one, an update state the output of a pkm upgrade,
+# when the sentence names one, a package or system update state the output of
+# a pkm upgrade, an index update state the output of a pkm index refresh,
 # and a sentence naming nothing that changed (a general subject, or "I've
 # taken care of that") the latest run only, when that run was such an act,
 # unless the person's turn names what it asks for: then a run of the act
@@ -3766,9 +3767,10 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
 # when the sentence names what changed (the word before its verb), that name
 # beside the report word. An index refresh (`pkm sync`, which pkm also takes
 # as `pkm update` and `pkm refresh`, and which prints "Package index updated.
-# ... can be upgraded"), a search, a fetched page, another tool's output, a
-# failed run, a listing that names the package far from the word, and an
-# earlier answer report no completion. Inside a temporal or conditional clause ("When the installation
+# ... can be upgraded") reports only the index's completed state, never an
+# upgrade's. A search, a fetched page, another tool's output, a failed run,
+# a listing that names the package far from the word, and an earlier answer
+# report no completion. Inside a temporal or conditional clause ("When the installation
 # is complete, click Continue.", "If htop is now installed, run it.") the
 # state is not asserted.
 #
@@ -3852,12 +3854,13 @@ _COMPLETION_ACTS = {
     "outcome": (),
 }
 _PKM_ACT_OF_SUBCOMMAND = {"install": "install", "reinstall": "install",
-                          "upgrade": "upgrade"}
+                          "upgrade": "upgrade", "sync": "refresh",
+                          "update": "refresh", "refresh": "refresh"}
 
 
 def _acts_of(command: str) -> list[tuple[str, list[str]]]:
     """The package acts a run's command line performed, as (act, the names
-    after its subcommand) for each pkm install or upgrade in it."""
+    after its subcommand) for each pkm install, upgrade or index refresh in it."""
     acts = []
     for words in _command_segments(command):
         operands = [w for w in words[1:] if not w.startswith("-")]
@@ -3901,8 +3904,13 @@ def _completion_on_record(low: str, m: "re.Match[str]", record,
             subject = word
     asked = _packages_asked(person_turn) if subject is None else frozenset()
     runs = record if subject is not None or asked else record[-1:]
+    # A sequence keeps its refresh and upgrade as separate runs. An index
+    # state reads the refresh; package and system states still read only the
+    # upgrade, even when the refresh said all packages were up to date.
+    acts = (("refresh",) if kind == "update" and subject == "index"
+            else _COMPLETION_ACTS[kind])
     for command, output in runs:
-        if not any(act in _COMPLETION_ACTS[kind]
+        if not any(act in acts
                    and (subject is None or act != "install" or subject in names)
                    and (not asked or not names or asked & set(names))
                    for act, names in _acts_of(command)):
