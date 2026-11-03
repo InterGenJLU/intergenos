@@ -17,6 +17,23 @@ source:
 build_artifacts:
 - name: gh-${version}-vendor.tar.xz
   generated_by: go-vendor
+# gh's telemetry is on by default upstream: after every command it sends GitHub
+# the command, its flags, a persistent device identifier, the OS, the
+# architecture, the version and the detected agent, unless the person opts out.
+# This patch sets the default in gh's configuration options table to disabled,
+# so a person who has not turned telemetry on sends nothing; their own
+# `gh config set telemetry enabled` still turns it on. The builder applies the
+# declaration and verifies this hash before it does; check() in build.sh
+# proves the property on the built binary.
+patches:
+  - file: gh-2.95.0-telemetry_default_disabled-1.patch
+    sha256: ce812117df09c79d2e9f900cad48b10ced4f86ec629e2fb81eda11870fad7e7a
+
+# The patch lives in the canonical build/patches directory, which
+# build-source-archives.py does not bundle on its own: without this entry the
+# published corresponding source would rebuild a gh with telemetry on.
+sources_extra:
+- build/patches/gh-2.95.0-telemetry_default_disabled-1.patch
 dependencies:
   build:
   - go

@@ -1,0 +1,49 @@
+# gh 2.95.0 sends a usage event to GitHub after every command unless the
+# person opts out: the command, its flags, a persistent device identifier
+# (stored in the state directory on first use), the OS, the architecture, the
+# version and the detected agent. The default comes from one definition, the
+# telemetry entry of the configuration options table
+# (internal/config/config.go:691-699, DefaultValue "enabled"), read through
+# defaultFor (config.go:215-221), GetOrDefault (config.go:69-81) and
+# Telemetry() (config.go:173-176) by internal/ghcmd/cmd.go:91, the only place
+# a telemetry service is chosen.
+#
+# This patch sets that default to "disabled". With no telemetry value in the
+# configuration file, gh builds no telemetry service (cmd.go:95-96), creates
+# no device identifier and starts no "gh send-telemetry" child. The person's
+# choice is unchanged: "gh config set telemetry enabled" or "log" turns it on,
+# and GH_TELEMETRY and DO_NOT_TRACK keep their documented precedence
+# (internal/telemetry/telemetry.go:106-145). The help topic is reworded to say
+# what this build does; "gh config --help" and its man page print the new
+# default from the same table.
+#
+# Upstream: https://github.com/cli/cli (v2.95.0); not an upstream change.
+
+--- a/internal/config/config.go
++++ b/internal/config/config.go
+@@ -691,7 +691,7 @@
+ 	{
+ 		Key:           telemetryKey,
+ 		Description:   "whether telemetry is enabled, disabled, or logging",
+-		DefaultValue:  "enabled",
++		DefaultValue:  "disabled",
+ 		AllowedValues: []string{"enabled", "disabled", "log"},
+ 		CurrentValue: func(c gh.Config, hostname string) string {
+ 			return c.Telemetry().Value
+--- a/pkg/cmd/root/help_topic.go
++++ b/pkg/cmd/root/help_topic.go
+@@ -131,9 +131,12 @@
+ 		name:  "telemetry",
+ 		short: "Information about telemetry in gh",
+ 		long: heredoc.Doc(`
+-			gh collects telemetry to help us understand how the CLI is being used and to improve it.
++			This build of gh ships with telemetry turned off: it records and sends no usage data
++			unless you turn telemetry on with "gh config set telemetry enabled" or with the
++			GH_TELEMETRY environment variable (see "gh help environment").
+ 
+-			To learn more about what data is collected, how it is used, and how to opt out, see:
++			When telemetry is on, gh collects it to help GitHub understand how the CLI is being used
++			and to improve it. To learn more about what data is collected and how it is used, see:
+ 			<https://cli.github.com/telemetry>
+ 		`),
+ 	},
