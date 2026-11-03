@@ -48,6 +48,7 @@ landed is in the repository README, not here.
 - Update PipeWire to 1.6.9 for CVE-2026-5674, CVE-2026-14324 and CVE-2026-14330.
 - Update msgpack for Python to 1.2.3 for CVE-2026-114613.
 - Update Ruby to 4.0.5 for CVE-2026-46727.
+- Update Transmission to 4.1.3 for CVE-2026-38978 and CVE-2026-116748.
 
 ### Changed
 

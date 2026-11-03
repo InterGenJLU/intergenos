@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# transmission 4.1.1 — Fast, easy, free BitTorrent client
+# transmission 4.1.3 — Fast, easy, free BitTorrent client
 # Not in BLFS — built from upstream GitHub release.
 #
 # Components built (matches maintainer-approved 2026-04-08 strong-apps scope):
