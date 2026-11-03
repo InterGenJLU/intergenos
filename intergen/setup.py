@@ -29,7 +29,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from intergen.private_state import private_dir, private_write_text
+from intergen.private_state import data_dir_path, private_dir, private_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -45,8 +45,8 @@ def _invoking_user() -> tuple[Path, int, int]:
     setup runs unprivileged it returns this user's own home and ids, and the
     chown helper below is a no-op on files they already own.
 
-    The reason the root case needs it: the web-token, dispatch key and sessions
-    are PER-USER.
+    The reason the root case needs it: the web-token and dispatch key are
+    PER-USER.
     the session daemon (intergen.service) and panel run AS THE USER and read
     ``$HOME/.config/intergen/web-token``. If setup writes them under root's home
     (``/root``), the user-side daemon/panel can never find them — the panel shows
@@ -93,7 +93,9 @@ def _user_token_path() -> Path:
 # user at runtime via _invoking_user() so pkexec/sudo setup lands per-user files
 # in the caller's home, not root's.
 TOKEN_PATH = Path.home() / ".config" / "intergen" / "web-token"
-SESSIONS_DIR = Path.home() / ".local" / "share" / "intergen" / "sessions"
+# Where the daemon files conversations: the data home's sessions directory
+# (session_manager.SESSIONS_DIR), which the session manager creates itself.
+SESSIONS_DIR = data_dir_path() / "sessions"
 
 
 def _generate_auth_token() -> str:
@@ -134,15 +136,6 @@ def _generate_dispatch_key() -> None:
     _chown_user(key_path, uid, gid)
     _chown_user(key_path.parent, uid, gid)
     logger.info("Dispatch signing key ready at %s", key_path)
-
-
-def _ensure_sessions_dir() -> None:
-    home, uid, gid = _invoking_user()
-    sessions = home / ".local" / "share" / "intergen" / "sessions"
-    private_dir(sessions)
-    _chown_user(sessions, uid, gid)
-    _chown_user(sessions.parent, uid, gid)
-    _chown_user(sessions.parent.parent, uid, gid)
 
 
 def _restart_user_daemon() -> bool:

@@ -3,7 +3,8 @@
 """InterGen Session Manager — conversation persistence.
 
 Preceding-project pattern: one JSON file per session at
-~/.local/share/intergen/sessions/<session_id>.json.
+$XDG_DATA_HOME/intergen/sessions/<session_id>.json (~/.local/share when
+XDG_DATA_HOME is unset), beside the other per-user data files.
 Auto-generates titles from first user message, auto-detects
 category (system, files, troubleshooting, general), and
 tracks is_live + timestamps.
@@ -20,11 +21,11 @@ from pathlib import Path
 from typing import Any
 
 from intergen.interfaces.types import Message, MessageRole
-from intergen.private_state import private_dir, private_open
+from intergen.private_state import data_dir_path, private_dir, private_open
 
 logger = logging.getLogger(__name__)
 
-SESSIONS_DIR = Path.home() / ".local" / "share" / "intergen" / "sessions"
+SESSIONS_DIR = data_dir_path() / "sessions"
 MAX_MESSAGES_PER_SESSION = 200
 MAX_TITLE_LENGTH = 80
 
@@ -87,7 +88,7 @@ def _generate_title(text: str) -> str:
 class SessionManager:
     """Manages conversation sessions as JSON files.
 
-    Sessions are stored at ~/.local/share/intergen/sessions/<id>.json.
+    Sessions are stored at <data home>/intergen/sessions/<id>.json.
     Each file is a JSON object with session metadata and message history.
     """
 
