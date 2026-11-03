@@ -96,9 +96,10 @@ _TEMPLATE_SHAPES: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[re.Pat
     "disk": (("disk: ",), ("disk usage is available.",), ()),
     # _summarize_memory
     "memory": (("ram: ",), ("memory usage is available.",), ()),
-    # _summarize_cpu + the nproc core-count wrapper
+    # _summarize_cpu + the nproc logical-CPU wrapper (its earlier "cpu cores"
+    # wording is still read, so a recorded transcript holding it is graded)
     "cpu": (("cpu: ",), ("cpu information is available.",),
-            (re.compile(r"^this machine has \d+ cpu cores?\.$"),)),
+            (re.compile(r"^this machine has \d+ (?:logical cpus?|cpu cores?)\.$"),)),
     # _summarize_gpu
     "gpu": (("gpu: ",), ("gpu information is available.",), ()),
     # _summarize_usb

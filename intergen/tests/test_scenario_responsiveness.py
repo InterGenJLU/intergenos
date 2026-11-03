@@ -58,7 +58,7 @@ COHERENT: tuple[tuple[str, str], ...] = (
      "Disk: 67 GB used of 490 GB on / (398 GB free, 14% used)."),
     ("what is my ram usage",
      "RAM: 25 GB total, 5.7 GB used, 19 GB available (23% used)."),
-    ("what cpu do i have", "CPU: AMD Ryzen 9 — 24 cores."),
+    ("what cpu do i have", "CPU: AMD Ryzen 9 — 12 cores, 24 threads."),
     ("what usb devices are plugged in",
      "1 USB device, including Intel Corp. Bluetooth."),
     ("list my block devices", "2 disks: nvme0n1 (931.5G), sda (1.8T)."),
@@ -68,7 +68,8 @@ COHERENT: tuple[tuple[str, str], ...] = (
     ("what time is it", "It's currently Sat Jul 25 09:14:02 CDT 2026"),
     ("what's my ip address", "Your IP address is 192.0.2.11."),
     ("is this a 32 or 64 bit system", "This is a 64-bit system (x86_64)."),
-    ("how many cores does this machine have", "This machine has 24 CPU cores."),
+    ("how many cores does this machine have",
+     "This machine has 24 logical CPUs."),
 )
 
 
@@ -230,7 +231,8 @@ class TranscriptPersistenceTests(unittest.TestCase):
     def test_existing_fields_are_unchanged_additions_only(self):
         s = _scn("T3", [_turn("what cpu do i have")])
         t = MockTransport(replies={
-            "what cpu do i have": TurnResult(text="CPU: AMD Ryzen 9 — 24 cores.")})
+            "what cpu do i have": TurnResult(
+                text="CPU: AMD Ryzen 9 — 12 cores, 24 threads.")})
         run = run_scenario(s, t)
         turn = build_results([run], [s], "r")["scenarios"][0]["turns"][0]
         for field in ("grade", "gate_a", "gate_b", "assertions"):

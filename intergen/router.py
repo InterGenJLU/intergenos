@@ -12861,9 +12861,12 @@ class ConversationRouter(RouterInterface):
                         else None)
                 return (f"This is a {bits} system ({out})." if bits
                         else f"Architecture: {out}.")
-            # Core count (nproc). (FACE Bucket A.)
+            # Logical CPU count (nproc). nproc counts the processing units the
+            # kernel schedules, twice the cores on a processor that runs two
+            # threads per core, so its figure is never stated as cores.
+            # (FACE Bucket A.)
             if ConversationRouter._asks_about(lower, "core", "cores"):
-                return (f"This machine has {out} CPU core"
+                return (f"This machine has {out} logical CPU"
                         f"{'s' if out.strip() != '1' else ''}.")
 
         # Multi-line output — return a TERSE, human-readable summary. The raw
@@ -13085,23 +13088,53 @@ class ConversationRouter(RouterInterface):
 
     @staticmethod
     def _summarize_cpu(output: str) -> str | None:
-        """Terse CPU model + core count from lscpu output.
+        """Terse CPU model with its core and thread counts from lscpu output.
+
+        lscpu's CPU(s) row counts logical CPUs, which is twice the core count
+        on a processor that runs two threads per core: stated as cores, it
+        doubled them ("AMD Ryzen 9 5900X 12-Core Processor — 24 cores."). The
+        cores are Core(s) per socket times Socket(s), and the logical CPUs
+        stand beside them as threads ("12 cores, 24 threads"). An output that
+        does not give one whole number in each of those two rows (a socket
+        count of "-", a row per core type) states the CPU(s) figure as logical
+        CPUs, never as cores.
 
         Returns None when no model line is present — see the NOTHING-PARSED
         contract on _summarize_os."""
         import re
-        model, cores = None, None
+        model = None
+        rows: dict[str, list[str]] = {}
         for line in output.split("\n"):
             low = line.lower()
             if "model name" in low and ":" in line:
                 model = line.split(":", 1)[1].strip()
-            elif low.startswith("cpu(s):") and ":" in line:
-                cores = line.split(":", 1)[1].strip()
-        if model:
-            model = re.sub(r"\((?:R|TM)\)|\bCPU\b|@.*", "", model)
-            model = re.sub(r"\s+", " ", model).strip()
-            return f"CPU: {model}" + (f" — {cores} cores." if cores else ".")
-        return None
+            key, _, value = line.partition(":")
+            rows.setdefault(key.strip().lower(), []).append(value.strip())
+        if not model:
+            return None
+        model = re.sub(r"\((?:R|TM)\)|\bCPU\b|@.*", "", model)
+        model = re.sub(r"\s+", " ", model).strip()
+
+        def whole(row: str) -> int | None:
+            values = rows.get(row, [])
+            return (int(values[0]) if len(values) == 1
+                    and re.fullmatch(r"[0-9]+", values[0]) else None)
+
+        def counted(n: int, unit: str) -> str:
+            return f"{n} {unit}{'' if n == 1 else 's'}"
+
+        logical = whole("cpu(s)")
+        per_socket, sockets = whole("core(s) per socket"), whole("socket(s)")
+        cores = per_socket * sockets if per_socket and sockets else None
+        if cores and logical:
+            counts = f"{counted(cores, 'core')}, {counted(logical, 'thread')}"
+        elif cores:
+            counts = counted(cores, "core")
+        elif logical:
+            counts = counted(logical, "logical CPU")
+        else:
+            return f"CPU: {model}."
+        return f"CPU: {model} — {counts}."
 
     @staticmethod
     def _summarize_top_processes(output: str) -> str | None:

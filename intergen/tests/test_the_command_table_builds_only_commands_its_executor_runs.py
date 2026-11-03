@@ -88,7 +88,7 @@ LSCPU = "\n".join((
     "NUMA node0 CPU(s):                       0-7",
     "Vulnerability Meltdown:                  Not affected",
 ))
-CPU_ANSWER = "CPU: 11th Gen Intel Core i7-1165G7 — 8 cores."
+CPU_ANSWER = "CPU: 11th Gen Intel Core i7-1165G7 — 4 cores, 8 threads."
 LSPCI = "\n".join((
     "00:00.0 Host bridge: Intel Corporation 11th Gen Core Processor Host Bridge/DRAM Registers (rev 01)",
     "00:02.0 VGA compatible controller: Intel Corporation TigerLake-LP GT2 [Iris Xe Graphics] (rev 01)",
