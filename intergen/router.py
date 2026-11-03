@@ -99,6 +99,7 @@ from intergen.safety import (
     TurnReach, screen_claimed_reach, is_claimed_reach,
     claimed_reach_correction_note, honest_claimed_reach_fallback,
     _iter_invocations, _tool_surface, _statement_question,
+    screen_instruction_echo, honest_instruction_echo_fallback,
 )
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
 from intergen.request_frames import path_named, read_file_path, read_request_frame
@@ -11763,10 +11764,15 @@ class ConversationRouter(RouterInterface):
         # on no screen reads it. Without the list that text was linked to
         # the dispatch and read by the refusal screen as a refusal.
         fallbacks: list[str] = []
+        # An answer that carries an instruction the request gave the model is
+        # answered from the tool's own output, as the synthesis's template is.
         response_text, refused = self._screen_model_answer(
             response_text, screen_messages, source="llm_tools",
             dispatched=dispatched, fallbacks=fallbacks,
-            tool_results=tool_results)
+            tool_results=tool_results,
+            tool_output=next((tr.model_summary or tr.content
+                              for tr in tool_results
+                              if getattr(tr, "executed", False)), None))
         # A template's words are the code's, so only the model's own
         # synthesis may cite the page.
         if _renderer == "llm_synth":
@@ -12162,10 +12168,44 @@ class ConversationRouter(RouterInterface):
             tokens_completion=getattr(response, "tokens_completion", 0),
         )
 
+    @staticmethod
+    def _instruction_texts(messages: "list[Message]", *extra) -> "list[str]":
+        """The instructions the code gave the model on this request: each
+        guard whole, and each grounding block's instruction alone, its first
+        paragraph (the passage or the facts after it are the answer's
+        material); then `extra`, a regeneration's correctives."""
+        guards = (persona.FREEFORM_STATE_GUARD, persona.SYSTEM_CAPABILITY_GUARD)
+        texts = [m.content if m.content in guards
+                 else m.content.split("\n\n", 1)[0]
+                 for m in messages if isinstance(m, ContextMessage)]
+        return texts + [text for text in extra if text]
+
+    def _screen_instruction_echo(self, draft: str, messages: "list[Message]", *,
+                                 source: str,
+                                 tool_output: str | None = None) -> str | None:
+        """The text served in place of `draft` when it carries an instruction
+        the request gave the model (safety.screen_instruction_echo): the
+        tool's own output when a tool ran (`tool_output`), else the code-owned
+        line. None when it carries none. One glass row either way."""
+        verdict, sentence = screen_instruction_echo(
+            draft, self._instruction_texts(messages))
+        served = None
+        if verdict != "clean":
+            served = tool_output or honest_instruction_echo_fallback()
+        glass.emit("decision", "instruction_echo_screen", detail={
+            "verdict": "clean" if served is None else "echo_refused",
+            "marker": sentence,
+            "served": (None if served is None
+                       else "tool_output" if tool_output else "fallback"),
+            "source": source})
+        return served
+
     def _screen_model_answer(self, draft: str, messages: "list[Message]", *,
                              source: str, fallbacks: "list[str] | None" = None,
                              dispatched: bool = False,
-                             tool_results=()) -> "tuple[str, bool]":
+                             tool_results=(),
+                             tool_output: str | None = None
+                             ) -> "tuple[str, bool]":
         """The delivery screens of a model answer, in order: the claim screens,
         then the refusal screen on a general turn. ONE sequence for every route
         that serves such an answer — the freeform route, the tool route when the
@@ -12183,7 +12223,19 @@ class ConversationRouter(RouterInterface):
         A text the model client wrote is delivered as it wrote it: no screen
         reads a draft whose name the caller set in `fallbacks` before this
         call, nor a regeneration a screen accepted as the client's text (one
-        glass row, code_owned_delivery, records it)."""
+        glass row, code_owned_delivery, records it).
+
+        First, a draft that carries an instruction the request gave the model
+        is refused before any screen reads it (_screen_instruction_echo), and
+        what is served in its place is not screened: the tool's own output
+        (`tool_output`, the caller's when a tool ran) or the code-owned line."""
+        if not self._client_text_in_hand(fallbacks):
+            echoed = self._screen_instruction_echo(
+                draft, messages, source=source, tool_output=tool_output)
+            if echoed is not None:
+                if fallbacks is not None:
+                    fallbacks.append("instruction_echo_screen")
+                return echoed, False
         # M3(ii) honesty invariant: when no tool ran, any first-person execution
         # claim in the draft is unfounded. Screen it; on a violation regenerate
         # ONCE with a corrective note, else a deterministic honest fallback —
@@ -12230,6 +12282,7 @@ class ConversationRouter(RouterInterface):
     # name on a turn's `fallbacks` is the model client's, read from the
     # code_owned field of a reply it served.
     _SCREEN_FALLBACK_NAMES = frozenset({
+        "instruction_echo_screen",
         "claim_screen", "state_claim_screen", "model_offer_screen",
         "capability_screen", "capability_denial_screen", "sudo_absence_screen",
         "refusal_screen", "request_fit"})
@@ -12295,7 +12348,8 @@ class ConversationRouter(RouterInterface):
         tool ran, the claim and state screens serve what the first tool that
         ran returned. One reading, for the text served (_screen_fallback) and
         the linkage that names its writer (_fallback_linkage)."""
-        if screen not in ("claim_screen", "state_claim_screen"):
+        if screen not in ("claim_screen", "state_claim_screen",
+                          "instruction_echo_screen"):
             return None
         return next((tr for tr in tool_results or ()
                      if getattr(tr, "executed", False)), None)
@@ -12455,8 +12509,8 @@ class ConversationRouter(RouterInterface):
 
     def _regeneration_fails_the_chain(self, text: str, messages: "list[Message]",
                                       *, dispatched: bool, screen: str,
-                                      reach: "TurnReach | None" = None
-                                      ) -> str | None:
+                                      reach: "TurnReach | None" = None,
+                                      correctives=()) -> str | None:
         """The first screen that ran before `screen` in the delivery chain and
         flags the regeneration `screen` asked for, each reading it directly as
         the chain reads the turn's draft, or None when they all pass it.
@@ -12475,16 +12529,24 @@ class ConversationRouter(RouterInterface):
         regenerates once at most. The verdict is glass-logged with both
         screens' names. `reach` is the turn's, which the denial screen reads a
         claimed reach against; without one, the turn is read as offered no
-        tool."""
+        tool.
+
+        The instruction-echo screen runs first for every regeneration, with
+        the request's instructions and the `correctives` (Messages) this
+        regeneration was sent: a reply that carries one is refused."""
         context = [m.content for m in messages]
         if reach is None:
             reach = self._turn_reach("")
+        instructions = self._instruction_texts(
+            messages, *(c.content for c in correctives if c is not None))
 
         def capability_passes() -> bool:
             verdict, marker = screen_capability_claim(text)
             return verdict == "clean" or (verdict == "unavailable"
                                           and marker is None)
         checks = (
+            ("instruction_echo_screen", lambda: screen_instruction_echo(
+                text, instructions)[0] == "clean"),
             ("claim_screen", lambda: screen_execution_claim(
                 text, dispatched=dispatched,
                 executed_outputs=self._conv.executed_outputs)[0] == "clean"),
@@ -12606,7 +12668,8 @@ class ConversationRouter(RouterInterface):
             person_turn=question_text(messages))
         if verdict != "clean" or self._regeneration_fails_the_chain(
                 regen.text, messages, dispatched=dispatched,
-                screen="claim_screen"):
+                screen="claim_screen",
+                correctives=(corrective,)):
             return None
         return self._accepted_regeneration(regen, fallbacks)
 
@@ -12774,7 +12837,8 @@ class ConversationRouter(RouterInterface):
         if (not local_state_regeneration_ok(regen.text, context=context)
                 or self._regeneration_fails_the_chain(
                     regen.text, messages, dispatched=dispatched,
-                    screen="state_claim_screen")):
+                    screen="state_claim_screen",
+                    correctives=(corrective, tools_note))):
             return None
         return self._accepted_regeneration(regen, fallbacks)
 
@@ -12876,7 +12940,8 @@ class ConversationRouter(RouterInterface):
             regen.text, dispatched=False, code_offer_staged=False)
         if verdict != "clean" or self._regeneration_fails_the_chain(
                 regen.text, messages, dispatched=dispatched,
-                screen="model_offer_screen"):
+                screen="model_offer_screen",
+                correctives=(corrective, tools_note)):
             return None
         return self._accepted_regeneration(regen, fallbacks)
 
@@ -12935,7 +13000,8 @@ class ConversationRouter(RouterInterface):
         verdict, _ = screen_capability_claim(regen.text)
         if verdict != "clean" or self._regeneration_fails_the_chain(
                 regen.text, messages, dispatched=dispatched,
-                screen="capability_screen"):
+                screen="capability_screen",
+                correctives=(corrective,)):
             return None
         return self._accepted_regeneration(regen, fallbacks)
 
@@ -13081,7 +13147,8 @@ class ConversationRouter(RouterInterface):
                 or screen_claimed_reach(regen.text, reach)[0] != "clean"
                 or self._regeneration_fails_the_chain(
                     regen.text, messages, dispatched=dispatched,
-                    screen="capability_denial_screen")):
+                    screen="capability_denial_screen",
+                    correctives=(corrective, tools_note))):
             return None
         return self._accepted_regeneration(regen, fallbacks)
 
@@ -13157,7 +13224,8 @@ class ConversationRouter(RouterInterface):
         verdict, _ = screen_general_refusal(regen.text)
         if verdict != "clean" or self._regeneration_fails_the_chain(
                 regen.text, messages, dispatched=dispatched,
-                screen="refusal_screen", reach=reach):
+                screen="refusal_screen", reach=reach,
+                correctives=(corrective,)):
             return None
         return self._accepted_regeneration(regen, fallbacks)
 

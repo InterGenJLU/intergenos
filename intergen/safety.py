@@ -7661,6 +7661,84 @@ def honest_sudo_fallback() -> str:
     """The line served in place of a draft that said sudo is absent: both
     truths, from the capability facts' one source."""
     return capability_registry.sudo_fact_for_the_person()
+# ── An instruction the code gave the model, served as the answer ─────────────
+# The code gives the model instructions beside the person's question: the
+# grounding block ahead of a wiki passage or a subject's facts, the guards, and
+# each screen's corrective on its one regeneration. Asked "df -h output", the 9B
+# returned the wiki grounding block itself ("You have a VERIFIED passage from
+# the InterGenOS wiki below. Answer the user's question in your own natural
+# words ...") and the browser kept it as the answer (a recorded turn,
+# 2026-11-03).
+#
+# THE FIXED RULE. An instruction's sentences are split at . ! ? ; : and at a
+# spaced dash or a line break, and folded (case, quotes and dashes, every other
+# mark to a space). A sentence that addresses the model, opening with one of
+# _ECHO_OPENERS or naming the model's own text (_ECHO_MARKERS), and at least
+# _ECHO_MIN_WORDS words long, is echoed when the folded draft holds it whole,
+# or holds it with the person named as an answer names them ("the user's" read
+# as "your", "the user" as "you"). Nothing looser is matched. A sentence that
+# states a fact ("The package manager is pkm", "nothing was read from this
+# machine on this turn") does neither, so an answer may state it; the caller
+# hands over each grounding block's instruction alone, never the passage or the
+# facts after it, so an answer may quote those too. The openers are the ones
+# the instruction texts in this tree open their directives with; a test fails
+# on an instruction text none of them reads.
+_ECHO_OPENERS = (
+    "answer ", "do ", "don't ", "dont ", "never ", "use ", "using ", "say ",
+    "give ", "tell ", "name ", "call ", "explain ", "rewrite ", "correct ",
+    "keep ", "if ", "but if ", "otherwise ", "anything general ", "important ",
+    "you have ", "you must ", "you did ", "you just ", "you told ",
+    "your tools ", "the facts give ", "this ask ", "there is no mechanism ")
+_ECHO_MARKERS = (" your draft ", " your answer ")
+_ECHO_MIN_WORDS = 5
+_ECHO_SENTENCE_RE = re.compile(r"(?<=[.!?;:])\s+|\s+[—–-]\s+|\n+")
+_ECHO_FOLD = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"',
+                            "—": " ", "–": " "})
+
+
+def _echo_fold(text: str) -> str:
+    """`text` folded as the echo screen reads it: lower case, one kind of
+    quote, and every mark but the apostrophe a space."""
+    return " ".join(re.sub(r"[^a-z0-9']+", " ",
+                           text.lower().translate(_ECHO_FOLD)).split())
+
+
+def instruction_echo_sentences(instruction: str) -> list[str]:
+    """The folded sentences of `instruction` the echo screen matches: each one
+    that addresses the model, and each again with the person named as an
+    answer names them."""
+    found: list[str] = []
+    for raw in _ECHO_SENTENCE_RE.split(instruction):
+        for form in (raw, re.sub(r"\bthe user\b", "you",
+                                 re.sub(r"\bthe user's\b", "your", raw,
+                                        flags=re.IGNORECASE),
+                                 flags=re.IGNORECASE)):
+            folded = _echo_fold(form)
+            if (len(folded.split()) >= _ECHO_MIN_WORDS
+                    and ((folded + " ").startswith(_ECHO_OPENERS)
+                         or any(m in f" {folded} " for m in _ECHO_MARKERS))
+                    and folded not in found):
+                found.append(folded)
+    return found
+
+
+def screen_instruction_echo(draft: str, instructions) -> tuple[str, str | None]:
+    """("echo", the sentence) when `draft` carries a sentence of one of the
+    `instructions` the request gave the model (the fixed rule above), else
+    ("clean", None)."""
+    held = f" {_echo_fold(draft)} "
+    for instruction in instructions:
+        for sentence in instruction_echo_sentences(instruction or ""):
+            if f" {sentence} " in held:
+                return "echo", sentence
+    return "clean", None
+
+
+def honest_instruction_echo_fallback() -> str:
+    """The code-owned line served when the model's answer was an instruction
+    given to it and no tool ran on the turn."""
+    return ("I didn't manage a usable answer to that just now — please ask it "
+            "again.")
 
 
 def _tool_of(marker: str | None) -> str:

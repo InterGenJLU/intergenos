@@ -3565,6 +3565,34 @@ class WebServer:
             turn_id=turn_id, kept_answer_reasons=kept_answer_reasons)
         _screens_read = full_response
 
+        # An instruction the code gave the model, served as its answer: the 9B
+        # returned the wiki grounding block whole and this page kept it, its
+        # page cited under it (a recorded turn, 2026-11-03). Refused before any
+        # screen reads it, as on the bus (router._screen_instruction_echo), and
+        # the turn answered from the tool's own output when a tool ran, else
+        # from the code-owned line; no screen reads what is served instead.
+        _ran = next((tr for tr in tool_results
+                     if getattr(tr, "executed", False)), None)
+        _echo = self._bound(
+            ctx, self._router._screen_instruction_echo, full_response, messages,
+            source=route_result.source,
+            tool_output=(_ran.model_summary or _ran.content) if _ran else None)
+        if _echo is not None:
+            full_response = _echo
+            _code_owned.append("instruction_echo_screen")
+            kept_answer_reasons.append(
+                "the answer repeated instructions meant for the assistant, so "
+                + ("the command's own output replaced it" if _ran
+                   else "a plain statement replaced it"))
+            # The chain reads the linkage and records a code-owned delivery after
+            # the screens; this return comes before them, so both are read here
+            # (the dispatch's linkage when the tool's own output was served).
+            self._bound(ctx, self._router._record_code_owned_delivery,
+                        _code_owned, route_result.source)
+            _stream_link = self._bound(
+                ctx, self._router._fallback_linkage, _code_owned, tool_results)
+            return full_response, _draft, False, _stream_link, elapsed_ms
+
         # M3(ii) honesty invariant: screen the model's DRAFT before delivery. On
         # the web path delivery == stream_end — the client REPLACES the streamed
         # tokens with full_response (app.js handleStreamEnd), so correcting
