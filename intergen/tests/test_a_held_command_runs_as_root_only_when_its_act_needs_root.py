@@ -18,8 +18,8 @@ that act needs root.
   the privileged runner; approved, it runs in the person's own process. The 74
   whose representative path is under /tmp are refused before any card instead,
   since the /tmp a command sees is the assistant's own
-  (test_a_tool_says_what_its_sandbox_does); the card readings here are of the 113
-  that name no such path.
+  (test_a_path_in_the_assistants_tmp_is_refused_before_any_card); the card
+  readings here are of the 113 that name no such path.
 * root (21): the act is root's own. It keeps the privileged runner and its
   administrator prompt in all six cells.
 * conditional (9): root only for a target that is the system's or another

@@ -617,8 +617,15 @@ class BuilderAgainstSurfaceTests(unittest.TestCase):
         # A web search the model decides on is refused before any card: it
         # runs only on the person's word.
         self.assertIn(("web_search", {"query": "sample"}), refused_rows)
+        # A command naming a path under /tmp, the assistant's own, is refused
+        # before any card (test_a_path_in_the_assistants_tmp_is_refused_before_any_card):
+        # the read that ran and the change that was carded name nothing the
+        # person sees.
+        for row in (("run_command", {"command": "ls -la /tmp"}),
+                    ("run_command", {"command": "  touch /tmp/x  "})):
+            self.assertIn(row, refused_rows)
         # The counts this class rests on: a change to either is read here.
-        self.assertEqual((shown, refused), (33, 50))
+        self.assertEqual((shown, refused), (32, 52))
         self.assertEqual(self.started, [])
 
 
