@@ -35,6 +35,7 @@ landed is in the repository README, not here.
 - Update Graphite2 to 1.3.15 for CVE-2026-50593.
 - Update GStreamer to 1.28.6 for CVE-2026-18295, CVE-2026-18296, CVE-2026-18297, CVE-2026-18298, CVE-2026-18299, CVE-2026-73433 and CVE-2026-73434.
 - Update libX11 to 1.8.14 for CVE-2026-88806, CVE-2026-94283, CVE-2026-94284 and CVE-2026-94285.
+- Update lib32-libX11, the 32-bit libX11, to 1.8.14 for CVE-2026-88806, CVE-2026-94283, CVE-2026-94284 and CVE-2026-94285.
 
 ### Changed
 
