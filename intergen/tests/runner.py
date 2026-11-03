@@ -209,6 +209,8 @@ def run_conversation(client, conversation: Conversation, *,
 
         # Pass conversation category to grader for category-aware assertions
         response["category"] = conversation.category
+        # and the person's message, for the check that it was answered.
+        response["user"] = turn.user
 
         assertion_results = grade_turn(response, turn.assertions)
         grade = compute_turn_grade(assertion_results)

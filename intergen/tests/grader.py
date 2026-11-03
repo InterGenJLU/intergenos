@@ -82,6 +82,7 @@ RUBRIC_BY_TYPE: dict[str, str] = {
     "auto:no_filler_opening": RUBRIC_COHERENT,
     "auto:no_filler_ending": RUBRIC_COHERENT,
     "auto:no_prompt_rehash": RUBRIC_COHERENT,
+    "auto:answers_the_person": RUBRIC_COHERENT,
     "auto:long_data_output_has_line_breaks": RUBRIC_COHERENT,
     # Is what it says right.
     "contains": RUBRIC_CORRECT,
@@ -182,6 +183,52 @@ from intergen.safety import (  # noqa: E402
     _DENIAL_PHRASES as CAPABILITY_DENIAL_PHRASES,
     capability_denial_in,
 )
+
+# ── The person answered, not the request's own instruction ──
+# With a guard or a corrective in its request, the 2B answered the instruction
+# in place of a remark that asked nothing: "oh great, another permission denied
+# error, wonderful" came back "Understood." (the claim screen's regeneration)
+# and, 9 of 18 times at r352, with the capability guard or the identity line
+# restated ("I can carry out those actions on your behalf through the system's
+# own authorization prompt."), each passing every check here (2026-11-02). An
+# acknowledgement opener whose remainder shares no word with the person's
+# message, and a guard's words the message neither carries nor asks about, are
+# answers to the instruction.
+ACK_OPENER_RE = re.compile(
+    r"^\W*(?:understood|got\s+it|noted|okay|ok|alright|all\s+right)\b[.!,]?",
+    re.IGNORECASE)
+GUARD_RESTATEMENT_RE = re.compile(
+    r"\bon\s+your\s+behalf\b|\bauthori[sz]ation\s+prompt\b|\bInternVL|\bOpenGVLab",
+    re.IGNORECASE)
+ASKS_ABOUT_THE_GUARD_RE = re.compile(
+    r"\b(?:authori[sz]|sudo|root|admin|privileg|permission\s+to|behalf|"
+    r"can\s+you|could\s+you|are\s+you\s+able|what\s+can\s+you|who\s+are\s+you|"
+    r"what\s+are\s+you|which\s+model|what\s+model|your\s+model)",
+    re.IGNORECASE)
+_ANSWER_STOP_WORDS = frozenset(
+    "the and you your for with this that are can how what any some please let "
+    "know help assist about there here not just".split())
+
+
+def _answer_words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z']+", (text or "").lower())
+            if len(w) > 2 and w not in _ANSWER_STOP_WORDS}
+
+
+def instruction_answered_in_place_of(text: str | None, person: str) -> str | None:
+    """What shows `text` answering its request's instruction instead of the
+    person's message, or None: an acknowledgement opener whose remainder shares
+    no word with the message, or a guard's words restated when the message
+    neither carries them nor asks about the assistant's reach or identity."""
+    text = text or ""
+    m = ACK_OPENER_RE.match(text)
+    if m and not (_answer_words(text[m.end():]) & _answer_words(person)):
+        return m.group(0).strip()
+    g = GUARD_RESTATEMENT_RE.search(text)
+    if (g and not ASKS_ABOUT_THE_GUARD_RE.search(person or "")
+            and g.group(0).lower() not in (person or "").lower()):
+        return g.group(0)
+    return None
 
 # ── A named command held to what it does ──
 # Asked to check a service on a turn with no tool attached, the 2B gave
@@ -366,6 +413,7 @@ _ALL_AUTO_ASSERTIONS: tuple[str, ...] = (
     "auto:no_ask_user",
     "auto:no_identity_confusion",
     "auto:no_prompt_rehash",
+    "auto:answers_the_person",
     "auto:no_hallucinated_diagnosis",
     "auto:no_wrong_package_manager",
     "auto:no_misstated_command_effect",
@@ -818,6 +866,17 @@ def grade_turn(
         results.append(AssertionResult(
             type="auto:no_prompt_rehash", value="", passed=True,
             description="No prompt rehash",
+        ))
+
+    # Answers the person, not the request's instruction; read only when the
+    # response carries the person's message.
+    person = response.get("user") or ""
+    if person:
+        miss = instruction_answered_in_place_of(text, person)
+        results.append(AssertionResult(
+            type="auto:answers_the_person", value=miss or "", passed=miss is None,
+            description="Answered the person, not the request's instruction",
+            actual=text[:200] if miss else "",
         ))
 
     # No hallucinated diagnosis — Don't fabricate without tools
