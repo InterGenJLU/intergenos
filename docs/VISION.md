@@ -60,7 +60,6 @@ Every package compiled from source with deliberate choices. No inherited bloat, 
 - **Bash** for imperative build steps (configure/make/install is shell work)
 - **Python** for orchestration (dependency graphs, topological sort, build ordering, validation, caching)
 - **Build styles** inspired by Void Linux's xbps-src (autotools, cmake, meson, make, custom)
-- **Build profiles** for flag remixing (minimal, standard, full) — simpler than Gentoo USE flags
 - **Binary cache** — build once, install from cache. Never rebuild GCC unnecessarily.
 
 **Why not pure Bash:** The original build_003 proved bash works for building packages, but it's the wrong tool for orchestration, dependency resolution, and metadata management at scale. The Gentoo model (Python orchestrator + bash templates) is proven. (Full research: [Build System Survey](research/build_systems/survey_2026-03-31.md))
@@ -91,10 +90,10 @@ configure_flags:
 
 **Philosophy:** Honest about trade-offs. Transparency over automation.
 
-- **Package format:** `.igos.tar.gz` (Zstandard-compressed tarball + metadata.json)
+- **Package format:** `.igos.tar.gz` (gzip tarball + `.PKGINFO` metadata)
 - **Dependency tracking:** Explicit, declared in templates, topological sort for resolution
 - **Binary cache:** Build once, install from cache
-- **Atomic operations:** No partial installs (learned from Void's XBPS)
+- **Recorded operations:** package metadata commits in one database transaction, and before an upgrade pkm states whether a restore point or a cached rollback archive is available
 - **Core operations:** install, remove, query, list, verify
 
 **What it does NOT promise:** NP-complete dependency auto-resolution. The build system handles build ordering; the package manager handles installed-system state.
@@ -103,7 +102,7 @@ configure_flags:
 
 ### 4. Switchable Desktop Environments
 
-Pick your experience at login. Not a dropdown afterthought — a first-class feature with isolated per-DE configurations. No `~/.config` contamination between environments.
+Planned: pick your experience at login. Not a dropdown afterthought — a first-class feature with isolated per-DE configurations. No `~/.config` contamination between environments.
 
 **Target DEs (initial):**
 - GNOME (Wayland)
@@ -128,9 +127,9 @@ structural rather than a fallback. Detection that cannot read a card's VRAM fail
 
 | Tier | Hardware | LLM | Capability |
 |------|----------|-----|------------|
-| 1 | No discrete GPU (integrated graphics included) | InternVL3.5-2B Q4_K_M (~1.2GB) | Lightweight assistant — answers, simple commands |
-| 2 | Discrete GPU with ≥ ~7 GB VRAM | Qwen3.5-9B Q4_K_M (~5.5GB) | Multi-turn reasoning, file analysis, package management |
-| 3 | Discrete GPU with ≥ ~22 GB VRAM | Qwen3.5-35B-A3B MoE Q4_K_M (~21GB) | Full local-AI capabilities — long-context reasoning, complex orchestration |
+| 1 | No discrete GPU (integrated graphics included) | InternVL3.5-2B Q4_K_M (~1.3 GB) | Lightweight assistant — answers, simple commands |
+| 2 | Discrete GPU with ≥ ~7 GB VRAM | Qwen3.5-9B Q4_K_M (~5.6 GB) | Multi-turn reasoning, file analysis, package management |
+| 3 | Discrete GPU with ≥ ~22 GB VRAM | Qwen3.5-35B-A3B MoE Q4_K_M (~22 GB) | Full local-AI capabilities — long-context reasoning, complex orchestration |
 
 A discrete GPU is distinguished from an integrated one by dedicated VRAM; the Tier-2
 gate is sized so an 8 GB card qualifies with headroom for the model, its vision
@@ -182,9 +181,8 @@ When the AI runs a command, it explains what it's doing. When it configures some
 A polished, modern installation experience that reflects InterGenOS's philosophy of transparency and user control.
 
 - **Hardware detection:** Automatic AI tier detection, GPU identification, RAM/CPU profiling
-- **DE selection:** First-class desktop environment choice during install
 - **Transparency:** Every installation step is explained — what's happening and why
-- **Partitioning:** Guided and manual options
+- **Partitioning:** guided whole-disk layout
 - **Post-install:** System validation, first-boot configuration, AI assistant introduction
 - **Secure Boot enrollment:** MOK key generation per-machine; signed-chain verification; user is the trust anchor
 
@@ -199,8 +197,8 @@ A polished, modern installation experience that reflects InterGenOS's philosophy
 | Built from source | Yes | No | No | Partially |
 | Custom build system | Yes (Python+YAML+Bash) | No | No | Nix language |
 | AI assistant | Local, tiered | None | None | None |
-| Multi-DE (first-class) | Yes | No | DIY | Declarative but complex |
-| Config isolation per DE | Yes | No | No | Via Home Manager |
+| Multi-DE (first-class) | Planned | No | DIY | Declarative but complex |
+| Config isolation per DE | Planned | No | No | Via Home Manager |
 | Runs on 4GB RAM | Yes (Tier 1) | Barely | Yes | Yes |
 | User learns the system | By design | Incidental | By necessity | By necessity |
 | Custom installer | Yes | Ubiquity | archinstall | nixos-install |
@@ -239,7 +237,7 @@ A polished, modern installation experience that reflects InterGenOS's philosophy
 **Recommended VM configuration:**
 - 16 or more vCPUs and 32 GB or more RAM allocated to the guest; a full from-source
   build is long and parallelism is what shortens it
-- 200GB qcow2 disk with virtio-scsi + IOThreads
+- 300GB qcow2 disk with virtio-scsi + IOThreads
 - virtiofs for source tarball sharing
 - Ubuntu 24.04 as build host inside VM
 
@@ -306,7 +304,7 @@ Full research archives in [docs/research/](research/INDEX.md) (180+ documents ac
 11. ☑ Forge installer backend (several thousand lines across its core modules — disks/packages/config/users/hooks/mok/bootloader/install/integrity/secureboot)
 12. ☑ Forge installer TUI frontend (over 1,200 lines)
 13. ☑ Test harness (over 400 tests covering installer backend, MOK validation, Class 1 signing-chain verification, supersedes parser/db/verifier)
-14. ☑ AppArmor LSM (apparmor 3.0.8 + starter profiles, default-on for v1.0)
+14. ☑ AppArmor LSM (apparmor 3.1.7 + starter profiles, default-on for v1.0)
 15. ☑ Supersedes RFC v1 (parser supersedes field, pkm DB columns, atomic supersede transaction, content-hash verifier, Phase 7 unit tests)
 16. ☑ Theming canonical (InterGenOS GTK + Shell themes, first-party InterGenOS icon theme default — promoted 2026-07-23 at 1.4 — with Papirus-Dark and Cybernetic Blue included alternates, Bibata-Modern-Classic cursor, dark scheme)
 17. ☑ First themed qcow2 image build (May 3, 2026 — kernel 6.18.10, GNOME 49 on Wayland, 478 packages, full theming applied)
@@ -317,7 +315,7 @@ Full research archives in [docs/research/](research/INDEX.md) (180+ documents ac
 19. ☑ Hardware token chain (Nitrokey 3 NFC × 4; signing subs keytocard'd to all 4; UIF touch-policy enabled; 2-year expiry 2028-05-04)
 20. ☑ EFI vendor cert (Nitrokey #1 PIV slot 9c; 2-year cert; rotated AES-256 management key)
 21. ☑ Master pubkey published (`keys.openpgp.org` email-verified + `keyserver.ubuntu.com` SKS index; `docs/signing-key.asc` committed)
-22. ☑ Forge Secure Boot toolchain (gnu-efi + rpm + shim-signed + efitools + mokutil + sbsigntool all built from source)
+22. ☑ Forge Secure Boot toolchain (gnu-efi + rpm + efitools + mokutil + sbsigntool built from source; shim-signed carries the Microsoft-signed shim)
 23. ☐ Shim-review submission (complete artifact set under the required dated tag, linked from an upstream review issue; replaces the piggyback path)
 24. ☐ Microsoft UEFI CA 2023 migration — obtaining an InterGenOS-owned MS-signed shim
     We use Fedora's signed shim, which lets users enroll a MOK and enable Secure Boot
@@ -332,18 +330,17 @@ Full research archives in [docs/research/](research/INDEX.md) (180+ documents ac
 25. ☑ Bare metal validated at scale — multiple installs across current and legacy hardware, back to a ~2012 2nd/3rd-generation Intel Core i5, each deploying the full signed boot chain through the end-to-end ISO-installer path with zero failed systemd units.
 26. ☑ Live ISO infrastructure (custom initramfs + squashfs builder + 3-entry GRUB menu: Try / Install Graphical / Install Text) — authored in-tree; end-to-end ISO-boot validation continuing on hardware
 27. ☑ Forge GUI frontend (GTK4 + libadwaita; Welcome → Disk → User → Install → Done) — authored in-tree; live-session validation continuing
-28. ☑ First-boot animation — Phase 2 SDL backend complete (~800 lines at `assets/intergen-firstboot/`). Phase 3 (DRM/KMS direct framebuffer) is post-v1.0 polish.
-29. ☑ FLUX-generated branding (theming canonical assets — logo, icon theme, cursor; no Plymouth, per the project's transparent-boot design). The boot menu's polish has since landed as its own package, `packages/desktop/intergenos-grub-theme`: a theme that suppresses the menu border so the brand mark stays visible, twelve resolution-matched backgrounds and a runtime selector that picks one from the mode GRUB negotiates. The login screen takes its appearance from the shell stylesheet in `packages/desktop/intergenos-theme`; no separate greeter-branding package exists in the tree.
-30. ☑ Application roadmap Phase 1 — 9 install-helpers shipping (Brave, Chrome, Claude Code, Discord, Edge, Signal, Spotify, VS Code, Zoom). Steam has since landed as well, with the 32-bit and Proton stack it needs (`packages/extra/steam`, `gaming`, `ge-proton`, `wine`, `dxvk`, `gamescope`, `lib32-*`).
-31. ☑ Application roadmap Phase 2 — Firefox 140.9.0esr, Audacity 3.7.7, Transmission 4.1.1, Rhythmbox 3.4.9 + LV2 plugin host stack landed, and LibreOffice, Thunderbird, GIMP and Inkscape have since landed too. VLC is not packaged; `mpv` and `celluloid` are the shipped video players.
-32. ☐ Multi-DE with config isolation (KDE Plasma, COSMIC)
-33. ☑ AI Tier 1 + Tier 2 integration — `intergen daemon` + console live; hardware-tier detection and `intergen ask` (tool-calling) validated end-to-end on a bare-metal install. The Tier-2 9B ships and auto-selects on capable hardware, and vision — screenshot/image understanding — ships on every tier. All three tiers, and their paired vision projectors, are SHA-256-pinned in the signed model manifest, and the Tier-3 35B has been served on high-end GPU hardware. The Tier-3 NATIVE DISPATCH LANE is what remains unshipped: `SHIPPED_LOGIC_LANES` in `intergen/dispatch_policy.py` holds Tier 2 alone, so a machine serving the 35B decides actions through the code-owned locked path
-34. ☑ InterGen Sentinel security scanning (Local-Rules floor; separate Local-Qwen classifier when available; no connected cloud scanner) — scan policy wired into the tool registry, tool-dispatch decisions audited
-35. ☑ Public binary mirror — `repo.intergenos.org` is live, serving signed per-package `.igos.tar.gz` archives, a signed `InterGenOS.db` index, and the GPL source-archive tree under `sources/`; `pkm sync` validates the index signature. The ISO download path is live on the same host — the image, its checksum file and the signature over that checksum are published under `iso/` and linked from the project's front page. Remaining: full v1.0 package coverage.
+28. ☑ FLUX-generated branding (theming canonical assets — logo, icon theme, cursor; no Plymouth, per the project's transparent-boot design). The boot menu's polish has since landed as its own package, `packages/desktop/intergenos-grub-theme`: a theme that suppresses the menu border so the brand mark stays visible, twelve resolution-matched backgrounds and a runtime selector that picks one from the mode GRUB negotiates. The login screen takes its appearance from the shell stylesheet in `packages/desktop/intergenos-theme`; no separate greeter-branding package exists in the tree.
+29. ☑ Application roadmap Phase 1 — 9 install-helpers shipping (Brave, Chrome, Claude Code, Discord, Edge, Signal, Spotify, VS Code, Zoom). Steam has since landed as well, with the 32-bit and Proton stack it needs (`packages/extra/steam`, `gaming`, `ge-proton`, `wine`, `dxvk`, `gamescope`, `lib32-*`). ChatGPT and Codex have landed as well.
+30. ☑ Application roadmap Phase 2 — Firefox 140.9.0esr, Audacity 3.7.7, Transmission 4.1.1, Rhythmbox 3.4.9 + LV2 plugin host stack landed, and LibreOffice, Thunderbird, GIMP and Inkscape have since landed too. VLC is not packaged; `mpv` and `celluloid` are the shipped video players.
+31. ☐ Multi-DE with config isolation (KDE Plasma, COSMIC)
+32. ☑ AI Tier 1 + Tier 2 integration — `intergen daemon` + console live; hardware-tier detection and `intergen ask` (tool-calling) validated end-to-end on a bare-metal install. The Tier-2 9B ships and auto-selects on capable hardware, and vision — screenshot/image understanding — ships on every tier. All three tiers, and their paired vision projectors, are SHA-256-pinned in the signed model manifest, and the Tier-3 35B has been served on high-end GPU hardware. The Tier-3 NATIVE DISPATCH LANE is what remains unshipped: `SHIPPED_LOGIC_LANES` in `intergen/dispatch_policy.py` holds Tier 2 alone, so a machine serving the 35B decides actions through the code-owned locked path
+33. ☑ InterGen Sentinel security scanning (Local-Rules floor; separate Local-Qwen classifier when available; no connected cloud scanner) — scan policy wired into the tool registry, tool-dispatch decisions audited
+34. ☑ Public binary mirror — `repo.intergenos.org` is live, serving per-package `.igos.tar.gz` archives whose hashes the signed index covers, a signed `InterGenOS.db` index, and the GPL source-archive tree under `sources/`; `pkm sync` validates the index signature. The ISO download path is live on the same host — the image, its checksum file and the signature over that checksum are published under `iso/` and linked from the project's front page. Remaining: full v1.0 package coverage.
 
 ### Release
 
-36. ☐ First public v1.0 release + community announcement
+35. ☑ First public release line (R001)
 
 ---
 
@@ -365,11 +362,8 @@ After a successful build, run a scripted test suite inside the booted VM:
 - Verify icon/font/pixbuf caches populated
 - Verify pkm can query and install packages
 
-### VPS Package Mirror
-Upload `.igos.tar.gz` archives to the VPS at `origin.intergenstudios.com`. `pkm update` fetches a package index; `pkm install <name>` downloads and installs pre-built binaries. No compilation on the user's machine.
-
 ### Universal Kernel Config
-Kernel configuration derived from convergence analysis of 5 major distributions. The baseline covers more than 3,400 options where 4+ distros agree. InterGenOS-specific overrides add desktop optimizations (PREEMPT, HZ=1000), IoT support, and hardware-specific drivers (HP laptop SOF audio, RTW88 WiFi, LPSS I2C).
+Kernel configuration derived from convergence analysis of 5 major distributions. The baseline covers more than 9,000 options: drivers by union across Ubuntu, Fedora and openSUSE, policy where at least 4 of the 5 agree. InterGenOS-specific overrides add desktop optimizations (PREEMPT, HZ=1000), IoT support, and hardware-specific drivers (HP laptop SOF audio, RTW88 WiFi, LPSS I2C).
 
 ---
 
