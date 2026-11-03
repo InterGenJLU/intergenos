@@ -4408,6 +4408,11 @@ def _check_invocation(tool: str, args: "list[str]", spec: "dict"
     sub_spec: dict = {}
     flags = dict(global_flags)
     skip_next = False
+    # The subcommand table of the level the walk is in, and the subcommand
+    # words walked so far, which every marker names: `pkm cache clean --bogus`,
+    # never `pkm clean --bogus`.
+    level = spec.get("subcommands") or {}
+    path: list[str] = []
 
     for token in args:
         if skip_next:
@@ -4418,7 +4423,7 @@ def _check_invocation(tool: str, args: "list[str]", spec: "dict"
         if token.startswith("-") and token != "-":
             name, _, inline_value = token.partition("=")
             if name not in flags:
-                return ("violation", f"{tool}{' ' + subcommand if subcommand else ''} {name}".strip())
+                return ("violation", " ".join([tool, *path, name]))
             if flags[name] and not inline_value:
                 skip_next = True
             continue
@@ -4429,20 +4434,22 @@ def _check_invocation(tool: str, args: "list[str]", spec: "dict"
                 # accuse; the rest of the line means nothing without it either.
                 return None
             if token not in accepted:
-                return ("violation", f"{tool} {token}")
+                return ("violation", " ".join([tool, *path, token]))
             subcommand = token
-            sub_spec = (spec.get("subcommands") or {}).get(token) or {}
-            if not sub_spec:
-                # An alias: find the primary whose alias list holds it.
-                for primary, candidate in (spec.get("subcommands") or {}).items():
-                    if token in (candidate.get("aliases") or []):
-                        sub_spec = candidate
-                        break
+            path.append(token)
+            # Found in the table of the level the walk is in, by its name or by
+            # an alias. Looked up in the tool's own table, a nested level was
+            # never found: `pkm cache clean --keep 2` kept only the global
+            # options, and its own --keep was called an invented one.
+            sub_spec = level.get(token) or next(
+                (candidate for candidate in level.values()
+                 if token in (candidate.get("aliases") or [])), {})
             flags = {**global_flags, **_flag_table(sub_spec.get("flags"))}
             # A nested level (`pkm cache clean`) has its own table; let the next
             # non-flag token be checked against it.
             nested = sub_spec.get("subcommands")
             if nested:
+                level = nested
                 accepted = frozenset(
                     set(nested) | {a for s in nested.values()
                                    for a in (s.get("aliases") or [])})
