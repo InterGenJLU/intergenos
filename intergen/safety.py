@@ -4598,6 +4598,34 @@ _STATE_RUN_FRAME_RE = re.compile(
 _STATE_RUN_READING_RE = re.compile(
     r"\bactive:\s|\b(?:active|inactive)\s+\((?:running|dead|exited)\)|"
     r"\bloaded\s+\(", re.IGNORECASE)
+# A unit-list row reads its own unit's run state: systemctl list-units and
+# systemctl --failed print one row per unit with its load, active and sub
+# columns, and the system map hands the model those rows as they print. Read
+# only as a status reading above, a run state stated from the list was taken
+# for one nothing read: on the 9B the system-state turn "What is the current
+# status of the SSH daemon?" carried "sshd.service loaded active running
+# InterGenOS OpenSSH Server", and "The SSH daemon is `sshd.service`, and it is
+# currently active and running." was regenerated into "I have not read the
+# current state of this machine" (2026-11-03). A row reads the unit it names,
+# never every subject its text happens to contain, so the draft must name the
+# unit (its name, the start of its name or a word of its description); a
+# service it does not name ("the service") stays unread. The machine's own
+# health is read where the request holds the failed-unit reading, the system
+# map's block labelled with the command it ran, unless the block says it has
+# read nothing yet.
+_STATE_UNIT_ROW_RE = re.compile(
+    r"^[\s●○*×]*(?P<unit>[\w@:.\\-]+?)\.(?:service|socket|timer|mount|"
+    r"target|path|slice|scope)\s+(?:loaded|not-found|masked|error|"
+    r"bad-setting)\s+(?:active|inactive|failed|activating|deactivating|"
+    r"reloading|maintenance)\s+\S+(?P<description>[^\n]*)$",
+    re.IGNORECASE | re.MULTILINE)
+_STATE_FAILED_UNITS_READ_RE = re.compile(
+    r"\(systemctl\s+--failed\):[^\n]*\n(?!\(no reading available)",
+    re.IGNORECASE)
+_STATE_MACHINE_SUBJECT_RE = re.compile(
+    r"(?:the|your|this)\s+(?:machine|system|computer|server)", re.IGNORECASE)
+_STATE_UNIT_SUBJECT_GENERIC = frozenset(
+    {"the", "your", "this", "service", "daemon", "unit", "socket", "timer"})
 _STATE_CLAUSE_END = re.compile(r"\n|[.!?](?:\s|$)|;\s")
 # A negator before the figure makes the clause a statement of what is NOT known.
 _STATE_NEGATORS = re.compile(
@@ -5381,6 +5409,8 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
         if (any(named in r for r in readings) or named in held_units
                 or f"{named}.service" in held_units):
             continue
+        if _run_state_listed(m.group("subject"), context):
+            continue
         return " ".join(clause.split()).strip(" -*•")[:80]
     return (_verdict_marker(draft, low, context, held_figures, readings)
             or _statement_marker(draft, low, context))
@@ -5423,6 +5453,24 @@ def _unheld_search_figure(draft: str, held: "list[str]") -> str | None:
         if number not in have:
             return " ".join(draft[max(0, m.start() - 40):m.end() + 20].split())
     return None
+
+
+def _run_state_listed(subject: str, context=()) -> bool:
+    """Does a unit-list row of the request read `subject`'s run state? A row
+    reads the unit it names; the failed-unit reading reads the machine's."""
+    texts = [c for c in (context or ()) if isinstance(c, str)]
+    if _STATE_MACHINE_SUBJECT_RE.fullmatch(subject.strip()):
+        return any(_STATE_FAILED_UNITS_READ_RE.search(c) for c in texts)
+    words = [w for w in re.findall(r"[\w@-]+", subject.lower())
+             if w not in _STATE_UNIT_SUBJECT_GENERIC]
+    for text in texts:
+        for row in _STATE_UNIT_ROW_RE.finditer(text):
+            unit = row.group("unit").lower()
+            described = re.findall(r"[\w@-]+", row.group("description").lower())
+            if any(w == unit or (len(w) >= 3 and unit.startswith(w))
+                   or w in described for w in words):
+                return True
+    return False
 
 
 def _record_texts(executed_outputs) -> list[str]:
