@@ -703,7 +703,16 @@ def _mismatch_causes(stored: object, stored_key: object,
         causes.append(_pages_cause(added, "added"))
     if removed:
         causes.append(_pages_cause(removed, "removed"))
-    if not (changed or added or removed) and (
+    # A cache written before a page was left out records no such list.
+    old_out = stored.get("not_indexed")
+    old_out = old_out if isinstance(old_out, list) else []
+    new_out = current["not_indexed"]
+    out_changed = sorted(old_out) != new_out
+    if out_changed:
+        causes.append(f"the pages left out of the index changed "
+                      f"({', '.join(sorted(old_out)) or 'none'} -> "
+                      f"{', '.join(new_out) or 'none'})")
+    if not (changed or added or removed or out_changed) and (
             stored.get("passages") != current["passages"]):
         causes.append("the passage text changed with the same verified pages "
                       "(the text extraction changed)")
@@ -813,7 +822,7 @@ class WikiRetrieval:
         elif self._citations.available:
             logger.info("wiki-retrieval: verified wiki present but no indexable "
                         "text extracted (%d page(s) excluded)", excluded)
-        self._material = self._cache_material(pages)
+        self._material = self._cache_material(pages, left_out)
         if self._chunks and self._load_cache():
             return
         self._embed_chunks()
@@ -824,12 +833,15 @@ class WikiRetrieval:
 
     # ── the on-disk index cache ────────────────────────────────────────────
 
-    def _cache_material(self, pages: "dict[str, str]") -> "dict | None":
+    def _cache_material(self, pages: "dict[str, str]",
+                        left_out: "list[str] | None" = None) -> "dict | None":
         """Everything the vectors are computed from, or None when no cache
         applies (no verified pages, no passages, no embedder identity).
 
         The passage digest is built in a loop, one passage at a time, in the
-        index's order: what it covers is exactly the text that is embedded."""
+        index's order: what it covers is exactly the text that is embedded.
+        The verified pages left out of the index are recorded beside it, so a
+        refusal they explain can name them."""
         if not pages or not self._chunks or not self._embedder_identity:
             return None
         passages = hashlib.sha256()
@@ -842,6 +854,7 @@ class WikiRetrieval:
             "chunk_overlap": _CHUNK_OVERLAP,
             "embedder": self._embedder_identity,
             "pages": dict(sorted(pages.items())),
+            "not_indexed": sorted(left_out or []),
             "passages": passages.hexdigest(),
         }
 
