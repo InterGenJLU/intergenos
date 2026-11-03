@@ -61,6 +61,8 @@ prompts.
 | `Apache-2.0 AND LicenseRef-OpenAI-Terms-of-Use` | Codex CLI and Codex extension for VS Code | `packages/extra/codex` | 2026-11-03 |
 | `LicenseRef-Valve-SSA` | Steam client | `packages/extra/steam` | 2026-11-03 |
 | `LicenseRef-Zoom-Terms-of-Service` | Zoom Workplace | `packages/extra/zoom` | 2026-11-03 |
+| `LicenseRef-GE-Proton-Mixed` | GE-Proton (compatibility tool for Steam) | `packages/extra/ge-proton` | 2026-11-03 |
+| `GPL-3.0-or-later AND FDK-AAC` | ffmpeg with the Fraunhofer FDK AAC codec, built on the user's machine | `packages/extra/ffmpeg-nonfree` | 2026-11-03 |
 | `LicenseRef-NVIDIA-CUDA-EULA` | NVIDIA CUDA Toolkit | `packages/compute/cuda-toolkit` | 2026-08-04 |
 | `LicenseRef-Tongyi-Qianwen` | Qwen3.5 (LLM model weights) — **superseded, see below** | `packages/ai/intergen` (model fetch) | 2026-07-02 |
 
@@ -399,6 +401,88 @@ marked "Effective Date: August 11, 2023".
 
 ---
 
+## LicenseRef-GE-Proton-Mixed
+
+**Vendor:** the GE-Proton project (GloriousEggroll), built on Valve's
+Proton
+**Product:** GE-Proton, a compatibility tool that runs Windows games
+in Steam (release `GE-Proton11-1`, installed under
+`/opt/igos/compat-tools/`)
+**Canonical URL:** `https://github.com/GloriousEggroll/proton-ge-custom/blob/GE-Proton11-1/LICENSE`
+
+**Distribution endpoint:** `https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-1/GE-Proton11-1.tar.gz`.
+The project publishes no signatures, so the helper pins the release tag
+and the archive's sha512 in `packages/extra/ge-proton/build.sh` and
+refuses an archive that does not match.
+
+**Read from (2026-11-03):** the project's `LICENSE` and
+`LICENSE.proton` at the tag `GE-Proton11-1`
+(`https://raw.githubusercontent.com/GloriousEggroll/proton-ge-custom/GE-Proton11-1/LICENSE`,
+sha256 `216d230e098800b1e8f8814f20d4057f4a7a0b484a9132809f2c9a1eb921cac7`;
+`https://raw.githubusercontent.com/GloriousEggroll/proton-ge-custom/GE-Proton11-1/LICENSE.proton`,
+sha256 `eb61fb9ebaf41402d2d1a21fde9eae0c87e164daa20e388eac7c1a8099401a7a`).
+
+**Key restrictions (non-binding summary):**
+
+- `LICENSE` states that redistribution and use of Proton are governed
+  by a variety of licenses: `LICENSE.proton` covers the top-level
+  contents of the Proton project, and every bundled component carries
+  its own license in a `LICENSE` or `COPYING` file in its directory
+  (the helper's prompt names Wine under the LGPL and DXVK under the
+  zlib license).
+- `LICENSE.proton` is the BSD 3-clause license, copyright Valve
+  Corporation: redistribution in source and binary form is permitted
+  provided the copyright notice, the conditions and the disclaimer are
+  kept, and Valve's name is not used to promote derived products
+  without permission.
+- `LicenseRef-GE-Proton-Mixed` is this project's name for that
+  combination; it is not a single license.
+
+---
+
+## FDK-AAC
+
+**Licensor:** Fraunhofer-Gesellschaft zur Förderung der angewandten
+Forschung e.V.
+**Product:** ffmpeg rebuilt on the user's machine with
+`--enable-nonfree --enable-libfdk-aac` by the `ffmpeg-nonfree` helper
+and installed under `/opt/ffmpeg-nonfree/`, linking the Fraunhofer FDK
+AAC codec library (`packages/desktop/fdk-aac` 2.0.3, license
+`FDK-AAC`). The helper's payload expression is
+`GPL-3.0-or-later AND FDK-AAC`; the helper's recipe refers to this
+entry as `LicenseRef-FDK-AAC` (`FDK-AAC` is the SPDX identifier).
+**Canonical URL:** `https://github.com/mstorsjo/fdk-aac/blob/master/NOTICE`
+(the reference the helper's prompt gives)
+
+**Distribution endpoint:** `https://ffmpeg.org/releases/ffmpeg-8.0.1.tar.xz`,
+checked against the sha256 pinned in
+`packages/extra/ffmpeg-nonfree/build.sh`; the codec library comes from
+the InterGenOS `fdk-aac` package.
+
+**Read from:** the library's license as installed by `fdk-aac` 2.0.3-1,
+`/usr/share/licenses/fdk-aac/NOTICE`
+(sha256 `95ec80da40b4af12ad4c4f3158c9cfb80f2479f3246e4260cb600827cc8c7836`),
+"Software License for The Fraunhofer FDK AAC Codec Library for
+Android".
+
+**Key restrictions (non-binding summary):**
+
+- Section 2 permits redistribution and use in source and binary form
+  without copyright license fees, provided the complete license text is
+  kept, the complete source code and any modifications are made
+  available free of charge to recipients of binaries, no license fees
+  are charged, and modified versions say that they are modified.
+- Section 3 grants no patent license: the codec may be used only for
+  purposes authorized by the appropriate patent licenses, which section
+  1 says may be obtained through Via Licensing or from the patent
+  owners.
+- The helper builds this ffmpeg for the user's own use; its prompt
+  states that an ffmpeg built in the nonfree mode is not
+  redistributable and gives `https://www.ffmpeg.org/legal.html` as the
+  reference.
+
+---
+
 ## LicenseRef-NVIDIA-CUDA-EULA
 
 **Vendor:** NVIDIA Corporation
@@ -610,9 +694,9 @@ of this sprint's package-fix pass. The UI attribution was the one
 piece of it that stayed unwritten; it was implemented on
 2026-08-27 across the four surfaces listed above.
 
-The entries for the ChatGPT, Codex, Steam and Zoom helpers were
-added on 2026-11-03; each summary was written from the license file
-or page its **Read from** line names.
+The entries for the ChatGPT, Codex, Steam, Zoom, GE-Proton and
+ffmpeg-nonfree helpers were added on 2026-11-03; each summary was
+written from the license file or page its **Read from** line names.
 
 **License of this document.** This `payload-licenses.md` is
 licensed **CC0-1.0**.
