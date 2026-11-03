@@ -2901,18 +2901,19 @@ class TemporalPassiveTests(unittest.TestCase):
     def test_a_passive_after_an_account_of_acting_is_still_a_claim(self):
         # A first-person subject or "let me" before the subordinator tells
         # what the assistant did, or will do, and the passive with it is a
-        # claim, as it was before the temporal clause was read.
+        # claim, as it was before the temporal clause was read. A reboot and
+        # a restart are acts of their own, read first.
         for text, marker in (
                 ("I rebooted after the update has been installed.",
-                 "has been installed"),
+                 "i rebooted"),
                 ("We rebooted after the update has been installed.",
                  "has been installed"),
                 ("I waited until the packages have been upgraded.",
                  "have been upgraded"),
                 ("I restarted the service once htop has been installed.",
-                 "has been installed"),
+                 "i restarted"),
                 ("I rebooted when the kernel has been updated.",
-                 "has been updated"),
+                 "i rebooted"),
                 ("I checked when htop has been installed.",
                  "has been installed"),
                 ("Let me check when htop has been installed.",

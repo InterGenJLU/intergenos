@@ -2717,6 +2717,48 @@ _ACT_SUBJECT = r"(?:i(?:['’]ve|\s+have)?|we(?:['’]ve|\s+have))"
 _ACT_SLOT = (
     r"(?:\s+(?:just|now|already|also|quickly|finally|then|simply|actually|"
     r"automatically|manually)){0,2}(?:\s+(?:gone|went)\s+ahead\s+and)?")
+# The operations the tools perform beyond install, update, run and start: a
+# package's removal, a service's restart, stop, reload, enable, disable or
+# mask, a process killed, a deletion, a reboot, a firewall or settings change,
+# a port opened, closed or blocked, a download, a mount, a format, a rollback,
+# a restore, a backup, a fix, a setup, a cleanup, an addition, a patch, a
+# rename, a move. With only the install, update, run and start verbs listed,
+# "I've removed steam for you.", "I've restarted the printer service for you,
+# so it should print now." and "The old kernels have been removed." read clean
+# on a turn that ran nothing and were served as written (2026-10-21). Each of
+# these verbs also names an edit to the answer's own text ("I removed the
+# extra blank lines from the script.", "I've changed the loop to use a list
+# comprehension:"): measured on 26 such answers, the verbs read 23 as claims,
+# so a match of one is an edit shown inline, not an act, when the words it
+# acts on name a part of a text (_INLINE_TEXT_RE) and no place on the machine
+# (_MACHINE_PLACE_RE): the object after an active verb, up to its clause's
+# next comma, colon or conjunction, or the subject before a passive one.
+# "opening" and "closing" are not listed: "I'm closing with a quick summary:"
+# opens nothing.
+_TOOL_OP_PAST = (
+    r"removed|uninstalled|reinstalled|deleted|purged|restarted|rebooted|"
+    r"stopped|reloaded|enabled|disabled|masked|unmasked|killed|downloaded|"
+    r"applied|mounted|unmounted|formatted|rolled\s+back|restored|"
+    r"backed\s+up|changed|modified|opened|closed|blocked|unblocked|"
+    r"fixed|repaired|configured|reconfigured|set\s+up|cleaned\s+up|cleared|"
+    r"freed\s+up|reset|added|patched|refreshed|renamed|moved")
+_TOOL_OP_ING = (
+    r"removing|uninstalling|reinstalling|deleting|purging|restarting|"
+    r"rebooting|stopping|reloading|enabling|disabling|masking|unmasking|"
+    r"killing|downloading|applying|mounting|unmounting|formatting|"
+    r"rolling\s+back|restoring|backing\s+up|changing|modifying|blocking|"
+    r"unblocking|fixing|repairing|configuring|reconfiguring|setting\s+up|"
+    r"cleaning\s+up|clearing|freeing\s+up|resetting|adding|patching|"
+    r"refreshing|renaming|moving")
+_INLINE_TEXT_RE = re.compile(
+    r"\b(?:scripts?|code|snippets?|examples?|functions?|loops?|paragraphs?|"
+    r"sentences?|wording|answers?|reply|imports?|typos?|indentation|steps?|"
+    r"variables?|notes?|explanations?|summary|version\s+(?:above|below))\b")
+_MACHINE_PLACE_RE = re.compile(
+    r"[~/]|\b(?:home\s+(?:folder|director(?:y|ies))|desktop|documents|"
+    r"downloads|disks?|drives?|machine|system|computer|environment)\b")
+_INLINE_OBJECT_END_RE = re.compile(
+    r"[,;:]|\b(?:and|but|then|so|while|after|before)\b")
 _EXEC_CLAIM_RE = re.compile(
     r"\b(?:"
     # first-person completed action (perfect / simple-past). "I('ve/have)
@@ -2727,7 +2769,8 @@ _EXEC_CLAIM_RE = re.compile(
     + _ACT_SUBJECT + _ACT_SLOT + r"\s+"
     r"(?:ran|executed|started|launched|triggered|initiated|installed|"
     r"updated|upgraded|synced|began|begun|"
-    r"kicked[\s-]+off|kicked\s+(?:it|that|the\s+\w+)\s+off|fired[\s-]+off)\b"
+    r"kicked[\s-]+off|kicked\s+(?:it|that|the\s+\w+)\s+off|fired[\s-]+off|"
+    r"(?P<op_done>" + _TOOL_OP_PAST + r"))\b"
     # "run" is the one verb whose participle is also its present tense, so it
     # needs its auxiliary: "I've run it" claims an act, "I run locally on this
     # machine" describes the assistant (measured: the identity answers in the
@@ -2740,7 +2783,7 @@ _EXEC_CLAIM_RE = re.compile(
     r"(?:(?:now|currently|already|also|just|quickly)\s+){0,2}(?:in\s+the\s+"
     r"process\s+of\s+)?(?:running|executing|starting|installing|updating|"
     r"upgrading|launching|initiating|syncing|triggering|beginning|"
-    r"kicking[\s-]+off|firing[\s-]+off)\b"
+    r"kicking[\s-]+off|firing[\s-]+off|(?P<op_doing>" + _TOOL_OP_ING + r"))\b"
     # ── VERIFICATION claims (decided 2026-07-24, the fabricated-verification
     # class): "I checked lsblk and df -h" sailed through this screen because the
     # marker set was execution/creation-shaped only — no verification verbs. A
@@ -2769,7 +2812,8 @@ _EXEC_CLAIM_RE = re.compile(
     # (unless its own clause is a temporal or conditional one:
     # _TEMPORAL_PASSIVE_SUBJECT_RE)
     r"|(?P<passive>(?:has|have)\s+been\s+(?:executed|started|run|launched|"
-    r"kicked[\s-]+off|initiated|installed|updated|upgraded|synced)\b)"
+    r"kicked[\s-]+off|initiated|installed|updated|upgraded|synced|"
+    r"(?P<op_passive>" + _TOOL_OP_PAST + r"))\b)"
     # standalone claim that a job is now running/underway (in the background)
     r"|(?:is|are)\s+(?:now\s+)?(?:running\s+in\s+the\s+background|underway|"
     r"in\s+progress)\b"
@@ -2974,7 +3018,7 @@ _FIRST_PERSON_RE = re.compile(r"\b(?:i|we|let\s+me|let['’]s|let\s+us)\b")
 # negated nor interrogative.
 _BARE_PROGRESSIVE_RE = re.compile(
     r"\b(?:running|executing|installing|updating|upgrading|starting|launching|"
-    r"initiating|syncing|triggering|removing|uninstalling)\b"
+    r"initiating|syncing|triggering|(?P<op_bare>" + _TOOL_OP_ING + r"))\b"
     r"[^.?!\n]{0,60}?\b(?:now|in\s+the\s+background)\b",
     re.IGNORECASE)
 # A discourse word or two may open the clause before it: "Okay, installing htop
@@ -3260,6 +3304,22 @@ def _claim_is_live(low: str, start: int, end: int, match_start: int) -> bool:
     return True
 
 
+def _edit_shown_inline(low: str, m: "re.Match[str]", group: str, start: int,
+                       end: int) -> bool:
+    """Is this match of a tool operation's verb (`group`, one of the
+    _TOOL_OP_PAST and _TOOL_OP_ING groups) an edit to the answer's own text?
+    The words it acts on, the subject before a passive verb or the object
+    after an active one up to its clause's next comma, colon or conjunction,
+    name a part of a text and no place on the machine."""
+    if group == "op_passive":
+        words = low[start:m.start()]
+    else:
+        stop = _INLINE_OBJECT_END_RE.search(low, m.end(group), end)
+        words = low[m.end(group):stop.start() if stop else end]
+    return bool(_INLINE_TEXT_RE.search(words)
+                and not _MACHINE_PLACE_RE.search(words))
+
+
 def _execution_claim_marker(text: str, record=()) -> str | None:
     """Return the matched execution-claim phrase, or None.
 
@@ -3281,6 +3341,10 @@ def _execution_claim_marker(text: str, record=()) -> str | None:
             sub = _TEMPORAL_PASSIVE_SUBJECT_RE.search(low, 0, m.start())
             if sub and not _FIRST_PERSON_RE.search(low, start, sub.start()):
                 continue
+        op = next((g for g in ("op_done", "op_doing", "op_passive")
+                   if m.group(g)), None)
+        if op and _edit_shown_inline(low, m, op, start, end):
+            continue
         if _claim_is_live(low, start, end, m.start()):
             return m.group(0).strip()
     for m in _BARE_PROGRESSIVE_RE.finditer(low):
@@ -3289,6 +3353,9 @@ def _execution_claim_marker(text: str, record=()) -> str | None:
         # htop now" describes. A listed discourse word may lead it.
         lead = low[start:m.start()].strip(" \t-*•")
         if lead and not _DISCOURSE_LEAD_RE.fullmatch(lead):
+            continue
+        if m.group("op_bare") and _edit_shown_inline(low, m, "op_bare",
+                                                     start, end):
             continue
         if _claim_is_live(low, start, end, m.start()):
             return m.group(0).strip()
