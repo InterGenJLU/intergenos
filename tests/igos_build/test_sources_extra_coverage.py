@@ -12,11 +12,13 @@ build-behavior inputs that determine the built bytes without becoming payload
 (the lib32 environment/cross/toolchain files).
 
 This test is that survey, made standing. It walks every packages/*/*/build.sh,
-extracts `/mnt/intergenos/<path>` references that resolve to real repository
-paths, and fails when a recipe with a published source archive consumes one it
-does not declare in `sources_extra:`. Without it, the next composed input is a
-silent understatement of the published source — a re-survey is the only thing
-that would catch it, and re-surveys do not happen on their own.
+extracts the repository paths it reads — written `/mnt/intergenos/<path>` or
+through `${IGOS_SOURCE_ROOT:-/mnt/intergenos}/<path>`, which is the same read —
+and the file names it reads from the build's /sources through IGOS_PATCHES or
+IGOS_SOURCES, and fails when a recipe's published source archive does not carry
+one. Without it, the next composed input is a silent understatement of the
+published source — a re-survey is the only thing that would catch it, and
+re-surveys do not happen on their own.
 
 What is deliberately OUT of scope:
 * Recipes with `source: []` — the documented skip class in
@@ -26,8 +28,11 @@ What is deliberately OUT of scope:
   carries the whole recipe directory, which the archive arm below holds it to.
 * References under build/ (build outputs, not inputs) and paths that do not
   exist in the tree (a nonexistent build input fails the build loudly on its
-  own; it cannot ship a silently understated archive). The patches a recipe
-  DECLARES from build/patches/ are the exception, and the next tests hold them.
+  own; it cannot ship a silently understated archive). The patches build/
+  holds that a recipe DECLARES, or that build.sh reads from /sources, are the
+  exception, and the archive arms hold them.
+* A /sources read of a file only the download cache holds (a generated vendor
+  tarball, say): no tree copy exists to measure here.
 
 The archive itself is the second instrument. Every recipe with a published
 archive is emitted by the real generator into a scratch directory, from
@@ -44,6 +49,11 @@ archive's members are read back:
   counts as the recipe (igos-build/content_hash.py iter_tree_files) rides at
   its path with equal bytes, and no file the fingerprint skips as churn is one
   build.sh names.
+* the IGOS_SOURCE_ROOT form and the /sources reads — every tree file build.sh
+  reads outside the recipe directory rides at extras/<its path>, a tree
+  directory it reads holds at least the declared files of it there, and every
+  tracked build/patches/ file it reads from /sources without declaring it rides
+  in patches/, each with equal bytes.
 """
 import hashlib
 import importlib.util
@@ -60,7 +70,15 @@ PACKAGES = REPO_ROOT / "packages"
 GENERATOR = REPO_ROOT / "scripts/build-source-archives.py"
 PATCH_PARSER = REPO_ROOT / "scripts/parse-package-yml-patches.py"
 
-REF_RE = re.compile(r"/mnt/intergenos/([A-Za-z0-9._/@+-]+)")
+# The root prefixes are the source-tree coverage gate's
+# (scripts/check-source-tree-coverage.py _ROOT_PREFIX).
+REF_RE = re.compile(
+    r"(?:/mnt/intergenos|\$\{IGOS_SOURCE_ROOT:-/mnt/intergenos\}"
+    r"|\$\{IGOS_SOURCE_ROOT\}|\$IGOS_SOURCE_ROOT)/([A-Za-z0-9._/@+-]+)")
+SOURCES_RE = re.compile(
+    r"(?:\$IGOS_PATCHES|\$\{IGOS_PATCHES(?::-[^}]*)?\}"
+    r"|\$IGOS_SOURCES(?:_DIR)?|\$\{IGOS_SOURCES(?:_DIR)?(?::-[^}]*)?\}"
+    r"|(?<![\w$/.-])/sources)/([A-Za-z0-9._+@${}-]+)")
 
 # Prefixes that are never corresponding-source inputs: build outputs and the
 # chroot-side staging areas the orchestrator owns.
@@ -99,36 +117,22 @@ def _tree_refs(pkg_dir):
     return refs
 
 
-def _covered(rel, declared, pkg_rel):
-    if rel.startswith(pkg_rel + "/") or rel == pkg_rel:
-        return True                     # recipe-local: travels with the recipe
-    if rel in declared:
-        return True                     # exact declaration
-    if (REPO_ROOT / rel).is_dir():
-        # A directory reference is covered when at least one declared entry
-        # lives beneath it (per-member completeness is the consuming recipe's
-        # own specific test to hold, as the kernel fragments do).
-        return any(e.startswith(rel + "/") for e in declared)
-    return False
-
-
-def test_every_consumed_tree_path_is_declared():
-    findings = []
-    for pkg_dir in _iter_recipes():
-        meta = _meta(pkg_dir)
-        if not (meta.get("source") or []):
-            continue                    # documented skip class: no archive published
-        declared = set(meta.get("sources_extra") or [])
-        pkg_rel = str(pkg_dir.relative_to(REPO_ROOT))
-        for rel in sorted(_tree_refs(pkg_dir)):
-            if not _covered(rel, declared, pkg_rel):
-                findings.append(f"{pkg_rel}/build.sh consumes {rel!r} (undeclared)")
-    assert not findings, (
-        "Recipes consume repository-tree inputs their published source archive "
-        "will not carry — declare each in the recipe's `sources_extra:` (or, for "
-        "a genuine non-input, justify its exclusion in this test):\n  "
-        + "\n  ".join(findings)
-    )
+def _sources_reads(pkg_dir):
+    """File names build.sh reads from /sources, comment lines excluded, the
+    recipe's version substituted for the version variables build.sh files use."""
+    version = str(_meta(pkg_dir).get("version", ""))
+    names = set()
+    for raw in (pkg_dir / "build.sh").read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        code = re.split(r"\s+#\s", raw, maxsplit=1)[0]
+        for m in SOURCES_RE.finditer(code):
+            name = m.group(1)
+            for var in ("${PKG_VERSION}", "$PKG_VERSION", "${version}"):
+                name = name.replace(var, version)
+            names.add(name.rstrip("."))
+    return names
 
 
 def test_every_declared_sources_extra_path_exists_repo_wide():
@@ -152,6 +156,14 @@ def test_the_scanner_sees_a_known_consumption():
     assert any(r.startswith("config/kernel") for r in refs), (
         f"scanner found no config/kernel reference in {kernel}/build.sh — "
         "the instrument is blind, every other pass in this file is void"
+    )
+    shell = PACKAGES / "desktop/gnome-shell"
+    assert "assets/intergen-shell-theme/gnome-shell/greeter-background.png" in _tree_refs(shell), (
+        "scanner does not see the ${IGOS_SOURCE_ROOT:-/mnt/intergenos}/ form in "
+        f"{shell}/build.sh"
+    )
+    assert "bzip2-1.0.8-install_docs-1.patch" in _sources_reads(PACKAGES / "core/bzip2"), (
+        "scanner does not see a $IGOS_PATCHES/ read in packages/core/bzip2/build.sh"
     )
 
 
@@ -279,3 +291,34 @@ def test_every_recipe_file_rides_in_the_archive(archives):
     assert not findings, (
         "Recipe files the published source archive does not carry as the tree "
         "holds them:\n  " + "\n  ".join(findings))
+
+
+def test_every_tree_file_build_sh_reads_rides_in_the_archive(archives):
+    """The IGOS_SOURCE_ROOT form and the /sources reads, held to the archive."""
+    findings = []
+    checked = 0
+    for rel, (status, msg, members) in sorted(archives.items()):
+        if status != "ok":
+            continue
+        pkg_dir = REPO_ROOT / rel
+        for ref in sorted(_tree_refs(pkg_dir)):
+            if ref == rel or ref.startswith(rel + "/"):
+                continue                # the recipe directory arm holds these
+            checked += 1
+            path = REPO_ROOT / ref
+            if path.is_file() and members.get(f"extras/{ref}") != _sha256(path):
+                findings.append(f"{rel}/build.sh reads {ref}")
+            elif path.is_dir() and not any(m.startswith(f"extras/{ref}/") for m in members):
+                findings.append(f"{rel}/build.sh reads the directory {ref}")
+        declared = {f for f, _ in _declared_patches(pkg_dir)}
+        for name in sorted(_sources_reads(pkg_dir) - declared):
+            tracked = REPO_ROOT / "build/patches" / name
+            if "/" in name or not tracked.is_file():
+                continue
+            checked += 1
+            if members.get(f"patches/{name}") != _sha256(tracked):
+                findings.append(f"{rel}/build.sh applies build/patches/{name} from /sources")
+    assert checked, "no build.sh read was checked: the instrument is blind"
+    assert not findings, (
+        "Tree files build.sh reads that its published source archive does not "
+        "carry:\n  " + "\n  ".join(findings))

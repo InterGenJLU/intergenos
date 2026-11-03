@@ -24,7 +24,13 @@ What is pinned here:
      deploys, which the generator used to leave behind — minus the churn the
      fingerprint also ignores; a symbolic link, a special file or a recipe
      file that would shadow a member the generator writes refuses the archive;
-  5. the status line and README.SOURCES state what the archive holds.
+  5. the tree files build.sh reads outside the recipe directory — through
+     /mnt/intergenos/ or ${IGOS_SOURCE_ROOT:-/mnt/intergenos}/, the same read —
+     land at extras/<their tree path>, and the tracked build/patches/ files it
+     applies itself from /sources (IGOS_PATCHES, IGOS_SOURCES) land in
+     patches/; a read that leaves the tree, and a tree directory read no
+     sources_extra entry covers, refuse the archive;
+  6. the status line and README.SOURCES state what the archive holds.
 
 The assertions read the emitted archive, not the generator's internals.
 """
@@ -330,3 +336,73 @@ class TestTheRecipeDirectoryTravelsWhole:
         for entry in ("configs/", "demo.service", "files/"):
             assert f"  {entry}" in readme, f"README.SOURCES does not list {entry}"
         assert "the rest of the recipe directory" in readme
+
+
+class TestWhatBuildShReadsFromTheTreeIsCarried:
+    def _build_sh(self, pkg_dir, body):
+        (pkg_dir / "build.sh").write_text("#!/bin/bash\n" + body)
+
+    def test_an_igos_source_root_read_rides_at_extras(self, workspace):
+        root, pkg_dir, _, _ = workspace
+        (root / "assets" / "theme").mkdir(parents=True)
+        (root / "assets" / "theme" / "bg.png").write_bytes(b"\x89PNG-greeter")
+        self._build_sh(pkg_dir, 'cp "${IGOS_SOURCE_ROOT:-/mnt/intergenos}/assets/theme/bg.png" "$WORK/"\n')
+        _emit(workspace, _package_yml())
+        members = _members(workspace)
+        assert members.get("extras/assets/theme/bg.png") == b"\x89PNG-greeter"
+        assert "extras/" in members["README.SOURCES"].decode()
+
+    def test_a_literal_tree_read_rides_at_extras(self, workspace):
+        root, pkg_dir, _, _ = workspace
+        (root / "scripts").mkdir()
+        (root / "scripts" / "helper.sh").write_text("helper\n")
+        self._build_sh(pkg_dir, "source /mnt/intergenos/scripts/helper.sh\n")
+        _emit(workspace, _package_yml())
+        assert _members(workspace).get("extras/scripts/helper.sh") == b"helper\n"
+
+    def test_a_path_named_only_in_a_comment_is_not_carried(self, workspace):
+        root, pkg_dir, _, _ = workspace
+        (root / "docs").mkdir()
+        (root / "docs" / "notes.md").write_text("notes\n")
+        self._build_sh(pkg_dir, "# see /mnt/intergenos/docs/notes.md\n:  # and /mnt/intergenos/docs/notes.md\n")
+        _emit(workspace, _package_yml())
+        assert "extras/docs/notes.md" not in _members(workspace)
+
+    def test_a_read_that_leaves_the_tree_is_refused(self, workspace):
+        _, pkg_dir, _, _ = workspace
+        self._build_sh(pkg_dir, "cat /mnt/intergenos/../outside/secret\n")
+        msg = _emit(workspace, _package_yml(), expect="fail")
+        assert "../outside/secret" in msg
+
+    def test_an_undeclared_tree_directory_read_is_refused(self, workspace):
+        root, pkg_dir, _, _ = workspace
+        (root / "config" / "fragments").mkdir(parents=True)
+        (root / "config" / "fragments" / "a.config").write_text("CONFIG_A=y\n")
+        self._build_sh(pkg_dir, "cat /mnt/intergenos/config/fragments/*.config\n")
+        msg = _emit(workspace, _package_yml(), expect="fail")
+        assert "config/fragments" in msg
+
+    def test_the_control_declared_directory_read_is_accepted(self, workspace):
+        root, pkg_dir, _, _ = workspace
+        (root / "config" / "fragments").mkdir(parents=True)
+        (root / "config" / "fragments" / "a.config").write_text("CONFIG_A=y\n")
+        self._build_sh(pkg_dir, "cat /mnt/intergenos/config/fragments/*.config\n")
+        _emit(workspace, _package_yml(
+            extra_lines="sources_extra:\n- config/fragments/a.config\n"))
+        assert _members(workspace)["extras/config/fragments/a.config"] == b"CONFIG_A=y\n"
+
+    def test_a_patch_build_sh_applies_from_igos_patches_rides_in_patches(self, workspace):
+        root, pkg_dir, _, _ = workspace
+        docs = ("demo-2.1-install_docs-1.patch", b"--- a/Makefile\n+++ b/Makefile\n")
+        (root / "build" / "patches" / docs[0]).write_bytes(docs[1])
+        self._build_sh(pkg_dir, f"patch -Np1 -i $IGOS_PATCHES/{docs[0]}\n")
+        _emit(workspace, _package_yml())
+        assert _members(workspace).get(f"patches/{docs[0]}") == docs[1]
+
+    def test_a_versioned_igos_sources_read_of_a_tracked_patch_rides_in_patches(self, workspace):
+        root, pkg_dir, _, _ = workspace
+        payload = b"--- a/src/x.c\n+++ b/src/x.c\n"
+        (root / "build" / "patches" / "demo-2.1-xbm-1.patch").write_bytes(payload)
+        self._build_sh(pkg_dir, 'patch -Np1 -i "${IGOS_SOURCES}/demo-${PKG_VERSION}-xbm-1.patch"\n')
+        _emit(workspace, _package_yml())
+        assert _members(workspace).get("patches/demo-2.1-xbm-1.patch") == payload

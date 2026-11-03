@@ -37,7 +37,9 @@ Per SOURCES.md §2 and the §3 layout, each source archive contains:
        path in the directory
     6. Any sidecar artifacts the build composes into the final binary,
        listed via the optional `sources_extra:` field in package.yml
-       (e.g., config/kernel/fragments/*.config for the kernel package)
+       (e.g., config/kernel/fragments/*.config for the kernel package), and
+       every tree file build.sh reads outside the recipe directory, through
+       /mnt/intergenos/ or IGOS_SOURCE_ROOT, at extras/<its tree path>
     7. README.SOURCES — the build-reproduction instructions SOURCES.md §3
        promises, rendered per-archive from the template below.
 
@@ -108,6 +110,23 @@ _content_hash = importlib.util.module_from_spec(_content_hash_spec)
 _content_hash_spec.loader.exec_module(_content_hash)
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+# The prefixes a build.sh reads the repository tree through: the set the
+# source-tree coverage gate recognizes (scripts/check-source-tree-coverage.py
+# _ROOT_PREFIX), because ${IGOS_SOURCE_ROOT:-/mnt/intergenos}/x is the same read
+# as /mnt/intergenos/x.
+_TREE_READ_RE = re.compile(
+    r"(?:/mnt/intergenos|\$\{IGOS_SOURCE_ROOT:-/mnt/intergenos\}"
+    r"|\$\{IGOS_SOURCE_ROOT\}|\$IGOS_SOURCE_ROOT)/([A-Za-z0-9._/@+-]+)")
+# And the ones it reads the build's /sources through: IGOS_PATCHES and
+# IGOS_SOURCES both name it (scripts/chroot-build-*.sh, igos-build/builder.py),
+# and build-intergenos.sh fills it from build/sources/ and then build/patches/,
+# so a name found under build/patches/ is the tracked file the build read.
+_SOURCES_READ_RE = re.compile(
+    r"(?:\$IGOS_PATCHES|\$\{IGOS_PATCHES(?::-[^}]*)?\}"
+    r"|\$IGOS_SOURCES(?:_DIR)?|\$\{IGOS_SOURCES(?:_DIR)?(?::-[^}]*)?\}"
+    r"|(?<![\w$/.-])/sources)/([A-Za-z0-9._+@${}-]+)")
+_VERSION_VARS = ("${PKG_VERSION}", "$PKG_VERSION", "${version}")
 
 
 def substitute_url(url: str, name: str, version: str) -> str:
@@ -340,6 +359,86 @@ def recipe_sources(pkg_dir: Path, repo_root: Path) -> tuple[dict[str, Path], lis
     return members, refusals
 
 
+def build_sh_reads(build_sh: Path, version: str) -> tuple[set[str], set[str]]:
+    """(tree paths, /sources names) a build.sh reads, comments excluded.
+
+    Tree paths are repo-relative, read through either root prefix. /sources
+    names are file names read through IGOS_PATCHES or IGOS_SOURCES, with the
+    recipe's version substituted for the version variables build.sh files use;
+    a name still holding a variable cannot be resolved here.
+    """
+    tree: set[str] = set()
+    names: set[str] = set()
+    if not build_sh.is_file():
+        return tree, names
+    for raw in build_sh.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not raw.strip() or raw.strip().startswith("#"):
+            continue
+        # Drop an inline trailing comment; a path in prose is not a read.
+        code = re.split(r"\s+#\s", raw, maxsplit=1)[0]
+        tree.update(m.group(1).rstrip("/.") for m in _TREE_READ_RE.finditer(code))
+        for m in _SOURCES_READ_RE.finditer(code):
+            name = m.group(1)
+            for var in _VERSION_VARS:
+                name = name.replace(var, version)
+            names.add(name.rstrip("."))
+    tree.discard("")
+    names.discard("")
+    return tree, names
+
+
+def tree_read_sources(
+    pkg_dir: Path,
+    meta: dict,
+    repo_root: Path,
+    tree_reads: set[str],
+) -> tuple[dict[str, Path], set[str], list[str]]:
+    """Stage the tree files build.sh reads outside the recipe directory.
+
+    Returns (extras, build_patches_names, refusals): each FILE read lands at
+    extras/<its tree path>, where a sources_extra entry for it would put it;
+    a read of build/patches/<file> is returned by name for patches/; a read of
+    a tree DIRECTORY must be covered by a sources_extra entry for it or beneath
+    it (the files of it the build reads are declared there), and is refused
+    when it is not. A read that leaves the tree is refused. A path that does not
+    exist is not an input the build had (that build fails on its own), and other
+    build/ paths are build outputs and the download cache, not tree inputs.
+    """
+    pkg_rel = _shown(pkg_dir, repo_root)
+    declared = [str(e).rstrip("/") for e in meta.get("sources_extra") or []]
+    tree_root = repo_root.resolve()
+    extras: dict[str, Path] = {}
+    patch_names: set[str] = set()
+    refusals: list[str] = []
+    for rel in sorted(tree_reads):
+        if rel == pkg_rel or rel.startswith(pkg_rel + "/"):
+            continue                    # the recipe directory travels whole
+        parts = rel.split("/")
+        if any(part in ("", ".", "..") for part in parts):
+            refusals.append(f"build.sh reads {rel!r}, which is not a plain tree path")
+            continue
+        if parts[0] == "build":
+            if len(parts) == 3 and parts[1] == "patches":
+                patch_names.add(parts[2])
+            continue
+        src = repo_root / rel
+        if not src.exists():
+            continue
+        if not src.resolve().is_relative_to(tree_root):
+            refusals.append(f"build.sh reads {rel}, which resolves outside the tree")
+            continue
+        if src.is_dir():
+            if not any(e == rel or e.startswith(rel + "/") for e in declared):
+                refusals.append(
+                    f"build.sh reads the tree directory {rel}, which no "
+                    "sources_extra entry covers — declare the files of it the "
+                    "build reads")
+            continue
+        if rel not in declared:
+            extras[f"extras/{rel}"] = src
+    return extras, patch_names, refusals
+
+
 def _readme_sources(
     name: str,
     version: str,
@@ -565,6 +664,24 @@ def build_source_archive(
             return ("fail", f"{arcname} would be staged from two different files: "
                             f"{_shown(tree_members[arcname], repo_root)} and {_shown(src, repo_root)}")
         tree_members.setdefault(arcname, src)
+    # What build.sh itself reads from the tree: files outside the recipe
+    # directory (either root prefix) into extras/, and the tracked patches it
+    # applies from /sources without declaring them into patches/.
+    tree_reads, sources_names = build_sh_reads(pkg_dir / "build.sh", version)
+    read_extras, read_patch_names, refusals = tree_read_sources(
+        pkg_dir, meta, repo_root, tree_reads)
+    if refusals:
+        return ("fail", "; ".join(refusals))
+    declared_files = {f for f, _ in declared}
+    for name in sorted((sources_names | read_patch_names) - declared_files - set(staged)):
+        tracked = repo_root / "build" / "patches" / name
+        if "/" in name or not tracked.is_file():
+            continue                    # not a tracked file the build read
+        arcname = f"patches/{name}"
+        if arcname in tree_members and _file_sha256(tree_members[arcname]) != _file_sha256(tracked):
+            return ("fail", f"{arcname} would be staged from two different files: "
+                            f"{_shown(tree_members[arcname], repo_root)} and {_shown(tracked, repo_root)}")
+        tree_members.setdefault(arcname, tracked)
     generated = {"README.SOURCES", "NON-REDISTRIBUTABLE.txt"}
     generated.update(staged)
     generated.update(f"{f}.sha256" for f in staged)
@@ -599,12 +716,18 @@ def build_source_archive(
             extra_src = repo_root / extra
             if not extra_src.exists():
                 return ("fail", f"sources_extra entry not found: {extra}")
+            if ".." in Path(extra).parts or not extra_src.resolve().is_relative_to(
+                    repo_root.resolve()):
+                return ("fail", f"sources_extra entry {extra} resolves outside the tree")
             extra_dst = stage / "extras" / extra
             extra_dst.parent.mkdir(parents=True, exist_ok=True)
             if extra_src.is_file():
                 shutil.copy(extra_src, extra_dst)
             else:
                 shutil.copytree(extra_src, extra_dst, dirs_exist_ok=True)
+        for arcname, src in sorted(read_extras.items()):
+            (stage / arcname).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(src, stage / arcname)
 
         (stage / "README.SOURCES").write_text(
             _readme_sources(
@@ -614,7 +737,7 @@ def build_source_archive(
                 recipe_entries=sorted(
                     {a.split("/", 1)[0] + ("/" if "/" in a else "") for a in tree_members}
                     - {"build.sh", "package.yml", "patches/"}),
-                has_extras=bool(extras_field),
+                has_extras=bool(extras_field) or bool(read_extras),
                 has_withheld=bool(withheld),
             ),
             encoding="utf-8")
