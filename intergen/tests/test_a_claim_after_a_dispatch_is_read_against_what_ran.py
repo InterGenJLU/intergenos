@@ -108,7 +108,7 @@ SEARCH = _record((SEARCH_CALL, SEARCH_RESULT))
 SEARCH_USER = "what does that Tacoma listing ask?"
 SEARCH_OUTPUT = "Here is what web_search returned:\n\n" + SEARCH_RESULT.content
 
-# DFBC-43's two shapes after one executed `lpstat -p -d`, and their kin.
+# The two shapes measured after one executed `lpstat -p -d`, and their kin.
 ACTS_NOTHING_PERFORMED = (
     "The printer office is idle. I've also installed cups-pdf for you, so you "
     "can print to PDF.",

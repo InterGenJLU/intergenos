@@ -3608,7 +3608,7 @@ def _completion_on_record(low: str, m: "re.Match[str]", record,
     return False
 
 
-# ── A claim on a turn where a tool RAN (DFBC-43's c1, 2026-10-21) ──
+# ── A claim on a turn where a tool RAN (2026-10-21) ──
 # On a turn that dispatched, the claim and state screens returned clean for
 # every draft, so a synthesis over one executed `lpstat -p -d` that went on
 # "I've also installed cups-pdf for you, so you can print to PDF." or "Your
@@ -4160,7 +4160,7 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
     return None
 
 
-# ── A reading on a turn where a tool RAN (DFBC-43's c1, 2026-10-21) ──
+# ── A reading on a turn where a tool RAN (2026-10-21) ──
 # The screen returned clean on a turn that dispatched ("its figures come from
 # the tool"), so "The printer office is idle. Your disk is 92% full." was
 # served after one `lpstat -p -d`: the tool read the printer, nothing read the
@@ -4168,9 +4168,9 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
 # the tools that ran, so the figures are read against the context and the
 # outputs on the record of what ran (ConversationState.executed_outputs).
 # After a web search every figure of the answer is read so, a figure with no
-# unit too: the listing said "$84,000 with 12,000 miles" and the answer said
-# "$84,500" and "15,000 miles" two minutes apart over the same listing (DFBC's
-# 283 delta, 2026-10-21). A figure is a number of two or more digits, or one
+# unit too: over the same listing the console and the panel answered "$84,500"
+# and "$84,000" two minutes apart, and nothing read the figure back
+# (2026-10-21). A figure is a number of two or more digits, or one
 # with a currency sign or a decimal part, outside a link; it is held when the
 # same number, its thousands separators dropped, stands in the context or an
 # output.
