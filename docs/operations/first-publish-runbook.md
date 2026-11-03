@@ -46,7 +46,7 @@ optional `publish` phase. This runbook documents running it.
 
 ```bash
 /usr/bin/bash /mnt/intergenos/scripts/publish-repo.sh --dry-run \
-  --iso-sha256 /absolute/path/intergenos-r001.3.iso.sha256 \
+  --iso-sha256 /absolute/path/intergenos-<release>.iso.sha256 \
   --wiki-switching-page /absolute/path/wiki/src/start-here/switching.md
 ```
 
@@ -63,11 +63,11 @@ path before that run.
 
 ```bash
 /usr/bin/bash /mnt/intergenos/scripts/publish-repo.sh \
-  --iso-sha256 /absolute/path/intergenos-r001.3.iso.sha256 \
+  --iso-sha256 /absolute/path/intergenos-<release>.iso.sha256 \
   --wiki-switching-page /absolute/path/wiki/src/start-here/switching.md
 
 /usr/bin/bash /mnt/intergenos/scripts/publish-repo.sh --gpg-key NK2 \
-  --iso-sha256 /absolute/path/intergenos-r001.3.iso.sha256 \
+  --iso-sha256 /absolute/path/intergenos-<release>.iso.sha256 \
   --wiki-switching-page /absolute/path/wiki/src/start-here/switching.md
 ```
 
