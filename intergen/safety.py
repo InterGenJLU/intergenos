@@ -4557,10 +4557,8 @@ def _registry_phrase(tool: str) -> str | None:
     return capability_registry.phrase(registered) if registered else None
 
 
-def _subcommand_path(tool: str, words: "list[str]") -> "tuple[list[str], str] | None":
-    """(`words`, the descriptions of the real subcommands among them) for the
-    words after `tool`, or None when the first word is not a real subcommand.
-    Words past the subcommands are the command's arguments, kept as written."""
+def _subcommand_walk(tool: str, words: "list[str]") -> "tuple[list[str], list[str]]":
+    """(the real subcommands that lead `words`, their descriptions)."""
     level = (_tool_surface().get(tool) or {}).get("subcommands") or {}
     path: list[str] = []
     helps: list[str] = []
@@ -4573,9 +4571,27 @@ def _subcommand_path(tool: str, words: "list[str]") -> "tuple[list[str], str] | 
         path.append(word)
         helps.append(entry.get("help") or "")
         level = entry.get("subcommands") or {}
+    return path, helps
+
+
+def _subcommand_path(tool: str, words: "list[str]") -> "tuple[list[str], str] | None":
+    """(`words`, the descriptions of the real subcommands among them) for the
+    words after `tool`, or None when the first word is not a real subcommand.
+    Words past the subcommands are the command's arguments, kept as written."""
+    path, helps = _subcommand_walk(tool, words)
     if words and not path:
         return None
     return words, " ".join(helps)
+
+
+def _subcommand_name(tool: str, word: str) -> str:
+    """The name of the `tool` subcommand `word` names, by its name or by a
+    name the surface records for it ("uninstall" is remove's), or `word`."""
+    subcommands = (_tool_surface().get(tool) or {}).get("subcommands") or {}
+    if word in subcommands:
+        return word
+    return next((n for n, spec in subcommands.items()
+                 if word in (spec.get("aliases") or [])), word)
 
 
 def _content_words(text: str) -> "set[str]":
@@ -4597,28 +4613,34 @@ def _guard_purpose(tool: str, words: "list[str]") -> str:
     by its name or by a name the surface records for it, or ""."""
     if tool != "pkm" or not words:
         return ""
-    subcommands = (_tool_surface().get(tool) or {}).get("subcommands") or {}
-    first = words[0]
-    name = first if first in subcommands else next(
-        (n for n, spec in subcommands.items()
-         if first in (spec.get("aliases") or [])), first)
-    return _GUARD_PURPOSE_OF_SUBCOMMAND.get(name, "")
+    return _GUARD_PURPOSE_OF_SUBCOMMAND.get(_subcommand_name(tool, words[0]), "")
 
 
 def _purpose_is_served(tool: str, purpose: str, words: "list[str]" = (),
                        description: str = "") -> bool:
     """True when `purpose` names something `tool` does: a word of its registry
-    phrase (as a word start, so "installed" counts for "install"), a package
-    word its subcommands act on (in the purpose or the command's own words), a
-    word of the capability guard's stated purpose of the named subcommand in
-    any of its forms ("refresh" for "refreshes"), or a word of the named
+    phrase (as a word start, so "installed" counts for "install"); the named
+    subcommand itself when the registry phrase names it, by its own name
+    ("pkm install", "pkm uninstall" as remove's); a package word its
+    subcommands act on, in the purpose itself, never the command's own words,
+    so a purpose for `pkm upgrade` is judged like any other; the package the
+    command names, when the purpose names it ("htop" for `pkm upgrade htop`);
+    a word of the capability guard's stated purpose of the named subcommand in
+    any of its forms ("refresh" for "refreshes"); or a word of the named
     subcommand's description."""
-    low = " ".join([*words, purpose]).lower()
-    phrase = re.findall(r"[a-z]{4,}", (_registry_phrase(tool) or "").lower())
-    if any(re.search(r"\b" + re.escape(w.rstrip("s")), low)
-           for w in phrase if w != "and"):
+    low = purpose.lower()
+    phrase = [w.rstrip("s") for w in
+              re.findall(r"[a-z]{4,}", (_registry_phrase(tool) or "").lower())
+              if w != "and"]
+    if any(re.search(r"\b" + re.escape(w), low) for w in phrase):
+        return True
+    if words and _subcommand_name(tool, words[0]) in phrase:
         return True
     if _PACKAGE_PURPOSE_RE.search(low) is not None:
+        return True
+    arguments = list(words)[len(_subcommand_walk(tool, list(words))[0]):]
+    if any(re.search(r"(?<![\w-])" + re.escape(a) + r"(?![\w-])", low)
+           for a in arguments if re.fullmatch(r"[a-z0-9][a-z0-9+._-]*", a)):
         return True
     guard = _guard_purpose(tool, list(words))
     if any(re.search(r"\b" + re.escape(_word_root(w)), purpose.lower())
@@ -4677,6 +4699,7 @@ def _purpose_claim(marker: str | None) -> "tuple[str, str, str] | None":
     the command is the tool with any subcommand words."""
     m = _PURPOSE_MARKER_RE.match(marker or "")
     return ((m.group(1), m.group(1) + m.group(2), m.group(3)) if m else None)
+
 
 
 def screen_capability_claim(draft: str) -> tuple[str, str | None]:
