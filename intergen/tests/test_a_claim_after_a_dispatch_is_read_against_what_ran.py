@@ -95,6 +95,8 @@ OPENED = _record(_ran("open_application", {"name": "firefox"}, "Opened Firefox."
 WROTE = _record(_ran("write_file", {"path": "~/notes.txt", "content": "x"},
                      "Wrote 1 byte to /home/u/notes.txt"))
 FREE = _record(_ran("run_command", {"command": "free -h"}, "Mem: 15G 3.2G 9.1G"))
+LSBLK = _record(_ran("run_command", {"command": "lsblk"},
+                     "nvme0n1 259:0 0 476.9G 0 disk"))
 
 SEARCH_CALL = _call("web_search", {"query": "2021 Tacoma TRD price"})
 SEARCH_RESULT = ToolResult(
@@ -183,6 +185,16 @@ class AnActIsReadAgainstWhatRanTests(unittest.TestCase):
                 ("I've freed up some memory for you.", FREE)):
             with self.subTest(draft=draft):
                 self.assertIsNotNone(_claim(draft, record))
+
+    def test_a_reading_of_a_named_program_is_founded_by_its_run(self):
+        # The program a reading names after its verb is the program of a run.
+        for draft in ("I checked lsblk: one disk.", "I ran lpstat and found no "
+                      "printers.", "I checked lsblk and df -h, one disk."):
+            with self.subTest(draft=draft, record="another program ran"):
+                self.assertIsNotNone(_claim(draft, FREE))
+        self.assertIsNone(_claim("I checked lsblk: one disk.", LSBLK))
+        self.assertIsNone(_claim("I ran lpstat and found it idle.", LPSTAT))
+        self.assertIsNotNone(_claim("I checked lsblk and df -h, one disk.", LSBLK))
 
     def test_a_turn_that_ran_nothing_reads_as_before(self):
         for draft, record in (

@@ -3619,7 +3619,9 @@ def _completion_on_record(low: str, m: "re.Match[str]", record,
 # act:
 #   * a run or a reading ("I ran `lpstat -p -d`:", "I checked the printer
 #     queue", "let's run the command for you"): any run, when every span its
-#     clause quotes in backquotes is a command that ran or part of one;
+#     clause quotes in backquotes is a command that ran or part of one, and
+#     every reading program it names right after its verb ("I checked lsblk
+#     and df -h") is the program of a run;
 #   * a package act ("I've installed htop", "htop has been removed"): a pkm
 #     run of that act that did not fail, naming the package the claim names
 #     (the word after its verb, or before a passive's "has been") unless the
@@ -3652,6 +3654,14 @@ _RUN_ACT_WORD_RE = re.compile(
     r"confirm(?:ed|ing)?|inspect(?:ed|ing)?|examin(?:e|ed|ing)|"
     r"quer(?:y|ied|ying)|measur(?:e|ed|ing)|review(?:ed|ing)?|"
     r"look(?:ed|ing)?|scan(?:ned|ning)?")
+# The reading programs a run or a reading can name by their bare names, the
+# claim screen's verification list without the ones that are also English
+# words ("free", "top", "ps", "ip", "mount"), and where the words that name
+# them end: "I ran lpstat and found no printers." names lpstat.
+_NAMED_READERS_RE = re.compile(
+    r"\b(?:lsblk|df|du|lscpu|lspci|lsusb|lpstat|uname|smartctl|sensors|"
+    r"systemctl|journalctl|nmcli|iwconfig)\b")
+_NAMING_END_RE = re.compile(r"[,;:(—–]|\s-\s")
 # The claim verbs of a package act, and the pkm subcommands that perform it.
 _PACKAGE_ACTS = (
     (re.compile(r"(?:re)?install(?:ed|ing)?"), ("install", "reinstall")),
@@ -3756,15 +3766,24 @@ def _act_on_record(low: str, start: int, end: int, record, tools=(), *,
     """Did a run on the record (_record_runs, with _record_tools beside it)
     perform the act the claim phrase low[start:end] asserts? A run or a
     reading is any run's, when every span `clause` quotes in backquotes is
-    held in a command or an output that ran."""
+    held in a command or an output that ran and every reading program the
+    claim names before its clause's next comma, colon or dash (within 30
+    characters after the phrase) is the program of a run."""
     if not record:
         return False
     family, said, verb_end = _claim_verb(low, start, end)
     if family == "run":
         c_start, c_end = clause or (start, end)
         held = [text for run in record for text in run]
-        return all(any(" ".join(span.split()) in text for text in held)
-                   for span in re.findall(r"`([^`\n]+)`", low[c_start:c_end]))
+        stop = _NAMING_END_RE.search(low, end, min(c_end, end + 30))
+        named = _NAMED_READERS_RE.findall(
+            low, start, stop.start() if stop else min(c_end, end + 30))
+        programs = {words[0] for command, _output in record
+                    for words in _command_segments(command)}
+        return (all(program in programs for program in named)
+                and all(any(" ".join(span.split()) in text for text in held)
+                        for span in re.findall(r"`([^`\n]+)`",
+                                               low[c_start:c_end])))
     for (command, output), tool in zip(record, tuple(tools) + ("",) * len(record)):
         if _run_failed(output):
             continue
