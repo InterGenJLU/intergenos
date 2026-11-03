@@ -112,18 +112,22 @@ KEYWORD_THRESHOLD = 0.45
 # alone would miss: a long answer touching the passage in passing.
 #
 # RE-DERIVED 2026-11-03, when the words counted became the DISTINCTIVE words
-# (_CLOSED_CLASS_WORDS excluded on both sides), on the installed 88-page book,
-# 2157 passages, same harness. Negatives: the poem shares 0 distinctive words
-# with its cited page and is cited to none of the 2157 passages; the measured
-# false citation (a pkm-subcommand answer against a Verified Boot passage)
-# shares 2 (install, run) where it shared 4 counting function words. Positives:
-# the retrieval winners 2 of 2 cited (5 and 12 shared); the 25 pinned-page
-# answers 15 cited, from 4 shared words up, against 14 under the former count
-# on the same passages — taking function words out of the denominator raises
-# the support of an answer that genuinely used its page. Both floors stand: 4
-# sits above both negatives and at the bottom of the cited positives, and 0.15
-# still rejects only the long answers touching their page in passing (7 shared
-# at 0.097, 6 at 0.122).
+# (_CLOSED_CLASS_WORDS excluded on both sides), and again the same day when the
+# print view left the index (_PAGES_NOT_INDEXED), on the installed 88-page
+# book: 1,102 passages from 87 pages, same harness. Negatives: the poem shares
+# 0 distinctive words with its cited page and is cited to none of the 1,102
+# passages (at most 2 shared with any); the measured false citation (a
+# pkm-subcommand answer against a Verified Boot passage) shares 2 (install,
+# run) where it shared 4 counting function words, and at most 3 with any
+# passage. Positives: the retrieval winners 7 of 7 cited (5 to 14 shared;
+# while the print view was indexed there were 2, the print view winning the
+# retrieval for the other five); the 25 pinned-page answers 15 cited, from 4
+# shared words up, against 14 under the former count on the same passages —
+# taking function words out of the denominator raises the support of an answer
+# that genuinely used its page.
+# Both floors stand: 4 sits above every negative and at the bottom of the
+# cited positives, and 0.15 still rejects only the long answers touching their
+# page in passing (7 shared at 0.097, 6 at 0.122).
 #
 # WHAT THIS CANNOT DO, stated rather than implied: text overlap cannot tell
 # "used the passage" apart from "independently knew the same material". It
@@ -140,9 +144,19 @@ MIN_SHARED_WORDS = 4
 _CHUNK_WORDS = 140
 _CHUNK_OVERLAP = 30
 
+# Verified pages the retrieval index leaves out. The book's single-page print
+# view repeats every other page in one document: measured 2026-11-03 on the
+# installed 88-page book, 1,055 of 2,157 passages, about half of what a machine
+# embedded, a second copy of the book competing with the page each passage came
+# from, and a citation of it named the whole book for a sentence of one page.
+# It is still read and verified at every index build, like any other page: a
+# tampered copy is reported, and the cache key still covers its pinned hash.
+_PAGES_NOT_INDEXED = frozenset({"print.html"})
+
 # STARTUP EMBEDDING. The installed wiki is large — 2 116 passages from 87 pages
-# on a shipped system — and the embedding server it is embedded against is
-# started with --parallel 1 and reached through a client with a 30 s timeout.
+# on a shipped system, 1 102 since the print view left the index — and the
+# embedding server it is embedded against is started with --parallel 1 and
+# reached through a client with a 30 s timeout.
 # Sending the corpus as one request therefore fails every time, and fails
 # expensively: the client gives up while the server keeps working through the
 # batch, so the single slot is still occupied when the web server begins
@@ -767,17 +781,22 @@ class WikiRetrieval:
     def _build_index(self) -> None:
         """Read every VERIFIED page, extract body text, chunk it, and (if an
         embedder is available) embed the chunks. Fail-closed: a page that does not
-        verify never enters the index."""
+        verify never enters the index. A page in _PAGES_NOT_INDEXED is read and
+        verified like the others and then left out."""
         from intergen.wiki_citations import _title_for_page
 
         pages = self._citations.page_hashes()
         excluded = 0
+        left_out: list[str] = []
         for rel_html in sorted(pages):
             html = self._citations.read_verified_page(rel_html)
             if html is None:
                 # Not in the signed manifest / hash mismatch / unreadable — the
                 # verify-then-cite gate already logged loud on tamper. Skip it.
                 excluded += 1
+                continue
+            if rel_html in _PAGES_NOT_INDEXED:
+                left_out.append(rel_html)
                 continue
             text = html_to_text(html, source=rel_html)
             if not text:
@@ -787,8 +806,10 @@ class WikiRetrieval:
                 self._chunks.append(WikiChunk(rel_html, title, chunk))
         if self._chunks:
             logger.info("wiki-retrieval: indexed %d passage(s) from %d verified "
-                        "page(s)", len(self._chunks),
-                        len({c.rel_html for c in self._chunks}))
+                        "page(s)%s", len(self._chunks),
+                        len({c.rel_html for c in self._chunks}),
+                        f"; verified and left out of the index: "
+                        f"{', '.join(left_out)}" if left_out else "")
         elif self._citations.available:
             logger.info("wiki-retrieval: verified wiki present but no indexable "
                         "text extracted (%d page(s) excluded)", excluded)
