@@ -142,9 +142,16 @@ _CHUNK_OVERLAP = 30
 _EMBED_BATCH = 32          # passages per request to the embedding server
 
 # The on-disk index cache. The computed passage vectors are written under
-# the daemon's own state directory once the whole corpus is embedded, and
-# loaded at the next start when — and only when — everything they were
-# computed from is unchanged: the VERIFIED page hashes of the signed manifest
+# the daemon's own state directory AS THEY ARE EMBEDDED — at the end of every
+# pass that added any, and within a pass at most every
+# _PROGRESS_SAVE_INTERVAL_S — and loaded at the next start when — and only
+# when — everything they were computed from is unchanged. A complete set is
+# the index; a partial one, a prefix of the passages in index order, is
+# RESUMED: the next start embeds from the first passage it lacks. Until
+# 2026-11-03 the cache was written only once the whole corpus was embedded,
+# and a machine whose embedder needs some seventy passes for the corpus (one
+# 32-passage request per pass) began again at passage 0 at every restart.
+# The inputs the vectors are computed from: the VERIFIED page hashes of the signed manifest
 # (a page that changed, or a manifest that no longer verifies, changes the
 # key), the embedding model's identity (another model's vectors are not
 # comparable), the passage text itself (a digest over every passage, in
@@ -164,6 +171,11 @@ _CACHE_HEADER_NAME = "index.json"
 _CACHE_VECTORS_NAME = "index.npy"
 _STARTUP_EMBED_BUDGET_S = 10.0   # how long index construction may spend embedding
 _RESUME_EMBED_BUDGET_S = 2.0     # how long one resume_embedding() pass may spend
+# How long a pass may run before the passages it has embedded are written,
+# so a daemon that dies mid-pass loses at most this much embedding work. Each
+# write rewrites the whole prefix (the vectors file and its header, each
+# replaced atomically), so the interval also bounds how often that is done.
+_PROGRESS_SAVE_INTERVAL_S = 5.0
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
 # Same retrieval-noise stopwords as intergen.howto (kept local — the two indexes
@@ -678,6 +690,10 @@ class WikiRetrieval:
         # server that is not up can be continued from where it stopped instead
         # of starting the whole corpus again.
         self._vectors: list[list[float]] = []
+        # How many of _vectors the on-disk cache holds, and when progress was
+        # last written (see _PROGRESS_SAVE_INTERVAL_S).
+        self._saved_count = 0
+        self._last_progress_save = 0.0
         self._embed_failed_logged = False
         self._build_index()
 
@@ -811,6 +827,12 @@ class WikiRetrieval:
         if header.get("chunks") != len(self._chunks):
             return self._cache_not_read(
                 f"chunk count {header.get('chunks')} != {len(self._chunks)}")
+        embedded = header.get("embedded")
+        if (not isinstance(embedded, int) or isinstance(embedded, bool)
+                or not 0 < embedded <= len(self._chunks)):
+            return self._cache_not_read(
+                f"the header does not record how many passages it holds "
+                f"(embedded={embedded!r})")
         try:
             raw = vectors_path.read_bytes()
         except OSError as exc:
@@ -823,40 +845,66 @@ class WikiRetrieval:
             import io
             np = _np()
             arr = np.load(io.BytesIO(raw), allow_pickle=False)
-            if arr.ndim != 2 or arr.shape[0] != len(self._chunks):
+            if arr.ndim != 2 or arr.shape[0] != embedded:
                 raise ValueError("shape mismatch")
             arr = np.asarray(arr, dtype=np.float32)
         except Exception as exc:  # noqa: BLE001 — a bad cache is never fatal
             return self._cache_not_read(
                 f"vectors malformed ({type(exc).__name__})")
         self._vectors = arr.tolist()
+        self._saved_count = embedded
+        if embedded < len(self._chunks):
+            # A partial index: the passages it lacks are embedded next, from
+            # the first of them, within this start's budget and then between
+            # turns — never from passage 0 again.
+            logger.info("wiki-retrieval: index resumed from the on-disk cache: "
+                        "%d of %d passage(s) already embedded (key %s…); "
+                        "embedding continues from passage %d", embedded,
+                        len(self._chunks), key[:12], embedded)
+            return False
         self._embeddings = arr
         logger.info("wiki-retrieval: index loaded from the on-disk cache "
                     "(%d passages, key %s…); no embedding request made",
                     arr.shape[0], key[:12])
         return True
 
+    def _save_progress(self) -> None:
+        """Write the passages embedded so far, when there are more of them
+        than the cache already holds."""
+        if len(self._vectors) > self._saved_count:
+            self._save_cache()
+
     def _save_cache(self) -> None:
-        """Write the completed vectors and their header under the cache
+        """Write the vectors embedded so far and their header under the cache
         directory, owner-only, vectors first so the header's hash always
-        names a file that exists. Best-effort: a write failure is logged and
-        the in-memory index is unaffected."""
-        if self._cache_dir is None or self._embeddings is None:
+        names a file that exists: the whole index once it is complete, the
+        prefix embedded so far before that (see _PROGRESS_SAVE_INTERVAL_S).
+        Best-effort: a write failure is logged and the in-memory index is
+        unaffected."""
+        if self._cache_dir is None or not self._vectors:
             return
         key = self._cache_key()
         if key is None:
             return
+        # Set before the write, so a cache that cannot be written is retried
+        # at the save interval rather than after every request.
+        self._last_progress_save = time.monotonic()
         try:
             import io
             from intergen.private_state import private_dir, private_open
             np = _np()
+            arr = self._embeddings
+            if arr is None:
+                arr = np.asarray(self._vectors, dtype=np.float32)
+                if arr.ndim != 2:
+                    raise ValueError("shape mismatch")
             private_dir(self._cache_dir)
             # private_dir tightens only inside the daemon's owned trees; the
             # cache is owner-only wherever it is asked to live.
             if not os.path.islink(self._cache_dir):
                 os.chmod(self._cache_dir, 0o700)
             buf = io.BytesIO()
-            np.save(buf, self._embeddings, allow_pickle=False)
+            np.save(buf, arr, allow_pickle=False)
             raw = buf.getvalue()
             vectors_path = self._cache_dir / _CACHE_VECTORS_NAME
             header_path = self._cache_dir / _CACHE_HEADER_NAME
@@ -870,6 +918,7 @@ class WikiRetrieval:
                 "material": self._material,
                 "embedder": self._embedder_identity,
                 "chunks": len(self._chunks),
+                "embedded": int(arr.shape[0]),
                 "vectors_sha256": hashlib.sha256(raw).hexdigest(),
                 "written_at": time.time(),
             }
@@ -877,13 +926,20 @@ class WikiRetrieval:
             with private_open(tmp_h, "w", encoding="utf-8") as fh:
                 json.dump(header, fh, sort_keys=True)
             os.replace(tmp_h, header_path)
-            logger.info("wiki-retrieval: index cache written under %s "
-                        "(%d passages, key %s…)", self._cache_dir,
-                        len(self._chunks), key[:12])
+            self._saved_count = int(arr.shape[0])
+            if self._embeddings is not None:
+                logger.info("wiki-retrieval: index cache written under %s "
+                            "(%d passages, key %s…)", self._cache_dir,
+                            len(self._chunks), key[:12])
+            else:
+                logger.info("wiki-retrieval: index progress written under %s: "
+                            "%d of %d passage(s) embedded (key %s…)",
+                            self._cache_dir, self._saved_count,
+                            len(self._chunks), key[:12])
         except Exception as exc:  # noqa: BLE001 — the cache is an optimisation
             logger.warning("wiki-retrieval: index cache not written (%s); the "
-                           "next start embeds the corpus again",
-                           type(exc).__name__)
+                           "next start resumes from what the cache last held, "
+                           "or embeds the corpus again", type(exc).__name__)
 
     def resume_embedding(self) -> bool:
         """Continue embedding an index that started degraded. Returns True once
@@ -910,9 +966,12 @@ class WikiRetrieval:
         """Embed chunks in bounded requests until the corpus is done, the budget
         is spent, or the embedding server stops answering.
 
-        Progress is kept either way. The first request of a pass is always
-        attempted, so a small wiki still embeds in exactly one call however
-        tight the budget is."""
+        Progress is kept either way, in memory and on disk: a pass that stops
+        short writes what it embedded before it returns, and a long pass
+        writes it at most every _PROGRESS_SAVE_INTERVAL_S as it goes, so the
+        next start resumes rather than beginning again. The first request of
+        a pass is always attempted, so a small wiki still embeds in exactly
+        one call however tight the budget is."""
         if not self._chunks or self._embedder is None:
             return
         began = time.monotonic()
@@ -924,6 +983,7 @@ class WikiRetrieval:
                     "%.1fs budget; the rest are pending and the keyword path "
                     "serves until they are embedded",
                     len(self._vectors), total, budget_s)
+                self._save_progress()
                 return
             start = len(self._vectors)
             batch = [c.text for c in self._chunks[start:start + _EMBED_BATCH]]
@@ -939,8 +999,12 @@ class WikiRetrieval:
                         "keyword fallback serves until the rest are embedded",
                         start, start + len(batch) - 1, len(self._vectors),
                         total)
+                self._save_progress()
                 return
             self._vectors.extend(vectors)
+            if (len(self._vectors) < total and time.monotonic()
+                    - self._last_progress_save >= _PROGRESS_SAVE_INTERVAL_S):
+                self._save_progress()
         self._finalise_embeddings()
 
     def _finalise_embeddings(self) -> None:
@@ -956,6 +1020,7 @@ class WikiRetrieval:
                            "keyword fallback only", type(exc).__name__)
             self._embeddings = None
             self._vectors = []
+            self._saved_count = 0
             return
         self._save_cache()
 
