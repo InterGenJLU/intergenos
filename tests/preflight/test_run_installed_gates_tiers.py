@@ -316,6 +316,33 @@ def _pytest(*args: str) -> subprocess.CompletedProcess:
         capture_output=True, text=True, cwd=str(REPO_ROOT), env=env, timeout=300)
 
 
+class TheInstalledTierIncludesThePolicyKitLeg(_RunnerCase):
+    def test_collection_and_both_tiers_select_the_real_policy_leg(self):
+        code, output, launch = self._launch(euid=ACCOUNT.pw_uid)
+        self.assertEqual(code, 0, output)
+        policy_leg = str(REPO_ROOT / "intergen/tests/test_privileged_boundary_gate.py") + \
+            "::Leg2RealPolicyKitPathTests"
+        calls = [(argv, kw) for argv, kw in launch.calls
+                 if "--collect-only" in argv or any(
+                     arg.startswith("--junitxml=") for arg in argv)]
+        self.assertEqual(len(calls), 3)
+        for argv, _ in calls:
+            self.assertIn(str(TIER), argv)
+            self.assertIn(policy_leg, argv)
+
+    def test_an_explicit_separate_tier_keeps_its_own_selection(self):
+        tier = self.tmp / "separate-tier"
+        tier.mkdir()
+        code, output, launch = self._launch(euid=ACCOUNT.pw_uid, tier=tier)
+        self.assertEqual(code, 0, output)
+        for argv, _ in launch.calls:
+            if "--collect-only" in argv or any(
+                    arg.startswith("--junitxml=") for arg in argv):
+                self.assertIn(str(tier), argv)
+                self.assertFalse(any("Leg2RealPolicyKitPathTests" in arg
+                                     for arg in argv))
+
+
 class TheRootTierIsAMarkerTheTierRegisters(unittest.TestCase):
     """The runner selects the root tier by marker, so the marker has to exist,
     be registered under that exact name, and sit on the gate that needs root."""

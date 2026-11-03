@@ -121,11 +121,21 @@ _SKIP_REASON = (
 )
 
 
+def _is_installed_policy_leg(item):
+    """The policy-only class reads the installed system and may join this tier."""
+    policy = (Path(__file__).resolve().parents[2] / "intergen" / "tests" /
+              "test_privileged_boundary_gate.py")
+    return (Path(str(item.fspath)).resolve() == policy and
+            getattr(getattr(item, "cls", None), "__name__", None) ==
+            "Leg2RealPolicyKitPathTests")
+
+
 def pytest_collection_modifyitems(config, items):
     """Deselect the whole tier unless it was asked for, with a loud reason.
 
-    When the tier IS asked for, it must be the only thing in the session. This
-    tier takes the source checkout off sys.path so it can import the installed
+    When the tier IS asked for, only it and the installed PolicyKit leg may run.
+    The runner selects that class explicitly, without its source-only siblings.
+    This tier takes the source checkout off sys.path so it can import the installed
     package (see :func:`_repair_import_path`); every other tier in this
     repository imports the project FROM that checkout and would break. Refusing
     a mixed session is how that repair stays safe to make.
@@ -149,7 +159,7 @@ def pytest_collection_modifyitems(config, items):
             in_tier = here in Path(str(item.fspath)).resolve().parents
         except OSError:
             in_tier = False
-        if not in_tier:
+        if not in_tier and not _is_installed_policy_leg(item):
             outsiders.append(str(item.nodeid))
     if outsiders:
         raise pytest.UsageError(

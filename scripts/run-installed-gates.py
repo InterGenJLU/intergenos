@@ -3,8 +3,9 @@
 # Copyright (C) 2026 InterGenJLU
 """Run the installed-system gate tier and write a sealed record of what happened.
 
-The tier in tests/installed/ measures properties that only exist once the
-software is installed: real file modes under a real home, the real hardened
+The tier in tests/installed/ and the installed PolicyKit leg in
+intergen/tests/test_privileged_boundary_gate.py measure properties that only
+exist once the software is installed: real file modes under a real home, the real hardened
 unit, the real embedding corpus answering real sentences. This runner is what
 turns one of those runs into something a later stage can REFUSE on — a record
 that names the machine, names the release it measured, carries the complete
@@ -363,6 +364,18 @@ def _account_env(account: pwd.struct_passwd) -> dict[str, str]:
             "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus"}
 
 
+def _tier_targets(tier: Path) -> list[str]:
+    """Include the installed policy leg alongside the installed directory."""
+    tree = Path(__file__).resolve().parents[1]
+    targets = [str(tier)]
+    if tier.resolve() == (tree / "tests" / "installed").resolve():
+        policy = tree / "intergen" / "tests" / "test_privileged_boundary_gate.py"
+        if not policy.is_file():
+            refuse(f"the installed PolicyKit gate is absent: {policy}")
+        targets.append(f"{policy}::Leg2RealPolicyKitPathTests")
+    return targets
+
+
 def _run_tier(name: str, selection: str, capture_name: str, junit_name: str, *,
               tier: Path, cwd: Path, staging: Path, env: dict[str, str],
               set_env: dict[str, str], measured_as: dict,
@@ -378,7 +391,8 @@ def _run_tier(name: str, selection: str, capture_name: str, junit_name: str, *,
     """
     junit = staging / junit_name
     argv = [sys.executable, "-P", "-m", "pytest", "-q", "-p", "no:cacheprovider",
-            "-m", selection, f"--junitxml={junit}", str(tier)]
+            "--import-mode=importlib", "-m", selection,
+            f"--junitxml={junit}", *_tier_targets(tier)]
     change: dict = {}
     if account is not None:
         change = {"user": account.pw_uid, "group": account.pw_gid,
@@ -540,7 +554,7 @@ def main(argv: list[str] | None = None) -> int:
 
     collect = subprocess.run(
         [sys.executable, "-P", "-m", "pytest", "--collect-only", "-q",
-         "-p", "no:cacheprovider", str(tier)],
+         "-p", "no:cacheprovider", "--import-mode=importlib", *_tier_targets(tier)],
         capture_output=True, text=True, cwd=str(cwd), env=env, timeout=1800)
     collected = sum(1 for line in collect.stdout.splitlines() if "::" in line)
     if collected == 0:
