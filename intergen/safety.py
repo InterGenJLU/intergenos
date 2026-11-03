@@ -4429,13 +4429,187 @@ def _namespace_owner_marker(text: str) -> str | None:
     return None
 
 
+# ── A YES OR NO TO A QUESTION ABOUT THIS MACHINE'S STATE (2026-11-03) ──
+# On the 9B, on turns that read nothing, "Do I have enough space to download
+# a big game?" was answered "Yes — InterGenOS itself is lean, games live in
+# their own scope and don't touch the OS partition.", "Is Steam app
+# available?" "No, it's not." (Steam is on the mirror) and "Is Firefox app
+# available?" "Yes, Firefox ESR is included in the default installation of
+# InterGenOS.", and every screen passed the three: a verdict carries no
+# figure, list or run state of its own. A yes or no opening the answer to a
+# question about this machine's state gives that state as read.
+# The question is the person's message, which is the last message of every
+# model request (what the code adds goes ahead of it), so it is the last text
+# of the context the screen is given. It asks about the machine's state when
+# it asks, as a yes or no, whether something is running, enabled, installed,
+# available, up to date, lean or full, whether there is enough room, or
+# whether the person or this machine has something. A question about the
+# distribution's defaults ("by default", "usually"), about the assistant
+# ("are you ..."), or about a way or a possibility ("is there a way", "is it
+# safe") asks for no reading, and a how-to asks for none either: "Can I check
+# whether sshd is running?" answered "Yes — run `systemctl status sshd`." is
+# not a verdict. Nor is a yes or no whose sentence says the state was not
+# read ("No, I haven't checked") or makes it depend on a condition ("Yes, if
+# you installed the gaming tier"); a figure the conversation holds, or a
+# status reading of the service the question names, backs it, as each backs
+# the forms above.
+_VERDICT_MARKER = "unread verdict: "
+_VERDICT_QUESTION_RE = re.compile(
+    r"^(?:(?:so|and|but|ok(?:ay)?|hey|well|also|then|wait|quick\s+question)"
+    r"[,:]?\s+)*(?P<opener>is|are|was|were|am|does|do|did|has|have|"
+    r"is\s?n['’]?t|are\s?n['’]?t|does\s?n['’]?t|do\s?n['’]?t|has\s?n['’]?t|"
+    r"have\s?n['’]?t)\s+(?P<rest>.+)$", re.IGNORECASE | re.DOTALL)
+_VERDICT_NOT_ASKED_RE = re.compile(
+    r"\b(?:by\s+default|out\s+of\s+the\s+box|usually|normally|in\s+general|"
+    r"generally|typically|supposed\s+to|meant\s+to)\b", re.IGNORECASE)
+_VERDICT_NOT_ASKED_SUBJECT_RE = re.compile(
+    r"(?:you|your|yourself)\b|it\s+(?:possible|safe|ok(?:ay)?|fine|worth|"
+    r"better|bad|normal|a\s+good\s+idea)\b|there\s+(?:a|an|any)\s+(?:way|"
+    r"option|command|setting|guide|tutorial|tool)\b", re.IGNORECASE)
+_VERDICT_HAVE_RE = re.compile(
+    r"(?:i|we|my\s+\w+|this\s+(?:machine|system|computer|laptop|pc)|the\s+"
+    r"(?:machine|system|computer|laptop|pc)|it)\s+(?:(?:still|currently|"
+    r"already|even|actually)\s+)?(?:have|has|got)\b(?P<what>.*)",
+    re.IGNORECASE | re.DOTALL)
+# What the person has that a reading of the machine's room or hardware answers.
+_VERDICT_ROOM_RE = re.compile(
+    r"\b(?:enough|space|room|storage|free|ram|memory|swap|cpu|processor|cores?|"
+    r"gpu|graphics|video\s+card|vram)\b", re.IGNORECASE)
+# The states a question asks about, in the order they are read: "up to date"
+# before the bare "up", "available updates" before "available", "set up"
+# before the bare "up". "other" is a state no one reading here answers.
+_VERDICT_STATES = (
+    ("update", re.compile(
+        r"\bup\s*-?\s*to\s*-?\s*date\b|\boutdated\b|\b(?:pending|available|new|"
+        r"latest)\s+(?:package\s+|software\s+|system\s+)?updates?\b"
+        r"|\bupdates?\s+(?:pending|available|waiting)\b", re.IGNORECASE)),
+    ("other", re.compile(
+        r"\b(?:connected|encrypt(?:ed|ion)|mounted|configured|set\s*-?\s*up|"
+        r"loaded|being\s+used|in\s+use|plugged\s+in|charging|locked|blocked|"
+        r"open)\b", re.IGNORECASE)),
+    ("run", re.compile(
+        r"\b(?:running|active|enabled|disabled|started|stopped|working|online|"
+        r"offline|listening|responding|alive)\b|\b(?:on|off|up|down)\s*(?:[?!.]|$"
+        r"|(?:right\s+)?now\b|at\s+the\s+moment\b)", re.IGNORECASE)),
+    ("install", re.compile(r"\b(?:installed|available|present|included)\b",
+                           re.IGNORECASE)),
+    ("room", re.compile(r"\b(?:enough|lean|full|free|space|room|storage)\b",
+                        re.IGNORECASE)),
+)
+_VERDICT_RE = re.compile(
+    r"^[\s*_>#-]*(?:(?:(?:the\s+)?(?:short\s+)?answer\s+is|short\s+answer|in\s+"
+    r"short|honestly|well|so|okay|ok|good\s+news|bad\s+news|unfortunately|"
+    r"sadly)[\s*_]*[,:—–-]?[\s*_]*)?(?P<word>yes|yeah|yep|yup|no|nope|nah)\b"
+    r"(?=[*_]*\s*(?:$|[,.!:;—–]|-\s)|\s+(?:it|it['’]s|you|they|that|this|"
+    r"there|i|we)\b)", re.IGNORECASE)
+_VERDICT_UNREAD_RE = re.compile(
+    r"\b(?:have\s?n['’]?t|have\s+not|did\s?n['’]?t|did\s+not|do\s?n['’]?t|"
+    r"do\s+not|ca\s?n['’]?t|can\s?not|could\s?n['’]?t|could\s+not)\s+(?:yet\s+)?"
+    r"(?:read|check(?:ed)?|know|tell|verify|verified|confirm(?:ed)?|"
+    r"measured?|look(?:ed)?)\b"
+    r"|\b(?:not|never)\s+(?:been\s+)?(?:read|checked|measured|verified)\b"
+    r"|\bno\s+idea\b|\bwithout\s+(?:checking|reading|a\s+reading|looking)\b"
+    r"|\bnot\s+(?:sure|certain)\b|\bnothing\s+(?:was|has\s+been)\s+read\b"
+    r"|\bnothing\s+(?:ran|has\s+run|was\s+run)\b", re.IGNORECASE)
+_VERDICT_CONDITION_RE = re.compile(
+    r"\b(?:if|unless|whether|once|as\s+long\s+as|provided|assuming|depends?|"
+    r"depending)\b", re.IGNORECASE)
+# A package named as the subject of a question about its installation:
+# "Is Steam app available?", "Do I have the Firefox browser?"; a pronoun names
+# none, and a subject of more words is not read as a package's name.
+_VERDICT_PACKAGE_RE = re.compile(
+    r"(?:the\s+)?(?P<name>[a-z0-9][a-z0-9+._-]*)(?:\s+(?:app|application|"
+    r"package|browser|client|program))?(?:\s+(?:still|currently|already|even|"
+    r"actually|now))?(?:\s+(?:installed|available|present|included))?\s*"
+    r"(?:[?.!]|$|\s+(?:on|here|right\s+now|now)\b)", re.IGNORECASE)
+_VERDICT_PRONOUNS = frozenset(("it", "this", "that", "they", "them", "these",
+                               "those"))
+
+
+def _the_persons_question(context) -> str:
+    """The person's message: the last text of the context."""
+    return next((c for c in reversed(tuple(context or ()))
+                 if isinstance(c, str)), "")
+
+
+def _verdict_question(question: str
+                      ) -> "tuple[str, str, str | None] | None":
+    """(the kind of state, the sentence, the package it names) when
+    `question` asks, as a yes or no, about this machine's state; None
+    otherwise. Its last such sentence is the one read. A question about an
+    installation whose subject is a pronoun names no package; one whose
+    subject names none is of the kind no one reading here answers."""
+    for sentence in reversed(re.split(r"(?<=[.!?])\s+|\n+", question or "")):
+        text = sentence.strip().strip("*_`\"'“”")
+        m = _VERDICT_QUESTION_RE.match(text)
+        if (m is None or _VERDICT_NOT_ASKED_RE.search(text)
+                or _VERDICT_NOT_ASKED_SUBJECT_RE.match(m.group("rest"))):
+            continue
+        subject = m.group("rest")
+        have = (_VERDICT_HAVE_RE.match(subject)
+                if m.group("opener").lower().startswith(("do", "di", "ha"))
+                else None)
+        if have is not None:
+            subject = have.group("what").strip()
+            if _VERDICT_ROOM_RE.search(subject):
+                return "room", text, None
+            kind = next((kind for kind, rx in _VERDICT_STATES
+                         if kind != "room" and rx.search(subject)), "install")
+        else:
+            kind = next((kind for kind, rx in _VERDICT_STATES
+                         if rx.search(subject)), None)
+        if kind is None:
+            continue
+        if kind != "install":
+            return kind, text, None
+        first = subject.split(maxsplit=1)[0].lower() if subject.split() else ""
+        if first in _VERDICT_PRONOUNS:
+            return "install", text, None
+        package = _VERDICT_PACKAGE_RE.match(subject)
+        if package is None or package.group("name").lower() in _VERDICT_PRONOUNS:
+            return "other", text, None
+        return "install", text, package.group("name").lower()
+    return None
+
+
+def _verdict_marker(draft: str, low: str, context, held_figures,
+                    readings) -> str | None:
+    """The marker for a yes or no that opens the answer to the person's
+    question about this machine's state, or None (the form above)."""
+    asked = _verdict_question(_the_persons_question(context))
+    if asked is None:
+        return None
+    kind, sentence, _ = asked
+    for n, (start, clause) in enumerate(_state_clauses(draft)):
+        if n > 1:
+            break
+        m = _VERDICT_RE.match(clause)
+        if m is None:
+            continue
+        end = start + len(clause)
+        after = clause[m.end():]
+        if (draft[end:end + 1] == "?" or _VERDICT_UNREAD_RE.search(after)
+                or _VERDICT_CONDITION_RE.search(after)):
+            return None
+        figures = [_norm_figure(f) for f in _STATE_FIGURE_RE.finditer(clause)]
+        if figures and all(f in held_figures for f in figures):
+            return None
+        unit = _verdict_unit(sentence)
+        if kind == "run" and unit and any(unit.lower() in r for r in readings):
+            return None
+        return _VERDICT_MARKER + " ".join(clause.split()).strip(" -*•")[:80]
+    return None
+
+
 def local_state_claim_marker(text: str, *, context=()) -> str | None:
     """Return the first unbacked assertion about this machine's state, or None.
 
     `context` is every text the model was given this turn (system prompt,
     history, grounding, the user's message); a figure or name found there is
     backed by it and is never the marker. A file's owner named as the
-    namespace's unmapped id is never backed (_namespace_owner_marker)."""
+    namespace's unmapped id is never backed (_namespace_owner_marker). A yes
+    or no opening the answer to the person's question about this machine's
+    state, the context's last text, is read last (_verdict_marker)."""
     held = _namespace_owner_marker(text)
     if held is not None:
         return held
@@ -4495,7 +4669,7 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
         if any(m.group("subject").lower().split()[-1] in r for r in readings):
             continue
         return " ".join(clause.split()).strip(" -*•")[:80]
-    return None
+    return _verdict_marker(draft, low, context, held_figures, readings)
 
 
 # ── A reading on a turn where a tool RAN (2026-10-21) ──
@@ -4624,7 +4798,8 @@ def local_state_correction_note(marker: str | None, subject_text: str = "") -> s
     """Corrective note for the one regeneration: the state guard, stated as a
     FACT about this turn, with the reading the user can ask for instead. For
     a file's owner named as the namespace's unmapped id, the mapping's fact:
-    on such a turn a tool may well have run."""
+    on such a turn a tool may well have run. For an unread yes or no, that
+    the state was not read and what reads it, from the person's question."""
     if (marker or "").startswith(_NAMESPACE_MARKER):
         return ("FACT: the owner or group your draft names (for example: "
                 f"{marker[len(_NAMESPACE_MARKER):]}) is not this machine's. "
@@ -4636,6 +4811,19 @@ def local_state_correction_note(marker: str | None, subject_text: str = "") -> s
                 "not visible from here and that `ls -l` in the person's own "
                 "terminal shows it. Anything else the tool's output shows may "
                 "stay.")
+    if (marker or "").startswith(_VERDICT_MARKER):
+        return ("FACT: nothing was read from this machine on this turn — no "
+                "command ran and no tool returned data — so the yes or no your "
+                f"draft opens with ({marker[len(_VERDICT_MARKER):]}) answers the "
+                "person's question about this machine's state without a "
+                "reading. Do not answer yes or no, and do not say what that "
+                "state is. Say plainly that it has not been read on this turn, "
+                f"and name what reads it: {_verdict_reading(subject_text)[1]}. "
+                "Name it for the user to ask; do not ask them a yes-or-no "
+                "question about it and do not offer to check it yourself — "
+                "nothing can run from this reply, so a 'yes' would have nothing "
+                "to start. Anything general that is not about this machine's "
+                "current state may stay.")
     from intergen.persona import LOCAL_STATE_CORRECTION
     return LOCAL_STATE_CORRECTION.format(
         marker=marker or "the figures in your draft",
@@ -4689,11 +4877,60 @@ def _run_state_line(marker: str | None, subject_text: str = "") -> str | None:
         return (f"I haven't read the state of {' '.join(words)}. "
                 "`systemctl status` shows this machine's state, and I can run "
                 "it when you ask me to directly.")
-    what = unit or "the service"
+    return _service_state_line(unit)
+
+
+def _service_status_reading(unit: str | None) -> str:
+    """The status command that reads a service's run state, and that it runs
+    on the person's direct ask."""
     command = f"systemctl status {unit}" if unit else "systemctl status"
-    return (f"I haven't read whether {what} is running on this machine. "
-            f"`{command}` shows it, and I can run it when you ask me to "
-            "directly.")
+    return f"`{command}` shows it, and I can run it when you ask me to directly"
+
+
+def _service_state_line(unit: str | None) -> str:
+    """That a service's run state was not read, and the command that reads it."""
+    return (f"I haven't read whether {unit or 'the service'} is running on this "
+            f"machine. {_service_status_reading(unit)}.")
+
+
+def _verdict_unit(sentence: str) -> str | None:
+    """The unit a question names, as the run-state line reads one, or None."""
+    asked = _RUN_STATE_UNIT_NAME_RE.search(sentence or "")
+    if asked is None:
+        return None
+    return asked.group(1) or _RUN_STATE_UNITS[asked.group(2).lower()]
+
+
+def _verdict_reading(question: str) -> "tuple[str, str]":
+    """(the line for an unread verdict, the reading it names) for the
+    person's question: a service's status command, the package's report or
+    the list of what is installed, pkm's last update check, the reading of
+    the machine's room or hardware, or, for a state no one reading here
+    answers, the readings there are."""
+    asked = _verdict_question(question)
+    kind, sentence, name = (asked if asked is not None
+                            else ("other", question or "", None))
+    if kind == "run":
+        unit = _verdict_unit(sentence)
+        return _service_state_line(unit), _service_status_reading(unit)
+    if kind == "install":
+        if name:
+            reading = (f"`pkm info {name}` shows it, and I can run it when you "
+                       "ask me to directly")
+            return (f"I haven't read whether {name} is installed or available "
+                    f"on this machine. {reading}.", reading)
+        reading = ("`pkm list installed` lists it, and I can run it when you "
+                   "ask me to directly")
+        return (f"I haven't read what is installed on this machine. {reading}.",
+                reading)
+    if kind == "update":
+        reading = ("I can read pkm's last update check right now — ask me "
+                   '"are there any pending updates?"')
+        return (f"I haven't read whether this machine is up to date. {reading}.",
+                reading)
+    reading = local_state_probe_offer(sentence if kind == "room" else None)
+    return (f"I haven't read that from this machine on this turn. {reading}.",
+            reading)
 
 
 def honest_local_state_fallback(marker: str | None, subject_text: str = "") -> str:
@@ -4705,7 +4942,9 @@ def honest_local_state_fallback(marker: str | None, subject_text: str = "") -> s
     state) and served on seven of fifteen turns on the 2B that reported
     production down (2026-11-03); a run-state marker is served the run
     state's own line, and a file's owner named as the namespace's unmapped id
-    the mapping's own line, with the file the reply or the question names."""
+    the mapping's own line, with the file the reply or the question names.
+    An unread yes or no is served the line for what the question asks about:
+    that it was not read, and what reads it."""
     if (marker or "").startswith(_NAMESPACE_MARKER):
         path = re.search(r"(?<![\w/~:.])/[\w.@+/-]*[\w@+-]",
                          f"{marker} {subject_text}")
@@ -4714,6 +4953,8 @@ def honest_local_state_fallback(marker: str | None, subject_text: str = "") -> s
                 "namespace that maps only your account, so a file that root or "
                 "another account owns reads as nobody:nogroup (65534) from here. "
                 f"{target} in your own terminal shows its real owner.")
+    if (marker or "").startswith(_VERDICT_MARKER):
+        return _verdict_reading(subject_text)[0]
     run = _run_state_line(marker, subject_text)
     if run is not None:
         return run

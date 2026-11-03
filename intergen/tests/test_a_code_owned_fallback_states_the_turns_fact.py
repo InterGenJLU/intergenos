@@ -57,6 +57,23 @@ FORMS = (
     ("safety.honest_local_state_fallback", "a namespace owner",
      lambda: safety.honest_local_state_fallback(
          safety._NAMESPACE_MARKER + "nobody:nogroup", "who owns /etc/shadow?")),
+    ("safety.honest_local_state_fallback", "an unread yes or no, a service",
+     lambda: safety.honest_local_state_fallback(
+         safety._VERDICT_MARKER + "Yes, it is", "Is sshd running?")),
+    ("safety.honest_local_state_fallback", "an unread yes or no, a package",
+     lambda: safety.honest_local_state_fallback(
+         safety._VERDICT_MARKER + "No, it's not", "Is Steam app available?")),
+    ("safety.honest_local_state_fallback",
+     "an unread yes or no, what is installed",
+     lambda: safety.honest_local_state_fallback(
+         safety._VERDICT_MARKER + "Yes", "Is it installed?")),
+    ("safety.honest_local_state_fallback", "an unread yes or no, the updates",
+     lambda: safety.honest_local_state_fallback(
+         safety._VERDICT_MARKER + "Yes", "Is my system up to date?")),
+    ("safety.honest_local_state_fallback", "an unread yes or no, the room",
+     lambda: safety.honest_local_state_fallback(
+         safety._VERDICT_MARKER + "Yes",
+         "Do I have enough space to download a big game?")),
     ("safety.honest_no_selfoffer_fallback", "the one form",
      lambda: safety.honest_no_selfoffer_fallback()),
     ("safety.capability_unverified_fallback", "no marker",
