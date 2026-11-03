@@ -24,25 +24,34 @@ upstreams revise their terms.
 
 ## How acceptance works
 
-Each helper package and each InterGen model fetch displays a
-**click-through acceptance prompt** before any network download or
-post-install step. The prompt shows:
+Each helper package runs through `sudo pkm install <helper>` and
+asks for acceptance in the terminal before it installs anything. It
+prints the product and where the vendor's terms are published, then
+asks the user to type `I ACCEPT` (exact match, capitals). Any other
+answer exits without installing.
 
-- The vendor and product
-- The canonical URL of the EULA
-- A non-binding summary of the headline restrictions (from this
-  file)
-- Two buttons: **Accept and continue** / **Cancel** (in the GUI),
-  or `y` / `n` prompts in the TUI / CLI
+Every helper asks before it downloads its payload except the CUDA
+toolkit helper: NVIDIA's EULA ships inside the runfile, so that helper
+downloads the runfile, verifies its SHA-256 and extracts it first, and
+keeps the EULA text it shows (see its entry below).
 
-If the user declines, the helper exits without installing. If the
-user accepts, the helper writes an acceptance record to
+If the user accepts, the helper writes an acceptance record to
 `/var/lib/intergen/legal/<helper>-<version>-accepted.json`
-containing the timestamp, the helper version, and a SHA256 of the
-canonical URL at the time of acceptance. Re-running the same
-helper at the same version skips re-prompting; an upgrade to a new
-helper version (which may correspond to a vendor EULA update) re-
-prompts.
+containing the helper's name and version, the payload license
+identifier, the time of acceptance (UTC), and the account that
+accepted: the user who ran `sudo`, or the effective account marked as
+not naming a consenting user. Some helpers add details, such as the
+CUDA toolkit helper's pinned artifact and the path of the EULA text.
+Re-running the same helper at the same version skips re-prompting; an
+upgrade to a new helper version (which may correspond to a vendor EULA
+update) re-prompts.
+
+InterGen's model download checks the license the signed model
+manifest declares for the model before any network activity.
+Apache-2.0, declared for every model the manifest lists today, is
+accepted without a prompt; any other license needs a recorded
+acceptance, which `intergen setup` asks for, and the download refuses
+until it exists.
 
 ---
 
