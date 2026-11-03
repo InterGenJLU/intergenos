@@ -222,8 +222,10 @@ class ReadFileTool(BaseTool):
         # Read in the daemon's own namespace: an owner or a group the file
         # names as 65534 (a /proc/<pid>/status, for one) is told as the
         # namespace's (tool_process.NAMESPACE_FACT), in both the person's and
-        # the model's view of the read.
-        fact = tool_process.namespace_fact_for(numbered, read_here=True)
+        # the model's view of the read. /etc/passwd and /etc/group are the
+        # account database's own record, and say so instead
+        # (tool_process.ACCOUNT_DATABASE_FACT).
+        fact = tool_process.fact_for_a_file_read(path, numbered)
         return ToolResult(
             call_id="", name=self.name,
             content=f"{header}\n{numbered}" + (f"\n{fact}" if fact else ""),

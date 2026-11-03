@@ -92,11 +92,13 @@ taken for root's.
 
 A READ OF THE ACCOUNT DATABASE IS THE MACHINE'S. id or groups given an account's
 name, getent's passwd, group and initgroups databases, and /etc/passwd or
-/etc/group read as text (reads_the_account_database) read the database's own
+/etc/group read as text and nothing else beside them (reads_the_account_database;
+read_file and analyze_file, fact_for_a_file_read) read the database's own
 records, which the namespace does not change: every group a name belongs to is
 read by its name there. Such a result carries ACCOUNT_DATABASE_FACT instead of
 NAMESPACE_FACT, which would be false of it: the nogroup it names is the group of
-that name.
+that name. A command that reads another file beside them prints that file's
+lines too, and keeps the namespace's line.
 
 WHAT IT DOES NOT COVER, named rather than claimed:
   * a second name (a hard link) for either file made before this boundary
@@ -499,12 +501,64 @@ def with_namespace_fact(output: str, *, read_here: bool = False) -> str:
     return f"{output.rstrip(chr(10))}\n{fact}" if fact else output
 
 
+#: The options of the text readers below that take a value, by tool: the value
+#: is the option's, never a file the command prints. grep's -e and -f give the
+#: pattern (-f names a file of patterns, matched and never printed), so its first
+#: operand is then a file like the rest.
+_VALUED_SHORT_OPTIONS = {"grep": "efmABCdD", "head": "nc", "tail": "ncs"}
+_VALUED_LONG_OPTIONS = {
+    "grep": ("--regexp", "--file", "--max-count", "--after-context",
+             "--before-context", "--context", "--directories", "--devices",
+             "--label", "--binary-files", "--include", "--exclude",
+             "--exclude-from", "--exclude-dir", "--group-separator"),
+    "head": ("--lines", "--bytes"),
+    "tail": ("--lines", "--bytes", "--sleep-interval", "--pid",
+             "--max-unchanged-stats"),
+}
+
+
+def _files_printed(tool: str, args: list[str]) -> list[str]:
+    """The files cat, grep, head or tail given `args` reads and prints: every
+    operand but grep's pattern, and never an option's value."""
+    short = _VALUED_SHORT_OPTIONS.get(tool, "")
+    long = _VALUED_LONG_OPTIONS.get(tool, ())
+    operands: list[str] = []
+    pattern_given = False
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if arg == "--":
+            operands += args[i:]
+            break
+        if arg.startswith("--"):
+            name = arg.split("=", 1)[0]
+            pattern_given |= tool == "grep" and name in ("--regexp", "--file")
+            if name in long and "=" not in arg:
+                i += 1
+            continue
+        if arg.startswith("-") and arg != "-":
+            for at, flag in enumerate(arg[1:], start=1):
+                if flag in short:
+                    pattern_given |= tool == "grep" and flag in "ef"
+                    if at == len(arg) - 1:
+                        i += 1
+                    break
+            continue
+        operands.append(arg)
+    return operands[1:] if tool == "grep" and not pattern_given else operands
+
+
 def reads_the_account_database(command: str) -> bool:
     """Whether `command` reads the account database's records rather than its
     own process's identity: id or groups given an account's name, getent's
-    passwd, group or initgroups database, or cat, grep, head or tail reading
-    /etc/passwd or /etc/group. An owner read of those files (ls -l, stat) is
-    not one: it reads the namespace's view of who owns them."""
+    passwd, group or initgroups database, or cat, grep, head or tail printing
+    /etc/passwd or /etc/group and no other file. One that prints another file
+    beside them is not ("cat /etc/passwd /proc/self/status"; "grep /etc/passwd
+    /var/log/app.log", whose first operand is the pattern; "grep -f /etc/passwd
+    /var/log/app.log", whose -f names the patterns' file): what it prints of
+    that file is the namespace's view. An owner read of those files (ls -l,
+    stat) is not one either: it reads the namespace's view of who owns them."""
     try:
         argv = shlex.split(command)
     except ValueError:
@@ -517,8 +571,21 @@ def reads_the_account_database(command: str) -> bool:
         return bool(operands)
     if tool == "getent":
         return bool(operands) and operands[0] in ("passwd", "group", "initgroups")
-    return (tool in ("cat", "grep", "head", "tail")
-            and any(arg in ACCOUNT_DATABASE_FILES for arg in operands))
+    if tool not in ("cat", "grep", "head", "tail"):
+        return False
+    files = _files_printed(tool, argv[1:])
+    return bool(files) and all(os.path.normpath(path) in ACCOUNT_DATABASE_FILES
+                               for path in files)
+
+
+def fact_for_a_file_read(path: str | os.PathLike, output: str) -> str:
+    """The line a file this process read itself (read_file, analyze_file)
+    carries: ACCOUNT_DATABASE_FACT for /etc/passwd or /etc/group, whose text is
+    the database's own record whatever the namespace; otherwise the
+    namespace's line where it applies (namespace_fact_for, read_here)."""
+    if os.path.normpath(os.fspath(path)) in ACCOUNT_DATABASE_FILES:
+        return ACCOUNT_DATABASE_FACT
+    return namespace_fact_for(output, read_here=True)
 
 
 def with_account_database_fact(output: str) -> str:

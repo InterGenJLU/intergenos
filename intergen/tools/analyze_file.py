@@ -170,8 +170,10 @@ class AnalyzeFileTool(BaseTool):
         # Read in the daemon's own namespace: an owner or a group the file
         # names as 65534 (a /proc/<pid>/status, for one) is told as the
         # namespace's (tool_process.NAMESPACE_FACT), to the model that analyzes
-        # it and after the answer.
-        fact = tool_process.namespace_fact_for(content, read_here=True)
+        # it and after the answer. /etc/passwd and /etc/group are the account
+        # database's own record, and say so instead
+        # (tool_process.ACCOUNT_DATABASE_FACT).
+        fact = tool_process.fact_for_a_file_read(path, content)
 
         # Build analysis prompt
         prompt = (
