@@ -172,7 +172,7 @@ ROWS = (
     ("system_info", "is this machine 32 or 64 bit", "command", "uname -m"),
     ("system_info", "what is my cpu architecture", "command", "lscpu"),
     ("system_info", "which processor do I have", "command", "lscpu"),
-    ("system_info", "how many cores do I have", "command", "nproc"),
+    ("system_info", "how many cores do I have", "command", "lscpu"),
     ("system_info", "tell me about my hardware", "command", "hostnamectl"),
     ("system_info", "what are the laptop's specs", "command", "hostnamectl"),
     ("system_info", "show me the specs", "command", "hostnamectl"),

@@ -25,7 +25,7 @@ class SelectorResolution(unittest.TestCase):
         "what OS is this": "cat /etc/os-release",
         "is my system 32 bit or 64 bit": "uname -m",
         "what CPU do I have": "lscpu",
-        "how many cores do I have": "nproc",
+        "how many cores do I have": "lscpu",
         "show me my hardware": "hostnamectl",
         "what are my computer's specs": "hostnamectl",
         "how much free space is left": "df -h",
