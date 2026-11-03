@@ -35,6 +35,13 @@ each form was decided by:
   * any other reason is the everyday sentence the table reads as a request
     when the form is read as the verb ("running late today" runs "late").
 
+Seven rows were decided again on the same rule once the base-form defects the
+measurement found were fixed: "see if gimp is installed" and "run a web
+search for X" build their calls now, and the get verbs' everyday sentences
+("getting started", "grabbing lunch", "fetching water", "giving up") are
+offered nothing once the package index decides the name; their forms are
+admitted. The semantic stage's numbers are unchanged.
+
 THE TEST THAT FINDS THIS CLASS: each admitted request is asked of the keyword
 stage as a turn reaches it, with the registry recording every call and
 running none, and is handed exactly the call its base-form request is handed;
@@ -138,16 +145,16 @@ MEASURED = (
      None, 0.0000, None, 0.7161, 'searching for my keys'),
     ('manage_packages', 'getting', 'getting me vlc',
      'get me vlc',
-     None, 0.0000, None, 0.4945, 'getting started'),
+     None, 0.0000, None, 0.4945, 'ADMITTED'),
     ('manage_packages', 'grabbing', 'grabbing firefox',
      'grab firefox',
-     None, 0.0000, None, 0.7937, 'grabbing lunch'),
+     None, 0.0000, None, 0.7937, 'ADMITTED'),
     ('manage_packages', 'fetching', 'fetching gimp',
      'fetch gimp',
-     None, 0.0000, None, 0.7765, 'fetching water'),
+     None, 0.0000, None, 0.7765, 'ADMITTED'),
     ('manage_packages', 'giving', 'giving me vlc',
      'give me vlc',
-     None, 0.0000, None, 0.5204, 'giving up'),
+     None, 0.0000, None, 0.5204, 'ADMITTED'),
     ('manage_packages', 'listing', 'listing installed packages',
      'list installed packages',
      'manage_packages', 0.9608, 0.85, 0.9608, 'SEMANTIC'),
@@ -159,13 +166,13 @@ MEASURED = (
      None, 0.0000, None, 0.7264, 'ADMITTED'),
     ('manage_packages', 'seeing', 'seeing if gimp is installed',
      'see if gimp is installed',
-     None, 0.0000, None, 0.7362, 'NO BASE'),
+     None, 0.0000, None, 0.7362, 'ADMITTED'),
     ('manage_packages', 'finding', 'finding a pdf reader',
      'find a pdf reader',
      None, 0.0000, None, 0.6311, 'ADMITTED'),
     ('manage_packages', 'getting', 'getting a pdf reader',
      'get a pdf reader',
-     None, 0.0000, None, 0.6075, 'getting started'),
+     None, 0.0000, None, 0.6075, 'ADMITTED'),
     ('take_screenshot', 'taking', 'taking a screenshot',
      'take a screenshot',
      'take_screenshot', 0.9689, 0.9, 0.9689, 'SEMANTIC'),
@@ -225,7 +232,7 @@ MEASURED = (
      None, 0.0000, None, 0.6548, 'ADMITTED'),
     ('web_search', 'running', 'running a web search for rust tutorials',
      'run a web search for rust tutorials',
-     None, 0.0000, None, 0.6520, 'NO BASE'),
+     None, 0.0000, None, 0.6520, 'ADMITTED'),
     ('web_search', 'performing', 'performing a web search for rust tutorials',
      'perform a web search for rust tutorials',
      None, 0.0000, None, 0.6654, 'ADMITTED'),
