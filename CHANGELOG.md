@@ -37,6 +37,7 @@ landed is in the repository README, not here.
 - Update libX11 to 1.8.14 for CVE-2026-88806, CVE-2026-94283, CVE-2026-94284 and CVE-2026-94285.
 - Update lib32-libX11, the 32-bit libX11, to 1.8.14 for CVE-2026-88806, CVE-2026-94283, CVE-2026-94284 and CVE-2026-94285.
 - Update libXrender to 0.9.13 for CVE-2026-88807.
+- Update lib32-libXrender, the 32-bit libXrender, to 0.9.13 for CVE-2026-88807.
 
 ### Changed
 

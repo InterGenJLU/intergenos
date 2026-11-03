@@ -1,6 +1,6 @@
 name: lib32-libXrender
-version: "0.9.12"
-release: 2  # r2: no recipe content changed: the two shared 32-bit build inputs the build style injects — scripts/lib32-env.sh and config/lib32/lib32-cross.ini — now fold into this package's content fingerprint, so a change to either rebuilds it instead of leaving it skipped under an older profile
+version: "0.9.13"
+release: 3  # r3: Update to libXrender 0.9.13 with libXrender for CVE-2026-88807.  # r2: no recipe content changed: the two shared 32-bit build inputs the build style injects — scripts/lib32-env.sh and config/lib32/lib32-cross.ini — now fold into this package's content fingerprint, so a change to either rebuilds it instead of leaving it skipped under an older profile
 content_hash: 97803bca2a81efcc
 description: X Render extension library (32-bit multilib runtime)
 license: MIT
@@ -17,7 +17,7 @@ elf_class: "32"
 iso_include: false
 source:
 - url: https://www.x.org/pub/individual/lib/libXrender-${version}.tar.xz
-  sha256: b832128da48b39c8d608224481743403ad1691bf4e554e4be9c174df171d1b97
+  sha256: 3fe88c609df6782e1e7af2e4de36b2563d70cd70ff7dcb1cda561ad64912bb64
 dependencies:
   build:
   - lib32-glibc
