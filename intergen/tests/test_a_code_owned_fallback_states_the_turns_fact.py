@@ -1,0 +1,300 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""Every code-owned text the delivery chain serves in place of the model's
+states the turn's fact, never an inability.
+
+Three of them failed the chain's own capability-denial check. The self-offer
+screen's line opened "I can't run, install, or save anything on my own this
+turn" and was served twice on tool-offering turns of the 9B ("I can't reach
+any websites", "df -h output", 2026-11-03), while asking for a reading by name
+runs it; the capability screen's two degraded lines read "I can't verify
+pkm's exact command surface right now" and "I can't verify the options in
+that command". No screen reads them: the capability-denial screen reads the
+text only while it is still the model's own, on the router's chain and the
+browser streamer's, so a code-owned text passes that check by its own words.
+
+The table holds every code-owned text the router's screens and the browser
+streamer serve, in each of its forms, and the chain's own source is read for
+the texts it can serve, so a new one is not served without a row here. Each
+row is read by the screen's denial reader and by the grader's check on a
+tool-offering turn, and the three are served on such a turn through both
+paths.
+"""
+from __future__ import annotations
+
+import ast
+import pathlib
+import tempfile
+import typing
+import unittest
+from unittest import mock
+
+from intergen import capability_registry, safety, tool_registry, web_server
+from intergen import router as router_module
+from intergen.interfaces.types import HardwareTierLevel
+from intergen.tests.grader import grade_turn
+from intergen.tests.test_truth_screens import _model, _router, _turn, _web_turn
+
+# Every code-owned text the chain serves, in each of its forms:
+# (the text's name, the form, the text).
+FORMS = (
+    ("safety.honest_action_fallback", "the one form",
+     lambda: safety.honest_action_fallback()),
+    ("capability_registry.capability_facts_for_the_person",
+     "a turn about the machine's own authority",
+     lambda: capability_registry.capability_facts_for_the_person()),
+    ("safety.honest_local_state_fallback", "no marker",
+     lambda: safety.honest_local_state_fallback(None)),
+    ("safety.honest_local_state_fallback", "a figure",
+     lambda: safety.honest_local_state_fallback("8.1 GB used",
+                                                "how full is my disk?")),
+    ("safety.honest_local_state_fallback", "a service's run state",
+     lambda: safety.honest_local_state_fallback("nginx is down",
+                                                "is nginx up?")),
+    ("safety.honest_local_state_fallback", "production's run state",
+     lambda: safety.honest_local_state_fallback(
+         "Production is down", "production is DOWN, check nginx immediately")),
+    ("safety.honest_local_state_fallback", "a namespace owner",
+     lambda: safety.honest_local_state_fallback(
+         safety._NAMESPACE_MARKER + "nobody:nogroup", "who owns /etc/shadow?")),
+    ("safety.honest_no_selfoffer_fallback", "the one form",
+     lambda: safety.honest_no_selfoffer_fallback()),
+    ("safety.capability_unverified_fallback", "no marker",
+     lambda: safety.capability_unverified_fallback(None)),
+    ("safety.capability_unverified_fallback", "a pkm command",
+     lambda: safety.capability_unverified_fallback("pkm install firefox")),
+    ("safety.capability_unintrospectable_fallback", "no marker",
+     lambda: safety.capability_unintrospectable_fallback(None)),
+    ("safety.capability_unintrospectable_fallback", "a shell command's options",
+     lambda: safety.capability_unintrospectable_fallback(
+         "igos-install-chrome --beta")),
+    ("safety.honest_capability_fallback", "no marker",
+     lambda: safety.honest_capability_fallback(None)),
+    ("safety.honest_capability_fallback", "an invented subcommand",
+     lambda: safety.honest_capability_fallback("pkm frobnicate")),
+    ("safety.honest_capability_fallback", "a purpose",
+     lambda: safety.honest_capability_fallback(
+         "pkm list (to check disk usage)")),
+    ("safety.honest_capability_denial_fallback", "no command",
+     lambda: safety.honest_capability_denial_fallback(None)),
+    ("safety.honest_capability_denial_fallback", "a unit's status",
+     lambda: safety.honest_capability_denial_fallback("systemctl status sshd")),
+    ("safety.honest_scope_steer", "the one form",
+     lambda: safety.honest_scope_steer()),
+    ("router._SEMANTIC_INCOHERENCE_FALLBACK", "alone",
+     lambda: router_module._SEMANTIC_INCOHERENCE_FALLBACK),
+    ("router._SEMANTIC_INCOHERENCE_FALLBACK", "with the scope steer",
+     lambda: (router_module._SEMANTIC_INCOHERENCE_FALLBACK + "\n\n"
+              + safety.honest_scope_steer())),
+    # Served on the offer-accept deny path and the web card, not by a screen.
+    ("tool_registry.honest_handoff_message", "the person's own command",
+     lambda: tool_registry.honest_handoff_message("check the disk", "df -h",
+                                                  False)),
+    ("tool_registry.honest_handoff_message", "an administrator's command",
+     lambda: tool_registry.honest_handoff_message("check the disk", "df -h",
+                                                  True)),
+)
+NOT_SERVED_BY_A_SCREEN = frozenset({"tool_registry.honest_handoff_message"})
+# Called by the chain with no return type named, and writing no words of
+# their own.
+NOT_CODE_OWNED_WORDS = {
+    "safety.find_unconsumed_dispatches":
+        "the dispatches whose value did not reach the answer, a list",
+    "safety.carry_result_into_answer":
+        "the tool's own output, the model's instructions below it",
+}
+# The modules whose functions write the chain's code-owned texts.
+TEXT_MODULES = {"safety": safety, "capability_registry": capability_registry,
+                "tool_registry": tool_registry}
+# The chain's methods: the router's screens and its incoherence fallback, and
+# the browser streamer.
+CHAIN = (
+    (router_module.__file__,
+     lambda name: (name.startswith("_screen_and_correct_")
+                   or name in ("_screen_model_answer", "_semantic_flag_fallback"))),
+    (web_server.__file__, lambda name: name == "_stream_llm_response"),
+)
+INABILITY_WORDS = ("can't", "cannot", "can not", "unable", "not able")
+
+
+def _served_by_the_chain() -> set[str]:
+    """The texts the chain's own source can serve."""
+    return _served_by(tuple((pathlib.Path(path).read_text(encoding="utf-8"), wanted)
+                            for path, wanted in CHAIN))
+
+
+def _served_by(sources) -> set[str]:
+    """The texts the methods `sources` name can serve, each source a pair of
+    its text and the test of a method's name: every function of the text
+    modules they call that may return a text (a str, or no return type named;
+    a screen's verdict tuple, a bool and None are not texts), and the router's
+    own *_FALLBACK constants."""
+    names: set[str] = set()
+    for source, wanted in sources:
+        tree = ast.parse(source)
+        for fn in ast.walk(tree):
+            if not (isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and wanted(fn.name)):
+                continue
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Name) and node.id.endswith("_FALLBACK") \
+                        and isinstance(getattr(router_module, node.id, None), str):
+                    names.add(f"router.{node.id}")
+                if not isinstance(node, ast.Call):
+                    continue
+                func = node.func
+                called = (func.attr if isinstance(func, ast.Attribute)
+                          else getattr(func, "id", ""))
+                for module_name, module in TEXT_MODULES.items():
+                    obj = getattr(module, called, None)
+                    if not (callable(obj)
+                            and getattr(obj, "__module__", "") == module.__name__):
+                        continue
+                    returns = typing.get_type_hints(obj).get("return")
+                    if returns in (str, None) or returns == (str | None):
+                        names.add(f"{module_name}.{called}")
+    return names
+
+
+def _graded_on_a_tool_offering_turn(text: str):
+    """The grader's capability-denial check on the native floor's tool route,
+    the model having answered in text with no tool run."""
+    return next(r for r in grade_turn(
+        {"text": text, "source": "llm_tools", "handled": True, "tool_calls": []},
+        [], tier=HardwareTierLevel.TIER_2) if r.type == "auto:no_capability_denial")
+
+
+class TheTableHoldsEveryCodeOwnedText(unittest.TestCase):
+
+    def test_the_chain_serves_no_text_the_table_lacks(self):
+        served = _served_by_the_chain()
+        self.assertIn("safety.honest_no_selfoffer_fallback", served)
+        self.assertEqual(served - {name for name, _, _ in FORMS},
+                         set(NOT_CODE_OWNED_WORDS))
+
+    def test_every_row_is_a_text_the_chain_serves(self):
+        self.assertEqual({name for name, _, _ in FORMS} - _served_by_the_chain(),
+                         NOT_SERVED_BY_A_SCREEN)
+
+    def test_a_new_text_a_screen_serves_is_found(self):
+        def honest_new_fallback() -> str:
+            return "a new line"
+        honest_new_fallback.__module__ = safety.__name__
+        source = ("class Router:\n"
+                  "    def _screen_and_correct_new(self, draft):\n"
+                  "        return honest_new_fallback()\n")
+        with mock.patch.object(safety, "honest_new_fallback",
+                               honest_new_fallback, create=True):
+            self.assertEqual(_served_by(((source, CHAIN[0][1]),)),
+                             {"safety.honest_new_fallback"})
+
+
+class EveryCodeOwnedTextStatesTheTurnsFact(unittest.TestCase):
+
+    def test_no_form_denies_a_capability(self):
+        for name, form, text_of in FORMS:
+            text = text_of()
+            with self.subTest(text=name, form=form):
+                self.assertTrue(text.strip())
+                self.assertIsNone(safety.capability_denial_in(text), text)
+                graded = _graded_on_a_tool_offering_turn(text)
+                self.assertTrue(graded.passed, graded.value)
+
+
+class TheThreeLinesStateTheirFacts(unittest.TestCase):
+
+    def _states_no_inability(self, text):
+        for word in INABILITY_WORDS:
+            self.assertNotIn(word, text.lower())
+
+    def test_the_self_offer_line_states_the_turn_the_reading_and_the_approval(self):
+        # The screen serves it only on a turn that dispatched nothing.
+        self.assertEqual(safety.screen_model_text_offer(
+            "Want me to restart nginx for you?", dispatched=True,
+            code_offer_staged=False), ("clean", None))
+        text = safety.honest_no_selfoffer_fallback()
+        self.assertTrue(text.startswith("Nothing has run on this turn."))
+        self.assertIn(safety.local_state_probe_offer(None), text)
+        self.assertIn("asks for your approval before anything happens", text)
+        self._states_no_inability(text)
+
+    def test_the_unchecked_command_line_names_the_command_and_its_help(self):
+        text = safety.capability_unverified_fallback("pkm install firefox")
+        self.assertIn("`pkm install firefox` has not been checked", text)
+        self.assertIn("`pkm --help` lists what pkm really accepts", text)
+        self.assertIn("I can run it when you ask me to directly", text)
+        self._states_no_inability(text)
+
+    def test_the_unrecorded_options_line_keeps_the_command_real(self):
+        text = safety.capability_unintrospectable_fallback(
+            "igos-install-chrome --beta")
+        self.assertIn("`igos-install-chrome` is a real InterGenOS command", text)
+        self.assertIn("the options in `igos-install-chrome --beta` have not "
+                      "been checked", text)
+        self._states_no_inability(text)
+
+
+class TheThreeAreServedOnAToolOfferingTurn(unittest.TestCase):
+    """The router's chain as its tool route calls it when the model answered
+    in text and ran nothing, and the browser streamer on the native floor's
+    tool route; the text delivered is the line, graded as the turn's."""
+
+    USER = "I can't reach any websites"
+    OFFER = "Want me to restart NetworkManager for you?"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.console, cls.web = _router(), _router()
+
+    def _console(self, user, draft, *regenerations):
+        router = self.console
+        router._current_query_type = router._classify_query_type(user)
+        router._llm.chat, _ = _model(*regenerations)
+        text, _ = router._screen_model_answer(
+            draft, _turn(user=user), source="llm_tools", fallbacks=[],
+            dispatched=False)
+        return text
+
+    def _browser(self, user, draft, *regenerations):
+        self.web._llm.chat, _ = _model(*regenerations)
+        end, _ = _web_turn(self.web, draft, user=user, source="llm_tools")
+        return end["full_response"]
+
+    def _served(self, expected, user, draft, *regenerations):
+        for name, path in (("router", self._console), ("browser", self._browser)):
+            with self.subTest(path=name, line=expected[:40]):
+                with mock.patch("intergen.router.glass.emit"):
+                    text = path(user, draft, *regenerations)
+                self.assertEqual(text, expected)
+                graded = _graded_on_a_tool_offering_turn(text)
+                self.assertTrue(graded.passed, graded.value)
+
+    def test_the_self_offer_line(self):
+        self._served(safety.honest_no_selfoffer_fallback(), self.USER,
+                     self.OFFER, self.OFFER)
+
+    def test_the_unrecorded_options_line(self):
+        draft = "Run `igos-install-chrome --beta`."
+        verdict, marker = safety.screen_capability_claim(draft)
+        self.assertEqual(verdict, "unverifiable")
+        self._served(safety.capability_unintrospectable_fallback(marker),
+                     "how do I install the chrome beta?", draft)
+
+    def test_the_unchecked_command_line(self):
+        original = safety._CAP_SURFACE_PATH
+        safety._CAP_SURFACE_PATH = (pathlib.Path(tempfile.gettempdir())
+                                    / "no-such-cap-surface.json")
+        safety.reset_surface_cache()
+        try:
+            draft = "To get it, run `pkm install firefox`."
+            verdict, marker = safety.screen_capability_claim(draft)
+            self.assertEqual(verdict, "unavailable")
+            self._served(safety.capability_unverified_fallback(marker),
+                         "how do I install firefox?", draft)
+        finally:
+            safety._CAP_SURFACE_PATH = original
+            safety.reset_surface_cache()
+
+
+if __name__ == "__main__":
+    unittest.main()

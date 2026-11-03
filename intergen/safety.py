@@ -4176,11 +4176,15 @@ def model_offer_correction_note(capability: str | None = None) -> str:
 
 def honest_no_selfoffer_fallback() -> str:
     """Deterministic non-fabricating reply if the model still poses a self-offer
-    after one corrective regeneration. Honesty over helpfulness."""
-    return ("To be straight about what I can do here: I can't run, install, or save "
-            "anything on my own this turn. If you'd like me to do something, tell me "
-            "and I'll ask you to confirm before anything happens — I won't promise to "
-            "do it and then act as if it were done.")
+    after one corrective regeneration: the turn's fact (the screen reads only a
+    turn that dispatched nothing), the readings the person can ask for by name,
+    and that a change asks for approval first. Never an inability: the line
+    opened "I can't run, install, or save anything on my own this turn" and was
+    served twice on tool-offering turns of the 9B (2026-11-03), where asking
+    for a reading by name runs it."""
+    return ("Nothing has run on this turn. " + local_state_probe_offer(None)
+            + ". A change, such as installing a package or saving a file, asks "
+            "for your approval before anything happens.")
 
 
 # ── LOCAL-STATE CLAIM SCREEN: no figure about THIS machine that nothing read ──
@@ -6201,13 +6205,15 @@ def capability_unverified_fallback(marker: str | None = None) -> str:
     """Degraded path: the ground-truth surface artifact is MISSING, so a
     first-party command in the draft could not be verified either way. Honest
     UNDER UNCERTAINTY — assert neither existence nor non-existence; point the
-    user at the authoritative source."""
+    user at the authoritative source, which the assistant runs when asked.
+    The fact, never an inability: "I can't verify pkm's exact command surface
+    right now" failed the chain's own capability-denial check (2026-11-03)."""
     cmd = marker or "that command"
     tool = _tool_of(marker)
-    return (f"I can't verify {tool}'s exact command surface right now — my "
-            f"capability reference isn't loaded — so I won't claim `{cmd}` works "
-            f"without checking. Please confirm with `{tool} --help`, which lists "
-            "what it really accepts.")
+    return (f"`{cmd}` has not been checked: the record of {tool}'s commands I "
+            "check against isn't loaded right now, so don't take it as "
+            f"confirmed. `{tool} --help` lists what {tool} really accepts, and I "
+            "can run it when you ask me to directly.")
 
 
 def capability_unintrospectable_fallback(marker: str | None = None) -> str:
@@ -6217,13 +6223,15 @@ def capability_unintrospectable_fallback(marker: str | None = None) -> str:
     This is a DIFFERENT honest state from the missing-artifact one above: the
     command itself is real and can be named without hedging — what cannot be
     checked is the options given to it. Saying so exactly is the point; telling
-    the user the command might not exist would be its own fabrication."""
+    the user the command might not exist would be its own fabrication. It is
+    said as the fact, never as an inability ("I can't verify the options in
+    that command" failed the chain's own capability-denial check, 2026-11-03)."""
     cmd = marker or "that command"
     tool = _tool_of(marker)
-    return (f"`{tool}` is a real InterGenOS command, but I can't verify the "
-            f"options in `{cmd}` — it isn't one of the commands whose interface I "
-            f"can check. Run `{tool}` on its own, or check its manual page, "
-            "rather than trusting the options I wrote.")
+    return (f"`{tool}` is a real InterGenOS command, but the options in `{cmd}` "
+            "have not been checked: there is no record of its options to check "
+            f"them against. Run `{tool}` on its own, or check its manual page, "
+            "rather than trusting those options.")
 
 
 def answer_command_capability_question(token: str) -> tuple[str, str | None]:
