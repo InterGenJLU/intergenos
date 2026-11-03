@@ -439,6 +439,37 @@ def _state_root_prefixes() -> list[str]:
             for root in dispatch_token.install_owner_state_roots()]
 
 
+def never_written(path: Path) -> bool:
+    """True when write_file refuses `path` (already resolved) in every context.
+
+    The one answer to which paths the assistant never writes: the exact
+    protected files, the danger-equivalent prefixes, the signed never-list, the
+    floor and the per-user state trees (_classify_path's BLOCKED). run_command's
+    classifier asks it of every path a state-changing command names
+    (intergen/safety.py), so the two tools refuse the same paths.
+    """
+    return _classify_path(path) is SafetyTier.BLOCKED
+
+
+def refused_locations() -> tuple[str, ...]:
+    """Every location never_written refuses, each canonical: an exact path, a
+    prefix (keeping its trailing slash) or a glob pattern.
+
+    Read by run_command's classifier, to refuse a command that removes, moves
+    or re-permissions a tree holding one of them, and by the tool-process
+    boundary, which holds each of them read-only inside a tool's service
+    (intergen/tool_process.py). The signed never-list's entries are included
+    only when the manifest is trusted, exactly as _classify_path consults it.
+    """
+    locations = sorted(PROTECTED_PATHS) + list(BLOCKED_PREFIXES)
+    policy = _manifest_policy()
+    if policy is not None:
+        locations += list(policy.locations())
+    locations += [_canon_prefix(spelling) for spelling in AI_IMMUTABLE_PREFIXES]
+    locations += _state_root_prefixes()
+    return tuple(dict.fromkeys(locations))
+
+
 class WriteFileTool(BaseTool):
     """Write or edit a file, showing a diff before confirming."""
 

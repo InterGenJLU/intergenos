@@ -206,6 +206,12 @@ class DestructivePolicy:
                            "treating as protected (fail closed)", path, exc)
             return None
 
+    def locations(self) -> tuple[str, ...]:
+        """Every entry, canonical as is_protected compares it: the exact paths,
+        the prefixes (each keeping its trailing slash) and the glob patterns."""
+        return (tuple(self._exact) + tuple(prefix for prefix, _ in self._prefix)
+                + tuple(pattern for pattern, _ in self._glob))
+
     def is_protected(self, path: str) -> ProtectedMatch | None:
         """Return a ProtectedMatch if `path` is on the never-list, else None."""
         norm = self._normalize_candidate(path)

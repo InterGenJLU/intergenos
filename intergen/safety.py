@@ -1211,6 +1211,193 @@ def _acts_through_options(base_cmd: str, two_word: str, parts: list[str]) -> boo
     return _outside_reads(argv[2:], _NPM_LIST_READS, _NPM_LIST_READ_VALUES)
 
 
+# ── Paths a state-changing command names ───────────────────────────────────
+#
+# write_file refuses every path on the signed never-list, its floor and the
+# per-user trees InterGen keeps its own state in (write_file.never_written), and
+# the zones forbid every Z3 target. run_command reaches the same files through
+# the commands below, which change the files their arguments name, so every
+# path such a command names is asked the same question and a match is BLOCKED.
+# This is the gate-side layer the never-list's manifest names (classify_command),
+# and the root-side one where privileged_dispatch and run_command's execute ask
+# classify_safety again. Arguments are split as the shell-free executor splits
+# them (shlex), so a quoted path is that path; a relative one resolves against
+# the working directory the command runs in (its service starts in the caller's,
+# --same-dir); a glob is the literal name the executor passes, which nothing
+# expands. A command that removes, moves or re-permissions a tree is refused
+# when the tree holds a protected location. What a program names in its own
+# syntax, or what a copied tree brings with it, no classifier can see: the
+# kernel decides those, the tool's service holding the same locations read-only
+# (intergen/tool_process.py).
+
+#: Commands that change every file operand they are given.
+_OPERAND_WRITERS = frozenset({"rm", "rmdir", "unlink", "shred", "truncate",
+                              "touch", "mkdir", "tee"})
+#: Commands whose first operand is a mode, an owner or a group, unless
+#: --reference names a file to copy it from.
+_MODE_SETTERS = frozenset({"chmod", "chown", "chgrp"})
+#: Commands that write a destination, or a destination directory's entry
+#: named after each source (and mv removes each source).
+_COPIERS = frozenset({"cp", "mv", "ln", "install"})
+#: Per command: the short options that take a value, and the long options that
+#: take the next word as one when no "=" carries it.
+_VALUE_OPTIONS: dict[str, tuple[str, frozenset[str]]] = {
+    "cp": ("St", frozenset({"--target-directory", "--suffix"})),
+    "mv": ("St", frozenset({"--target-directory", "--suffix"})),
+    "ln": ("St", frozenset({"--target-directory", "--suffix"})),
+    "install": ("Stmog", frozenset({"--target-directory", "--suffix", "--mode",
+                                    "--owner", "--group", "--strip-program"})),
+    "truncate": ("sr", frozenset({"--size", "--reference"})),
+    "touch": ("dtr", frozenset({"--date", "--reference", "--time"})),
+    "mkdir": ("m", frozenset({"--mode"})),
+    "shred": ("ns", frozenset({"--iterations", "--size", "--random-source"})),
+    "sed": ("efl", frozenset({"--expression", "--file", "--line-length"})),
+    "chmod": ("", frozenset({"--reference"})),
+    "chown": ("", frozenset({"--reference", "--from"})),
+    "chgrp": ("", frozenset({"--reference"})),
+}
+_PATH_WRITERS = _OPERAND_WRITERS | _MODE_SETTERS | _COPIERS | {"sed", "find"}
+#: A redirection's target: > >> >| <>, with an optional descriptor or &.
+_REDIRECTION_TARGET = re.compile(r"(?:\d+|&)?(?:>>?\|?|<>)\s*(?!&)([^\s<>|&;]+)")
+_FIND_GLOBAL_OPTIONS = frozenset({"-H", "-L", "-P"})
+
+
+def _options_and_operands(args: list[str], short_values: str,
+                          long_values: frozenset[str]):
+    """Split GNU-style arguments into operands and options (each option's values).
+
+    Options are recognised anywhere before "--", as GNU getopt permutes them; a
+    short-option cluster stops at the first letter that takes a value, which is
+    the rest of the word or the next one."""
+    operands: list[str] = []
+    options: dict[str, list[str]] = {}
+    i, ended = 0, False
+    while i < len(args):
+        word = args[i]
+        if ended or word == "-" or not word.startswith("-"):
+            operands.append(word)
+        elif word == "--":
+            ended = True
+        elif word.startswith("--"):
+            name, eq, value = word.partition("=")
+            values = options.setdefault(name, [])
+            if eq:
+                values.append(value)
+            elif name in long_values and i + 1 < len(args):
+                i += 1
+                values.append(args[i])
+        else:
+            for j, letter in enumerate(word[1:], start=1):
+                values = options.setdefault("-" + letter, [])
+                if letter in short_values:
+                    if j + 1 < len(word):
+                        values.append(word[j + 1:])
+                    elif i + 1 < len(args):
+                        i += 1
+                        values.append(args[i])
+                    break
+        i += 1
+    return operands, options
+
+
+def _write_targets(base_cmd: str, args: list[str]) -> tuple[list[str], list[str]]:
+    """The paths a state-changing command changes, and the trees it acts on whole
+    (removed, moved or re-permissioned with everything inside them)."""
+    short, long_ = _VALUE_OPTIONS.get(base_cmd, ("", frozenset()))
+    operands, options = _options_and_operands(args, short, long_)
+    recursive = bool({"-r", "-R", "--recursive"} & options.keys())
+    if base_cmd in _OPERAND_WRITERS:
+        return operands, (operands if base_cmd == "rm" and recursive else [])
+    if base_cmd in _MODE_SETTERS:
+        files = operands if "--reference" in options else operands[1:]
+        return files, (files if recursive else [])
+    if base_cmd == "sed":
+        in_place = bool({"-i", "--in-place"} & options.keys())
+        return (operands if in_place else []), []
+    if base_cmd == "find":
+        starts = []
+        for word in args:
+            if word in _FIND_GLOBAL_OPTIONS:
+                continue
+            if word.startswith(("-", "(", "!", ")")):
+                break
+            starts.append(word)
+        return starts, starts
+    if base_cmd not in _COPIERS:
+        return [], []
+    if base_cmd == "install" and {"-d", "--directory"} & options.keys():
+        return operands, []
+    directory = (options.get("-t") or options.get("--target-directory") or [None])[-1]
+    if directory is not None:
+        sources, destination = operands, directory
+    elif len(operands) >= 2:
+        sources, destination = operands[:-1], operands[-1]
+    elif base_cmd == "ln" and operands:
+        sources, destination = operands, "."
+    else:
+        return [], []
+    targets = [destination]
+    if not {"-T", "--no-target-directory"} & options.keys():
+        targets += [os.path.join(destination, os.path.basename(s.rstrip("/")) or s)
+                    for s in sources]
+    if base_cmd == "mv":
+        return targets + sources, sources
+    return targets, []
+
+
+def _holds(tree: str, location: str) -> bool:
+    """Whether the resolved `tree` is a protected location or a directory above
+    one (a glob counts from the directory its pattern starts in)."""
+    for at, character in enumerate(location):
+        if character in "*?[":
+            location = location[:at].rsplit("/", 1)[0] or "/"
+            break
+    location = location.rstrip("/") or "/"
+    tree = tree.rstrip("/") or "/"
+    return tree == "/" or location == tree or location.startswith(tree + "/")
+
+
+def _names_a_protected_path(base_cmd: str, command: str) -> bool:
+    """True when the single command changes a path InterGen never changes: one
+    write_file refuses in every context (the never-list, the floor and InterGen's
+    own trees) or a Z3 target, named directly, through a redirection, or as a
+    tree that holds one. A path that cannot be resolved counts as one (fail
+    closed, the never-list's default on ambiguity)."""
+    if base_cmd not in _PATH_WRITERS and ">" not in command:
+        return False
+    from intergen import dispatch_token, zones
+    from intergen.tools import write_file
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        words = [_dequote(word) for word in command.split()]
+    targets, trees = (_write_targets(base_cmd, words[1:])
+                      if base_cmd in _PATH_WRITERS else ([], []))
+    if base_cmd == "find" and not _find_mutates(command.split()):
+        targets, trees = [], []
+    targets = targets + [_dequote(t) for t in _REDIRECTION_TARGET.findall(command)]
+
+    def resolved(text: str) -> str | None:
+        try:
+            return str(dispatch_token.expanduser_for_install_owner(text).resolve())
+        except (dispatch_token.InstallOwnerUnresolved, OSError, RuntimeError,
+                ValueError):
+            return None
+
+    for target in filter(None, targets):
+        path = resolved(target)
+        if (path is None or write_file.never_written(Path(path))
+                or zones.is_z3_write_target(path)):
+            return True
+    if trees:
+        locations = write_file.refused_locations() + zones.z3_prefixes()
+        for tree in filter(None, trees):
+            path = resolved(tree)
+            if path is None or any(_holds(path, loc) for loc in locations):
+                return True
+    return False
+
+
 def _split_shell(command: str) -> list[tuple[str, bool]]:
     """Split a command into its shell segments, returning (segment, pipe_adjacent)
     for each non-empty segment. A compound command is classified by its worst
@@ -2252,6 +2439,13 @@ def classify_command(command: str, _piped: bool = False,
 
     if base_cmd in _BLOCKED_COMMANDS:
         logger.warning("Command blocked: %s", base_cmd)
+        return SafetyTier.BLOCKED
+
+    # The never-list, write_file's floor, InterGen's own trees and the zones,
+    # asked of every path this command changes (see _names_a_protected_path).
+    if _names_a_protected_path(base_cmd, command):
+        logger.warning("Command blocked: it changes a path InterGen never "
+                       "changes: %s", command[:80])
         return SafetyTier.BLOCKED
 
     # L2 anti-fabrication (HARD): this system's package manager is pkm. apt /

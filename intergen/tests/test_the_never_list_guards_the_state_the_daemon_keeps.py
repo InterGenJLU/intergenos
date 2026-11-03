@@ -204,5 +204,145 @@ class TheTreesAreTheOwnersUnderThePrivilegedRunner(_PolicyMixin, unittest.TestCa
             self.assertTrue(zones.is_own_state_target("/srv/x"))
 
 
+def _tree_entries() -> list[tuple[str, str]]:
+    """(category, entry) for every entry of the tree's never-list manifest."""
+    manifest = json.loads(_TREE_MANIFEST.read_text())
+    return [(category, entry)
+            for category, spec in manifest["categories"].items()
+            for kind in ("exact", "prefix", "glob")
+            for entry in spec.get(kind, []) or []]
+
+
+def _probe(entry: str) -> str:
+    """A path the entry protects: the file itself, one inside the directory,
+    or one name the glob matches."""
+    if "*" in entry:
+        return entry.replace("*", "rsa_key")
+    return entry + "probe-target" if entry.endswith("/") else entry
+
+
+#: The four forms of the first enumeration, and the forms that change a file
+#: the same way, each with {} for the path.
+_FIRST_FORMS = ("rm {}", "truncate -s 0 {}", "cp /dev/null {}", "mv {} /tmp/moved")
+_ADDED_FORMS = ("tee {}", "dd if=/dev/zero of={}", "shred -u {}", "chmod 600 {}",
+                "chown root {}", "chgrp wheel {}", "ln -sf /tmp/x {}", "touch {}",
+                "mkdir -p {}", "rmdir {}", "unlink {}", "install -m 600 /tmp/x {}",
+                "sed -i s/a/b/ {}", "echo x > {}", "echo x >> {}")
+
+
+class RunCommandRefusesWhatWriteFileRefuses(_PolicyMixin, unittest.TestCase):
+    """run_command's classifier asks write_file's question of every path a
+    state-changing command names, so a command never changes what write_file
+    would refuse to write."""
+
+    def _tier(self, command: str) -> SafetyTier:
+        from intergen.tools.run_command import RunCommandTool
+        return RunCommandTool().classify_safety({"command": command})
+
+    def test_every_entry_under_every_form_is_blocked(self):
+        wf._policy_cache = DestructivePolicy.from_manifest(
+            json.loads(_TREE_MANIFEST.read_text()))
+        wf._policy_loaded = True
+        entries = _tree_entries()
+        self.assertEqual(len(entries), 57)
+        first = 0
+        for category, entry in entries:
+            for form in _FIRST_FORMS + _ADDED_FORMS:
+                command = form.format(_probe(entry))
+                with self.subTest(category=category, command=command):
+                    self.assertEqual(self._tier(command), SafetyTier.BLOCKED)
+                    first += form in _FIRST_FORMS
+        self.assertEqual(first, 228)
+
+    def test_every_state_file_is_blocked(self):
+        for label in self._policies():
+            for name, path in _state_files():
+                for form in ("rm {}", "truncate -s 0 {}", "echo x > {}"):
+                    command = form.format(path)
+                    with self.subTest(policy=label, file=name, command=command):
+                        self.assertEqual(self._tier(command), SafetyTier.BLOCKED)
+
+    def test_the_spellings_the_classifier_can_see(self):
+        config = Path.home() / ".config" / "intergen"
+        config.mkdir(parents=True)
+        link = Path.home() / "link-to-the-config"
+        link.symlink_to(config / "config.yml")
+        for label in self._policies():
+            for command in (f"rm '{config}/config.yml'",           # quoted
+                            'rm "~/.config/intergen/config.yml"',  # the person's ~
+                            f"rm {Path.home()}/Documents/../.config/intergen/x",
+                            f"rm {link}",                          # a link into it
+                            f"rm {config}/*",                      # the literal glob
+                            f"rm -- {config}/config.yml"):
+                with self.subTest(policy=label, command=command):
+                    self.assertEqual(self._tier(command), SafetyTier.BLOCKED)
+            with self.subTest(policy=label, spelling="relative"):
+                previous = os.getcwd()
+                os.chdir(Path.home() / ".config")
+                try:
+                    self.assertEqual(self._tier("rm intergen/config.yml"),
+                                     SafetyTier.BLOCKED)
+                finally:
+                    os.chdir(previous)
+
+    def test_wrappers_and_compounds_are_seen_through(self):
+        target = Path.home() / ".local" / "share" / "intergen" / "memory.db"
+        for label in self._policies():
+            for command in (f"env rm {target}", f"timeout 5 rm {target}",
+                            f"nohup rm {target}", f"sh -c 'rm {target}'",
+                            f"cat /tmp/x | tee {target}", f"ls; rm {target}"):
+                with self.subTest(policy=label, command=command):
+                    self.assertEqual(self._tier(command), SafetyTier.BLOCKED)
+
+    def test_a_command_on_a_tree_that_holds_a_location(self):
+        home = Path.home()
+        for label in self._policies():
+            for command in (f"mv {home}/.config {home}/.config.old",
+                            f"rm -r {home}/.local/share",
+                            f"chmod -R 700 {home}",
+                            f"find {home}/.local -name x -delete"):
+                with self.subTest(policy=label, command=command):
+                    self.assertEqual(self._tier(command), SafetyTier.BLOCKED)
+            for command in (f"rm -r {home}/Downloads/old", f"mv {home}/a {home}/b",
+                            f"chmod -R 700 {home}/Documents"):
+                with self.subTest(policy=label, command=command):
+                    self.assertEqual(self._tier(command), SafetyTier.CONFIRM)
+
+    def test_a_copy_into_a_protected_directory(self):
+        config = Path.home() / ".config"
+        for label in self._policies():
+            for command in (f"cp /tmp/x {config}/intergen/",
+                            f"cp -t {config}/intergen /tmp/x",
+                            f"cp -r /tmp/x/intergen {config}/",
+                            f"ln -s /tmp/x {config}/intergen/escalation.yml"):
+                with self.subTest(policy=label, command=command):
+                    self.assertEqual(self._tier(command), SafetyTier.BLOCKED)
+
+    def test_reads_and_other_paths_keep_their_tiers(self):
+        config = Path.home() / ".config" / "intergen" / "config.yml"
+        for label in self._policies():
+            for command, tier in ((f"cat {config}", SafetyTier.AUTO),
+                                  (f"ls {config.parent}", SafetyTier.AUTO),
+                                  (f"cp {config} /tmp/backup.yml", SafetyTier.CONFIRM),
+                                  (f"rm {Path.home()}/Documents/notes.txt",
+                                   SafetyTier.CONFIRM),
+                                  ("touch /tmp/x", SafetyTier.CONFIRM),
+                                  ("rm /etc/sha*", SafetyTier.CONFIRM)):
+                with self.subTest(policy=label, command=command):
+                    self.assertEqual(self._tier(command), tier)
+
+    def test_the_privileged_dispatch_re_asks_the_same_question(self):
+        from intergen.tools.run_command import RunCommandTool
+        with tempfile.TemporaryDirectory() as owner:
+            owner_home = Path(owner)
+            runner = TheTreesAreTheOwnersUnderThePrivilegedRunner._as_the_runner
+            with runner(self, owner_home):
+                wf._policy_cache, wf._policy_loaded = None, True
+                target = owner_home / ".local" / "state" / "intergen" / "glass.jsonl"
+                self.assertEqual(
+                    RunCommandTool().classify_safety({"command": f"rm {target}"}),
+                    SafetyTier.BLOCKED)
+
+
 if __name__ == "__main__":
     unittest.main()

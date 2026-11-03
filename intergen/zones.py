@@ -86,6 +86,12 @@ def _resolve(path: str | Path) -> str:
         return str(path)
 
 
+def z3_prefixes() -> tuple[str, ...]:
+    """The fixed Z3 locations (Z3a and the system half of Z3b), for a caller that
+    must also refuse a command acting on a tree that holds one of them."""
+    return _Z3_PREFIXES
+
+
 def _under(p: str, prefixes: tuple[str, ...]) -> bool:
     return any(p == pref or p.startswith(pref.rstrip("/") + "/")
                for pref in prefixes)
@@ -180,11 +186,12 @@ def forbidden_reason(tool_name: str, arguments: dict,
     (§6); otherwise return None.
 
     Covers the cleanly-determinable vectors: a file write whose target is Z3,
-    and a state-changing systemd action on an InterGen unit. Arbitrary-shell
-    Z3 writes via run_command are caught upstream by classify_command's
-    destructive/critical → BLOCKED handling. A write and a unit are told by
-    what they name and why; the call's own path or unit is named only for the
-    person's own ask (`provenance`, as the gate reads it).
+    and a state-changing systemd action on an InterGen unit. A path a
+    run_command command changes is matched upstream, where classify_command
+    asks this module and write_file's never-list of every path a state-changing
+    command names and BLOCKS a match (intergen/safety.py). A write and a unit
+    are told by what they name and why; the call's own path or unit is named
+    only for the person's own ask (`provenance`, as the gate reads it).
     """
     args = arguments or {}
     own_ask = provenance == "user_direct"

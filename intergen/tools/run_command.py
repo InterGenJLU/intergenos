@@ -5,7 +5,9 @@
 Safety tiers:
   auto    — read-only commands (ls, cat, grep, df, ps, uname, etc.)
   confirm — write commands (mkdir, cp, mv, chmod, chown, etc.)
-  blocked — destructive commands (disk/filesystem wipes, recursive deletes, etc.)
+  blocked — destructive commands (disk/filesystem wipes, recursive deletes, etc.),
+            and any command that changes a path write_file refuses in every
+            context: the never-list, its floor and InterGen's own state trees
 
 When uncertain, defaults to 'confirm'. The classifier errs on the side
 of caution — a write command misclassified as 'auto' is dangerous,
