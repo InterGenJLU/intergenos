@@ -1,6 +1,6 @@
 name: libXrender
-version: "0.9.12"
-release: 1
+version: "0.9.13"
+release: 2  # r2: Update to libXrender 0.9.13 for CVE-2026-88807.
 description: X Render extension library
 license: MIT
 homepage: https://www.x.org/
@@ -9,7 +9,7 @@ build_style: autotools
 install_func: do_install
 source:
 - url: https://www.x.org/pub/individual/lib/libXrender-${version}.tar.xz
-  sha256: b832128da48b39c8d608224481743403ad1691bf4e554e4be9c174df171d1b97
+  sha256: 3fe88c609df6782e1e7af2e4de36b2563d70cd70ff7dcb1cda561ad64912bb64
 dependencies:
   build:
   - libX11
