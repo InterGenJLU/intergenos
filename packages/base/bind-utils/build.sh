@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
 #
-# BIND Utilities 9.20.19 — DNS client tools only (dig, host, nslookup, nsupdate, rndc).
+# BIND Utilities 9.20.30 — DNS client tools only (dig, host, nslookup, nsupdate, rndc).
 # We build the BIND tree but compile + install ONLY the client libraries and the
 # client programs, NOT named or the server admin suite. Mirrors BLFS 13.0 "BIND
 # Utilities" (same lib subdir order + bin set), with DESTDIR staging.

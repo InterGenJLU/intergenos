@@ -1,12 +1,12 @@
 name: bind-utils
-version: "9.20.19"
-release: 1
+version: "9.20.30"
+release: 2  # r2: Update to BIND utilities 9.20.30 for CVE-2026-1519, CVE-2026-3039, CVE-2026-3104, CVE-2026-3119, CVE-2026-3591, CVE-2026-3592, CVE-2026-3593, CVE-2026-5946, CVE-2026-5947, CVE-2026-5950, CVE-2026-10723, CVE-2026-10822, CVE-2026-11331, CVE-2026-11605, CVE-2026-11622, CVE-2026-11721, CVE-2026-12617, CVE-2026-13204, CVE-2026-13321, CVE-2026-19033, CVE-2026-19630, CVE-2026-19662, CVE-2026-19666, CVE-2026-19667, CVE-2026-19668, CVE-2026-19941, CVE-2026-75029, CVE-2026-76163, CVE-2026-77119, CVE-2026-77692, CVE-2026-78301, CVE-2026-80274, CVE-2026-81563, CVE-2026-81736, CVE-2026-94300, CVE-2026-96888 and CVE-2026-97313.
 description: BIND DNS client utilities — dig, host, nslookup, nsupdate
 license: MPL-2.0
 homepage: https://www.isc.org/bind/
 source:
-- url: https://ftp.isc.org/isc/bind9/9.20.19/bind-9.20.19.tar.xz
-  sha256: 42aea9a07497ce99d6b896c4a4859c966dd74da0fefb47426f21a22b111a44b5
+- url: https://ftp.isc.org/isc/bind9/9.20.30/bind-9.20.30.tar.xz
+  sha256: 9e1443a40a72a30272cbc3196d020a6b2e26937111c83e59e101e82e1e3b4fef
 dependencies:
   build:
     - libuv
