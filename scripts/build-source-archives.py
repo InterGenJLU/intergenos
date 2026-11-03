@@ -24,7 +24,11 @@ Per SOURCES.md §2 and the §3 layout, each source archive contains:
        the bytes beside it is the lie this member exists to preclude.
        Pin-less inputs (`generated: true` first-party tarballs carry no pin)
        get the computed hash, so the archive stays self-verifying.
-    3. Every patch the InterGenOS build applies (packages/<t>/<p>/patches/*.patch)
+    3. Every patch the InterGenOS build applies, under patches/: each entry
+       package.yml declares under `patches:` — read by the tree's own patch
+       parser, taken from build/patches/ or the recipe's own patches/, and
+       VERIFIED against its declared sha256 (an absent or mismatched patch
+       refuses the archive) — and the recipe's own patches/ directory
     4. The build script (packages/<t>/<p>/build.sh)
     5. The package metadata (packages/<t>/<p>/package.yml)
     6. Any sidecar artifacts the build composes into the final binary,
@@ -62,7 +66,9 @@ Exit non-zero on any per-package failure that isn't a clean skip.
 import argparse
 import gzip
 import hashlib
+import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -75,6 +81,17 @@ try:
 except ImportError:
     print("ERROR: PyYAML required (pip install pyyaml)", file=sys.stderr)
     sys.exit(2)
+
+# The tree's own reader of a recipe's `patches:` block: the one the chroot's
+# apply_package_patches runs (scripts/pkg-functions.sh) and the declared-patch
+# gate reads. Taking the declared list from anywhere else would let the archive
+# and the build disagree about which patches exist.
+_patch_parser_spec = importlib.util.spec_from_file_location(
+    "igos_patch_parser", Path(__file__).with_name("parse-package-yml-patches.py"))
+_patch_parser = importlib.util.module_from_spec(_patch_parser_spec)
+_patch_parser_spec.loader.exec_module(_patch_parser)
+
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def substitute_url(url: str, name: str, version: str) -> str:
@@ -191,6 +208,98 @@ def _file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def _shown(path: Path, repo_root: Path) -> str:
+    """A path as a message names it: repo-relative when it is inside the tree."""
+    try:
+        return path.relative_to(repo_root).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def declared_patches(pkg_dir: Path, meta: dict) -> tuple[list[tuple[str, str]], str | None]:
+    """Every `patches:` entry as (file, sha256), in declared order, or a refusal.
+
+    The list is the tree's own patch parser's reading of package.yml. The
+    Python-tier builder reads the same block as YAML (igos-build/parser.py), so
+    the two readings are compared and a disagreement refuses: a patch one of the
+    build's two readers applies and the other cannot see would be left out of
+    the archive with nothing to say so.
+    """
+    try:
+        parsed = [(str(e.get("file") or ""), str(e.get("sha256") or ""))
+                  for e in _patch_parser.parse_patches(str(pkg_dir / "package.yml"))]
+    except Exception as exc:
+        return [], f"package.yml's patches: block could not be read: {exc}"
+    raw = meta.get("patches") or []
+    as_yaml = [
+        (str(e.get("file") or ""), str(e.get("sha256") or "")) if isinstance(e, dict)
+        else (str(e), "")
+        for e in (raw if isinstance(raw, list) else [raw])
+    ]
+    if parsed != as_yaml:
+        return [], (
+            "package.yml's patches: block reads differently to the build's two "
+            f"readers: scripts/parse-package-yml-patches.py sees {parsed}, the "
+            f"YAML the Python-tier builder loads holds {as_yaml}")
+    return parsed, None
+
+
+def declared_patch_sources(
+    pkg_dir: Path,
+    declared: list[tuple[str, str]],
+    repo_root: Path,
+    sources_dir: Path,
+) -> tuple[dict[str, Path], list[str], list[str]]:
+    """Map patches/<file> to the file it is staged from, for every entry.
+
+    Returns (staged, from_sources_dir, refusals). A declared patch is taken from
+    build/patches/ or the recipe's own patches/; with no copy in either, from the
+    sources directory — the build's second home for it (build-intergenos.sh
+    stages build/sources/ and then build/patches/ into /sources, the directory
+    IGOS_PATCHES names, and verify-sources checks patches_dir then sources_dir).
+    Every copy taken must hash to the declared sha256 — the check the build
+    makes before it applies the patch — so the archive carries exactly the bytes
+    that were applied. A tracked copy that differs, an entry found nowhere, or a
+    declaration with no usable sha256 refuses the archive, each named: an
+    archive short a patch it claims to carry is the defect this generator
+    exists to prevent. Entries taken from the sources directory are returned by
+    name so the status line states them.
+    """
+    staged: dict[str, Path] = {}
+    from_sources_dir: list[str] = []
+    refusals: list[str] = []
+    for fname, pin in declared:
+        if not fname or "/" in fname or fname in (".", ".."):
+            refusals.append(f"patches: entry {fname!r} is not a file name")
+            continue
+        if not _SHA256_RE.match(pin):
+            refusals.append(
+                f"declared patch {fname} carries no valid sha256 ({pin!r}), so "
+                "the bytes the build applied cannot be verified")
+            continue
+        homes = [repo_root / "build" / "patches" / fname, pkg_dir / "patches" / fname]
+        present = [h for h in homes if h.is_file()]
+        via_sources_dir = not present and (sources_dir / fname).is_file()
+        if via_sources_dir:
+            present = [sources_dir / fname]
+        if not present:
+            refusals.append(
+                f"declared patch {fname} is in none of build/patches/, "
+                f"{_shown(pkg_dir / 'patches', repo_root)}/ or {sources_dir}/")
+            continue
+        wrong = [(h, actual) for h in present
+                 if (actual := _file_sha256(h)) != pin]
+        if wrong:
+            refusals.extend(
+                f"declared patch {fname}: {_shown(h, repo_root)} hashes {actual} "
+                f"but package.yml pins {pin}" for h, actual in wrong)
+            continue
+        staged[f"patches/{fname}"] = present[0]
+        if via_sources_dir:
+            from_sources_dir.append(fname)
+    return staged, from_sources_dir, refusals
+
+
 def _readme_sources(
     name: str,
     version: str,
@@ -233,7 +342,11 @@ def _readme_sources(
             members.append((fname, []))
             members.append((f"{fname}.sha256", []))
     if has_patches:
-        members.append(("patches/", ["patches the build applies via build.sh"]))
+        members.append(("patches/", [
+            "every patch the build applies: each",
+            "package.yml patches: entry, at its declared",
+            "SHA256, and those build.sh applies itself",
+        ]))
     members.append(("build.sh", ["the build script — the recipe's phases as run"]))
     members.append(("package.yml", [
         "package metadata: version, declared source",
@@ -382,6 +495,17 @@ def build_source_archive(
                     f"archive whose input contradicts its declared hash")
         emitted_sha[fname] = actual
 
+    # Every patch package.yml declares, verified before anything is written, for
+    # the same reason the upstream inputs are: the build applies them, so an
+    # archive without them is not the source of the binary.
+    declared, unreadable = declared_patches(pkg_dir, meta)
+    if unreadable:
+        return ("fail", unreadable)
+    patch_members, patches_from_sources, refusals = declared_patch_sources(
+        pkg_dir, declared, repo_root, sources_dir)
+    if refusals:
+        return ("fail", "; ".join(refusals))
+
     with tempfile.TemporaryDirectory() as tmp:
         # SOURCES.md §3 names the archive's top directory
         # <name>-<version>-<release>/ — the layout promise, matched here.
@@ -403,6 +527,9 @@ def build_source_archive(
             stage_patches.mkdir()
             for patch in sorted(patches_dir.glob("*.patch")):
                 shutil.copy(patch, stage_patches / patch.name)
+        for arcname, src in sorted(patch_members.items()):
+            (stage / arcname).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(src, stage / arcname)
 
         build_sh = pkg_dir / "build.sh"
         if build_sh.is_file():
@@ -438,6 +565,11 @@ def build_source_archive(
     detail = f"{len(staged)} of {len(src_field)} declared source(s)"
     if withheld:
         detail += f", {len(withheld)} withheld and stated"
+    if declared:
+        detail += f", {len(declared)} declared patch(es)"
+    if patches_from_sources:
+        detail += (f", {len(patches_from_sources)} taken from {sources_dir.name}/: "
+                   f"{', '.join(patches_from_sources)}")
     return ("ok",
             f"{archive_name} ({archive_path.stat().st_size} bytes, {detail})")
 

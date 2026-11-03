@@ -1,0 +1,259 @@
+"""The source archive carries the tree inputs the build reads, verified.
+
+README.SOURCES states that the archive is the complete corresponding source
+of its binary. The generator used to take only build.sh, package.yml, the
+recipe's own patches/*.patch and its sources_extra entries from the tree, so a
+patch the recipe declares under ``patches:`` from build/patches/ — which the
+build applies — never reached the archive unless the recipe also listed it in
+sources_extra. Measured on the tree at the time of this change: 61 declared
+entries in 45 recipes were missing from their archives.
+
+What is pinned here:
+
+  1. every declared patch lands in patches/ with the bytes its declaration
+     pins, whether it lives in build/patches/, in the recipe's own patches/ or,
+     with no tracked copy, in the sources directory (the build's second home);
+  2. a declared patch found nowhere, a copy that contradicts its declaration,
+     a declaration with no usable sha256, and a patches: block the build's two
+     readers see differently each refuse the archive, named, with nothing
+     written;
+  3. a sources_extra entry for a declared patch stays valid and keeps its
+     extras/ copy;
+  4. the status line and README.SOURCES state what the archive holds.
+
+The assertions read the emitted archive, not the generator's internals.
+"""
+
+import hashlib
+import importlib.util
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+import pytest
+import yaml
+
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+SCRIPT_PATH = _PROJECT_ROOT / "scripts" / "build-source-archives.py"
+
+spec = importlib.util.spec_from_file_location("build_source_archives_ti", SCRIPT_PATH)
+_bsa = importlib.util.module_from_spec(spec)
+sys.modules["build_source_archives_ti"] = _bsa
+spec.loader.exec_module(_bsa)
+
+TARBALL = ("demo-2.1.tar.xz", b"UPSTREAM-DEMO-SOURCE")
+PATCH = ("demo-2.1-security_fix-1.patch", b"--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n")
+RECIPE = Path("packages") / "desktop" / "demo"
+ARCHIVE = "demo-2.1-3.igos.src.tar.gz"
+
+
+def _sha(payload: bytes) -> str:
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _package_yml(patches=None, extra_lines="") -> str:
+    lines = [
+        "name: demo",
+        'version: "2.1"',
+        "release: 3",
+        "source:",
+        f"- url: https://example.invalid/{TARBALL[0]}",
+        f"  sha256: {_sha(TARBALL[1])}",
+    ]
+    if patches is not None:
+        lines.append("patches:")
+        for fname, pin in patches:
+            lines.append(f"  - file: {fname}")
+            if pin is not None:
+                lines.append(f"    sha256: {pin}")
+    return "\n".join(lines) + "\n" + extra_lines
+
+
+@pytest.fixture
+def workspace():
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        pkg_dir = root / RECIPE
+        pkg_dir.mkdir(parents=True)
+        (pkg_dir / "build.sh").write_text("#!/bin/bash\n:\n")
+        (root / "build" / "patches").mkdir(parents=True)
+        sources = root / "sources"
+        sources.mkdir()
+        (sources / TARBALL[0]).write_bytes(TARBALL[1])
+        out = root / "out"
+        out.mkdir()
+        yield root, pkg_dir, sources, out
+
+
+def _emit(workspace, yml: str, expect="ok"):
+    root, pkg_dir, sources, out = workspace
+    (pkg_dir / "package.yml").write_text(yml)
+    meta = yaml.safe_load(yml)
+    status, msg = _bsa.build_source_archive(pkg_dir, meta, sources, out, root)
+    assert status == expect, f"expected {expect}, got {status}: {msg}"
+    if expect != "ok":
+        assert not list(out.iterdir()), "no archive may be written on a refusal"
+    return msg
+
+
+def _members(workspace) -> dict[str, bytes]:
+    """Archive members by their path under the archive's top directory."""
+    _, _, _, out = workspace
+    with tarfile.open(out / ARCHIVE, "r:gz") as tf:
+        return {
+            m.name.split("/", 1)[1]: tf.extractfile(m).read()
+            for m in tf.getmembers() if m.isfile()
+        }
+
+
+class TestEveryDeclaredPatchIsCarried:
+    def test_a_build_patches_entry_lands_in_patches_with_its_declared_bytes(self, workspace):
+        root, _, _, _ = workspace
+        (root / "build" / "patches" / PATCH[0]).write_bytes(PATCH[1])
+        _emit(workspace, _package_yml([(PATCH[0], _sha(PATCH[1]))]))
+        members = _members(workspace)
+        assert f"patches/{PATCH[0]}" in members, "the declared patch is not in the archive"
+        assert _sha(members[f"patches/{PATCH[0]}"]) == _sha(PATCH[1])
+
+    def test_a_recipe_local_entry_is_carried(self, workspace):
+        _, pkg_dir, _, _ = workspace
+        (pkg_dir / "patches").mkdir()
+        (pkg_dir / "patches" / PATCH[0]).write_bytes(PATCH[1])
+        _emit(workspace, _package_yml([(PATCH[0], _sha(PATCH[1]))]))
+        assert _members(workspace)[f"patches/{PATCH[0]}"] == PATCH[1]
+
+    def test_a_compressed_entry_is_carried_as_declared(self, workspace):
+        # The build verifies a .gz patch on its compressed bytes; so does the
+        # archive, and it carries them unexpanded.
+        root, _, _, _ = workspace
+        payload = b"\x1f\x8b\x08\x00compressed-patch-bytes"
+        (root / "build" / "patches" / "demo-2.1-apng.patch.gz").write_bytes(payload)
+        _emit(workspace, _package_yml([("demo-2.1-apng.patch.gz", _sha(payload))]))
+        assert _members(workspace)["patches/demo-2.1-apng.patch.gz"] == payload
+
+    def test_every_entry_of_several_is_carried(self, workspace):
+        root, _, _, _ = workspace
+        second = ("demo-2.1-gcc15-1.patch", b"--- a/y\n+++ b/y\n")
+        for fname, payload in (PATCH, second):
+            (root / "build" / "patches" / fname).write_bytes(payload)
+        msg = _emit(workspace, _package_yml(
+            [(PATCH[0], _sha(PATCH[1])), (second[0], _sha(second[1]))]))
+        members = _members(workspace)
+        assert members[f"patches/{PATCH[0]}"] == PATCH[1]
+        assert members[f"patches/{second[0]}"] == second[1]
+        assert "2 declared patch(es)" in msg
+
+    def test_an_entry_with_no_tracked_copy_is_taken_from_the_sources_directory(self, workspace):
+        # The build's second home for a declared patch: /sources holds
+        # build/sources/ as well as build/patches/.
+        _, _, sources, _ = workspace
+        (sources / PATCH[0]).write_bytes(PATCH[1])
+        msg = _emit(workspace, _package_yml([(PATCH[0], _sha(PATCH[1]))]))
+        assert _members(workspace)[f"patches/{PATCH[0]}"] == PATCH[1]
+        assert f"taken from sources/: {PATCH[0]}" in msg, msg
+
+    def test_a_tracked_copy_wins_over_a_stale_sources_directory_copy(self, workspace):
+        # build-intergenos.sh stages build/patches/ into /sources AFTER
+        # build/sources/, so the tracked copy is the one the build applied.
+        root, _, sources, _ = workspace
+        (root / "build" / "patches" / PATCH[0]).write_bytes(PATCH[1])
+        (sources / PATCH[0]).write_bytes(b"a stale download of another revision")
+        msg = _emit(workspace, _package_yml([(PATCH[0], _sha(PATCH[1]))]))
+        assert _members(workspace)[f"patches/{PATCH[0]}"] == PATCH[1]
+        assert "taken from" not in msg
+
+
+class TestAPatchThatCannotBeVerifiedRefusesTheArchive:
+    def test_an_absent_patch_is_refused_by_name(self, workspace):
+        msg = _emit(workspace, _package_yml([(PATCH[0], _sha(PATCH[1]))]), expect="fail")
+        assert PATCH[0] in msg
+
+    def test_the_control_present_patch_is_accepted(self, workspace):
+        # The same recipe with the file present emits: the refusal above is
+        # caused by the absence, not by the declaration.
+        root, _, _, _ = workspace
+        (root / "build" / "patches" / PATCH[0]).write_bytes(PATCH[1])
+        _emit(workspace, _package_yml([(PATCH[0], _sha(PATCH[1]))]))
+
+    def test_a_mismatched_patch_is_refused_naming_both_hashes(self, workspace):
+        root, _, _, _ = workspace
+        (root / "build" / "patches" / PATCH[0]).write_bytes(b"a different patch body")
+        msg = _emit(workspace, _package_yml([(PATCH[0], _sha(PATCH[1]))]), expect="fail")
+        assert PATCH[0] in msg
+        assert _sha(PATCH[1]) in msg
+        assert _sha(b"a different patch body") in msg
+
+    def test_a_mismatched_sources_directory_copy_is_refused(self, workspace):
+        _, _, sources, _ = workspace
+        (sources / PATCH[0]).write_bytes(b"a different patch body")
+        msg = _emit(workspace, _package_yml([(PATCH[0], _sha(PATCH[1]))]), expect="fail")
+        assert PATCH[0] in msg
+
+    def test_a_recipe_local_copy_that_contradicts_the_declaration_is_refused(self, workspace):
+        # Both copies would claim patches/<file> in the archive; the one that
+        # differs from the declaration is not the patch the build applied.
+        root, pkg_dir, _, _ = workspace
+        (root / "build" / "patches" / PATCH[0]).write_bytes(PATCH[1])
+        (pkg_dir / "patches").mkdir()
+        (pkg_dir / "patches" / PATCH[0]).write_bytes(b"an older local revision")
+        msg = _emit(workspace, _package_yml([(PATCH[0], _sha(PATCH[1]))]), expect="fail")
+        assert f"{RECIPE.as_posix()}/patches/{PATCH[0]}" in msg
+
+    def test_a_declaration_without_a_sha256_is_refused(self, workspace):
+        root, _, _, _ = workspace
+        (root / "build" / "patches" / PATCH[0]).write_bytes(PATCH[1])
+        msg = _emit(workspace, _package_yml([(PATCH[0], None)]), expect="fail")
+        assert PATCH[0] in msg
+        assert "sha256" in msg
+
+    def test_an_entry_naming_a_path_is_refused(self, workspace):
+        msg = _emit(workspace, _package_yml([("../../outside.patch", "a" * 64)]),
+                    expect="fail")
+        assert "../../outside.patch" in msg
+
+    def test_a_block_the_two_readers_see_differently_is_refused(self, workspace):
+        # A bare string entry is applied by the Python-tier builder
+        # (igos-build/parser.py) and invisible to the tree's stdlib parser the
+        # chroot uses; an archive built from either reading alone could be short.
+        root, _, _, _ = workspace
+        (root / "build" / "patches" / PATCH[0]).write_bytes(PATCH[1])
+        yml = _package_yml([(PATCH[0], _sha(PATCH[1]))]).replace(
+            "patches:\n", "patches:\n  - demo-2.1-bare-string.patch\n")
+        msg = _emit(workspace, yml, expect="fail")
+        assert "demo-2.1-bare-string.patch" in msg
+
+
+class TestSourcesExtraEntriesForPatchesStayValid:
+    def test_the_extras_copy_is_kept_beside_the_patches_copy(self, workspace):
+        # A recipe that already lists its build/patches/ patch in sources_extra
+        # keeps that declaration's member: sources_extra is honoured as written.
+        root, _, _, _ = workspace
+        (root / "build" / "patches" / PATCH[0]).write_bytes(PATCH[1])
+        _emit(workspace, _package_yml(
+            [(PATCH[0], _sha(PATCH[1]))],
+            extra_lines=f"sources_extra:\n- build/patches/{PATCH[0]}\n"))
+        members = _members(workspace)
+        assert members[f"patches/{PATCH[0]}"] == PATCH[1]
+        assert members[f"extras/build/patches/{PATCH[0]}"] == PATCH[1]
+
+
+class TestTheArchiveStatesWhatItCarries:
+    def test_readme_names_patches_as_every_patch_the_build_applies(self, workspace):
+        root, _, _, _ = workspace
+        (root / "build" / "patches" / PATCH[0]).write_bytes(PATCH[1])
+        _emit(workspace, _package_yml([(PATCH[0], _sha(PATCH[1]))]))
+        readme = _members(workspace)["README.SOURCES"].decode()
+        assert "patches/" in readme
+        assert "every patch the build applies" in readme
+        assert "This archive is the complete corresponding source" in readme
+
+    def test_two_runs_produce_identical_bytes(self, workspace):
+        root, _, _, out = workspace
+        (root / "build" / "patches" / PATCH[0]).write_bytes(PATCH[1])
+        digests = []
+        for _ in range(2):
+            _emit(workspace, _package_yml([(PATCH[0], _sha(PATCH[1]))]))
+            digests.append(_sha((out / ARCHIVE).read_bytes()))
+            (out / ARCHIVE).unlink()
+        assert digests[0] == digests[1]

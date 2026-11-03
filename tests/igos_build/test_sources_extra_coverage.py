@@ -27,15 +27,35 @@ What is deliberately OUT of scope:
   travel with the recipe in the git tree.
 * References under build/ (build outputs, not inputs) and paths that do not
   exist in the tree (a nonexistent build input fails the build loudly on its
-  own; it cannot ship a silently understated archive).
+  own; it cannot ship a silently understated archive). The patches a recipe
+  DECLARES from build/patches/ are the exception, and the next tests hold them.
+
+The archive itself is the second instrument. Every recipe with a published
+archive is emitted by the real generator into a scratch directory, from
+stand-in upstream tarballs (an empty file under each declared source's stored
+name, its pin dropped: the pins are proven by the generator's own tests, and
+this file measures only what the generator takes from the TREE), and each
+archive's members are read back:
+
+* build/patches declarations — every entry a recipe declares under
+  `patches:`, as the tree's own parser (scripts/parse-package-yml-patches.py)
+  reads it, rides in patches/ with its declared sha256; an archive is refused
+  only for a declared patch the tree holds no copy of, and the refusal names it.
 """
+import hashlib
+import importlib.util
 import pathlib
 import re
+import tarfile
+import tempfile
 
+import pytest
 import yaml
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 PACKAGES = REPO_ROOT / "packages"
+GENERATOR = REPO_ROOT / "scripts/build-source-archives.py"
+PATCH_PARSER = REPO_ROOT / "scripts/parse-package-yml-patches.py"
 
 REF_RE = re.compile(r"/mnt/intergenos/([A-Za-z0-9._/@+-]+)")
 
@@ -130,3 +150,104 @@ def test_the_scanner_sees_a_known_consumption():
         f"scanner found no config/kernel reference in {kernel}/build.sh — "
         "the instrument is blind, every other pass in this file is void"
     )
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _declared_patches(pkg_dir):
+    parser = _load("coverage_patch_parser", PATCH_PARSER)
+    return [(str(e.get("file") or ""), str(e.get("sha256") or ""))
+            for e in parser.parse_patches(str(pkg_dir / "package.yml"))]
+
+
+@pytest.fixture(scope="module")
+def archives():
+    """{recipe: (status, message, {member path under the top directory: sha256})}
+    for every recipe with a published archive, emitted by the real generator."""
+    generator = _load("coverage_build_source_archives", GENERATOR)
+    emitted = {}
+    with tempfile.TemporaryDirectory() as td:
+        sources = pathlib.Path(td) / "sources"
+        sources.mkdir()
+        for pkg_dir in _iter_recipes():
+            meta = _meta(pkg_dir)
+            if not (meta.get("source") or []):
+                continue
+            stand_in = dict(meta)
+            stand_in["source"] = [
+                {k: v for k, v in e.items() if k != "sha256"} if isinstance(e, dict) else e
+                for e in meta["source"]
+            ]
+            for entry in stand_in["source"]:
+                if isinstance(entry, dict) and "url" in entry \
+                        and entry.get("redistributable", True) is not False:
+                    (sources / generator.upstream_tarball_name(
+                        entry, meta.get("name"), str(meta.get("version", "")))).touch()
+            rel = pkg_dir.relative_to(REPO_ROOT).as_posix()
+            out = pathlib.Path(td) / "out" / rel
+            out.mkdir(parents=True)
+            status, msg = generator.build_source_archive(
+                pkg_dir, stand_in, sources, out, REPO_ROOT)
+            members = {}
+            if status == "ok":
+                (archive,) = out.iterdir()
+                with tarfile.open(archive, "r:gz") as tf:
+                    for m in tf.getmembers():
+                        if m.isfile():
+                            members[m.name.split("/", 1)[1]] = hashlib.sha256(
+                                tf.extractfile(m).read()).hexdigest()
+            emitted[rel] = (status, msg, members)
+    return emitted
+
+
+def _untracked(pkg_dir, fname):
+    """True when the tree holds no copy of a declared patch."""
+    return not ((REPO_ROOT / "build/patches" / fname).is_file()
+                or (pkg_dir / "patches" / fname).is_file())
+
+
+def test_every_declared_patch_rides_in_the_archive(archives):
+    """build/patches declarations: each declared entry is in patches/ with the
+    bytes its declaration pins — or, when the tree holds no copy at all, the
+    archive is refused and the refusal names the file."""
+    findings = []
+    checked = 0
+    for rel, (status, msg, members) in sorted(archives.items()):
+        pkg_dir = REPO_ROOT / rel
+        for fname, pin in _declared_patches(pkg_dir):
+            checked += 1
+            if status != "ok":
+                if not (_untracked(pkg_dir, fname) and fname in msg):
+                    findings.append(f"{rel}: refused, and not for {fname}: {msg}")
+                continue
+            carried = members.get(f"patches/{fname}")
+            if carried != pin:
+                findings.append(f"{rel}: {fname} "
+                                + ("is absent" if carried is None else f"carries {carried}, pinned {pin}"))
+    assert checked, "no declared patch was checked: the instrument is blind"
+    assert not findings, (
+        "Recipes apply declared patches their published source archive does not "
+        "carry as declared:\n  " + "\n  ".join(findings))
+
+
+def test_only_a_patch_the_tree_lacks_refuses_an_archive(archives):
+    """Every archive is emitted except one whose declared patch has no tracked
+    copy; a refusal for any other reason is a defect of the generator or the tree."""
+    unexpected = []
+    for rel, (status, msg, _) in sorted(archives.items()):
+        if status == "ok":
+            continue
+        pkg_dir = REPO_ROOT / rel
+        lacking = [f for f, _ in _declared_patches(pkg_dir) if _untracked(pkg_dir, f)]
+        if not lacking:
+            unexpected.append(f"{rel}: {status}: {msg}")
+    assert not unexpected, "\n".join(unexpected)
