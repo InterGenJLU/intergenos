@@ -136,6 +136,9 @@ GROUNDED = [
      {"action": "install", "package": "vlc"}),
     ("Search for a music player", {"action": "search"},
      {"action": "search", "query": "music player"}),
+    # A command the person quoted gives its name without the quote marks.
+    ("Please run `pkm install tmux` for me", {"action": "install"},
+     {"action": "install", "package": "tmux"}),
 ]
 ASKED = [
     ("My packages are a mess, sort them out", {"action": "install"}, "install"),

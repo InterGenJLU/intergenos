@@ -1865,6 +1865,11 @@ TURN14_SYNTHESIS = (
     "It's 79% full — the rest of the system is mostly empty.")
 TURN41_CALL = ToolCall(name="manage_packages", arguments={"action": "install"},
                        call_id="c41", source_of_request=Provenance.USER_DIRECT)
+# The call that reaches the gate: the model's install, given the package the
+# person named (the router's ground_package_call), which the code tells of.
+TURN41_GROUNDED = ToolCall(name="manage_packages",
+                           arguments={"action": "install", "package": "steam"},
+                           call_id="c41", source_of_request=Provenance.USER_DIRECT)
 TURN41_DENIED = ToolResult(
     call_id="c41", name="manage_packages", success=False, executed=False,
     content=("Nothing was run: this machine refuses the action outright, so no "
@@ -1926,7 +1931,7 @@ class DispatchSynthesisScreenTests(unittest.TestCase):
                 self.assertEqual(result.source, "llm_tools")
                 self.assertEqual(result.tool_results, [TURN41_DENIED])
                 self.assertEqual(result.text, gate_refusal_message(
-                    TURN41_CALL, TURN41_DENIED,
+                    TURN41_GROUNDED, TURN41_DENIED,
                     _router()._tools.get_tool("manage_packages")))
                 self.assertNotIn(FABRICATED_SUCCESS, result.text)
                 self.assertEqual(
@@ -2274,7 +2279,7 @@ class InventedToolResultTests(unittest.TestCase):
             TURN41_CALL, TURN41_DENIED, UPDATES_DRAFT, TURN41_SYNTHESIS,
             TURN41_USER)
         self.assertEqual(result.text, gate_refusal_message(
-            TURN41_CALL, TURN41_DENIED,
+            TURN41_GROUNDED, TURN41_DENIED,
             _router()._tools.get_tool("manage_packages")))
         self.assertNotIn("here is what pkm returned", result.text.lower())
         self.assertEqual(dispatched, [])
