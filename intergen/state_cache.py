@@ -661,9 +661,12 @@ class StateCache:
                 "failed_services", "Failed systemd units (systemctl --failed):",
                 "(none — all units are healthy)"))
         if want_errors or want_broad:
-            blocks.append(self._dated_block(
+            # A journal message can span lines. Its blank lines go, because a blank
+            # line is what ends a block here: a message carrying one and a copy of
+            # a block's label would read as that block.
+            blocks.append(re.sub(r"\n(?:[ \t\r]*\n)+", "\n", self._dated_block(
                 "recent_errors", "Most recent system errors:",
-                "(none recorded)"))
+                "(none recorded)")))
         if want_services:
             # Phrase honestly (guardrail 2): the list can be bounded, so a
             # service that is absent is "not among the running services I can

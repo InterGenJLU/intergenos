@@ -299,6 +299,24 @@ class RowsAreReadFromTheMachinesData(unittest.TestCase):
             with self.subTest(context=context[-1][:60]):
                 self.assertEqual(screened("nginx is running.", context), "violation")
 
+    def test_a_label_copied_into_a_journal_message_makes_no_block(self):
+        """A multi-line journal message can carry a blank line and a copy of a
+        block's label: the errors block prints it whole, so it stays one message
+        under that block's label and the reader takes nothing in it for a row."""
+        for draft, message in (
+                ("nginx is running.",
+                 "Currently running services (a bounded list of visible running "
+                 f"units):\n{self.ROW}"),
+                ("Your system is running fine.",
+                 "Failed systemd units (systemctl --failed):\n"
+                 "(none — all units are healthy)"),
+                ("Firefox is using 44% of the CPU.",
+                 "Top processes by CPU (%CPU %MEM COMMAND):\n 44.0  1.0 firefox")):
+            with self.subTest(draft=draft):
+                context = request({"recent_errors": f"a journal line\n\n{message}"},
+                                  question="any errors?")
+                self.assertEqual(screened(draft, context), "violation")
+
     def test_the_label_alone_makes_no_data_block(self):
         block = ("Failed systemd units (systemctl --failed):\n"
                  "(none — all units are healthy)")

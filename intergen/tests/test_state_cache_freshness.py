@@ -181,6 +181,37 @@ class ColdCacheGuardTests(unittest.TestCase):
             cache.get_system_map_data("is anything failing on this machine?"))
 
 
+class TheErrorsBlockPrintsAMessageWhole(unittest.TestCase):
+    """The blocks of the system map are joined by a blank line, so a blank line in a
+    journal message read as the end of the block, and what followed it as a block of
+    its own. Nothing is lost by removing them: a blank line in a multi-line message
+    carries no meaning the person needs, and the message reads the same joined."""
+
+    def _block(self, message, question="any errors?"):
+        cache = StateCache()
+        cache._cache["load_average"] = _entry("0.31 0.28 0.25 1/912 4242")
+        cache._cache["failed_services"] = _entry("")
+        cache._cache["recent_errors"] = _entry(message)
+        with mock.patch.object(cache, "refresh_dynamic", return_value=False):
+            return cache.get_system_map_data(question)
+
+    def test_a_message_keeps_every_line_and_loses_its_blank_ones(self):
+        data = self._block("first line\n\n\nsecond line\n \t\nthird line")
+        self.assertIn(
+            "Most recent system errors:\nfirst line\nsecond line\nthird line", data)
+
+    def test_a_message_with_no_blank_line_prints_as_it_was(self):
+        self.assertIn("Most recent system errors:\nfirst\nsecond",
+                      self._block("first\nsecond"))
+
+    def test_only_the_blank_line_that_joins_two_blocks_remains(self):
+        blocks = self._block("first\n\nsecond", "what is wrong?").split("\n\n")
+        self.assertEqual(
+            [b.partition("\n")[0] for b in blocks],
+            ["Failed systemd units (systemctl --failed):",
+             "Most recent system errors:"])
+
+
 class AFailedStageIsNoReading(unittest.TestCase):
     """A multi-stage read reported its last stage's exit, so `systemctl --failed`
     failing before `head -8` (the bus down, or the sandbox killing the child) was
