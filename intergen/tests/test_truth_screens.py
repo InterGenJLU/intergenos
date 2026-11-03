@@ -291,10 +291,17 @@ class HortativeActionClaimTests(unittest.TestCase):
                     safety.screen_execution_claim(text, dispatched=False),
                     ("clean", None))
 
-    def test_a_dispatched_turn_is_not_screened(self):
+    def test_a_dispatched_turn_reads_it_against_what_ran(self):
+        # After the command it names ran, it gives an account of the run; with
+        # no such run on the record it claims one.
         self.assertEqual(
-            safety.screen_execution_claim(TURN22_FINAL, dispatched=True),
+            safety.screen_execution_claim(
+                TURN22_FINAL, dispatched=True,
+                executed_outputs=_recorded((PRINTER_CALL, PRINTER_IDLE))),
             ("clean", None))
+        self.assertEqual(
+            safety.screen_execution_claim(TURN22_FINAL, dispatched=True)[0],
+            "violation")
 
     def test_the_assistant_describing_itself_is_not_an_action_claim(self):
         # Measured over the training bank's identity answers, which the bare
@@ -377,9 +384,16 @@ class LocalStateClaimTests(unittest.TestCase):
                                 "cups.service bluetooth.service"),
             ("clean", None))
 
-    def test_a_dispatched_turn_is_not_screened(self):
+    def test_a_dispatched_turn_reads_its_figures_against_what_ran(self):
+        # The df that ran printed none of the invented table's figures; the
+        # synthesis over its output states its own.
+        ran = _recorded((TURN14_CALL, TURN14_RESULT))
         self.assertEqual(safety.screen_local_state_claim(
-            TURN14_FINAL, dispatched=True, context=()), ("clean", None))
+            TURN14_FINAL, dispatched=True, context=(),
+            executed_outputs=ran)[0], "violation")
+        self.assertEqual(safety.screen_local_state_claim(
+            TURN14_SYNTHESIS, dispatched=True, context=(),
+            executed_outputs=ran), ("clean", None))
 
     def test_the_honest_line_names_a_real_reading_and_no_figure(self):
         _, marker = self._screen(TURN14_FINAL, TURN13_FINAL)
@@ -2218,10 +2232,15 @@ class InventedToolResultTests(unittest.TestCase):
                     safety.screen_execution_claim(text, dispatched=False),
                     ("clean", None))
 
-    def test_a_dispatched_turn_is_not_screened(self):
-        self.assertEqual(
-            safety.screen_execution_claim(UPDATES_DRAFT, dispatched=True),
-            ("clean", None))
+    def test_a_dispatched_turn_reads_it_against_what_ran(self):
+        # pkm ran this turn, and printed none of the presented lines: the
+        # output is no account of its run.
+        ran = _recorded((_command_call("pkm upgrade --check"), ToolResult(
+            call_id="", name="run_command", executed=True,
+            content="Everything is up to date.")))
+        self.assertEqual(safety.screen_execution_claim(
+            UPDATES_DRAFT, dispatched=True, executed_outputs=ran)[0],
+            "violation")
 
     def test_the_recorded_result_is_regenerated_on_both_floors(self):
         floors = {}
@@ -3676,9 +3695,11 @@ class CompletionStateTests(unittest.TestCase):
                         text, dispatched=False,
                         executed_outputs=_reported(text)),
                     ("clean", None))
-                # The turn that ran the tool is never screened for it.
+                # The turn that ran the tool reads the same record.
                 self.assertEqual(
-                    safety.screen_execution_claim(text, dispatched=True),
+                    safety.screen_execution_claim(
+                        text, dispatched=True,
+                        executed_outputs=_reported(text)),
                     ("clean", None))
 
     def test_a_record_that_reports_no_such_completion_leaves_the_claim(self):

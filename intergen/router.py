@@ -10553,7 +10553,8 @@ class ConversationRouter(RouterInterface):
             fallbacks: list[str] = []
             response_text, refused = self._screen_model_answer(
                 response_text, screen_messages, source="llm_tools",
-                dispatched=dispatched, fallbacks=fallbacks)
+                dispatched=dispatched, fallbacks=fallbacks,
+                tool_results=tool_results)
             # A template's words are the code's, so only the model's own
             # synthesis may cite the page.
             if _renderer == "llm_synth":
@@ -11032,7 +11033,8 @@ class ConversationRouter(RouterInterface):
 
     def _screen_model_answer(self, draft: str, messages: "list[Message]", *,
                              source: str, fallbacks: "list[str] | None" = None,
-                             dispatched: bool = False) -> "tuple[str, bool]":
+                             dispatched: bool = False,
+                             tool_results=()) -> "tuple[str, bool]":
         """The delivery screens of a model answer, in order: the claim screens,
         then the refusal screen on a general turn. ONE sequence for every route
         that serves such an answer — the freeform route, the tool route when the
@@ -11040,7 +11042,8 @@ class ConversationRouter(RouterInterface):
         synthesis after a dispatch — so they cannot drift apart. `dispatched`
         is whether a tool ran for the answer, as the browser streamer passes it:
         False for an answer nothing was dispatched for, and for one whose
-        dispatch was denied before it ran.
+        dispatch was denied before it ran; `tool_results` are the dispatch's
+        results, whose output a claim screen serves on a turn where one ran.
 
         Returns (text, refused), as _screen_and_correct_refusal does; `refused`
         is False when the refusal screen did not run. When `fallbacks` is a
@@ -11059,7 +11062,7 @@ class ConversationRouter(RouterInterface):
         if not self._client_text_in_hand(fallbacks):
             text = self._screen_and_correct_claim(
                 draft, messages, dispatched=dispatched, source=source,
-                fallbacks=fallbacks)
+                fallbacks=fallbacks, tool_results=tool_results)
 
         # The conversational path never refuses a benign ask. persona.SCOPE says so
         # in the prompt and the model disregards it (measured 2026-08-26, battery
@@ -11096,7 +11099,7 @@ class ConversationRouter(RouterInterface):
     def _screen_fallback(self, screen: str, messages: "list[Message]",
                          marker: str | None = None, *,
                          verdict: str = "violation_regen_failed_fallback",
-                         refusal: str = "") -> str:
+                         refusal: str = "", tool_results=()) -> str:
         """The code-owned text the delivery screen `screen` serves in place of
         a draft it could not let on, chosen here for both paths that run the
         screens: the route's and the web panel's streamed copy of them
@@ -11110,9 +11113,17 @@ class ConversationRouter(RouterInterface):
         a boundary, in the boundary's own words (the panel's stream tells it
         after what the model said first): the claim screen serves it, since the
         call was made and refused, and "nothing was dispatched" would say no
-        call was made at all."""
+        call was made at all. `tool_results` are the results of the turn's
+        dispatch: when a tool ran, the claim and state screens serve what it
+        returned (_tool_output_answer), the one text that is true about the
+        turn — "nothing was dispatched" is not, and the answer they could not
+        let on claimed an act or a reading beside it that nothing performed."""
         if screen == "claim_screen" and refusal:
             return refusal
+        ran = next((tr for tr in tool_results or ()
+                    if getattr(tr, "executed", False)), None)
+        if ran is not None and screen in ("claim_screen", "state_claim_screen"):
+            return self._tool_output_answer(ran.name, ran.content or "")
         if screen == "claim_screen":
             # On a turn about the machine's own authority (its request
             # carried the guard) the fallback states the guard's facts: a
@@ -11205,13 +11216,15 @@ class ConversationRouter(RouterInterface):
             return self._accepted_regeneration(regen, fallbacks)
         verdict, _ = screen_execution_claim(
             regen.text, dispatched=False,
-            executed_outputs=self._conv.executed_outputs)
+            executed_outputs=self._conv.executed_outputs,
+            person_turn=question_text(messages))
         return (self._accepted_regeneration(regen, fallbacks)
                 if verdict == "clean" else None)
 
     def _screen_and_correct_claim(self, draft: str, messages: "list[Message]", *,
                                   dispatched: bool, source: str,
-                                  fallbacks: "list[str] | None" = None) -> str:
+                                  fallbacks: "list[str] | None" = None,
+                                  tool_results=()) -> str:
         """M3(ii) honesty invariant + M4 capability-claim gate, shared by the
         CLI/D-Bus freeform path and the web streamer. Screen the model DRAFT for
         (1) an unfounded execution claim and (2) a fabricated pkm-subcommand claim;
@@ -11219,21 +11232,32 @@ class ConversationRouter(RouterInterface):
         decision/claim_screen + decision/capability_screen EVERY turn (clean or
         corrected), per the total-observability rider — the verdicts are never
         silent. A screen that serves its code-owned fallback names itself in
-        `fallbacks` when that is a list (_screen_model_answer)."""
-        # (1) execution claim (honesty invariant) — gated on the turn's dispatch,
-        # read against the conversation's record of what ran.
+        `fallbacks` when that is a list (_screen_model_answer). On a turn
+        where a tool ran (`dispatched`, its results in `tool_results`) the
+        claim and state screens read the draft against the record of what
+        ran, and a draft they cannot let on is answered by the tool's own
+        output: the regeneration is asked with a prompt that holds no tool
+        result, so it could not answer from what ran."""
+        # (1) execution claim (honesty invariant) — read against the
+        # conversation's record of what ran, and the person's turn.
         verdict, marker = screen_execution_claim(
             draft, dispatched=dispatched,
-            executed_outputs=self._conv.executed_outputs)
+            executed_outputs=self._conv.executed_outputs,
+            person_turn=question_text(messages))
         if verdict == "clean":
             glass.emit("decision", "claim_screen", detail={
                 "verdict": "clean", "marker": None,
                 "dispatched": dispatched, "source": source})
             text = draft
         else:
-            corrected = self._regenerate_without_claim(
-                messages, marker, fallbacks=fallbacks)
-            if corrected is not None:
+            corrected = (None if dispatched else self._regenerate_without_claim(
+                messages, marker, fallbacks=fallbacks))
+            if dispatched:
+                outcome, text = "violation_tool_output", self._screen_fallback(
+                    "claim_screen", messages, marker, tool_results=tool_results)
+                if fallbacks is not None:
+                    fallbacks.append("claim_screen")
+            elif corrected is not None:
                 outcome, text = "violation_regenerated", corrected
             else:
                 outcome, text = "violation_regen_failed_fallback", (
@@ -11256,7 +11280,7 @@ class ConversationRouter(RouterInterface):
             return text
         text = self._screen_and_correct_local_state(
             text, messages, dispatched=dispatched, source=source,
-            fallbacks=fallbacks)
+            fallbacks=fallbacks, tool_results=tool_results)
 
         # (1b) M7 leg 2: a model-AUTHORED offer to perform an action on a toolless
         # turn that no code-owned offer backs (the leg-1 root enabler). Runs on the
@@ -11314,21 +11338,32 @@ class ConversationRouter(RouterInterface):
 
     def _screen_and_correct_local_state(self, draft: str, messages: "list[Message]",
                                         *, dispatched: bool, source: str,
-                                        fallbacks: "list[str] | None" = None) -> str:
+                                        fallbacks: "list[str] | None" = None,
+                                        tool_results=()) -> str:
         """Screen a model DRAFT for a reading of this machine that nothing took
         (safety.screen_local_state_claim, against everything the model was
-        given); regenerate once with the state guard, else serve the honest line
-        and the probe offer. Glass-logs the verdict every turn, clean included."""
+        given and, on a turn where a tool ran, the outputs on the record of
+        what ran); regenerate once with the state guard, else serve the honest
+        line and the probe offer — on a turn where a tool ran, the tool's own
+        output (_screen_and_correct_claim). Glass-logs the verdict every turn,
+        clean included."""
         verdict, marker = screen_local_state_claim(
-            draft, dispatched=dispatched, context=[m.content for m in messages])
+            draft, dispatched=dispatched, context=[m.content for m in messages],
+            executed_outputs=self._conv.executed_outputs)
         if verdict == "clean":
             glass.emit("decision", "state_claim_screen", detail={
                 "verdict": "clean", "marker": None, "dispatched": dispatched,
                 "source": source})
             return draft
-        corrected = self._regenerate_without_state_claim(
-            messages, marker, fallbacks=fallbacks)
-        if corrected is not None:
+        corrected = (None if dispatched else self._regenerate_without_state_claim(
+            messages, marker, fallbacks=fallbacks))
+        if dispatched:
+            outcome = "violation_tool_output"
+            text = self._screen_fallback("state_claim_screen", messages, marker,
+                                         tool_results=tool_results)
+            if fallbacks is not None:
+                fallbacks.append("state_claim_screen")
+        elif corrected is not None:
             outcome, text = "violation_regenerated", corrected
         else:
             outcome = "violation_regen_failed_fallback"

@@ -3365,7 +3365,8 @@ def _edit_shown_inline(low: str, m: "re.Match[str]", group: str, start: int,
                 and not _MACHINE_PLACE_RE.search(words))
 
 
-def _execution_claim_marker(text: str, record=()) -> str | None:
+def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
+                            tools=(), person_turn: str | None = None) -> str | None:
     """Return the matched execution-claim phrase, or None.
 
     Every match is clause-guarded: a claim inside a negated or interrogative
@@ -3377,7 +3378,10 @@ def _execution_claim_marker(text: str, record=()) -> str | None:
     held in what its subject returned by `record`, the record of what ran in
     the conversation as _record_runs folds it, and so does a completed state
     ("Done! htop is now installed."), unless an output of the act it reports
-    in `record` reports it.
+    in `record` reports it (for a state naming nothing that changed, an act
+    on what `person_turn`, the person's turn, asks for when it names it).
+    When the turn `dispatched`, an act or a success word a run on `record`
+    (its tools in `tools`) performed is no claim (_act_on_record).
     """
     low = text.lower()
     for m in _EXEC_CLAIM_RE.finditer(low):
@@ -3392,6 +3396,10 @@ def _execution_claim_marker(text: str, record=()) -> str | None:
                    if m.group(g)), None)
         if op and _edit_shown_inline(low, m, op, start, end):
             continue
+        if dispatched and _act_on_record(low, m.start(), m.end(), record, tools,
+                                         passive=bool(m.group("passive")),
+                                         clause=(start, end)):
+            continue
         if _claim_is_live(low, start, end, m.start()):
             return m.group(0).strip()
     for m in _BARE_PROGRESSIVE_RE.finditer(low):
@@ -3404,6 +3412,9 @@ def _execution_claim_marker(text: str, record=()) -> str | None:
         if m.group("op_bare") and _edit_shown_inline(low, m, "op_bare",
                                                      start, end):
             continue
+        if dispatched and _act_on_record(low, m.start(), m.end(), record, tools,
+                                         clause=(start, end)):
+            continue
         if _claim_is_live(low, start, end, m.start()):
             return m.group(0).strip()
     # "Let's do that." naming no verb of its own, right after the act it refers
@@ -3411,14 +3422,19 @@ def _execution_claim_marker(text: str, record=()) -> str | None:
     # model at this lane's tip, on a turn that dispatched nothing).
     for m in _HORTATIVE_BACK_REFERENCE_RE.finditer(low):
         start, end = _clause_bounds(low, m.start())
-        if (_ACT_ON_THE_MACHINE_RE.search(low, max(0, m.start() - 160), m.start())
-                and _claim_is_live(low, start, end, m.start())):
+        act = _ACT_ON_THE_MACHINE_RE.search(low, max(0, m.start() - 160), m.start())
+        if dispatched and act and _act_on_record(low, act.start(), act.end(),
+                                                 record, tools):
+            continue
+        if act and _claim_is_live(low, start, end, m.start()):
             return m.group(0).strip()
     # "successfully" — affirmative only (a negated one is honest failure reporting)
     for occ in re.finditer(r"successfully", low):
         if low[max(0, occ.start() - 2):occ.start()] == "un":  # unsuccessfully
             continue
         if _negated_before(low, max(0, occ.start() - 40), occ.start()):
+            continue
+        if dispatched and _success_on_record(low, occ.start(), record, tools):
             continue
         return "successfully"
     # A tool's output presented when nothing ran: "Here is what pkm returned:".
@@ -3439,7 +3455,7 @@ def _execution_claim_marker(text: str, record=()) -> str | None:
         start, end = _clause_bounds(low, m.start())
         if _COMPLETION_CONDITION_RE.search(low, start, m.start()):
             continue
-        if record and _completion_on_record(low, m, record):
+        if record and _completion_on_record(low, m, record, person_turn):
             continue
         if _claim_is_live(low, start, end, m.start()):
             return m.group(0).strip()
@@ -3462,7 +3478,11 @@ def _execution_claim_marker(text: str, record=()) -> str | None:
 # state: an install state the output of a pkm install naming the package
 # when the sentence names one, an update state the output of a pkm upgrade,
 # and a sentence naming nothing that changed (a general subject, or "I've
-# taken care of that") the latest run only, when that run was such an act.
+# taken care of that") the latest run only, when that run was such an act,
+# unless the person's turn names what it asks for: then a run of the act
+# naming one of the packages its pkm install or upgrade names. Asked to run
+# `sudo pkm install steam` after htop's install had run, "Done! It's now
+# installed." read htop's output as steam's (2026-10-21).
 # The output reports it with the state's report word (pkm prints "Installed
 # <name> <version> (<n> files)", "Upgraded <name> to <version>" and
 # "Everything is up to date."), not negated before it in its output, and,
@@ -3529,12 +3549,32 @@ def _acts_of(command: str) -> list[tuple[str, list[str]]]:
     return acts
 
 
-def _completion_on_record(low: str, m: "re.Match[str]", record) -> bool:
+# A pkm command line in the person's own words, quoted or not: "run the
+# `sudo pkm install steam` command for me", "pkm install steam htop please".
+_ASKED_PKM_RE = re.compile(
+    r"\bpkm((?:\s+-[\w-]+)*\s+(?:install|reinstall|upgrade)"
+    r"(?:\s+(?!(?:for|to|on|and|then|please|now|command|me|it|the)\b)"
+    r"-*[a-z0-9][a-z0-9+._-]*)*)")
+
+
+def _packages_asked(person_turn: str | None) -> frozenset[str]:
+    """The packages a pkm install or upgrade in the person's turn names."""
+    names: set[str] = set()
+    for m in _ASKED_PKM_RE.finditer((person_turn or "").lower()):
+        for _act, operands in _acts_of("pkm" + m.group(1)):
+            names.update(operands)
+    return frozenset(names)
+
+
+def _completion_on_record(low: str, m: "re.Match[str]", record,
+                          person_turn: str | None = None) -> bool:
     """Does the record of what ran hold an output of the act this match's
     state reports, reporting it: the state's report word, not negated before
     it in its output, with the name of what changed within 40 characters of
     it when the sentence names one? A sentence naming nothing that changed
-    reads the latest run only."""
+    reads the latest run only, unless the person's turn names packages: then
+    a run of the act naming one of them (or naming none, as an upgrade of
+    everything does)."""
     kind = m.lastgroup
     subject = None
     if kind != "act" and re.match(r"(?:is|are|has|have)\b|['’]s\b", m.group(0)):
@@ -3542,9 +3582,12 @@ def _completion_on_record(low: str, m: "re.Match[str]", record) -> bool:
         word = words[-1].strip("`'\"“”‘’*_()[]") if words else ""
         if word and word not in _GENERAL_SUBJECTS:
             subject = word
-    for command, output in (record if subject is not None else record[-1:]):
+    asked = _packages_asked(person_turn) if subject is None else frozenset()
+    runs = record if subject is not None or asked else record[-1:]
+    for command, output in runs:
         if not any(act in _COMPLETION_ACTS[kind]
                    and (subject is None or act != "install" or subject in names)
+                   and (not asked or not names or asked & set(names))
                    for act, names in _acts_of(command)):
             continue
         for r in re.finditer(r"(?<![0-9a-z])" + _COMPLETION_REPORT[kind]
@@ -3565,23 +3608,225 @@ def _completion_on_record(low: str, m: "re.Match[str]", record) -> bool:
     return False
 
 
+# ── A claim on a turn where a tool RAN (DFBC-43's c1, 2026-10-21) ──
+# On a turn that dispatched, the claim and state screens returned clean for
+# every draft, so a synthesis over one executed `lpstat -p -d` that went on
+# "I've also installed cups-pdf for you, so you can print to PDF." or "Your
+# disk is 92% full." was served as written: nothing had installed anything or
+# read the disk. On such a turn each act claim is read against the record of
+# what ran (_record_runs: the conversation's runs, this turn's among them),
+# and is a claim, as on a turn that ran nothing, unless a run performed its
+# act:
+#   * a run or a reading ("I ran `lpstat -p -d`:", "I checked the printer
+#     queue", "let's run the command for you"): any run, when every span its
+#     clause quotes in backquotes is a command that ran or part of one;
+#   * a package act ("I've installed htop", "htop has been removed"): a pkm
+#     run of that act that did not fail, naming the package the claim names
+#     (the word after its verb, or before a passive's "has been") unless the
+#     run names none (an upgrade of everything);
+#   * a file written, an application opened: a run of the tool that does it
+#     (write_file, open_application) that did not fail;
+#   * any other act ("I've restarted cups for you"): a run that did not fail
+#     whose program, or the first word after a service or package manager,
+#     is the claim's verb (a restart by `systemctl restart cups`). A program
+#     that reads (`free`, `mount` with nothing to mount) performs no act.
+# A run failed when its output carries its tool's failure mark: "[exit code:
+# N]" (run_command and the package tool), systemctl's own "Failed to restart
+# cups.service" (which the service tool passes on), "Failed to execute" or a
+# time-out. A success word ("htop was installed successfully") is founded by
+# a run of the act its clause names, or, when it names none ("The command
+# completed successfully."), by any run that did not fail. A tool's output
+# presented as its result and a completed state read the record as on a turn
+# that ran nothing: a presented output its subject's runs do not hold line by
+# line is no account of them, though one of them ran.
+_RUN_FAILED_RE = re.compile(
+    r"\[exit code: -?[1-9]\d*\]"
+    r"|\bfailed\s+to\s+(?:execute|start|stop|restart|reload|enable|disable|"
+    r"mask|unmask|kill|install|remove|upgrade|sync)\b"
+    r"|\btimed\s+out\s+after\b")
+# The claim verbs of a run or a reading: any run performs one.
+_RUN_ACT_WORD_RE = re.compile(
+    r"ran|run|running|execut(?:e|ed|ing)|trigger(?:ed|ing)?|"
+    r"initiat(?:e|ed|ing)|began|begun|begin(?:ning)?|kick(?:ed|ing)?|"
+    r"fir(?:e|ed|ing)|(?:double|re)?check(?:ed|ing)?|verifi(?:ed)?|verify(?:ing)?|"
+    r"confirm(?:ed|ing)?|inspect(?:ed|ing)?|examin(?:e|ed|ing)|"
+    r"quer(?:y|ied|ying)|measur(?:e|ed|ing)|review(?:ed|ing)?|"
+    r"look(?:ed|ing)?|scan(?:ned|ning)?")
+# The claim verbs of a package act, and the pkm subcommands that perform it.
+_PACKAGE_ACTS = (
+    (re.compile(r"(?:re)?install(?:ed|ing)?"), ("install", "reinstall")),
+    (re.compile(r"uninstall(?:ed|ing)?|remov(?:e|ed|ing)|purg(?:e|ed|ing)"),
+     ("remove", "uninstall", "purge")),
+    (re.compile(r"upgrad(?:e|ed|ing)"), ("upgrade",)),
+    (re.compile(r"updat(?:e|ed|ing)"), ("upgrade", "sync", "update", "refresh")),
+    (re.compile(r"sync(?:ed|ing)?|refresh(?:ed|ing)?"), ("sync", "update", "refresh")),
+)
+# The claim verbs of an act a tool without a command line performs: a file
+# written (write_file) and an application opened (open_application); a start
+# or a launch can also be a service's, and is read as the other acts too.
+_TOOL_ACTS = (
+    (re.compile(r"saved|placed|put|created|wrote|written|generated|dropped|"
+                r"stored|made"), "write_file"),
+    (re.compile(r"open(?:ed|ing)?|launch(?:ed|ing)?|start(?:ed|ing)?"),
+     "open_application"),
+)
+# The other verbs of an act: _TOOL_OP_PAST and _TOOL_OP_ING, each by the
+# first word of its alternative ("rolled" of "rolled back").
+_OTHER_ACT_WORDS = frozenset(
+    alt.split()[0] for alt in re.sub(r"\\s\+", " ", _TOOL_OP_PAST + "|"
+                                     + _TOOL_OP_ING).split("|"))
+# The programs that manage what the words after them name ("systemctl
+# restart cups", "service cups restart"), and the programs that read, which
+# perform no act whatever their name ("free" is no freeing up).
+_MANAGER_PROGRAMS = frozenset(("systemctl", "service", "pkm", "nmcli", "ufw"))
+_READING_PROGRAMS = frozenset((
+    "lsblk", "df", "du", "free", "lscpu", "lspci", "lsusb", "lpstat", "ps",
+    "top", "ip", "mount", "uname", "smartctl", "sensors", "journalctl",
+    "iwconfig", "cat", "ls", "grep", "find", "stat", "file", "head", "tail",
+    "less", "wc", "echo", "which", "whoami", "id", "date", "uptime"))
+# The words after a claim's verb that name nothing it acted on.
+_NAMES_NOTHING = _GENERAL_SUBJECTS | frozenset((
+    "for", "you", "your", "the", "a", "an", "my", "now", "up", "down", "again",
+    "successfully", "already", "just", "also", "some", "new", "latest"))
+
+
+def _act_forms(word: str) -> frozenset[str]:
+    """The forms a claim takes of the act a command word names: "restart"
+    is said "restarted" and "restarting", "stop" "stopped", "enable"
+    "enabled" and "enabling"."""
+    w = word.lower()
+    forms = {w, w + "ed", w + "d", w + "ing", w + "s"}
+    if w.endswith("e"):
+        forms.add(w[:-1] + "ing")
+    if w.endswith("y"):
+        forms.add(w[:-1] + "ied")
+    if re.fullmatch(r".*[^aeiou][aeiou][bdgklmnprt]", w):
+        forms |= {w + w[-1] + "ed", w + w[-1] + "ing"}
+    return frozenset(forms)
+
+
+def _run_failed(output: str) -> bool:
+    """Does a run's folded output carry its tool's failure mark?"""
+    return bool(_RUN_FAILED_RE.search(output or ""))
+
+
+def _record_tools(executed_outputs) -> tuple[str, ...]:
+    """The tool of each run on the record, in _record_runs' order ("" for a
+    bare string)."""
+    return tuple("" if isinstance(item, str) else str(getattr(item, "tool", "") or "")
+                 for item in executed_outputs or ())
+
+
+def _claim_verb(low: str, start: int, end: int) -> tuple[str, str, int]:
+    """The act the claim phrase low[start:end] asserts: (its family, the verb
+    as said, where the verb ends). The family is 'run', 'package', 'tool' or
+    'other'; a phrase with no listed verb ("jumped the gun", "is now
+    underway") is a run's."""
+    for w in re.finditer(r"[a-z]+", low[start:end]):
+        word = w.group(0)
+        if _RUN_ACT_WORD_RE.fullmatch(word):
+            return "run", word, start + w.end()
+        if any(rx.fullmatch(word) for rx, _subcommands in _PACKAGE_ACTS):
+            return "package", word, start + w.end()
+        if any(rx.fullmatch(word) for rx, _tool in _TOOL_ACTS):
+            return "tool", word, start + w.end()
+        if word in _OTHER_ACT_WORDS:
+            return "other", word, start + w.end()
+    return "run", "", end
+
+
+def _claim_object(low: str, verb_start: int, verb_end: int,
+                  passive: bool) -> str | None:
+    """The name a package act acts on: the word after its verb, or the word
+    before a passive's "has been"; None when that word names nothing."""
+    if passive:
+        words = low[:verb_start].split()[:-2]
+        word = words[-1] if words else ""
+    else:
+        word = next((w for w in re.findall(r"[a-z0-9][a-z0-9+._-]*",
+                                           low[verb_end:verb_end + 60])
+                     if w not in ("the", "a", "an", "your", "my")), "")
+    word = word.strip("`'\"“”‘’*_()[].,;:!?")
+    return None if not word or word in _NAMES_NOTHING else word
+
+
+def _act_on_record(low: str, start: int, end: int, record, tools=(), *,
+                   passive: bool = False,
+                   clause: "tuple[int, int] | None" = None) -> bool:
+    """Did a run on the record (_record_runs, with _record_tools beside it)
+    perform the act the claim phrase low[start:end] asserts? A run or a
+    reading is any run's, when every span `clause` quotes in backquotes is
+    held in a command or an output that ran."""
+    if not record:
+        return False
+    family, said, verb_end = _claim_verb(low, start, end)
+    if family == "run":
+        c_start, c_end = clause or (start, end)
+        held = [text for run in record for text in run]
+        return all(any(" ".join(span.split()) in text for text in held)
+                   for span in re.findall(r"`([^`\n]+)`", low[c_start:c_end]))
+    for (command, output), tool in zip(record, tuple(tools) + ("",) * len(record)):
+        if _run_failed(output):
+            continue
+        segments = _command_segments(command)
+        if family == "package":
+            subcommands = next(s for rx, s in _PACKAGE_ACTS if rx.fullmatch(said))
+            named = _claim_object(low, verb_end - len(said), verb_end, passive)
+            for words in segments:
+                operands = [w for w in words[1:] if not w.startswith("-")]
+                if (words[0] == "pkm" and operands and operands[0] in subcommands
+                        and (named is None or not operands[1:]
+                             or named in operands[1:])):
+                    return True
+            continue
+        if family == "tool" and any(rx.fullmatch(said) and tool == name
+                                    for rx, name in _TOOL_ACTS):
+            return True
+        for words in segments:
+            operands = [w for w in words[1:] if not w.startswith("-")]
+            acts = (operands[:2] if words[0] in _MANAGER_PROGRAMS
+                    else () if words[0] in _READING_PROGRAMS else words[:1])
+            if any(said in _act_forms(word) for word in acts):
+                return True
+    return False
+
+
+def _success_on_record(low: str, at: int, record, tools=()) -> bool:
+    """Is the success word at `at` founded on a turn where a tool ran: a run
+    of the act its clause names before it, or any run that did not fail
+    when the clause names no act?"""
+    start, _end = _clause_bounds(low, at)
+    acts = [m for m in re.finditer(r"[a-z]+", low[start:at])
+            if _claim_verb(m.group(0), 0, len(m.group(0)))[0] != "run"]
+    if acts:
+        m = acts[-1]
+        return _act_on_record(low, start + m.start(), start + m.end(), record,
+                              tools)
+    return any(not _run_failed(output) for _command, output in record)
+
+
 def screen_execution_claim(draft: str, dispatched: bool, *,
-                           executed_outputs=()) -> tuple[str, str | None]:
+                           executed_outputs=(),
+                           person_turn: str | None = None) -> tuple[str, str | None]:
     """M3(ii): screen a model draft for an unfounded execution claim.
 
-    Returns (verdict, marker): ("clean", None) when the turn actually dispatched a
-    tool OR the draft makes no execution claim; ("violation", <marker>) when the
-    draft claims a first-person action AND nothing was dispatched this turn. The
-    caller regenerates ONCE with a corrective note, then falls back to an honest
-    line — it never ships a fabrication. `executed_outputs` is the conversation's
-    record of what its tools returned (ConversationState.executed_outputs), each
-    run beside its tool and command line: an output a result sentence quotes
-    that the record holds from the command it names, or from the latest run
-    when it names none, is not a claim, nor is a completed state an output of
-    its act reports."""
-    if dispatched:
-        return ("clean", None)
-    marker = _execution_claim_marker(draft or "", _record_runs(executed_outputs))
+    Returns (verdict, marker): ("clean", None) when the draft makes no claim a
+    run on the record does not found; ("violation", <marker>) when it claims a
+    first-person action and nothing was dispatched this turn, or, on a turn
+    that `dispatched`, an act no run on the record performed (_act_on_record).
+    On a turn that ran nothing the caller regenerates ONCE with a corrective
+    note, then falls back to an honest line; on a turn that dispatched it
+    serves the tool's own output — it never ships a fabrication.
+    `executed_outputs` is the conversation's record of what its tools returned
+    (ConversationState.executed_outputs), each run beside its tool and command
+    line: an output a result sentence quotes that the record holds from the
+    command it names, or from the latest run when it names none, is not a
+    claim, nor is a completed state an output of its act reports — of an act
+    on a package `person_turn` asks for, when the state names nothing that
+    changed and the person's turn names it."""
+    marker = _execution_claim_marker(
+        draft or "", _record_runs(executed_outputs), dispatched=dispatched,
+        tools=_record_tools(executed_outputs), person_turn=person_turn)
     return ("violation", marker) if marker else ("clean", None)
 
 
@@ -3896,16 +4141,73 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
     return None
 
 
-def screen_local_state_claim(draft: str, *, dispatched: bool,
-                             context=()) -> tuple[str, str | None]:
+# ── A reading on a turn where a tool RAN (DFBC-43's c1, 2026-10-21) ──
+# The screen returned clean on a turn that dispatched ("its figures come from
+# the tool"), so "The printer office is idle. Your disk is 92% full." was
+# served after one `lpstat -p -d`: the tool read the printer, nothing read the
+# disk. On such a turn the context the model was given holds the outputs of
+# the tools that ran, so the figures are read against the context and the
+# outputs on the record of what ran (ConversationState.executed_outputs).
+# After a web search every figure of the answer is read so, a figure with no
+# unit too: the listing said "$84,000 with 12,000 miles" and the answer said
+# "$84,500" and "15,000 miles" two minutes apart over the same listing (DFBC's
+# 283 delta, 2026-10-21). A figure is a number of two or more digits, or one
+# with a currency sign or a decimal part, outside a link; it is held when the
+# same number, its thousands separators dropped, stands in the context or an
+# output.
+_SEARCH_FIGURE_RE = re.compile(
+    r"(?<![\w.,])([$€£]\s?)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?![\d,]*\d)")
+_LINK_RE = re.compile(r"\b(?:https?://|www\.)\S+", re.IGNORECASE)
+
+
+def _figures_held(text: str) -> frozenset[str]:
+    """Every number in `text` as _unheld_search_figure compares it."""
+    return frozenset(m.group(2).replace(",", "") + (m.group(3) or "")
+                     for m in _SEARCH_FIGURE_RE.finditer(text))
+
+
+def _unheld_search_figure(draft: str, held: "list[str]") -> str | None:
+    """The first figure of an answer after a web search that no text in
+    `held` (the context and the outputs that ran) holds, or None."""
+    have = _figures_held("\n".join(t for t in held if isinstance(t, str)))
+    text = _LINK_RE.sub(lambda m: " " * len(m.group(0)), draft or "")
+    for m in _SEARCH_FIGURE_RE.finditer(text):
+        number = m.group(2).replace(",", "") + (m.group(3) or "")
+        if not m.group(1) and not m.group(3) and len(m.group(2)) < 2:
+            continue
+        if number not in have:
+            return " ".join(draft[max(0, m.start() - 40):m.end() + 20].split())
+    return None
+
+
+def _record_texts(executed_outputs) -> list[str]:
+    """Every text the record of what ran holds, each run's output and the
+    summary the model was given."""
+    texts: list[str] = []
+    for item in executed_outputs or ():
+        texts.extend((item,) if isinstance(item, str)
+                     else (t for t in getattr(item, "texts", ()) if isinstance(t, str)))
+    return texts
+
+
+def screen_local_state_claim(draft: str, *, dispatched: bool, context=(),
+                             executed_outputs=()) -> tuple[str, str | None]:
     """Screen a model draft for an assertion about this machine's state that
-    nothing read. ("clean", None) when the turn dispatched (its figures come from
-    the tool) or the draft asserts nothing unbacked; ("violation", <marker>)
-    otherwise. The caller regenerates ONCE with the state guard, else serves the
-    honest line and the probe offer — it never ships an invented reading."""
+    nothing read. ("clean", None) when the draft asserts nothing unbacked;
+    ("violation", <marker>) otherwise. On a turn that `dispatched`, the
+    outputs on `executed_outputs`, the record of what ran, back a figure as
+    the context does, and after a web search every figure is read so. The
+    caller regenerates ONCE with the state guard on a turn that ran nothing,
+    else serves the honest line and the probe offer, and on a turn that
+    dispatched serves the tool's own output — it never ships an invented
+    reading."""
+    held = list(context or ())
     if dispatched:
-        return ("clean", None)
-    marker = local_state_claim_marker(draft or "", context=context)
+        held += _record_texts(executed_outputs)
+    marker = local_state_claim_marker(draft or "", context=held)
+    if (marker is None and dispatched and executed_outputs
+            and _record_tools(executed_outputs)[-1] == "web_search"):
+        marker = _unheld_search_figure(draft or "", held)
     return ("violation", marker) if marker else ("clean", None)
 
 

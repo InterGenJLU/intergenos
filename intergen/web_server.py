@@ -3378,8 +3378,11 @@ class WebServer:
         # M3(ii) honesty invariant: screen the model's DRAFT before delivery. On
         # the web path delivery == stream_end — the client REPLACES the streamed
         # tokens with full_response (app.js handleStreamEnd), so correcting
-        # full_response here is exactly what the user keeps and what persists. Fires
-        # only when nothing dispatched this turn; regeneration runs off-thread.
+        # full_response here is exactly what the user keeps and what persists.
+        # On a turn that ran nothing a claim is regenerated off-thread; on one
+        # where a tool ran it is an act no run performed, and the tool's own
+        # output replaces the answer, as on the route
+        # (router._screen_and_correct_claim).
         _dispatched = any(getattr(tr, "executed", False) for tr in tool_results)
         # Each screen below records the text it read and the text it let on,
         # and each one's own text is chosen by the router's one chooser
@@ -3395,7 +3398,8 @@ class WebServer:
         if not _client_text():
             _verdict, _marker = safety.screen_execution_claim(
                 full_response, dispatched=_dispatched,
-                executed_outputs=ctx.conversation.executed_outputs)
+                executed_outputs=ctx.conversation.executed_outputs,
+                person_turn=question_text(messages))
             if _verdict == "clean":
                 glass.emit("decision", "claim_screen", detail={
                     "verdict": "clean", "marker": None, "dispatched": _dispatched,
@@ -3417,6 +3421,19 @@ class WebServer:
                                 before=_before, after=full_response)
                 glass.emit("decision", "claim_screen", detail={
                     "verdict": "violation_refusal_told", "marker": _marker,
+                    "dispatched": _dispatched, "source": route_result.source})
+            elif _dispatched:
+                full_response = self._bound(
+                    ctx, self._router._screen_fallback, "claim_screen",
+                    messages, _marker, tool_results=tool_results)
+                _code_owned.append("claim_screen")
+                kept_answer_reasons.append(
+                    "the answer claimed an action that was never performed, so "
+                    "what the command that ran returned replaced it")
+                glass.path_note("screens", screen="claim_screen",
+                                before=_before, after=full_response)
+                glass.emit("decision", "claim_screen", detail={
+                    "verdict": "violation_tool_output", "marker": _marker,
                     "dispatched": _dispatched, "source": route_result.source})
             else:
                 _claim_ctx = glass.bind_context()
@@ -3458,11 +3475,25 @@ class WebServer:
         if not _client_text():
             _st_verdict, _st_marker = safety.screen_local_state_claim(
                 full_response, dispatched=_dispatched,
-                context=[m.content for m in messages])
+                context=[m.content for m in messages],
+                executed_outputs=ctx.conversation.executed_outputs)
             if _st_verdict == "clean":
                 glass.emit("decision", "state_claim_screen", detail={
                     "verdict": "clean", "marker": None, "dispatched": _dispatched,
                     "source": route_result.source})
+            elif _dispatched:
+                full_response = self._bound(
+                    ctx, self._router._screen_fallback, "state_claim_screen",
+                    messages, _st_marker, tool_results=tool_results)
+                _code_owned.append("state_claim_screen")
+                kept_answer_reasons.append(
+                    "the answer stated readings of this machine that were never "
+                    "taken, so what the command that ran returned replaced it")
+                glass.path_note("screens", screen="state_claim_screen",
+                                before=_before, after=full_response)
+                glass.emit("decision", "state_claim_screen", detail={
+                    "verdict": "violation_tool_output", "marker": _st_marker,
+                    "dispatched": _dispatched, "source": route_result.source})
             else:
                 _state_ctx = glass.bind_context()
                 _st_corrected = await loop.run_in_executor(
