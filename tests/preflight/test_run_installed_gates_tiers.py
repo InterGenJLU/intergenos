@@ -317,6 +317,40 @@ def _pytest(*args: str) -> subprocess.CompletedProcess:
 
 
 class TheInstalledTierIncludesThePolicyKitLeg(_RunnerCase):
+    def test_collecting_the_policy_leg_keeps_the_installed_package(self):
+        probe = _REAL_RUN(
+            [sys.executable, "-P", "-c", "import intergen; print(intergen.__file__)"],
+            cwd=self.work, capture_output=True, text=True, timeout=30)
+        if probe.returncode or not (probe.stdout.startswith("/usr/") and
+                                    "/site-packages/" in probe.stdout):
+            self.skipTest("installed package unavailable; its collection boundary was not measured")
+        plugin = self.work / "record_installed_parent.py"
+        plugin.write_text('''\
+import intergen
+from pathlib import Path
+
+def pytest_sessionfinish(session, exitstatus):
+    import intergen
+    from intergen import tool_registry
+    paths = [str(Path(module.__file__).resolve())
+             for module in (intergen, tool_registry)]
+    print("COLLECTED_PACKAGE_PATHS", paths)
+    if not all(path.startswith("/usr/") and "/site-packages/" in path
+               for path in paths):
+        session.exitstatus = 1
+''')
+        policy = (REPO_ROOT / "intergen/tests/test_privileged_boundary_gate.py")
+        collected = _REAL_RUN(
+            [sys.executable, "-P", "-m", "pytest", "--collect-only", "-q",
+             "-p", "no:cacheprovider", "-p", plugin.stem,
+             "--import-mode=importlib", str(TIER),
+             f"{policy}::Leg2RealPolicyKitPathTests"],
+            cwd=self.work, capture_output=True, text=True, timeout=60,
+            env={**os.environ, GATE_ENV: "1", "PYTHONPATH": str(self.work)})
+        self.assertEqual(collected.returncode, 0, collected.stdout + collected.stderr)
+        self.assertIn("COLLECTED_PACKAGE_PATHS", collected.stdout)
+        self.assertIn("Leg2RealPolicyKitPathTests::", collected.stdout)
+
     def test_collection_and_both_tiers_select_the_real_policy_leg(self):
         code, output, launch = self._launch(euid=ACCOUNT.pw_uid)
         self.assertEqual(code, 0, output)

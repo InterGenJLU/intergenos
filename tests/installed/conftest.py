@@ -39,6 +39,7 @@ release gate refuses the record.
 
 from __future__ import annotations
 
+import importlib
 import os
 import pwd
 import sys
@@ -112,6 +113,14 @@ def _repair_import_path() -> list[str]:
 
 _REMOVED_FROM_PATH: list[str] = (
     _repair_import_path() if os.environ.get(GATE_ENV) == "1" else [])
+
+# Keep the installed parent resident while pytest imports the policy leg from
+# the source test package. Otherwise collection can reload that package's
+# source parent even with importlib mode and undo the repaired search path.
+if os.environ.get(GATE_ENV) == "1":
+    _installed_parent = importlib.import_module("intergen")
+    if not _looks_installed(str(_installed_parent.__file__ or "")):
+        raise pytest.UsageError("the installed tier resolved intergen outside site-packages")
 
 _SKIP_REASON = (
     f"NOT VERIFIED: the installed-system gate tier did not run because {GATE_ENV}=1 "
