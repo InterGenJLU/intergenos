@@ -99,6 +99,6 @@ The distinguishing feature of InterGenOS is its deeply integrated AI assistant, 
 *   **Priority Router (`intergen/router.py`)**: Selects a response path using a P0–P4 decision ladder: compound-query handling, keyword/regex matching, semantic matching, eligible model tool calls, and freeform fallback.
 *   **Safety Classifier**: All prompts and outputs pass through a safety classifier that determines actionability (AUTO, CONFIRM, BLOCKED) based on the user-control posture.
 *   **D-Bus Integration**: The `dbus_daemon.py` exposes the assistant's capabilities to the broader desktop environment via D-Bus, allowing other applications to request completions or semantic searches securely.
-*   **MCP Client**: Facilitates communication via the Model Context Protocol, allowing the AI to interact with specialized external tools or services when authorized.
+*   **Tool Registry (`intergen/tool_registry.py`)**: Runs the built-in tools, each with a declared safety tier, through one dispatch path, where Sentinel scans the content a tool brings into the conversation.
 
 This architecture ensures that from the lowest-level compiler flag to the user-facing AI chat, InterGenOS remains auditable, secure, and under the user's control.

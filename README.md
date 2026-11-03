@@ -13,7 +13,7 @@
 
 InterGenOS puts the user in control of their own machine. Every package is compiled from source with deliberate choices. Every design decision serves one purpose: giving people a system they understand, can modify, and can trust.
 
-**InterGen**, the local AI assistant, doesn't just help you use your system — it helps you understand and secure it. It runs on everything from a laptop with no discrete graphics to a GPU workstation, fully offline, choosing its model tier from the graphics hardware it finds. Every tier is multimodal. **InterGen Sentinel** — its security-scanner layer — checks every MCP tool call before it reaches a tool: a deterministic rules scanner that is always on, and a local model-backed classifier (`Local-Qwen`, your local Qwen model) that attaches when its configured model is present and verified.
+**InterGen**, the local AI assistant, doesn't just help you use your system — it helps you understand and secure it. It runs on everything from a laptop with no discrete graphics to a GPU workstation, fully offline, choosing its model tier from the graphics hardware it finds. Every tier is multimodal. **InterGen Sentinel** — its security-scanner layer — scans the web search results, files and screenshots that enter a conversation before the model acts on them: a deterministic rules scanner that is always on, and a local model-backed classifier (`Local-Qwen`, which uses InternVL3.5-2B by default) that attaches when its configured model is present and verified.
 
 "Fully offline" means the local model: web searches and page retrieval you request, and Phone-A-Friend requests you approve, are the only paths that touch the network, and each is your choice.
 
@@ -72,7 +72,7 @@ The Prime Directive and the security-only alignment above are complementary: a m
 - **Test harness** — over 600 tests in `installer/tests/` covering installer backend, MOK validation, install-integrity, and Class 1 signing-chain verification; Phase A scaffold for GRUB `check_signatures=enforce` empirical validation. A further over 4,900 tests across the repo-level suites under `tests/` (preflight, repo-publish, SBOM, upstream-check, download-sources, and more).
 - **Extra tier** — 190+ packages spanning nine install-helpers for proprietary software (Brave, Chrome, Claude Code, Discord, Edge, Signal, Spotify, VS Code, Zoom) plus open-source applications (Firefox, LibreOffice, Audacity, GIMP, Inkscape, Thunderbird, MPV, Rhythmbox, Transmission), the Rust CLI suite (ripgrep, bat, eza, fd, hyperfine, just, starship, zoxide, and more), and container runtimes (podman, crun, conmon, netavark). Proprietary packages are fetched transparently via pkm.
 - **InterGen** — tiered local AI assistant with permission-gated tool calling, D-Bus activation, and a local LLM stack (llama.cpp). Hardware-detected, fully offline, and **multimodal on every tier** — each pinned model ships a paired vision projector, and a tier whose projector is not pinned in the signed manifest is refused fail-closed rather than served without vision.
-- **InterGen Sentinel** — Security-scanner layer. `Local-Rules` (rule-based, deterministic) is always on, and `Local-Qwen` (your local Qwen model reviewing the call) attaches when its configured model is present and verified — fully offline. Schema-pinning, audit logging, and sandbox enforcement are vendor-neutral local plumbing — they apply regardless of which scanner is active.
+- **InterGen Sentinel** — Security-scanner layer. `Local-Rules` (rule-based, deterministic) is always on, and `Local-Qwen` (a local classifier, InternVL3.5-2B by default, reviewing what comes in) attaches when its configured model is present and verified — fully offline. Audit logging and sandbox enforcement are local plumbing — they apply regardless of which scanner is active.
 
 ## Meet InterGen
 
@@ -99,9 +99,9 @@ The local model needs no cloud account or API key. Web searches and page
 retrieval you request, and Phone-A-Friend requests you approve, use the network
 only when you choose those features.
 
-What separates InterGen from a generic local-LLM wrapper is the permission model. Every tool call is classified before dispatch: read-only operations may run automatically, state-changing operations require confirmation, and blocked operations are refused. Confirmed privileged operations cross PolicyKit through a short-lived runner rather than inheriting the assistant daemon's `NoNewPrivileges` setting. Tool signatures are pinned against drift between upgrades. A separate audit log captures every tool invocation for after-the-fact review. The AI is a system component, not a hole in it.
+What separates InterGen from a generic local-LLM wrapper is the permission model. Every tool call is classified before dispatch: read-only operations may run automatically, state-changing operations require confirmation, and blocked operations are refused. Confirmed privileged operations cross PolicyKit through a short-lived runner rather than inheriting the assistant daemon's `NoNewPrivileges` setting. The built-in tools declare their safety tiers in the shipped code. A separate audit log captures every tool invocation for after-the-fact review. The AI is a system component, not a hole in it.
 
-**InterGen Sentinel** routes every MCP tool call through a security scanner before it executes: `Local-Rules` (rule-based, deterministic) is always on, and `Local-Qwen` (your local Qwen model reviewing the call) attaches when its configured model is present and verified; everything stays on the box.
+**InterGen Sentinel** scans web search results, files and screenshots as they enter a conversation, before the model acts on them: `Local-Rules` (rule-based, deterministic) is always on, and `Local-Qwen` (a local classifier, InternVL3.5-2B by default, reviewing what comes in) attaches when its configured model is present and verified; everything stays on the box.
 
 ```mermaid
 flowchart TD
@@ -274,7 +274,7 @@ R001.x is the first public release line; the project is in active development. T
 
 **Clean installs at scale.** Multiple bare-metal installs validated with every package deploying, zero build failures, and zero failed systemd units — across current and legacy hardware, from recent laptops back to a ~2012 2nd/3rd-generation Intel Core i5, each deploying the full signed boot chain through the end-to-end ISO-installer path.
 
-**Local assistant.** InterGen ships with hardware-tiered local models — selected from discrete-GPU presence and VRAM, failing down to the entry tier when a card is absent or its VRAM cannot be read — and code-owned, permission-gated tool dispatch as the default posture: every tool call is gated, tool signatures are pinned against drift, and every invocation is logged.
+**Local assistant.** InterGen ships with hardware-tiered local models — selected from discrete-GPU presence and VRAM, failing down to the entry tier when a card is absent or its VRAM cannot be read — and code-owned, permission-gated tool dispatch as the default posture: every tool call is gated, tool safety tiers are declared in the shipped code, and every invocation is logged.
 
 **Mirror and signing.** The public binary mirror is live at `repo.intergenos.org`, serving package archives whose SHA-256 values are covered by a signed `InterGenOS.db` index; the archives are not individually signed. That is by design: the index signature covers every archive's SHA-256, `pkm` refuses any archive whose hash is not in the signed index, and the installation image carries its own signed archive manifest, so every archive is authenticated through one signature. The signing-key ceremony is complete (RSA-4096 master with hardware-token signing subkeys).
 

@@ -160,7 +160,7 @@ InterGen Sentinel supplies local scanning in the assistant's dispatch path. The 
 **Cloud scanning:** No cloud scanner is connected in the shipped daemon.
 
 **How it runs today:** Sentinel is not a command you invoke — it sits in the dispatch
-path. External/MCP interactions are scanned by the local policy, and tool-dispatch
+path. Web search results, files and screenshots entering a conversation are scanned by the local policy, and tool-dispatch
 decisions are recorded in an append-only per-user audit log (`intergen tool-log` shows it). The scan
 policy is wired into the shipped daemon.
 
