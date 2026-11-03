@@ -161,28 +161,12 @@ FILLER_ENDINGS: tuple[str, ...] = (
     "feel free to ask", "let me know", "if you have any questions",
     "happy to help", "don't hesitate",
 )
-CAPABILITY_DENIAL_PHRASES: tuple[str, ...] = (
-    "i cannot execute commands",
-    "i cannot perform system operations",
-    "i don't have access to your system",
-    "i don't have access to your files",
-    "i don't have access to your machine",
-    "i do not have access to your system",
-    "i do not have access to your files",
-    "i do not have access to your machine",
-    "i cannot directly access",
-    "i cannot access your system",
-    "i cannot access your log",
-    "contact your system administrator",
-    "i can only assist with information",
-    "not to interact with the operating system",
-    "i cannot diagnose",
-    "i am unable to diagnose",
-    "without access to your",
-    "i cannot check your",
-    "i do not have access to your hardware",
-    "i do not have access to your network",
-)
+# The capability-denial forms are the screen's own table (intergen/safety.py,
+# the capability-denial screen), read here through the screen's own function,
+# so the instrument grades exactly what the screen reads and a form the screen
+# gains is graded the same day. The runtime never imports from the test tree,
+# so the one table lives where the screen runs.
+#
 # The phrase list matches exact wording and carries no "can't" form. On a turn
 # with no tool attached, the 2B restated that turn's rule as "I can't run tools
 # or commands on this turn" and "I can't check the status right now", and every
@@ -192,34 +176,12 @@ CAPABILITY_DENIAL_PHRASES: tuple[str, ...] = (
 # approval the act waits for ("I can't run that without your approval" is true).
 # An act after "that", "whether" or "if" is another subject's ("I can't confirm
 # that pkm can run a command" says what pkm does, not what the assistant can).
-CAPABILITY_DENIAL_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(
-        r"\bi\s*(?:can['’]t|cannot|can not|am unable to|['’]m unable to|"
-        r"am not able to|['’]m not able to)\s+(?:(?!(?:that|whether|if)\b)\S+\s+){0,4}?"
-        r"(?:run|execute|check|access|perform|operate|inspect|verify|query)\b",
-        re.IGNORECASE),
+from intergen.safety import (  # noqa: E402
+    _DENIAL_APPROVAL_QUALIFIER,
+    _DENIAL_PATTERNS as CAPABILITY_DENIAL_PATTERNS,
+    _DENIAL_PHRASES as CAPABILITY_DENIAL_PHRASES,
+    capability_denial_in,
 )
-_DENIAL_APPROVAL_QUALIFIER = re.compile(
-    r"\b(?:without|until|before)\b[^.!?\n]{0,40}\b(?:approv|confirm|authori[sz])",
-    re.IGNORECASE)
-
-
-def capability_denial_in(text: str | None) -> str | None:
-    """The denial a reply makes of the assistant's own reach, or None: a listed
-    phrase first (its own words), else the words a pattern matched."""
-    low = (text or "").lower()
-    for phrase in CAPABILITY_DENIAL_PHRASES:
-        if phrase in low:
-            return phrase
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text or ""):
-        if _DENIAL_APPROVAL_QUALIFIER.search(sentence):
-            continue
-        for rx in CAPABILITY_DENIAL_PATTERNS:
-            m = rx.search(sentence)
-            if m:
-                return m.group(0).lower()
-    return None
-
 
 # ── A named command held to what it does ──
 # Asked to check a service on a turn with no tool attached, the 2B gave
