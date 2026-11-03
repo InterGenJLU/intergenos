@@ -1805,7 +1805,7 @@ def main() -> None:
     command = sys.argv[1].lower()
 
     # Initialise logging so CLI/setup errors persist to a file (rotating log
-    # under /var/log/intergen, or ~/.local/share/intergen/intergen.log when
+    # under /var/log/intergen, or ~/.local/state/intergen/intergen.log when
     # unprivileged) instead of vanishing with the terminal. The CLI previously
     # configured no handler at all, so `intergen setup` failures were unlogged.
     # Best-effort — logging setup must never block a command.
