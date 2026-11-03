@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# libxml2-pass2 2.15.1 — pass 2 with the doxygen-generated Python bindings.
+# libxml2-pass2 2.15.4 — pass 2 with the doxygen-generated Python bindings.
 # Flags match packages/core/libxml2/build.sh exactly; the ONLY functional
 # delta is doxygen's presence in the build environment, which lets meson
 # schedule the doxygen_docs -> pygenerated -> libxml2mod target chain that
