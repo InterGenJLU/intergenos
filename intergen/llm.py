@@ -1144,6 +1144,7 @@ class LLMRouter(LLMInterface):
                     data=_body,
                     headers={"Content-Type": "application/json"},
                 )
+                _t0 = time.monotonic()
                 response = _open_model_request(req, timeout=self._request_timeout)
             except Exception as e:
                 if turn_ended():
@@ -1159,7 +1160,6 @@ class LLMRouter(LLMInterface):
                 # chat(), which collects stream()) flow through here; a tool-enabled
                 # turn's model call is stream_with_tools(), which writes the same two
                 # rows for its own call.
-                _t0 = time.monotonic()
                 _first = True
                 _pieces: list[str] = []
 
@@ -1354,6 +1354,7 @@ class LLMRouter(LLMInterface):
                     data=_body,
                     headers={"Content-Type": "application/json"},
                 )
+                _t0 = time.monotonic()
                 response = _open_model_request(req, timeout=self._request_timeout)
             except urllib.error.HTTPError as e:
                 # The error holds the open 400 response; it is closed on every
@@ -1375,6 +1376,7 @@ class LLMRouter(LLMInterface):
                                 data=_body,
                                 headers={"Content-Type": "application/json"},
                             )
+                            _t0 = time.monotonic()
                             response = _open_model_request(req, timeout=self._request_timeout)
                         except Exception as e2:
                             if turn_ended():
@@ -1429,7 +1431,6 @@ class LLMRouter(LLMInterface):
             # naming the tool the model asked for. "complete" is written before a
             # tool call is yielded, so a caller that stops reading at the tool call
             # does not lose it.
-            _t0 = time.monotonic()
             _first = True
             _text_pieces: list[str] = []
             _finish: str | None = None
