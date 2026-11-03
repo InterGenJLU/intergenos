@@ -122,16 +122,16 @@ def test_recipe_declares_the_patch_and_the_hash_matches(recipe, patch):
     ids=["linux-kernel", "linux-kernel-pass2", "mutter"],
 )
 def test_the_patch_rides_in_the_corresponding_source(recipe, patch):
-    """A patch in build/patches does not travel with a recipe on its own:
-    build-source-archives.py bundles a recipe's OWN patches/ directory, so a
-    canonical-directory patch must be declared in sources_extra or the published
-    source cannot rebuild the published binary. The kernel's CVE patches carry
-    the same entries for the same reason."""
+    """The recipe keeps its sources_extra entry for the patch. That entry was
+    how a build/patches patch reached the published source before
+    build-source-archives.py carried every declared patch into patches/ on its
+    own (test_source_archive_tree_inputs.py holds that); it stays valid, and the
+    archive keeps its extras/ copy beside the patches/ one. The kernel's CVE
+    patches carry the same entries."""
     meta = recipe_yaml(recipe)
     extras = meta.get("sources_extra") or []
     assert f"build/patches/{patch}" in extras, (
-        f"{recipe.name} applies {patch} but does not list it in sources_extra, "
-        "so the published corresponding source would not carry it."
+        f"{recipe.name} applies {patch} but no longer lists it in sources_extra."
     )
 
 
