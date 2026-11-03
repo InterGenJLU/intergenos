@@ -340,6 +340,16 @@ tools.
   can change back. `git` asks first in every form, since it reads
   configuration that names programs it runs from the home and from the work
   tree it stands in.
+- **A command the sandbox stops is told as the sandbox's refusal.** A program
+  that makes a system call the service's filter refuses ends on signal SYS,
+  which `systemd-run` reports as exit status 1, the same as a program that
+  exited 1. A command's service is therefore started without `--collect`: when
+  it ends non-zero, the manager's own record of how its main process ended
+  (`Result`, `ExecMainCode`, `ExecMainStatus`, read over the account's runtime
+  directory) is read and the failed unit cleared (`tool_process.service_end`).
+  An end on SIGSYS reaches the person as the sandbox's refusal of a call that
+  ran and was stopped; any other signal is recorded as that signal, never as
+  an exit status.
 - **The root side says what it did when it did not succeed.** Only the
   privileged dispatcher's output and exit status cross back to the registry, so
   on every non-zero exit the dispatcher ends its output with one result line of
@@ -373,3 +383,4 @@ tools.
 | 2026-10-22 | §8 "The root side says what it did when it did not succeed": the privileged dispatcher ends every non-zero exit with one result line (the request, `executed`, `blocked`, `outcome`, `refusal`), and the registry reads it from the final line only and only for its own request, so a refusal made under the runner arrives as a refusal. |
 | 2026-11-03 | §5 and §8: a held command runs as root only when its act needs root; every other held command runs in the person's own process behind a card that says it runs as them and why it asks, and the root side refuses one that reaches it. |
 | 2026-11-03 | §5: the assistant's /tmp and /var/tmp are its own (`PrivateTmp=yes`), so a call naming a path under either is refused before any card in words that say so: any word of a command, and the path of `read_file`, `analyze_file` and `write_file` while the assistant's /tmp is private. |
+| 2026-11-03 | §8: a command the sandbox stops (signal SYS, read from the manager's own record of its service, which is kept until read) is told as the sandbox's refusal; any other signal is recorded as that signal. |

@@ -55,6 +55,14 @@ SHELL_CONSTRUCT_WORDS = (
 UNPARSEABLE_WORDS = ("the command could not be split into words (a quote left "
                      "open?)")
 
+# What a person is told when the sandbox refused the command a system call (its
+# service ended on signal SYS, the system call filter's): the command ran and
+# was stopped, so these are told as they stand, never as "nothing was run".
+SANDBOX_REFUSED_WORDS = (
+    "The assistant's sandbox refused a system call this command made, and "
+    "stopped the command before it finished: it ended on signal SYS. That limit "
+    "is the assistant's own, not your account's.")
+
 
 def private_tmp_record(word: str, directory: str) -> str:
     """The record of a command refused for naming a path under the assistant's
@@ -273,10 +281,12 @@ class RunCommandTool(BaseTool):
                     else shutil.which(program, path=tool_process.TOOL_PATH))
         unit = tool_process.new_unit_name()
         try:
+            # Not collected: a service that fails keeps the manager's record of
+            # how it ended until it is read below (tool_process.service_end).
             launch = tool_process.launch_argv(
                 [resolved] + argv[1:], unit=unit,
                 runtime_max_sec=max(1, int(timeout)),
-                write_environment=True) if resolved else None
+                write_environment=True, collect=False) if resolved else None
         except tool_process.ToolProcessNotStarted as e:
             log.error("Command not started: %s — %s", command, e)
             return ToolResult(
@@ -308,9 +318,16 @@ class RunCommandTool(BaseTool):
                 )
             except subprocess.TimeoutExpired:
                 # The service outlives a client that gave up, so stop it rather
-                # than leave the command running after its answer is given.
+                # than leave the command running after its answer is given, and
+                # clear it if the stop left it failed.
                 tool_process.stop_unit(unit)
+                tool_process.service_end(unit)
                 raise
+            # How a service that ended non-zero ended, from the manager's own
+            # record (and the failed unit cleared): systemd-run's 1 is the same
+            # for a program that exited 1 and one the sandbox stopped.
+            ended = (tool_process.service_end(unit)
+                     if result.returncode != 0 else None)
             if result.returncode != 0 and time.monotonic() - started >= timeout:
                 # The service's own RuntimeMaxSec ended the command.
                 raise subprocess.TimeoutExpired(argv, timeout)
@@ -328,7 +345,11 @@ class RunCommandTool(BaseTool):
                 output_parts.append(stdout)
             if stderr:
                 output_parts.append(f"[stderr]\n{stderr}")
-            if result.returncode != 0:
+            if ended is not None and ended.signal:
+                output_parts.append(
+                    f"[ended by signal {ended.signal}"
+                    f"{' (core dumped)' if ended.code == 'dumped' else ''}]")
+            elif result.returncode != 0:
                 output_parts.append(f"[exit code: {result.returncode}]")
 
             # The command ran in its service's user namespace, where every owner
@@ -346,7 +367,22 @@ class RunCommandTool(BaseTool):
             if result.returncode == 0:
                 log.info("Command succeeded: %s", command)
             else:
-                log.warning("Command failed (exit %d): %s", result.returncode, command)
+                log.warning("Command failed (exit %d, %s): %s", result.returncode,
+                            ended, command)
+
+            if ended is not None and ended.signal == "SYS":
+                # The system call filter stopped it: told as the sandbox's
+                # refusal, never as a command that failed with a bare exit 1. It
+                # ran, so nothing claims that nothing ran.
+                return ToolResult(
+                    call_id="",
+                    name=self.name,
+                    content=content,
+                    success=False,
+                    executed=True,
+                    outcome="sandbox_refused",
+                    refusal=SANDBOX_REFUSED_WORDS,
+                )
 
             return ToolResult(
                 call_id="",

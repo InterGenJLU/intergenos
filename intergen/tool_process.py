@@ -49,7 +49,10 @@ tool's service sees are private ones of the assistant's, not the person's, so a
 call that names a path under either is refused before any card, in words that
 say so (PRIVATE_TMP_WORDS): a command naming one (run_command, any word of it),
 and a path a tool reads or writes in a process whose own /tmp is private
-(in_the_assistants_tmp).
+(in_the_assistants_tmp). A program the system call filter stops ends on signal
+SYS; systemd-run's exit status cannot tell that from an exit 1, so a command's
+service is started without --collect and the manager's own record of how it
+ended is read (service_end), so the person is told the sandbox stopped it.
 
 THE ENVIRONMENT IS WRITTEN HERE. A transient service inherits the user
 manager's environment block, which any process of the account can change
@@ -130,9 +133,11 @@ import pwd
 import re
 import secrets
 import shlex
+import signal
 import stat
 import subprocess
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import unquote
 
 from intergen import dispatch_token
@@ -285,11 +290,37 @@ PRIVATE_TMP_WORDS = (
     "could not show you or check anything it did there. Use a folder in your "
     "home directory instead")
 
+#: How a service's main process ended, by the number the user manager reports
+#: as ExecMainCode (the kernel's SIGCHLD codes CLD_EXITED, CLD_KILLED and
+#: CLD_DUMPED).
+_EXEC_MAIN_CODES = {1: "exited", 2: "killed", 3: "dumped"}
+
 _LINK_COUNTS_READ_BACK = False
 
 
 class ToolProcessNotStarted(RuntimeError):
     """The tool's process was not started, because the boundary could not be made."""
+
+
+class ServiceEnd(NamedTuple):
+    """How a tool's service ended, as its user manager recorded it: the unit's
+    Result (exit-code, signal, core-dump, timeout and so on), how its main
+    process ended (exited, killed or dumped) and its exit status or signal
+    number."""
+    result: str
+    code: str
+    status: int
+
+    @property
+    def signal(self) -> str | None:
+        """The signal that ended the main process, named without SIG ("SYS");
+        None when it exited."""
+        if self.code not in ("killed", "dumped"):
+            return None
+        try:
+            return signal.Signals(self.status).name[len("SIG"):]
+        except ValueError:
+            return str(self.status)
 
 
 def under_private_tmp(path: str,
@@ -842,7 +873,8 @@ def check_unit_dropins(unit: str) -> None:
 def launch_argv(argv: list[str], *, unit: str,
                 runtime_max_sec: int | None = None,
                 setenv_names: tuple[str, ...] = (),
-                write_environment: bool = False) -> list[str]:
+                write_environment: bool = False,
+                collect: bool = True) -> list[str]:
     """The command line that starts `argv` as a tool service behind the boundary.
 
     With `write_environment` (every command the executor runs), the service
@@ -854,6 +886,10 @@ def launch_argv(argv: list[str], *, unit: str,
     by name (`setenv_names`) and adds to this command line the written
     environment, the unsetting of LOADER_UNSAFE_VARIABLES and a launcher that
     keeps only those names.
+
+    Without `collect` the service is started without --collect, so one that
+    fails stays loaded with the manager's record of how it ended until its
+    caller reads that record and clears it (service_end).
 
     Raises ToolProcessNotStarted when a credential file is absent, cannot be
     read or cannot be named, when the program cannot be named to env, or when
@@ -895,8 +931,11 @@ def launch_argv(argv: list[str], *, unit: str,
     read_back_link_counts(credentials)
     environment = tool_environment() if write_environment else None
     check_unit_dropins(unit)
-    run = [SYSTEMD_RUN, "--user", "--quiet", "--collect", "--wait", "--pipe",
-           "--same-dir", "--expand-environment=no", f"--unit={unit}"]
+    run = [SYSTEMD_RUN, "--user", "--quiet"]
+    if collect:
+        run.append("--collect")
+    run += ["--wait", "--pipe", "--same-dir", "--expand-environment=no",
+            f"--unit={unit}"]
     run += [f"--property={line}" for line in DAEMON_HARDENING]
     run += [f"--property=InaccessiblePaths={_quoted(p)}" for p in credentials]
     run += [f"--property=InaccessiblePaths={_quoted(p, if_present=True)}"
@@ -934,3 +973,55 @@ def stop_unit(unit: str) -> None:
     if completed.returncode != 0:
         logger.warning("stopping the tool service %s exited %d: %s", unit,
                        completed.returncode, completed.stderr.strip())
+
+
+def service_end(unit: str) -> ServiceEnd | None:
+    """How the tool's service `unit` ended, read from the user manager after
+    its waiting client returned non-zero; the failed unit is then cleared.
+
+    systemd-run's own exit status cannot tell a program the sandbox stopped
+    from one that exited 1: a main process ended by a signal that dumps core
+    (the system call filter's SIGSYS among them) makes the unit's Result
+    core-dump, which systemd-run reports as 1 (measured on systemd 259.1). The
+    manager keeps how the process ended on the unit itself, so a service whose
+    end is read here is started without --collect (launch_argv): one that
+    failed stays loaded, with that record, until this reads it and clears it
+    (reset-failed); one that succeeded is collected as before. Read over the
+    account's own runtime directory, never an address the environment names.
+    None when the manager does not answer or holds no failed unit by that name:
+    nothing is assumed then, and a unit left failed is logged.
+    """
+    env = {"PATH": TOOL_PATH, "LANG": "C", "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
+    try:
+        shown = subprocess.run(
+            [SYSTEMCTL, "--user", "show", unit,
+             "--property=LoadState,ActiveState,Result,ExecMainCode,ExecMainStatus"],
+            capture_output=True, text=True, timeout=CLIENT_GRACE_SECONDS,
+            check=False, stdin=subprocess.DEVNULL, env=env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.warning("how the tool service %s ended could not be read: %s", unit, exc)
+        return None
+    values = dict(line.partition("=")[::2] for line in str(shown.stdout or "").splitlines())
+    if (shown.returncode != 0 or values.get("LoadState") != "loaded"
+            or values.get("ActiveState") != "failed"):
+        # A unit that is not loaded reads as Result=success with status 0,
+        # which says nothing of the unit that ran.
+        return None
+    try:
+        ended = ServiceEnd(values.get("Result", ""),
+                           _EXEC_MAIN_CODES.get(int(values.get("ExecMainCode", "")), ""),
+                           int(values.get("ExecMainStatus", "")))
+    except ValueError:
+        ended = None
+    try:
+        cleared = subprocess.run(
+            [SYSTEMCTL, "--user", "reset-failed", unit],
+            capture_output=True, text=True, timeout=CLIENT_GRACE_SECONDS,
+            check=False, stdin=subprocess.DEVNULL, env=env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.warning("the failed tool service %s could not be cleared: %s", unit, exc)
+    else:
+        if cleared.returncode != 0:
+            logger.warning("clearing the failed tool service %s exited %d: %s", unit,
+                           cleared.returncode, str(cleared.stderr or "").strip())
+    return ended
