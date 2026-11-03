@@ -45,6 +45,11 @@ class _KeywordIntent:
     intent_id: str
     patterns: list[re.Pattern]
     tool_name: str | None
+    # The -ing forms of the table's leading verbs, each to its verb: the
+    # keyword stage claims by leading_forms, the builder reads both (see
+    # register_keyword_pattern).
+    leading_forms: dict[str, str] = field(default_factory=dict)
+    read_forms: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -149,13 +154,27 @@ class SemanticMatcher(SemanticMatcherInterface):
             return None
 
     def register_keyword_pattern(self, intent_id: str, patterns: list[str], *,
-                                 tool_name: str | None = None) -> None:
-        """Register regex patterns for Layer 1 matching."""
+                                 tool_name: str | None = None,
+                                 leading_forms: dict[str, str] | None = None,
+                                 read_forms: dict[str, str] | None = None) -> None:
+        """Register regex patterns for Layer 1 matching.
+
+        ``leading_forms`` maps the -ing form of a verb that leads these
+        patterns to the verb ("executing": "execute"): a request that opens
+        with the form, and that no table claims as written, is read as the
+        verb by these patterns, and the builder of their tool is handed it so
+        (base_form). ``read_forms`` are read as the verb by that builder alone,
+        for a request a later stage claimed for the tool; the keyword stage
+        does not claim by them. Both are bounded tables written out by hand,
+        never free stemming.
+        """
         compiled = [re.compile(p, re.IGNORECASE) for p in patterns]
         with self._lock:
             self._keyword_intents.append(
                 _KeywordIntent(intent_id=intent_id, patterns=compiled,
-                               tool_name=tool_name)
+                               tool_name=tool_name,
+                               leading_forms=dict(leading_forms or {}),
+                               read_forms=dict(read_forms or {}))
             )
         logger.debug("Registered keyword intent: %s (%d patterns)",
                       intent_id, len(patterns))
@@ -411,7 +430,38 @@ class SemanticMatcher(SemanticMatcherInterface):
                             layer="keyword",
                             tool_name=intent.tool_name,
                         )
+        # A request no table claims as written may open with the -ing form of
+        # a leading verb: each table that lists the form reads it as the verb,
+        # in registration order, so "executing uname -r" is claimed as
+        # "execute uname -r" is. The builder reads it the same way (base_form).
+        lead, sep, rest = query.partition(" ")
+        for intent in self._keyword_intents:
+            verb = intent.leading_forms.get(lead.lower())
+            if verb is None:
+                continue
+            for pattern in intent.patterns:
+                if pattern.search(verb + sep + rest):
+                    return MatchResult(
+                        intent_id=intent.intent_id,
+                        score=1.0,
+                        layer="keyword",
+                        tool_name=intent.tool_name,
+                    )
         return MatchResult(intent_id=None, score=0.0, layer="keyword")
+
+    def base_form(self, query: str, tool_name: str) -> str:
+        """``query`` as the builder of ``tool_name`` reads it: a leading -ing
+        form that a keyword table of that tool lists, as its verb; any other
+        request as written."""
+        lead, sep, rest = query.partition(" ")
+        form = lead.lower()
+        for intent in self._keyword_intents:
+            if intent.tool_name != tool_name:
+                continue
+            verb = intent.leading_forms.get(form) or intent.read_forms.get(form)
+            if verb is not None:
+                return verb + sep + rest
+        return query
 
     def _match_embeddings(self, query: str) -> MatchResult:
         """Layer 2: embedding similarity matching."""

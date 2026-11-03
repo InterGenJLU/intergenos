@@ -10548,6 +10548,11 @@ class ConversationRouter(RouterInterface):
         the caller and is cleared here so it can never describe a previous call.
         """
         self._referent_gap = ""
+        # A leading -ing form that the tool's own keyword table lists is read
+        # as its verb, as the keyword stage read it to claim the request:
+        # "executing uname -r" is handed uname -r, as "execute uname -r" is.
+        if isinstance(self._semantic, SemanticMatcher):
+            user_input = self._semantic.base_form(user_input, tool_name)
         if tool_name == "run_command":
             # File COPY: "put/copy the contents of SRC into/to DST" / "copy SRC to
             # DST" -> a CONFIRM-tier `cp SRC DST`, checked BEFORE the selector. This
