@@ -159,7 +159,7 @@ class TheRowsStateIsComparedWithTheDraft(unittest.TestCase):
         self.assertIn("haven't read",
                       safety.honest_local_state_fallback(unread, "is ssh up?"))
 
-    def test_both_surfaces_answer_from_the_reading(self):
+    def test_the_console_answers_from_the_reading(self):
         contents = request({"failed_services": SSH_FAILED})
         messages = [Message(role=MessageRole.USER, content=c) for c in contents]
         for regenerated, delivered in (
