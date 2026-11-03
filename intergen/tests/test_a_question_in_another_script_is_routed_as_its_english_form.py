@@ -27,8 +27,9 @@ to the model's turn as it hands the English form.
 THE CONTROLS beside the cells are green at both ends: an English question is
 read exactly as before (every shipped trigger and every English form here
 yields the same words under the reader as under the a-z reader), the English
-forms are routed as before, and a how-to question still gets its curated
-answer on the keyword path.
+form of the captured question is served no how-to (it asks about the person's
+own account, so it reads the account database), and a how-to question still
+gets its curated answer on the keyword path.
 
 The corpus is the tree's own (intergen/data/howto), never a copy installed on
 the machine running the cells. Each router case builds the router the way the
@@ -40,6 +41,7 @@ process, a socket, urllib) is recorded and refused for the turn.
 from __future__ import annotations
 
 import os
+import pwd
 import re
 import socket
 import unittest
@@ -241,7 +243,12 @@ class TheRouterStillTeachesOnTheKeywordPath(_RouterCase):
         r = self._router()
         result = self._turn(r, "What shell am I using?")
         self.assertNotEqual(result.source, "explain")
-        self.assertEqual(self.asked, [("stream_with_tools", "What shell am I using?")])
+        # A question about the person's own account reads the account database
+        # by their name (test_a_question_about_the_persons_own_account_reads_
+        # the_account_database), here their line of /etc/passwd.
+        name = pwd.getpwuid(os.getuid()).pw_name.replace(".", "[.]")
+        self.assertEqual(self.dispatched,
+                         [("run_command", {"command": f"grep ^{name}: /etc/passwd"})])
 
 
 if __name__ == "__main__":

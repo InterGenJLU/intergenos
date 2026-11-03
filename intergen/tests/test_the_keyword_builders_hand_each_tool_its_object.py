@@ -35,6 +35,8 @@ counted per intent, so a pattern added without a request fails here.
 """
 from __future__ import annotations
 
+import os
+import pwd
 import shlex
 from pathlib import Path
 from unittest import mock
@@ -52,7 +54,8 @@ from intergen.tools.manage_services import ManageServicesTool
 # (the tool asked for, the request, the argument, the object it names): the
 # fifty-three requests of the enumeration, the two the service grammar's
 # patterns had none for, then one request for each pattern no request
-# exercised (sixty-five).
+# exercised (sixty-six). A question about the person's own account is read by
+# the account's name, so its object names the account this test runs as.
 ROWS = (
     ("open_application", "open firefox", "name", "firefox"),
     ("open_application", "open firefox for me", "name", "firefox"),
@@ -189,6 +192,8 @@ ROWS = (
     ("system_info", "what time of day is it", "command", "date"),
     ("system_info", "why is my laptop taking so long to boot", "command",
      "systemd-analyze time"),
+    ("system_info", "what groups am I in", "command",
+     f"id {pwd.getpwuid(os.getuid()).pw_name}"),
 )
 _TOOL_OF_INTENT = {"system_info": "run_command"}
 

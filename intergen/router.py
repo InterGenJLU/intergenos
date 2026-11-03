@@ -44,7 +44,8 @@ from intergen.conversation_state import (
 from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (analyze_query, DecomposedQuery,
                                  turn_forbids_tools)
-from intergen.intents import BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN
+from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
+                              OWN_ACCOUNT_PATTERN)
 from intergen.memory import (MemoryManager, _FORGET_DECLINED, fact_cache_text,
                              fact_key)
 from intergen.interfaces.router import RouterInterface
@@ -2523,6 +2524,38 @@ def _hidden_file_search_command(user_input: str) -> str | None:
         else:
             return None
     return f'find {where} -maxdepth 1 -name ".*"'
+
+
+# An account name the two commands below can carry as one plain argument: no
+# character run_command refuses, nothing a shell or grep would read as more
+# than the name.
+_ACCOUNT_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+
+
+def _own_account_command(lower: str) -> str | None:
+    """The read of the account database a question about the person's own
+    account needs (intents.OWN_ACCOUNT_PATTERN), by the person's name, or None.
+
+    The person is the account this process runs as; its user id is mapped in
+    the daemon's namespace, so its name is read from the password database.
+    The shell and the home directory are the person's line of /etc/passwd, read
+    as text; the groups, the administrators' group and the user id are
+    `id <name>`, which reads the group database for that name. Bare `id` reads
+    the tool's own process instead, and inside the assistant's sandbox that
+    process sees every group of the person's but the main one as nogroup.
+    """
+    import pwd
+    try:
+        name = pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        logger.warning("uid %d has no entry in the password database, so a "
+                       "question about the account builds no read", os.getuid())
+        return None
+    if not _ACCOUNT_NAME_RE.fullmatch(name):
+        return None
+    if re.search(r"\b(?:shell|home)\b", lower):
+        return f"grep ^{name.replace('.', '[.]')}: /etc/passwd"
+    return f"id {name}"
 
 
 # ── DIRECT-ANSWER intent class (ge9b finding #3) ──────────────────────────────
@@ -11297,6 +11330,11 @@ class ConversationRouter(RouterInterface):
                 and tool_name != ConversationRouter._SHELL_OUTPUT_TOOL):
             return ConversationRouter._status_template(lower, out)
 
+        # The person's own account, from the account database's record of it.
+        account = ConversationRouter._summarize_own_account(lower, out)
+        if account is not None:
+            return account
+
         # Single-line output templates (most system info queries). These wrap a
         # RAW system value (a hostname, a kernel version string) in a sentence —
         # they must NOT fire for a package query, whose output is already a
@@ -11386,6 +11424,69 @@ class ConversationRouter(RouterInterface):
 
         # No template matched (services/packages carry their own model_summary
         # and are synthesized via the LLM path) — LLM handles it.
+        return None
+
+    # The two records _own_account_command reads: `id <name>`'s line, and the
+    # person's line of /etc/passwd (name, password, uid, gid, comment, home,
+    # shell).
+    _ID_RECORD_RE = re.compile(
+        r"^uid=(\d+)\(([^()\s]+)\) gid=(\d+)\(([^()\s]+)\)(?: groups=(\S+))?$")
+    _PASSWD_RECORD_RE = re.compile(
+        r"^([^:\s]+):[^:]*:(\d+):(\d+):[^:]*:([^:]*):([^:]*)$")
+    _ADMIN_ASK_RE = re.compile(
+        r"\b(?:admin|administrator|sudo|sudoers?|superuser|root)\b")
+    _NAMED_GROUP_ASK_RE = re.compile(
+        r"\b(?:in|member\s+of|part\s+of)\s+(?:the\s+)?([\w.-]+)\s+group\b")
+
+    @staticmethod
+    def _summarize_own_account(lower: str, out: str) -> str | None:
+        """The answer to a question about the person's own account
+        (intents.OWN_ACCOUNT_PATTERN), from the record _own_account_command
+        read: the groups, whether the person is in wheel, the group sudo lets
+        run commands as root (packages/core/sudo), and the user id from
+        `id <name>`; the login shell and the home directory from the person's
+        /etc/passwd line. None for any other question or output, so the turn
+        goes on to the model with the whole output."""
+        if not re.search(OWN_ACCOUNT_PATTERN, lower):
+            return None
+        lines = [line.strip() for line in out.splitlines()]
+        for line in lines:
+            m = ConversationRouter._PASSWD_RECORD_RE.match(line)
+            if m is None:
+                continue
+            if re.search(r"\bshell\b", lower):
+                return f"Your login shell is {m.group(5)}."
+            if re.search(r"\bhome\b", lower):
+                return f"Your home directory is {m.group(4)}."
+            return None
+        for line in lines:
+            m = ConversationRouter._ID_RECORD_RE.match(line)
+            if m is None:
+                continue
+            uid, main_gid, main = m.group(1), m.group(3), m.group(4)
+            groups = re.findall(r"\d+\(([^()]+)\)", m.group(5) or "") or [main]
+            if ConversationRouter._ADMIN_ASK_RE.search(lower):
+                if "wheel" in groups:
+                    return ("Yes. The account database lists you in the wheel "
+                            "group, which sudo lets run commands as root on "
+                            "InterGenOS.")
+                return ("No. The account database does not list you in the "
+                        "wheel group, which is the group sudo lets run commands "
+                        "as root on InterGenOS.")
+            named = ConversationRouter._NAMED_GROUP_ASK_RE.search(lower)
+            if named:
+                group = named.group(1)
+                return (f"Yes, you are in the {group} group." if group in groups
+                        else f"No, you are not in the {group} group.")
+            if re.search(r"\b(?:uid|user\s+id)\b", lower):
+                return (f"Your user id is {uid}, and your main group is {main} "
+                        f"(group id {main_gid}).")
+            others = [g for g in groups if g != main]
+            listed = ", ".join(others[:-1]) + (" and " if len(others) > 1 else "") + (
+                others[-1] if others else "")
+            return (f"The account database lists you in {len(groups)} group"
+                    f"{'s' if len(groups) != 1 else ''}: {main}, your main group"
+                    + (f", and {listed}." if others else "."))
         return None
 
     @staticmethod
@@ -11652,6 +11753,16 @@ class ConversationRouter(RouterInterface):
         arm = re.search(FILE_SEARCH_PATTERN, lower)
         if arm is not None and "hidden" in arm.group(0):
             cmd = _hidden_file_search_command(user_input)
+            if cmd is None:
+                return None
+            return cmd if _readonly_command_available(cmd) else None
+
+        # A question about the person's own account -> the account database,
+        # read by their name. Gated on the pattern that claims the question for
+        # run_command (intents.OWN_ACCOUNT_PATTERN), so every question the gate
+        # claims resolves to a read.
+        if re.search(OWN_ACCOUNT_PATTERN, lower):
+            cmd = _own_account_command(lower)
             if cmd is None:
                 return None
             return cmd if _readonly_command_available(cmd) else None

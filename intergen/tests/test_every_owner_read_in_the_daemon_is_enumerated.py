@@ -115,6 +115,7 @@ _LOOKUPS = {
     ("dispatch_token.py", "_owning_home", "pwd.getpwuid"),
     ("dispatch_token.py", "_requesting_owner", "pwd.getpwuid"),
     ("dispatch_token.py", "dispatch_key_path_for_user", "pwd.getpwnam"),
+    ("router.py", "_own_account_command", "pwd.getpwuid"),
     ("setup.py", "_invoking_user", "pwd.getpwuid"),
     ("setup.py", "_invoking_user", "pwd.getpwnam"),
     ("tool_process.py", "tool_environment", "pwd.getpwuid"),

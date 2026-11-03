@@ -307,8 +307,14 @@ class RunCommandTool(BaseTool):
             # The command ran in its service's user namespace, where every owner
             # and group but the account's own reads as nobody or nogroup: said
             # once after an output that names one (tool_process.NAMESPACE_FACT).
-            content = tool_process.with_namespace_fact(
-                "\n".join(output_parts) if output_parts else "(no output)")
+            # A read of the account database is the database's record, not that
+            # view, and says so instead (tool_process.ACCOUNT_DATABASE_FACT).
+            content = "\n".join(output_parts) if output_parts else "(no output)"
+            if (result.returncode == 0
+                    and tool_process.reads_the_account_database(command)):
+                content = tool_process.with_account_database_fact(content)
+            else:
+                content = tool_process.with_namespace_fact(content)
 
             if result.returncode == 0:
                 log.info("Command succeeded: %s", command)

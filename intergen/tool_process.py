@@ -90,6 +90,14 @@ wherever it is named (unseen_owner_note). Every ownership check compares with
 root's id or the account's own, so the overflow id can only refuse; it is never
 taken for root's.
 
+A READ OF THE ACCOUNT DATABASE IS THE MACHINE'S. id or groups given an account's
+name, getent's passwd, group and initgroups databases, and /etc/passwd or
+/etc/group read as text (reads_the_account_database) read the database's own
+records, which the namespace does not change: every group a name belongs to is
+read by its name there. Such a result carries ACCOUNT_DATABASE_FACT instead of
+NAMESPACE_FACT, which would be false of it: the nogroup it names is the group of
+that name.
+
 WHAT IT DOES NOT COVER, named rather than claimed:
   * a second name (a hard link) for either file made before this boundary
     existed reaches the same bytes under a path the mask does not name. The first
@@ -112,6 +120,7 @@ import os
 import pwd
 import re
 import secrets
+import shlex
 import stat
 import subprocess
 from pathlib import Path
@@ -230,6 +239,15 @@ _OVERFLOW_NAMED = re.compile(r"(?<![\w.-])(?:nobody|nogroup|65534)(?![\w-])")
 
 #: Where this process reads its own user namespace's id mappings.
 ID_MAPS = ("/proc/self/uid_map", "/proc/self/gid_map")
+
+#: The line a tool's result carries when it read the account database.
+ACCOUNT_DATABASE_FACT = (
+    "This is the account database's own record (/etc/passwd and /etc/group), "
+    "not this sandboxed process's identity, so the users and groups it names "
+    "are this machine's real ones.")
+
+#: The account database's two files, as a command names them to read them.
+ACCOUNT_DATABASE_FILES = ("/etc/passwd", "/etc/group")
 
 #: How long the waiting client allows beyond the service's own RuntimeMaxSec
 #: before it gives up on the user manager. The service's bound is what ends a
@@ -479,6 +497,35 @@ def with_namespace_fact(output: str, *, read_here: bool = False) -> str:
     many of its lines name one."""
     fact = namespace_fact_for(output, read_here=read_here)
     return f"{output.rstrip(chr(10))}\n{fact}" if fact else output
+
+
+def reads_the_account_database(command: str) -> bool:
+    """Whether `command` reads the account database's records rather than its
+    own process's identity: id or groups given an account's name, getent's
+    passwd, group or initgroups database, or cat, grep, head or tail reading
+    /etc/passwd or /etc/group. An owner read of those files (ls -l, stat) is
+    not one: it reads the namespace's view of who owns them."""
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return False
+    if not argv:
+        return False
+    tool = os.path.basename(argv[0])
+    operands = [arg for arg in argv[1:] if not arg.startswith("-")]
+    if tool in ("id", "groups"):
+        return bool(operands)
+    if tool == "getent":
+        return bool(operands) and operands[0] in ("passwd", "group", "initgroups")
+    return (tool in ("cat", "grep", "head", "tail")
+            and any(arg in ACCOUNT_DATABASE_FILES for arg in operands))
+
+
+def with_account_database_fact(output: str) -> str:
+    """`output`, with ACCOUNT_DATABASE_FACT on a line after it, once."""
+    if not isinstance(output, str) or ACCOUNT_DATABASE_FACT in output:
+        return output
+    return f"{output.rstrip(chr(10))}\n{ACCOUNT_DATABASE_FACT}"
 
 
 def hides_other_owners() -> bool:

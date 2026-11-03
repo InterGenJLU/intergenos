@@ -73,6 +73,36 @@ FILE_SEARCH_PATTERN = (
     r"^find\s+(?:the\s+|all\s+|my\s+)?(?:largest|biggest|big|hidden)\b"
 )
 
+# A question about the person's own account: the groups they are in, whether
+# they are an administrator, their login shell, their home directory, their
+# user id. Shared by the system_info keyword gate and the selector
+# (router._natural_language_to_command), so the gate that claims the question
+# and the selector that builds its read cannot drift apart, and read by the
+# template that answers it. The selector answers every arm from the account
+# database, by the person's name: the process's own identity will not do,
+# because inside the assistant's sandbox a tool's process sees the person's
+# other groups as nogroup. Every arm has the person as its subject ("am I",
+# "do I", "my"), so a question about groups or shells in general is not
+# claimed, and a how-to ("how do I change my shell") is not either.
+OWN_ACCOUNT_PATTERN = (
+    r"\b(?:what|which)\s+groups?\s+(?:am\s+i\b|do\s+i\s+(?:belong|have)\b)"
+    r"|\b(?:what\s+are|list|show(?:\s+me)?|tell\s+me)\s+my\s+groups\b"
+    r"|^my\s+groups\b"
+    r"|\bam\s+i\s+(?:in|a\s+member\s+of|part\s+of)\s+(?:the\s+)?[\w.-]+\s+group\b"
+    r"|\bam\s+i\s+(?:an?\s+)?(?:admin|administrator|sudoer|superuser)\b"
+    r"|\bam\s+i\s+in\s+(?:the\s+)?sudoers\b"
+    r"|\bdo\s+i\s+have\s+(?:admin|administrator|sudo|root|superuser)\b"
+    r"|\bcan\s+i\s+(?:use\s+)?sudo\b"
+    r"|\bis\s+my\s+account\s+(?:an?\s+)?(?:admin|administrator)\b"
+    r"|\b(?:what|which)\s+shell\s+(?:do\s+i|am\s+i)\b"
+    r"|\b(?:what(?:'s|\s+is)|show(?:\s+me)?|tell\s+me)\s+my\s+"
+    r"(?:login\s+|default\s+|user\s+)?shell\b"
+    r"|\bwhere(?:'s|\s+is)\s+my\s+home(?:\s+(?:directory|folder|dir))?\s*[?.!]*$"
+    r"|\b(?:what(?:'s|\s+is)|show(?:\s+me)?)\s+my\s+home\s+(?:directory|folder|dir)\b"
+    r"|\b(?:what(?:'s|\s+is)|show(?:\s+me)?)\s+my\s+(?:uid|user\s+id)\b"
+    r"|\bwhat\s+(?:uid|user\s+id)\s+am\s+i\b"
+)
+
 # THE -ING FORMS OF THE LEADING VERBS. Every pattern below reads a leading
 # verb in its base form, so "executing uname -r", "capturing the screen" and
 # "creating /tmp/x with hello" were claimed by no table and went on to the
@@ -830,6 +860,10 @@ def _register_system_info(matcher: SemanticMatcher) -> None:
             # mis-classifying as identity (the pronoun-ish "computer") → freeform.
             # ONE shared pattern with the selector so the two cannot drift.
             BOOT_PERF_COMPLAINT_PATTERN,
+            # The person's own account -> a read of the account database by
+            # their name. Without it, "what groups am I in?" was answered by the
+            # explain gate with the how-to for account tasks, and read nothing.
+            OWN_ACCOUNT_PATTERN,
         ],
         tool_name="run_command",
     )
@@ -881,6 +915,14 @@ def _register_system_info(matcher: SemanticMatcher) -> None:
             "boot is really slow",
             "startup takes ages",
             "the system took a long time to start up",
+            # The person's own account
+            "what groups am I in",
+            "which groups do I belong to",
+            "am I an administrator on this machine",
+            "do I have sudo access",
+            "what shell do I use",
+            "where is my home directory",
+            "what is my user id",
         ],
         threshold=0.85,
         tool_name="run_command",
