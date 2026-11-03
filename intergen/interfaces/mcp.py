@@ -106,4 +106,6 @@ class SentinelGuardInterface(ABC):
     @abstractmethod
     def audit_log(self, server_name: str, tool_name: str,
                   arguments: dict, result: str, trust_tier: MCPTrustTier) -> None:
-        """Log MCP tool call to audit log at /var/log/intergen/mcp-audit.log."""
+        """Log MCP tool call to the audit log: mcp-audit.log in the state home
+        (~/.local/state/intergen/ by default) for a per-user process, or
+        /var/log/intergen/mcp-audit.log for root."""

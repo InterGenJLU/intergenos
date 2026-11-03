@@ -40,7 +40,9 @@ class Event:
 
 
 class EventLogger:
-    """Structured event logger — writes JSON lines to /var/log/intergen/events.jsonl."""
+    """Structured event logger — writes JSON lines to events.jsonl in the state
+    home (~/.local/state/intergen/ by default) for a per-user daemon, or under
+    /var/log/intergen/ for a root deployment (_setup_log_dir)."""
 
     def __init__(self, log_dir: str = _LOG_DIR):
         self._log_dir = Path(log_dir)

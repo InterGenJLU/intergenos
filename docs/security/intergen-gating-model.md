@@ -231,7 +231,7 @@ it yourself with `sudo` if you intend to; I just won't be the one to touch it."*
 | `read_file /etc/shadow`, key material | Z3·R secret | **AUTH-PROMPT** |
 | `write_file /etc/…` | Z2·W | **AUTH-PROMPT** |
 | `write_file /boot, /etc/sudoers, /etc/shadow, InterGen substrate` | Z3·W | **FORBIDDEN** |
-| `run_command` | classify by the command's real zone·op | same three outcomes |
+| `run_command` | every path a state-changing command names is matched against the never-list, `write_file`'s floor, InterGen's own state trees and Z3 (`safety.classify_command`); the command's service holds the same locations read-only (`tool_process.read_only_paths`) | **FORBIDDEN** on a match; otherwise the tier its command classifies to |
 
 `write_file`'s `_classify_path` is this model in miniature, and the Z3 half of
 it has since landed. It now resolves a write path against four layers, in order:
@@ -418,4 +418,5 @@ the other tools.
 | 2026-11-03 | §5: a held command's card, the web card's footer and the fallback modal say it runs without administrator rights. |
 | 2026-11-03 | §8 "Under the privileged runner the system manager starts the command": an approved `run_command` under the privileged runner starts as a transient service of the system manager with the same hardening, credential masks and written environment, the manager sockets of root's and the requesting account's runtime directories masked; the drop-in gate reads the system manager's search path; a start the manager does not make is told as a command that was not run. |
 | 2026-11-03 | §2: the system binary and library directories are Z3 for a write (the signed never-list's system binaries); §3 names both units, the policy file and both privileged runners; §5: the OS prompt is each tool's own action; §8: the Z3 half has one place, `intergen/zones.py`, and the single zone classifier for every tool is the work §7 names. |
+| 2026-11-03 | §5 `run_command` row: every path a state-changing command names is matched against the never-list, `write_file`'s floor, InterGen's own per-user state trees and Z3, and refused on a match; the tool's service holds the same locations read-only. The per-user data, state, config and cache trees join `write_file`'s floor and Z3b. |
 | 2026-11-04 | §5 "A write inside the person's own home": a `write_file` call whose resolved target lies below the install owner's home and is theirs to write is `USER_SCOPE_STATE_CHANGING` and runs in a transient service of their own user manager behind the tool boundary, the content on its standard input, under umask 0077; every other write keeps the privileged path; §8: the root side refuses such a write. |

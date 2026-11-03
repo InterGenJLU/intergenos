@@ -280,7 +280,7 @@ current tier information:
   "autonomy_tier": 2,
   "autonomy_tier_name": "PROPOSE",
   "hash_verified": true,
-  "hash_path": "/var/lib/intergen/governance/governance.sha256",
+  "hash_path": "/usr/share/intergen/governance.sha256",
   "active_cooldowns": 1,
   "commandments": [
     {"num": 1, "title": "Serve the system above all else.",

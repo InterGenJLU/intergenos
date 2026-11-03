@@ -90,8 +90,11 @@ executes it without modal interruption for any provenance category.
 method:
 
 - `name: str` — unique identifier the LLM uses to invoke the tool. Use
-  snake_case. Must be stable across releases (renaming breaks the
-  schema pin in `/var/lib/intergen/mcp-pins/`).
+  snake_case. Must be stable across releases: a rename changes what the
+  capability surface, the audit record and earlier transcripts call the
+  tool. (Built-in tools are not schema-pinned; an MCP server's tools are,
+  by name, in the data home's `intergen/mcp-pins/` —
+  `~/.local/share/intergen/mcp-pins/` by default.)
 - `description: str` — one or two sentences explaining what the tool
   does. The LLM reads this when deciding whether to call you.
 - `schema: ToolSchema` — OpenAI-style function-calling schema, plus the
