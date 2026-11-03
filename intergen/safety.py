@@ -4531,6 +4531,13 @@ _PACKAGE_PURPOSE_RE = re.compile(
     r"packages?|dependenc(?:y|ies)|repositor(?:y|ies)|repos?|versions?|"
     r"releases?|updates?|cache|unhold|hold)\b",
     re.IGNORECASE)
+# A purpose of freeing disk space, and the words of a subcommand that removes
+# what it names: `pkm cache clean` names the cache and that it cleans it, so it
+# serves "to free up disk space" by its own words.
+_FREES_SPACE_RE = re.compile(
+    r"\b(?:free\w*|reclaim\w*|recover\w*)\b[^.;:!?]{0,40}?\b(?:space|storage)\b",
+    re.IGNORECASE)
+_REMOVES_RE = re.compile(r"(?:remov|prun|clean|purg|vacuum)", re.IGNORECASE)
 # Words too common to tie a purpose to a subcommand's description.
 _DESCRIPTION_GENERIC = frozenset({
     "about", "after", "before", "being", "could", "every", "other", "their",
@@ -4625,6 +4632,8 @@ def _purpose_is_served(tool: str, purpose: str, words: "list[str]" = (),
     subcommands act on, in the purpose itself, never the command's own words,
     so a purpose for `pkm upgrade` is judged like any other; the package the
     command names, when the purpose names it ("htop" for `pkm upgrade htop`);
+    freeing disk space, when the command's own words name both what it acts
+    on and that it removes it (`pkm cache clean`);
     a word of the capability guard's stated purpose of the named subcommand in
     any of its forms ("refresh" for "refreshes"); or a word of the named
     subcommand's description."""
@@ -4637,6 +4646,10 @@ def _purpose_is_served(tool: str, purpose: str, words: "list[str]" = (),
     if words and _subcommand_name(tool, words[0]) in phrase:
         return True
     if _PACKAGE_PURPOSE_RE.search(low) is not None:
+        return True
+    command = " ".join(words)
+    if (_FREES_SPACE_RE.search(low) and _PACKAGE_PURPOSE_RE.search(command)
+            and _REMOVES_RE.search(command)):
         return True
     arguments = list(words)[len(_subcommand_walk(tool, list(words))[0]):]
     if any(re.search(r"(?<![\w-])" + re.escape(a) + r"(?![\w-])", low)
