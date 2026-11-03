@@ -57,6 +57,10 @@ prompts.
 | `LicenseRef-Discord-ToS` | Discord | `packages/extra/discord` | 2026-05-18 |
 | `LicenseRef-Brave-EULA` | Brave Browser | `packages/extra/brave` | 2026-05-18 |
 | `LicenseRef-Anthropic-Commercial-Terms` | Claude Code CLI | `packages/extra/claude-code` | 2026-05-18 |
+| `LicenseRef-OpenAI-Terms-of-Use` | ChatGPT desktop app | `packages/extra/chatgpt` | 2026-11-03 |
+| `Apache-2.0 AND LicenseRef-OpenAI-Terms-of-Use` | Codex CLI and Codex extension for VS Code | `packages/extra/codex` | 2026-11-03 |
+| `LicenseRef-Valve-SSA` | Steam client | `packages/extra/steam` | 2026-11-03 |
+| `LicenseRef-Zoom-Terms-of-Service` | Zoom Workplace | `packages/extra/zoom` | 2026-11-03 |
 | `LicenseRef-NVIDIA-CUDA-EULA` | NVIDIA CUDA Toolkit | `packages/compute/cuda-toolkit` | 2026-08-04 |
 | `LicenseRef-Tongyi-Qianwen` | Qwen3.5 (LLM model weights) — **superseded, see below** | `packages/ai/intergen` (model fetch) | 2026-07-02 |
 
@@ -225,6 +229,173 @@ binary, not source available)
 - Anthropic's data-handling for API requests is governed by their
   Usage Policies and Privacy Policy, accessed through the
   canonical URL.
+
+---
+
+## LicenseRef-OpenAI-Terms-of-Use
+
+**Vendor:** OpenAI OpCo, LLC
+**Product:** ChatGPT desktop app for Linux (ChatGPT, Work and Codex in
+one application; OpenAI's `chatgpt` package, installed under
+`/opt/chatgpt`)
+**Canonical URL:** `https://openai.com/policies/terms-of-use/`
+
+**Distribution endpoint:** `https://persistent.oaistatic.com/codex-app-prod/linux/deb/` —
+OpenAI's Linux package repository, distribution `stable`. The helper
+verifies the repository's signed `InRelease` against the pinned key
+"Codex Linux Repository" (fingerprint
+`3BFA 0E4A E8B8 CC16 A2D9 BA68 4A3B 4A56 6C46 60E4`), then the
+`Packages` file against `InRelease` and the `.deb` against `Packages`.
+
+**Read from:** the canonical URL answers clients that are not browsers
+with an HTTP 403 challenge, so on 2026-11-03 the Terms were read from
+the Internet Archive's capture of the page taken 2026-11-02 20:57 UTC
+(`https://web.archive.org/web/20261102205725id_/https://openai.com/policies/terms-of-use/`,
+sha256 `1ac904f86d5c03eb3d70030adf1d14fc49ce0ef086d197fcb61148dc2fb23558`).
+The version read is marked "Effective: January 1, 2026".
+
+**Key restrictions (non-binding summary):**
+
+- The Terms are an agreement with OpenAI OpCo, LLC covering OpenAI's
+  services for individuals and their software applications, and they
+  include OpenAI's Service Terms.
+- Minimum age 13, or the minimum age in the user's country; a user
+  under 18 needs a parent's or legal guardian's permission.
+- No reverse engineering, decompiling or discovering the source code
+  or underlying components of the services, except where the law
+  prohibits that restriction.
+- The user keeps ownership of their input and owns the output. OpenAI
+  may use content to provide, maintain, develop and improve its
+  services; the Terms give an opt-out from the use of the user's
+  content to train OpenAI's models.
+- OpenAI's software may update itself automatically.
+- Disputes go to binding individual arbitration with a class-action
+  waiver; the user may opt out of arbitration within 30 days of
+  creating the account.
+- OpenAI's Privacy Policy, linked from the Terms, explains how it
+  collects and uses personal information; it is not part of the Terms.
+
+---
+
+## Apache-2.0 AND LicenseRef-OpenAI-Terms-of-Use
+
+**Vendor:** OpenAI
+**Product:** Codex — the command-line tool (npm package
+`@openai/codex`, pinned 0.159.2, with its platform package
+`@openai/codex-linux-x64`) and the Codex extension for VS Code and
+Code-OSS (gallery extension `openai.chatgpt`, pinned 26.5917.62051,
+platform `linux-x64`)
+**Canonical URL:** `https://openai.com/policies/terms-of-use/` for the
+extension and the Codex service; the command-line tool is Apache-2.0.
+
+**Distribution endpoints:** `https://registry.npmjs.org/@openai/codex`
+(npm checks the registry signature of the pinned version on install)
+and `https://openai.gallery.vsassets.io/` (the extension's platform
+asset, refused unless its sha256 matches the pin in
+`packages/extra/codex/build.sh`).
+
+**Read from (2026-11-03):**
+
+- The pinned npm package itself,
+  `https://registry.npmjs.org/@openai/codex/-/codex-0.159.2.tgz`
+  (sha256 `cf1e5d7b6e317a4a1d36dbff2ebd9b3cf048ac98d06fcb6682c57248e023cad2`;
+  its sha1 `2ebb1aa655e94cf870dc59905a067e797d7fb627` is the
+  `dist.shasum` the recipe pins). Its `package.json` declares
+  `"license": "Apache-2.0"`; the package carries no separate license
+  file. The platform package's registry record,
+  `https://registry.npmjs.org/@openai/codex/0.159.2-linux-x64`
+  (sha256 `ab1c8cbf4343c7c06fce0601296263bb977690bf16324b691a9c27703c0107c2`),
+  declares Apache-2.0 as well.
+- The extension's own license file for the pinned version, the
+  gallery's `Microsoft.VisualStudio.Services.Content.License` asset
+  (sha256 `ddd13d7256e03b29bb3f879f07266ba4d6572c161ccddf7a8a2f82e47b24b2b4`),
+  which reads in full: "See https://openai.com/policies/row-terms-of-use."
+  The Internet Archive's capture of that page taken 2026-10-26
+  21:09 UTC
+  (`https://web.archive.org/web/20261026210913id_/https://openai.com/policies/row-terms-of-use/`)
+  carries the same text as the Terms of Use summarized under
+  `LicenseRef-OpenAI-Terms-of-Use` above.
+
+**Key restrictions (non-binding summary):**
+
+- The command-line tool is open source under Apache-2.0: use,
+  modification and redistribution are permitted on that license's
+  conditions.
+- The extension and the Codex service are used under OpenAI's Terms of
+  Use; the summary under `LicenseRef-OpenAI-Terms-of-Use` applies to
+  them.
+
+---
+
+## LicenseRef-Valve-SSA
+
+**Vendor:** Valve Corporation
+**Product:** Steam client for Linux (Valve's `steam-launcher` package,
+amd64)
+**Canonical URL:** `https://store.steampowered.com/subscriber_agreement/`
+
+**Distribution endpoint:** `https://repo.steampowered.com/steam/` —
+Valve's signed package repository, distribution `stable`, component
+`steam`. The helper verifies the signed `InRelease` against Valve's
+pinned key (fingerprint
+`BA18 16EF 8E75 005F CF5E 27A1 F24A EA9F B054 98B7`), then the
+`Packages` file and the `.deb`.
+
+**Read from:** the canonical URL as served on 2026-11-03
+(sha256 `8f1195a3b7995770ddbb4bd65a95b931a6aa8418f957f552082eba9ffdd5fc2d`).
+The Agreement states that it was last updated on September 10, 2026.
+
+**Key restrictions (non-binding summary):**
+
+- A Steam account is required. The Agreement takes effect when the
+  user accepts it, and no one under 13 may become a subscriber.
+- Valve grants a non-exclusive license to use the Steam client and the
+  content obtained through it for personal, non-commercial use.
+- Copying, distributing, reverse engineering, decompiling,
+  disassembling or modifying the client or the content needs Valve's
+  prior written consent, except where the Agreement or the law permits
+  it.
+- The user consents to automatic updates of the client and the content.
+- The account is personal and cannot be transferred. Washington law
+  governs, and Valve notifies amendments by e-mail at least 30 days
+  before they take effect.
+
+---
+
+## LicenseRef-Zoom-Terms-of-Service
+
+**Vendor:** Zoom Communications, Inc.
+**Product:** Zoom Workplace for Linux (`zoom_amd64.deb`)
+**Canonical URL:** `https://explore.zoom.us/en/terms/` — the URL the
+helper shows; it now redirects to `https://www.zoom.com/en/trust/terms/`.
+
+**Distribution endpoint:** `https://cdn.zoom.us/prod/7.1.0.3715/zoom_amd64.deb`.
+Zoom retired its Linux package repository, so the helper pins the exact
+version and the file's
+sha256 (`95ba9b55badc3af45ea562d45a7bf4d67a494fb6b319dece1377e9fad3aafaf1`)
+and also verifies the package's embedded signature against Zoom's
+pinned key (fingerprint
+`84C3 65D6 CC9A 4886 CA92 6BCC 4F21 9739 9706 AC24`).
+
+**Read from:** the page as served on 2026-11-03 after the redirect
+(sha256 `d02e85369646673a60ee657799c263ca70d3e016767c3e0b4837062ecb14982d`),
+marked "Effective Date: August 11, 2023".
+
+**Key restrictions (non-binding summary):**
+
+- The software is licensed, not sold: Zoom grants a limited,
+  revocable, non-exclusive, non-transferable license to use it with the
+  services.
+- Modifying, decompiling, disassembling or reverse engineering the
+  services or the software is prohibited.
+- An account, its host rights and its login credentials may not be
+  shared with another person.
+- Zoom is not intended for people under 16, except through a school
+  subscriber.
+- Telemetry, product-usage and diagnostic data that Zoom collects from
+  the software are "Service Generated Data", which the Terms say Zoom
+  owns (section 10.5).
+- Disputes go to arbitration with a class-action waiver (section 27).
 
 ---
 
@@ -438,6 +609,10 @@ acceptance gate in `intergen/model_manager.py`, and the
 of this sprint's package-fix pass. The UI attribution was the one
 piece of it that stayed unwritten; it was implemented on
 2026-08-27 across the four surfaces listed above.
+
+The entries for the ChatGPT, Codex, Steam and Zoom helpers were
+added on 2026-11-03; each summary was written from the license file
+or page its **Read from** line names.
 
 **License of this document.** This `payload-licenses.md` is
 licensed **CC0-1.0**.
