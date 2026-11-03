@@ -1168,7 +1168,7 @@ def _register_manage_packages(matcher: SemanticMatcher) -> None:
             # authorization itself through its privileged dispatcher.
             r"^(?:sudo\s+)?pkm\s+",
             r"^package\s+info\s+[\w.+-]+\s*[.!?]*$",
-            r"^(?:install|remove|uninstall|update)\s+(?:package\s+)?",
+            r"^(?:install|remove|uninstall|update|upgrade)\s+(?:package\s+)?",
             # "search" is split out with a negative lookahead so a WEB search
             # ("search the web/online/internet for ...") is NOT stolen by the
             # package-search keyword (it was — registration order put packages
