@@ -55,7 +55,8 @@ from aiohttp import WSCloseCode, WSMsgType, web
 
 from intergen import glass, image_ingress, safety, turn_work
 from intergen.governance import GovernanceEngine
-from intergen.llm import bind_turn_stop, question_text, unbind_turn_stop
+from intergen.llm import (
+    LLMRouter, bind_turn_stop, question_text, unbind_turn_stop)
 from intergen.router import correct_identity_collision
 from intergen.session_manager import SessionManager
 from intergen.conversation_state import (
@@ -3306,11 +3307,20 @@ class WebServer:
         # produced neither text nor a tool result the user can see, send one
         # gentle, plain-language nudge instead of nothing. (Real answers always
         # carry text OR a tool result, so this never fires on a genuine reply.)
+        # With the model server unreachable the draft is empty because nothing
+        # generated it, and rephrasing cannot help: the model client's own
+        # server-down sentence is served, as the console serves it
+        # (LLMRouter._servable_reply). The panel asked the person to rephrase
+        # while the console told them the server was down (2026-10-21).
         if not full_response.strip() and not tool_results:
-            full_response = (
-                "Sorry — I didn't quite catch that. Could you rephrase it for me?"
-            )
-            _code_owned.append("empty_response")
+            if isinstance(getattr(self._llm, "transport_error", None), str):
+                full_response = LLMRouter._MODEL_SERVER_DOWN_FALLBACK
+                _code_owned.append("model_server_down")
+            else:
+                full_response = (
+                    "Sorry — I didn't quite catch that. Could you rephrase it for me?"
+                )
+                _code_owned.append("empty_response")
             collected_tokens.append(full_response)
             await ctx.ws.send_json({
                 "type": "stream_token",
