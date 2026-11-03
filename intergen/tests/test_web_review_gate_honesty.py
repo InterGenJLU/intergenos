@@ -54,11 +54,15 @@ def _update_commands(package: str = "", pkm: str | None = None):
 
 def _terminal(commands, root: bool) -> str:
     """The builder's commands as a person types them: --yes dropped, sudo on
-    every command that runs as root."""
+    every command that runs as root and that its own program classifies as
+    needing root (a pkm or systemctl change), never on a --user command."""
     lines = []
     for argv in commands:
-        line = shlex.join([w for w in argv if w != "--yes"])
-        lines.append(f"sudo {line}" if root else line)
+        words = [w for w in argv if w != "--yes"]
+        line = shlex.join(words)
+        sudo = (root and "--user" not in words
+                and tool_registry._needs_root_by_its_own_classification(words))
+        lines.append(f"sudo {line}" if sudo else line)
     return " && ".join(lines)
 
 

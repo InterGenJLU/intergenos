@@ -8033,7 +8033,9 @@ class ConversationRouter(RouterInterface):
                       outcome: str = "") -> str:
         """The honest handoff (the honest-handoff design) for a staged shell command that could not
         run here — the user declined at the card, or there was no consent surface.
-        needs_admin from the command's own safety tier (AUTO = no admin).
+        sudo goes before the line only when its own program classifies it as
+        needing root (tool_registry.command_needs_root): never before an AUTO
+        command, and never before a read such as `systemctl --failed`.
 
         The command line is handed over only when the registry's rule allows it
         (tool_registry.handoff_withheld, asked of `call` and `tool_result`): a
@@ -8042,7 +8044,8 @@ class ConversationRouter(RouterInterface):
         why it did not run, and nothing more (refusal_without_handoff). The
         reason sentence is the outcome's own: `outcome`, or the registry's word
         on `tool_result`."""
-        from intergen.tool_registry import (handoff_withheld,
+        from intergen.tool_registry import (command_needs_root,
+                                            handoff_withheld,
                                             honest_handoff_message,
                                             refusal_without_handoff)
         if call is not None:
@@ -8051,7 +8054,8 @@ class ConversationRouter(RouterInterface):
             if handoff_withheld(call, tool_result, tool_obj):
                 return refusal_without_handoff(call, tool_result,
                                                outcome=outcome)
-        needs_admin = classify_command(command) != SafetyTier.AUTO
+        needs_admin = (classify_command(command) != SafetyTier.AUTO
+                       and command_needs_root(command))
         return honest_handoff_message(
             "", command, needs_admin,
             outcome=outcome or getattr(tool_result, "outcome", "") or "")
@@ -8103,7 +8107,8 @@ class ConversationRouter(RouterInterface):
                 from intergen.tool_registry import (describe_call,
                                                     handoff_command,
                                                     handoff_withheld,
-                                                    honest_handoff_message)
+                                                    honest_handoff_message,
+                                                    terminal_needs_root)
                 call = ToolCall(name=staged_tool, arguments=args,
                                 source_of_request=self._own_ask_provenance())
                 tools = getattr(self, "_tools", None)
@@ -8112,9 +8117,10 @@ class ConversationRouter(RouterInterface):
                         if tools is not None else None):
                     return refusal_without_handoff(call,
                                                    outcome=HANDED_OFF_BEFORE)
-                return honest_handoff_message("", handoff_command(call),
-                                              describe_call(call).root,
-                                              outcome=HANDED_OFF_BEFORE)
+                return honest_handoff_message(
+                    "", handoff_command(call),
+                    terminal_needs_root(describe_call(call)),
+                    outcome=HANDED_OFF_BEFORE)
             call = ToolCall(name="run_command", arguments={"command": shown},
                             source_of_request=self._own_ask_provenance())
             if withheld:

@@ -23,6 +23,7 @@ tier (which remains a tool-level refusal independent of provenance).
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import os
@@ -386,6 +387,68 @@ def _runs_as_the_account(command: str) -> bool:
     systemctl --user stop ...): it is the account's own, so the handoff never
     puts sudo in front of it, whatever tier run_command gave it."""
     return "--user" in (command or "").split()
+
+
+@functools.lru_cache(maxsize=1)
+def _pkm_root_subcommands() -> frozenset[str]:
+    """Every name pkm accepts for a subcommand its own root gate refuses to
+    run without root: pkm.cli.PKM_MUTATING_COMMANDS, with the other names the
+    capability surface records for each (sync, refresh and update are one
+    subcommand). Empty, with a warning, when pkm's classification cannot be
+    read; a pkm line then carries no sudo, and pkm's own refusal names it."""
+    try:
+        from pkm.cli import PKM_MUTATING_COMMANDS
+    except Exception as exc:  # noqa: BLE001 — any failure to read it is the same
+        logger.warning("pkm's root classification is unreadable (%s): a "
+                       "handoff names no pkm command with sudo", exc)
+        return frozenset()
+    from intergen.safety import _tool_surface
+    names = set(PKM_MUTATING_COMMANDS)
+    subcommands = (_tool_surface().get("pkm") or {}).get("subcommands") or {}
+    for name, spec in subcommands.items():
+        group = {name, *(spec.get("aliases") or [])}
+        if group & PKM_MUTATING_COMMANDS:
+            names |= group
+    return frozenset(names)
+
+
+def _needs_root_by_its_own_classification(argv: "list[str] | tuple[str, ...]"
+                                          ) -> bool:
+    """True when the command's own program classifies it as needing root: a
+    pkm subcommand pkm's root gate refuses without root (a --dry-run preview
+    aside, which that gate lets run), or a systemctl action the service tool
+    classifies as a change (manage_services.CONFIRM_ACTIONS). Every other line
+    is the person's own to run, with no sudo before it: a read such as
+    `systemctl --failed` or `pkm history`, and a command nothing here
+    classifies as needing root. run_command's privileged tier says how a held
+    call runs here, through the system's authorization prompt; it is not what
+    the command needs when a person types it at a terminal."""
+    if not argv:
+        return False
+    program, words = os.path.basename(argv[0]), list(argv[1:])
+    if program == "pkm":
+        root = _pkm_root_subcommands()
+        from intergen.safety import _pkm_surface
+        named = _pkm_surface()[0] | root
+        subcommand = next((w for w in words if w in named), None)
+        return subcommand in root and "--dry-run" not in words
+    if program == "systemctl":
+        from intergen.tools.manage_services import (ACTION_ALIASES,
+                                                    AUTO_ACTIONS,
+                                                    CONFIRM_ACTIONS)
+        known = AUTO_ACTIONS | CONFIRM_ACTIONS | set(ACTION_ALIASES)
+        verb = next((w for w in words if w in known), None)
+        return ACTION_ALIASES.get(verb, verb) in CONFIRM_ACTIONS
+    return False
+
+
+def command_needs_root(command: str) -> bool:
+    """_needs_root_by_its_own_classification for a command line as typed;
+    False for a line that does not parse."""
+    try:
+        return _needs_root_by_its_own_classification(shlex.split(command or ""))
+    except ValueError:
+        return False
 
 
 def honest_handoff_message(what: str, command: str, needs_admin: bool,
@@ -880,19 +943,34 @@ def card_action_description(tool_call: "ToolCall") -> tuple[str, str]:
     return act.what, act.shown
 
 
+def _sudo_at_a_terminal(act: ActDescription, argv) -> bool:
+    """Whether one of the act's commands goes to a person with sudo before it:
+    the act runs as root here, the command needs root by its own program's
+    classification (_needs_root_by_its_own_classification), and it does not
+    act on the account itself (a --user command)."""
+    return (act.root and not _runs_as_the_account(shlex.join(argv))
+            and _needs_root_by_its_own_classification(argv))
+
+
+def terminal_needs_root(act: ActDescription) -> bool:
+    """Whether any command of the act goes to a person with sudo before it."""
+    return any(_sudo_at_a_terminal(act, argv) for argv in act.commands)
+
+
 def _terminal_line(act: ActDescription) -> str:
     """The act's command line as a person types it at a terminal: pkm's --yes
-    dropped (a person there answers pkm's own pause), and sudo on every command
-    when the act runs as root, on none when it runs on the person's own
-    manager, and none before a command that acts on the account itself (a
-    --user command)."""
+    dropped (a person there answers pkm's own pause), and sudo before each
+    command that needs root by its own classification when the act runs as
+    root (_sudo_at_a_terminal): none when it runs on the person's own manager,
+    none before a read such as `systemctl --failed`, and none before a command
+    that acts on the account itself (a --user command)."""
     lines = []
     for argv in act.commands:
         words = [w for w in argv
                  if not (os.path.basename(argv[0]) == "pkm" and w == "--yes")]
         line = shlex.join(words)
-        lines.append(f"sudo {line}"
-                     if act.root and not _runs_as_the_account(line) else line)
+        lines.append(f"sudo {line}" if _sudo_at_a_terminal(act, words)
+                     else line)
     return " && ".join(lines)
 
 
@@ -995,7 +1073,7 @@ def gate_refusal_message(tool_call: "ToolCall", tool_result: "ToolResult",
     if withheld or not command:
         return refusal_without_handoff(tool_call, tool_result,
                                        name_the_call=not withheld)
-    return honest_handoff_message(act.what, command, act.root,
+    return honest_handoff_message(act.what, command, terminal_needs_root(act),
                                   outcome=getattr(tool_result, "outcome", "") or "")
 
 
