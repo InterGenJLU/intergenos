@@ -694,6 +694,10 @@ class WikiRetrieval:
         # last written (see _PROGRESS_SAVE_INTERVAL_S).
         self._saved_count = 0
         self._last_progress_save = 0.0
+        # What the start found on disk, in words: carried on every grounding
+        # record (see _index_record), so a refused cache is never visible
+        # only in a log line nobody reads beside the turn.
+        self._cache_at_start = "not consulted"
         self._embed_failed_logged = False
         self._build_index()
 
@@ -770,7 +774,9 @@ class WikiRetrieval:
         """Say why a cache that is present is not used, and return False.
 
         A WARNING, whatever the reason: what follows is the corpus embedded
-        again, and keyword-only grounding until it is."""
+        again, and keyword-only grounding until it is. The same words are kept
+        for the grounding record."""
+        self._cache_at_start = f"not read: {reason}"
         logger.warning("wiki-retrieval: index cache not read: %s; embedding "
                        "the corpus", reason)
         return False
@@ -794,13 +800,17 @@ class WikiRetrieval:
         is embedded from scratch. No cache at all is the ordinary first start
         and is said at INFO. Nothing world-writable is read."""
         if self._cache_dir is None:
+            self._cache_at_start = "off: no cache directory is configured"
             return False
         key = self._cache_key()
         if key is None:
+            self._cache_at_start = ("off: the embedding model's identity is "
+                                    "unknown")
             return False
         header_path = self._cache_dir / _CACHE_HEADER_NAME
         vectors_path = self._cache_dir / _CACHE_VECTORS_NAME
         if not header_path.exists() or not vectors_path.exists():
+            self._cache_at_start = "none on disk: the corpus is embedded anew"
             logger.info("wiki-retrieval: no index cache under %s; embedding "
                         "the corpus", self._cache_dir)
             return False
@@ -857,12 +867,17 @@ class WikiRetrieval:
             # A partial index: the passages it lacks are embedded next, from
             # the first of them, within this start's budget and then between
             # turns — never from passage 0 again.
+            self._cache_at_start = (f"resumed: {embedded} of "
+                                    f"{len(self._chunks)} passages from the "
+                                    f"on-disk cache")
             logger.info("wiki-retrieval: index resumed from the on-disk cache: "
                         "%d of %d passage(s) already embedded (key %s…); "
                         "embedding continues from passage %d", embedded,
                         len(self._chunks), key[:12], embedded)
             return False
         self._embeddings = arr
+        self._cache_at_start = (f"loaded: the complete index ({embedded} "
+                                f"passages) from the on-disk cache")
         logger.info("wiki-retrieval: index loaded from the on-disk cache "
                     "(%d passages, key %s…); no embedding request made",
                     arr.shape[0], key[:12])
@@ -1024,6 +1039,25 @@ class WikiRetrieval:
             return
         self._save_cache()
 
+    def _index_record(self) -> dict:
+        """The index a retrieval searched, for the grounding record: how many
+        passages, how many embedded, whether complete, and what the start
+        found on disk. Read from the same state the retrieval uses."""
+        return {"passages": len(self._chunks), "embedded": len(self._vectors),
+                "complete": self._embeddings is not None,
+                "cache_at_start": self._cache_at_start}
+
+    def _fallback_reason(self) -> str:
+        """Why the keyword path serves, in words for the grounding record. A
+        degraded grounding is declared where the grounding is recorded: a
+        reader of the turn must be able to tell an index minutes from
+        complete from a machine that has no embedder at all."""
+        if self._embedder is None:
+            return "no embedder is wired to the index; the keyword path serves"
+        return (f"the semantic index is {len(self._vectors)} of "
+                f"{len(self._chunks)} passages embedded; the keyword path "
+                f"serves until it is complete")
+
     @property
     def available(self) -> bool:
         """True when at least one verified page passage is indexed."""
@@ -1047,9 +1081,12 @@ class WikiRetrieval:
 
         While a turn's decision path is collecting, what the retrieval weighed —
         the backend, the threshold applied, the best candidates with their
-        scores, why the winner was or was not admitted — is left as a note for
-        the caller's retrieval entry (glass.path_note), keyed by the query. It
-        is read from the same pass that decides the hit and decides nothing."""
+        scores, why the winner was or was not admitted, the index it searched
+        (its passages, how many are embedded, what the start found on disk)
+        and, whenever the keyword path serves, the declared reason it does —
+        is left as a note for the caller's retrieval entry (glass.path_note),
+        keyed by the query. It is read from the same pass that decides the hit
+        and decides nothing."""
         explain: "dict | None" = {} if glass.path_active() else None
         hit = self._retrieve(query, threshold, explain)
         if explain is not None:
@@ -1065,10 +1102,14 @@ class WikiRetrieval:
                     "an empty query" if not query
                     else "no verified wiki page is indexed"))
             return None
+        if explain is not None:
+            explain["index"] = self._index_record()
         if self._embeddings is not None:
             idx, score = self._retrieve_embedding(query, explain)
             thr = DEFAULT_THRESHOLD if threshold is None else threshold
         else:
+            if explain is not None:
+                explain["fallback"] = self._fallback_reason()
             idx, score = self._retrieve_keyword(query, explain)
             thr = KEYWORD_THRESHOLD if threshold is None else threshold
         if explain is not None:
@@ -1115,6 +1156,8 @@ class WikiRetrieval:
         if not vectors:
             if explain is not None:
                 explain["backend"] = "keyword (the embedder returned nothing)"
+                explain["fallback"] = ("the embedder returned nothing for this "
+                                       "question; the keyword path served it")
             return self._retrieve_keyword(query, explain)  # embedder went away this turn
         try:
             np = _np()
@@ -1122,6 +1165,8 @@ class WikiRetrieval:
         except (ValueError, TypeError):
             if explain is not None:
                 explain["backend"] = "keyword (the embedding was unreadable)"
+                explain["fallback"] = ("the question's embedding was unreadable; "
+                                       "the keyword path served it")
             return self._retrieve_keyword(query, explain)
         np = _np()
         mat = self._embeddings
