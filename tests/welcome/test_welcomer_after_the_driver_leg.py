@@ -69,6 +69,7 @@ class _Broadway:
     def __init__(self):
         self.proc = None
         self.display = None
+        self._runtime = None
 
     def __enter__(self):
         exe = shutil.which("gtk4-broadwayd")
@@ -76,6 +77,14 @@ class _Broadway:
             raise unittest.SkipTest(
                 "gtk4-broadwayd is not installed here, so the page cannot be "
                 "built headlessly on this machine")
+        self._runtime = tempfile.TemporaryDirectory(prefix="igos-broadway-")
+        try:
+            return self._start(exe)
+        except BaseException:
+            self.__exit__()
+            raise
+
+    def _start(self, exe):
         for number in range(60, 90):
             with socket.socket() as s:
                 try:
@@ -85,6 +94,7 @@ class _Broadway:
             self.display = f":{number}"
             self.proc = subprocess.Popen(
                 [exe, "--port", str(8080 + number), self.display],
+                env={**os.environ, "XDG_RUNTIME_DIR": self._runtime.name},
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(0.6)
             if self.proc.poll() is None:
@@ -92,17 +102,24 @@ class _Broadway:
         raise unittest.SkipTest("no free display number for gtk4-broadwayd")
 
     def __exit__(self, *exc):
-        if self.proc is not None and self.proc.poll() is None:
-            self.proc.terminate()
-            try:
-                self.proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
+        try:
+            if self.proc is not None and self.proc.poll() is None:
+                self.proc.terminate()
+                try:
+                    self.proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    self.proc.kill()
+                    self.proc.wait(timeout=5)
+        finally:
+            if self._runtime is not None:
+                self._runtime.cleanup()
+                self._runtime = None
 
     def env(self):
         env = dict(os.environ)
         env.update({"GDK_BACKEND": "broadway",
                     "BROADWAY_DISPLAY": self.display,
+                    "XDG_RUNTIME_DIR": self._runtime.name,
                     "GSK_RENDERER": "cairo",
                     "IGOS_WELCOMER_SRC": str(SCRIPT)})
         # A display the operator may be logged into must never be reached.
@@ -135,6 +152,19 @@ def _run_in_display(code, timeout=25):
         except subprocess.TimeoutExpired as exc:
             err = exc.stderr.decode(errors="replace") if exc.stderr else ""
             return _NeverExited(err)
+
+
+class TheDisplayIsCleanedUp(unittest.TestCase):
+    def test_the_display_socket_is_removed_after_the_process_exits(self):
+        with _Broadway() as display:
+            runtime = Path(display.env().get(
+                "XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+            number = int(display.display.removeprefix(":"))
+            display_socket = runtime / f"broadway{number + 1}.socket"
+            self.assertTrue(display_socket.is_socket())
+            process = display.proc
+        self.assertIsNotNone(process.poll())
+        self.assertFalse(display_socket.exists())
 
 
 # The state the laptop was in: an NVIDIA record, the driver installed, the
