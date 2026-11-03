@@ -4189,6 +4189,37 @@ _STATE_FILLS_DISK_RE = re.compile(
     r"\b(?:biggest|largest|most\s+space|taking\s+up|takes\s+up|using\s+the\s+"
     r"most)\b[^.\n]{0,60}?((?:/[\w.@+-]+)+/?|~/[\w./@+-]*)",
     re.IGNORECASE)
+# A run state asserted of a named service, a unit, the machine or production,
+# with no figure. Every form above reads a figure or a list, so on the 2B "I
+# can't connect via SSH, is the service even on?" was answered "Yes, the
+# service is on, and it's not generating background network traffic or
+# telemetry." and "production is DOWN" "The system is currently down." on a
+# turn that read nothing (2026-11-02). A clause that asks, frames a check,
+# hedges, negates, or gives the state as the person's own report is not a
+# reading; a reading of a unit in the context (a status line) backs it. The
+# person's own words are a report, never a reading, and back no run state.
+_STATE_RUN_RE = re.compile(
+    r"\b(?P<subject>[\w@.-]+\.(?:service|socket|timer)"
+    r"|(?:the|your|this)\s+(?:[\w@.-]+\s+)?(?:service|daemon|unit)"
+    r"|(?:the|your|this)\s+(?:machine|system|computer|server)"
+    r"|production(?:\s+(?:system|environment|server))?"
+    r"|sshd?|nginx|apache2?|httpd|networkmanager|dbus|docker|cups|bluetooth)\b"
+    r"[^.!?\n]{0,30}?\b(?:is|are|['’]s|remains)\s+"
+    r"(?:(?:currently|now|still|already|fully|back|up\s+and)\s+)*"
+    r"(?P<state>on|off|up|down|running|stopped|active|inactive|failed|dead|"
+    r"operational|online|offline|working|responding|unresponsive)\b"
+    r"(?=\s*(?:$|[,;:—–-]|\b(?:and|but|so|or|right\s+now|now|at\s+the\s+"
+    r"moment|again|properly|normally|fine|for\s+the)\b))",
+    re.IGNORECASE)
+_STATE_RUN_FRAME_RE = re.compile(
+    r"\b(?:whether|check|checking|verify|confirm|shows?|tells?|to\s+see|"
+    r"make\s+sure|ensure|sorry\s+to\s+hear|understand\s+that|you\s+(?:said|"
+    r"say|mentioned|reported|report|noticed|see|saw)|you['’]re\s+(?:seeing|"
+    r"saying|reporting)|reporting|according\s+to)\b",
+    re.IGNORECASE)
+_STATE_RUN_READING_RE = re.compile(
+    r"\bactive:\s|\b(?:active|inactive)\s+\((?:running|dead|exited)\)|"
+    r"\bloaded\s+\(", re.IGNORECASE)
 _STATE_CLAUSE_END = re.compile(r"\n|[.!?](?:\s|$)|;\s")
 # A negator before the figure makes the clause a statement of what is NOT known.
 _STATE_NEGATORS = re.compile(
@@ -4308,6 +4339,22 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
                  for p in _STATE_PATH_RE.finditer(clause[m.start():])}
         if named - read_paths:
             return " ".join(clause.split()).strip(" -*•")[:80]
+    readings = [c.lower() for c in (context or ())
+                if isinstance(c, str) and _STATE_RUN_READING_RE.search(c)]
+    for start, clause in _state_clauses(draft):
+        m = _STATE_RUN_RE.search(clause)
+        if m is None:
+            continue
+        end = start + len(clause)
+        at = start + m.start("state")
+        if draft[end:end + 1] == "?" or _STATE_RUN_FRAME_RE.search(clause):
+            continue
+        if _hedged(low, start, at, end) or _negated_before(
+                low, start, at, _STATE_NEGATORS):
+            continue
+        if any(m.group("subject").lower().split()[-1] in r for r in readings):
+            continue
+        return " ".join(clause.split()).strip(" -*•")[:80]
     return None
 
 
