@@ -1166,17 +1166,22 @@ class WikiRetrieval:
         if explain is not None:
             explain["index"] = self._index_record()
         if self._embeddings is not None:
-            idx, score = self._retrieve_embedding(query, explain)
-            thr = DEFAULT_THRESHOLD if threshold is None else threshold
+            idx, score, keyword_path = self._retrieve_embedding(query, explain)
         else:
             if explain is not None:
                 explain["fallback"] = self._fallback_reason()
             idx, score = self._retrieve_keyword(query, explain)
-            thr = KEYWORD_THRESHOLD if threshold is None else threshold
+            keyword_path = True
+        # The floor is the one on the scale the score was measured on: a
+        # question whose own embedding failed was scored by keyword overlap,
+        # and an overlap fraction is held to the keyword floor, not a cosine's.
+        if threshold is not None:
+            thr = threshold
+        else:
+            thr = KEYWORD_THRESHOLD if keyword_path else DEFAULT_THRESHOLD
         if explain is not None:
             explain.setdefault("backend",
-                               "embedding" if self._embeddings is not None
-                               else "keyword")
+                               "keyword" if keyword_path else "embedding")
             explain.update(chunks=len(self._chunks), threshold=thr,
                            best_score=score)
         if idx is None or score < thr:
@@ -1212,14 +1217,18 @@ class WikiRetrieval:
                 for s, i in scored[:self._EXPLAIN_TOP]]
 
     def _retrieve_embedding(self, query: str, explain: "dict | None" = None
-                            ) -> "tuple[int | None, float]":
+                            ) -> "tuple[int | None, float, bool]":
+        """The embedding match, plus whether the score came from the KEYWORD
+        fallback instead: the caller needs that to hold the score to the floor
+        on its own scale when the question cannot be embedded."""
         vectors = self._embedder([query]) if self._embedder else None
         if not vectors:
             if explain is not None:
                 explain["backend"] = "keyword (the embedder returned nothing)"
                 explain["fallback"] = ("the embedder returned nothing for this "
                                        "question; the keyword path served it")
-            return self._retrieve_keyword(query, explain)  # embedder went away this turn
+            # embedder went away this turn
+            return (*self._retrieve_keyword(query, explain), True)
         try:
             np = _np()
             q = np.asarray(vectors, dtype=np.float32)[0]
@@ -1228,7 +1237,7 @@ class WikiRetrieval:
                 explain["backend"] = "keyword (the embedding was unreadable)"
                 explain["fallback"] = ("the question's embedding was unreadable; "
                                        "the keyword path served it")
-            return self._retrieve_keyword(query, explain)
+            return (*self._retrieve_keyword(query, explain), True)
         np = _np()
         mat = self._embeddings
         sims = (mat @ q) / (np.linalg.norm(mat, axis=1) * np.linalg.norm(q) + 1e-8)
@@ -1237,7 +1246,7 @@ class WikiRetrieval:
             order = np.argsort(-sims, kind="stable")[:self._EXPLAIN_TOP]
             explain["candidates"] = self._candidates(
                 [(float(sims[i]), int(i)) for i in order])
-        return best, float(sims[best])
+        return best, float(sims[best]), False
 
     def _retrieve_keyword(self, query: str, explain: "dict | None" = None
                           ) -> "tuple[int | None, float]":
