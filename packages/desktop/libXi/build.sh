@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# libXi 1.8.2 — X Input extension library
+# libXi 1.8.4 — X Input extension library
 # BLFS 13.0
 
 configure() {

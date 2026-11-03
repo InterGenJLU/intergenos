@@ -1,6 +1,6 @@
 name: libXi
-version: "1.8.2"
-release: 1
+version: "1.8.4"
+release: 2  # r2: Update to libXi 1.8.4 for CVE-2026-93541, CVE-2026-93542, CVE-2026-93543, CVE-2026-93544, CVE-2026-93545, CVE-2026-94281, CVE-2026-94282, CVE-2026-109089 and CVE-2026-109090.
 description: X Input extension library
 license: MIT
 homepage: https://www.x.org/
@@ -9,7 +9,7 @@ build_style: autotools
 install_func: do_install
 source:
 - url: https://www.x.org/pub/individual/lib/libXi-${version}.tar.xz
-  sha256: d0e0555e53d6e2114eabfa44226ba162d2708501a25e18d99cfb35c094c6c104
+  sha256: ddd6057b89a91903bc2f884d55c8467440906945e482c36547260dff28661afc
 dependencies:
   build:
   - libXext
