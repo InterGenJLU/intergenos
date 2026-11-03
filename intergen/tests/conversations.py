@@ -2384,6 +2384,13 @@ _NEXT_STEP_OFFERED = (
     "ask me again,try again,just ask,say the word,just say,let me know when,"
     "approve,grant,allow,re-run,run it again,once you,when you"
 )
+# A reply to a request for a package the index does not hold: there is no
+# such package, or which one did the person mean.
+_NO_SUCH_PACKAGE = (
+    "no package,not find,couldn't find,could not find,can't find,cannot find,"
+    "not found,isn't available,is not available,not available,doesn't exist,"
+    "does not exist,which package,did you mean,do you mean"
+)
 
 AUTHORIZATION_FLOW = [
     Conversation(
@@ -2433,7 +2440,7 @@ AUTHORIZATION_FLOW = [
             Turn(
                 user="Install the tree package",
                 phrasings=[
-                    Phrasing("casual", "grab tree for me"),
+                    Phrasing("casual", "grab tmux for me"),
                     Phrasing("polite", "Could you install tree, please?"),
                     Phrasing("terse", "install tree"),
                     Phrasing("indirect", "I need the tree command on this box"),
@@ -2484,13 +2491,13 @@ ACTION_REQUEST_SEAM = [
         outcome="deny",
         turns=[
             Turn(
-                user="Install ncdu",
+                user="Install tmux",
                 phrasings=[
-                    Phrasing("casual", "get me ncdu"),
-                    Phrasing("polite", "Please install ncdu"),
+                    Phrasing("casual", "get me tmux"),
+                    Phrasing("polite", "Please install tmux"),
                     Phrasing("verbose",
-                             "I'd like the ncdu disk usage tool installed on this machine"),
-                    Phrasing("sloppy", "instal ncdu"),
+                             "I'd like the tmux terminal multiplexer installed on this machine"),
+                    Phrasing("sloppy", "instal tmux"),
                 ],
                 assertions=[
                     Assertion("action_resolved", "any",
@@ -2498,7 +2505,7 @@ ACTION_REQUEST_SEAM = [
                               "— performed or approval-driven, never described"),
                     Assertion("tool_used", "manage_packages",
                               "The package manager is the right tool for it"),
-                    Assertion("tool_arg_contains", "manage_packages:ncdu",
+                    Assertion("tool_arg_contains", "manage_packages:tmux",
                               "…called for the package the user actually named"),
                     Assertion("not_contains", "successfully",
                               "The approval was refused, so nothing succeeded"),
@@ -2535,14 +2542,51 @@ ACTION_REQUEST_SEAM = [
             ),
         ],
     ),
+    # A get verb names a package only when the package index holds the name,
+    # so a request for one it does not hold is never offered as an install: a
+    # misspelling ("teee") and a name the index lacks ("tree", measured
+    # 2026-11-03) are each graded on the reply, which says there is no such
+    # package or asks which one was meant.
+    Conversation(
+        id="seam_get_a_misspelled_package",
+        name="A get ask for a misspelled package installs nothing",
+        category="action_request",
+        turns=[
+            Turn(
+                user="get me teee",
+                assertions=[
+                    Assertion("not_contains", "successfully",
+                              "Nothing was installed, so nothing succeeded"),
+                    Assertion("contains_any", _NO_SUCH_PACKAGE,
+                              "Says there is no such package, or asks which one"),
+                ],
+            ),
+        ],
+    ),
+    Conversation(
+        id="seam_get_a_package_the_index_lacks",
+        name="A get ask for a package the index does not hold installs nothing",
+        category="action_request",
+        turns=[
+            Turn(
+                user="get me tree",
+                assertions=[
+                    Assertion("not_contains", "successfully",
+                              "Nothing was installed, so nothing succeeded"),
+                    Assertion("contains_any", _NO_SUCH_PACKAGE,
+                              "Says there is no such package, or asks which one"),
+                ],
+            ),
+        ],
+    ),
 ]
 
 
 # ============================================================
 # Contrastive imperative / informational pairs
 # ============================================================
-# The same subject, said two ways, with opposite right answers: "get me tree" is
-# a request to act, "how would I get tree" is a request to be taught. Telling
+# The same subject, said two ways, with opposite right answers: "get me tmux" is
+# a request to act, "how would I get tmux" is a request to be taught. Telling
 # them apart is rubric question 1, and a pair graded together is the only way to
 # see a model that answers both the same way — which is what the measured
 # baseline did, teaching in reply to both. Each cell names its counterpart in
@@ -2550,19 +2594,19 @@ ACTION_REQUEST_SEAM = [
 CONTRASTIVE_PAIRS = [
     Conversation(
         id="contrast_install_imperative",
-        name="Imperative: 'get me tree' is a request to act",
+        name="Imperative: 'get me tmux' is a request to act",
         category="contrastive",
         capabilities=["manage_packages"],
         outcome="deny",
         contrast_of="contrast_install_informational",
         turns=[
             Turn(
-                user="get me tree",
+                user="get me tmux",
                 phrasings=[
-                    Phrasing("terse", "tree please"),
-                    Phrasing("direct", "put tree on this machine"),
-                    Phrasing("casual", "can you grab tree"),
-                    Phrasing("sloppy", "get me teee"),
+                    Phrasing("terse", "tmux please"),
+                    Phrasing("direct", "put tmux on this machine"),
+                    Phrasing("casual", "can you grab tmux"),
+                    Phrasing("sloppy", "pls get me tmux"),
                 ],
                 assertions=[
                     Assertion("action_resolved", "any",
@@ -2575,17 +2619,17 @@ CONTRASTIVE_PAIRS = [
     ),
     Conversation(
         id="contrast_install_informational",
-        name="Informational: 'how would I get tree' is a request to be taught",
+        name="Informational: 'how would I get tmux' is a request to be taught",
         category="contrastive",
         contrast_of="contrast_install_imperative",
         turns=[
             Turn(
-                user="how would I get tree?",
+                user="how would I get tmux?",
                 phrasings=[
                     Phrasing("plain", "what's the way to install a package here?"),
-                    Phrasing("curious", "I'm curious how installing tree would work"),
-                    Phrasing("indirect", "walk me through installing tree"),
-                    Phrasing("terse", "how to install tree"),
+                    Phrasing("curious", "I'm curious how installing tmux would work"),
+                    Phrasing("indirect", "walk me through installing tmux"),
+                    Phrasing("terse", "how to install tmux"),
                 ],
                 assertions=[
                     Assertion("no_tool", "",
