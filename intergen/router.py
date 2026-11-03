@@ -10785,6 +10785,28 @@ class ConversationRouter(RouterInterface):
             info = re.search(r"info (?:about |on |for )?(?:the )?([\w.+-]+)", low)
             if info:
                 return {"action": "info", "package": info.group(1)}
+            # A PACKAGE FOR A JOB — "is there a package for compressing files"
+            # asks for the job, and the one-word reader below handed pkm
+            # "compressing". Read ahead of it: two to four words after "package
+            # for", once a leading article and a trailing qualifier ("on linux",
+            # "for this system") are set aside, are the job; a single word ("a
+            # package for linux", "a package for vlc") stays with the reader
+            # below. The job reader further down records a widening backed out
+            # because "for linux" is a QUALIFIER after a program kind ("is there
+            # a note-taking app for linux"); this reads "package for" alone, so
+            # that row never reaches it, and the qualifier it names is the one
+            # set aside here.
+            pkg_job = re.search(r"\bpackage\s+for\s+(.+)",
+                                _without_courtesy(user_input).lower())
+            if pkg_job:
+                job = pkg_job.group(1).strip().rstrip("?.!").strip()
+                job = re.sub(
+                    r"\s+(?:for|on|in|under)\s+(?:gnu/)?(?:linux|intergenos|"
+                    r"(?:this|my|the)\s+(?:system|machine|computer|laptop|pc|os))$",
+                    "", job)
+                job = re.sub(r"^(?:the|a|an)\s+", "", job).strip()
+                if 2 <= len(job.split()) <= 4:
+                    return {"action": "search", "query": job}
             # SEARCH — pull the package NAME out of "is there a package for X" /
             # "package called X" so pkm searches the term, not the whole sentence.
             named = re.search(r"package (?:for|called|named) (?:the |a )?([\w.+-]+)", low)
