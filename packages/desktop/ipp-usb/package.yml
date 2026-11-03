@@ -1,6 +1,6 @@
 name: ipp-usb
 version: "0.9.34"
-release: 1
+release: 2  # r2: co-bump: rebuilt against Go 1.26.10 so the binary carries the toolchain's x509 distrust.
 content_hash: 5cc413527af03667
 description: Daemon that makes an IPP-over-USB printer or scanner reachable as a local network device
 license: BSD-2-Clause

@@ -1,6 +1,6 @@
 name: hugo
 version: "0.125.4"
-release: 1
+release: 2  # r2: co-bump: rebuilt against Go 1.26.10 so the binary carries the toolchain's x509 distrust.
 description: The world's fastest framework for building websites
 license: Apache-2.0
 homepage: https://gohugo.io

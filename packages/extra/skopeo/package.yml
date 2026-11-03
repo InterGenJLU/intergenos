@@ -1,6 +1,6 @@
 name: skopeo
 version: "1.24.0"
-release: 1
+release: 2  # r2: co-bump: rebuilt against Go 1.26.10 so the binary carries the toolchain's x509 distrust.
 description: Inspect, copy and sign container images between registries and stores
 license: Apache-2.0
 homepage: https://github.com/containers/skopeo

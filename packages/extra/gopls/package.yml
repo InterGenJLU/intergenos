@@ -1,6 +1,6 @@
 name: gopls
 version: "0.21.1"
-release: 1
+release: 2  # r2: co-bump: rebuilt against Go 1.26.10 so the binary carries the toolchain's x509 distrust.
 description: The Go language server
 license: BSD-3-Clause
 homepage: https://pkg.go.dev/golang.org/x/tools/gopls

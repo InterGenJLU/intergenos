@@ -1,6 +1,6 @@
 name: caddy
 version: "2.11.3"
-release: 2  # r2: the duplicate systemd daemon-reload is removed from post_install; pkm's canonical systemd-daemon-reload hook owns that operation, is armed by this package's own unit payload, skips a root no manager owns, and records its own result.
+release: 3  # r3: co-bump: rebuilt against Go 1.26.10 so the binary carries the toolchain's x509 distrust.  # r2: the duplicate systemd daemon-reload is removed from post_install; pkm's canonical systemd-daemon-reload hook owns that operation, is armed by this package's own unit payload, skips a root no manager owns, and records its own result.
 content_hash: b03c46657c5a14c0
 description: Modern ACME-aware HTTP/2/3 single-binary web server
 tier: extra

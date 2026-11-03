@@ -1,6 +1,6 @@
 name: podman
 version: "5.8.2"
-release: 1
+release: 2  # r2: co-bump: rebuilt against Go 1.26.10 so the binary carries the toolchain's x509 distrust.
 description: Tool and library for managing OCI containers and pods
 license: Apache-2.0
 homepage: https://podman.io/

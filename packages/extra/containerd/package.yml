@@ -1,6 +1,6 @@
 name: containerd
 version: "2.2.3"
-release: 1
+release: 2  # r2: co-bump: rebuilt against Go 1.26.10 so the binary carries the toolchain's x509 distrust.
 description: Industry-standard container runtime daemon — OCI image + container lifecycle
 license: Apache-2.0
 homepage: https://containerd.io/
