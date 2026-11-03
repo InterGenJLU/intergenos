@@ -201,11 +201,12 @@ class Surface:
         return _unclocked(self.assemblies[0] if self.assemblies else [])
 
 
-# The system prompt ends with the date and the time to the minute, so two
-# requests built either side of a minute differ there and nowhere else (seen
-# once in the enumeration's runs). That one line is compared by its shape.
+# The system prompt carries the date and the time to the minute on a line of
+# its own (its last, unless the route adds context to the prompt after it), so
+# two requests built either side of a minute differ there and nowhere else
+# (seen once in the enumeration's runs). That one line is compared by its shape.
 _CLOCK = re.compile(r"Today is [A-Za-z]+, [A-Za-z]+ \d\d, \d{4}\. "
-                    r"Time: \d{1,2}:\d\d [AP]M\.$")
+                    r"Time: \d{1,2}:\d\d [AP]M\.$", re.MULTILINE)
 
 
 def _unclocked(messages: list[dict]) -> list[dict]:

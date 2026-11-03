@@ -77,8 +77,12 @@ class _FakeLLM:
         self.prompts: list[list[Message]] = []
         self.stream_threads: list[str] = []
 
-    def build_system_messages(self, query_type="general", with_tools=True):
-        return [Message(role=MessageRole.SYSTEM, content="system prompt")]
+    def build_system_messages(self, query_type="general", extra_context="",
+                              with_tools=True):
+        prompt = "system prompt"
+        if extra_context:
+            prompt += f"\n\n{extra_context}"
+        return [Message(role=MessageRole.SYSTEM, content=prompt)]
 
     def stream_with_tools(self, messages, tools=None, image_data=None,
                           max_tokens=None):

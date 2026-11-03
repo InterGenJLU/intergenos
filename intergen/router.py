@@ -13137,22 +13137,25 @@ class ConversationRouter(RouterInterface):
                                    data: str) -> list[Message]:
         """Messages for grounded system-state synthesis (no tools).
 
-        System prompt carries the system_map role+no-fabricate framing; the
-        live data is supplied as a USER context message (least-trust placement —
-        untrusted log/service text never enters the system role) ahead of the
-        user's actual question.
+        System prompt carries the system_map role+no-fabricate framing and
+        the note that the service list is bounded; the live data is supplied
+        as a USER context message (least-trust placement — untrusted
+        log/service text never enters the system role) ahead of the user's
+        actual question.
+
+        The note is part of the ONE system message, never a second one: the
+        9B's chat template refuses a system message anywhere but first, and
+        sent as a second message it made every system-state turn on that lane
+        an HTTP 500 that the person heard as "I didn't quite catch that".
         """
-        messages = self._llm.build_system_messages(query_type="system_map",
-                                                   with_tools=False)
-        messages.append(Message(
-            role=MessageRole.SYSTEM,
-            content=(
+        messages = self._llm.build_system_messages(
+            query_type="system_map", with_tools=False,
+            extra_context=(
                 "The running-service list is bounded. If a service is absent, "
                 "say only that it is not among the visible running services. "
                 "Absence from this list does not establish that the service "
                 "is not running."
-            ),
-        ))
+            ))
         for msg in self._conv.history[-self._max_history:]:
             messages.append(msg)
         messages.append(Message(
