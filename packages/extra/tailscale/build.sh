@@ -41,6 +41,12 @@
 # applies updates of its own, and a control-plane update request is answered
 # "not enabled". Updates arrive with `pkm upgrade tailscale`.
 #
+# LOGS: tailscaled uploads its own logs to Tailscale (log.tailscale.io) unless
+# TS_NO_LOGS_NO_SUPPORT is true. The shipped /etc/default/tailscaled sets it,
+# and the unit's EnvironmentFile hands it to every tailscaled the unit runs:
+# ExecStart, and the ExecStopPost cleanup run, which passes no $FLAGS and
+# starts the log policy before it cleans up.
+#
 # SERVICE PACKAGE (08-adding-packages "Service packages"): tailscaled is a
 # daemon. We ship upstream's own systemd unit (ExecStart=/usr/sbin/tailscaled)
 # as a TRACKED file plus the /etc/default/tailscaled env file it references.
@@ -97,7 +103,8 @@ do_install() {
     install -Dm755 tailscale  "$DESTDIR/usr/bin/tailscale"
     install -Dm755 tailscaled "$DESTDIR/usr/sbin/tailscaled"
 
-    # Daemon env file referenced by EnvironmentFile= in the unit.
+    # Daemon env file referenced by EnvironmentFile= in the unit (log upload
+    # off: see LOGS above).
     # Tailscale 1.102.4 supports TS_DEBUG_FIREWALL_MODE=nftables:
     # https://tailscale.com/docs/features/firewall-mode
     install -Dm644 "$BUILD_DIR/tailscaled.defaults" \

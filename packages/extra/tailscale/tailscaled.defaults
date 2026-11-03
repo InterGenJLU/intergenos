@@ -9,3 +9,11 @@ FLAGS=""
 
 # Use the native nftables firewall backend.
 TS_DEBUG_FIREWALL_MODE=nftables
+
+# Do not upload tailscaled's own logs to Tailscale. tailscaled reads this at
+# every start, the unit's cleanup run after a stop included (that run passes
+# no FLAGS); --no-logs-no-support on the command line sets the same switch.
+# The flag's own help: "this also disables any technical support". On a
+# tailnet that requires logging the node stops with "tailnet requires logging
+# to be enabled"; to send logs, delete this line and restart tailscaled.
+TS_NO_LOGS_NO_SUPPORT=true

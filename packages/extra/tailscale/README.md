@@ -74,6 +74,17 @@ or not the daemon was built with its comment-tolerant reader. It is a configurat
 updater back on a particular machine can change it, and restart
 `tailscaled` for the change to take effect.
 
+## Logs: tailscaled uploads none by default
+
+`tailscaled` uploads its own logs to Tailscale (`log.tailscale.io`) unless
+`TS_NO_LOGS_NO_SUPPORT` is true. The package sets it in `/etc/default/tailscaled`,
+which the unit reads for every `tailscaled` it runs: the daemon, and the cleanup
+run after a stop, which passes no `$FLAGS`. The setting is the one
+`--no-logs-no-support` turns on, and by that flag's own help it "also disables
+any technical support". A tailnet that requires logging stops the node with
+"tailnet requires logging to be enabled"; to send logs, delete the line and
+restart `tailscaled`.
+
 ## Refresh procedure (manual, on demand)
 
 Refresh when `tailscale` ships a new upstream version, or a Go dep needs a
