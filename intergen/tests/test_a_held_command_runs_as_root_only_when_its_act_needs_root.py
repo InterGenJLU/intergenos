@@ -294,7 +294,8 @@ def test_the_card_says_what_the_form_does_and_where_it_runs(row):
     if row["class"] == "held":
         assert act.root is False
         assert sentence == HELD_COMMAND_SENTENCE
-        assert "administrator" not in sentence
+        assert "without administrator rights" in sentence
+        assert "administrator approval" not in sentence
         assert not tier_needs_admin(tier)
     else:
         assert act.root is True
@@ -327,7 +328,7 @@ def test_the_desktop_card_and_the_modal_say_where_the_form_runs(row, monkeypatch
         assert spec[proto.K_NEEDS_PKEXEC] is False
         assert detail.endswith(HELD_COMMAND_SENTENCE)
         assert header.endswith(HELD_COMMAND_SENTENCE)
-        assert "administrator" not in detail + header
+        assert "administrator approval" not in detail + header
     else:
         assert spec[proto.K_NEEDS_PKEXEC] is True
         effect = tier_effect_sentence(ROOT.value)

@@ -330,11 +330,27 @@ def _classify_risk_tier(
 
 #: The sentence a held command that runs in the person's own process carries:
 #: what it can do and why it asks, true of a read held because it can start a
-#: program and of a change to the person's own things alike.
+#: program and of a change to the person's own things alike. It says the
+#: command runs without administrator rights, and claims no more: it runs
+#: inside the assistant's sandbox, with less than the person has in a terminal
+#: of their own (a private /tmp, a system call filter).
 HELD_COMMAND_SENTENCE = (
-    "This runs as you, with your normal permissions: it can change your own "
+    "This runs as you, without administrator rights: it can change your own "
     "files or settings, or start a program its options or settings name, so it "
     "asks you first.")
+
+#: The footer of a card whose act needs no administrator (tier_needs_admin
+#: false), and of one whose act does.
+USER_CARD_FOOTER = "This runs without administrator rights — no password needed."
+ADMIN_CARD_FOOTER = ("When you approve, InterGenOS will ask for your administrator "
+                     "password before anything runs.")
+
+
+def card_footer(tier: "ToolRiskTier") -> str:
+    """The review card's footer for a computed tier: the administrator prompt
+    up front when the act needs one, and otherwise that it runs without
+    administrator rights."""
+    return ADMIN_CARD_FOOTER if tier_needs_admin(tier) else USER_CARD_FOOTER
 
 
 def classification_sentence(tier: "ToolRiskTier", tool_name: str = "") -> str:

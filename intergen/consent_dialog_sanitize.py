@@ -153,7 +153,7 @@ _TIER_EFFECT_UNKNOWN = (
 # of intergen at import; a test holds the two equal.
 _TOOL_TIER_EFFECT = {
     ("run_command", "user_scope_state_changing"):
-        "This runs as you, with your normal permissions: it can change your "
+        "This runs as you, without administrator rights: it can change your "
         "own files or settings, or start a program its options or settings "
         "name, so it asks you first.",
 }

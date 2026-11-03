@@ -4331,20 +4331,13 @@ class WebServer:
         # changing" label); `footer` states the polkit boundary up front on every
         # card. The card is a trust surface: it shows what was actually
         # classified, and the administrator prompt is the real authorization.
-        from intergen.tool_registry import (
-            classification_sentence, tier_needs_admin,
-        )
+        from intergen.tool_registry import card_footer, classification_sentence
         card_what, card_command = self._card_action_description(tool_call)
         card = {
             "what": card_what,
             "command": card_command,
             "classification": classification_sentence(risk_tier, tool_call.name),
-            "footer": (
-                "When you approve, InterGenOS will ask for your administrator "
-                "password before anything runs."
-                if tier_needs_admin(risk_tier)
-                else "This runs with your normal permissions — no password needed."
-            ),
+            "footer": card_footer(risk_tier),
             "actions": ["approve", "deny"],
         }
         # The registry-driven bridge passes the full DispatchDecision so any

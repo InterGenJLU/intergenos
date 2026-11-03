@@ -138,7 +138,7 @@ argv, one per command, joined with `&&`.
   `run_command` holds for consent (a read that can start a program its
   options or configuration name, or a change to the person's own files,
   repositories or processes) runs in the person's own process behind a card
-  that says so: it runs as them, with their normal permissions, and why it
+  that says so: it runs as them, without administrator rights, and why it
   asks. Only an act that is root's own (the system's packages, units,
   interfaces, journal, clock or hostname, ownership given away, another
   account's processes, the system's site-packages, or attaching to a process
@@ -384,3 +384,4 @@ tools.
 | 2026-11-03 | §5 and §8: a held command runs as root only when its act needs root; every other held command runs in the person's own process behind a card that says it runs as them and why it asks, and the root side refuses one that reaches it. |
 | 2026-11-03 | §5: the assistant's /tmp and /var/tmp are its own (`PrivateTmp=yes`), so a call naming a path under either is refused before any card in words that say so: any word of a command, and the path of `read_file`, `analyze_file` and `write_file` while the assistant's /tmp is private. |
 | 2026-11-03 | §8: a command the sandbox stops (signal SYS, read from the manager's own record of its service, which is kept until read) is told as the sandbox's refusal; any other signal is recorded as that signal. |
+| 2026-11-03 | §5: a held command's card, the web card's footer and the fallback modal say it runs without administrator rights. |
