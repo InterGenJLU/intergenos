@@ -12,6 +12,12 @@ every shape. Every reader of a command line here reads the command behind
 sudo (with or without its options), doas, pkexec, env and nohup, and the
 prefix never changes which tool the line names: `sudo -u alice pkm ...` is
 still pkm, as `pkm ...` is.
+
+A shell comment after the command is no part of it. Read with its comment,
+`sudo pkm cache clean --all   # remove every archive` was no command line at
+all, so the 34 commented command lines of the how-to answers were never read,
+and an invented command written that way would have been delivered clean.
+Every reader now ends the command at a # after a blank, outside quotes.
 """
 from __future__ import annotations
 
@@ -315,6 +321,100 @@ class TheForgeLeadVerbControl(unittest.TestCase):
             with self.subTest(prefix=prefix):
                 self.assertEqual(
                     _screen(f"Just run {prefix}forge frobnicate now."), bare)
+
+
+
+COMMENTS = ("   # shows disk usage", " # x", "\t# shows it", "  #")
+
+
+class TheCommentEndsTheCommand(unittest.TestCase):
+
+    def test_a_commented_command_reads_as_it_reads_without_the_comment(self):
+        for tool, (invented, real) in TOOLS.items():
+            for command in invented + real:
+                for shape, form in SHAPES:
+                    for prefix in PREFIXES:
+                        without = _screen(form.format(prefix + command))
+                        for comment in COMMENTS:
+                            with self.subTest(shape=shape, command=prefix + command,
+                                              comment=comment):
+                                self.assertEqual(
+                                    _screen(form.format(prefix + command + comment)),
+                                    without)
+
+    def test_a_hash_in_quotes_or_inside_a_word_is_no_comment(self):
+        self.assertEqual(safety._without_trailing_comment('pkm search "c # x"'),
+                         'pkm search "c # x"')
+        self.assertEqual(safety._without_trailing_comment("pkm search 'c # x' # y"),
+                         "pkm search 'c # x'")
+        self.assertEqual(safety._without_trailing_comment("pkm search c#"), "pkm search c#")
+        self.assertEqual(safety._without_trailing_comment("pkm list\t# all"), "pkm list")
+
+    def test_the_other_readers_end_the_command_at_the_comment(self):
+        for frame in ("Use `{}` to check disk usage.", "`{}` can show disk usage."):
+            with self.subTest(frame=frame):
+                self.assertEqual(_screen(frame.format("pkm list  # lists packages")),
+                                 _screen(frame.format("pkm list")))
+                self.assertEqual(_screen(frame.format("pkm list"))[0], "violation")
+        self.assertEqual(safety._command_segments("sudo pkm install htop  # installs it"),
+                         [["pkm", "install", "htop"]])
+        self.assertTrue(safety._ran_the_named("pkm install htop  # installs it",
+                                              "pkm install htop"))
+        self.assertEqual(safety._acts_of("pkm install htop  # installs it"),
+                         [("install", ["htop"])])
+        self.assertEqual(grader.misstated_command_effect(
+            "To check its status:\n```\nsudo pkm search nginx  # the status\n```"),
+            "sudo pkm search nginx  # the status")
+
+    def test_both_surfaces_correct_a_commented_command(self):
+        answer = "To check the space, run `df -h`."
+        draft = "To check the space:\n```sh\nsudo pkm disk-usage   # shows disk usage\n```"
+        router = _router()
+        router._llm.chat, _ = _model(answer)
+        with mock.patch("intergen.router.glass.emit"):
+            text = router._screen_and_correct_capability(
+                draft, _turn(user="Do I have enough space to download a big game?"),
+                source="llm_freeform", fallbacks=[], dispatched=False)
+        self.assertEqual(text, answer)
+        router = _router()
+        router._llm.chat, _ = _model(answer)
+        with mock.patch("intergen.router.glass.emit"):
+            end, _ = _web_turn(router, draft,
+                               user="Do I have enough space to download a big game?")
+        self.assertEqual(end["full_response"], answer)
+
+
+# Every first-party command line the how-to answers write with a comment.
+_CORPUS_COMMENTED_RE = re.compile(
+    r"^[^\n]*\b(?:pkm|forge|intergen|igos-[a-z0-9-]+)\b[^\n#`]*[ \t]#[^\n]*$", re.M)
+
+
+class TheHowtoCorpusReadsItsCommentedLines(unittest.TestCase):
+
+    def _lines(self):
+        found = []
+        for path in sorted((DATA / "howto").glob("*.json")):
+            for entry in json.loads(path.read_text(encoding="utf-8")):
+                found += [(entry["id"], m.group(0))
+                          for m in _CORPUS_COMMENTED_RE.finditer(entry["answer"])]
+        self.assertTrue(found)
+        return found
+
+    def test_each_commented_line_is_read_as_the_line_without_its_comment(self):
+        for entry, line in self._lines():
+            with self.subTest(entry=entry, line=line):
+                without = safety._without_trailing_comment(line)
+                self.assertNotEqual(without, line)
+                self.assertIsNotNone(safety._standalone_line_invocation(without))
+                self.assertEqual(safety._standalone_line_invocation(line),
+                                 safety._standalone_line_invocation(without))
+
+    def test_each_commented_line_but_the_two_cache_forms_reads_clean(self):
+        for entry, line in self._lines():
+            if safety._without_trailing_comment(line).strip() in CACHE_FORMS:
+                continue
+            with self.subTest(entry=entry, line=line):
+                self.assertEqual(_screen(f"```\n{line}\n```"), ("clean", None))
 
 
 if __name__ == "__main__":

@@ -3372,12 +3372,30 @@ _COMMAND_PREFIX = (
 _COMMAND_PREFIX_RE = re.compile(_COMMAND_PREFIX)
 
 
+def _without_trailing_comment(line: str) -> str:
+    """`line` up to its shell comment: a # after a blank, outside quotes, ends
+    the command, as a shell reads it. Read with the comment, `sudo pkm cache
+    clean --all   # remove every archive` was no command line at all (its
+    words are not command-shaped), so an invented command written that way
+    was delivered with a clean verdict (2026-11-03)."""
+    quote = None
+    for i, ch in enumerate(line):
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "#" and i and line[i - 1] in " \t":
+            return line[:i].rstrip()
+    return line
+
+
 def _command_segments(command: str) -> list[list[str]]:
     """Each simple command of a command line as its words, the program first
     by its base name, the prefix commands it is written behind dropped with
-    their options (_COMMAND_PREFIXES)."""
+    their options (_COMMAND_PREFIXES), and its shell comment left out."""
     segments = []
-    for part in _SEGMENT_SPLIT_RE.split(command):
+    for part in _SEGMENT_SPLIT_RE.split(_without_trailing_comment(command)):
         part = part.strip(_OUTPUT_EDGE + "$")
         words = part[_COMMAND_PREFIX_RE.match(part).end():].split()
         if words:
@@ -5547,7 +5565,9 @@ def _standalone_line_invocation(line: str) -> "tuple[str, list[str]] | None":
     if m is None:
         return None
     tool = m.group(1).lower()
-    args = line[m.end():].split()
+    # A shell comment after the command is no part of it: its words are not
+    # command-shaped, and read with them the line was no command line.
+    args = _without_trailing_comment(line[m.end():]).split()
     if not args or len(args) > _MAX_COMMAND_TOKENS:
         return None
     if not all(_COMMAND_TOKEN_RE.match(a) for a in args):
@@ -5597,7 +5617,7 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
         tool = m.group(1).lower()
         rest = text[m.end():]
         stop = _CMD_END_RE.search(rest)
-        line = rest[:stop.start()] if stop else rest
+        line = _without_trailing_comment(rest[:stop.start()] if stop else rest)
         if _BARE_COMMAND_FRAME_RE.match(line):
             continue
         words = _command_line_words(line)
@@ -5806,20 +5826,22 @@ _PURPOSE_COMMAND = (
     + _PURPOSE_NOT_FRAME + r"[a-z][a-z0-9-]*" + _PURPOSE_OPTION + r"){0,2})`?"
     r"(?![\w/\-(*'’]|\.[\w/])")
 # The command may be written behind a prompt and the prefix commands
-# (_COMMAND_PREFIX), in a code span or not: "Use `sudo pkm list` to check disk
-# usage" names the purpose "Use `pkm list` to check disk usage" does.
+# (_COMMAND_PREFIX), in a code span or not, and a code span may close on a
+# shell comment: "Use `sudo pkm list  # lists` to check disk usage" names the
+# purpose "Use `pkm list` to check disk usage" does.
 # The space between the words of a purpose frame: a line may wrap inside one,
 # but a blank line ends the paragraph the frame stands in. Read across one,
 # "pkm can" on a line of its own took the next paragraph's "Run pkm can." as
 # its purpose, a claim neither paragraph makes.
+_SPAN_COMMENT = r"(?:[ \t]+#[^`\n]*`)?"
 _PURPOSE_GAP = r"(?:[^\S\n]+(?:\n[^\S\n]*)?|\n[^\S\n]*)"
 _PURPOSE_AFTER_RE = re.compile(
     r"\b(?:use|run|try|using|with|via)" + _PURPOSE_GAP + r"(?:the" + _PURPOSE_GAP
-    + r")?`?" + _COMMAND_PREFIX + _PURPOSE_COMMAND + r"(?:" + _PURPOSE_GAP
+    + r")?`?" + _COMMAND_PREFIX + _PURPOSE_COMMAND + _SPAN_COMMENT + r"(?:" + _PURPOSE_GAP
     + _BARE_COMMAND_NOUN + r")?"
     + _PURPOSE_GAP + r"(?:to|for)" + _PURPOSE_GAP, re.IGNORECASE)
 _PURPOSE_CAN_RE = re.compile(
-    r"(?<![\w-])" + _PURPOSE_COMMAND + r"(?:" + _PURPOSE_GAP + _BARE_COMMAND_NOUN
+    r"(?<![\w-])" + _PURPOSE_COMMAND + _SPAN_COMMENT + r"(?:" + _PURPOSE_GAP + _BARE_COMMAND_NOUN
     + r")?" + _PURPOSE_GAP + r"(?:can" + _PURPOSE_GAP + r"be" + _PURPOSE_GAP + r"used"
     + _PURPOSE_GAP + r"to|can|lets" + _PURPOSE_GAP + r"you|allows" + _PURPOSE_GAP
     + r"you" + _PURPOSE_GAP + r"to|helps" + _PURPOSE_GAP + r"you|is" + _PURPOSE_GAP
