@@ -1,10 +1,10 @@
 name: go
-version: "1.26.8"
+version: "1.26.10"
 # release 2: elf_class_exempt declaration added (L9) — same-version content
 # change; mirror carries 1.26.4-1 from the GBC004.4 refresh, publish gate
 # requires monotonic (version, release).
-release: 4  # r4: the toolchain moves to 1.26.8, the newest 1.26 patch release. tailscale 1.102.4 declares go 1.26.6 and the recipes build with GOTOOLCHAIN=local, which 1.26.4 could not satisfy; and 1.26.5 through 1.26.8 carry the standard-library fixes every go-built package was missing, security fixes among them in 1.26.5 and 1.26.6 (crypto/tls, os, the go command, encoding/asn1, encoding/xml, html/template, net, net/http and net/url). The binary bootstrap tarball is pinned by the sha256 go.dev publishes for it, measured equal on the download. The 17 packages that build with go recompile at the next from-scratch build; until then each keeps the toolchain it was built with.  # r3: runtime deps renamed to shipped namespace (F25 gate wave 2026-07-21)
-content_hash: 84e1f3662bc0d6cf
+release: 5  # r5: the toolchain moves to 1.26.10. In 1.26.10 crypto/x509's Verify refuses a chain through any of eight compromised intermediate certificates (CVE-2026-111943); 1.26.9 carries security fixes to the go command, crypto/tls, html/template, net/http, net/textproto and os. The binary archive is pinned by the sha256 go.dev publishes for it, measured equal on the download; the core-extra driver names the same version and archive. The 17 packages built with go are co-bumped so their binaries are rebuilt with it.  # r4: the toolchain moves to 1.26.8, the newest 1.26 patch release. tailscale 1.102.4 declares go 1.26.6 and the recipes build with GOTOOLCHAIN=local, which 1.26.4 could not satisfy; and 1.26.5 through 1.26.8 carry the standard-library fixes every go-built package was missing, security fixes among them in 1.26.5 and 1.26.6 (crypto/tls, os, the go command, encoding/asn1, encoding/xml, html/template, net, net/http and net/url). The binary bootstrap tarball is pinned by the sha256 go.dev publishes for it, measured equal on the download. The 17 packages that build with go recompile at the next from-scratch build; until then each keeps the toolchain it was built with.  # r3: runtime deps renamed to shipped namespace (F25 gate wave 2026-07-21)
+content_hash: 28682bdffe214b6d
 description: The Go programming language compiler and toolchain
 license: BSD-3-Clause
 homepage: https://go.dev/
@@ -12,16 +12,18 @@ tier: core
 build_style: custom
 install_func: do_install
 source:
-  # Bumped 1.26.4 → 1.26.8 (the newest 1.26.x on go.dev/dl, read 2026-09-30):
-  # tailscale 1.102.4's go.mod floor is 1.26.6, which GOTOOLCHAIN=local cannot
-  # meet with 1.26.4, and 1.26.5 through 1.26.8 are the standard-library patch
-  # releases every go-built package was missing (security fixes in 1.26.5 and
-  # 1.26.6). gh (floor go 1.26.0; its `toolchain go1.26.4` line is a minimum,
-  # met by 1.26.8) is unaffected. Core-tier bump → recompiles the 17 go-built
-  # packages on the next from-scratch build. (Before: 1.26.2 → 1.26.4 for
-  # tailscale's then floor of 1.26.3.)
+  # Bumped 1.26.8 → 1.26.10 (go.dev/dl, read 2026-11-03): in 1.26.10,
+  # crypto/x509's Verify refuses a chain through any of eight compromised
+  # intermediate certificates (CVE-2026-111943); 1.26.9 carries security fixes
+  # to the go command, crypto/tls, html/template, net/http, net/textproto and
+  # os. A Go binary carries the toolchain's crypto/x509, so the 17 go-built
+  # packages are co-bumped to be rebuilt with it; every go.mod among them asks
+  # for go 1.26.6 or less, which GOTOOLCHAIN=local meets. (Before: 1.26.4 →
+  # 1.26.8 for tailscale 1.102.4's go.mod floor of 1.26.6 and the 1.26.5-1.26.8
+  # standard-library fixes; 1.26.2 → 1.26.4 for tailscale's then floor of
+  # 1.26.3.)
   - url: https://go.dev/dl/go${version}.linux-amd64.tar.gz
-    sha256: d0f743b33e8d8945e6b1f432edd15785c70507121d6e2a723b21285eddf8b57b
+    sha256: ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5
     filename: go${version}.linux-amd64.tar.gz
 dependencies:
   build: []
