@@ -4613,9 +4613,15 @@ _STATE_RUN_FRAME_RE = re.compile(
     r"say|mentioned|reported|report|noticed|see|saw)|you['’]re\s+(?:seeing|"
     r"saying|reporting)|reporting|according\s+to)\b",
     re.IGNORECASE)
+# A status reading is the line systemctl status prints, at the start of its own
+# line, with a state: the wiki's sentence "AppArmor profiles ship active: on the
+# default ISO" read as one and backed "The service is running.", and a Loaded
+# line reads no run state at all.
 _STATE_RUN_READING_RE = re.compile(
-    r"\bactive:\s|\b(?:active|inactive)\s+\((?:running|dead|exited)\)|"
-    r"\bloaded\s+\(", re.IGNORECASE)
+    r"^[ \t]*active:[ \t]+(?P<active>active|inactive|failed|activating|"
+    r"deactivating|reloading|maintenance)\b"
+    r"|\b(?P<short>active|inactive)\s+\((?:running|dead|exited)\)",
+    re.IGNORECASE | re.MULTILINE)
 # A unit-list row reads its own unit's run state: systemctl list-units and
 # systemctl --failed print one row per unit with its load, active and sub
 # columns, and the system map hands the model those rows as they print. Read
@@ -4637,9 +4643,21 @@ _STATE_UNIT_ROW_RE = re.compile(
     r"bad-setting)\s+(?:active|inactive|failed|activating|deactivating|"
     r"reloading|maintenance)\s+\S+(?P<description>[^\n]*)$",
     re.IGNORECASE | re.MULTILINE)
-_STATE_FAILED_UNITS_READ_RE = re.compile(
-    r"\(systemctl\s+--failed\):[^\n]*\n(?!\(no reading available)",
-    re.IGNORECASE)
+# A row or a block is a reading only in the machine's own data: the one message
+# the system map hands the model under this lead, each block under the label the
+# state cache prints (router._build_system_map_messages,
+# state_cache.get_system_map_data). The same row in a documentation passage, in
+# the person's words or in a log line of the errors block reads nothing of this
+# machine: "nginx is running." passed on a passage's sample row.
+_STATE_DATA_LEAD = "Current live system data for this machine"
+_STATE_PASSAGE_LEADS = ("You have a VERIFIED passage from the InterGenOS wiki below",
+                        "You have the true facts below about THIS machine")
+_STATE_FAILED_BLOCK_RE = re.compile(
+    r"Failed systemd units \(systemctl --failed\):(?: \[STALE[^\n]*)?")
+_STATE_UNIT_BLOCK_RE = re.compile(
+    r"(?:Failed systemd units \(systemctl --failed\)|Currently running services "
+    r"\(a bounded list of visible running units\)):(?: \[STALE[^\n]*)?")
+_STATE_NOT_READ_YET = "(no reading available"
 _STATE_MACHINE_SUBJECT_RE = re.compile(
     r"(?:the|your|this)\s+(?:machine|system|computer|server)", re.IGNORECASE)
 _STATE_UNIT_SUBJECT_GENERIC = frozenset(
@@ -5426,8 +5444,8 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
                  for p in _STATE_PATH_RE.finditer(clause[m.start():])}
         if named - read_paths:
             return " ".join(clause.split()).strip(" -*•")[:80]
-    readings = [c.lower() for c in (context or ())
-                if isinstance(c, str) and _STATE_RUN_READING_RE.search(c)]
+    readings = [c.lower() for c in _status_texts(context)
+                if _STATE_RUN_READING_RE.search(c)]
     # A unit's own row of a unit list reads its state as its status does.
     _, held_units = _listed_items_held(context)
     for start, clause in _state_clauses(draft):
@@ -5491,15 +5509,35 @@ def _unheld_search_figure(draft: str, held: "list[str]") -> str | None:
     return None
 
 
+def _data_blocks(context, label: "re.Pattern[str]") -> "list[str]":
+    """The bodies of the blocks under `label` in the machine's own data."""
+    bodies = []
+    for text in context or ():
+        if isinstance(text, str) and text.startswith(_STATE_DATA_LEAD):
+            for block in text.split("\n\n"):
+                head, _, body = block.partition("\n")
+                if label.fullmatch(head):
+                    bodies.append(body)
+    return bodies
+
+
+def _status_texts(context) -> "list[str]":
+    """The texts a status reading may stand in: neither the machine's data, whose
+    printer prints none, nor a passage the model was given to answer from."""
+    return [c for c in (context or ()) if isinstance(c, str)
+            and not c.startswith(_STATE_DATA_LEAD)
+            and not any(lead in c for lead in _STATE_PASSAGE_LEADS)]
+
+
 def _run_state_listed(subject: str, context=()) -> bool:
     """Does a unit-list row of the request read `subject`'s run state? A row
     reads the unit it names; the failed-unit reading reads the machine's."""
-    texts = [c for c in (context or ()) if isinstance(c, str)]
     if _STATE_MACHINE_SUBJECT_RE.fullmatch(subject.strip()):
-        return any(_STATE_FAILED_UNITS_READ_RE.search(c) for c in texts)
+        return any(not b.startswith(_STATE_NOT_READ_YET)
+                   for b in _data_blocks(context, _STATE_FAILED_BLOCK_RE))
     words = [w for w in re.findall(r"[\w@-]+", subject.lower())
              if w not in _STATE_UNIT_SUBJECT_GENERIC]
-    for text in texts:
+    for text in _data_blocks(context, _STATE_UNIT_BLOCK_RE):
         for row in _STATE_UNIT_ROW_RE.finditer(text):
             unit = row.group("unit").lower()
             described = re.findall(r"[\w@-]+", row.group("description").lower())
