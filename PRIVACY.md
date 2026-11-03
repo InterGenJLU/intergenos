@@ -1,6 +1,6 @@
 # InterGenOS — Privacy Notice
 
-**Effective date:** 2026-05-18 (initial publication)
+**Effective date:** 2026-05-18 (initial publication); revised 2026-11-03
 
 InterGenOS is designed to be a **local-first operating system**. The
 default posture is that nothing leaves your machine without you knowing
@@ -77,16 +77,20 @@ to our mirror like any HTTPS request; (b) **LLM model downloads** from
 the InterGenOS model mirror (with the model author's distribution,
 HuggingFace, as a fallback), which reveal your IP and User-Agent to
 whichever source serves the file; (c) **explicit user-invoked network
-actions** (the InterGen assistant's `web_search`, `weather`, etc.;
-your web browser; any package you install that makes network calls),
+actions** (the InterGen assistant's web searches and the network
+commands you ask it to run; your web browser; any package you install
+that makes network calls),
 which behave according to those tools' own network behavior; and
 (d) the opt-in **Phone-A-Friend (Frontier/Cloud Escalation)**
 feature, which sends conversation content to a cloud AI provider
 that you configure, and only after you consent. There is **no
-telemetry**, no analytics ping, no phone-home, no usage reporting,
-no crash reporting transmitted off your machine, and no shadow
-background traffic. We do not sell, share, or transfer any data we
-do not have.
+telemetry**, no analytics ping, no usage reporting, and no crash
+reporting transmitted off your machine. The few connections the
+system makes on its own are mechanical (keeping the clock right,
+looking up names, and checking that the package mirror can be
+reached when the Welcomer starts), and none of them carries anything
+of yours beyond your machine's network address (§5.6). We do not
+sell, share, or transfer any data we do not have.
 
 The rest of this document is the detail behind that paragraph.
 
@@ -96,11 +100,14 @@ The rest of this document is the detail behind that paragraph.
 
 To establish the baseline before discussing the narrow exceptions:
 
-- **No telemetry.** InterGenOS contains no telemetry component.
-  There is no daemon, service, timer, or scheduled job whose
-  purpose is to report usage, configuration, errors, or any other
-  data to InterGenJLU, InterGen Studios, or any third party. We
-  did not write one and we have not bundled one from an upstream.
+- **No telemetry.** There is no daemon, service, timer, or
+  scheduled job whose purpose is to report usage, configuration,
+  errors, or any other data to InterGenJLU, InterGen Studios, or any
+  third party. We did not write one, and where an upstream program
+  carries a telemetry feature it ships switched off: Firefox's and
+  Thunderbird's are compiled out, the GitHub CLI's (`gh`) is off by
+  default, and the Go toolchain's keeps its counts on your machine
+  unless you run `go telemetry on`.
 
 - **No analytics.** No application installed by default sends
   usage statistics, page-view counts, click-tracking, or
@@ -116,7 +123,10 @@ To establish the baseline before discussing the narrow exceptions:
   updates by contacting an InterGenOS server in the background.
   Updates happen when you run `pkm sync`/`pkm upgrade` (or are
   scheduled by you), at which point the package-mirror exception
-  in §5.1 applies.
+  in §5.1 applies. A daily timer (`pkm-check-updates.timer`)
+  compares your installed packages with the index you last synced,
+  without connecting to anything, so the desktop can tell you when
+  updates are waiting.
 
 - **No crash reporting.** Crashes and errors are written to the
   systemd journal on your machine. They are not transmitted off
@@ -146,13 +156,16 @@ terms, which we do not control.
 
 ## 5. Named exceptions: when data crosses the network
 
-These are the network-crossing points in the system as we ship it.
-Each is a deliberate, documented data flow with a stated purpose.
+These are the points where your data crosses the network in the
+system as we ship it (§5.1-§5.5), each a deliberate, documented data
+flow with a stated purpose, and the mechanical exchanges the system
+makes on its own (§5.6).
 
 ### 5.1 Package downloads to / from the InterGenOS mirror
 
-**What.** When you run `pkm sync` (or the system runs it as part of
-an `pkm install` / `pkm upgrade`), pkm makes HTTPS requests to:
+**What.** When you run `pkm sync`, pkm fetches the signed package
+index, and when you run `pkm install` or `pkm upgrade`, it downloads
+the package archives it needs. Each is an HTTPS request to:
 
 ```
 https://repo.intergenos.org/x86_64/current/InterGenOS.db
@@ -205,12 +218,15 @@ construct one.
 **What.** The InterGen AI assistant is a local-first component
 that runs language-model inference on your machine. The models
 themselves are not bundled with InterGenOS (model weights are
-large and have their own licenses); the InterGen component
-downloads them at first run, **only if you launch InterGen**.
+large and have their own licenses); InterGen downloads them when
+you set it up (the Welcomer's set-up card or `intergen setup`),
+**and only then**.
 
-**Where from.** InterGen fetches Qwen3.5 GGUF model quantizations
-and the nomic-embed-text-v1.5 embedding model from two possible
-sources, tried in order:
+**Where from.** InterGen fetches the GGUF model the signed model
+manifest lists for your hardware's tier (InternVL3.5-2B, Qwen3.5-9B
+or Qwen3.5-35B-A3B), the multimodal projector that model pairs
+with, and the nomic-embed-text-v1.5 embedding model, from two
+possible sources, tried in order:
 
 1. The **InterGenOS model mirror** at `repo.intergenos.org/models`,
    which is the authoritative source and hosts the exact
@@ -228,12 +244,16 @@ model file, your IP address and User-Agent reach whichever source
 serves it.
 
 **Who decides this happens.** You do. InterGen does not auto-launch
-or auto-download at install or at boot in the default configuration.
-The first time you launch InterGen, you will see a confirmation
-prompt before any network access, disclosing (a) the model that will
-be downloaded, (b) the source it will be downloaded from, (c) its
-download size, and (d) the fact that this is a network-crossing
-point. You can decline; if you decline, InterGen does not start.
+or auto-download at install or at boot in the default configuration:
+the installer asks whether to turn it on, and the answer is no unless
+you say yes. Nothing is downloaded until you set InterGen up and
+agree. `intergen setup` first checks that the download sources can be
+reached (a name lookup and a connection to each), then shows the
+model, its download size and the sources in the order it will try
+them, and asks before it downloads; the Welcomer's set-up card states
+the download size and starts only when you click it. If you decline,
+nothing is downloaded, and InterGen still answers basic system
+questions without a model.
 
 Model licensing is declared per model in the signed model manifest,
 and that signed field is what the acceptance gate reads — never a
@@ -253,32 +273,36 @@ fallback serves the file, InterGenJLU is not in the path at all — the
 download is between your machine and HuggingFace. Either way, we do
 not build a download profile and we do not correlate model fetches
 to identify users. You can verify this by inspecting the network
-calls or reading the [InterGen source](packages/ai/intergen/).
+calls or reading the [InterGen source](intergen/).
 
 **Your control.**
-- Decline at the acceptance prompt (InterGen does not start).
+- Decline at the set-up prompt (nothing is downloaded).
 - Decline and uninstall InterGen entirely (`pkm remove intergen`).
-- Run your own model mirror and point InterGen at it (the same
-  self-hosting path described in §5.1).
 - Pre-stage models offline (copy them onto your machine by any means)
-  and tell InterGen to use the pre-staged files via the
-  `INTERGEN_MODEL_PATH` / `INTERGEN_EMBED_MODEL_PATH` settings instead
-  of fetching.
+  and tell InterGen to use the pre-staged files through the
+  `INTERGEN_MODEL_PATH` / `INTERGEN_EMBED_MODEL_PATH` environment
+  variables instead of fetching.
 
 ### 5.3 Explicit user-invoked network actions
 
-**What.** When you ask InterGen to perform an action whose
-implementation requires the network — for example,
-`web_search`, `weather`, `fetch`, browsing the web in your
-browser, sending an email, or any package you install that
-itself makes network calls — that action makes network requests
+**What.** When you ask InterGen for something that needs the
+network — a web search (`web_search`, which sends your search words
+to the search service and fetches the first result's page) or a
+network command such as `ping` or `dig` — or when you browse in your
+web browser, send mail from your mail program, or use any package
+that itself makes network calls, that action makes network requests
 to the relevant third party. **Your action is the trigger.**
+Tailscale, once you turn it on and sign in, also sends its own
+client logs to Tailscale unless you add `--no-logs-no-support` to
+`FLAGS` in `/etc/default/tailscaled`.
 
-**Disclosure.** Each network-using InterGen tool (per
-[`docs/architecture/intergen-provenance-gate-design.md`](docs/architecture/intergen-provenance-gate-design.md))
-is gated by the provenance-and-pkexec dispatcher. Ingress-derived
-network actions surface a user-review modal before execution. Your
-machine talks to those third parties when you ask it to, not
+**Disclosure.** A web search runs when you ask for one, or when you
+accept one the assistant offers. A network command runs without
+asking only when you asked for it directly and nothing from outside
+the machine has been read into the conversation; otherwise the
+assistant asks you first (see
+[`docs/architecture/intergen-provenance-gate-design.md`](docs/architecture/intergen-provenance-gate-design.md)).
+Your machine talks to those third parties when you ask it to, not
 otherwise.
 
 **What we do with it.** Nothing — InterGenJLU is not in the path
@@ -308,7 +332,7 @@ is sent to a third-party AI provider.
 **Off by default; you choose the provider.** No cloud provider is
 configured out of the box, so escalation cannot send anything until you
 deliberately set one up. InterGenOS supports several providers you may
-choose from — for example Claude (Anthropic), Gemini (Google), CoPilot
+choose from — for example Claude (Anthropic), Gemini (Google), Copilot
 (Microsoft), ChatGPT (OpenAI), Grok (xAI), and DeepSeek — and you supply
 your own credentials for whichever you pick. Those credentials are
 stored locally on your machine.
@@ -318,8 +342,9 @@ stored locally on your machine.
 leaves your machine; it shows you what would be sent first. You can
 disable the feature entirely (escalation mode `never`), or change the
 behavior to suit you. The cloud connection is refused over anything but
-an encrypted (TLS) transport, and a security scan on derived content
-blocks any secrets from being forwarded.
+an encrypted (TLS) transport, and a security scan of any further
+content derived from what you approved stops a send that carries a
+secret the scanner recognises.
 
 **Who sees what.** Whatever content you consent to send reaches the
 cloud provider you configured, and that provider's privacy policy
@@ -332,6 +357,33 @@ provider. We do not see, log, or proxy the request.
 - Set escalation mode to `never` to suppress every offer.
 - Review what would be sent before each send, and decline any of them.
 - Choose, change, or remove your provider and credentials at any time.
+
+### 5.6 Mechanical exchanges the system makes on its own
+
+These carry nothing of yours beyond your machine's network address:
+no content, no record of what you do, and no identifier.
+
+- **Time synchronization.** `systemd-timesyncd` keeps the clock right
+  by asking the NTP Pool's public time servers (`0.pool.ntp.org` to
+  `3.pool.ntp.org`) at boot and from time to time after that. It is
+  on by default; `timedatectl set-ntp false` turns it off, and
+  `/etc/systemd/timesyncd.conf` names other servers.
+- **Name lookups.** Every lookup of a name, including those for the
+  exchanges in this section and in §5.1-§5.5, goes to the name server
+  your network hands out, or to the one you choose on the Welcomer's
+  Finding Websites page. If the network names none, `systemd-resolved`
+  falls back to its built-in public servers (Cloudflare, Google and
+  Quad9).
+- **The Welcomer's connection check.** When the Welcomer starts (by
+  itself at login until you have finished it, or when you open it), it
+  looks up `repo.intergenos.org` and opens a connection to it, sending
+  nothing over it, so it can tell you whether downloads will work.
+- **The web browser's own updates.** While Firefox runs, it fetches
+  its certificate-revocation and add-on block lists from Mozilla once
+  a day and checks the connection at `detectportal.firefox.com`;
+  `network.connectivity-service.enabled` in `about:config` turns that
+  check off. Firefox's telemetry, studies and crash reporting are off
+  and locked.
 
 ---
 
@@ -349,10 +401,10 @@ For transparency, the locations are:
 | System and service logs | `/var/log/journal/` (systemd journal) | Bounded by `SystemMaxUse` in `journald.conf` |
 | Shell history | `~/.bash_history` (per user) | Bounded by `HISTSIZE` / `HISTFILESIZE` |
 | Application data | `~/.config/`, `~/.local/share/`, `~/.cache/` (per user) | Per application |
-| InterGen conversation history | `$XDG_DATA_HOME/intergen/sessions/` (per user, one JSON file per session) | Bounded by user-controlled retention setting (default: indefinite until you delete) |
-| InterGen tool-call audit log | `$XDG_STATE_HOME/intergen/tool-dispatch.jsonl` (per user) | Bounded by user-controlled retention; 30-day default per the InterGen dispatcher design |
-| Package install records | `/var/lib/pkm/installed/` and `/var/lib/pkm/database.json` | Retained as long as the package is installed |
-| Package cache | `/var/cache/pkm/` | Cleared by `pkm cache clean`; bounded by user-set cache-size limit |
+| InterGen conversation history | `~/.local/share/intergen/sessions/` (per user, one JSON file per session) | Kept until you delete it; there is no automatic expiry |
+| InterGen tool-call audit log | `$XDG_STATE_HOME/intergen/tool-dispatch.jsonl` (per user) | Rotated daily and kept 30 days (`/etc/logrotate.d/intergen-tool-dispatch`); `intergen tool-log --clear` empties it |
+| Package install records | `/var/lib/igos/pkm.db` (the package database) and `/var/lib/igos/packages/` (one manifest per installed package) | Retained as long as the package is installed |
+| Package cache | `/var/cache/pkm/` | Pruned by `pkm cache clean` (`--keep-current` by default, or `--keep N`, `--all`, `--rollback`); not limited in size |
 | User documents and files | wherever you put them | Per your filesystem usage |
 
 You can read, modify, delete, or back up any of these at any time
@@ -373,10 +425,11 @@ must tell you what personal data we have. Here is the complete
 list of personal data that InterGenJLU as a controller may hold
 about you:
 
-- **If you have made a `pkm sync`/`pkm install` request against
-  our mirror within the access-log retention window:** an entry
-  in our mirror server's access log containing your IP address,
-  the time, and the path requested. We do not link this to a
+- **If you have made a `pkm sync`/`pkm install`/`pkm upgrade`
+  request, or downloaded InterGen's models, from our mirror within
+  the access-log retention window:** an entry in our mirror server's
+  access log containing your IP address, the User-Agent, the time,
+  and the path requested. We do not link this to a
   named individual unless you have separately identified yourself
   to us.
 
@@ -634,7 +687,8 @@ California Privacy Protection Agency (CPPA).
 ## 17. Provenance
 
 This notice was authored 2026-05-18 as the initial privacy notice
-for the InterGenOS v1.0 release.
+for the first public release line, R001, and revised 2026-11-03 to
+name the mechanical exchanges and correct the local data paths.
 
 **License of this document.** This `PRIVACY.md` is licensed
 **CC0-1.0** (public domain dedication) so other projects may adapt
