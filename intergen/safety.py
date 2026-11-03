@@ -4701,6 +4701,18 @@ def _purpose_claim(marker: str | None) -> "tuple[str, str, str] | None":
     return ((m.group(1), m.group(1) + m.group(2), m.group(3)) if m else None)
 
 
+def capability_screen_reason(marker: str | None) -> str:
+    """Why the capability screen marked an answer, for the page: a purpose
+    marker names the command, the purpose judged and the rule it failed; any
+    other marker is a command or option that does not exist."""
+    claim = _purpose_claim(marker)
+    if claim is None:
+        return "the answer named a command or option that does not exist"
+    _tool, command, purpose = claim
+    return (f"the answer named {command} to {purpose}, and no word of that "
+            "purpose is in what the command does: its registry phrase, its "
+            "package words, its stated purpose or its description")
+
 
 def screen_capability_claim(draft: str) -> tuple[str, str | None]:
     """M4 capability gate over the whole first-party command surface.

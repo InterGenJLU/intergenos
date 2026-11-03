@@ -3592,8 +3592,8 @@ class WebServer:
                     full_response = _cap_corrected
                     _cap_outcome = "violation_regenerated"
                     kept_answer_reasons.append(self._rewritten_reason(
-                        ctx, "the answer named a command or option that does "
-                        "not exist", _code_owned))
+                        ctx, safety.capability_screen_reason(_cap_marker),
+                        _code_owned))
                 else:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "capability_screen",
@@ -3601,8 +3601,8 @@ class WebServer:
                     _code_owned.append("capability_screen")
                     _cap_outcome = "violation_regen_failed_fallback"
                     kept_answer_reasons.append(
-                        "the answer named a command or option that does not exist "
-                        "and could not be written again, so a plain statement "
+                        f"{safety.capability_screen_reason(_cap_marker)} and "
+                        "could not be written again, so a plain statement "
                         "replaced it")
                 glass.path_note("screens", screen="capability_screen",
                                 before=_before, after=full_response)
