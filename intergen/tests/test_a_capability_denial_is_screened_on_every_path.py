@@ -120,7 +120,8 @@ class EveryPathRegeneratesTheRecordedDenials(unittest.TestCase):
             with self.subTest(user=user, draft=draft[:40]):
                 text, fallbacks, emit, seen = _console(user, draft, ANSWER)
                 self.assertEqual((text, fallbacks, len(seen)), (ANSWER, [], 1))
-                self.assertIn(fact, seen[0][-1].content)
+                # The corrective is directly ahead of the person's message, which stays last.
+                self.assertIn(fact, seen[0][-2].content)
                 self.assertEqual(
                     [r["verdict"] for r in _rows(emit, "capability_denial_screen")],
                     ["violation_regenerated"])
