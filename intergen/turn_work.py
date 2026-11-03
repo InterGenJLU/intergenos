@@ -22,14 +22,15 @@ code enforces, or None when it sets none.
 The surface that waits binds one TurnWork for its turn (bind), as the turn's
 stop is bound (llm.bind_turn_stop), and reads it from its own thread; the
 marks are written on the worker thread that runs the route, so they are kept
-under a lock. A surface that binds none (the desktop bus, the command line)
-is unaffected: under_way() then marks nothing.
+under a lock. The command line's opt-in bus methods bind the same marks;
+the original desktop bus methods bind none and remain unaffected.
 """
 
 from __future__ import annotations
 
 import contextlib
 import contextvars
+import math
 import threading
 import time
 from dataclasses import dataclass
@@ -76,6 +77,29 @@ class TurnWork:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._marks: list[WorkUnderWay] = []
+        self._accounted_at = time.monotonic()
+        self._bounded_s = 0.0
+
+    def _account(self, now: float) -> None:
+        """Count each interval once, against the innermost part's limit."""
+        mark = self._marks[-1] if self._marks else None
+        if (mark is not None and mark.bound_s is not None
+                and math.isfinite(mark.bound_s) and mark.bound_s >= 0):
+            end = min(now, mark.started + mark.bound_s)
+            self._bounded_s += max(0.0, end - self._accounted_at)
+        self._accounted_at = now
+
+    def snapshot(self) -> tuple[WorkUnderWay | None, float, float]:
+        """The current part, cumulative bounded seconds, and reading time.
+
+        Entry and exit account for short parts between progress updates too.
+        Nested parts count only once; an unbounded part grants no extension.
+        """
+        now = time.monotonic()
+        with self._lock:
+            self._account(now)
+            return (self._marks[-1] if self._marks else None,
+                    self._bounded_s, now)
 
     def current(self) -> WorkUnderWay | None:
         """The innermost part under way, or None when nothing is."""
@@ -86,6 +110,7 @@ class TurnWork:
                bound_s: float | None) -> WorkUnderWay:
         now = time.monotonic()
         with self._lock:
+            self._account(now)
             outer = self._marks[0] if self._marks else None
             mark = WorkUnderWay(
                 tool=tool or (outer.tool if outer is not None else ""),
@@ -98,6 +123,7 @@ class TurnWork:
 
     def _leave(self, mark: WorkUnderWay) -> None:
         with self._lock:
+            self._account(time.monotonic())
             # By identity: two parts begun in the same instant compare equal.
             self._marks = [m for m in self._marks if m is not mark]
 

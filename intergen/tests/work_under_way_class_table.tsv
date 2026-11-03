@@ -19,7 +19,7 @@ part	the synthesis of a tool's result	-	300	HELD: marked by the router around it
 part	a privileged dispatch	-	960	HELD: the registry's wait on the privileged runner (_DISPATCH_WAIT_MAX_SECONDS) replaces the tool's own limit
 surface	the web panel	-	20	FIXED: the deadline is not charged while bounded work is under way; the browser is told what runs at once and every 5 s, inside its 30 s failsafe; a turn queued on the route lock is told what it waits behind and waits no longer than that work's own limit, else its own deadline
 surface	the desktop bus Ask	-	none	OUT: the bus has no route deadline and takes no route lock of the panel's
-surface	the command line	-	320	IN CLASS BY BOUND, NOT THIS LANE: its 320 s wait on the bus is shorter than a screenshot's 300 s capture and 300 s picture check, and its message on expiry asks the person to try again (the delivery's (c))
+surface	the command line	-	320	HELD: opt-in bus progress carries the turn's bounded work; the 320 s working-time wait excludes it and shows one moving line; expiry names the still-running request and its recorded result
 provenance	the keyword dispatch	-	the tool's own	HELD: the registry's mark (D01 of the firing)
 provenance	the semantic dispatch	-	the tool's own	HELD: the registry's mark (D02 of the firing)
 provenance	an accepted offer (a staged action's yes)	-	the tool's own	HELD by reading: the staged run goes through the registry inside route()

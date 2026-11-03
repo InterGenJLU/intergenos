@@ -30,7 +30,6 @@ import json
 import os
 import subprocess
 import sys
-import threading
 from pathlib import Path
 
 from intergen.private_state import (
@@ -38,48 +37,6 @@ from intergen.private_state import (
     private_dir,
     private_write_text,
 )
-
-# Perceived-latency: the synchronous CLI `ask` blocks on the daemon's .Ask
-# (10-20s on the 2B). Show a client-side hop-1 acknowledgment immediately and a
-# hop-2 "still working" nudge if it runs long — to STDERR, and only when
-# interactive, so piped/scripted output stays clean. (The .Ask method is
-# one-shot with no progress channel, so the filler is client-side here.)
-_CLI_SLOW_THRESHOLD_S = 5.0
-
-
-class _AskFillers:
-    """Print hop-1 immediately + a one-shot hop-2 nudge if .Ask runs long.
-    A no-op unless stderr is a TTY and the filler asset is available."""
-
-    def __init__(self) -> None:
-        self._enabled = sys.stderr.isatty()
-        self._picker = None
-        self._stop = threading.Event()
-        self._timer: threading.Thread | None = None
-        if self._enabled:
-            try:
-                from intergen.voice import FillerPicker
-                p = FillerPicker()
-                self._picker = p if p.available else None
-            except Exception:
-                self._picker = None
-
-    def __enter__(self):
-        if self._picker:
-            print(self._picker.hop1(), file=sys.stderr, flush=True)
-            self._timer = threading.Thread(target=self._nudge, daemon=True)
-            self._timer.start()
-        return self
-
-    def _nudge(self) -> None:
-        if self._stop.wait(_CLI_SLOW_THRESHOLD_S):
-            return  # completed before the threshold
-        if self._picker and not self._stop.is_set():
-            print(self._picker.hop2(), file=sys.stderr, flush=True)
-
-    def __exit__(self, *exc) -> None:
-        self._stop.set()
-
 
 def print_usage() -> None:
     print("Usage: intergen <command> [args]")
@@ -144,7 +101,7 @@ INTERGEN_OBJ_PATH = "/com/intergenos/InterGen"
 # client timeout was the G3-6 bug: the call timed out, the CLI mis-read that as
 # "daemon not running", and started a competing direct daemon that just exits as
 # a duplicate. Wait at least as long as the daemon would.
-ASK_TIMEOUT_MS = 320000  # 320s — daemon LLM timeout (300s) + margin
+ASK_TIMEOUT_MS = 320000  # working time; bounded tool work extends this wait
 
 
 def daemon_has_owner() -> bool:
@@ -194,6 +151,9 @@ def try_dbus(method: str, *args: str, timeout_ms: int = 5000,
         from gi.repository import Gio, GLib
 
         bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        if method in ("Ask", "Escalate"):
+            from intergen.bus_progress import call
+            return call(bus, method, args, timeout_ms)
         result = bus.call_sync(
             INTERGEN_BUS_NAME,
             INTERGEN_OBJ_PATH,
@@ -687,7 +647,7 @@ def _report_a_call_that_did_not_complete(what: str, when_running: str,
     if timed_out:
         print("The request may still be running. To see any recorded result "
               "when it finishes, run:", file=sys.stderr)
-        print("  intergen glass --tail 40", file=sys.stderr)
+        print("  intergen glass --json", file=sys.stderr)
 
     print(f"  service state: intergen.service (user) is {state}",
           file=sys.stderr)
@@ -736,10 +696,9 @@ def cmd_ask(message: str, direct: bool = False) -> None:
     talk to it (with a generous timeout) and never spawn a second instance.
     """
     if daemon_has_owner():
-        with _AskFillers():
-            failure: list = []
-            response = try_dbus("Ask", message, timeout_ms=ASK_TIMEOUT_MS,
-                                failure=failure)
+        failure: list = []
+        response = try_dbus("Ask", message, timeout_ms=ASK_TIMEOUT_MS,
+                            failure=failure)
         if response is not None:
             data = _reply_object(response, "the request")
             if not _deliver_answer(data):

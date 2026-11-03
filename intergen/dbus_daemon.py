@@ -78,6 +78,20 @@ INTROSPECTION_XML = f"""
       <arg direction="in" name="message" type="s"/>
       <arg direction="out" name="response" type="s"/>
     </method>
+    <method name="AskWithProgress">
+      <arg direction="in" name="message" type="s"/>
+      <arg direction="in" name="request_id" type="s"/>
+      <arg direction="out" name="response" type="s"/>
+    </method>
+    <method name="EscalateWithProgress">
+      <arg direction="in" name="message" type="s"/>
+      <arg direction="in" name="request_id" type="s"/>
+      <arg direction="out" name="response" type="s"/>
+    </method>
+    <signal name="WorkUnderWay">
+      <arg name="request_id" type="s"/>
+      <arg name="progress" type="s"/>
+    </signal>
     <method name="Status">
       <arg direction="out" name="status" type="s"/>
     </method>
@@ -3183,6 +3197,19 @@ class InterGenDaemon(InterGenDBusInterface):
                             )
                             return
                         response = self.escalate(message)
+                        invocation.return_value(GLib.Variant("(s)", (response,)))
+                    elif method_name in ("AskWithProgress", "EscalateWithProgress"):
+                        message, request_id = parameters.unpack()
+                        if (len(message.encode("utf-8")) > ASK_MESSAGE_MAX_BYTES
+                                or not request_id or len(request_id.encode("utf-8")) > 64):
+                            invocation.return_dbus_error(
+                                "com.intergenos.InterGen.Error",
+                                "Message or request identifier exceeds its limit.")
+                            return
+                        from intergen.bus_progress import serve
+                        operation = self.ask if method_name == "AskWithProgress" else self.escalate
+                        response = serve(lambda: operation(message), connection,
+                                         sender, request_id)
                         invocation.return_value(GLib.Variant("(s)", (response,)))
                     elif method_name == "Status":
                         response = self.status()

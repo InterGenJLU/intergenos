@@ -54,7 +54,7 @@ def _ask(payload: dict | None, cache_dir: Path):
                               return_value=json.dumps(payload)), \
             mock.patch.object(cli, "_last_answer_path",
                               return_value=cache_dir / "last-answer.json"), \
-            mock.patch.object(cli, "_AskFillers", _NoFillers):
+            mock.patch.object(cli, "_AskFillers", _NoFillers, create=True):
         with redirect_stdout(out), redirect_stderr(err):
             try:
                 cli.cmd_ask("how much memory does this machine have?")
