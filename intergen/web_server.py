@@ -3351,6 +3351,68 @@ class WebServer:
                               renderer="tool_content"), None)
             return
 
+        full_response, _draft, _refused, _stream_link, elapsed_ms = (
+            await self._deliver_the_streamed_answer(
+                ctx, turn_id, route_result, user_msg, messages, full_response,
+                tool_results, syntheses, collected_tokens, kept_answer_reasons,
+                _code_owned, loop=loop, stream_started=stream_started, _stream_finish=_stream_finish, refusals_told=refusals_told, tool_schemas=tool_schemas))
+
+        # Cite the verified wiki page the answer was grounded in, as the route
+        # cites it (RC001): last, after the screens, and only when the answer
+        # draws on the passage and its text is the model's. A text served in
+        # place of the model's drew on no page, whatever words it shares.
+        if _handed is not None and _handed.citation:
+            if _code_owned:
+                logger.info(
+                    "wiki citation withheld: the delivered text is a code-owned "
+                    "fallback (%s), not the model's answer",
+                    ", ".join(_code_owned))
+            else:
+                _cited, _support = self._bound(
+                    ctx, self._router._wiki_citation_if_used, full_response,
+                    _handed.citation, _handed.passage, _gen_input)
+                if _cited:
+                    full_response = full_response.rstrip() + "\n\n" + _cited
+                    kept_answer_reasons.append(
+                        "the wiki page the answer drew on was named at the end")
+
+        # THE PHONE-A-FRIEND OFFER, DECIDED WHERE THE ANSWER IS. The verdict
+        # this method starts from was made by route(decide_only=True) before
+        # the answer existed, so it never carries an offer, and stream_end used
+        # to send its empty field: a declined question the regeneration could
+        # not recover was answered here with the steer and no offer, on both
+        # floors (measured 2026-10-21), while the same turn's Ask reply on the
+        # bus carried one. The offer is decided now, after the screens, by the
+        # router's own method from the inputs the router decides it from — the
+        # draft, its confidence, whether the refusal stood, and the question as
+        # it was routed — on the two routes whose answers the router decides it
+        # for; the system map's grounded answer earns none there and none here.
+        # The draft's confidence comes from the gate's verdict read above, as
+        # the router's comes from its own.
+        _offer = None
+        if route_result.source in ("llm_tools", "llm_freeform"):
+            _offer = self._bound(
+                ctx, self._router._maybe_offer, _gen_input, _draft,
+                1.0 if _draft.quality_passed else 0.5, refused=_refused)
+
+        await self._finish_llm_stream(
+            ctx, turn_id, user_msg, route_result, full_response,
+            collected_tokens, tool_calls_made, tool_results,
+            kept_answer_reasons, elapsed_ms, _stream_link, _offer)
+
+    async def _deliver_the_streamed_answer(
+            self, ctx: ConnectionContext, turn_id: str,
+            route_result: RouteResult, user_msg: str,
+            messages: list[Message], full_response: str,
+            tool_results: list[ToolResult], syntheses: list,
+            collected_tokens: list[str], kept_answer_reasons: list[str],
+            _code_owned: list[str], *, loop: asyncio.AbstractEventLoop,
+            stream_started: float, _stream_finish, refusals_told, tool_schemas):
+        """The streamed answer's delivery once the stream has ended: the
+        draft's gate and filler read, the blank-reply net, the M8-2 backstop
+        and the delivery screens, in order. The lists are the turn's own and
+        are added to here. Returns (full_response, _draft, _refused,
+        _stream_link, elapsed_ms)."""
         # The model's own draft, as it came and before any screen below can
         # rewrite it: the phone-a-friend offer is decided from it after the
         # screens, as the router decides it from its own draft. A text answer
@@ -3845,7 +3907,6 @@ class WebServer:
         if _client_text():
             self._bound(ctx, self._router._record_code_owned_delivery,
                         _code_owned, route_result.source)
-        _screens_rewrote = full_response != _screens_read
 
         if full_response == _initial_model_draft and not _code_owned:
             _fit_ctx = glass.bind_context()
@@ -3859,65 +3920,7 @@ class WebServer:
                 kept_answer_reasons.append(
                     "the answer did not address the question's requested "
                     "object and operation, so it was replaced")
-
-        # Cite the verified wiki page the answer was grounded in, as the route
-        # cites it (RC001): last, after the screens, and only when the answer
-        # draws on the passage and its text is the model's. A text served in
-        # place of the model's drew on no page, whatever words it shares.
-        if _handed is not None and _handed.citation:
-            if _code_owned:
-                logger.info(
-                    "wiki citation withheld: the delivered text is a code-owned "
-                    "fallback (%s), not the model's answer",
-                    ", ".join(_code_owned))
-            else:
-                _cited, _support = self._bound(
-                    ctx, self._router._wiki_citation_if_used, full_response,
-                    _handed.citation, _handed.passage, _gen_input)
-                if _cited:
-                    full_response = full_response.rstrip() + "\n\n" + _cited
-                    kept_answer_reasons.append(
-                        "the wiki page the answer drew on was named at the end")
-
-        # THE PHONE-A-FRIEND OFFER, DECIDED WHERE THE ANSWER IS. The verdict
-        # this method starts from was made by route(decide_only=True) before
-        # the answer existed, so it never carries an offer, and stream_end used
-        # to send its empty field: a declined question the regeneration could
-        # not recover was answered here with the steer and no offer, on both
-        # floors (measured 2026-10-21), while the same turn's Ask reply on the
-        # bus carried one. The offer is decided now, after the screens, by the
-        # router's own method from the inputs the router decides it from — the
-        # draft, its confidence, whether the refusal stood, and the question as
-        # it was routed — on the two routes whose answers the router decides it
-        # for; the system map's grounded answer earns none there and none here.
-        # The draft's confidence comes from the gate's verdict read above, as
-        # the router's comes from its own.
-        _offer = None
-        if route_result.source in ("llm_tools", "llm_freeform"):
-            _offer = self._bound(
-                ctx, self._router._maybe_offer, _gen_input, _draft,
-                1.0 if _draft.quality_passed else 0.5, refused=_refused)
-
-        await self._finish_llm_stream(
-            ctx, turn_id, user_msg, route_result, full_response,
-            collected_tokens, tool_calls_made, tool_results,
-            kept_answer_reasons, elapsed_ms, _stream_link, _offer)
-
-    async def _finish_llm_stream(
-        self, ctx: ConnectionContext, turn_id: str, user_msg: str,
-        route_result: RouteResult, full_response: str,
-        collected_tokens: list[str], tool_calls_made: list[ToolCall],
-        tool_results: list[ToolResult], kept_answer_reasons: list[str],
-        elapsed_ms: float, _stream_link: AnswerLinkage, _offer: str | None,
-    ) -> None:
-        """Keep the streamed answer, tool cards, history and trace together."""
-        # M3(i): a prefixed "yes" over a live offer routed this tail; route() left
-        # a one-line reminder on the result to land AFTER the answer.
-        if getattr(route_result, "reoffer_reminder", None):
-            full_response = (full_response.rstrip() + "\n\n"
-                             + route_result.reoffer_reminder)
-            kept_answer_reasons.append(
-                "a reminder about the offer you answered was added at the end")
+        _screens_rewrote = full_response != _screens_read
 
         # WHAT THE DELIVERED TEXT WAS COMPOSED FROM, read after the screens. The
         # streamed path composes `full_response` itself: from the model's
@@ -3952,6 +3955,24 @@ class WebServer:
             source=route_result.source, turn_id=turn_id,
             kept_answer_reasons=kept_answer_reasons,
             substituted_only=not _screens_rewrote)
+
+        return full_response, _draft, _refused, _stream_link, elapsed_ms
+
+    async def _finish_llm_stream(
+        self, ctx: ConnectionContext, turn_id: str, user_msg: str,
+        route_result: RouteResult, full_response: str,
+        collected_tokens: list[str], tool_calls_made: list[ToolCall],
+        tool_results: list[ToolResult], kept_answer_reasons: list[str],
+        elapsed_ms: float, _stream_link: AnswerLinkage, _offer: str | None,
+    ) -> None:
+        """Keep the streamed answer, tool cards, history and trace together."""
+        # M3(i): a prefixed "yes" over a live offer routed this tail; route() left
+        # a one-line reminder on the result to land AFTER the answer.
+        if getattr(route_result, "reoffer_reminder", None):
+            full_response = (full_response.rstrip() + "\n\n"
+                             + route_result.reoffer_reminder)
+            kept_answer_reasons.append(
+                "a reminder about the offer you answered was added at the end")
 
         # The single writer: record the DELIVERED answer in the router's
         # model-facing buffer — the same list the transcript pane and the

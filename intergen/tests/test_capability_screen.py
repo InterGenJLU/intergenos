@@ -221,7 +221,9 @@ class WebPathParity(unittest.TestCase):
     def test_web_stream_uses_shared_gate_and_verdicts(self) -> None:
         from intergen import web_server
         from intergen.router import ConversationRouter
-        src = inspect.getsource(web_server.WebServer._stream_llm_response)
+        # The streamed answer's delivery screens live in the method the
+        # streamer calls once its stream has ended.
+        src = inspect.getsource(web_server.WebServer._deliver_the_streamed_answer)
         self.assertIn("screen_capability_claim", src)
         # the three verdicts + both degraded outcome strings + the one chooser
         # both paths take the screen's texts from
