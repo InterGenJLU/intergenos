@@ -604,5 +604,24 @@ class TheFixReadsNoTier(unittest.TestCase):
                 self.assertEqual(seen_args, {repr(args)})
 
 
+class ACellLeavesTheGlassItFound(unittest.TestCase):
+    """A cell that points the glass at its own scratch directory gives the
+    state directory, the glass override and the glass itself back when it
+    ends. Left pointed at a directory the cell has removed, every later glass
+    write in the same process went to it."""
+
+    def test_the_state_directory_and_the_glass_are_restored(self) -> None:
+        def held():
+            return (os.environ.get("XDG_STATE_HOME"), os.environ.get("INTERGEN_GLASS"), glass._glass)
+
+        before = held()
+        cell = ADecliningCarrierIsDistinguishable("test_a_failed_dispatch_says_so")
+        outcome = unittest.TestResult()
+        cell.run(outcome)
+        self.assertTrue(outcome.wasSuccessful(), outcome.errors + outcome.failures)
+        self.assertEqual(held()[:2], before[:2])
+        self.assertIs(held()[2], before[2])
+
+
 if __name__ == "__main__":
     unittest.main()
