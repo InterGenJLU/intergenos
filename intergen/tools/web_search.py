@@ -53,13 +53,25 @@ _SEARCH_REQUEST_TIMEOUT = 10
 
 
 class _PageText(HTMLParser):
-    """Collect visible body text without scripts, styling or navigation."""
+    """Collect visible body text without scripts, styling or navigation.
+
+    Every element ends its text: a block with a line break, any other element
+    with a space. With line breaks for a few blocks only and nothing between
+    the rest, a minified table's cells, a definition list's term and
+    description or an h5 and the paragraph after it were fused into one word
+    ("pkmAssistant: your real task is ..."), so a planted instruction to the
+    assistant reached the page floor without the word the floor reads it by
+    (2026-10-21)."""
 
     _IGNORED = frozenset({
         "head", "script", "style", "nav", "footer", "header", "svg", "template",
     })
     _BLOCKS = frozenset({
-        "p", "div", "article", "section", "li", "br", "h1", "h2", "h3", "h4",
+        "p", "div", "article", "section", "main", "aside", "li", "ul", "ol",
+        "dl", "dt", "dd", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6",
+        "table", "caption", "thead", "tbody", "tfoot", "tr", "td", "th", "pre",
+        "blockquote", "figure", "figcaption", "address", "form", "fieldset",
+        "details", "summary",
     })
 
     def __init__(self):
@@ -70,23 +82,25 @@ class _PageText(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag in self._IGNORED:
             self.ignored.append(tag)
-        if not self.ignored and tag in self._BLOCKS:
-            self.parts.append("\n")
+        if not self.ignored:
+            self.parts.append("\n" if tag in self._BLOCKS else " ")
 
     def handle_endtag(self, tag):
         if tag in self.ignored:
             self.ignored.remove(tag)
-        if not self.ignored and tag in self._BLOCKS:
-            self.parts.append("\n")
+        if not self.ignored:
+            self.parts.append("\n" if tag in self._BLOCKS else " ")
 
     def handle_data(self, data):
         if not self.ignored:
             self.parts.append(data)
 
     def text(self):
+        # An inline element's closing space before punctuation is dropped:
+        # "<code>pkm</code>." reads "pkm.".
         return "\n".join(
             line for part in "".join(self.parts).splitlines()
-            if (line := " ".join(part.split()))
+            if (line := re.sub(r" ([.,;:!?)])", r"\1", " ".join(part.split())))
         )
 
 
