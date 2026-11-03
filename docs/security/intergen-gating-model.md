@@ -350,6 +350,19 @@ tools.
   An end on SIGSYS reaches the person as the sandbox's refusal of a call that
   ran and was stopped; any other signal is recorded as that signal, never as
   an exit status.
+- **Under the privileged runner the system manager starts the command.** An
+  approved `run_command` that changes the machine runs as root under the
+  privileged runner, and root has no user manager there, so its command starts
+  as a transient service of the system manager instead, with the same
+  hardening, the same credential masks (the files of the account the runner
+  acts for) and the same written environment, root's own (`HOME=/root`), and
+  with the manager sockets of root's runtime directory and of that account's
+  masked as well. The drop-in gate reads the system manager's unit search path
+  over the system bus, and a command that outlives its answer is stopped on the
+  system manager. The system manager itself stays reachable from the command:
+  an approved act such as `systemctl reload` needs it, and every command that
+  reaches the runner was reviewed and authenticated. A start the manager does
+  not make is told as a command that was not run, never as one that failed.
 - **The root side says what it did when it did not succeed.** Only the
   privileged dispatcher's output and exit status cross back to the registry, so
   on every non-zero exit the dispatcher ends its output with one result line of
@@ -385,3 +398,4 @@ tools.
 | 2026-11-03 | §5: the assistant's /tmp and /var/tmp are its own (`PrivateTmp=yes`), so a call naming a path under either is refused before any card in words that say so: any word of a command, and the path of `read_file`, `analyze_file` and `write_file` while the assistant's /tmp is private. |
 | 2026-11-03 | §8: a command the sandbox stops (signal SYS, read from the manager's own record of its service, which is kept until read) is told as the sandbox's refusal; any other signal is recorded as that signal. |
 | 2026-11-03 | §5: a held command's card, the web card's footer and the fallback modal say it runs without administrator rights. |
+| 2026-11-03 | §8 "Under the privileged runner the system manager starts the command": an approved `run_command` under the privileged runner starts as a transient service of the system manager with the same hardening, credential masks and written environment, the manager sockets of root's and the requesting account's runtime directories masked; the drop-in gate reads the system manager's search path; a start the manager does not make is told as a command that was not run. |

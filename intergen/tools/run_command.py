@@ -357,6 +357,23 @@ class RunCommandTool(BaseTool):
                 tool_process.stop_unit(unit)
                 tool_process.service_end(unit)
                 raise
+            launched, stderr = tool_process.read_launch_report(result.stderr, unit)
+            if not launched:
+                # The manager never started the command (under the privileged
+                # runner, systemd-run's start line is absent): told so in the
+                # launcher's own words, never as a run that failed.
+                reason = stderr.strip() or f"systemd-run exited {result.returncode}"
+                log.error("Command not started: %s — %s", command, reason)
+                words = f"the command's process was not started ({reason})"
+                return ToolResult(
+                    call_id="",
+                    name=self.name,
+                    content=f"This command was not run: {words}",
+                    success=False,
+                    executed=False,
+                    outcome="not_started",
+                    refusal=words,
+                )
             # How a service that ended non-zero ended, from the manager's own
             # record (and the failed unit cleared): systemd-run's 1 is the same
             # for a program that exited 1 and one the sandbox stopped.
@@ -366,7 +383,6 @@ class RunCommandTool(BaseTool):
                 # The service's own RuntimeMaxSec ended the command.
                 raise subprocess.TimeoutExpired(argv, timeout)
             stdout = result.stdout
-            stderr = result.stderr
 
             # Truncate if too large
             if len(stdout) > MAX_OUTPUT_BYTES:

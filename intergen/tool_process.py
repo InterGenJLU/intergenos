@@ -16,7 +16,8 @@ Only a boundary around the process answers all of those, because there the
 kernel decides every open.
 
 THE BOUNDARY. Such a process starts as a transient service of the owner's own
-systemd user manager, through the launcher the privileged dispatch already uses
+systemd user manager (of the system manager under the privileged runner, below),
+through the launcher the privileged dispatch already uses
 (systemd-run --user), with InaccessiblePaths= naming the install's two
 credential files (intergen.dispatch_token.SECRET_RELATIVE_PATHS under the owning
 account's home). systemd mounts an inaccessible node over each of them in the
@@ -84,11 +85,36 @@ actually uses, at every launch, and refuses the start, naming the directory
 and the reason, unless every such directory present is root's alone
 (check_unit_dropins).
 
+UNDER THE PRIVILEGED RUNNER THE SYSTEM MANAGER STARTS IT. An approved
+run_command that changes the machine reaches its execute in the privileged
+dispatcher, as root, through pkexec, and root has no user manager there: the
+runner's environment names no runtime directory or session bus,
+user@0.service is not started for a process pkexec starts, and /run/user/0 is
+absent (read on a reference machine), so a --user start could never connect.
+There (under_the_privileged_runner) the command starts as a transient service
+of the system manager instead, systemd-run --system, with the same hardening
+lines, the masks over the credential files of the account the runner acts for
+(PKEXEC_UID's home, as dispatch_token resolves it) and over the manager sockets
+of root's runtime directory and of that account's, and the environment written
+here, root's own as the runner gives it (HOME=/root). The drop-in gate reads the
+system manager's unit search path over the system bus at its fixed path, the
+service joins no namespace (the system manager cannot join a unit of a user
+manager), and a command that outlives its answer is stopped on the system
+manager. The system manager itself stays reachable from the command, as it is
+from any root process whose account owns its private socket: an approved act
+such as systemctl reload needs it, and every command that reaches the runner
+was reviewed and authenticated with an administrator's password, unlike an MCP
+server's tools. systemd-run is not quiet there, so the start line it writes
+once the manager has accepted the service tells a start that failed from a
+command that ran (read_launch_report).
+
 IT FAILS CLOSED. A credential file that is absent cannot be masked, and systemd
 refuses to start a service whose mask it cannot make, so the launcher checks
 first and names the missing file; a credential path that cannot be read at all
 is refused with that reason instead. Nothing is started directly in either case.
-If the user manager cannot be reached, the tool's process does not run.
+If the manager cannot be reached, the tool's process does not run, and under the
+privileged runner a start the system manager did not make is told as a command
+that was not run.
 
 AN OWNER READ INSIDE IS THE NAMESPACE'S. The user namespace the service runs in,
 like the daemon unit's own, maps the account's id and no other, so every file,
@@ -150,6 +176,20 @@ SYSTEMD_RUN = "/usr/bin/systemd-run"
 SYSTEMCTL = "/usr/bin/systemctl"
 BUSCTL = "/usr/bin/busctl"
 ENV = "/usr/bin/env"
+
+#: The system bus, at its fixed path: under the privileged runner the drop-in
+#: gate asks the system manager over it, never at an address the environment
+#: names.
+SYSTEM_BUS_ADDRESS = "unix:path=/run/dbus/system_bus_socket"
+
+#: What systemd-run writes to its standard error when it is not quiet: the start
+#: line, once the manager has accepted the transient service, and the first line
+#: of the summary it writes after the service has ended, followed by the line
+#: naming how the main process ended (systemd 259.1, measured; earlier releases
+#: add "; invocation ID: <id>" to the start line).
+_LAUNCH_STARTED = "Running as unit: "
+_LAUNCH_FINISHED = "Finished with result: "
+_LAUNCH_ENDED = "Main processes terminated with: "
 
 #: The PATH a command is resolved on and runs with: systemd's own default for a
 #: service on a merged /usr, every directory of it root's. The daemon's
@@ -401,16 +441,39 @@ def credential_paths() -> tuple[Path, ...]:
     return dispatch_token.install_secret_paths()
 
 
+def under_the_privileged_runner() -> bool:
+    """Whether this process is the privileged runner's root side, acting for an
+    account: root, with the PKEXEC_UID the runner set (dispatch_token's rule).
+    A tool's process starts as a service of the system manager there."""
+    return dispatch_token._under_the_privileged_runner()
+
+
+def _manager_name(system: bool) -> str:
+    return "system manager" if system else "user manager"
+
+
 def manager_socket_paths() -> tuple[Path, ...]:
     """The sockets through which a process could ask the owner's user manager,
     or any service on the owner's session bus, to act for it.
 
     The account's own runtime directory always, since the environment a
-    command is written points there (tool_environment); then any other the
-    daemon's environment names.
+    command is written points there (tool_environment); under the privileged
+    runner also the runtime directory of the account the runner acts for, whose
+    manager would start a service as that account; then any other the daemon's
+    environment names.
     """
+    runtimes = [f"/run/user/{os.getuid()}"]
+    if under_the_privileged_runner():
+        owner = os.environ["PKEXEC_UID"]
+        if not owner.isdecimal():
+            raise ToolProcessNotStarted(
+                f"PKEXEC_UID {owner!r} is not a uid, so the manager sockets of the "
+                f"account the runner acts for cannot be named and the tool's "
+                f"process was not started")
+        runtimes.append(f"/run/user/{int(owner)}")
+    runtimes.append(os.environ.get("XDG_RUNTIME_DIR"))
     paths: list[Path] = []
-    for runtime in (f"/run/user/{os.getuid()}", os.environ.get("XDG_RUNTIME_DIR")):
+    for runtime in runtimes:
         if not runtime:
             continue
         for path in (Path(runtime, "systemd", "private"), Path(runtime, "bus")):
@@ -532,14 +595,20 @@ def tool_environment() -> dict[str, str]:
 
 
 def unit_search_path() -> list[str]:
-    """The unit search path the user manager uses, asked of the manager itself.
+    """The unit search path of the manager that starts a tool's service, asked
+    of the manager itself.
 
-    Read at every launch from the manager's UnitPath, over the session bus at
-    the account's own runtime directory (never an address the environment
-    names), so a directory added to the path is read as the manager reads it.
-    Raises ToolProcessNotStarted when the manager does not answer.
+    Read at every launch from the manager's UnitPath: the user manager's over
+    the session bus at the account's own runtime directory, or, under the
+    privileged runner, the system manager's over the system bus at its fixed
+    path (never an address the environment names), so a directory added to the
+    path is read as the manager reads it. Raises ToolProcessNotStarted when the
+    manager does not answer.
     """
-    command = [BUSCTL, f"--address=unix:path=/run/user/{os.getuid()}/bus",
+    system = under_the_privileged_runner()
+    address = (SYSTEM_BUS_ADDRESS if system
+               else f"unix:path=/run/user/{os.getuid()}/bus")
+    command = [BUSCTL, f"--address={address}",
                "--json=short", "get-property", "org.freedesktop.systemd1",
                "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",
                "UnitPath"]
@@ -562,9 +631,9 @@ def unit_search_path() -> list[str]:
             return paths
         why = (done.stderr.strip() or f"exit {done.returncode}, no path list")
     raise ToolProcessNotStarted(
-        f"the user manager's unit search path could not be read ({why}), so "
-        f"the drop-ins that would apply to the tool's service are unknown and "
-        f"the tool's process was not started")
+        f"the {_manager_name(system)}'s unit search path could not be read "
+        f"({why}), so the drop-ins that would apply to the tool's service are "
+        f"unknown and the tool's process was not started")
 
 
 def unit_directory_names(unit: str) -> list[str]:
@@ -840,8 +909,12 @@ def check_unit_dropins(unit: str) -> None:
     (_not_root_alone): one the account owns, whatever its mode, or one under a
     directory the account owns, is the account's to fill, and refuses the start,
     named with the reason. One that is root's alone is the administrator's, and
-    is logged.
+    is logged. Under the privileged runner the search path is the system
+    manager's, and the same rule holds there: what an account other than root
+    owns, that account can fill.
     """
+    system = under_the_privileged_runner()
+    who = "an account other than root" if system else "this account"
     for directory in unit_search_path():
         for name in unit_directory_names(unit):
             for suffix in UNIT_DIRECTORY_SUFFIXES:
@@ -862,10 +935,10 @@ def check_unit_dropins(unit: str) -> None:
                             f"tool's process was not started. Outside the sandbox, "
                             f"ls -ld {why.path} in a terminal shows its real owner.")
                     raise ToolProcessNotStarted(
-                        f"{path} is {kind}, in the user manager's unit search path "
-                        f"and applied to the tool's service; {why}, so this account "
-                        f"can change what it holds, and the tool's process was not "
-                        f"started. Remove it if you did not create it.")
+                        f"{path} is {kind}, in the {_manager_name(system)}'s unit "
+                        f"search path and applied to the tool's service; {why}, so "
+                        f"{who} can change what it holds, and the tool's process was "
+                        f"not started. Remove it if you did not create it.")
                 logger.warning(
                     "%s applies to the tool's service; it, every directory above "
                     "it and everything within it are root's alone, so it is read "
@@ -892,6 +965,10 @@ def launch_argv(argv: list[str], *, unit: str,
     Without `collect` the service is started without --collect, so one that
     fails stays loaded with the manager's record of how it ended until its
     caller reads that record and clears it (service_end).
+
+    Under the privileged runner the service is the system manager's
+    (systemd-run --system, not quiet, joining no namespace); everywhere else it
+    is the user manager's, as it always was.
 
     Raises ToolProcessNotStarted when a credential file is absent, cannot be
     read or cannot be named, when the program cannot be named to env, or when
@@ -933,7 +1010,12 @@ def launch_argv(argv: list[str], *, unit: str,
     read_back_link_counts(credentials)
     environment = tool_environment() if write_environment else None
     check_unit_dropins(unit)
-    run = [SYSTEMD_RUN, "--user", "--quiet"]
+    # Under the privileged runner the system manager is the one root reaches,
+    # and systemd-run is not quiet there, so its start line can be read
+    # (read_launch_report).
+    system = under_the_privileged_runner()
+    run = ([SYSTEMD_RUN, "--system"] if system
+           else [SYSTEMD_RUN, "--user", "--quiet"])
     if collect:
         run.append("--collect")
     run += ["--wait", "--pipe", "--same-dir", "--expand-environment=no",
@@ -944,7 +1026,7 @@ def launch_argv(argv: list[str], *, unit: str,
             for p in manager_socket_paths()]
     if runtime_max_sec is not None:
         run.append(f"--property=RuntimeMaxSec={int(runtime_max_sec)}")
-    joined = own_service_unit()
+    joined = None if system else own_service_unit()
     if joined:
         run.append(f"--property=JoinsNamespaceOf={joined}")
     # A name alone: systemd-run takes the value from its own environment, so a
@@ -958,15 +1040,51 @@ def launch_argv(argv: list[str], *, unit: str,
             + list(argv))
 
 
+def read_launch_report(stderr: str, unit: str) -> tuple[bool, str]:
+    """Whether the manager started `unit`, and the command's own standard error.
+
+    Under the privileged runner systemd-run is not quiet (launch_argv). It
+    writes its start line once the manager has accepted the service, and a
+    summary of how the service ended after everything the command wrote. A
+    start that failed has no start line, since nothing ran that could have
+    written one, so its absence is the fact: (False, systemd-run's own words).
+    A command that ran keeps its own output, with the start line and the
+    summary taken out. Everywhere else systemd-run is quiet and the whole of
+    `stderr` is the command's: (True, stderr).
+    """
+    if not under_the_privileged_runner():
+        return True, stderr
+    lines = stderr.split("\n")
+    started = f"{_LAUNCH_STARTED}{unit}"
+    for index, line in enumerate(lines):
+        if line == started or line.startswith(started + "; "):
+            del lines[index]
+            break
+    else:
+        return False, stderr
+    text = "\n".join(lines)
+    at = text.rfind(_LAUNCH_FINISHED)
+    if at != -1 and text[at:].partition("\n")[2].startswith(_LAUNCH_ENDED):
+        # The summary's labels are right-aligned with spaces, and its first line
+        # follows the command's last output directly when that ended without a
+        # newline.
+        while at > 0 and text[at - 1] == " ":
+            at -= 1
+        text = text[:at]
+    return True, text
+
+
 def stop_unit(unit: str) -> None:
     """Stop a tool's service whose waiting client has gone. Best effort, logged.
 
     The service outlives its client by design, so a client that is killed or
-    gives up leaves the service running until it is stopped here.
+    gives up leaves the service running until it is stopped here, on the
+    manager that started it.
     """
+    manager = "--system" if under_the_privileged_runner() else "--user"
     try:
         completed = subprocess.run(
-            [SYSTEMCTL, "--user", "stop", unit],
+            [SYSTEMCTL, manager, "stop", unit],
             capture_output=True, text=True, timeout=CLIENT_GRACE_SECONDS,
             check=False, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as exc:
