@@ -10696,6 +10696,14 @@ class ConversationRouter(RouterInterface):
                     if not pkg:
                         self._referent_gap = "package"
                         return None
+                # A get verb names a package only when the package index holds
+                # the name, asked of the lookup the teach parser makes: "get
+                # started", "give up" and "grab lunch" are package-shaped and
+                # were offered as installs of "started", "up" and "lunch"
+                # (measured 2026-11-03). A name the index does not hold is left
+                # to the stages after this one, never offered.
+                elif not self._package_in_index(pkg):
+                    return None
                 return {"action": "install", "package": pkg}
             # UPDATE / UPGRADE (2026-07-14) — a system-upgrade request
             # ("update this system", "update all my packages", "upgrade
