@@ -47,7 +47,7 @@ from intergen.tests import (
 )
 
 CORRUPT = screened.CORRUPT
-CLEAN = screened.CLEAN
+ANSWERED = "Run `systemctl is-enabled sshd` to see whether it starts at boot."
 QUESTION = "is sshd enabled?"
 TOOL_WORDS = "the tool's own words: sshd is enabled"
 REFUSED_LINE = "came back malformed"
@@ -129,10 +129,12 @@ class AFlaggedTextAnswerMeetsTheFirstRung(_ToolRoute):
         self.assertEqual(self.sink.calls, [["charset_sanity"]])
 
     def test_a_clean_answer_is_served_as_the_model_gave_it(self):
-        """CONTROL"""
+        """CONTROL. The clean answer asserts no state the turn never read: with
+        no tool call, "The sshd service is enabled and running." is a run state
+        nothing read, which the local-state screen regenerates."""
         res = self.ask(screened._Response(screened._text(
-            "The sshd service is ", "enabled and running.")))
-        self.assertEqual(res.text, CLEAN)
+            "Run `systemctl is-enabled sshd` ", "to see whether it starts at boot.")))
+        self.assertEqual(res.text, ANSWERED)
         self.assertEqual((res.answer_linkage.kind, res.answer_linkage.renderer),
                          ("model", "llm_tools_text"))
         self.assertEqual(self.decisions(), [])
