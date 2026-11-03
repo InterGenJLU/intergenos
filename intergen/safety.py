@@ -4574,11 +4574,13 @@ _PURPOSE_MARKER_RE = re.compile(r"^(\S+)((?: [a-z][a-z0-9-]*)*) \(to (.+)\)$")
 # up to date names the registry phrase's "update" ("Run `pkm upgrade --all
 # --yes` to bring everything up to date").
 _UP_TO_DATE_RE = re.compile(r"\bup[\s-]+to[\s-]+date\b", re.IGNORECASE)
-# A purpose whose words after its verb are only words that point back ("Run
-# `pkm upgrade --all --yes` to apply them") names no end of its own: what it
-# points to is named elsewhere, so there is nothing in it to judge.
+# A purpose that only points back, after its verb or with none ("Run `pkm
+# upgrade --all --yes` to apply them", "I'd run `pkm upgrade` for that"),
+# names no end of its own: what it points to is named elsewhere, so there is
+# nothing in it to judge.
 _PURPOSE_POINTS_BACK_RE = re.compile(
-    r"^\S+(?:\s+(?:it|them|this|that|these|those|all|both|again|now))+$",
+    r"^(?:\S+\s+)?(?:it|them|this|that|these|those)"
+    r"(?:\s+(?:it|them|this|that|these|those|all|both|again|now))*$",
     re.IGNORECASE)
 
 
