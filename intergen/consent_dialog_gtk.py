@@ -422,7 +422,7 @@ class _DialogApp(Gtk.Application):
         # never to a reassuring green default (review re-pass note; fail-safe).
         prov = str(s.get(proto.K_PROVENANCE) or "unknown")
         severity, headline, detail = review_risk_copy(
-            prov, s.get(proto.K_RISK_TIER) or None)
+            prov, s.get(proto.K_RISK_TIER) or None, s.get(proto.K_TOOL) or "")
         risk = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         risk.add_css_class("igc-risk")
         risk.add_css_class(f"igc-risk-{severity}")

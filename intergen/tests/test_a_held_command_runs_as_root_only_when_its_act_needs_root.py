@@ -23,15 +23,18 @@ that act needs root.
 * refused-or-free (15): refused before any card, or not held at all.
 
 Every card says what the form does: its command line as it runs, and that it
-runs as the person and why it asks, or that it needs administrator approval.
+runs as the person and why it asks, or that it needs administrator approval —
+the web card, the desktop card and the fallback modal alike.
 Nothing is executed: every tool's execute is a recorder, the privileged dispatch
-a recorder, the token a stand-in, and the review answers through a recorder.
+a recorder, the token a stand-in, the review answers through a recorder, and
+the desktop card's program is a recorder of the request it would be handed.
 """
 
 from __future__ import annotations
 
 import csv
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -39,7 +42,10 @@ from pathlib import Path
 
 import pytest
 
-from intergen import safety, tool_process, tool_registry
+from intergen import (
+    consent_dialog, consent_dialog_proto as proto, review_modal, safety,
+    tool_process, tool_registry)
+from intergen.consent_dialog_sanitize import review_risk_copy, tier_effect_sentence
 from intergen.interfaces.provenance import (
     ConversationTrustState, IngressTracker, Provenance, ToolRiskTier)
 from intergen.interfaces.types import ToolCall, ToolResult
@@ -287,3 +293,44 @@ def test_the_card_says_what_the_form_does_and_where_it_runs(row):
         assert act.root is True
         assert sentence == ADMIN_SENTENCE
         assert tier_needs_admin(tier)
+
+
+@pytest.mark.parametrize("row", BY_CLASS["held"] + BY_CLASS["root"],
+                         ids=_ids(BY_CLASS["held"] + BY_CLASS["root"]))
+def test_the_desktop_card_and_the_modal_say_where_the_form_runs(row, monkeypatch):
+    # The decision the gate produced for the form, the request the daemon hands
+    # the desktop card's program for it, and the copy the card and the fallback
+    # modal show from them.
+    rec = _Recorders(monkeypatch, "deny")
+    rec.run(row["form"], False, Provenance.USER_DIRECT)
+    (decision,) = rec.cards
+    call = ToolCall(name="run_command", arguments={"command": row["form"]},
+                    source_of_request=Provenance.USER_DIRECT)
+    specs = []
+    monkeypatch.setattr(consent_dialog, "_run_dialog",
+                        lambda spec, *a, **k: specs.append(spec))
+    consent_dialog.run_review_dialog(call, decision)
+    (spec,) = specs
+    assert spec[proto.K_HEADLINE] == describe_call(call).what
+    _severity, _headline, detail = review_risk_copy(
+        spec[proto.K_PROVENANCE], spec[proto.K_RISK_TIER] or None,
+        spec[proto.K_TOOL])
+    header = review_modal.review_header(decision, call.name)
+    if row["class"] == "held":
+        assert spec[proto.K_NEEDS_PKEXEC] is False
+        assert detail.endswith(HELD_COMMAND_SENTENCE)
+        assert header.endswith(HELD_COMMAND_SENTENCE)
+        assert "administrator" not in detail + header
+    else:
+        assert spec[proto.K_NEEDS_PKEXEC] is True
+        effect = tier_effect_sentence(ROOT.value)
+        assert detail.endswith(effect) and header.endswith(effect)
+
+
+def test_the_desktop_card_hands_its_risk_copy_the_tool_it_names():
+    # The card's program renders only on a display; its one call of the copy
+    # is read from its source.
+    source = Path(consent_dialog.__file__).with_name(
+        "consent_dialog_gtk.py").read_text(encoding="utf-8")
+    assert re.search(r"review_risk_copy\(\s*prov,\s*s\.get\(proto\.K_RISK_TIER\)"
+                     r" or None,\s*s\.get\(proto\.K_TOOL\)", source)

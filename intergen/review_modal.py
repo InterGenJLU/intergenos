@@ -179,7 +179,7 @@ def _session_active() -> bool:
     return "true" not in result.stdout.lower()
 
 
-def review_header(decision: DispatchDecision) -> str:
+def review_header(decision: DispatchDecision, tool_name: str = "") -> str:
     """The modal's first line: what class of action is being asked about.
 
     Added 2026-08-12. The line was previously the fixed string "InterGen wants
@@ -191,10 +191,11 @@ def review_header(decision: DispatchDecision) -> str:
 
     Both halves are now read off the decision the gate actually produced. An
     unclassified tier keeps the severe wording: a missing classification must
-    never be what softens a prompt.
+    never be what softens a prompt. `tool_name` gives the effect in the tool's
+    own sentence where it has one (a held run_command runs as the person).
     """
     effect = tier_effect_sentence(
-        getattr(getattr(decision, "risk_tier", None), "value", None)
+        getattr(getattr(decision, "risk_tier", None), "value", None), tool_name
     )
     provenance = getattr(decision.effective_provenance, "value", "")
     if provenance == "user_direct":
@@ -297,7 +298,7 @@ def _prompt_review_zenity(
     body = _format_modal_body(
         call, decision, source_attribution, excerpt, reasoning
     )
-    header = review_header(decision)
+    header = review_header(decision, call.name)
     text = f"{header}\n\n{body}"
     argv = [
         zenity, "--text-info",

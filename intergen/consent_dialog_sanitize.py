@@ -145,26 +145,46 @@ _TIER_EFFECT_UNKNOWN = (
     "your system."
 )
 
+# A tool's own sentence where its class's is not true of every call. A held
+# run_command runs in the person's own process, held because it can start a
+# program its options or settings name or change the person's own things: a
+# held read changes nothing by itself. The sentence is the registry's
+# HELD_COMMAND_SENTENCE, spelled out here because this module imports nothing
+# of intergen at import; a test holds the two equal.
+_TOOL_TIER_EFFECT = {
+    ("run_command", "user_scope_state_changing"):
+        "This runs as you, with your normal permissions: it can change your "
+        "own files or settings, or start a program its options or settings "
+        "name, so it asks you first.",
+}
 
-def tier_effect_sentence(risk_tier: object) -> str:
-    """One sentence naming what a class of action does. Unknown → severe."""
+
+def tier_effect_sentence(risk_tier: object, tool_name: object = "") -> str:
+    """One sentence naming what a class of action does. Unknown → severe.
+
+    `tool_name` selects the tool's own sentence where it has one."""
+    sentence = _TOOL_TIER_EFFECT.get((str(tool_name), str(risk_tier)))
+    if sentence is not None:
+        return sentence
     return _TIER_EFFECT.get(str(risk_tier), _TIER_EFFECT_UNKNOWN)
 
 
-def review_risk_copy(provenance: object, risk_tier: object) -> tuple[str, str, str]:
+def review_risk_copy(provenance: object, risk_tier: object,
+                     tool_name: object = "") -> tuple[str, str, str]:
     """(severity, headline, detail) plain-language breakdown for a review gate.
 
     `provenance` answers "who asked for this" and sets the severity; the
     ToolRiskTier value string in `risk_tier` answers "what does it do" and is
-    appended to the detail. Unknown provenance → a generic danger message, and
-    an unknown tier → the severe effect sentence (both fail-safe).
+    appended to the detail, in the tool's own sentence where `tool_name` (the
+    trusted tool name) has one. Unknown provenance → a generic danger message,
+    and an unknown tier → the severe effect sentence (both fail-safe).
 
     risk_tier is REQUIRED rather than defaulted on purpose: a caller that has
     no tier must say so explicitly (pass None) instead of silently getting
     wording that omits the effect.
     """
     p = str(provenance)
-    effect = tier_effect_sentence(risk_tier)
+    effect = tier_effect_sentence(risk_tier, tool_name)
     if p in _REVIEW_RISK:
         severity, headline, detail = _REVIEW_RISK[p]
         return severity, headline, f"{detail} {effect}"
