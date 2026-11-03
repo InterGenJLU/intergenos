@@ -2695,6 +2695,21 @@ _DA_DISK_USAGE_HOME_RE = re.compile(
 _DA_DISK_USAGE_ROOT_RE = re.compile(
     r"\b(?:root|the\s+system|whole\s+(?:disk|drive|system)|this\s+(?:machine|computer|system|box|pc|laptop))\b",
     re.IGNORECASE)
+# A question about the largest FILES, which the consumers (directories) do not
+# answer: "what are the largest files in my home directory" was answered with
+# the largest folders (measured 2026-11-03).
+_DA_DISK_USAGE_FILES_RE = re.compile(
+    r"\b(?:largest|biggest|big|large|huge)\s+(?:\w+\s+)?files?\b"
+    r"|\bfiles?\b[^?]*\b(?:biggest|largest|most\s+(?:space|room|disk))\b",
+    re.IGNORECASE)
+# The one directory a question names: a path ("in ~/Downloads", "under
+# /var/log"), or a folder of the home by its usual name ("my downloads
+# folder"). "/" and "~" alone are the root and home scopes above.
+_DA_DISK_USAGE_PATH_RE = re.compile(r"(?:^|[\s(\"'])(~/[^\s?!,;:\"')]+|/[^\s?!,;:\"')]+)")
+_DA_DISK_USAGE_HOME_DIR_RE = re.compile(
+    r"\b(desktop|documents|downloads|music|pictures|videos)\s+(?:folder|directory|dir)\b"
+    r"|\b(?:my|the)\s+(desktop|documents|downloads|music|pictures|videos)\b",
+    re.IGNORECASE)
 # An ORDINAL question about the conversation itself — "what was my first
 # question to you", "what was the last thing I asked". Answered from the
 # conversation's verbatim transcript, in code. The shipped surface answered it
@@ -6125,8 +6140,20 @@ class ConversationRouter(RouterInterface):
         home = bool(_DA_DISK_USAGE_HOME_RE.search(text))
         root = bool(_DA_DISK_USAGE_ROOT_RE.search(text))
         scope = "home" if home and not root else "root" if root and not home else "both"
+        # A named directory, or the largest files, is one walk of one
+        # directory: the named one, else the home (the root when the question
+        # names only it). "/home" is the home scope already.
+        files = bool(_DA_DISK_USAGE_FILES_RE.search(text))
+        path = _DA_DISK_USAGE_PATH_RE.search(text)
+        folder = _DA_DISK_USAGE_HOME_DIR_RE.search(text)
+        directory = None
+        if path and path.group(1).rstrip("/") not in ("", "~", "/home"):
+            directory = path.group(1)
+        elif folder:
+            directory = "~/" + (folder.group(1) or folder.group(2)).capitalize()
         try:
-            return _disk_usage.answer(scope, budget_s=self._DISK_USAGE_BUDGET_S)
+            return _disk_usage.answer(scope, budget_s=self._DISK_USAGE_BUDGET_S,
+                                      directory=directory, files=files)
         except (OSError, ValueError) as exc:
             glass.emit("decision", "direct_answer", detail={
                 "class": "local", "intent": "disk_usage",
@@ -8497,6 +8524,24 @@ class ConversationRouter(RouterInterface):
                         call_id=tool_result.call_id,
                         renderer=self._synth_renderer(used_llm)),
                 )
+            # A QUESTION ABOUT WHERE THE SPACE WENT, WHICH NO ONE COMMAND ANSWERS.
+            # The selector builds no command for it by design (the answer is a
+            # sorted du or find listing, a pipeline the shell-free executor
+            # refuses), so it was claimed, built nothing and went on to the
+            # model: on the compound path, which does not ask the direct-answer
+            # stage (measured 2026-11-03). The bounded probe that stage answers
+            # from answers it here, in code, with no command run.
+            if (match.tool_name == "run_command" and call is None
+                    and tool_result is None
+                    and getattr(self, "_last_dispatch_decline_reason", None) is None
+                    and _DA_DISK_USAGE_RE.search(user_input)):
+                probed = self._da_disk_usage(user_input)
+                if probed is not None:
+                    self._append_history(user_input, probed)
+                    return RouteResult(
+                        text=probed, source="keyword", handled=True,
+                        answer_linkage=AnswerLinkage(
+                            kind="code", renderer="disk_usage_probe"))
             # THE DISPATCH DID NOT HAPPEN, AND THAT MUST NOT LOOK LIKE SILENCE.
             # _execute_tool_for_intent yields (None, None) when the argument
             # extractor could build nothing — the deliberate fail-safe that stops

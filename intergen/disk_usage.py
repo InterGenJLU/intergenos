@@ -39,6 +39,7 @@ measurement says so in the same sentence.
 
 from __future__ import annotations
 
+import heapq
 import os
 import time
 from collections import deque
@@ -76,6 +77,7 @@ class DiskUsageReport:
     total: int = 0                       # everything measured under root
     complete: bool = True                # False when any directory was not entered
     entries: list[UsageEntry] = field(default_factory=list)   # the largest, capped
+    largest_files: list[UsageEntry] = field(default_factory=list)   # the largest regular files read, capped
     files_scanned: int = 0
     dirs_scanned: int = 0               # directories actually read
     dirs_seen: int = 0                  # directories found (read or not)
@@ -175,6 +177,7 @@ def probe(root: str, *, budget_s: float = DEFAULT_BUDGET_S,
     parent: dict[str, str] = {}
     incomplete: set[str] = set()
     seen_inodes: set[tuple[int, int]] = set()
+    largest: list[tuple[int, str]] = []   # a min-heap of the largest files read, at most max_entries
     queue: deque[tuple[str, int]] = deque([(root, 0)])
     budget_over = False
 
@@ -246,7 +249,12 @@ def probe(root: str, *, budget_s: float = DEFAULT_BUDGET_S,
                     if key in seen_inodes:
                         continue
                     seen_inodes.add(key)
-                add_size(path, _size_of(st, size_kind), False)
+                size = _size_of(st, size_kind)
+                add_size(path, size, False)
+                if len(largest) < max_entries:
+                    heapq.heappush(largest, (size, entry.path))
+                elif max_entries and size > largest[0][0]:
+                    heapq.heapreplace(largest, (size, entry.path))
         if budget_over:
             break
     if budget_over:
@@ -265,6 +273,11 @@ def probe(root: str, *, budget_s: float = DEFAULT_BUDGET_S,
     report.entries = [UsageEntry(path=p, size=sizes[p][0], complete=p not in incomplete,
                                  files=sizes[p][1], dirs=sizes[p][2])
                       for p in candidates[:max_entries]]
+    # The largest regular files the walk read, largest first: each size is the
+    # file's own, so each is complete; a larger one may lie in a directory the
+    # bounds left out, which the report's reasons say.
+    report.largest_files = [UsageEntry(path=p, size=s, complete=True)
+                            for s, p in sorted(largest, key=lambda t: (-t[0], t[1]))]
     report.elapsed_s = clock() - started
     return report
 
@@ -395,15 +408,58 @@ def _tilde(path: str, home: str) -> str:
     return path
 
 
+def answer_under(directory: str, *, files: bool = False, home: str | None = None,
+                 budget_s: float = DEFAULT_BUDGET_S, size_kind: str = "allocated",
+                 depth_limit: int = DEFAULT_DEPTH_LIMIT, max_entries: int = DEFAULT_MAX_ENTRIES,
+                 clock: Callable[[], float] = time.monotonic) -> str:
+    """The answer for ONE directory within ONE budget, from one walk of it:
+    what takes its space, or with ``files`` its largest files. A directory that
+    is not there, or that this account cannot read, is said so."""
+    home = home or os.path.expanduser("~")
+    directory = os.path.abspath(os.path.expanduser(directory))
+    where = _tilde(directory, home)
+    if not os.path.isdir(directory):
+        return f"There is no directory {where} on this machine to measure."
+    report = probe(directory, budget_s=budget_s, depth_limit=depth_limit,
+                   max_entries=max_entries, size_kind=size_kind, clock=clock)
+    if not report.root_readable:
+        return f"{where} could not be read by this account."
+    if files:
+        found = [f"{_tilde(e.path, home)} {human_size(e.size)}" for e in report.largest_files]
+        lines = [f"The largest files under {where}: " + ", ".join(found) + "." if found
+                 else f"No files were found under {where}."]
+        bound = " — so a larger file may lie in a directory not entered."
+    else:
+        lines = [f"{where} holds {_report_size(report)}."]
+        if report.entries:
+            lines.append("The largest in it: " + ", ".join(
+                f"{_tilde(e.path, home)} {_entry_size(e)}" for e in report.entries) + ".")
+        bound = " — so a figure marked 'at least' is a lower bound."
+    reasons = report.reasons()
+    if reasons:
+        lines.append("This measurement is partial — " + "; ".join(reasons) + bound)
+    else:
+        lines.append("This is a complete measurement within the probe's bounds.")
+    return "\n".join(lines)
+
+
 def answer(scope: str = "both", *, home: str | None = None,
            budget_s: float = DEFAULT_BUDGET_S, size_kind: str = "allocated",
            depth_limit: int = DEFAULT_DEPTH_LIMIT, max_entries: int = DEFAULT_MAX_ENTRIES,
-           clock: Callable[[], float] = time.monotonic, root: str = "/") -> str:
+           clock: Callable[[], float] = time.monotonic, root: str = "/",
+           directory: str | None = None, files: bool = False) -> str:
     """The whole answer within ONE budget: the known consumers (a fifth of it),
-    then the root walk and the home walk sharing the rest by scope."""
+    then the root walk and the home walk sharing the rest by scope. A named
+    ``directory``, or a question about the largest ``files``, is one walk of
+    one directory (answer_under): the named one, else the root for the root
+    scope and the home for the others."""
     if scope not in ("both", "root", "home"):
         raise ValueError(f"scope must be both, root or home, not {scope!r}")
     home = home or os.path.expanduser("~")
+    if directory is not None or files:
+        return answer_under(directory or (root if scope == "root" else home), files=files,
+                            home=home, budget_s=budget_s, size_kind=size_kind,
+                            depth_limit=depth_limit, max_entries=max_entries, clock=clock)
     started = clock()
     known = measure_known_consumers(home, budget_s=budget_s * 0.2, size_kind=size_kind,
                                     clock=clock, depth_limit=depth_limit)
