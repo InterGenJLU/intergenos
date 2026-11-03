@@ -1,6 +1,6 @@
 name: gstreamer
-version: "1.28.1"
-release: 1
+version: "1.28.6"
+release: 2  # r2: Update to GStreamer 1.28.6 for CVE-2026-18295, CVE-2026-18296, CVE-2026-18297, CVE-2026-18298, CVE-2026-18299, CVE-2026-73433 and CVE-2026-73434.
 description: GStreamer multimedia framework
 license: LGPL-2.0-or-later
 homepage: https://gstreamer.freedesktop.org/
@@ -9,7 +9,7 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://gstreamer.freedesktop.org/src/gstreamer/gstreamer-${version}.tar.xz
-  sha256: b65e2ffa35bdbf8798cb75c23ffc3d05e484e48346ff7546844ba85217664504
+  sha256: 62b6b9f0ad3147a6dd6420ac64a91180b14e990695bddd353b96041611d052ca
 dependencies:
   build:
   - glib2

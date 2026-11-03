@@ -33,6 +33,7 @@ landed is in the repository README, not here.
 - Update c-ares to 1.34.7 for CVE-2026-33630, CVE-2026-69184 and CVE-2026-69186.
 - Update Composer to 2.10.3 for CVE-2026-59944 and CVE-2026-84361.
 - Update Graphite2 to 1.3.15 for CVE-2026-50593.
+- Update GStreamer to 1.28.6 for CVE-2026-18295, CVE-2026-18296, CVE-2026-18297, CVE-2026-18298, CVE-2026-18299, CVE-2026-73433 and CVE-2026-73434.
 
 ### Changed
 
