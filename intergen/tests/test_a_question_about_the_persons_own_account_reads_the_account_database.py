@@ -186,24 +186,15 @@ class EveryShapeReachesTheAccountRead(_Case):
                 self.assertNotEqual(result.source, "explain")
                 self.assertEqual(self.dispatched, [("run_command", {"command": read})])
 
-    def test_every_arm_of_the_pattern_has_a_shape_in_the_table(self) -> None:
-        pattern = getattr(intents, "OWN_ACCOUNT_PATTERN", None)
-        self.assertIsNotNone(pattern, "intents names no pattern for the class")
-        arms, depth, start = [], 0, 0
-        for i, ch in enumerate(pattern):
-            if ch == "\\":
-                continue
-            if ch == "(" and pattern[i - 1] != "\\":
-                depth += 1
-            elif ch == ")" and pattern[i - 1] != "\\":
-                depth -= 1
-            elif ch == "|" and depth == 0:
-                arms.append(pattern[start:i])
-                start = i + 1
-        arms.append(pattern[start:])
-        for arm in arms:
-            with self.subTest(arm=arm):
-                self.assertTrue(any(re.search(arm, q.lower()) for q, _ in TABLE))
+    def test_every_shape_of_every_arm_has_a_question_in_the_table(self) -> None:
+        arms = getattr(intents, "OWN_ACCOUNT_ARMS", None)
+        self.assertIsNotNone(arms, "intents names no arms for the class")
+        for arm, shapes in arms:
+            for shape in shapes:
+                with self.subTest(arm=arm, shape=shape):
+                    self.assertTrue(any(
+                        (intents.own_account_arm(q) or ("",))[0] == arm
+                        and re.match(shape, q, re.IGNORECASE) for q, _ in TABLE))
 
 
 class TheExplainGateServesNoHowToWhateverTheCorpusScores(_Case):
@@ -269,7 +260,8 @@ class TheToolsResultSaysItIsTheDatabasesRecord(unittest.TestCase):
 class TheAnswerWordsReadTheRecord(unittest.TestCase):
 
     def test_an_account_outside_wheel_and_a_named_group(self) -> None:
-        record = "uid=1001(guest) gid=1001(guest) groups=1001(guest),11(audio)"
+        record = tool_process.with_account_database_fact(
+            "uid=1001(guest) gid=1001(guest) groups=1001(guest),11(audio)")
         synth = ConversationRouter._template_synthesis
         self.assertTrue((synth("am i admin", record, "run_command") or "").startswith("No."))
         self.assertEqual(synth("am i in the audio group", record, "run_command"),

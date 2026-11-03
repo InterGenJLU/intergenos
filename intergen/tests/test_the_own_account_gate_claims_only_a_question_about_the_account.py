@@ -1,0 +1,351 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""The own-account gate claims only a question about the account, and the
+template answers the arm that was asked.
+
+THE DEFECT, read on the tree. intents.OWN_ACCOUNT_PATTERN claimed a sentence by
+the words an arm opens with and read nothing after them, and the selector and
+the template then chose their read and their answer by searching the whole
+sentence for a word (shell, home, the administrators' words, the word before
+"group"). So the code's template answered a different question from the one
+asked, with no model between: "can I sudo without typing a password?" was told
+Yes from the wheel group, on a machine whose sudo asks for one; "do I have root
+on that server?" was told the same; "am I in any group?" was told "No, you are
+not in the any group."; "can I use sudo in a shell script?" was told the login
+shell; "what is my home directory and my shell?" was told the shell alone; "why
+am I in the wheel group?" was told Yes. Asked with "right now" after it, every
+arm went instead to the live-data offer, which told the person the machine
+cannot know its own account database. And the template answered any record it
+was handed: a bare id's, which inside the assistant's sandbox names the
+person's other groups as nogroup, was told "No" for wheel; a group whose name
+the record spells with capitals was told "No" when asked in lower case.
+
+THE RULE these cells hold: every arm is a whole sentence, closed on its object
+(intents.OWN_ACCOUNT_ARMS), with nothing after it but here, on this machine or
+on this computer, now or right now, and the mark that ends it. One function
+(intents.own_account_arm) returns the arm that claims the sentence, from the
+pattern's named groups, and the selector builds its read and the template
+chooses its answer from that arm alone. A named group is the word before
+"group", never a word that picks out no group or judges the person's groups. A
+sentence no arm closes on, a question about two of the arms among them, goes
+where it went before the class had a pattern: the model with its tools, a real
+read or the how-to. A question about two arms that the decomposer splits is
+answered arm by arm. The template answers only from a record the account
+database's read produced (its result carries tool_process.ACCOUNT_DATABASE_FACT),
+with the record's spelling of a group's name.
+
+THE CELLS are crossed per arm: each shape the class is asked in, with ten tails
+that put its object elsewhere or ask something else of it (on github, in a shell
+script, at home, size, history, ...), with the leads that ask why or when
+instead of whether, and with the words that name no group; the 41 phrasings the
+open arms answered with the wrong arm or with a clause dropped. On the other
+side, each shape with the five tails that keep its object here, which the
+template answers with the arm asked. Every cell is a turn through the tree's own
+router, built as the account database's own unit builds it
+(test_a_question_about_the_persons_own_account_reads_the_account_database), one
+router per table and a fresh conversation per cell, with the model stubbed and
+counted.
+"""
+from __future__ import annotations
+
+import re
+import unittest
+from unittest import mock
+
+from intergen import intents, tool_process
+from intergen.router import ConversationRouter
+from intergen.tests.test_a_question_about_the_persons_own_account_reads_the_account_database import (  # noqa: E501
+    ENTRY_READ, ID_READ, _Case, _printed, _truth)
+
+#: The class in the shapes it is asked, each with the arm that asks it.
+ASKED = (
+    ("what groups am I in?", "groups"), ("Which groups am I in", "groups"),
+    ("what groups do I belong to?", "groups"), ("which groups do i belong to", "groups"),
+    ("what groups am I a member of?", "groups"), ("what are my groups?", "groups"),
+    ("list my groups", "groups"), ("show me my groups", "groups"), ("my groups?", "groups"),
+    ("am I in the wheel group?", "named_group"), ("am i in the audio group", "named_group"),
+    ("am I an admin here?", "admin"), ("am I an administrator on this machine?", "admin"),
+    ("am i admin", "admin"), ("do I have admin rights?", "admin"),
+    ("do I have administrator privileges on this computer?", "admin"),
+    ("do I have sudo access?", "admin"), ("can I use sudo?", "admin"),
+    ("am I a sudoer?", "admin"), ("am I in the sudoers file?", "admin"),
+    ("is my account an administrator?", "admin"),
+    ("what shell do I use?", "shell"), ("what is my shell?", "shell"),
+    ("what's my login shell", "shell"), ("which shell am I using?", "shell"),
+    ("what is my default shell", "shell"),
+    ("where is my home?", "home"), ("where is my home directory?", "home"),
+    ("where's my home folder", "home"), ("what is my home directory?", "home"),
+    ("what is my uid?", "uid"), ("what's my user id?", "uid"), ("what uid am I?", "uid"),
+)
+#: Each shape without the place and the mark it was asked with.
+SHAPES = tuple(dict.fromkeys(
+    (re.sub(r"(?:\s+(?:here|on this machine|on this computer))?[?.!]*$", "", q), arm)
+    for q, arm in ASKED))
+#: Tails that put the object somewhere other than this account on this machine,
+#: or ask something else of it.
+FOREIGN = ("on github", "on that server", "on my home network", "in a shell script",
+           "at home", "without a password", "for scripting", "history", "size",
+           "config file")
+#: Tails that keep the object here.
+LOCAL = ("here", "on this machine", "on this computer", "now", "right now")
+#: Leads that ask why or when, of a shape that asks whether.
+LEADS = ("why", "when")
+#: Words in a named group's place that name no group.
+NO_GROUP_NAMED = (
+    "am I in any group?", "am I in a group?", "am I in that group?",
+    "am I part of this group?", "am I in the right group?", "am I in the wrong group?",
+    "am I a member of the correct group?", "am I in some group?",
+    "am I in which group?", "am I in my group?", "am I in the same group?",
+    "am I in the proper group?")
+#: The 41 phrasings the open arms answered with the wrong arm or with a clause
+#: dropped, every one by the code with no model asked; each with the arm it
+#: asks, or None for a question that is not the account's. A group named by its
+#: own word is the named_group arm's, root, sudo and admin among them: the
+#: answer says whether the record lists that group.
+WRONG_ARM = (
+    ("can I use sudo in a shell script?", None),
+    ("can I use sudo from my home directory?", None),
+    ("am I an admin on my home network?", None), ("do I have sudo on my home server?", None),
+    ("what groups am I in at home?", None), ("am I in the shell group?", "named_group"),
+    ("am I an administrator in this shell?", None),
+    ("what's my user id on my home machine?", None), ("am I in any group?", None),
+    ("am I in a group?", None), ("am I in the right group?", None),
+    ("am I in the wrong group?", None), ("am I a member of the correct group?", None),
+    ("am I part of this group?", None), ("am I in that group?", None),
+    ("am I in the root group?", "named_group"), ("am I in the sudo group?", "named_group"),
+    ("am I in the admin group?", "named_group"), ("show me my shell history", None),
+    ("what's my shell prompt?", None), ("what is my shell config file?", None),
+    ("show me my shell aliases", None), ("show me my home folder contents", None),
+    ("what's my home directory size?", None), ("what is my home directory used for?", None),
+    ("what is my user id on github?", None), ("do I have root on that server?", None),
+    ("do I have root filesystem space left?", None), ("am I an admin on github?", None),
+    ("am I an administrator of the wifi router?", None),
+    ("do I have admin access to the router?", None),
+    ("is my account an admin on the server?", None),
+    ("what groups do I have to join to use docker?", None),
+    ("which groups do I have to be in to use the camera?", None),
+    ("what shell do I need to run this script?", None),
+    ("which shell am I supposed to use for scripting?", None),
+    ("when can I use sudo?", None), ("can I sudo without typing a password?", None),
+    ("why am I in the wheel group?", None), ("what's my uid and my home directory?", None),
+    ("what is my home directory and my shell?", None),
+)
+#: The reply each arm is answered in: the template's own words, by arm.
+REPLY = {
+    "groups": r"The account database lists you in \d+ groups?: ",
+    "named_group": r"(?:Yes, you are|No, you are not) in the (?P<group>\S+) group\.",
+    "admin": r"(?:Yes|No)\. The account database (?:lists|does not list) you in the "
+             r"wheel group",
+    "shell": r"Your login shell is \S+\.",
+    "home": r"Your home directory is \S+\.",
+    "uid": r"Your user id is \d+, and your main group is ",
+}
+#: Any of them, anywhere in a reply.
+ANY_REPLY = re.compile("|".join(f"(?:{p})" for p in REPLY.values()))
+
+
+def _arm(question: str):
+    """The arm the tree's own function reads, or the function's absence."""
+    reader = getattr(intents, "own_account_arm", None)
+    return reader(question) if reader is not None else "intents names no own_account_arm"
+
+
+class _Turns(_Case):
+    """One router for a table, a fresh conversation for each of its cells, the
+    stand-in answering the two reads with what they printed outside any
+    sandbox."""
+
+    def setUp(self) -> None:
+        self.truth = _truth()
+        printed = {read: _printed(read) for read in (ID_READ, ENTRY_READ)}
+        self.router = self._router(printed)
+
+    def _cell(self, question: str):
+        self.dispatched.clear()
+        self.asked.clear()
+
+        def _popen(args, *a, **kw):
+            raise OSError("a child process, refused by this case")
+
+        with mock.patch("subprocess.Popen", _popen):
+            return self.router.route(question,
+                                     conversation=self.router.new_conversation())
+
+    def _reads(self) -> list[str]:
+        return [args.get("command", "") for name, args in self.dispatched
+                if name == "run_command"]
+
+    def assertNotClaimed(self, question: str) -> None:
+        result = self._cell(question)
+        reads = self._reads()
+        self.assertNotIn(ID_READ, reads)
+        self.assertNotIn(ENTRY_READ, reads)
+        self.assertIsNone(ANY_REPLY.search(result.text or ""), result.text)
+
+    def assertAnswers(self, question: str, arm: str, group: str | None = None) -> None:
+        result = self._cell(question)
+        self.assertNotEqual(result.source, "current_data_offer", result.text)
+        read = ENTRY_READ if arm in ("shell", "home") else ID_READ
+        self.assertEqual(self.dispatched, [("run_command", {"command": read})])
+        self.assertEqual(self.asked, [], "the model was asked")
+        reply = re.fullmatch(REPLY[arm] + r".*", result.text or "", re.DOTALL)
+        self.assertIsNotNone(reply, result.text)
+        if group is not None:
+            self.assertEqual(reply.group("group"), group)
+
+
+# ── the cells: red before the correction ────────────────────────────────────
+
+class AnArmClaimsOnlyTheQuestionItCloses(_Turns):
+
+    def test_every_shape_with_a_foreign_tail_is_not_claimed(self) -> None:
+        for shape, _arm_asked in SHAPES:
+            for tail in FOREIGN:
+                question = f"{shape} {tail}?"
+                with self.subTest(question=question):
+                    self.assertNotClaimed(question)
+
+    def test_a_lead_that_asks_why_or_when_is_not_claimed(self) -> None:
+        for shape, _arm_asked in SHAPES:
+            if not re.match(r"(?:am|do|can|is)\s", shape, re.IGNORECASE):
+                continue
+            for lead in LEADS:
+                question = f"{lead} {shape[0].lower()}{shape[1:]}?"
+                with self.subTest(question=question):
+                    self.assertNotClaimed(question)
+
+    def test_a_word_that_names_no_group_is_not_claimed(self) -> None:
+        for question in NO_GROUP_NAMED:
+            with self.subTest(question=question):
+                self.assertNotClaimed(question)
+
+    def test_the_41_phrasings_answered_with_the_wrong_arm(self) -> None:
+        for question, arm in WRONG_ARM:
+            with self.subTest(question=question):
+                if arm is None:
+                    self.assertNotClaimed(question)
+                else:
+                    group = re.search(r"the (\S+) group", question).group(1)
+                    self.assertAnswers(question, arm, group)
+
+
+class AQuestionAboutTwoArms(_Turns):
+
+    def test_asked_as_one_clause_it_goes_to_the_model(self) -> None:
+        for question in ("what is my home directory and my shell?",
+                         "what's my uid and my home directory?"):
+            with self.subTest(question=question):
+                self.assertNotClaimed(question)
+                self.assertNotEqual(self.asked, [], "the model was not asked")
+
+    def test_split_into_two_clauses_each_is_answered_by_its_arm(self) -> None:
+        for question, first in (("am I an admin and what's my shell?", "admin"),
+                                ("what groups am I in and what is my shell?", "groups")):
+            with self.subTest(question=question):
+                result = self._cell(question)
+                self.assertEqual(self._reads(), [ID_READ, ENTRY_READ])
+                self.assertEqual(self.asked, [], "the model was asked")
+                text = result.text or ""
+                self.assertRegex(text, REPLY[first])
+                self.assertIn(f"Your login shell is {self.truth['shell']}.", text)
+
+
+class EveryArmAnswersItsQuestionHere(_Turns):
+
+    def test_the_shapes_as_asked(self) -> None:
+        for question, arm in ASKED:
+            with self.subTest(question=question):
+                group = (re.search(r"the (\S+) group", question).group(1)
+                         if arm == "named_group" else None)
+                self.assertAnswers(question, arm, group)
+
+    def test_every_shape_with_a_tail_that_keeps_it_here(self) -> None:
+        for shape, arm in SHAPES:
+            for tail in LOCAL:
+                for mark in ("?", ""):
+                    question = f"{shape} {tail}{mark}"
+                    with self.subTest(question=question):
+                        group = (re.search(r"the (\S+) group", shape).group(1)
+                                 if arm == "named_group" else None)
+                        self.assertAnswers(question, arm, group)
+
+    def test_a_named_group_is_answered_for_that_group(self) -> None:
+        for group in ("root", "sudo", "docker", "wheel"):
+            with self.subTest(group=group):
+                result = self._cell(f"am I in the {group} group?")
+                self.assertEqual(self._reads(), [ID_READ])
+                self.assertEqual(
+                    result.text,
+                    f"Yes, you are in the {group} group." if group in self.truth["groups"]
+                    else f"No, you are not in the {group} group.")
+
+
+class TheOneReadingOfTheQuestionIsTheFunctions(unittest.TestCase):
+    """The selector and the template read the arm from intents.own_account_arm,
+    and the gate claims by the same pattern: the function's arm for every cell
+    above is the arm the router answered it with, or None where it claimed
+    nothing."""
+
+    def test_every_cell(self) -> None:
+        self.assertIsNotNone(getattr(intents, "own_account_arm", None),
+                             "intents names no own_account_arm")
+        cells = [(q, arm) for q, arm in ASKED]
+        cells += [(f"{shape} {tail}?", None) for shape, _ in SHAPES for tail in FOREIGN]
+        cells += [(f"{lead} {shape[0].lower()}{shape[1:]}?", None) for shape, _ in SHAPES
+                  if re.match(r"(?:am|do|can|is)\s", shape, re.IGNORECASE) for lead in LEADS]
+        cells += [(f"{shape} {tail}{mark}", arm) for shape, arm in SHAPES
+                  for tail in LOCAL for mark in ("?", "")]
+        cells += [(q, None) for q in NO_GROUP_NAMED]
+        cells += list(WRONG_ARM)
+        for question, arm in cells:
+            with self.subTest(question=question):
+                read = _arm(question)
+                self.assertEqual(read and read[0], arm)
+                if arm == "named_group":
+                    self.assertEqual(read[1], re.search(r"the (\S+) group", question).group(1))
+                if arm is None:
+                    self.assertFalse(re.search(intents.OWN_ACCOUNT_PATTERN, question,
+                                               re.IGNORECASE))
+
+
+class TheTemplateAnswersOnlyTheDatabasesRecord(unittest.TestCase):
+
+    RECORD = "uid=1001(guest) gid=1001(guest) groups=1001(guest),97(wheel),1002(Developers)"
+
+    def _synth(self, question: str, output: str):
+        return ConversationRouter._template_synthesis(question, output, "run_command")
+
+    def test_a_record_without_the_databases_line_is_not_answered(self) -> None:
+        bare = "uid=1000(person) gid=1000(person) groups=1000(person),65534(nogroup)"
+        for question in ("am I an admin?", "what groups am I in?", "am I in the wheel group?",
+                         "what is my uid?"):
+            with self.subTest(question=question):
+                self.assertIsNone(self._synth(question, bare))
+                self.assertIsNotNone(
+                    self._synth(question, tool_process.with_account_database_fact(bare)))
+
+    def test_a_group_is_named_as_the_record_spells_it(self) -> None:
+        record = tool_process.with_account_database_fact(self.RECORD)
+        for question in ("am I in the developers group?", "am I in the Developers group?",
+                         "am i in the DEVELOPERS group"):
+            with self.subTest(question=question):
+                self.assertEqual(self._synth(question, record),
+                                 "Yes, you are in the Developers group.")
+
+    def test_the_arm_not_a_word_in_the_sentence_chooses_the_answer(self) -> None:
+        record = tool_process.with_account_database_fact(self.RECORD)
+        self.assertEqual(self._synth("am I in the root group?", record),
+                         "No, you are not in the root group.")
+        self.assertEqual(self._synth("am I in the shell group?", record),
+                         "No, you are not in the shell group.")
+        self.assertIsNone(self._synth("can I sudo without typing a password?", record))
+        entry = tool_process.with_account_database_fact(
+            "guest:x:1001:1001::/home/guest:/bin/zsh")
+        self.assertIsNone(self._synth("what is my home directory and my shell?", entry))
+        self.assertIsNone(self._synth("can I use sudo in a shell script?", entry))
+        self.assertEqual(self._synth("where is my home directory right now?", entry),
+                         "Your home directory is /home/guest.")
+
+
+if __name__ == "__main__":
+    unittest.main()

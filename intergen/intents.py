@@ -73,35 +73,91 @@ FILE_SEARCH_PATTERN = (
     r"^find\s+(?:the\s+|all\s+|my\s+)?(?:largest|biggest|big|hidden)\b"
 )
 
-# A question about the person's own account: the groups they are in, whether
-# they are an administrator, their login shell, their home directory, their
-# user id. Shared by the system_info keyword gate and the selector
-# (router._natural_language_to_command), so the gate that claims the question
-# and the selector that builds its read cannot drift apart, and read by the
-# template that answers it. The selector answers every arm from the account
-# database, by the person's name: the process's own identity will not do,
-# because inside the assistant's sandbox a tool's process sees the person's
-# other groups as nogroup. Every arm has the person as its subject ("am I",
-# "do I", "my"), so a question about groups or shells in general is not
+# A question about the person's own account: the groups they are in, one group
+# by its name, whether they are an administrator, their login shell, their home
+# directory, their user id. Each arm below is a whole sentence: it opens the
+# question and closes on its object, with nothing after it but where (here, on
+# this machine, on this computer), when (now, right now) and the mark that ends
+# it. An arm open on either side claimed another question by the words it shares
+# with one of these, and the template then answered the arm's question instead:
+# "can I sudo without typing a password?" was told Yes from the administrators'
+# group, "can I use sudo in a shell script?" was told the login shell, "why am I
+# in the wheel group?" was told Yes. A sentence no arm closes on, a question
+# about two of them among them, goes where any other sentence goes.
+#
+# Read by the system_info keyword gate, and through own_account_arm by the
+# selector (router._natural_language_to_command) and the template that answers
+# the question, so the gate that claims it, the read that is built and the
+# answer that is chosen cannot drift apart. The selector answers every arm from
+# the account database, by the person's name: the process's own identity will
+# not do, because inside the assistant's sandbox a tool's process sees the
+# person's other groups as nogroup. Every arm has the person as its subject
+# ("am I", "do I", "my"), so a question about groups or shells in general is not
 # claimed, and a how-to ("how do I change my shell") is not either.
-OWN_ACCOUNT_PATTERN = (
-    r"\b(?:what|which)\s+groups?\s+(?:am\s+i\b|do\s+i\s+(?:belong|have)\b)"
-    r"|\b(?:what\s+are|list|show(?:\s+me)?|tell\s+me)\s+my\s+groups\b"
-    r"|^my\s+groups\b"
-    r"|\bam\s+i\s+(?:in|a\s+member\s+of|part\s+of)\s+(?:the\s+)?[\w.-]+\s+group\b"
-    r"|\bam\s+i\s+(?:an?\s+)?(?:admin|administrator|sudoer|superuser)\b"
-    r"|\bam\s+i\s+in\s+(?:the\s+)?sudoers\b"
-    r"|\bdo\s+i\s+have\s+(?:admin|administrator|sudo|root|superuser)\b"
-    r"|\bcan\s+i\s+(?:use\s+)?sudo\b"
-    r"|\bis\s+my\s+account\s+(?:an?\s+)?(?:admin|administrator)\b"
-    r"|\b(?:what|which)\s+shell\s+(?:do\s+i|am\s+i)\b"
-    r"|\b(?:what(?:'s|\s+is)|show(?:\s+me)?|tell\s+me)\s+my\s+"
-    r"(?:login\s+|default\s+|user\s+)?shell\b"
-    r"|\bwhere(?:'s|\s+is)\s+my\s+home(?:\s+(?:directory|folder|dir))?\s*[?.!]*$"
-    r"|\b(?:what(?:'s|\s+is)|show(?:\s+me)?)\s+my\s+home\s+(?:directory|folder|dir)\b"
-    r"|\b(?:what(?:'s|\s+is)|show(?:\s+me)?)\s+my\s+(?:uid|user\s+id)\b"
-    r"|\bwhat\s+(?:uid|user\s+id)\s+am\s+i\b"
+#
+# A named group is the word before "group", and never a word that picks out no
+# group ("any group", "that group", "a group") or that judges the person's
+# groups rather than naming one ("the right group"). Any other word is answered
+# as the group of that name, root, sudo and admin among them: whether the
+# record lists that group.
+_NOT_A_GROUP_NAME = (
+    r"(?:the|a|an|any|some|every|each|no|that|this|these|those|which|what|whose|"
+    r"my|your|his|her|its|our|their|another|other|all|one|same|right|wrong|"
+    r"correct|proper)\b"
 )
+OWN_ACCOUNT_ARMS = (
+    ("groups", (
+        r"(?:what|which)\s+groups?\s+(?:am\s+i\s+(?:in|a\s+member\s+of|part\s+of)"
+        r"|do\s+i\s+(?:belong\s+to|have))",
+        r"(?:what\s+are|list|show(?:\s+me)?|tell\s+me)\s+my\s+groups",
+        r"my\s+groups",
+    )),
+    ("named_group", (
+        r"am\s+i\s+(?:in|a\s+member\s+of|part\s+of)\s+(?:the\s+)?"
+        r"(?!" + _NOT_A_GROUP_NAME + r")(?P<group_name>[\w.-]+)\s+group",
+    )),
+    ("admin", (
+        r"am\s+i\s+(?:an?\s+)?(?:admin|administrator|sudoer|superuser)",
+        r"am\s+i\s+in\s+(?:the\s+)?sudoers(?:\s+(?:file|list))?",
+        r"do\s+i\s+have\s+(?:admin|administrator|sudo|root|superuser)"
+        r"(?:\s+(?:rights|privileges|access|permissions?))?",
+        r"can\s+i\s+(?:use\s+)?sudo",
+        r"is\s+my\s+account\s+(?:an?\s+)?(?:admin|administrator)(?:\s+account)?",
+    )),
+    ("shell", (
+        r"(?:what|which)\s+shell\s+(?:do\s+i\s+use|am\s+i\s+using)",
+        r"(?:what(?:'s|\s+is)|show(?:\s+me)?|tell\s+me)\s+my\s+"
+        r"(?:login\s+|default\s+|user\s+)?shell",
+    )),
+    ("home", (
+        r"where(?:'s|\s+is)\s+my\s+home(?:\s+(?:directory|folder|dir))?",
+        r"(?:what(?:'s|\s+is)|show(?:\s+me)?)\s+my\s+home\s+(?:directory|folder|dir)",
+    )),
+    ("uid", (
+        r"(?:what(?:'s|\s+is)|show(?:\s+me)?)\s+my\s+(?:uid|user\s+id)",
+        r"what\s+(?:uid|user\s+id)\s+am\s+i",
+    )),
+)
+OWN_ACCOUNT_PATTERN = (
+    r"^\s*(?:"
+    + "|".join(f"(?P<{arm}>{'|'.join(shapes)})" for arm, shapes in OWN_ACCOUNT_ARMS)
+    + r")(?:\s+(?:here|on\s+this\s+(?:machine|computer)))?"
+    r"(?:\s+(?:right\s+)?now)?\s*[?.!]*\s*$"
+)
+_OWN_ACCOUNT_RE = re.compile(OWN_ACCOUNT_PATTERN, re.IGNORECASE)
+
+
+def own_account_arm(text: str) -> tuple[str, str | None] | None:
+    """The arm of OWN_ACCOUNT_PATTERN that claims `text` as a whole sentence,
+    with the group a named_group arm names as the sentence spells it, or None
+    for a sentence no arm closes on. The one reading of the question: the
+    selector builds its read and the template chooses its answer from this arm,
+    and neither searches the sentence for a word."""
+    m = _OWN_ACCOUNT_RE.search(text or "")
+    if m is None:
+        return None
+    arm = next(arm for arm, _shapes in OWN_ACCOUNT_ARMS if m.group(arm) is not None)
+    return arm, m.group("group_name") if arm == "named_group" else None
 
 # THE -ING FORMS OF THE LEADING VERBS. Every pattern below reads a leading
 # verb in its base form, so "executing uname -r", "capturing the screen" and

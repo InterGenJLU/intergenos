@@ -45,7 +45,7 @@ from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (analyze_query, DecomposedQuery,
                                  turn_forbids_tools)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
-                              OWN_ACCOUNT_PATTERN)
+                              own_account_arm)
 from intergen.memory import (MemoryManager, _FORGET_DECLINED, fact_cache_text,
                              fact_key)
 from intergen.interfaces.router import RouterInterface
@@ -53,6 +53,7 @@ from intergen.interfaces.semantic import MatchResult
 from intergen.state_cache import StateCache
 from intergen.reference import ReferenceIndex
 from intergen import disk_usage as _disk_usage
+from intergen import tool_process
 from intergen.interfaces.types import (
     AnswerLinkage, HandedOn,
     HardwareTierLevel, LLMResponse, Message, MessageRole, RouteResult,
@@ -1738,7 +1739,9 @@ _SYSTEM_SCOPE_RE = re.compile(
 #     right now" are about this machine (the device and storage forms the system scope
 #     above does not name; that pattern also serves the whole-artifact check, so it is
 #     left as it is);
-#   a past-dated result: "who won the world cup in 1998?" is history the model knows.
+#   a past-dated result: "who won the world cup in 1998?" is history the model knows;
+#   a question about the person's own account: "what groups am I in right now?" is read
+#     from the account database, at whatever time it is asked (intents.own_account_arm).
 _UNIT_WORD = (
     r"(?:km|kms|kilomet(?:er|re)s?|mi|miles?|m|met(?:er|re)s?|cm|centimet(?:er|re)s?|"
     r"mm|millimet(?:er|re)s?|ft|feet|foot|in|inch(?:es)?|yd|yards?|kg|kilos?|kilograms?|"
@@ -1788,6 +1791,13 @@ def _is_dated_history(text: str) -> bool:
     if not _DATED_RE.search(text) or _PRESENT_CUE_RE.search(text):
         return False
     return all(int(year) <= _HISTORY_THROUGH_YEAR for year in _YEAR_RE.findall(text))
+
+
+def _asks_about_the_own_account(text: str) -> bool:
+    """Whether `text`, read as the keyword stage reads it (after the normalizer),
+    is a question about the person's own account that an arm of
+    intents.OWN_ACCOUNT_PATTERN closes on: the account database answers it."""
+    return own_account_arm(SemanticMatcher._normalize_input(text or "")) is not None
 
 
 def _first_named(text: str, checks) -> "tuple[str, str] | None":
@@ -2532,9 +2542,10 @@ def _hidden_file_search_command(user_input: str) -> str | None:
 _ACCOUNT_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
 
 
-def _own_account_command(lower: str) -> str | None:
+def _own_account_command(arm: str) -> str | None:
     """The read of the account database a question about the person's own
-    account needs (intents.OWN_ACCOUNT_PATTERN), by the person's name, or None.
+    account needs, for the arm of intents.OWN_ACCOUNT_PATTERN that claims it
+    (intents.own_account_arm), by the person's name, or None.
 
     The person is the account this process runs as; its user id is mapped in
     the daemon's namespace, so its name is read from the password database.
@@ -2553,7 +2564,7 @@ def _own_account_command(lower: str) -> str | None:
         return None
     if not _ACCOUNT_NAME_RE.fullmatch(name):
         return None
-    if re.search(r"\b(?:shell|home)\b", lower):
+    if arm in ("shell", "home"):
         return f"grep ^{name.replace('.', '[.]')}: /etc/passwd"
     return f"id {name}"
 
@@ -5879,8 +5890,8 @@ class ConversationRouter(RouterInterface):
         facts / math / definitions, pure recommendations, explicit web-search /
         recipe dispatch, a system action command, and machine-scope current-state —
         and by the shapes the machine answers itself: a unit conversion, a how-to, a
-        task over supplied text, a sum over a stated price, a machine-state question
-        and a past-dated result.
+        task over supplied text, a sum over a stated price, a machine-state question,
+        a past-dated result and a question about the person's own account.
         Returns a handled RouteResult, or None to route on."""
         text = user_input or ""
         # Fail OUT: the model answers these honestly itself — an offer would wrongly
@@ -5908,7 +5919,8 @@ class ConversationRouter(RouterInterface):
             ("_SUPPLIED_TEXT_TASK_RE", _SUPPLIED_TEXT_TASK_RE),
             ("_STATED_PRICE_RE", _STATED_PRICE_RE),
             ("_MACHINE_STATE_RE", _MACHINE_STATE_RE),
-            ("_is_dated_history", _is_dated_history))
+            ("_is_dated_history", _is_dated_history),
+            ("_asks_about_the_own_account", _asks_about_the_own_account))
         _out = _first_named(text, _machine_outs)
         if _out:
             glass.path_why(failed_out=_out[0], matched_text=_out[1],
@@ -11331,7 +11343,7 @@ class ConversationRouter(RouterInterface):
             return ConversationRouter._status_template(lower, out)
 
         # The person's own account, from the account database's record of it.
-        account = ConversationRouter._summarize_own_account(lower, out)
+        account = ConversationRouter._summarize_own_account(user_input, out)
         if account is not None:
             return account
 
@@ -11433,31 +11445,33 @@ class ConversationRouter(RouterInterface):
         r"^uid=(\d+)\(([^()\s]+)\) gid=(\d+)\(([^()\s]+)\)(?: groups=(\S+))?$")
     _PASSWD_RECORD_RE = re.compile(
         r"^([^:\s]+):[^:]*:(\d+):(\d+):[^:]*:([^:]*):([^:]*)$")
-    _ADMIN_ASK_RE = re.compile(
-        r"\b(?:admin|administrator|sudo|sudoers?|superuser|root)\b")
-    _NAMED_GROUP_ASK_RE = re.compile(
-        r"\b(?:in|member\s+of|part\s+of)\s+(?:the\s+)?([\w.-]+)\s+group\b")
 
     @staticmethod
-    def _summarize_own_account(lower: str, out: str) -> str | None:
-        """The answer to a question about the person's own account
-        (intents.OWN_ACCOUNT_PATTERN), from the record _own_account_command
-        read: the groups, whether the person is in wheel, the group sudo lets
-        run commands as root (packages/core/sudo), and the user id from
-        `id <name>`; the login shell and the home directory from the person's
-        /etc/passwd line. None for any other question or output, so the turn
-        goes on to the model with the whole output."""
-        if not re.search(OWN_ACCOUNT_PATTERN, lower):
+    def _summarize_own_account(user_input: str, out: str) -> str | None:
+        """The answer to a question about the person's own account, for the arm
+        that claims it (intents.own_account_arm), from the record
+        _own_account_command read for that arm: the groups, one group by its
+        name, whether the person is in wheel, the group sudo lets run commands
+        as root (packages/core/sudo), and the user id from `id <name>`; the
+        login shell and the home directory from the person's /etc/passwd line.
+
+        Only a record the account database's read produced is answered: its
+        result carries tool_process.ACCOUNT_DATABASE_FACT. Any other record of
+        the same shape is not the database's: a bare `id` inside the sandbox
+        names the person's other groups as nogroup, and would be told No for
+        wheel. None for any other question, record or output, so the turn goes
+        on to the model with the whole output."""
+        claimed = own_account_arm(user_input)
+        if claimed is None or tool_process.ACCOUNT_DATABASE_FACT not in out:
             return None
+        arm, asked = claimed
         lines = [line.strip() for line in out.splitlines()]
-        for line in lines:
-            m = ConversationRouter._PASSWD_RECORD_RE.match(line)
-            if m is None:
-                continue
-            if re.search(r"\bshell\b", lower):
-                return f"Your login shell is {m.group(5)}."
-            if re.search(r"\bhome\b", lower):
-                return f"Your home directory is {m.group(4)}."
+        if arm in ("shell", "home"):
+            for line in lines:
+                m = ConversationRouter._PASSWD_RECORD_RE.match(line)
+                if m is not None:
+                    return (f"Your login shell is {m.group(5)}." if arm == "shell"
+                            else f"Your home directory is {m.group(4)}.")
             return None
         for line in lines:
             m = ConversationRouter._ID_RECORD_RE.match(line)
@@ -11465,7 +11479,7 @@ class ConversationRouter(RouterInterface):
                 continue
             uid, main_gid, main = m.group(1), m.group(3), m.group(4)
             groups = re.findall(r"\d+\(([^()]+)\)", m.group(5) or "") or [main]
-            if ConversationRouter._ADMIN_ASK_RE.search(lower):
+            if arm == "admin":
                 if "wheel" in groups:
                     return ("Yes. The account database lists you in the wheel "
                             "group, which sudo lets run commands as root on "
@@ -11473,12 +11487,18 @@ class ConversationRouter(RouterInterface):
                 return ("No. The account database does not list you in the "
                         "wheel group, which is the group sudo lets run commands "
                         "as root on InterGenOS.")
-            named = ConversationRouter._NAMED_GROUP_ASK_RE.search(lower)
-            if named:
-                group = named.group(1)
-                return (f"Yes, you are in the {group} group." if group in groups
-                        else f"No, you are not in the {group} group.")
-            if re.search(r"\b(?:uid|user\s+id)\b", lower):
+            if arm == "named_group":
+                # The group as the record spells it: the name as asked, or the
+                # one name of the record's that differs from it only in case.
+                # Two such names leave the question to the model with the record.
+                folded = [g for g in groups if g.casefold() == asked.casefold()]
+                if asked in groups or len(folded) == 1:
+                    named = asked if asked in groups else folded[0]
+                    return f"Yes, you are in the {named} group."
+                if folded:
+                    return None
+                return f"No, you are not in the {asked} group."
+            if arm == "uid":
                 return (f"Your user id is {uid}, and your main group is {main} "
                         f"(group id {main_gid}).")
             others = [g for g in groups if g != main]
@@ -11758,11 +11778,13 @@ class ConversationRouter(RouterInterface):
             return cmd if _readonly_command_available(cmd) else None
 
         # A question about the person's own account -> the account database,
-        # read by their name. Gated on the pattern that claims the question for
-        # run_command (intents.OWN_ACCOUNT_PATTERN), so every question the gate
-        # claims resolves to a read.
-        if re.search(OWN_ACCOUNT_PATTERN, lower):
-            cmd = _own_account_command(lower)
+        # read by their name, for the arm that claims the question
+        # (intents.own_account_arm, the pattern the gate claims it by), so every
+        # question the gate claims resolves to a read, and no other word in the
+        # sentence chooses which.
+        account = own_account_arm(lower)
+        if account is not None:
+            cmd = _own_account_command(account[0])
             if cmd is None:
                 return None
             return cmd if _readonly_command_available(cmd) else None
