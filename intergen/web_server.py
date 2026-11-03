@@ -3200,6 +3200,8 @@ class WebServer:
         _code_owned: list[str] = []
         tool_calls_made: list[ToolCall] = []
         tool_results: list[ToolResult] = []
+        # The refusal each call of the turn met at a boundary, as it was told.
+        refusals_told: list[str] = []
         stream_started = time.monotonic()
         # Cap the grounded system-state answer (1-2 sentences) so generation
         # can't stretch the turn; conversational/tool turns keep the default.
@@ -3263,6 +3265,7 @@ class WebServer:
                 collected_tokens, tool_calls_made, tool_results,
                 messages, tool_schemas, syntheses=syntheses,
                 search_ask=search_ask, turn_text=_gen_input,
+                refusals_told=refusals_told,
             )
         finally:
             _stream_stop.set()
@@ -3385,6 +3388,24 @@ class WebServer:
                 glass.emit("decision", "claim_screen", detail={
                     "verdict": "clean", "marker": None, "dispatched": _dispatched,
                     "source": route_result.source})
+            elif refusals_told:
+                # A call of this turn was refused at a boundary and told in the
+                # boundary's own words after what the model said first. A
+                # regeneration never sees that refusal, so the screen serves the
+                # refusal itself: the call was made and refused, never "nothing
+                # was dispatched".
+                full_response = self._bound(
+                    ctx, self._router._screen_fallback, "claim_screen",
+                    messages, _marker, refusal=refusals_told[-1])
+                _code_owned.append("claim_screen")
+                kept_answer_reasons.append(
+                    "the answer claimed an action that a boundary refused, so "
+                    "the refusal, in its own words, replaced it")
+                glass.path_note("screens", screen="claim_screen",
+                                before=_before, after=full_response)
+                glass.emit("decision", "claim_screen", detail={
+                    "verdict": "violation_refusal_told", "marker": _marker,
+                    "dispatched": _dispatched, "source": route_result.source})
             else:
                 _claim_ctx = glass.bind_context()
                 _corrected = await loop.run_in_executor(
@@ -3834,6 +3855,7 @@ class WebServer:
         *,
         search_ask: "Any" = None,
         turn_text: str = "",
+        refusals_told: list | None = None,
     ) -> str:
         """Process items from the LLM generator queue.
 
@@ -3846,6 +3868,8 @@ class WebServer:
         for a web search or None; every call the model emits is handed to the
         registry with it and as the model's own. ``turn_text`` is what the
         model was answering, staged as the question if a search is offered.
+        Each refusal a call met and was told in is appended to
+        ``refusals_told``, so the screens after the stream can keep it.
         """
         while True:
             item = await queue.get()
@@ -4048,6 +4072,8 @@ class WebServer:
                 if ((not tr.executed or getattr(tr, "refusal", ""))
                         and not tr.success):
                     handoff = self._gate_refusal_message(item, tr)
+                    if refusals_told is not None:
+                        refusals_told.append(handoff)
                     collected_tokens.append(handoff)
                     await ctx.ws.send_json({
                         "type": "stream_token",

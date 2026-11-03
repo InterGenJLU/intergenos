@@ -10840,8 +10840,8 @@ class ConversationRouter(RouterInterface):
 
     def _screen_fallback(self, screen: str, messages: "list[Message]",
                          marker: str | None = None, *,
-                         verdict: str = "violation_regen_failed_fallback"
-                         ) -> str:
+                         verdict: str = "violation_regen_failed_fallback",
+                         refusal: str = "") -> str:
         """The code-owned text the delivery screen `screen` serves in place of
         a draft it could not let on, chosen here for both paths that run the
         screens: the route's and the web panel's streamed copy of them
@@ -10851,7 +10851,13 @@ class ConversationRouter(RouterInterface):
         authority question with the bare nothing-was-dispatched line.
         `verdict` tells the capability screen's three texts apart: its ground
         truth missing, a command it cannot introspect, a command or option
-        that does not exist."""
+        that does not exist. `refusal` is the refusal a call of the turn met at
+        a boundary, in the boundary's own words (the panel's stream tells it
+        after what the model said first): the claim screen serves it, since the
+        call was made and refused, and "nothing was dispatched" would say no
+        call was made at all."""
+        if screen == "claim_screen" and refusal:
+            return refusal
         if screen == "claim_screen":
             # On a turn about the machine's own authority (its request
             # carried the guard) the fallback states the guard's facts: a

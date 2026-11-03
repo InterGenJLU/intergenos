@@ -175,3 +175,94 @@ def test_a_service_started_for_another_caller_is_still_collected():
             mock.patch.object(tool_process, "check_unit_dropins", lambda unit: None):
         launch = tool_process.launch_argv(["/usr/bin/true"], unit="intergen-tool-case.service")
     assert "--collect" in launch
+
+
+# ── the claim screen on the panel ────────────────────────────────────────────
+# The panel's stream tells a call refused at a boundary in the boundary's own
+# words, after whatever the model said first. When what it said first reads as a
+# claim of an action (the claim screen's marker "let me check your network"), the
+# screen used to regenerate the answer, which never saw the refusal, and then
+# serve its line that nothing was dispatched: a call the sandbox refused was told
+# as no call at all, and the boundary's alternative went with it. Driven through
+# the panel's own stream with the real registry and nothing started.
+
+#: What the model says before its call; its regeneration says the same again.
+LEAD_IN = "Let me check your network interfaces."
+
+#: Calls the sandbox refuses before anything runs, with words each is told in:
+#: the iproute2 family needs a netlink socket the sandbox denies, and a path
+#: under /tmp names the assistant's own private /tmp.
+REFUSED_BEFORE_THE_RUN = [
+    ("ip link show", "/sys/class/net"),
+    ("touch /tmp/igosc-x", "its sandbox gives it a private /tmp"),
+]
+
+
+def _panel_turn(command):
+    """One turn on the panel's stream: the model says LEAD_IN, then calls
+    run_command with `command` (none when `command` is None). Returns (the
+    stream_end frames, the claim screen's verdicts)."""
+    from intergen import glass
+    from intergen.interfaces.types import LLMResponse, RouteResult
+    from intergen.tests.test_a_refusal_never_hands_over_the_refused_call import (
+        ASK, _OneCallLLM, _RecordingWS, _fresh, _nothing_runs)
+    from intergen.web_server import ConnectionContext, WebServer
+
+    class _LeadInThenTheCall(_OneCallLLM):
+        def stream_with_tools(self, messages, tools=None, image_data=None,
+                              max_tokens=None):
+            yield LEAD_IN
+            if self._call is not None:
+                yield self._call
+
+    router = _fresh()
+    router._llm.chat = mock.Mock(return_value=LLMResponse(
+        text=LEAD_IN, model="local", local=True, quality_passed=True))
+    call = (None if command is None else
+            ToolCall(name="run_command", arguments={"command": command},
+                     source_of_request=Provenance.USER_DIRECT))
+    server = WebServer(router=router, llm=_LeadInThenTheCall(call), tools=router._tools)
+    ctx = ConnectionContext(client_id="c1", source_interface="web", ws=_RecordingWS(),
+                            conversation=router.new_conversation())
+    with _nothing_runs(router), \
+            mock.patch.object(WebServer, "_make_web_review_callback",
+                              return_value=lambda _c, _d: "deny"), \
+            mock.patch.object(glass, "emit") as emit:
+        import asyncio
+        asyncio.run(server._stream_llm_response(
+            ctx, "turn1", ASK, RouteResult(text="", source="llm_tools", handled=False)))
+    ends = [m for m in ctx.ws.sent if m.get("type") == "stream_end"]
+    verdicts = [(c.kwargs.get("detail") or {}).get("verdict") for c in emit.call_args_list
+                if c.args[:2] == ("decision", "claim_screen")]
+    return ends, verdicts
+
+
+@pytest.mark.parametrize("command,words", REFUSED_BEFORE_THE_RUN,
+                         ids=[c for c, _w in REFUSED_BEFORE_THE_RUN])
+def test_the_claim_screen_tells_a_call_the_sandbox_refused_as_that_refusal(command, words):
+    from intergen.safety import honest_action_fallback
+    from intergen.tests.grader import internal_vocabulary_in
+    from intergen.tests.scenario.grader import _auto_no_capability_denial
+    ends, verdicts = _panel_turn(command)
+    assert len(ends) == 1, ends
+    answer = ends[0]["full_response"]
+    assert words in answer, answer
+    assert answer != honest_action_fallback(), answer
+    assert "nothing was dispatched" not in answer, answer
+    assert LEAD_IN not in answer, answer
+    assert verdicts == ["violation_refusal_told"], verdicts
+    # The page says why the kept answer differs from what streamed, in words
+    # that deny no capability and name none of the machinery.
+    reason = ends[0]["replacement_reason"]
+    assert ends[0]["replaced_streamed_text"] and reason, ends[0]
+    assert _auto_no_capability_denial(reason).passed, reason
+    assert internal_vocabulary_in(reason) == "", reason
+
+
+def test_a_claim_with_no_call_keeps_the_honest_line():
+    # The control: the same lead-in with no call is a claim of an action that
+    # never happened, regenerated once and then told that nothing was dispatched.
+    from intergen.safety import honest_action_fallback
+    ends, verdicts = _panel_turn(None)
+    assert [end["full_response"] for end in ends] == [honest_action_fallback()]
+    assert verdicts == ["violation_regen_failed_fallback"], verdicts
