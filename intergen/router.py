@@ -1506,8 +1506,11 @@ _WEB_SEARCH_LEAD_RE = re.compile(
     re.IGNORECASE)
 # The dispatch phrase itself — the words that say "go and look", in the orders cut 149
 # measured people actually typing them.
+# The lead is the web_search keyword pattern's own: "run / perform / make a web
+# search for X" were claimed by that pattern and handed to the tool whole, the
+# lead and all, as the query (measured 2026-11-03).
 _WEB_SEARCH_VERB_RE = re.compile(
-    r"^\s*(?:do\s+(?:a|an|the)\s+)?(?:"
+    r"^\s*(?:(?:do|run|perform|make)\s+(?:a|an|the|another)\s+)?(?:"
     r"web\s*search(?:es|ing)?"
     r"|search(?:es|ing)?\s+(?:on\s+|in\s+)?(?:the\s+)?(?:web|internet|online|net)"
     r"|search(?:es|ing)?\s+online"
