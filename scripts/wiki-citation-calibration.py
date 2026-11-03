@@ -50,6 +50,7 @@ from intergen.wiki_retrieval import (
     MIN_SHARED_WORDS,
     WikiRetrieval,
     _content_words,
+    answer_shared_words,
     answer_support,
     answer_used_passage,
 )
@@ -127,8 +128,7 @@ def main() -> int:
         chunks = _chunk_words(html_to_text(page_text, source=cited_page)) or [""]
         best = max(chunks, key=lambda c: len(q_words & _content_words(c)))
         support = answer_support(POEM_ANSWER, best, POEM_QUERY)
-        own = _content_words(POEM_ANSWER) - _content_words(POEM_QUERY)
-        shared = own & _content_words(best)
+        own, shared = answer_shared_words(POEM_ANSWER, best, POEM_QUERY)
         used = answer_used_passage(POEM_ANSWER, best, POEM_QUERY)
         print(f"  request:  {POEM_QUERY!r}")
         print(f"  answer:   {POEM_ANSWER!r}")
@@ -139,6 +139,16 @@ def main() -> int:
         print(f"  answer_used_passage -> {used}   "
               f"({'CITED' if used else 'NOT CITED'})")
         neg = [support]
+    print()
+
+    # The negative sample against EVERY indexed passage, not only the page it
+    # was cited to: an answer that consulted nothing must earn no Source line
+    # from any passage the retrieval could hand it.
+    print("== NEGATIVE (wider): the same answer vs every indexed passage ==")
+    neg_cited = [c.rel_html for c in retrieval._chunks  # noqa: SLF001
+                 if answer_used_passage(POEM_ANSWER, c.text, POEM_QUERY)]
+    print(f"  passages: {retrieval.chunk_count}   cited: {len(neg_cited)}"
+          + (f"   {sorted(set(neg_cited))}" if neg_cited else ""))
     print()
 
     print("== POSITIVE: curated answers pinned to the page retrieval also found ==")
@@ -156,8 +166,7 @@ def main() -> int:
             if got is None or got.rel_html != page[0]:
                 continue
             support = answer_support(entry.answer, got.passage, trigger)
-            own = _content_words(entry.answer) - _content_words(trigger)
-            shared = own & _content_words(got.passage)
+            own, shared = answer_shared_words(entry.answer, got.passage, trigger)
             used = answer_used_passage(entry.answer, got.passage, trigger)
             samples.append((support, len(shared), entry.id, page[0], used))
             break
@@ -197,8 +206,7 @@ def main() -> int:
         if best is None:
             continue
         support = answer_support(entry.answer, best.text, trigger)
-        own = _content_words(entry.answer) - _content_words(trigger)
-        shared = own & _content_words(best.text)
+        own, shared = answer_shared_words(entry.answer, best.text, trigger)
         used = answer_used_passage(entry.answer, best.text, trigger)
         wide.append((support, len(shared), entry.id, page[0], used))
     for support, shared, eid, page, used in sorted(wide):

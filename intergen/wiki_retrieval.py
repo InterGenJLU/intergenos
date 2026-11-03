@@ -111,6 +111,20 @@ KEYWORD_THRESHOLD = 0.45
 # population's median, where it only rejects the pathological shape a word floor
 # alone would miss: a long answer touching the passage in passing.
 #
+# RE-DERIVED 2026-11-03, when the words counted became the DISTINCTIVE words
+# (_CLOSED_CLASS_WORDS excluded on both sides), on the installed 88-page book,
+# 2157 passages, same harness. Negatives: the poem shares 0 distinctive words
+# with its cited page and is cited to none of the 2157 passages; the measured
+# false citation (a pkm-subcommand answer against a Verified Boot passage)
+# shares 2 (install, run) where it shared 4 counting function words. Positives:
+# the retrieval winners 2 of 2 cited (5 and 12 shared); the 25 pinned-page
+# answers 15 cited, from 4 shared words up, against 14 under the former count
+# on the same passages — taking function words out of the denominator raises
+# the support of an answer that genuinely used its page. Both floors stand: 4
+# sits above both negatives and at the bottom of the cited positives, and 0.15
+# still rejects only the long answers touching their page in passing (7 shared
+# at 0.097, 6 at 0.122).
+#
 # WHAT THIS CANNOT DO, stated rather than implied: text overlap cannot tell
 # "used the passage" apart from "independently knew the same material". It
 # reliably rejects an answer with no connection to the page it would cite, which
@@ -520,10 +534,57 @@ def _chunk_words(text: str, size: int = _CHUNK_WORDS,
 
 
 def _content_words(text: str) -> "set[str]":
-    """The distinctive words of a text: lowercased alphanumeric tokens minus the
+    """The content words of a text: lowercased alphanumeric tokens minus the
     retrieval-noise stopwords."""
     return {w for w in _WORD_RE.findall((text or "").lower())
             if w not in _STOPWORDS}
+
+
+# The closed-class words of English — determiners, pronouns, prepositions,
+# conjunctions, auxiliary and modal verbs, negators, the existential "there"
+# and the fragments the tokenizer cuts contractions into. Every passage of
+# every page carries them, so a word of this set shared by an answer and a
+# passage is evidence of nothing about where the answer came from, and the
+# answer-support gate does not count it. Measured 2026-11-03: the answer
+# "there is no such subcommand, and `pkm install htop` installs it" met the
+# four-word floor against an unrelated Verified Boot passage on install, no,
+# run and there, and was served with that page as its source.
+_CLOSED_CLASS_WORDS = frozenset("""
+a an the this that these those each every some any no none all both either
+neither another other such own same few many much more most less least several
+enough i me my mine myself you your yours yourself yourselves he him his himself
+she her hers herself it its itself we us our ours ourselves they them their
+theirs themselves one ones someone something anyone anything everyone everything
+nobody nothing who whom whose which what whats when where why how whether
+whatever whenever wherever there here in on at by for from of to with without
+about above below into onto over under through throughout after before between
+among against during within along across around behind beyond near off out up
+down upon via per than like since toward towards and or but nor so yet if then
+because while although though unless until as also too very just only even else
+is are was were be been being am do does did done doing have has had having can
+could will would shall should may might must not never don doesn didn isn aren
+wasn weren hasn haven hadn couldn wouldn shouldn mustn dont doesnt didnt cant
+wont isnt arent wasnt werent hasnt havent hadnt couldnt wouldnt shouldnt im ive
+youre theyre thats lets t s ll re ve d m
+""".split())
+
+
+def _distinctive_words(text: str) -> "set[str]":
+    """The words of a text that can show where an answer came from: its
+    content words minus the closed-class words."""
+    return _content_words(text) - _CLOSED_CLASS_WORDS
+
+
+def answer_shared_words(answer: str, passage: str,
+                        query: str = "") -> "tuple[set[str], set[str]]":
+    """``(own, shared)``: the answer's own distinctive words — those the
+    USER did not supply in ``query`` — and the ones ``passage`` also has.
+
+    The one definition both citation floors are applied to, and the one the
+    calibration harness reports, so a measured count and a decided count are
+    the same count."""
+    own = _distinctive_words(answer) - _content_words(query)
+    return own, own & _distinctive_words(passage)
 
 
 def answer_support(answer: str, passage: str, query: str = "") -> float:
@@ -533,15 +594,16 @@ def answer_support(answer: str, passage: str, query: str = "") -> float:
     passage. Words the USER supplied in ``query`` are excluded from both the
     numerator and the denominator, so an answer earns nothing for echoing the
     question back — only for material that could have come from the passage.
+    Closed-class words count on neither side (_CLOSED_CLASS_WORDS).
 
     Deterministic and embedder-independent on purpose: this decides whether a
     provenance claim is made, so it must give the same verdict when the
     embedding server is down as when it is up.
     """
-    own = _content_words(answer) - _content_words(query)
+    own, shared = answer_shared_words(answer, passage, query)
     if not own:
         return 0.0
-    return len(own & _content_words(passage)) / len(own)
+    return len(shared) / len(own)
 
 
 def answer_used_passage(answer: str, passage: str, query: str = "", *,
@@ -563,10 +625,9 @@ def answer_used_passage(answer: str, passage: str, query: str = "", *,
     """
     thr = MIN_ANSWER_SUPPORT if minimum is None else minimum
     floor = MIN_SHARED_WORDS if min_shared is None else min_shared
-    own = _content_words(answer) - _content_words(query)
+    own, shared = answer_shared_words(answer, passage, query)
     if not own:
         return False
-    shared = own & _content_words(passage)
     return len(shared) >= floor and (len(shared) / len(own)) >= thr
 
 
