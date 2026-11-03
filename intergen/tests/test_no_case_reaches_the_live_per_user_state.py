@@ -114,6 +114,7 @@ FIXED_AT_IMPORT = [
     ("intergen.session_manager.SESSIONS_DIR", _session_manager.SESSIONS_DIR),
     ("intergen.web_server.TOKEN_PATH", _web_server.TOKEN_PATH),
     ("intergen.mcp_client._SCHEMA_PIN_DIR", _mcp_client._SCHEMA_PIN_DIR),
+    ("intergen.mcp_client._HOME_SCHEMA_PIN_DIR", _mcp_client._HOME_SCHEMA_PIN_DIR),
     ("intergen.setup.TOKEN_PATH", _setup.TOKEN_PATH),
     ("intergen.setup.SESSIONS_DIR", _setup.SESSIONS_DIR),
 ]
