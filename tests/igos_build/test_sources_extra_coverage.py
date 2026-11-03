@@ -31,8 +31,10 @@ What is deliberately OUT of scope:
   own; it cannot ship a silently understated archive). The patches build/
   holds that a recipe DECLARES, or that build.sh reads from /sources, are the
   exception, and the archive arms hold them.
-* A /sources read of a file only the download cache holds (a generated vendor
-  tarball, say): no tree copy exists to measure here.
+* The bytes of a /sources input only the download cache holds (a generated
+  vendor tarball, say): no tree copy exists to measure here, so the archive
+  arm below holds the generator to a stand-in under each such name, and the
+  real bytes are the publish's to carry (the generator refuses an absent one).
 
 The archive itself is the second instrument. Every recipe with a published
 archive is emitted by the real generator into a scratch directory, from
@@ -54,6 +56,13 @@ archive's members are read back:
   directory it reads holds at least the declared files of it there, and every
   tracked build/patches/ file it reads from /sources without declaring it rides
   in patches/, each with equal bytes.
+* the cache-side inputs — every `build_artifacts:` entry and every file
+  build.sh reads from /sources that no source: or patches: entry declares and
+  the tree does not hold rides beside the upstream tarballs, a stand-in under
+  its name here, with a .sha256 member naming the stand-in's hash; every
+  /sources read whose name still holds a variable (a loop over companion
+  tarballs, say) is named in UNRESOLVED_SOURCES_READS with what it resolves
+  to, so a new one fails here until someone reads it.
 """
 import hashlib
 import importlib.util
@@ -78,11 +87,40 @@ REF_RE = re.compile(
 SOURCES_RE = re.compile(
     r"(?:\$IGOS_PATCHES|\$\{IGOS_PATCHES(?::-[^}]*)?\}"
     r"|\$IGOS_SOURCES(?:_DIR)?|\$\{IGOS_SOURCES(?:_DIR)?(?::-[^}]*)?\}"
-    r"|(?<![\w$/.-])/sources)/([A-Za-z0-9._+@${}-]+)")
+    r"|(?<![\w$/.-])/sources)\"?/([A-Za-z0-9._+@${}-]+)")
 
 # Prefixes that are never corresponding-source inputs: build outputs and the
 # chroot-side staging areas the orchestrator owns.
 IGNORED_PREFIXES = ("build/",)
+
+# The /sources reads whose file name build.sh composes from a variable, so no
+# scan can resolve it: each was read in its build.sh and resolves to entries the
+# recipe declares under `source:`, which the archive carries as declared inputs.
+_DECLARED = "resolves to declared source: entries"
+UNRESOLVED_SOURCES_READS = {
+    ("packages/ai/triton", "${a}.tar.xz"): f"the loop's three cuda_* archives; {_DECLARED}",
+    ("packages/base/neovim", "${staged}"): f"the dependency map's tarballs; {_DECLARED}",
+    ("packages/compute/llama-cpp-cuda", "${CUDA_RUN}"):
+        f"the CUDA runfile, {_DECLARED} (redistributable: false, withheld and stated)",
+    ("packages/compute/rocprofiler-sdk", "${tarball}.tar.gz"): f"the loop's eight submodule tarballs; {_DECLARED}",
+    ("packages/core/cryptsetup-static", "${tarball}"): f"_extract_secondary's arguments; {_DECLARED}",
+    ("packages/core/fido2-tools-static", "${tarball}"): f"_extract_secondary's arguments; {_DECLARED}",
+    ("packages/core/linux-kernel", "linux-${pkg_ver}.tar.xz"):
+        f"pkg_ver is set to ${{PKG_VERSION}} in build.sh; {_DECLARED}",
+    ("packages/core/linux-kernel-pass2", "linux-${pkg_ver}.tar.xz"):
+        f"pkg_ver is set to ${{PKG_VERSION}} in build.sh; {_DECLARED}",
+    ("packages/core/tpm2-tools-static", "${tarball}"): f"_extract_secondary's arguments; {_DECLARED}",
+    ("packages/extra/docker", "tini-${TINI_COMMIT}.tar.gz"): f"TINI_COMMIT is set in build.sh; {_DECLARED}",
+    ("packages/extra/dxvk", "${tarball}"): f"the SUBMODULES table's tarballs; {_DECLARED}",
+    ("packages/extra/edk2-ovmf", "$tarball"): f"extract_into's arguments; {_DECLARED}",
+    ("packages/extra/ghc", "${pkg}-${ver}.tar.gz"): f"the _BOOT_DEPS tarballs; {_DECLARED}",
+    ("packages/extra/ghc", "${pkg}.cabal"): f"the _BOOT_DEPS revised .cabal files; {_DECLARED}",
+    ("packages/extra/handbrake", "${tarball}"): f"the CONTRIB_TARBALLS list; {_DECLARED}",
+    ("packages/extra/lib32-nvidia", "${RUN_FILE}"): f"the NVIDIA .run, source[1]; {_DECLARED}",
+    ("packages/extra/libreoffice", "$f"): f"the three companion tarballs; {_DECLARED}",
+    ("packages/extra/nvidia", "${RUN_FILE}"): f"the NVIDIA .run, source[1]; {_DECLARED}",
+    ("packages/extra/vkd3d-proton", "${tarball}"): f"the SUBMODULES table's tarballs; {_DECLARED}",
+}
 
 
 def _iter_recipes():
@@ -165,6 +203,15 @@ def test_the_scanner_sees_a_known_consumption():
     assert "bzip2-1.0.8-install_docs-1.patch" in _sources_reads(PACKAGES / "core/bzip2"), (
         "scanner does not see a $IGOS_PATCHES/ read in packages/core/bzip2/build.sh"
     )
+    caddy = PACKAGES / "extra/caddy"
+    assert f"caddy-{_meta(caddy)['version']}-vendor.tar.xz" in _cache_side(caddy, _meta(caddy)), (
+        "scanner does not see caddy's vendor tarball read from /sources")
+    bat = PACKAGES / "base/bat"
+    assert f"bat-{_meta(bat)['version']}-vendor.tar.xz" in _cache_side(bat, _meta(bat)), (
+        "scanner does not see bat's build_artifacts: entry")
+    assert "libreoffice-externals" in _cache_side(
+        PACKAGES / "extra/libreoffice", _meta(PACKAGES / "extra/libreoffice")), (
+        "scanner does not see libreoffice's externals directory read from /sources")
 
 
 def _load(name, path):
@@ -184,6 +231,29 @@ def _declared_patches(pkg_dir):
             for e in parser.parse_patches(str(pkg_dir / "package.yml"))]
 
 
+def _source_names(meta):
+    generator = _load("coverage_names_build_source_archives", GENERATOR)
+    return {generator.upstream_tarball_name(e, meta.get("name"), str(meta.get("version", "")))
+            for e in meta.get("source") or [] if isinstance(e, dict) and "url" in e}
+
+
+def _cache_side(pkg_dir, meta):
+    """The inputs a recipe's build reads from /sources that no source: or
+    patches: entry declares and the tree does not hold: every build_artifacts:
+    entry and every resolved /sources read of such a file."""
+    name, version = str(meta.get("name")), str(meta.get("version", ""))
+    taken = _source_names(meta) | {f for f, _ in _declared_patches(pkg_dir)}
+    names = {str(e.get("name")).replace("${name}", name).replace("${version}", version)
+             for e in meta.get("build_artifacts") or [] if isinstance(e, dict)}
+    names |= {n for n in _sources_reads(pkg_dir)
+              if "$" not in n and not (REPO_ROOT / "build/patches" / n).is_file()}
+    return names - taken
+
+
+def _stand_in(rel, fname):
+    return f"cache-side stand-in {rel} {fname}\n".encode()
+
+
 @pytest.fixture(scope="module")
 def archives():
     """{recipe: (status, message, {member path under the top directory: sha256})}
@@ -191,12 +261,15 @@ def archives():
     generator = _load("coverage_build_source_archives", GENERATOR)
     emitted = {}
     with tempfile.TemporaryDirectory() as td:
-        sources = pathlib.Path(td) / "sources"
-        sources.mkdir()
         for pkg_dir in _iter_recipes():
             meta = _meta(pkg_dir)
             if not (meta.get("source") or []):
                 continue
+            rel = pkg_dir.relative_to(REPO_ROOT).as_posix()
+            # A sources directory of the recipe's own, so a stand-in one recipe
+            # needs never serves another's.
+            sources = pathlib.Path(td) / "sources" / rel
+            sources.mkdir(parents=True)
             stand_in = dict(meta)
             stand_in["source"] = [
                 {k: v for k, v in e.items() if k != "sha256"} if isinstance(e, dict) else e
@@ -207,7 +280,8 @@ def archives():
                         and entry.get("redistributable", True) is not False:
                     (sources / generator.upstream_tarball_name(
                         entry, meta.get("name"), str(meta.get("version", "")))).touch()
-            rel = pkg_dir.relative_to(REPO_ROOT).as_posix()
+            for fname in _cache_side(pkg_dir, meta):
+                (sources / fname).write_bytes(_stand_in(rel, fname))
             out = pathlib.Path(td) / "out" / rel
             out.mkdir(parents=True)
             status, msg = generator.build_source_archive(
@@ -322,3 +396,47 @@ def test_every_tree_file_build_sh_reads_rides_in_the_archive(archives):
     assert not findings, (
         "Tree files build.sh reads that its published source archive does not "
         "carry:\n  " + "\n  ".join(findings))
+
+
+def test_every_cache_side_input_rides_in_the_archive(archives):
+    """The build_artifacts: entries and the cache-side /sources reads: each
+    beside the upstream tarballs with the bytes the sources directory holds,
+    and a .sha256 member naming their hash."""
+    findings = []
+    checked = 0
+    for rel, (status, msg, members) in sorted(archives.items()):
+        if status != "ok":
+            continue                    # accounted for by the declared-patch arms
+        pkg_dir = REPO_ROOT / rel
+        for fname in sorted(_cache_side(pkg_dir, _meta(pkg_dir))):
+            checked += 1
+            digest = hashlib.sha256(_stand_in(rel, fname)).hexdigest()
+            if members.get(fname) != digest:
+                findings.append(f"{rel}: {fname} is not carried")
+            elif members.get(f"{fname}.sha256") != hashlib.sha256(
+                    f"{digest}  {fname}\n".encode()).hexdigest():
+                findings.append(f"{rel}: {fname}.sha256 does not name its hash")
+    assert checked, "no cache-side input was checked: the instrument is blind"
+    assert not findings, (
+        "Inputs the build reads from /sources that its published source archive "
+        "does not carry:\n  " + "\n  ".join(findings))
+
+
+def test_every_sources_read_the_scan_cannot_resolve_is_classified():
+    """A /sources read whose name still holds a variable is invisible to the
+    archive arm, so each is named in UNRESOLVED_SOURCES_READS with what it
+    resolves to: a new one fails here until it is read, and a row whose read
+    is gone fails too, so the table never vouches for a read that is not there."""
+    found = set()
+    for pkg_dir in _iter_recipes():
+        meta = _meta(pkg_dir)
+        if not (meta.get("source") or []):
+            continue
+        rel = pkg_dir.relative_to(REPO_ROOT).as_posix()
+        found |= {(rel, n) for n in _sources_reads(pkg_dir) if "$" in n}
+    assert found, "no unresolved read was found: the instrument is blind"
+    unclassified = sorted(found - set(UNRESOLVED_SOURCES_READS))
+    stale = sorted(set(UNRESOLVED_SOURCES_READS) - found)
+    assert not unclassified and not stale, (
+        f"unclassified /sources reads (read each build.sh and name what it "
+        f"resolves to): {unclassified}; rows with no such read: {stale}")

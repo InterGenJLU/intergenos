@@ -30,7 +30,14 @@ What is pinned here:
      applies itself from /sources (IGOS_PATCHES, IGOS_SOURCES) land in
      patches/; a read that leaves the tree, and a tree directory read no
      sources_extra entry covers, refuse the archive;
-  6. the status line and README.SOURCES state what the archive holds.
+  6. the status line and README.SOURCES state what the archive holds;
+  7. the inputs the build reads from the sources directory that no source:
+     or patches: entry declares — each build_artifacts: entry (a vendored
+     dependency set) and each file or directory build.sh reads from /sources
+     that the tree does not hold — ride beside the upstream tarballs with a
+     .sha256 member holding the hash of the bytes carried (a directory's
+     lists every file in it), an entry that is also a source: entry rides
+     once, and an absent or linked input refuses the archive, named.
 
 The assertions read the emitted archive, not the generator's internals.
 """
@@ -406,3 +413,110 @@ class TestWhatBuildShReadsFromTheTreeIsCarried:
         self._build_sh(pkg_dir, 'patch -Np1 -i "${IGOS_SOURCES}/demo-${PKG_VERSION}-xbm-1.patch"\n')
         _emit(workspace, _package_yml())
         assert _members(workspace).get("patches/demo-2.1-xbm-1.patch") == payload
+
+
+VENDOR = ("demo-2.1-vendor.tar.xz", b"VENDORED-DEPENDENCY-SET")
+BUILD_ARTIFACT = ("build_artifacts:\n- name: demo-${version}-vendor.tar.xz\n"
+                  "  generated_by: cargo-vendor\n")
+
+
+class TestTheCacheSideInputsAreCarried:
+    def _build_sh(self, pkg_dir, body):
+        (pkg_dir / "build.sh").write_text("#!/bin/bash\n" + body)
+
+    def test_a_build_artifacts_entry_rides_beside_the_upstream_tarball(self, workspace):
+        _, _, sources, _ = workspace
+        (sources / VENDOR[0]).write_bytes(VENDOR[1])
+        msg = _emit(workspace, _package_yml(extra_lines=BUILD_ARTIFACT))
+        members = _members(workspace)
+        assert members.get(VENDOR[0]) == VENDOR[1]
+        assert members.get(f"{VENDOR[0]}.sha256") == f"{_sha(VENDOR[1])}  {VENDOR[0]}\n".encode()
+        assert f"1 cache-side input(s): {VENDOR[0]}" in msg
+
+    def test_a_file_build_sh_reads_from_the_sources_directory_rides_with_its_hash(self, workspace):
+        _, pkg_dir, sources, _ = workspace
+        go_vendor = ("demo-2.1-go-vendor.tar.xz", b"GO-MODULE-SET")
+        (sources / go_vendor[0]).write_bytes(go_vendor[1])
+        self._build_sh(pkg_dir, 'tar -xf "${IGOS_SOURCES}/demo-${PKG_VERSION}-go-vendor.tar.xz"\n')
+        _emit(workspace, _package_yml())
+        members = _members(workspace)
+        assert members.get(go_vendor[0]) == go_vendor[1]
+        assert members.get(f"{go_vendor[0]}.sha256") == f"{_sha(go_vendor[1])}  {go_vendor[0]}\n".encode()
+
+    def test_a_directory_input_rides_whole_with_one_manifest(self, workspace):
+        _, pkg_dir, sources, _ = workspace
+        ext = sources / "demo-externals"
+        (ext / "sub").mkdir(parents=True)
+        (ext / "a-1.0.tar.gz").write_bytes(b"EXTERNAL-A")
+        (ext / "sub" / "b-2.0.zip").write_bytes(b"EXTERNAL-B")
+        self._build_sh(pkg_dir, 'for f in "${IGOS_SOURCES}"/demo-externals/*; do\n'
+                                '    ln -s "$f" .\ndone\n')
+        _emit(workspace, _package_yml())
+        members = _members(workspace)
+        assert members.get("demo-externals/a-1.0.tar.gz") == b"EXTERNAL-A"
+        assert members.get("demo-externals/sub/b-2.0.zip") == b"EXTERNAL-B"
+        assert members.get("demo-externals.sha256") == (
+            f"{_sha(b'EXTERNAL-A')}  demo-externals/a-1.0.tar.gz\n"
+            f"{_sha(b'EXTERNAL-B')}  demo-externals/sub/b-2.0.zip\n").encode()
+        assert "demo-externals/" in members["README.SOURCES"].decode()
+
+    def test_an_absent_build_artifacts_entry_is_refused_by_name(self, workspace):
+        msg = _emit(workspace, _package_yml(extra_lines=BUILD_ARTIFACT), expect="fail")
+        assert VENDOR[0] in msg
+
+    def test_an_absent_sources_read_is_refused_by_name(self, workspace):
+        _, pkg_dir, _, _ = workspace
+        self._build_sh(pkg_dir, 'tar -xf "${IGOS_SOURCES}/demo-${PKG_VERSION}-go-vendor.tar.xz"\n')
+        msg = _emit(workspace, _package_yml(), expect="fail")
+        assert "demo-2.1-go-vendor.tar.xz" in msg
+
+    def test_a_linked_input_is_refused(self, workspace):
+        root, _, sources, _ = workspace
+        (root / "elsewhere").write_bytes(b"NOT-IN-THE-CACHE")
+        (sources / VENDOR[0]).symlink_to(root / "elsewhere")
+        msg = _emit(workspace, _package_yml(extra_lines=BUILD_ARTIFACT), expect="fail")
+        assert "symbolic link" in msg
+
+    def test_a_link_inside_a_directory_input_is_refused(self, workspace):
+        root, pkg_dir, sources, _ = workspace
+        (sources / "demo-externals").mkdir()
+        (sources / "demo-externals" / "a-1.0.tar.gz").write_bytes(b"EXTERNAL-A")
+        (root / "elsewhere").write_bytes(b"NOT-IN-THE-CACHE")
+        (sources / "demo-externals" / "b").symlink_to(root / "elsewhere")
+        self._build_sh(pkg_dir, 'ls "${IGOS_SOURCES}/demo-externals"\n')
+        msg = _emit(workspace, _package_yml(), expect="fail")
+        assert "symbolic link" in msg
+
+    def test_an_entry_that_is_also_a_source_entry_rides_once(self, workspace):
+        _, _, sources, _ = workspace
+        (sources / VENDOR[0]).write_bytes(VENDOR[1])
+        yml = _package_yml(extra_lines=BUILD_ARTIFACT).replace(
+            "source:\n", f"source:\n- url: https://example.invalid/{VENDOR[0]}\n"
+                         f"  sha256: {_sha(VENDOR[1])}\n", 1)
+        msg = _emit(workspace, yml)
+        assert _members(workspace).get(VENDOR[0]) == VENDOR[1]
+        assert "cache-side" not in msg
+
+    def test_a_read_still_holding_a_variable_is_not_refused(self, workspace):
+        _, pkg_dir, _, _ = workspace
+        self._build_sh(pkg_dir, 'for a in x y; do tar -xf "${IGOS_SOURCES}/${a}.tar.xz"; done\n')
+        _emit(workspace, _package_yml())
+
+    def test_two_runs_with_cache_side_inputs_produce_identical_bytes(self, workspace):
+        _, pkg_dir, sources, out = workspace
+        (sources / VENDOR[0]).write_bytes(VENDOR[1])
+        (sources / "demo-externals").mkdir()
+        (sources / "demo-externals" / "a-1.0.tar.gz").write_bytes(b"EXTERNAL-A")
+        self._build_sh(pkg_dir, 'ls "${IGOS_SOURCES}/demo-externals"\n')
+        _emit(workspace, _package_yml(extra_lines=BUILD_ARTIFACT))
+        first = (out / ARCHIVE).read_bytes()
+        (out / ARCHIVE).unlink()
+        _emit(workspace, _package_yml(extra_lines=BUILD_ARTIFACT))
+        assert (out / ARCHIVE).read_bytes() == first
+
+    def test_an_input_named_like_a_generated_member_is_refused(self, workspace):
+        _, pkg_dir, sources, _ = workspace
+        (sources / "README.SOURCES").write_bytes(b"NOT-THE-GENERATED-README")
+        self._build_sh(pkg_dir, 'cat "${IGOS_SOURCES}/README.SOURCES"\n')
+        msg = _emit(workspace, _package_yml(), expect="fail")
+        assert "README.SOURCES would collide" in msg

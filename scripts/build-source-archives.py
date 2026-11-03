@@ -24,6 +24,16 @@ Per SOURCES.md §2 and the §3 layout, each source archive contains:
        the bytes beside it is the lie this member exists to preclude.
        Pin-less inputs (`generated: true` first-party tarballs carry no pin)
        get the computed hash, so the archive stays self-verifying.
+    2a. Every input the build reads from its sources directory that no
+       `source:` or `patches:` entry declares, beside the upstream tarballs:
+       each `build_artifacts:` entry (a dependency set vendored at release
+       time, which the builder stages into /sources beside the tarballs) and
+       each file or directory build.sh reads from /sources that the tree does
+       not hold. No declaration pins them, so each carries the hash of the
+       bytes taken from the sources directory in `<input>.sha256`; for a
+       directory that member lists every file in it, sha256sum -c compatible,
+       from the archive's top directory. An absent one refuses the archive,
+       named: the build read it, so an archive without it is short an input.
     3. Every patch the InterGenOS build applies, under patches/: each entry
        package.yml declares under `patches:` — read by the tree's own patch
        parser, taken from build/patches/ or the recipe's own patches/, and
@@ -111,6 +121,10 @@ _content_hash_spec.loader.exec_module(_content_hash)
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
+# The top-level members this generator writes itself, which no input may shadow.
+_GENERATED_NAMES = frozenset({"README.SOURCES", "NON-REDISTRIBUTABLE.txt", "patches", "extras",
+                              "build.sh", "package.yml"})
+
 # The prefixes a build.sh reads the repository tree through: the set the
 # source-tree coverage gate recognizes (scripts/check-source-tree-coverage.py
 # _ROOT_PREFIX), because ${IGOS_SOURCE_ROOT:-/mnt/intergenos}/x is the same read
@@ -121,11 +135,12 @@ _TREE_READ_RE = re.compile(
 # And the ones it reads the build's /sources through: IGOS_PATCHES and
 # IGOS_SOURCES both name it (scripts/chroot-build-*.sh, igos-build/builder.py),
 # and build-intergenos.sh fills it from build/sources/ and then build/patches/,
-# so a name found under build/patches/ is the tracked file the build read.
+# so a name found under build/patches/ is the tracked file the build read. The
+# variable may be quoted on its own ("${IGOS_SOURCES}"/name): the same read.
 _SOURCES_READ_RE = re.compile(
     r"(?:\$IGOS_PATCHES|\$\{IGOS_PATCHES(?::-[^}]*)?\}"
     r"|\$IGOS_SOURCES(?:_DIR)?|\$\{IGOS_SOURCES(?:_DIR)?(?::-[^}]*)?\}"
-    r"|(?<![\w$/.-])/sources)/([A-Za-z0-9._+@${}-]+)")
+    r"|(?<![\w$/.-])/sources)\"?/([A-Za-z0-9._+@${}-]+)")
 _VERSION_VARS = ("${PKG_VERSION}", "$PKG_VERSION", "${version}")
 
 
@@ -439,6 +454,90 @@ def tree_read_sources(
     return extras, patch_names, refusals
 
 
+def cache_side_inputs(
+    meta: dict,
+    name: str,
+    version: str,
+    sources_dir: Path,
+    repo_root: Path,
+    taken: set[str],
+    sources_reads: set[str],
+) -> tuple[dict[str, Path], list[str]]:
+    """Map each input the build reads from the sources directory that nothing
+    else carries to the path it is staged from, or refuse.
+
+    Two kinds, both staged into /sources beside the upstream tarballs and read
+    from there: every `build_artifacts:` entry (igos-build/parser.py registers
+    the key; scripts/cargo-vendor-gen.sh and its siblings write the file), and
+    every file or directory build.sh reads from /sources that the tree does not
+    hold — a tracked build/patches/ copy rides in patches/ instead, and `taken`
+    names what a source: or patches: entry already carries. A read whose name
+    still holds a variable cannot be resolved here; the coverage test names
+    every such read and what it resolves to. An input absent from the sources
+    directory, or one that is a symbolic link, refuses the archive by name.
+    """
+    wanted: list[str] = []
+    refusals: list[str] = []
+    for i, entry in enumerate(meta.get("build_artifacts") or []):
+        if not isinstance(entry, dict) or not entry.get("name"):
+            refusals.append(f"build_artifacts[{i}] names no file")
+            continue
+        wanted.append(substitute_url(str(entry["name"]), name, version))
+    for read in sorted(sources_reads):
+        if "$" in read or (repo_root / "build" / "patches" / read).is_file():
+            continue
+        wanted.append(read)
+    inputs: dict[str, Path] = {}
+    for fname in wanted:
+        if fname in taken or fname in inputs:
+            continue
+        if not fname or "/" in fname or "$" in fname or fname in (".", ".."):
+            refusals.append(f"cache-side input {fname!r} is not a file name")
+            continue
+        path = sources_dir / fname
+        if path.is_symlink():
+            refusals.append(f"{path} is a symbolic link")
+        elif path.is_file() or path.is_dir():
+            inputs[fname] = path
+        else:
+            refusals.append(f"{fname}, which the build reads from the sources "
+                            f"directory, is not in {sources_dir}/")
+    return inputs, refusals
+
+
+def _directory_refusal(path: Path) -> str | None:
+    """Why a directory input cannot be carried as it is, or None.
+
+    Checked before anything is copied: a symbolic link is refused rather than
+    followed (an archive is published, and a link could publish bytes from
+    outside the sources directory), a special file rather than read (a pipe
+    would block the copy), and an empty directory as an input with nothing in it.
+    """
+    found = False
+    for root, dirs, files in os.walk(path):
+        for entry in dirs + files:
+            full = Path(root, entry)
+            mode = full.lstat().st_mode
+            if stat.S_ISLNK(mode):
+                return f"{full} is a symbolic link"
+            if entry in files and not stat.S_ISREG(mode):
+                return f"{full} is not a regular file"
+            found = found or entry in files
+    return None if found else f"{path} holds no file"
+
+
+def _directory_manifest(path: Path, arcname: str) -> str:
+    """sha256sum -c text over every file under path, one line per file.
+
+    Each line names the file as `<arcname>/<its path in the directory>`, so the
+    check runs from the archive's top directory.
+    """
+    lines = sorted(
+        (Path(root, f).relative_to(path).as_posix(), Path(root, f))
+        for root, _, files in os.walk(path) for f in files)
+    return "".join(f"{_file_sha256(full)}  {arcname}/{rel}\n" for rel, full in lines)
+
+
 def _readme_sources(
     name: str,
     version: str,
@@ -448,14 +547,17 @@ def _readme_sources(
     has_extras: bool,
     has_withheld: bool,
     recipe_entries: list[str] = (),
+    cache_inputs: list[str] = (),
+    cache_dirs: frozenset[str] = frozenset(),
 ) -> str:
     """Render README.SOURCES for one archive.
 
     The prose is the ratified compliance text (decided 2026-08-04); only the
     <...> placeholders are filled per archive — the package identity and the
-    member list. The class lines (patches/, extras/, NON-REDISTRIBUTABLE.txt)
-    appear only when the member is present, so CONTENTS lists what the archive
-    actually holds rather than what an archive may hold.
+    member list. The class lines (patches/, extras/, NON-REDISTRIBUTABLE.txt,
+    the cache-side inputs) appear only when the member is present, so CONTENTS
+    lists what the archive actually holds rather than what an archive may hold,
+    and the sentences naming the cache-side inputs appear only with them.
     """
     nvr = f"{name} {version}-{release}"
     binary = f"{name}-{version}-{release}.igos.tar.gz"
@@ -481,6 +583,18 @@ def _readme_sources(
         else:
             members.append((fname, []))
             members.append((f"{fname}.sha256", []))
+    for i, fname in enumerate(cache_inputs):
+        shown = f"{fname}/" if fname in cache_dirs else fname
+        members.append((shown, [
+            "an input the build reads from its sources",
+            "directory that no source: entry declares (a",
+            "build_artifacts: entry or a file build.sh reads)",
+        ] if i == 0 else []))
+        members.append((f"{fname}.sha256", [
+            "the SHA256 of those bytes as carried here (no",
+            "declaration pins them), sha256sum -c compatible",
+        ] + (["from this directory; a directory input's lists",
+              "every file in it"] if cache_dirs else []) if i == 0 else []))
     if has_patches:
         members.append(("patches/", [
             "every patch the build applies: each",
@@ -518,6 +632,13 @@ def _readme_sources(
         else:
             contents_lines.append(f"  {member}")
     contents = "\n".join(contents_lines)
+    verify_cache = (
+        "\n  3. Each cache-side input here can be checked the same way, with\n"
+        "     `sha256sum -c <input>.sha256` run from this directory; the value\n"
+        "     is the SHA256 of the bytes the build read, as no declaration pins it."
+        if cache_inputs else "")
+    stage_inputs = ("the upstream tarball(s) and the cache-side input(s)"
+                    if cache_inputs else "the upstream tarball(s)")
 
     return f"""InterGenOS corresponding source — {nvr}
 
@@ -538,7 +659,7 @@ VERIFYING THIS ARCHIVE
          sha256sum {source}
   2. Each upstream tarball here can be checked with
      `sha256sum -c <upstream-tarball>.sha256`; the same value is pinned in
-     package.yml's source entry.
+     package.yml's source entry.{verify_cache}
 
 REPRODUCING THE BINARY
   The binary was produced by the InterGenOS build system from exactly these
@@ -546,7 +667,7 @@ REPRODUCING THE BINARY
   1. Obtain the InterGenOS source tree at the release this package was cut
      from: https://github.com/InterGenJLU/intergenos — it provides the
      build orchestrator and the build-environment definitions.
-  2. Stage the upstream tarball(s) from this archive into build/sources/.
+  2. Stage {stage_inputs} from this archive into build/sources/.
   3. Build the package with the tree's builder — the build.sh and
      package.yml in this archive are the recipe the tree carries at that
      release. Python-tier packages:
@@ -673,6 +794,20 @@ def build_source_archive(
     if refusals:
         return ("fail", "; ".join(refusals))
     declared_files = {f for f, _ in declared}
+    # What the build reads from the sources directory that no declaration
+    # carries: the build_artifacts: entries and the cache-side files build.sh
+    # names, each beside the upstream tarballs with the hash of its bytes.
+    cache_inputs, refusals = cache_side_inputs(
+        meta, name, version, sources_dir, repo_root,
+        set(staged) | declared_files, sources_names)
+    for fname, path in sorted(cache_inputs.items()):
+        if fname in _GENERATED_NAMES or fname.endswith(".sha256"):
+            refusals.append(f"cache-side input {fname} would collide with a member "
+                            f"this generator writes")
+        elif path.is_dir() and (why := _directory_refusal(path)):
+            refusals.append(why)
+    if refusals:
+        return ("fail", "; ".join(refusals))
     for name in sorted((sources_names | read_patch_names) - declared_files - set(staged)):
         tracked = repo_root / "build" / "patches" / name
         if "/" in name or not tracked.is_file():
@@ -685,12 +820,15 @@ def build_source_archive(
     generated = {"README.SOURCES", "NON-REDISTRIBUTABLE.txt"}
     generated.update(staged)
     generated.update(f"{f}.sha256" for f in staged)
+    generated.update(cache_inputs)
+    generated.update(f"{f}.sha256" for f in cache_inputs)
     clashing = sorted(a for a in tree_members
-                      if a in generated or a.split("/", 1)[0] == "extras")
+                      if a in generated or a.split("/", 1)[0] in {"extras", *cache_inputs})
     if clashing:
         return ("fail", f"recipe file(s) {', '.join(clashing)} would collide with a "
-                        f"member this generator writes (an upstream input, its "
-                        f".sha256, README.SOURCES, NON-REDISTRIBUTABLE.txt or extras/)")
+                        f"member this generator writes (an upstream or cache-side "
+                        f"input, its .sha256, README.SOURCES, NON-REDISTRIBUTABLE.txt "
+                        f"or extras/)")
 
     with tempfile.TemporaryDirectory() as tmp:
         # SOURCES.md §3 names the archive's top directory
@@ -702,6 +840,17 @@ def build_source_archive(
             shutil.copy(sources_dir / fname, stage / fname)
             (stage / f"{fname}.sha256").write_text(
                 f"{emitted_sha[fname]}  {fname}\n", encoding="utf-8")
+
+        # No declaration pins these, so each hash is taken from the copy the
+        # archive carries: the .sha256 member describes the bytes beside it.
+        for fname, path in sorted(cache_inputs.items()):
+            if path.is_dir():
+                shutil.copytree(path, stage / fname)
+                manifest = _directory_manifest(stage / fname, fname)
+            else:
+                shutil.copy(path, stage / fname)
+                manifest = f"{_file_sha256(stage / fname)}  {fname}\n"
+            (stage / f"{fname}.sha256").write_text(manifest, encoding="utf-8")
 
         if withheld:
             (stage / "NON-REDISTRIBUTABLE.txt").write_text(
@@ -739,6 +888,8 @@ def build_source_archive(
                     - {"build.sh", "package.yml", "patches/"}),
                 has_extras=bool(extras_field) or bool(read_extras),
                 has_withheld=bool(withheld),
+                cache_inputs=sorted(cache_inputs),
+                cache_dirs=frozenset(f for f, p in cache_inputs.items() if p.is_dir()),
             ),
             encoding="utf-8")
 
@@ -754,6 +905,9 @@ def build_source_archive(
     if patches_from_sources:
         detail += (f", {len(patches_from_sources)} taken from {sources_dir.name}/: "
                    f"{', '.join(patches_from_sources)}")
+    if cache_inputs:
+        detail += (f", {len(cache_inputs)} cache-side input(s): "
+                   f"{', '.join(sorted(cache_inputs))}")
     return ("ok",
             f"{archive_name} ({archive_path.stat().st_size} bytes, {detail})")
 
