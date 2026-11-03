@@ -10759,7 +10759,10 @@ class ConversationRouter(RouterInterface):
             installed_q = (
                 re.search(r"\bis\s+(?:the\s+)?([\w.+-]+)\s+(?:package\s+)?"
                           r"installed\b", low)
-                or re.search(r"\bcheck\s+(?:if|whether)\s+(?:the\s+)?"
+                # "see if" with "check if": both lead the keyword pattern that
+                # claims the question, and "see if gimp is installed" was
+                # claimed and built nothing (measured 2026-11-03).
+                or re.search(r"\b(?:check|see)\s+(?:if|whether)\s+(?:the\s+)?"
                              r"([\w.+-]+)\s+(?:package\s+)?is\s+installed\b", low)
                 or re.search(r"\bdo\s+(?:i|we|you)\s+have\s+(?:the\s+)?"
                              r"([\w.+-]+)\s+(?:package\s+)?installed\b", low)
