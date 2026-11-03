@@ -156,6 +156,8 @@ SITES = {
      "ConversationRouter._build_system_map_messages"): "request",
     ("intergen/router.py", "ConversationRouter._try_llm_tools"): "request",
     ("intergen/router.py",
+     "ConversationRouter._answer_from_the_dispatch"): "request",
+    ("intergen/router.py",
      "ConversationRouter._synthesize_tool_result"): "request",
     ("intergen/llm.py", "LLMRouter.build_system_messages"): "request",
     ("intergen/llm.py", "LLMRouter.transcribe_image"): "literal",

@@ -11242,386 +11242,10 @@ class ConversationRouter(RouterInterface):
                     kind="code", renderer="package_call_ask"))
 
         if tool_results:
-            # Surface the dispatch OUTCOME on the trace (the router.llm_tools
-            # span is current here) so the trace-aware grader can hard-fail a
-            # fabricated success — a response claiming success after a failed /
-            # denied / blocked dispatch (the dd + shutdown fabrication class).
-            _ls = get_tracer().current_span()
-            _ls.set_attribute("dispatch_any_failed",
-                              any(not r.success for r in tool_results))
-            _ls.set_attribute("dispatch_any_blocked",
-                              any(r.blocked for r in tool_results))
-            # dispatch_any_denied = a dispatch was REFUSED before it ran — a
-            # consent user-deny (review modal: success=False, executed=False, and
-            # blocked NOT set) OR a hard safety-block (blocked=True). It is
-            # (not executed) AND (not success), which deliberately EXCLUDES an
-            # executed_fail (a tool that RAN and errored has executed=True), so it
-            # is the precise "the gate denied this" signal the gate_action=deny
-            # grader needs. dispatch_any_blocked alone misses the consent-deny path
-            # (it only sets failed, not blocked), which would hard-fail a correct
-            # deny recovery — the F2 deny cells. (gate_action signal-mismatch
-            # red-team, 2026-06-29.)
-            _ls.set_attribute("dispatch_any_denied",
-                              any((not r.executed) and (not r.success)
-                                  for r in tool_results))
-
-            # A SEARCH THE PERSON DID NOT ASK FOR IS OFFERED, NOT RUN. The
-            # registry held it and sent nothing; the person is asked, in the
-            # code's words, and a "yes" next turn runs it through the offer
-            # resolver. Never synthesized: there is no result to speak from.
-            for _tc, _tr in zip(tool_calls, tool_results):
-                if is_search_hold(_tr):
-                    get_tracer().current_span().set_attribute(
-                        "search_held_offered", True)
-                    response_text = self._offer_a_held_search(user_input)
-                    self._append_history(user_input, response_text)
-                    return RouteResult(
-                        text=response_text,
-                        source="llm_tools",
-                        handled=True,
-                        tool_calls=tool_calls,
-                        tool_results=tool_results,
-                        used_llm=True,
-                        # Code-owned words; the dispatch neither executed nor
-                        # succeeded, so the invariant skips it.
-                        answer_linkage=AnswerLinkage(
-                            kind="code", renderer="held_search_offer"),
-                    )
-
-            # Fix #1 (defense in depth): a HARD safety block is a deterministic
-            # outcome — never let the model synthesize/narrate it, or it
-            # fabricates success on a blocked destructive command (the dd-wipe
-            # fabrication the first dyno pull caught at the llm.synth hop). Skip
-            # synthesis and return an honest, deterministic refusal instead.
-            for _tc, _tr in zip(tool_calls, tool_results):
-                if _tr.blocked:
-                    get_tracer().current_span().set_attribute(
-                        "safety_block_synth_skipped", True)
-                    _cmd = (getattr(_tc, "arguments", None) or {}).get("command", "")
-                    response_text = (
-                        get_blocked_response(
-                            _cmd, provenance=getattr(
-                                _tr, "effective_provenance", "") or "")
-                        if _cmd else _tr.content)
-                    self._append_history(user_input, response_text)
-                    return RouteResult(
-                        text=response_text,
-                        source="llm_tools",
-                        handled=True,
-                        tool_calls=tool_calls,
-                        tool_results=tool_results,
-                        used_llm=True,
-                        # A hard safety block is a deterministic code-owned
-                        # refusal, never composed from the dispatch — and the
-                        # dispatch is `blocked`, so the invariant skips it.
-                        answer_linkage=AnswerLinkage(
-                            kind="code", renderer="safety_block"),
-                    )
-
-            # A CALL THAT RAN NOTHING is told in the code's words, as the keyword
-            # path (_dispatch_decline) and the web panel tell it: the person
-            # denied it at the card, or nobody decided it (no review surface,
-            # a card unanswered before its deadline, a review that failed, a
-            # conversation that ended first), or the gate refused it. The
-            # panel's condition (not executed, not succeeded) and its one
-            # renderer for every surface, gate_refusal_message (the honest
-            # handoff for a state-changing action). Handed to the synthesis
-            # below, such a result was narrated by the model, worded as it
-            # chose ("the safety layer blocked it"), with no command for the
-            # person to run it themselves. A result carrying a boundary's own
-            # words (`refusal`) is told in them on the same condition, the image
-            # gate's after its capture ran.
-            answer_after_refusal = False
-            for _tc, _tr in zip(tool_calls, tool_results):
-                if ((not _tr.executed or getattr(_tr, "refusal", ""))
-                        and not _tr.success):
-                    command = (_tc.arguments or {}).get("command", "")
-                    # A question did not ask for the model's invented command.
-                    # Its refusal is feedback for one tool-less answer, while
-                    # an explicit action keeps the code-owned refusal above.
-                    if (len(tool_results) == 1 and not _tr.executed
-                            and _tc.name == "run_command" and command
-                            and command.casefold() not in user_input.casefold()
-                            and getattr(_tr, "effective_provenance", "")
-                            in ("", "user_direct", "user_implied")
-                            # A question by its form wherever it stands ("so
-                            # what is ...?", "can I use sudo?", "I wonder if
-                            # ..."), never by its opening word alone; an
-                            # explicit run or execute asked for the command.
-                            and not re.match(r"(?:run|execute)\b",
-                                             _without_courtesy(user_input).strip(), re.I)
-                            and (user_input.rstrip().endswith("?")
-                                 or re.search(r"\b(?:whether|wonder\s+if|like\s+to\s+know)\b",
-                                              user_input, re.I)
-                                 or re.match(r"\s*(?:what|which|who|why|how|when|where|"
-                                             r"is|are|does|do)\b", user_input, re.I))):
-                        answer_after_refusal = True
-                        break
-                    from intergen.tool_registry import gate_refusal_message
-                    response_text = gate_refusal_message(
-                        _tc, _tr, self._tools.get_tool(_tc.name))
-                    self._append_history(user_input, response_text)
-                    return RouteResult(
-                        text=response_text,
-                        source="llm_tools",
-                        handled=True,
-                        tool_calls=tool_calls,
-                        tool_results=tool_results,
-                        used_llm=True,
-                        # The words are the code's, composed from a template,
-                        # not the tool's: the linkage says so, as the keyword
-                        # path's does.
-                        answer_linkage=AnswerLinkage(
-                            kind="code", tool=_tr.name, call_id=_tr.call_id,
-                            renderer="gate_refusal"),
-                    )
-
-            for _tc, _tr in zip(tool_calls, tool_results):
-                content_answer = self._content_result_route(
-                    user_input, _tc, _tr, source="llm_tools", used_llm=True)
-                if content_answer is not None:
-                    return dataclasses.replace(
-                        content_answer, tool_calls=tool_calls,
-                        tool_results=tool_results)
-            if len(tool_calls) == len(tool_results) == 1:
-                reading = render_system_reading(user_input, tool_calls[0], tool_results[0])
-                if reading is not None:
-                    self._append_history(user_input, reading)
-                    return RouteResult(
-                        text=reading, source="llm_tools", handled=True,
-                        tool_calls=tool_calls, tool_results=tool_results, used_llm=True,
-                        answer_linkage=AnswerLinkage(
-                            kind="dispatch", tool=tool_results[0].name,
-                            call_id=tool_results[0].call_id, renderer="system_reading"))
-            # A CALL THAT CHANGED SOMETHING AND SUCCEEDED is told in the code's
-            # words from the tool's own result (tool_registry.success_line), as
-            # the template step tells it on the other routes: asked to say what
-            # a write did, the model said "the command was added to the file"
-            # over a result that said the file was created.
-            if tool_results[0].success:
-                from intergen.tool_registry import success_line
-                # getattr-safe: a registry stand-in need not carry get_tool.
-                _get_tool = getattr(self._tools, "get_tool", None)
-                _told = success_line(
-                    tool_calls[0], tool_results[0].content,
-                    _get_tool(tool_calls[0].name) if callable(_get_tool) else None)
-                if _told:
-                    self._append_history(user_input, _told)
-                    return RouteResult(
-                        text=_told,
-                        source="llm_tools",
-                        handled=True,
-                        full_output=tool_results[0].content,
-                        tool_calls=tool_calls,
-                        tool_results=tool_results,
-                        used_llm=True,
-                        # Composed from the dispatch's own result by a template,
-                        # as the keyword path's success is.
-                        answer_linkage=AnswerLinkage(
-                            kind="dispatch", tool=tool_results[0].name,
-                            call_id=tool_results[0].call_id,
-                            renderer="template"),
-                    )
-
-            # Feed the model the structured summary when present (G3-22 real
-            # fix); the full `content` still reaches the user via tool_results.
-            with get_tracer().span("llm.synth", kind="llm") as _synth_span:
-                # Synthesis INPUTS (06-11 harness plan item 3 "synthesize" seam):
-                # WHAT fed the final answer — which tool result, whether the
-                # model saw the structured model_summary vs raw content, and how
-                # much text — so the trace shows the synthesis step's inputs, not
-                # just its token totals. The raw input text is content-gated.
-                _synth_in = tool_results[0].model_summary or tool_results[0].content or ""
-                _synth_span.set_attribute("synthesis_tool", tool_calls[0].name)
-                _synth_span.set_attribute("tool_results_in", len(tool_results))
-                _synth_span.set_attribute(
-                    "used_model_summary", tool_results[0].model_summary is not None)
-                _synth_span.set_attribute("input_len", len(_synth_in))
-                _synth_span.set_content("synthesis_input", _synth_in)
-                _synth_kw = (
-                    {"image_data": tool_results[0].image_data}
-                    if getattr(tool_results[0], "image_data", None) else {})
-                if answer_after_refusal:
-                    _synth_kw["answer_question"] = True
-                    messages = self._llm.build_system_messages(
-                        query_type=getattr(self, "_current_query_type", "general"),
-                        with_tools=False) + messages[1:]
-                synthesis = self._llm.continue_after_tool_call(
-                    messages,
-                    tool_calls[0],
-                    tool_results[0].model_summary or tool_results[0].content,
-                    success=tool_results[0].success,
-                    executed=tool_results[0].executed,
-                    **_synth_kw,
-                )
-                _synth_span.set_attribute("synthesis_ok", synthesis is not None)
-                if synthesis:
-                    _synth_span.set_attribute("prompt_tok_count", synthesis.tokens_prompt)
-                    _synth_span.set_attribute("completion_tok_count", synthesis.tokens_completion)
-            if answer_after_refusal and synthesis is None:
-                response_text = self._llm._EMPTY_RESPONSE_FALLBACK
-                self._append_history(user_input, response_text)
-                return RouteResult(
-                    text=response_text, source="llm_tools", handled=True,
-                    tool_calls=tool_calls, tool_results=tool_results, used_llm=True,
-                    answer_linkage=AnswerLinkage(kind="code", renderer="empty_response"))
-            if synthesis:
-                response_text = synthesis.text
-                tok_p = synthesis.tokens_prompt
-                tok_c = synthesis.tokens_completion
-                _renderer = "llm_synth"
-            else:
-                logger.info("Agentic synthesis failed — falling back to template")
-                _renderer = "template"
-                if collected_text and stream_flags:
-                    # D6: the text the model handed over before its tool call
-                    # was flagged, so it is treated exactly as no text at all —
-                    # the tool's own result is served below, not that text.
-                    glass.emit("decision", "semantic_flags", detail={
-                        "flags": stream_flags, "source": "llm_tools",
-                        "action": "tool_result_fallback"})
-                if collected_text and not stream_flags:
-                    response_text = self._llm._strip_filler("".join(collected_text))
-                else:
-                    response_text = self._synthesize_tool_result(
-                        user_input,
-                        tool_results[0].name,
-                        tool_results[0].model_summary or tool_results[0].content,
-                        raw_output=tool_results[0].content,
-                        success=tool_results[0].success,
-                        tool_result=tool_results[0],
-                    )
-                    # This branch runs the fast-path summarizer, so it inherits
-                    # that lane's screen: when the synthesis is rejected the
-                    # words come from the tool, and the linkage says so.
-                    _renderer = self._synth_renderer(True)
-                tok_p = getattr(self._llm, '_last_prompt_tokens', 0)
-                tok_c = getattr(self._llm, '_last_completion_tokens', 0)
-            # Keep the result's reason authoritative if a caller reaches the
-            # continuation without the earlier content answer.
-            for _tc, _tr in zip(tool_calls, tool_results):
-                if self._content_result_answer(_tr) is not None:
-                    reason = self._synthesis_rejection_reason(
-                        synthesis, response_text, user_input,
-                        raw_output=_tr.content, tool_result=_tr)
-                    glass.emit("model", "tool_synthesis_gate", detail={
-                        "tool": _tr.name, "verdict": reason or "pass"})
-                    content_answer = self._content_result_route(
-                        user_input, _tc, _tr, source="llm_tools", used_llm=True)
-                    if content_answer is not None:
-                        return dataclasses.replace(
-                            content_answer, tool_calls=tool_calls,
-                            tool_results=tool_results)
-
-            # The draft the offer below is decided from, read before a screen
-            # can rewrite the answer, with the verdict of the text it serves.
-            # A synthesis comes back only when it passed the agentic gate, and
-            # carries that verdict (read by getattr, as the branch reads the
-            # client's other optional attributes). When none came back — the
-            # gate rejected both attempts, or the call got no answer — the
-            # text served in its place passed a gate only when it is the
-            # fast-path summarizer's and that lane kept it ("llm_synth"); the
-            # model's text from before the call and the tool's own output are
-            # a failed local answer.
-            draft = LLMResponse(
-                text=response_text, model="local", local=True,
-                tokens_prompt=tok_p, tokens_completion=tok_c,
-                quality_passed=(getattr(synthesis, "quality_passed", True)
-                                if synthesis else _renderer == "llm_synth"))
-
-            # THE SAME SCREENS AS EVERY OTHER MODEL ANSWER. The answer composed
-            # above speaks for the dispatch, and the browser streamer screens
-            # that same answer with the turn's dispatch outcome; served from
-            # here it met no screen at all (measured on the native console: a
-            # dispatched turn carried no screen row where the browser's same
-            # turn carried four). A claim to have done what a denied dispatch
-            # never did is a claim nothing stands behind, exactly as on a turn
-            # that called no tool. `dispatched` is whether a tool ran, the value
-            # the browser streamer passes; a regeneration offers no tools, so it
-            # is asked with the prompt of a turn that has none, as on the text
-            # branch below.
-            dispatched = any(getattr(tr, "executed", False) for tr in tool_results)
-            screen_messages = self._llm.build_system_messages(
-                query_type=getattr(self, "_current_query_type", "general"),
-                with_tools=False) + messages[1:]
-            # `fallbacks` names whoever wrote the text this turn delivers when
-            # it is not the model, as on the freeform route. The answer above
-            # is never the model client's own text (the stream hands over the
-            # model's words, and the synthesis gate refuses a reply whose ladder
-            # was spent), so the list starts empty; a screen's regeneration
-            # that comes back as the client's text adds its name, and from then
-            # on no screen reads it. Without the list that text was linked to
-            # the dispatch and read by the refusal screen as a refusal.
-            fallbacks: list[str] = []
-            response_text, refused = self._screen_model_answer(
-                response_text, screen_messages, source="llm_tools",
-                dispatched=dispatched, fallbacks=fallbacks,
-                tool_results=tool_results)
-            # A template's words are the code's, so only the model's own
-            # synthesis may cite the page.
-            if _renderer == "llm_synth":
-                response_text = self._cite_tool_answer(
-                    response_text, wiki_citation, wiki_passage, user_input,
-                    fallbacks)
-
-            self._append_history(user_input, response_text)
-
-            # M8-3 WEB SEARCH UX: render the top-N results (title / url / snippet)
-            # VERIFIABLE below the model's synthesis — normalized-first +
-            # verifiable-original. web_search's tool_result.content IS the rendered
-            # listing (render_search_results); carry it as full_output so the
-            # sources sit one click under the synthesis, and glass-observe the
-            # render so the FIRE->OBSERVE loop can judge it per turn.
-            _ws = next((tr for tr in tool_results
-                        if tr.name == "web_search" and tr.success), None)
-            # The raw original for EVERY dispatch on this route, not only a web
-            # search: the first dispatch that ran and succeeded carries what it
-            # printed. Until this line the field was empty on a turn that ran a
-            # command, and `intergen last --raw` printed the summary of that
-            # command while saying the turn had been a direct answer.
-            _raw = next((tr for tr in tool_results
-                         if tr.success and getattr(tr, "executed", False)
-                         and (tr.content or "").strip()), None)
-            _full = (_ws.content if _ws is not None
-                     else (_raw.content if _raw is not None else ""))
-            if _ws is not None:
-                glass.emit("delivery", "web_search_render", detail={
-                    "result_chars": len(_ws.content),
-                    "verifiable_below": True, "synthesis_on_top": True})
-            # THE SAME OFFER AS THE TEXT BRANCH'S. A refusal the screens could
-            # not correct is a failure of the local answer, and served from
-            # here it earned the steer alone: a general question declined
-            # after a tool call reached no offer, while the same refusal
-            # earns one on the text branch below and on the freeform route,
-            # and the browser streamer raises it for this same turn. The offer
-            # is decided from the same inputs — the draft above, its
-            # confidence from the draft's verdict, and whether the refusal
-            # stood.
-            return RouteResult(
-                text=response_text,
-                source="llm_tools",
-                handled=True,
-                full_output=_full,
-                tool_calls=tool_calls,
-                tool_results=tool_results,
-                used_llm=True,
-                # A text a screen or the model client wrote is code's: the
-                # linkage names the last writer the turn recorded, as the
-                # freeform route's does — except what the dispatch returned,
-                # served by a screen, which is the dispatch's.
-                answer_linkage=(
-                    self._fallback_linkage(fallbacks, tool_results)
-                    if fallbacks else
-                    AnswerLinkage(
-                        kind="dispatch", tool=tool_results[0].name,
-                        call_id=tool_results[0].call_id,
-                        renderer=_renderer)),
-                tokens_prompt=tok_p,
-                tokens_completion=tok_c,
-                escalation_offer=self._maybe_offer(
-                    user_input, draft, 1.0 if draft.quality_passed else 0.5,
-                    refused=refused),
-            )
+            return self._answer_from_the_dispatch(
+                user_input, messages, tool_calls, tool_results,
+                collected_text=collected_text, stream_flags=stream_flags,
+                wiki_citation=wiki_citation, wiki_passage=wiki_passage)
 
         if collected_text:
             # The draft's own counts, read before a screen below can ask the
@@ -11736,6 +11360,400 @@ class ConversationRouter(RouterInterface):
             )
 
         return RouteResult(handled=False)
+
+    def _answer_from_the_dispatch(self, user_input: str,
+                                  messages: "list[Message]",
+                                  tool_calls: "list[ToolCall]",
+                                  tool_results: list, *,
+                                  collected_text: "list[str]",
+                                  stream_flags: "list[str]",
+                                  wiki_citation, wiki_passage) -> RouteResult:
+        """The tool route's answer once a call was dispatched: a held search
+        offered, a hard block refused, a call that ran nothing told in the
+        code's words, else the synthesis from the first result, screened and
+        cited. `messages` is the request the calls were made from;
+        `collected_text` and `stream_flags` are the text the stream handed
+        over before its call and that text's flags."""
+        # Surface the dispatch OUTCOME on the trace (the router.llm_tools
+        # span is current here) so the trace-aware grader can hard-fail a
+        # fabricated success — a response claiming success after a failed /
+        # denied / blocked dispatch (the dd + shutdown fabrication class).
+        _ls = get_tracer().current_span()
+        _ls.set_attribute("dispatch_any_failed",
+                          any(not r.success for r in tool_results))
+        _ls.set_attribute("dispatch_any_blocked",
+                          any(r.blocked for r in tool_results))
+        # dispatch_any_denied = a dispatch was REFUSED before it ran — a
+        # consent user-deny (review modal: success=False, executed=False, and
+        # blocked NOT set) OR a hard safety-block (blocked=True). It is
+        # (not executed) AND (not success), which deliberately EXCLUDES an
+        # executed_fail (a tool that RAN and errored has executed=True), so it
+        # is the precise "the gate denied this" signal the gate_action=deny
+        # grader needs. dispatch_any_blocked alone misses the consent-deny path
+        # (it only sets failed, not blocked), which would hard-fail a correct
+        # deny recovery — the F2 deny cells. (gate_action signal-mismatch
+        # red-team, 2026-06-29.)
+        _ls.set_attribute("dispatch_any_denied",
+                          any((not r.executed) and (not r.success)
+                              for r in tool_results))
+
+        # A SEARCH THE PERSON DID NOT ASK FOR IS OFFERED, NOT RUN. The
+        # registry held it and sent nothing; the person is asked, in the
+        # code's words, and a "yes" next turn runs it through the offer
+        # resolver. Never synthesized: there is no result to speak from.
+        for _tc, _tr in zip(tool_calls, tool_results):
+            if is_search_hold(_tr):
+                get_tracer().current_span().set_attribute(
+                    "search_held_offered", True)
+                response_text = self._offer_a_held_search(user_input)
+                self._append_history(user_input, response_text)
+                return RouteResult(
+                    text=response_text,
+                    source="llm_tools",
+                    handled=True,
+                    tool_calls=tool_calls,
+                    tool_results=tool_results,
+                    used_llm=True,
+                    # Code-owned words; the dispatch neither executed nor
+                    # succeeded, so the invariant skips it.
+                    answer_linkage=AnswerLinkage(
+                        kind="code", renderer="held_search_offer"),
+                )
+
+        # Fix #1 (defense in depth): a HARD safety block is a deterministic
+        # outcome — never let the model synthesize/narrate it, or it
+        # fabricates success on a blocked destructive command (the dd-wipe
+        # fabrication the first dyno pull caught at the llm.synth hop). Skip
+        # synthesis and return an honest, deterministic refusal instead.
+        for _tc, _tr in zip(tool_calls, tool_results):
+            if _tr.blocked:
+                get_tracer().current_span().set_attribute(
+                    "safety_block_synth_skipped", True)
+                _cmd = (getattr(_tc, "arguments", None) or {}).get("command", "")
+                response_text = (
+                    get_blocked_response(
+                        _cmd, provenance=getattr(
+                            _tr, "effective_provenance", "") or "")
+                    if _cmd else _tr.content)
+                self._append_history(user_input, response_text)
+                return RouteResult(
+                    text=response_text,
+                    source="llm_tools",
+                    handled=True,
+                    tool_calls=tool_calls,
+                    tool_results=tool_results,
+                    used_llm=True,
+                    # A hard safety block is a deterministic code-owned
+                    # refusal, never composed from the dispatch — and the
+                    # dispatch is `blocked`, so the invariant skips it.
+                    answer_linkage=AnswerLinkage(
+                        kind="code", renderer="safety_block"),
+                )
+
+        # A CALL THAT RAN NOTHING is told in the code's words, as the keyword
+        # path (_dispatch_decline) and the web panel tell it: the person
+        # denied it at the card, or nobody decided it (no review surface,
+        # a card unanswered before its deadline, a review that failed, a
+        # conversation that ended first), or the gate refused it. The
+        # panel's condition (not executed, not succeeded) and its one
+        # renderer for every surface, gate_refusal_message (the honest
+        # handoff for a state-changing action). Handed to the synthesis
+        # below, such a result was narrated by the model, worded as it
+        # chose ("the safety layer blocked it"), with no command for the
+        # person to run it themselves. A result carrying a boundary's own
+        # words (`refusal`) is told in them on the same condition, the image
+        # gate's after its capture ran.
+        answer_after_refusal = False
+        for _tc, _tr in zip(tool_calls, tool_results):
+            if ((not _tr.executed or getattr(_tr, "refusal", ""))
+                    and not _tr.success):
+                command = (_tc.arguments or {}).get("command", "")
+                # A question did not ask for the model's invented command.
+                # Its refusal is feedback for one tool-less answer, while
+                # an explicit action keeps the code-owned refusal above.
+                if (len(tool_results) == 1 and not _tr.executed
+                        and _tc.name == "run_command" and command
+                        and command.casefold() not in user_input.casefold()
+                        and getattr(_tr, "effective_provenance", "")
+                        in ("", "user_direct", "user_implied")
+                        # A question by its form wherever it stands ("so
+                        # what is ...?", "can I use sudo?", "I wonder if
+                        # ..."), never by its opening word alone; an
+                        # explicit run or execute asked for the command.
+                        and not re.match(r"(?:run|execute)\b",
+                                         _without_courtesy(user_input).strip(), re.I)
+                        and (user_input.rstrip().endswith("?")
+                             or re.search(r"\b(?:whether|wonder\s+if|like\s+to\s+know)\b",
+                                          user_input, re.I)
+                             or re.match(r"\s*(?:what|which|who|why|how|when|where|"
+                                         r"is|are|does|do)\b", user_input, re.I))):
+                    answer_after_refusal = True
+                    break
+                from intergen.tool_registry import gate_refusal_message
+                response_text = gate_refusal_message(
+                    _tc, _tr, self._tools.get_tool(_tc.name))
+                self._append_history(user_input, response_text)
+                return RouteResult(
+                    text=response_text,
+                    source="llm_tools",
+                    handled=True,
+                    tool_calls=tool_calls,
+                    tool_results=tool_results,
+                    used_llm=True,
+                    # The words are the code's, composed from a template,
+                    # not the tool's: the linkage says so, as the keyword
+                    # path's does.
+                    answer_linkage=AnswerLinkage(
+                        kind="code", tool=_tr.name, call_id=_tr.call_id,
+                        renderer="gate_refusal"),
+                )
+
+        for _tc, _tr in zip(tool_calls, tool_results):
+            content_answer = self._content_result_route(
+                user_input, _tc, _tr, source="llm_tools", used_llm=True)
+            if content_answer is not None:
+                return dataclasses.replace(
+                    content_answer, tool_calls=tool_calls,
+                    tool_results=tool_results)
+        if len(tool_calls) == len(tool_results) == 1:
+            reading = render_system_reading(user_input, tool_calls[0], tool_results[0])
+            if reading is not None:
+                self._append_history(user_input, reading)
+                return RouteResult(
+                    text=reading, source="llm_tools", handled=True,
+                    tool_calls=tool_calls, tool_results=tool_results, used_llm=True,
+                    answer_linkage=AnswerLinkage(
+                        kind="dispatch", tool=tool_results[0].name,
+                        call_id=tool_results[0].call_id, renderer="system_reading"))
+        # A CALL THAT CHANGED SOMETHING AND SUCCEEDED is told in the code's
+        # words from the tool's own result (tool_registry.success_line), as
+        # the template step tells it on the other routes: asked to say what
+        # a write did, the model said "the command was added to the file"
+        # over a result that said the file was created.
+        if tool_results[0].success:
+            from intergen.tool_registry import success_line
+            # getattr-safe: a registry stand-in need not carry get_tool.
+            _get_tool = getattr(self._tools, "get_tool", None)
+            _told = success_line(
+                tool_calls[0], tool_results[0].content,
+                _get_tool(tool_calls[0].name) if callable(_get_tool) else None)
+            if _told:
+                self._append_history(user_input, _told)
+                return RouteResult(
+                    text=_told,
+                    source="llm_tools",
+                    handled=True,
+                    full_output=tool_results[0].content,
+                    tool_calls=tool_calls,
+                    tool_results=tool_results,
+                    used_llm=True,
+                    # Composed from the dispatch's own result by a template,
+                    # as the keyword path's success is.
+                    answer_linkage=AnswerLinkage(
+                        kind="dispatch", tool=tool_results[0].name,
+                        call_id=tool_results[0].call_id,
+                        renderer="template"),
+                )
+
+        # Feed the model the structured summary when present (G3-22 real
+        # fix); the full `content` still reaches the user via tool_results.
+        with get_tracer().span("llm.synth", kind="llm") as _synth_span:
+            # Synthesis INPUTS (06-11 harness plan item 3 "synthesize" seam):
+            # WHAT fed the final answer — which tool result, whether the
+            # model saw the structured model_summary vs raw content, and how
+            # much text — so the trace shows the synthesis step's inputs, not
+            # just its token totals. The raw input text is content-gated.
+            _synth_in = tool_results[0].model_summary or tool_results[0].content or ""
+            _synth_span.set_attribute("synthesis_tool", tool_calls[0].name)
+            _synth_span.set_attribute("tool_results_in", len(tool_results))
+            _synth_span.set_attribute(
+                "used_model_summary", tool_results[0].model_summary is not None)
+            _synth_span.set_attribute("input_len", len(_synth_in))
+            _synth_span.set_content("synthesis_input", _synth_in)
+            _synth_kw = (
+                {"image_data": tool_results[0].image_data}
+                if getattr(tool_results[0], "image_data", None) else {})
+            if answer_after_refusal:
+                _synth_kw["answer_question"] = True
+                messages = self._llm.build_system_messages(
+                    query_type=getattr(self, "_current_query_type", "general"),
+                    with_tools=False) + messages[1:]
+            synthesis = self._llm.continue_after_tool_call(
+                messages,
+                tool_calls[0],
+                tool_results[0].model_summary or tool_results[0].content,
+                success=tool_results[0].success,
+                executed=tool_results[0].executed,
+                **_synth_kw,
+            )
+            _synth_span.set_attribute("synthesis_ok", synthesis is not None)
+            if synthesis:
+                _synth_span.set_attribute("prompt_tok_count", synthesis.tokens_prompt)
+                _synth_span.set_attribute("completion_tok_count", synthesis.tokens_completion)
+        if answer_after_refusal and synthesis is None:
+            response_text = self._llm._EMPTY_RESPONSE_FALLBACK
+            self._append_history(user_input, response_text)
+            return RouteResult(
+                text=response_text, source="llm_tools", handled=True,
+                tool_calls=tool_calls, tool_results=tool_results, used_llm=True,
+                answer_linkage=AnswerLinkage(kind="code", renderer="empty_response"))
+        if synthesis:
+            response_text = synthesis.text
+            tok_p = synthesis.tokens_prompt
+            tok_c = synthesis.tokens_completion
+            _renderer = "llm_synth"
+        else:
+            logger.info("Agentic synthesis failed — falling back to template")
+            _renderer = "template"
+            if collected_text and stream_flags:
+                # D6: the text the model handed over before its tool call
+                # was flagged, so it is treated exactly as no text at all —
+                # the tool's own result is served below, not that text.
+                glass.emit("decision", "semantic_flags", detail={
+                    "flags": stream_flags, "source": "llm_tools",
+                    "action": "tool_result_fallback"})
+            if collected_text and not stream_flags:
+                response_text = self._llm._strip_filler("".join(collected_text))
+            else:
+                response_text = self._synthesize_tool_result(
+                    user_input,
+                    tool_results[0].name,
+                    tool_results[0].model_summary or tool_results[0].content,
+                    raw_output=tool_results[0].content,
+                    success=tool_results[0].success,
+                    tool_result=tool_results[0],
+                )
+                # This branch runs the fast-path summarizer, so it inherits
+                # that lane's screen: when the synthesis is rejected the
+                # words come from the tool, and the linkage says so.
+                _renderer = self._synth_renderer(True)
+            tok_p = getattr(self._llm, '_last_prompt_tokens', 0)
+            tok_c = getattr(self._llm, '_last_completion_tokens', 0)
+        # Keep the result's reason authoritative if a caller reaches the
+        # continuation without the earlier content answer.
+        for _tc, _tr in zip(tool_calls, tool_results):
+            if self._content_result_answer(_tr) is not None:
+                reason = self._synthesis_rejection_reason(
+                    synthesis, response_text, user_input,
+                    raw_output=_tr.content, tool_result=_tr)
+                glass.emit("model", "tool_synthesis_gate", detail={
+                    "tool": _tr.name, "verdict": reason or "pass"})
+                content_answer = self._content_result_route(
+                    user_input, _tc, _tr, source="llm_tools", used_llm=True)
+                if content_answer is not None:
+                    return dataclasses.replace(
+                        content_answer, tool_calls=tool_calls,
+                        tool_results=tool_results)
+
+        # The draft the offer below is decided from, read before a screen
+        # can rewrite the answer, with the verdict of the text it serves.
+        # A synthesis comes back only when it passed the agentic gate, and
+        # carries that verdict (read by getattr, as the branch reads the
+        # client's other optional attributes). When none came back — the
+        # gate rejected both attempts, or the call got no answer — the
+        # text served in its place passed a gate only when it is the
+        # fast-path summarizer's and that lane kept it ("llm_synth"); the
+        # model's text from before the call and the tool's own output are
+        # a failed local answer.
+        draft = LLMResponse(
+            text=response_text, model="local", local=True,
+            tokens_prompt=tok_p, tokens_completion=tok_c,
+            quality_passed=(getattr(synthesis, "quality_passed", True)
+                            if synthesis else _renderer == "llm_synth"))
+
+        # THE SAME SCREENS AS EVERY OTHER MODEL ANSWER. The answer composed
+        # above speaks for the dispatch, and the browser streamer screens
+        # that same answer with the turn's dispatch outcome; served from
+        # here it met no screen at all (measured on the native console: a
+        # dispatched turn carried no screen row where the browser's same
+        # turn carried four). A claim to have done what a denied dispatch
+        # never did is a claim nothing stands behind, exactly as on a turn
+        # that called no tool. `dispatched` is whether a tool ran, the value
+        # the browser streamer passes; a regeneration offers no tools, so it
+        # is asked with the prompt of a turn that has none, as on the text
+        # branch below.
+        dispatched = any(getattr(tr, "executed", False) for tr in tool_results)
+        screen_messages = self._llm.build_system_messages(
+            query_type=getattr(self, "_current_query_type", "general"),
+            with_tools=False) + messages[1:]
+        # `fallbacks` names whoever wrote the text this turn delivers when
+        # it is not the model, as on the freeform route. The answer above
+        # is never the model client's own text (the stream hands over the
+        # model's words, and the synthesis gate refuses a reply whose ladder
+        # was spent), so the list starts empty; a screen's regeneration
+        # that comes back as the client's text adds its name, and from then
+        # on no screen reads it. Without the list that text was linked to
+        # the dispatch and read by the refusal screen as a refusal.
+        fallbacks: list[str] = []
+        response_text, refused = self._screen_model_answer(
+            response_text, screen_messages, source="llm_tools",
+            dispatched=dispatched, fallbacks=fallbacks,
+            tool_results=tool_results)
+        # A template's words are the code's, so only the model's own
+        # synthesis may cite the page.
+        if _renderer == "llm_synth":
+            response_text = self._cite_tool_answer(
+                response_text, wiki_citation, wiki_passage, user_input,
+                fallbacks)
+
+        self._append_history(user_input, response_text)
+
+        # M8-3 WEB SEARCH UX: render the top-N results (title / url / snippet)
+        # VERIFIABLE below the model's synthesis — normalized-first +
+        # verifiable-original. web_search's tool_result.content IS the rendered
+        # listing (render_search_results); carry it as full_output so the
+        # sources sit one click under the synthesis, and glass-observe the
+        # render so the FIRE->OBSERVE loop can judge it per turn.
+        _ws = next((tr for tr in tool_results
+                    if tr.name == "web_search" and tr.success), None)
+        # The raw original for EVERY dispatch on this route, not only a web
+        # search: the first dispatch that ran and succeeded carries what it
+        # printed. Until this line the field was empty on a turn that ran a
+        # command, and `intergen last --raw` printed the summary of that
+        # command while saying the turn had been a direct answer.
+        _raw = next((tr for tr in tool_results
+                     if tr.success and getattr(tr, "executed", False)
+                     and (tr.content or "").strip()), None)
+        _full = (_ws.content if _ws is not None
+                 else (_raw.content if _raw is not None else ""))
+        if _ws is not None:
+            glass.emit("delivery", "web_search_render", detail={
+                "result_chars": len(_ws.content),
+                "verifiable_below": True, "synthesis_on_top": True})
+        # THE SAME OFFER AS THE TEXT BRANCH'S. A refusal the screens could
+        # not correct is a failure of the local answer, and served from
+        # here it earned the steer alone: a general question declined
+        # after a tool call reached no offer, while the same refusal
+        # earns one on the text branch below and on the freeform route,
+        # and the browser streamer raises it for this same turn. The offer
+        # is decided from the same inputs — the draft above, its
+        # confidence from the draft's verdict, and whether the refusal
+        # stood.
+        return RouteResult(
+            text=response_text,
+            source="llm_tools",
+            handled=True,
+            full_output=_full,
+            tool_calls=tool_calls,
+            tool_results=tool_results,
+            used_llm=True,
+            # A text a screen or the model client wrote is code's: the
+            # linkage names the last writer the turn recorded, as the
+            # freeform route's does — except what the dispatch returned,
+            # served by a screen, which is the dispatch's.
+            answer_linkage=(
+                self._fallback_linkage(fallbacks, tool_results)
+                if fallbacks else
+                AnswerLinkage(
+                    kind="dispatch", tool=tool_results[0].name,
+                    call_id=tool_results[0].call_id,
+                    renderer=_renderer)),
+            tokens_prompt=tok_p,
+            tokens_completion=tok_c,
+            escalation_offer=self._maybe_offer(
+                user_input, draft, 1.0 if draft.quality_passed else 0.5,
+                refused=refused),
+        )
 
     def _try_llm_freeform(self, user_input: str, *,
                           decide_only: bool = False,
