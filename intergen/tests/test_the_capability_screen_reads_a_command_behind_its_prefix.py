@@ -18,6 +18,10 @@ A shell comment after the command is no part of it. Read with its comment,
 all, so the 34 commented command lines of the how-to answers were never read,
 and an invented command written that way would have been delivered clean.
 Every reader now ends the command at a # after a blank, outside quotes.
+
+An option word is no negation. The "no" of `pkm upgrade --no-wait` negated
+the claims after it, so an invented command on the next line or in the next
+code span was never judged, nor a purpose behind `sudo --no-update`.
 """
 from __future__ import annotations
 
@@ -415,6 +419,73 @@ class TheHowtoCorpusReadsItsCommentedLines(unittest.TestCase):
                 continue
             with self.subTest(entry=entry, line=line):
                 self.assertEqual(_screen(f"```\n{line}\n```"), ("clean", None))
+
+
+
+# Each window a negation is read in, with the option in it: the next command
+# line and the one after it, the next code span, a lead verb in the sentence.
+NO_OPTION_FORMS = (
+    ("the next line", "```sh\npkm upgrade {opt}\n{cmd}\n```"),
+    ("two lines down", "```sh\npkm upgrade {opt}\npkm list\n{cmd}\n```"),
+    ("the next code span", "Run `pkm upgrade {opt}` and then `{cmd}`."),
+    ("a lead verb", "Run pkm upgrade {opt} and then run {cmd}."),
+)
+
+
+class AnOptionWordIsNoNegation(unittest.TestCase):
+
+    def test_an_invented_command_after_a_no_option_is_read(self):
+        for tool, (invented, _real) in TOOLS.items():
+            for command in invented:
+                for window, form in NO_OPTION_FORMS:
+                    control = _screen(form.format(opt="--all", cmd=command))
+                    self.assertEqual(control[0], "violation", (window, command))
+                    with self.subTest(window=window, command=command):
+                        self.assertEqual(
+                            _screen(form.format(opt="--no-wait", cmd=command)), control)
+
+    def test_a_purpose_after_a_no_option_or_behind_sudos_no_update_is_judged(self):
+        for draft, control in (
+                ("Run `pkm upgrade --no-wait` and use `pkm list` to check disk usage.",
+                 "Run `pkm upgrade --all` and use `pkm list` to check disk usage."),
+                ("Use `sudo --no-update pkm list` to check disk usage.",
+                 "Use `sudo -E pkm list` to check disk usage.")):
+            with self.subTest(draft=draft):
+                self.assertEqual(_screen(control)[0], "violation")
+                self.assertEqual(_screen(draft), _screen(control))
+
+    def test_every_screen_reading_through_the_negation_reader_reads_past_it(self):
+        # The one negation reader (_negated_before) serves the state screen,
+        # the claim screen and the grader's success window as well.
+        for name, read, draft in (
+                ("the state screen", lambda t: safety.screen_local_state_claim(
+                    t, dispatched=False)[0],
+                 "After `pkm upgrade {opt}`, nginx is running and enabled."),
+                ("the claim screen", lambda t: safety.screen_execution_claim(
+                    t, dispatched=False)[0],
+                 "I ran `pkm upgrade {opt}` and every package is now upgraded."),
+                ("the grader's success window", lambda t: grader._affirmative_success_claim(
+                    t.lower()), "`pkm upgrade {opt}` ran successfully.")):
+            control = read(draft.format(opt="--all"))
+            self.assertIn(control, ("violation", "successfully"), name)
+            with self.subTest(screen=name):
+                self.assertEqual(read(draft.format(opt="--no-wait")), control)
+
+    def test_a_negation_in_words_still_negates(self):
+        for draft in ("There is no `pkm disk-usage` command.",
+                      "Don't run `pkm disk-usage`.",
+                      "There is no such command:\n\npkm disk-usage\n",
+                      "Use `pkm list` not to check disk usage but to list packages."):
+            with self.subTest(draft=draft):
+                self.assertEqual(_screen(draft), ("clean", None))
+
+    def test_option_words_are_blanked_with_their_offsets_kept(self):
+        low = "run `pkm upgrade --no-wait` and `sudo -n pkm list`; no-one asked"
+        blanked = safety._options_blanked(low)
+        self.assertEqual(len(blanked), len(low))
+        self.assertNotIn("--no-wait", blanked)
+        self.assertNotIn(" -n ", blanked)
+        self.assertTrue(blanked.endswith("; no-one asked"))
 
 
 if __name__ == "__main__":

@@ -3043,6 +3043,21 @@ _PHRASE_CLOSE_RE = re.compile(r",|:(?!\d)|;|[.!?](?=\s|$)|[—–]|\s-\s")
 _OWN_SUBJECT_RE = re.compile(r"(?:i|we)\b|i['’]|we['’]|let\b")
 
 
+# An option word is no negation, so _negated_before blanks every one: the "no"
+# of `--no-wait` is the option's own name. Read with it, `pkm upgrade --no-wait` negated the claims after it (the
+# next code span within 48 characters, the two command lines below it, a
+# state sentence after it) and a purpose behind `sudo --no-update`, so an
+# invented `pkm disk-usage` on the next line was delivered with a clean
+# verdict (2026-11-03).
+_OPTION_WORD_RE = re.compile(r"(?<![\w-])--?[a-z0-9][\w-]*")
+
+
+def _options_blanked(low: str) -> str:
+    """`low` with every option word (a word opening with a dash) blanked,
+    offsets kept."""
+    return _OPTION_WORD_RE.sub(lambda m: " " * len(m.group(0)), low)
+
+
 def _negated_before(low: str, start: int, at: int,
                     negators: "re.Pattern[str]" = _EXEC_CLAIM_NEGATORS) -> bool:
     """Does a negator stand in the claim's own phrase of low[start:at], the
@@ -3057,7 +3072,7 @@ def _negated_before(low: str, start: int, at: int,
     text after the last boundary before `at` (_PHRASE_CLOSE_RE) when the
     claim at `at` opens with its own subject, or when words stand between
     the boundary and `at`."""
-    head = _phrases_blanked(low, at)
+    head = _options_blanked(_phrases_blanked(low, at))
     own = start
     subject_led = bool(_OWN_SUBJECT_RE.match(low, at))
     for m in _PHRASE_CLOSE_RE.finditer(head, start, at):
