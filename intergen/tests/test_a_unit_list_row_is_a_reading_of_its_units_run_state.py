@@ -125,6 +125,25 @@ class AUnitListRowIsAReading(unittest.TestCase):
                            question]
                 self.assertEqual(screened(draft, context), "violation")
 
+    def test_a_percentage_and_its_decimal_are_one_figure(self):
+        """ps prints %CPU as a bare decimal ("12.0"), the model writes "12%":
+        the same figure, read in the request."""
+        top = request({"top_processes": " 12.0  3.1 firefox"},
+                      question="which process is using the cpu?")
+        df = "/dev/nvme0n1p2  468G  56G  389G  12% /"
+        for draft, context in (
+                ("Firefox is using 12% of the CPU.", top),
+                ("Your disk is 12.0% full.", [df]),
+                ("Your disk is 12% full.", ["Disk: 12.0% used"])):
+            with self.subTest(draft=draft):
+                self.assertEqual(screened(draft, context), "clean")
+        for draft, context in (
+                ("Firefox is using 15% of the CPU.", top),
+                ("Firefox is using 12G of memory.", top),
+                ("Your disk is 12% full.", ["Disk: 21.0% used"])):
+            with self.subTest(draft=draft):
+                self.assertEqual(screened(draft, context), "violation")
+
     def test_the_requests_carry_the_blocks_the_rows_name(self):
         """Controls: each request holds the block its row reads, as the state
         cache prints it, and the row that read nothing holds none."""

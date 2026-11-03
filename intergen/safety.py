@@ -4665,7 +4665,24 @@ def _hedged(low: str, start: int, at: int, end: int) -> bool:
 def _norm_figure(m: "re.Match[str]") -> str:
     number = m.group(1).replace(",", ".")
     unit = next(g for g in m.groups()[1:] if g) if any(m.groups()[1:]) else ""
+    if unit == "%":
+        number = _plain_number(number)
     return f"{number}{unit[:1].lower()}"
+
+
+def _plain_number(number: str) -> str:
+    """The number without the zeros a decimal ends in: 12.0 is 12."""
+    return number.rstrip("0").rstrip(".") if "." in number else number
+
+
+# A percentage and its decimal are one figure: ps prints %CPU and %MEM as bare
+# decimals, so the system map's top processes carry " 12.0  3.1 firefox", and
+# the model's "Firefox is using 12% of the CPU." held a figure the request
+# carried in another notation and was screened as one nothing read (the
+# screen read over every block the system map prints, 2026-11-03). A bare
+# decimal in the request holds the percentage it prints, and 12%, 12.0% and
+# 12.0 are read as one figure.
+_STATE_BARE_DECIMAL_RE = re.compile(r"(?<![\w.])(\d+\.\d+)(?![\w.%])")
 
 
 _STATE_PATH_RE = re.compile(r"(?<![\w/~:.])(?:/[\w.@+-]+)+/?|~/[\w./@+-]*")
@@ -4682,7 +4699,8 @@ def _context_index(context) -> "tuple[frozenset[str], str, frozenset[str]]":
     a turn whose prompt carried such a passage answered "the main directories
     that are taking up significant space are /var, /etc, and /usr"."""
     text = "\n".join(c for c in (context or ()) if isinstance(c, str))
-    figures = frozenset(_norm_figure(m) for m in _STATE_FIGURE_RE.finditer(text))
+    figures = frozenset(_norm_figure(m) for m in _STATE_FIGURE_RE.finditer(text)) | {
+        f"{_plain_number(d)}%" for d in _STATE_BARE_DECIMAL_RE.findall(text)}
     read_paths = frozenset(
         p.group(0).rstrip("/").lower() or "/"
         for line in text.splitlines() if _STATE_FIGURE_RE.search(line)
