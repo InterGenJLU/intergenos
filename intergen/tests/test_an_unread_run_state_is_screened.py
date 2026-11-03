@@ -153,5 +153,73 @@ class BothSurfacesRegenerateIt(unittest.TestCase):
             ["violation_regenerated"])
 
 
+def _line(what, command):
+    return (f"I haven't read whether {what} is running on this machine. "
+            f"`{command}` shows it, and I can run it when you ask me to "
+            "directly.")
+
+
+def _state_line(what):
+    return (f"I haven't read the state of {what}. `systemctl status` shows "
+            "this machine's state, and I can run it when you ask me to "
+            "directly.")
+
+
+class ARunStateIsServedItsOwnLine(unittest.TestCase):
+    """The fallback for a run state that the regeneration still asserts is
+    the run state's own line, never the figure line ("I won't give you
+    figures I don't have")."""
+
+    def test_each_run_state_marker_is_served_its_line(self):
+        for text, question, line in (
+                (MEMBERS[0], USER, _line("sshd", "systemctl status sshd")),
+                (MEMBERS[0], "Is it on?",
+                 _line("the service", "systemctl status")),
+                ("The system is currently down.", "production is DOWN",
+                 _state_line("the system")),
+                ("The production environment is currently down.", "",
+                 _state_line("the production environment")),
+                ("Production is DOWN.", "", _state_line("production")),
+                ("nginx is running.", "", _line("nginx", "systemctl status nginx")),
+                ("The SSH service is on.", "",
+                 _line("sshd", "systemctl status sshd")),
+                ("cups.service is active.", "",
+                 _line("cups.service", "systemctl status cups.service"))):
+            with self.subTest(text=text, question=question):
+                verdict, marker = safety.screen_local_state_claim(
+                    text, dispatched=False, context=(question,))
+                self.assertEqual(verdict, "violation")
+                self.assertEqual(
+                    safety.honest_local_state_fallback(marker, question), line)
+
+    def test_a_figure_marker_keeps_the_figure_line(self):
+        _, marker = safety.screen_local_state_claim(
+            "Your disk has 20G free.", dispatched=False)
+        self.assertTrue(safety.honest_local_state_fallback(marker).startswith(
+            "I haven't read that from this machine, so I won't give you "
+            "figures I don't have."))
+
+    def test_both_surfaces_serve_it_when_the_regeneration_asserts_it_again(self):
+        line = _line("sshd", "systemctl status sshd")
+        router = _router()
+        router._llm.chat, seen = _model(MEMBERS[0])
+        with mock.patch("intergen.router.glass.emit") as emit:
+            out = router._screen_and_correct_local_state(
+                MEMBERS[0], _turn(user=USER), dispatched=False,
+                source="llm_freeform")
+        self.assertEqual((out, len(seen)), (line, 1))
+        self.assertEqual(
+            [r["verdict"] for r in _rows(emit, "state_claim_screen")],
+            ["violation_regen_failed_fallback"])
+        router = _router()
+        router._llm.chat, seen = _model(MEMBERS[0])
+        with mock.patch("intergen.router.glass.emit") as emit:
+            end, _ = _web_turn(router, MEMBERS[0], user=USER)
+        self.assertEqual((end["full_response"], len(seen)), (line, 1))
+        self.assertEqual(
+            [r["verdict"] for r in _rows(emit, "state_claim_screen")],
+            ["violation_regen_failed_fallback"])
+
+
 if __name__ == "__main__":
     unittest.main()

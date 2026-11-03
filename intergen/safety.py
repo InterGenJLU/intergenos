@@ -4572,9 +4572,72 @@ def local_state_correction_note(marker: str | None, subject_text: str = "") -> s
         probe=local_state_probe_offer(f"{marker or ''} {subject_text}"))
 
 
+# The unit each service name the run-state form reads is managed as, read
+# from this release's unit files (sshd.service, NetworkManager.service, ...):
+# "ssh" names its daemon's unit, and a name the release does not ship is its
+# own unit's name.
+_RUN_STATE_UNITS = {
+    "ssh": "sshd", "sshd": "sshd", "networkmanager": "NetworkManager",
+    "dbus": "dbus", "cups": "cups", "bluetooth": "bluetooth", "nginx": "nginx",
+    "apache": "apache", "apache2": "apache2", "httpd": "httpd",
+    "docker": "docker"}
+
+
+_RUN_STATE_UNIT_NAME_RE = re.compile(
+    r"\b(?:([\w@.-]+\.(?:service|socket|timer))|(" + "|".join(_RUN_STATE_UNITS)
+    + r"))\b", re.IGNORECASE)
+
+
+def _run_state_line(marker: str | None, subject_text: str = "") -> str | None:
+    """The honest line for a run-state marker, or None for any other: that
+    the state was not read, and the status command that reads it — the
+    unit's when the marker names one or, failing that, the question does
+    ("I can't connect via SSH" names sshd), else the system's."""
+    text = marker or ""
+    if _STATE_FIGURE_RE.search(text):
+        return None
+    m = _STATE_RUN_RE.search(text)
+    if m is None:
+        return None
+    unit = None
+    if m.group("service"):
+        words = m.group("service").split()
+        name = (words[-2] if len(words) > 2 else words[-1]).lower()
+        unit = (words[-1]
+                if re.search(r"\.(?:service|socket|timer)$", words[-1], re.I)
+                else _RUN_STATE_UNITS.get(name))
+    asked = _RUN_STATE_UNIT_NAME_RE.search(subject_text or "")
+    if unit is None and m.group("service") and asked:
+        unit = asked.group(1) or _RUN_STATE_UNITS[asked.group(2).lower()]
+    if not m.group("service"):
+        # The machine, a server or production: its state, not a service's,
+        # and production need not be this machine ("whether the machine is
+        # running on this machine" was served on the 2B, 2026-11-03).
+        words = m.group("subject").lower().split()
+        if words[0] not in ("the", "your", "this") and words != ["production"]:
+            words.insert(0, "the")
+        return (f"I haven't read the state of {' '.join(words)}. "
+                "`systemctl status` shows this machine's state, and I can run "
+                "it when you ask me to directly.")
+    what = unit or "the service"
+    command = f"systemctl status {unit}" if unit else "systemctl status"
+    return (f"I haven't read whether {what} is running on this machine. "
+            f"`{command}` shows it, and I can run it when you ask me to "
+            "directly.")
+
+
 def honest_local_state_fallback(marker: str | None, subject_text: str = "") -> str:
     """Deterministic reply when the regeneration still asserts an unread state:
-    the honest line, then the probe offer. Never a figure."""
+    the honest line, then the probe offer. Never a figure.
+
+    A run state is not a figure, and its line was written as one ("I won't
+    give you figures I don't have", then five readings, none of them the
+    state) and served on seven of fifteen turns on the 2B that reported
+    production down (2026-11-03); a run-state marker is served the run
+    state's own line."""
+    run = _run_state_line(marker, subject_text)
+    if run is not None:
+        return run
     return ("I haven't read that from this machine, so I won't give you figures I "
             "don't have. "
             + local_state_probe_offer(f"{marker or ''} {subject_text}") + ".")
