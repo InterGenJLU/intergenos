@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# graphite2 1.3.14 — Font rendering engine for complex scripts
+# graphite2 1.3.15 — Font rendering engine for complex scripts
 # BLFS 13.0
 
 configure() {
