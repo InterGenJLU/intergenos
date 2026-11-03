@@ -116,6 +116,40 @@ def _assert_the_cases_private_state(_per_user_bases_of_the_case, request):
     state_isolation.assert_private_state(request.node.nodeid)
 
 
+# EVERY CASE READS WRITE_FILE'S NEVER-LIST AS A FRESH PROCESS DOES.
+#
+# write_file loads the signed never-list once per process and keeps the answer
+# in three fields. Files here stand in for subprocess.run for the whole of a
+# case, and the case whose call made the first load under such a stand-in
+# cached the list UNTRUSTED, the floor alone, for every case after it: measured
+# 2026-11-03, three cases of test_write_file_sensitive.py failed when they ran
+# after test_a_boundary_refusal_is_told_in_its_own_words.py in one process. So
+# every case starts with nothing loaded and the three fields are put back after
+# it, and a load made outside every case (at collection, at import, in a class's
+# setUpClass) reaches no case's verdict either. Only a module already imported
+# is touched: importing it here would move the moment its imports fix their
+# per-user paths (see the floor above).
+_NEVER_LIST_FIELDS = ("_policy_cache", "_policy_loaded", "_policy_untrusted")
+_NOTHING_LOADED = (None, False, False)
+
+
+@pytest.fixture(autouse=True)
+def _the_never_list_is_loaded_by_the_case_alone():
+    """write_file's cached never-list as a fresh process holds it, for this case
+    alone; the fields it held before are put back afterwards."""
+    module = sys.modules.get("intergen.tools.write_file")
+    saved = (tuple(getattr(module, name) for name in _NEVER_LIST_FIELDS)
+             if module is not None else _NOTHING_LOADED)
+    if module is not None:
+        for name, value in zip(_NEVER_LIST_FIELDS, _NOTHING_LOADED):
+            setattr(module, name, value)
+    yield
+    module = sys.modules.get("intergen.tools.write_file")
+    if module is not None:
+        for name, value in zip(_NEVER_LIST_FIELDS, saved):
+            setattr(module, name, value)
+
+
 OPT_OUT_MARKER = "reaches_a_server_it_starts_itself"
 EMBEDDING_GATE_MARKER = "reaches_the_machines_embedding_server"
 

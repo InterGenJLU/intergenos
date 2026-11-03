@@ -31,27 +31,7 @@ from intergen.tools.write_file import (
 from intergen.interfaces.types import SafetyTier
 
 
-class _ReadsTheInstalledNeverList:
-    """The cases that set no policy of their own read the signed never-list the
-    install verifies, so each loads it afresh. write_file caches its first load
-    for the process; a case elsewhere whose call made that first load under a
-    stand-in subprocess.run left the list UNTRUSTED (the floor alone), and these
-    verdicts must not be that case's. The cached state is put back afterwards."""
-
-    def setUp(self):
-        import intergen.tools.write_file as wf
-        self._wf = wf
-        self._saved = (wf._policy_cache, wf._policy_loaded, wf._policy_untrusted)
-        wf._policy_cache, wf._policy_loaded, wf._policy_untrusted = None, False, False
-        super().setUp()
-
-    def tearDown(self):
-        super().tearDown()
-        (self._wf._policy_cache, self._wf._policy_loaded,
-         self._wf._policy_untrusted) = self._saved
-
-
-class ClassificationTests(_ReadsTheInstalledNeverList, unittest.TestCase):
+class ClassificationTests(unittest.TestCase):
     def test_exact_protected_blocked(self):
         for p in ("/etc/shadow", "/etc/sudoers", "/boot/vmlinuz"):
             self.assertEqual(_classify_path(Path(p)), SafetyTier.BLOCKED, p)
@@ -176,7 +156,7 @@ class AIImmutableConfigTests(unittest.TestCase):
         )
 
 
-class ExecuteGuardTests(_ReadsTheInstalledNeverList, unittest.TestCase):
+class ExecuteGuardTests(unittest.TestCase):
     def setUp(self):
         super().setUp()
         self.tool = WriteFileTool()
