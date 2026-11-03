@@ -310,6 +310,18 @@ class TheAllowList(Case):
         self.assertEqual(len(self.rows(out)), 1, out)
         self.assertEqual(len(self.rows(out, "ALLOWED")), 1, out)
 
+    def test_a_directory_entry_covers_the_files_under_it_and_no_others(self):
+        self.tree.write("docs/research/a/old.md", "R001.1\n")
+        self.tree.write("docs/researcher.md", "R001.1\n")
+        self.tree.write(ALLOW, HEADER + "docs/research/ | .* | dated records\n")
+        code, out = run_gate(self.tree.root)
+        self.assertEqual(code, 1, out)
+        self.assertIn("ALLOWED docs/research/a/old.md:1", out)
+        self.assertIn("RED     docs/researcher.md:1", out)
+
+    def test_a_directory_entry_for_a_directory_not_in_the_tree_is_refused(self):
+        self.assert_refused("docs/moved/ | .* | a reason\n", "not in the tree")
+
     def test_an_entry_binds_to_its_own_file(self):
         self.tree.write("docs/guide.md", "R001.1\n")
         self.tree.write("docs/other.md", "R001.1\n")

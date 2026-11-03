@@ -1,13 +1,14 @@
 # Statements that stay true after the release moves, read by scripts/check-release-currency.py.
 # One entry per line: <file> | <regular expression> | <reason>
 # A match of the expression must cover the hit. <file> is exact and relative to
-# its root, with a wiki: or site: prefix for the two optional scan roots. Give an
-# entry only to a statement that needs no change when the release moves; a line
+# its root, with a wiki: or site: prefix for the two optional scan roots; a
+# trailing slash names a directory of dated records and everything under it. Give
+# an entry only to a statement that needs no change when the release moves; a line
 # that should move is corrected instead.
 
 CHANGELOG.md | .* | a dated record: each section keeps the names and versions it shipped with, and an upgrade note names the release it upgrades from
 README.md | From R001\.3, new installs | names the release that introduced this behaviour, which stays true
-docs/research/shim_review/README_draft_skeleton.md | .* | a dated research record, which docs/README.md says is not rewritten
+docs/research/ | .* | dated records of the analysis as it stood, which docs/README.md says are not current-state documents
 docs/security/advisories/CVE-2026-31431-copy-fail.md | 6\.18\.51 | a dated advisory: the kernel that first carried the fix stays that kernel
 docs/security/advisories/CVE-2026-53362-ipv6-fraggap.md | 6\.18\.51 | a dated advisory: the kernel that first carried the fix stays that kernel
 docs/security/advisories/dirty-frag-fragnesia.md | 6\.18\.51 | a dated advisory: the kernel that first carried the fix stays that kernel

@@ -37,10 +37,11 @@ statements that stay true after the release moves, such as a dated advisory or
 a past section of the changelog. One entry per line:
   <file> | <regular expression> | <reason>
 <file> is exact and relative to its root, with a wiki: or site: prefix for the
-two optional roots. A match of the expression must cover the hit, so an entry
+two optional roots; a trailing slash names a directory of dated records and
+everything under it. A match of the expression must cover the hit, so an entry
 for one dated sentence does not excuse a stale statement beside it on the same
-line. A line with no reason, a pattern that does not compile, or a tree file
-that does not exist stops the gate.
+line. A line with no reason, a pattern that does not compile, or a path that
+does not exist in the tree stops the gate.
 
 Usage:
   scripts/check-release-currency.py <tree> [--wiki <dir>] [--site <dir>] [--allow <file>]
@@ -203,7 +204,8 @@ def read_allow(path: Path, tree: Path) -> list[tuple[str, re.Pattern, str, int]]
             compiled = re.compile(pattern.strip())
         except re.error as err:
             raise Refusal(f"{path}:{number}: the pattern does not compile: {err}") from err
-        if ":" not in file and not (tree / file).is_file():
+        exists = (tree / file).is_dir() if file.endswith("/") else (tree / file).is_file()
+        if ":" not in file and not exists:
             raise Refusal(f"{path}:{number}: {file} is not in the tree; a moved document moves its entry")
         entries.append((file, compiled, reason.strip(), number))
     return entries
@@ -257,7 +259,8 @@ def run_controls(tree: Path, facts: list[Fact], previous: str) -> list[str]:
 def covering_entry(allow: list, label: str, line: str, start: int, end: int):
     """The first entry for this file with a match that covers the hit's span."""
     for entry in allow:
-        if entry[0] == label and any(m.start() <= start and end <= m.end() for m in entry[1].finditer(line)):
+        names_this_file = label.startswith(entry[0]) if entry[0].endswith("/") else label == entry[0]
+        if names_this_file and any(m.start() <= start and end <= m.end() for m in entry[1].finditer(line)):
             return entry
     return None
 
