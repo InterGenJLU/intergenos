@@ -50,6 +50,8 @@ LS_FAILED = ("[stderr]\nls: cannot access '/srv/backups': No such file or "
              "directory\n\n[exit code: 2]")
 LS_MEANING = ("There is no /srv/backups directory on this machine, so there "
               "are no backups there to list.")
+LS_TOLD = ("run_command did not succeed. It reported:\n\n"
+           "ls: cannot access '/srv/backups': No such file or directory")
 SEARCH = ("1. Debian 13 release notes\n   https://example.org/notes\n"
           "   Debian 13 was released in August 2025.")
 
@@ -252,6 +254,43 @@ class AFailedRunOnTheKeywordRouteIsToldByItsMeaningTests(unittest.TestCase):
                 self.assertEqual(len(executions), 1)
                 self.assertTrue(any("The command FAILED" in "\n".join(p)
                                     for p in prompts), prompts)
+
+    def test_a_failure_whose_synthesis_a_screen_rejects_is_told_in_its_own_words(self):
+        # A synthesis a delivery screen cannot let on is answered by the run's
+        # own output; for a run that failed, that is its error stream and exit
+        # status, told in words as the failure it is — never as "[stderr] ...
+        # [exit code: 2]".
+        for surface in SURFACES:
+            for draft, screen in (("I've removed the old backups for you.",
+                                   "claim_screen"),
+                                  ("Your disk is 87% full.",
+                                   "state_claim_screen")):
+                with self.subTest(surface=surface, screen=screen):
+                    text, decisions, executions, _ = _turn(
+                        surface, LS_ASK, output=LS_FAILED, success=False,
+                        model_text=draft)
+                    self.assertIn((screen, "violation_tool_output"), decisions)
+                    self.assertEqual(text, LS_TOLD)
+                    self.assertEqual(len(executions), 1)
+
+    def test_a_failure_whose_synthesis_the_gate_rejects_is_told_in_its_own_words(self):
+        def spent(router):
+            # The model's quality ladder was spent: the synthesis gate rejects
+            # the text (quality_ladder_exhausted), and no screen reads the
+            # answer that replaces it.
+            def chat(messages, **_):
+                return SimpleNamespace(text="", semantic_flags=[],
+                                       quality_passed=False, local=True,
+                                       model="local", tokens_prompt=0,
+                                       tokens_completion=0, code_owned="")
+            router._llm.chat = chat
+        for surface in SURFACES:
+            with self.subTest(surface=surface):
+                text, _, executions, _ = _turn(
+                    surface, LS_ASK, output=LS_FAILED, success=False,
+                    model_text=LS_MEANING, setup=spent)
+                self.assertEqual(text, LS_TOLD)
+                self.assertEqual(len(executions), 1)
 
     def test_a_reading_written_over_a_failure_is_read_by_the_screens(self):
         for surface in SURFACES:

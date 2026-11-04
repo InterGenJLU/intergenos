@@ -11501,7 +11501,9 @@ class ConversationRouter(RouterInterface):
         ran = next((tr for tr in tool_results or ()
                     if getattr(tr, "executed", False)), None)
         if ran is not None and screen in ("claim_screen", "state_claim_screen"):
-            return self._tool_output_answer(ran.name, ran.content or "")
+            return self._tool_output_answer(
+                ran.name, ran.content or "",
+                succeeded=getattr(ran, "success", None))
         if screen == "claim_screen":
             # On a turn about the machine's own authority (its request
             # carried the guard) the fallback states the guard's facts: a
@@ -14196,7 +14198,8 @@ class ConversationRouter(RouterInterface):
                 excerpt += "…"
             return f"From the {label}:\n{excerpt}\n\nSource: {page[0]}"
         return self._tool_output_answer(
-            tool_name, raw_output if raw_output is not None else tool_output)
+            tool_name, raw_output if raw_output is not None else tool_output,
+            succeeded=success)
 
     def _screen_synthesis(self, user_input: str, text: str, tool_result, *,
                           source: str) -> "tuple[str, list[str]]":
@@ -14357,16 +14360,41 @@ class ConversationRouter(RouterInterface):
     # it introduces the data and gets out of the way, and it must never read as
     # the model's voice, because no model wrote what follows it.
     _TOOL_OUTPUT_FRAMING = "Here is what {tool} returned:\n\n{output}"
+    _FAILED_RUN_FRAMING = "{tool} did not succeed. It reported:\n\n{message}"
+    _FAILED_RUN_SILENT = "{tool} did not succeed, and it gave no message."
+    # The labels a tool writes around a failed run's own words: its error
+    # stream's label at the start of a line, and the exit status on a line of
+    # its own (run_command and manage_packages write both).
+    _RUN_LABEL_RE = re.compile(
+        r"^\[stderr\][ \t]*(?:\n|(?=\S))|^\[exit code: -?\d+\][ \t]*$",
+        re.MULTILINE)
 
-    def _tool_output_answer(self, tool_name: str, raw_output: str) -> str:
+    def _tool_output_answer(self, tool_name: str, raw_output: str, *,
+                            succeeded: bool | None = None) -> str:
         """The answer to serve when the synthesis was rejected.
 
         With no tool text in hand there is nothing true to deliver, so the
         honest-fallback sentence is the answer. The REJECTED text is never a
         fallback candidate — it was rejected precisely because it is not one,
         and an empty message is not an answer either.
+
+        A run whose own verdict is failure (`succeeded` False) is told as the
+        failure it is, in its own words: that it did not succeed, and its
+        message without the error stream's label and the exit status. Framed
+        as output, the person read lpstat's "[stderr] ... [exit code: 1]" as
+        the answer to "check my printers" once the synthesis that told its
+        meaning was rejected — by the synthesis gate, or by a delivery screen
+        for a claim beside it. The labels are read only on a result whose own
+        verdict is failure, as the synthesis's failed-result rule reads them.
         """
         if raw_output and raw_output.strip():
+            if succeeded is False:
+                message = re.sub(r"\n{3,}", "\n\n",
+                                 self._RUN_LABEL_RE.sub("", raw_output)).strip()
+                if not message:
+                    return self._FAILED_RUN_SILENT.format(tool=tool_name)
+                return self._FAILED_RUN_FRAMING.format(
+                    tool=tool_name, message=message)
             return self._TOOL_OUTPUT_FRAMING.format(
                 tool=tool_name, output=raw_output.strip())
         return self._llm._EMPTY_RESPONSE_FALLBACK
