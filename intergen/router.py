@@ -9244,6 +9244,7 @@ class ConversationRouter(RouterInterface):
             display, tool_result.content, tool,
             executed_command=command, succeeded=tool_result.success, call=call)
         used_llm = False
+        fallbacks: list[str] = []
         if response is None:
             response = self._synthesize_tool_result(
                 display, tool,
@@ -9252,6 +9253,8 @@ class ConversationRouter(RouterInterface):
                 success=tool_result.success,
             )
             used_llm = True
+            response, fallbacks = self._screen_synthesis(
+                display, response, tool_result, source="explain_offer_run")
         self._append_history(display, response)
         return RouteResult(
             text=response,
@@ -9263,9 +9266,8 @@ class ConversationRouter(RouterInterface):
             tool_calls=[call],
             tool_results=[tool_result],
             used_llm=used_llm,
-            answer_linkage=AnswerLinkage(
-                kind="dispatch", tool=tool, call_id=tool_result.call_id,
-                renderer=self._synth_renderer(used_llm)),
+            answer_linkage=self._synthesis_linkage(
+                tool, tool_result, used_llm, fallbacks),
         )
 
     def _run_fixed_command(self, command: str, *,
@@ -10112,16 +10114,32 @@ class ConversationRouter(RouterInterface):
             call, tool_result = self._execute_tool_for_intent(
                 match.tool_name, asked, barrier_read=barrier_read
             )
-            if tool_result and tool_result.success:
+            # A COMMAND THAT RAN AND FAILED IS TOLD BY WHAT ITS FAILURE MEANS,
+            # through the same synthesis and screens as one that succeeded, as
+            # the staged-action path and the panel's tool route tell it. Served
+            # as the decline below, the person read lpstat's raw "[stderr] ...
+            # [exit code: 1]" as the whole answer to "check my printers". A
+            # call that ran nothing, or a boundary's refusal, is still the
+            # decline's to tell in its own words.
+            ran_and_failed = self._ran_and_failed(tool_result)
+            if tool_result and (tool_result.success or ran_and_failed):
                 # Try template synthesis first (instant, no LLM). The executed
                 # tool is passed so a template can only render output it was
                 # written for (the provenance gate), and the call so a
-                # state-changing success is told from its own result.
-                response = self._template_synthesis(
-                    asked, tool_result.content, match.tool_name,
-                    succeeded=True, call=call
-                )
+                # state-changing success is told from its own result. A failure's
+                # template needs the command that ran and its failed status.
+                if ran_and_failed:
+                    response = self._template_synthesis(
+                        asked, tool_result.content, match.tool_name,
+                        executed_command=(call.arguments or {}).get("command"),
+                        succeeded=False)
+                else:
+                    response = self._template_synthesis(
+                        asked, tool_result.content, match.tool_name,
+                        succeeded=True, call=call
+                    )
                 used_llm = False
+                fallbacks: list[str] = []
                 if response is None:
                     # Fall back to LLM synthesis for complex output. Feed the
                     # model the structured summary when the tool provides one
@@ -10134,6 +10152,8 @@ class ConversationRouter(RouterInterface):
                         success=tool_result.success,
                     )
                     used_llm = True
+                    response, fallbacks = self._screen_synthesis(
+                        user_input, response, tool_result, source="keyword")
                 # M2a dbus-path fix: persist this fast-path tool turn to history
                 # (idempotent) so a follow-up ("Can I add any to it?") can resolve
                 # the antecedent — the web path already writes back; the daemon
@@ -10148,10 +10168,8 @@ class ConversationRouter(RouterInterface):
                     tool_calls=[call] if call else [],
                     tool_results=[tool_result],
                     used_llm=used_llm,
-                    answer_linkage=AnswerLinkage(
-                        kind="dispatch", tool=match.tool_name,
-                        call_id=tool_result.call_id,
-                        renderer=self._synth_renderer(used_llm)),
+                    answer_linkage=self._synthesis_linkage(
+                        match.tool_name, tool_result, used_llm, fallbacks),
                 )
             # A QUESTION ABOUT WHERE THE SPACE WENT, WHICH NO ONE COMMAND ANSWERS.
             # The selector builds no command for it by design (the answer is a
@@ -10368,6 +10386,7 @@ class ConversationRouter(RouterInterface):
                 asked, tool_result.content, "run_command",
                 succeeded=True, call=call)
             used_llm = False
+            fallbacks: list[str] = []
             if response is None:
                 response = self._synthesize_tool_result(
                     asked, "run_command",
@@ -10376,6 +10395,8 @@ class ConversationRouter(RouterInterface):
                     success=tool_result.success,
                 )
                 used_llm = True
+                response, fallbacks = self._screen_synthesis(
+                    user_input, response, tool_result, source="keyword")
             # M2a dbus-path fix: persist this fast-path tool turn to history
             # (idempotent) so a follow-up can resolve the antecedent.
             self._append_history(user_input, response)
@@ -10388,10 +10409,8 @@ class ConversationRouter(RouterInterface):
                 tool_calls=[call] if call else [],
                 tool_results=[tool_result],
                 used_llm=used_llm,
-                answer_linkage=AnswerLinkage(
-                    kind="dispatch", tool="run_command",
-                    call_id=tool_result.call_id,
-                    renderer=self._synth_renderer(used_llm)),
+                answer_linkage=self._synthesis_linkage(
+                    "run_command", tool_result, used_llm, fallbacks),
             )
         return RouteResult(handled=False)
 
@@ -10432,6 +10451,7 @@ class ConversationRouter(RouterInterface):
                     succeeded=True, call=call
                 )
                 used_llm = False
+                fallbacks: list[str] = []
                 if response is None:
                     response = self._synthesize_tool_result(
                         user_input, match.tool_name,
@@ -10440,6 +10460,8 @@ class ConversationRouter(RouterInterface):
                         success=tool_result.success,
                     )
                     used_llm = True
+                    response, fallbacks = self._screen_synthesis(
+                        user_input, response, tool_result, source="semantic")
                 # M2a dbus-path fix: persist this fast-path tool turn to history
                 # (idempotent) so a follow-up can resolve the antecedent.
                 self._append_history(user_input, response)
@@ -10453,10 +10475,8 @@ class ConversationRouter(RouterInterface):
                     tool_results=[tool_result],
                     confidence=match.score,
                     used_llm=used_llm,
-                    answer_linkage=AnswerLinkage(
-                        kind="dispatch", tool=match.tool_name,
-                        call_id=tool_result.call_id,
-                        renderer=self._synth_renderer(used_llm)),
+                    answer_linkage=self._synthesis_linkage(
+                        match.tool_name, tool_result, used_llm, fallbacks),
                 )
 
         return RouteResult(handled=False)
@@ -12169,6 +12189,7 @@ class ConversationRouter(RouterInterface):
         glass.emit("model", "system_map_synthesis_gate", detail={
             "verdict": reason or "pass"})
         renderer = "system_map_synthesis"
+        fallbacks: list[str] = []
         if reason:
             self._last_synthesis_rejection = reason
             glass.emit("model", "system_map_synthesis_rejected", detail={
@@ -12180,14 +12201,27 @@ class ConversationRouter(RouterInterface):
             else:
                 text = self._llm._EMPTY_RESPONSE_FALLBACK
             renderer = "system_map_data_verbatim"
+        else:
+            # THE SCREENS THE PANEL'S STREAMED COPY OF THIS ANSWER MEETS
+            # (web_server._stream_llm_response, from these same messages):
+            # served from here, the bus delivered a claim to have acted, or a
+            # reading the data does not hold, with no screen decision at all.
+            # Nothing ran for it — the data came from the cache — so nothing
+            # was dispatched, and a regeneration is asked with the data in
+            # hand.
+            text, _refused = self._screen_model_answer(
+                text, messages, source="system_map", fallbacks=fallbacks)
         self._append_history(user_input, text)
         return RouteResult(
             text=text,
             source="system_map",
             handled=True,
             used_llm=True,
-            answer_linkage=AnswerLinkage(
-                kind="cache", renderer=renderer),
+            # A text a screen or the model client wrote is code's.
+            answer_linkage=(
+                AnswerLinkage(kind="code", renderer=fallbacks[-1])
+                if fallbacks else AnswerLinkage(
+                    kind="cache", renderer=renderer)),
             escalated=not response.local,
             escalation_provider=(
                 response.model if not response.local else None
@@ -14163,6 +14197,60 @@ class ConversationRouter(RouterInterface):
             return f"From the {label}:\n{excerpt}\n\nSource: {page[0]}"
         return self._tool_output_answer(
             tool_name, raw_output if raw_output is not None else tool_output)
+
+    def _screen_synthesis(self, user_input: str, text: str, tool_result, *,
+                          source: str) -> "tuple[str, list[str]]":
+        """The delivery screens of a synthesis a fast route serves: the one
+        sequence every model answer meets (_screen_model_answer), with the
+        turn's dispatch and its result, as the tool route screens its own
+        synthesis. The keyword, semantic and state-question routes and the
+        staged action served the model's words over a tool's output with the
+        synthesis gate alone, on the bus and in the panel's response frame:
+        after one `free -h`, "I checked lsblk: one disk." was delivered as
+        written, with no screen decision on the turn.
+
+        Returns (text, fallbacks): the text to deliver, and the names of
+        whoever wrote it when it is not the model (_screen_model_answer). A
+        rejected synthesis is the tool's own output, never the model's, and
+        no screen reads it. The screens are asked with the prompt of a turn
+        that offers no tools — the history and the person's turn — as the
+        tool route asks them; nothing is run again."""
+        fallbacks: list[str] = []
+        if getattr(self, "_last_synthesis_rejection", None):
+            return text, fallbacks
+        messages = self._llm.build_system_messages(
+            query_type=getattr(self, "_current_query_type", "general"),
+            with_tools=False)
+        messages.extend(self._conv.history[-self._max_history:])
+        messages.append(Message(role=MessageRole.USER, content=user_input))
+        text, _refused = self._screen_model_answer(
+            text, messages, source=source,
+            dispatched=bool(getattr(tool_result, "executed", False)),
+            fallbacks=fallbacks, tool_results=(tool_result,))
+        return text, fallbacks
+
+    def _synthesis_linkage(self, tool: str, tool_result, used_llm: bool,
+                           fallbacks: "list[str]") -> AnswerLinkage:
+        """What a fast route's answer was composed from: the dispatch and the
+        composer that phrased it, or, when a screen or the model client wrote
+        the text delivered, that writer, as the tool route's linkage names
+        it."""
+        if fallbacks:
+            return AnswerLinkage(kind="code", renderer=fallbacks[-1])
+        return AnswerLinkage(kind="dispatch", tool=tool,
+                             call_id=tool_result.call_id,
+                             renderer=self._synth_renderer(used_llm))
+
+    @staticmethod
+    def _ran_and_failed(tool_result) -> bool:
+        """Whether a dispatch RAN and failed: its process ran (executed), its
+        result is not a success, and no boundary refused it in its own words
+        (`refusal`) — the result whose meaning the synthesis tells."""
+        return (tool_result is not None
+                and getattr(tool_result, "executed", False)
+                and not getattr(tool_result, "success", False)
+                and not getattr(tool_result, "blocked", False)
+                and not getattr(tool_result, "refusal", ""))
 
     def _synthesis_rejection_reason(self, response, text: str,
                                     user_input: str,
