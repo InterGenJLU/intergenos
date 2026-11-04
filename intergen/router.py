@@ -80,6 +80,7 @@ from intergen.llm import (
 from intergen.metrics import EventLogger, MetricsTracker
 from intergen.trace import get_tracer
 from intergen.safety import (
+    _COMMAND_PREFIX,
     classify_command, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
     screen_execution_claim,
@@ -650,17 +651,17 @@ def _named_action_target(text: str, *, verbs: "frozenset[str] | None" = None
 
 
 # A pkm command the person typed — bare ("sudo pkm install steam"), inside
-# backticks in a sentence, or after "run"/"execute"/"type". The sudo is the
-# person's habit, not part of the request: the package manager asks for the
+# backticks in a sentence, or after "run"/"execute"/"type". The command behind
+# a prefix is read with the shared grammar; the package manager asks for the
 # authorization itself.
 _TYPED_PKM_COMMAND_RE = re.compile(
-    r"(?:^|`|\b(?:run|execute|type)\s+(?:the\s+)?)\s*(?:sudo\s+)?"
-    r"(pkm\s+(?:install|remove|uninstall|update|upgrade|sync|search|info|"
+    r"(?:^|`|\b(?:run|execute|type)\s+(?:the\s+)?)\s*" + _COMMAND_PREFIX
+    + r"(pkm\s+(?:install|remove|uninstall|update|upgrade|sync|search|info|"
     r"verify|list)\b[^`\n]*?)\s*(?:`|$)", re.IGNORECASE)
 
 
 def _typed_package_command(text: str) -> "str | None":
-    """The pkm command the person typed, without its sudo, or None."""
+    """The pkm command the person typed, without its command prefix, or None."""
     if _ABILITY_ONLY_RE.match(text or ""):
         return None
     m = _TYPED_PKM_COMMAND_RE.search(text or "")
@@ -1259,7 +1260,7 @@ _INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
 
 def _commands_shown_in(content: str) -> "list[str]":
     """Every command a message shows, fenced blocks first (their first line),
-    then inline spans; sudo stripped; prose in backticks left out."""
+    then inline spans; command prefixes stripped; prose in backticks left out."""
     found = []
     for block in _FENCED_RE.findall(content or ""):
         lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
@@ -1268,7 +1269,7 @@ def _commands_shown_in(content: str) -> "list[str]":
     found.extend(span.strip() for span in _INLINE_CODE_RE.findall(content or ""))
     out = []
     for cmd in found:
-        cmd = re.sub(r"^\s*(?:\$\s+)?(?:sudo\s+)?", "", cmd).strip()
+        cmd = re.sub(r"^\s*" + _COMMAND_PREFIX, "", cmd).strip()
         first = cmd.split(maxsplit=1)[0].lower() if cmd else ""
         if first in _SHOWN_COMMAND_LEADERS:
             out.append(cmd)
@@ -1284,8 +1285,9 @@ def _last_shown_command(history: "list") -> str:
 
 
 _PKM_PACKAGE_RE = re.compile(
-    r"^(?:sudo\s+)?pkm\s+(?:install|remove|uninstall|upgrade|update)\s+"
-    r"([\w.+-]+)", re.IGNORECASE)
+    r"^" + _COMMAND_PREFIX
+    + r"pkm\s+(?:install|remove|uninstall|upgrade|update)\s+([\w.+-]+)",
+    re.IGNORECASE)
 
 
 def _package_of_command(cmd: str) -> str:
@@ -1379,7 +1381,7 @@ def _names_the_staged_action(text: str, command: str, tool: str,
 def _command_as_request(cmd: str) -> str:
     """A shown command as the text the ladder acts on: a pkm command is its own
     carrier ("pkm install steam"); anything else is "run <command>"."""
-    cmd = re.sub(r"^\s*(?:sudo\s+)?", "", cmd or "").strip()
+    cmd = re.sub(r"^\s*" + _COMMAND_PREFIX, "", cmd or "").strip()
     if cmd.lower().startswith("pkm "):
         return cmd.lower()
     return f"run {cmd}"

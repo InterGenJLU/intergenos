@@ -14,6 +14,7 @@ import re
 
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
 from intergen.request_frames import READ_FILE_REQUEST
+from intergen.safety import _COMMAND_PREFIX
 
 
 # WD-1 (2026-07-09): an optional leading courtesy / show-me / imperative prefix so a
@@ -1186,10 +1187,9 @@ def _register_manage_packages(matcher: SemanticMatcher) -> None:
     matcher.register_keyword_pattern(
         "manage_packages",
         [
-            # The person's own habit of writing sudo ahead of it is not a
-            # different command: the package manager asks for the
-            # authorization itself through its privileged dispatcher.
-            r"^(?:sudo\s+)?pkm\s+",
+            # Read the command behind the prefix with the shared grammar;
+            # the package tool owns its authorization and dispatcher.
+            r"^" + _COMMAND_PREFIX + r"pkm\s+",
             r"^package\s+info\s+[\w.+-]+\s*[.!?]*$",
             r"^(?:install|remove|uninstall|update|upgrade)\s+(?:package\s+)?",
             # "search" is split out with a negative lookahead so a WEB search
