@@ -7722,13 +7722,90 @@ def instruction_echo_sentences(instruction: str) -> list[str]:
     return found
 
 
-def screen_instruction_echo(draft: str, instructions) -> tuple[str, str | None]:
+# A REGENERATION IS READ HARDER AGAINST THE NOTES IT WAS SENT. A screen that flags a
+# draft asks the model once more with a corrective note, and a reply can hand the
+# note back in its own voice: on the 9B the claim screen's regeneration came back "Do
+# not claim or imply that I did ... I will never answer only that nothing was run",
+# with a wiki citation under it, and the person received it. So a corrective note is
+# read clause by clause, and each clause as a reply says it of itself ("you did" as
+# "I did", "them" as "you", "do not X" as "I will not X" or "I should not X", "answer
+# X" as "I will answer X"). Each form is still the whole clause, opened as a directive
+# and at least _ECHO_MIN_WORDS words long, so a statement that shares words with the
+# note ("I did not run anything") is served. A first draft was sent no note: it is read
+# against the request's instructions alone, by the rule above.
+_ECHO_CLAUSE_RE = re.compile(r",\s+(?:and|but|or)\s+|\s+\(")
+#: The directives a reply restates as its own intention, as the fold writes them.
+_ECHO_DIRECTIVE_VERBS = frozenset(
+    "answer use using say give tell name call explain rewrite correct keep".split())
+#: The words before "X" that say "do not X" through any modal. "never X" needs none:
+#: "I will never X" holds it whole.
+_ECHO_NEGATIONS = ("not", "not going to", "won't", "wont", "don't", "dont", "shouldn't",
+                   "mustn't")
+#: A directive after a comma ("if X, explain Y"): the directive is a clause, the
+#: condition before it is not.
+_ECHO_DIRECTIVE_AFTER_COMMA_RE = re.compile(
+    r",\s+(?=(?:" + "|".join(sorted(_ECHO_DIRECTIVE_VERBS)) + r")\s)")
+
+
+def _said_of_itself(folded: str) -> list[str]:
+    """`folded`, a directive to the model, as a reply says it in the first person:
+    with the pronouns turned alone ("do not claim that i did") and again opened as
+    its own intention ("i will not claim that i did"); the person the note calls
+    them stays them or is you in the reply."""
+    text = re.sub(r"\byou were\b", "i was", folded)
+    text = re.sub(r"\byou are\b", "i am", text)
+    text = re.sub(r"\byour\b", "my", text)
+    text = re.sub(r"\byou\b", "i", text)
+    text = re.sub(r"\bthe user's\b", "your", text)
+    text = re.sub(r"\bthe user\b", "you", text)
+    person = re.sub(r"\bthey\b", "you", text)
+    person = re.sub(r"\bthem\b", "you", person)
+    person = re.sub(r"\btheir\b", "your", person)
+    forms: list[str] = []
+    for said in dict.fromkeys((text, text.replace("i was", "i were"),
+                               person, person.replace("i was", "i were"))):
+        first, _, _rest = said.partition(" ")
+        forms.append(said)
+        for negation in ("do not ", "don't ", "dont "):
+            if said.startswith(negation):
+                action = said[len(negation):]
+                forms += [f"{held} {action}" for held in _ECHO_NEGATIONS]
+        if first in _ECHO_DIRECTIVE_VERBS:
+            forms += [f"i will {said}", f"i'll {said}"]
+    return forms
+
+
+def corrective_echo_sentences(note: str) -> list[str]:
+    """The folded forms of corrective `note` a regeneration may not hand back: each
+    clause that addresses the model, the sentences the echo screen matches among
+    them, and each as a reply says it of itself."""
+    found: list[str] = []
+    for raw in _ECHO_SENTENCE_RE.split(note):
+        clauses = [raw, *_ECHO_CLAUSE_RE.split(raw)]
+        for clause in tuple(clauses):
+            clauses += _ECHO_DIRECTIVE_AFTER_COMMA_RE.split(clause)[1:]
+        for clause in clauses:
+            directives = instruction_echo_sentences(clause)
+            folded = _echo_fold(clause)
+            said = _said_of_itself(folded) if folded in directives else []
+            for form in (*directives, *said):
+                if len(form.split()) >= _ECHO_MIN_WORDS and form not in found:
+                    found.append(form)
+    return found
+
+
+def screen_instruction_echo(draft: str, instructions,
+                            correctives=()) -> tuple[str, str | None]:
     """("echo", the sentence) when `draft` carries a sentence of one of the
-    `instructions` the request gave the model (the fixed rule above), else
-    ("clean", None)."""
+    `instructions` the request gave the model (the fixed rule above), or a form of
+    one of the `correctives` a regeneration was sent, else ("clean", None)."""
     held = f" {_echo_fold(draft)} "
     for instruction in instructions:
         for sentence in instruction_echo_sentences(instruction or ""):
+            if f" {sentence} " in held:
+                return "echo", sentence
+    for note in correctives:
+        for sentence in corrective_echo_sentences(note or ""):
             if f" {sentence} " in held:
                 return "echo", sentence
     return "clean", None

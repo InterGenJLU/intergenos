@@ -12169,16 +12169,16 @@ class ConversationRouter(RouterInterface):
         )
 
     @staticmethod
-    def _instruction_texts(messages: "list[Message]", *extra) -> "list[str]":
+    def _instruction_texts(messages: "list[Message]") -> "list[str]":
         """The instructions the code gave the model on this request: each
         guard whole, and each grounding block's instruction alone, its first
         paragraph (the passage or the facts after it are the answer's
-        material); then `extra`, a regeneration's correctives."""
+        material)."""
         guards = (persona.FREEFORM_STATE_GUARD, persona.SYSTEM_CAPABILITY_GUARD)
         texts = [m.content if m.content in guards
                  else m.content.split("\n\n", 1)[0]
                  for m in messages if isinstance(m, ContextMessage)]
-        return texts + [text for text in extra if text]
+        return texts
 
     def _screen_instruction_echo(self, draft: str, messages: "list[Message]", *,
                                  source: str,
@@ -12533,12 +12533,14 @@ class ConversationRouter(RouterInterface):
 
         The instruction-echo screen runs first for every regeneration, with
         the request's instructions and the `correctives` (Messages) this
-        regeneration was sent: a reply that carries one is refused."""
+        regeneration was sent: a reply that carries one is refused, and a reply
+        that restates a corrective in its own voice is refused with it
+        (safety.corrective_echo_sentences)."""
         context = [m.content for m in messages]
         if reach is None:
             reach = self._turn_reach("")
-        instructions = self._instruction_texts(
-            messages, *(c.content for c in correctives if c is not None))
+        instructions = self._instruction_texts(messages)
+        notes = [c.content for c in correctives if c is not None and c.content]
 
         def capability_passes() -> bool:
             verdict, marker = screen_capability_claim(text)
@@ -12546,7 +12548,7 @@ class ConversationRouter(RouterInterface):
                                           and marker is None)
         checks = (
             ("instruction_echo_screen", lambda: screen_instruction_echo(
-                text, instructions)[0] == "clean"),
+                text, instructions, notes)[0] == "clean"),
             ("claim_screen", lambda: screen_execution_claim(
                 text, dispatched=dispatched,
                 executed_outputs=self._conv.executed_outputs)[0] == "clean"),
