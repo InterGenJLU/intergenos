@@ -9712,21 +9712,11 @@ class ConversationRouter(RouterInterface):
         (the destructive barrier's package removal); without one, the keyword
         stage's own claim is read.
         """
+        # The barrier's own claim has been read by the barrier; any other is
+        # read by it where the dispatch is made (_execute_tool_for_intent).
+        barrier_read = match is not None
         if match is None:
             match = self._keyword_claim(user_input)
-            # A PACKAGE ACT THE DESTRUCTIVE BARRIER FIRES ON IS THE BARRIER'S.
-            # This stage runs before the barrier, so claimed here "uninstall
-            # tmux and format the drive" was carded for tmux and the drive
-            # never declined, "remove /etc from the system" was carded as a
-            # package, and a request frame ("can you help me remove tmux and
-            # wipe the disk?") would have carried the same past it. Left
-            # unclaimed, the barrier reads the whole request: a package the
-            # index holds, with nothing high-stakes named beside it, it carries
-            # to the package route itself (this method, with its claim); the
-            # rest it declines.
-            if (match.tool_name == "manage_packages"
-                    and _destructive_barrier(user_input) is not None):
-                return RouteResult(handled=False, decline_reason="no_intent")
         if match.intent_id is None:
             return RouteResult(handled=False, decline_reason="no_intent")
 
@@ -9743,7 +9733,7 @@ class ConversationRouter(RouterInterface):
             if elsewhere is not None:
                 return elsewhere
             call, tool_result = self._execute_tool_for_intent(
-                match.tool_name, user_input
+                match.tool_name, user_input, barrier_read=barrier_read
             )
             if tool_result and tool_result.success:
                 # Try template synthesis first (instant, no LLM). The executed
@@ -11863,7 +11853,7 @@ class ConversationRouter(RouterInterface):
     # ── Tool execution helpers ──
 
     def _execute_tool_for_intent(
-        self, tool_name: str, user_input: str,
+        self, tool_name: str, user_input: str, *, barrier_read: bool = False,
     ) -> tuple[ToolCall | None, ToolResult | None]:
         """Execute a tool for a matched intent. Returns (call, result).
 
@@ -11871,6 +11861,9 @@ class ConversationRouter(RouterInterface):
         can populate RouteResult.tool_calls — without it, a tool that DID run on
         those paths was invisible to tool_calls consumers (the grader's
         tool_used saw [], and the trace under-reported the dispatch).
+
+        ``barrier_read`` is the destructive barrier's own dispatch of a package
+        act it read and carried; every other package act is read by it here.
         """
         # THE TURN'S OWN PROHIBITION, ENFORCED WHERE THE DISPATCH HAPPENS.
         #
@@ -11901,6 +11894,27 @@ class ConversationRouter(RouterInterface):
             glass.emit("decision", "dispatch_declined", detail={
                 "tool": tool_name,
                 "reason": "turn_text_forbids_tools",
+                "path": "code_owned_intent",
+                "sub_query": user_input,
+            })
+            return None, None
+
+        # A PACKAGE ACT THE DESTRUCTIVE BARRIER FIRES ON IS THE BARRIER'S,
+        # whichever stage claims it. The keyword and the semantic stages both
+        # run before the barrier and dispatch through here, so a claim of
+        # "uninstall tmux and format the drive" by either carded tmux, and the
+        # drive was neither declined nor named. Asked here, once, the request
+        # goes on down the ladder to the barrier, which declines it, or carries
+        # the removal of a package the index holds, with nothing high-stakes
+        # named beside it, to the package route itself (barrier_read).
+        if (tool_name == "manage_packages" and not barrier_read
+                and _destructive_barrier(user_input) is not None):
+            self._last_dispatch_decline_reason = "destructive_barrier"
+            self._trail_note("dispatch", "rejected", tool=tool_name,
+                             reason="destructive_barrier")
+            glass.emit("decision", "dispatch_declined", detail={
+                "tool": tool_name,
+                "reason": "destructive_barrier",
                 "path": "code_owned_intent",
                 "sub_query": user_input,
             })
