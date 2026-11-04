@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""Private per-user bases for tests and in-process probes.
+
+Import this module before product modules. It establishes HOME and all four
+XDG bases once; assert_private_state checks later environments without repairing
+them. A refusal is a BaseException so a product's best-effort error handler
+cannot turn a failed isolation check into an ordinary tool result.
+"""
+
+from __future__ import annotations
+
+import atexit
+import os
+from pathlib import Path
+import pwd
+import shutil
+import sys
+import tempfile
+
+PER_USER_BASES = (("XDG_STATE_HOME", "state"), ("XDG_DATA_HOME", "data"),
+                 ("XDG_CACHE_HOME", "cache"), ("XDG_CONFIG_HOME", "config"),
+                 ("HOME", "home"))
+ACCOUNT_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+ACCOUNT_BASES = tuple((ACCOUNT_HOME / name).resolve() for name in
+                      (".local/state", ".local/share", ".cache", ".config"))
+
+
+class StateIsolationError(BaseException):
+    """A test or probe would use an account's per-user state."""
+
+
+def base_is_private(value: str | None) -> bool:
+    """A set, absolute base that neither contains nor enters account state.
+
+    A private scratch directory below the account home is allowed. Symlinks
+    and whole path components are resolved before comparison.
+    """
+    if not value or not Path(value).is_absolute():
+        return False
+    path = Path(value).resolve()
+    return all(path != base and base not in path.parents and path not in base.parents
+               for base in ACCOUNT_BASES)
+
+
+def assert_private_state(context: str) -> None:
+    """Refuse an unsafe environment, naming its case or import boundary."""
+    for variable, _ in PER_USER_BASES:
+        value = os.environ.get(variable)
+        if not base_is_private(value):
+            raise StateIsolationError(
+                f"{context}: {variable}={value!r} does not name private state. "
+                "Give the test or probe its own HOME and four XDG bases before "
+                "importing the product; do not restore the account's bases.")
+
+
+def _make_private_bases() -> Path:
+    # Check configured candidates before tempfile probes them with a write.
+    for value in (tempfile.tempdir, *(os.environ.get(k) for k in ("TMPDIR", "TEMP", "TMP"))):
+        if value is not None and not base_is_private(os.fsdecode(value)):
+            raise StateIsolationError(f"temporary directory {value!r} reaches account state")
+    parent = tempfile.gettempdir()
+    if not base_is_private(parent):
+        raise StateIsolationError(f"temporary directory {parent!r} reaches account state")
+    root = Path(tempfile.mkdtemp(prefix="intergen-private-state-", dir=parent))
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
+    for variable, name in PER_USER_BASES:
+        directory = root / name
+        directory.mkdir(mode=0o700)
+        os.environ[variable] = str(directory)
+    assert_private_state("state preamble")
+    return root
+
+
+if "intergen.router" in sys.modules:
+    raise StateIsolationError(
+        "state_isolation must be imported before intergen.router; its state "
+        "cannot be isolated retroactively")
+
+ROOT = _make_private_bases()
+
+
+class _CheckRouterImport:
+    """Check immediately before the normal finder can load the router.
+
+    This finder is installed only in processes that import the preamble. A
+    probe that omits it has not opted into the guard; production imports do
+    not load this module or change their paths.
+    """
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == "intergen.router":
+            assert_private_state("import intergen.router")
+        return None
+
+
+sys.meta_path.insert(0, _CheckRouterImport())

@@ -277,3 +277,35 @@ class TheHomeIsReadAsTheProgramGetsIt(unittest.TestCase):
         self.assertFalse(under(root + "-beside-it"))
         self.assertFalse(under(""))
         self.assertFalse(under(None))
+
+
+class TheCasesOwnEnvironmentIsJudged(unittest.TestCase):
+    def test_the_call_boundary_refuses_account_state_by_case_name(self):
+        guard = _the_live_conftest()
+        item = _Item()
+        item.nodeid = "a case whose state is the account's"
+        account = Path(pwd.getpwuid(os.getuid()).pw_dir)
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(account / ".local/state")}):
+            with self.assertRaises(guard.state_isolation.StateIsolationError) as caught:
+                next(guard.pytest_runtest_call(item))
+        self.assertIn(item.nodeid, str(caught.exception))
+        self.assertIn("XDG_STATE_HOME", str(caught.exception))
+
+    def test_a_private_state_passes_the_same_check(self):
+        _the_live_conftest().state_isolation.assert_private_state("private control")
+
+    def test_the_refusal_is_not_an_Exception(self):
+        refusal = _the_live_conftest().state_isolation.StateIsolationError
+        self.assertTrue(issubclass(refusal, BaseException))
+        self.assertFalse(issubclass(refusal, Exception))
+
+    def test_symlinks_and_descendants_of_account_state_are_refused(self):
+        isolation = _the_live_conftest().state_isolation
+        with tempfile.TemporaryDirectory() as directory:
+            alias = Path(directory) / "state-alias"
+            alias.symlink_to(isolation.ACCOUNT_HOME / ".local/state")
+            self.assertFalse(isolation.base_is_private(str(alias / "intergen")))
+            self.assertTrue(isolation.base_is_private(str(Path(directory) / "private")))
+        self.assertFalse(isolation.base_is_private(None))
+        self.assertFalse(isolation.base_is_private("relative/state"))
+        self.assertFalse(isolation.base_is_private(str(isolation.ACCOUNT_HOME)))

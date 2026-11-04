@@ -19,21 +19,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-# 2B-LANE hygiene rider (2026-07-09): isolate test XDG state from production.
-# intergen's dispatch ledger (tool-dispatch.jsonl) and the trace/metrics logs
-# resolve under XDG_STATE_HOME (falling back to ~/.local/state), so a bare pytest
-# run appended to the PRODUCTION ~/.local/state/intergen/ ledger and reconfigured
-# production logging. Point every XDG base at a throwaway dir BEFORE any intergen
-# import so a test run never touches production state; cleaned at process exit.
-_XDG_TMP = tempfile.mkdtemp(prefix="igos-pytest-xdg-")
-atexit.register(lambda: shutil.rmtree(_XDG_TMP, ignore_errors=True))
-for _xdg_var, _xdg_sub in (("XDG_STATE_HOME", "state"), ("XDG_DATA_HOME", "data"),
-                           ("XDG_CACHE_HOME", "cache"), ("XDG_CONFIG_HOME", "config")):
-    _xdg_dir = os.path.join(_XDG_TMP, _xdg_sub)
-    os.makedirs(_xdg_dir, exist_ok=True)
-    os.environ[_xdg_var] = _xdg_dir
-
-# HOME joins the same isolation, for the same reason and one more.
+# HOME and all four XDG bases are isolated before product imports.
 #
 # Redirecting only the XDG_* variables leaves a gap: several modules resolve
 # their per-user paths through Path.home() DIRECTLY rather than through an
@@ -106,13 +92,14 @@ if "IGOS_PUBLIC_LANGUAGE_DENYLIST" not in os.environ and os.path.exists(_REAL_DE
 # reviewable act rather than a silent default.
 os.environ["INTERGEN_PRIVILEGED_ESCALATION"] = "refuse"
 
-_HOME_TMP = os.path.join(_XDG_TMP, "home")
-os.makedirs(_HOME_TMP, exist_ok=True)
-os.environ["HOME"] = _HOME_TMP
-
 _PROJECT_ROOT = Path(__file__).resolve().parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
+
+# The same preamble is available to probes run outside pytest. The pattern
+# overrides above are captured before it moves HOME, and it runs before every
+# product import below and every test-module import in the configured roots.
+from intergen.tests import state_isolation as _state_isolation  # noqa: E402
 
 # Pre-import pkm so that scripts loaded via importlib.util.spec_from_file_location
 # (e.g., tests/repo-publish/test_generate_repodb.py loading scripts/generate-repodb.py)
