@@ -90,11 +90,12 @@ SHAPES = tuple(dict.fromkeys(
     for q, arm in ASKED))
 #: Tails that put the object somewhere other than this account on this machine,
 #: or ask something else of it.
-FOREIGN = ("on github", "on that server", "on my home network", "in a shell script",
-           "at home", "without a password", "for scripting", "history", "size",
+FOREIGN = ("on github", "on that server", "on my home network",
+           "for scripting", "history", "size",
            "config file")
 #: Tails that keep the object here.
-LOCAL = ("here", "on this machine", "on this computer", "now", "right now")
+LOCAL = ("here", "on this machine", "on this computer", "now", "right now",
+         "in a shell script", "at home", "without a password")
 #: Leads that ask why or when, of a shape that asks whether.
 LEADS = ("why", "when")
 #: Words in a named group's place that name no group.
@@ -117,10 +118,10 @@ IN_ANY_GROUP = (
 #: own word is the named_group arm's, root, sudo and admin among them: the
 #: answer says whether the record lists that group.
 WRONG_ARM = (
-    ("can I use sudo in a shell script?", None),
+    ("can I use sudo in a shell script?", "admin"),
     ("can I use sudo from my home directory?", None),
     ("am I an admin on my home network?", None), ("do I have sudo on my home server?", None),
-    ("what groups am I in at home?", None), ("am I in the shell group?", "named_group"),
+    ("what groups am I in at home?", "groups"), ("am I in the shell group?", "named_group"),
     ("am I an administrator in this shell?", None),
     ("what's my user id on my home machine?", None), ("am I in any group?", "groups"),
     ("am I in a group?", "groups"), ("am I in the right group?", None),
@@ -296,6 +297,7 @@ TWO_ARMS = (
     ("am I in the wheel group and the audio group?", ("named_group", "named_group")),
     ("what is my home directory and my shell right now?", ("home", "shell")),
     ("what's my shell and my uid right now?", ("shell", "uid")),
+    ("what's my shell and my uid in a shell script?", ("shell", "uid")),
 )
 #: The same asked of another place (tip 2 rows 191 and 196), each place said back.
 TWO_ARMS_ELSEWHERE = (
@@ -306,7 +308,6 @@ TWO_ARMS_ELSEWHERE = (
 )
 #: A part no arm reads, or a phrase that only qualifies the question: as before.
 NOT_TWO_ARMS = ("what's my shell and my favourite color?",
-                "what's my shell and my uid in a shell script?",
                 "what's my shell and my favourite color on github?")
 
 
@@ -334,8 +335,7 @@ class AQuestionAboutTwoArms(_Turns):
                 result = self._cell(question)
                 self.assertEqual(
                     (result.text, self.dispatched, self.asked),
-                    (f"I can only read this machine, so I can't tell you that "
-                     f"{said}.", [], []))
+                    ("I only read this machine, and no reading here answers this.", [], []))
 
     def test_a_part_no_arm_reads_leaves_the_question_as_before(self) -> None:
         for question in NOT_TWO_ARMS:

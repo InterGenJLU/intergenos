@@ -1806,6 +1806,8 @@ def _asks_about_the_own_account(text: str) -> bool:
     intents.OWN_ACCOUNT_PATTERN closes on, or about two or more of the arms'
     facts (intents.names_own_account_facts): the account database answers it."""
     asked = SemanticMatcher._normalize_input(text or "")
+    if own_account_arm(asked) is not None or names_own_account_facts(asked):
+        return True
     asked = without_another_place(asked) or asked
     return own_account_arm(asked) is not None or names_own_account_facts(asked)
 
@@ -2626,6 +2628,10 @@ _DA_DATE_RE = re.compile(
     r"|\bwhat(?:'?s|\s+is)\s+today'?s?\s+date\b|\bwhat\s+is\s+today\b|^date)"
     r"(?:\s+(?:here|right\s+now|now|currently|please|today))*\s*[?.!]*$",
     re.IGNORECASE)
+_DA_DATETIME_RE = re.compile(
+    r"(?:what(?:'s|\s+is)\s+(?:the\s+)?|tell\s+me\s+the\s+)?"
+    r"(?:current\s+|local\s+)?(?:date\s+and\s+time|time\s+and\s+date)"
+    r"(?:\s+(?:here|right\s+now|now|please))*\s*[?.!]*$", re.IGNORECASE)
 _DA_UPTIME_RE = re.compile(
     r"\buptime\b"
     r"|\bhow\s+long\s+(?:has|have)\b[^?]*\bbeen\b[^?]*\b(?:up|running|on)\b"
@@ -3546,6 +3552,8 @@ def _clock_ask(text: str) -> "str | None":
     detectors in its order (an uptime question is not a time question)."""
     if _DA_UPTIME_RE.search(text):
         return None
+    if _DA_DATETIME_RE.fullmatch(text.strip()):
+        return "date_time"
     if _DA_TIME_RE.search(text):
         return "time"
     if _DA_DATE_RE.search(text):
@@ -3574,7 +3582,10 @@ _LOCAL_READING_SHAPE = re.compile(
 def _whole_read_question(text: str) -> bool:
     """Only a complete value question is eligible for a table's place answer."""
     text = SemanticMatcher._normalize_input(text).strip(" ,?.!")
-    if own_account_arm(text) is not None or _LOCAL_READING_SHAPE.fullmatch(text):
+    from intergen.intents import _without_closing_words
+    text = " ".join(_without_closing_words(text.lower().split()))
+    if (own_account_arm(text) is not None or _LOCAL_READING_SHAPE.fullmatch(text)
+            or _DA_DATETIME_RE.fullmatch(text)):
         return True
     detectors = [p[1] for p in _DA_LOCAL_PROBES] + [_DA_DISK_USAGE_RE, _DA_BATTERY_RE]
     return any(p.fullmatch(text) for p in detectors)
@@ -6321,6 +6332,15 @@ class ConversationRouter(RouterInterface):
         place = another_place_named(text)
         if place is not None:
             return self._another_place_direct(user_input, place, t0) if deliver else None
+        if _DA_DATETIME_RE.fullmatch(text.strip()):
+            readings = [self._run_fixed_command(command) for command in
+                        ("date '+%A, %B %-d, %Y'", "date '+%-I:%M %p %Z'")]
+            if all(readings):
+                return self._direct_answer_result(
+                    user_input, f"{_da_render_date(readings[0])} {_da_render_time(readings[1])}",
+                    "date_time", "local", t0, deliver=deliver,
+                    linkage=AnswerLinkage(kind="code", renderer="clock"))
+            return None if deliver else _NO_READING
         if _DA_BATTERY_RE.search(text):
             state = self._read_battery_state()
             if state == "no-battery":
@@ -6672,6 +6692,10 @@ class ConversationRouter(RouterInterface):
         machine's own answer to the question, or None where no table here
         answers it in code. No model is asked."""
         words = place.split(" ", 1)[1] if " " in place else place
+        if clock == "date_time":
+            answers = [self._another_place_answer(user_input, place, part, here)
+                       for part in ("date", "time")]
+            return " ".join(answer[0] for answer in answers), answers[0][1]
         if clock and " and " in words:
             places = words.split(" and ")
             if all(_zone_named(part) is not None for part in places):
@@ -8549,6 +8573,11 @@ class ConversationRouter(RouterInterface):
         if not names_another_machine(place):
             context = place if names_a_program_context(place) else None
             place = None
+        if prior and context is None:
+            from intergen.intents import _place_phrase
+            phrase = _place_phrase(normalized)
+            if phrase and names_a_program_context(phrase[0]):
+                context = phrase[0]
         asked = (without_another_place(normalized) or normalized) if place else normalized
         strong = not (prior and not orientation)
         entry, score = self._howto.retrieve(asked, strong=strong)
@@ -8564,6 +8593,9 @@ class ConversationRouter(RouterInterface):
         # for a package"), retrieved whole as before. The corpus's note is the
         # taught query's.
         subject = without_another_place(normalized) if context else None
+        if context and subject is None:
+            from intergen.intents import without_a_local_place
+            subject = without_a_local_place(normalized)
         if subject:
             s_entry, s_score = self._howto.retrieve(subject, strong=strong)
             if s_entry is not None and (entry is None or s_score >= score):
@@ -8655,6 +8687,10 @@ class ConversationRouter(RouterInterface):
         handed to run_command as a command (measured 2026-10-29), while "run
         uptime" names no application and stays a command."""
         match = self._semantic._match_keywords(user_input)
+        if match.intent_id is None and another_place_named(user_input) is not None:
+            question = without_another_place(user_input) or ""
+            if _whole_read_question(question):
+                match = self._semantic._match_keywords(question)
         if (match.tool_name == "run_command" and _LEADING_RUN_RE.match(user_input)
                 and self._installed_application_named(
                     _application_named(user_input)) is not None):

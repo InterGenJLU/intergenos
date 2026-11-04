@@ -38,7 +38,8 @@ class PlaceQuestions(_Elsewhere):
 
     def test_leading_place_and_short_clock_questions(self):
         for question in ("in Tokyo, what time is it?", "time in Tokyo?", "Tokyo time?",
-                         "what day of the week is it in Tokyo?"):
+                         "what day of the week is it in Tokyo?",
+                         "what's the current date and time in Tokyo?"):
             with self.subTest(question=question):
                 result = self._asked_once(question)
                 self.assertEqual(self.asked, [])

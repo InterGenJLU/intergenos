@@ -35,8 +35,7 @@ class AHowToOfAnotherMachine(unittest.TestCase):
         self.assertIn("uname -r", there.text)
         self.assertNotIn("systemctl status", there.text)
         self.assertTrue(there.text.startswith(here.text.split("\n\n")[0]), there.text)
-        self.assertIn("I can only read this machine, so run it on that server "
-                      "yourself", there.text)
+        self.assertIn("I can only read this machine, so I can't check it on that server.", there.text)
         self.assertIsNone(router._conv.pending_action_offer)
 
     def test_the_place_is_said_back_to_the_person(self) -> None:

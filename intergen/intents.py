@@ -500,10 +500,12 @@ def _place_phrase(text: str) -> tuple[str, int, int] | None:
         return leading.group(1).lower(), leading.start(), leading.end()
     inverted = re.fullmatch(r"\s*([\w/+-]+(?:\s+[\w/+-]+){0,3})\s+(time|date)\s*[?.!]*",
                             text or "", re.IGNORECASE)
-    if (inverted and inverted.group(1).lower() not in ("current", "local", "the", "today's")
-            and not set(inverted.group(1).lower().split())
-            & (_NOT_IN_A_PLACE_PHRASE | {"my", "your", "me", "tell", "show"})):
-        return "in " + inverted.group(1).lower(), inverted.start(1), inverted.end(1)
+    if inverted:
+        from zoneinfo import available_timezones
+        cities = {zone.rsplit("/", 1)[-1].replace("_", " ").lower()
+                  for zone in available_timezones()}
+        if inverted.group(1).lower() in cities:
+            return "in " + inverted.group(1).lower(), inverted.start(1), inverted.end(1)
     # A word keeps the dots inside it ("google.com", "~/.config"), never the
     # ones that close the sentence ("on my disk.", "on the disk...").
     spans = [(m.group().lower().rstrip("."), m.start(), m.end())
