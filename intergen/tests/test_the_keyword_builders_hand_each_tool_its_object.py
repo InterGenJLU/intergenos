@@ -39,6 +39,7 @@ import os
 import pwd
 import shlex
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -139,6 +140,11 @@ ROWS = (
      "package", "curl"),
     ("manage_packages", "find me a pdf reader", "query", "pdf reader"),
     ("manage_packages", "is there a markdown editor", "query", "markdown editor"),
+    ("manage_packages", "I'd like you to help me install vlc please", "package",
+     "vlc"),
+    ("manage_packages", "bring htop up to date", "package", "htop"),
+    ("manage_packages", "is htop up to date?", "package", "htop"),
+    ("manage_packages", "roll back htop", "package", "htop"),
     ("take_screenshot", "take a picture of my screen", "source", "screenshot"),
     ("take_screenshot", "use that to take a screenshot", "source", "screenshot"),
     ("take_screenshot", "use it to capture the screen", "source", "screenshot"),
@@ -221,6 +227,11 @@ REMAINDER = {
     "find the largest files in my home folder": "ANSWERED",
     "what is eating my disk": "ANSWERED",
     "what is taking up all my disk": "ANSWERED",
+    # A package's currency and its roll-back are answered in code from pkm's
+    # record, with no call (test_the_package_route_claims_the_framed_ask_and_
+    # the_currency_question).
+    "is htop up to date?": "ANSWERED",
+    "roll back htop": "ANSWERED",
     # No one command answers it; the question goes on to the model's turn.
     "system health": "UNRESOLVED",
     # The route's code-owned IP answer serves an IP ask before this stage
@@ -284,6 +295,17 @@ def stage(tmp_path):
                                     lock_dispatch=True)
         router._read_service_unit = lambda name: ("known", name, "known")
         router._package_in_index = PACKAGE_INDEX.__contains__
+        # pkm's record as the stage reads it, never this machine's: each
+        # package of the index installed at the release the index lists, no
+        # upgrade recorded, an empty rollback cache.
+        router._pkm_record = SimpleNamespace(
+            installed=lambda name: ({"version": "1.0", "release": 1,
+                                     "install_date": "2026-10-26"}
+                                    if name in PACKAGE_INDEX else None),
+            history=lambda name: [],
+            index_entry=lambda name: ({"version": "1.0", "release": 1}
+                                      if name in PACKAGE_INDEX else None),
+            rollback_copies=lambda name: [])
         # The disk-usage probe answers within a short budget here; a test of
         # its answer sets its own.
         router._DISK_USAGE_BUDGET_S = 0.2

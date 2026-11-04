@@ -45,6 +45,7 @@ from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analyze_query,
                                  DecomposedQuery, turn_forbids_tools)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
+                              BRING_UP_TO_DATE_REQUEST,
                               WRITE_CONTENT_FIRST, WRITE_TARGET_FIRST,
                               WRITE_THE_FOLLOWING,
                               another_place_named, names_a_program_context,
@@ -59,6 +60,7 @@ from intergen.state_cache import StateCache
 from intergen.reference import ReferenceIndex
 from intergen import disk_usage as _disk_usage
 from intergen import tool_process
+from intergen import package_questions as _package_questions
 from intergen.interfaces.types import (
     AnswerLinkage, HandedOn,
     HardwareTierLevel, LLMResponse, Message, MessageRole, RouteResult,
@@ -9281,10 +9283,15 @@ class ConversationRouter(RouterInterface):
             return True
         # A question about another place that the table reads for this
         # machine is the keyword stage's to answer (_another_place_read).
-        return (another_place_named(user_input) is not None
+        if (another_place_named(user_input) is not None
                 and own_account_arm(user_input) is None
                 and self._this_machines_read(
-                    match.tool_name, without_another_place(user_input) or "") is not None)
+                    match.tool_name, without_another_place(user_input) or "") is not None):
+            return True
+        # A package's currency or its roll-back is answered at this stage in
+        # code, with no call (_package_question_answer).
+        return (match.tool_name == "manage_packages"
+                and _package_questions.asked(user_input) is not None)
 
     def _package_the_removal_names(self, user_input: str) -> str:
         """The package a removal request names, or "": the keyword route's own
@@ -9310,6 +9317,21 @@ class ConversationRouter(RouterInterface):
             logger.warning("package index not read for %r: no install offer "
                            "is staged for it", name, exc_info=True)
             return False
+
+    # pkm's record of this machine, read-only (package_questions.PackageRecord);
+    # a seam so a case can stand in a record of its own.
+    _pkm_record = _package_questions.PackageRecord()
+
+    def _package_question_answer(self, user_input: str) -> "str | None":
+        """The code's answer to a package's currency or roll-back question
+        (package_questions.asked), or None for any other request."""
+        asked = _package_questions.asked(user_input)
+        if asked is None:
+            return None
+        kind, name = asked
+        if kind == "currency":
+            return _package_questions.currency_answer(name, self._pkm_record)
+        return _package_questions.rollback_answer(name, self._pkm_record)
 
     def ground_package_call(self, call: ToolCall,
                             user_input: str) -> "ToolCall | str":
@@ -9734,6 +9756,22 @@ class ConversationRouter(RouterInterface):
                         text=probed, source="keyword", handled=True,
                         answer_linkage=AnswerLinkage(
                             kind="code", renderer="disk_usage_probe"))
+            # A PACKAGE'S CURRENCY OR ITS ROLL-BACK, FROM PKM'S OWN RECORD. "is
+            # htop up to date?" was answered from the installed record alone or
+            # not at all, and "roll back htop" was the model's to act on, with
+            # no pkm command for it. The extractor builds no call for either;
+            # the installed record against the package index, and pkm's history
+            # with its rollback cache, answer them here, read-only, in code.
+            if (match.tool_name == "manage_packages" and call is None
+                    and tool_result is None
+                    and getattr(self, "_last_dispatch_decline_reason", None) is None):
+                told = self._package_question_answer(user_input)
+                if told is not None:
+                    self._append_history(user_input, told)
+                    return RouteResult(
+                        text=told, source="keyword", handled=True,
+                        answer_linkage=AnswerLinkage(
+                            kind="code", renderer="pkm_record"))
             # THE DISPATCH DID NOT HAPPEN, AND THAT MUST NOT LOOK LIKE SILENCE.
             # _execute_tool_for_intent yields (None, None) when the argument
             # extractor could build nothing — the deliberate fail-safe that stops
@@ -12088,6 +12126,12 @@ class ConversationRouter(RouterInterface):
         if tool_name == "manage_packages":
             low = user_input.lower()
             parts = low.split()
+            # A package's currency or its roll-back is answered in code from
+            # pkm's record at the keyword stage (package_questions), with no call:
+            # nothing is built for it here, and "roll back the last update",
+            # which carries "update", is never read as an update below.
+            if _package_questions.asked(user_input) is not None:
+                return None
             if "install" in parts:
                 idx = parts.index("install")
                 pkg = _package_name_after(parts, idx)
@@ -12151,6 +12195,15 @@ class ConversationRouter(RouterInterface):
             # me?") — a nonsense dispatch the 2B then narrated. The privileged
             # update still gates on polkit at run (manage_packages.build_commands).
             # MUST precede LIST: "update ... packages" contains "package".
+            # "bring htop up to date" is "update htop", and "bring everything
+            # up to date" "update everything", by the expression its keyword
+            # pattern is registered with.
+            brought = re.match(BRING_UP_TO_DATE_REQUEST,
+                               user_input.strip(), re.IGNORECASE)
+            if brought:
+                pkg = (brought.group(1) or "").lower()
+                return {"action": "update", "package": pkg} if pkg \
+                    else {"action": "update"}
             if "update" in parts or "upgrade" in parts:
                 verb = "update" if "update" in parts else "upgrade"
                 pkg = self._extract_update_target(parts[parts.index(verb) + 1:])

@@ -1044,13 +1044,79 @@ PROGRAM_KIND_REQUEST = (
 # trailing filler, so the end of the request is found past it. The argument
 # builder imports this, so the name it installs is the name that matched:
 # group 1 in "the <name> package", group 2 otherwise.
-GET_PACKAGE_REQUEST = (
-    r"^(?:get|grab|fetch|give)\s+(?:me\s+|us\s+)?"
-    r"(?:the\s+([a-z][\w.+-]*)\s+package|([a-z][\w.+-]*)(?:\s+package)?)"
+# The end of a request: the courtesy it closes with, as many as close it, and
+# its mark.
+_REQUEST_END = (
     r"(?:[\s,]+(?:" + "|".join(
         r"\s+".join(map(re.escape, t.split()))
         for t in sorted(_TRAILING_FILLER, key=len, reverse=True))
     + r"))*\s*[.!?]*$"
+)
+
+GET_PACKAGE_REQUEST = (
+    r"^(?:get|grab|fetch|give)\s+(?:me\s+|us\s+)?"
+    r"(?:the\s+([a-z][\w.+-]*)\s+package|([a-z][\w.+-]*)(?:\s+package)?)"
+    + _REQUEST_END
+)
+
+# A request frame ahead of an install or a removal: "I'd like you to help me
+# install nginx please", "help me remove steam", "can you please help me
+# uninstall vlc". The keyword stage read only a bare verb at the start, and the
+# normalizer strips one lead it knows ("i would like you to", not "i'd like you
+# to", and never "help me"), so a framed ask reached no rule on the locked floor
+# and the model gave instructions for an act the package route carries out
+# (measured on the 2B, 2026-11-03). The frame is read here, ahead of these
+# verbs only: the normalizer's own list is unchanged, so no other table reads
+# "help me" as a courtesy.
+PACKAGE_REQUEST_FRAME = (
+    r"(?:(?:please|kindly|go\s+ahead\s+and|can\s+you|could\s+you|would\s+you|"
+    r"will\s+you|i\s+(?:want|need)\s+(?:you\s+)?to|"
+    r"i(?:['’]d|\s+would)\s+like\s+(?:you\s+)?to|help\s+me(?:\s+to)?)"
+    r"[,\s]+)+"
+)
+
+# The words that name the whole machine or a referent, never one package: a
+# question about the system's currency or a roll-back of "it" is not a
+# question about a package called "system" or "it".
+_NOT_A_PACKAGE = (r"(?!(?:system|computer|machine|laptop|pc|os|everything|"
+                  r"it|this|that|them)\b)")
+
+# "bring htop up to date": the update of one package, read as "update htop"
+# is; "bring everything up to date" and "bring my system up to date" the
+# update of every package, read as "update everything" is. Group 1 is the
+# package, None for the whole machine.
+BRING_UP_TO_DATE_REQUEST = (
+    r"^bring\s+(?:(?:all\s+(?:of\s+)?)?(?:my|the|this)\s+"
+    r"(?:system|computer|machine|laptop|pc|packages)|everything|"
+    r"all\s+(?:of\s+)?(?:my\s+|the\s+)?packages|"
+    r"(?:the\s+|my\s+)?" + _NOT_A_PACKAGE + r"([a-z][\w.+-]*)"
+    r"(?:\s+package)?)\s+up[\s-]+to[\s-]+date" + _REQUEST_END
+)
+
+# "is htop up to date?": the installed record against the package index,
+# answered in code (package_questions.currency_answer). Group 1 is the
+# package.
+PACKAGE_CURRENCY_QUESTION = (
+    r"^is\s+(?:the\s+|my\s+)?" + _NOT_A_PACKAGE + r"([a-z][\w.+-]*)"
+    r"(?:\s+package)?\s+(?:up[\s-]+to[\s-]+date|outdated|"
+    r"out[\s-]+of[\s-]+date|the\s+latest(?:\s+(?:version|release))?)"
+    + _REQUEST_END
+)
+
+# "roll back htop", "downgrade htop to the previous version", "roll htop back",
+# and "roll back the last update": answered in code from pkm's history and its
+# rollback cache (package_questions.rollback_answer). pkm has no roll-back
+# command, and the request was the model's to act on. Group 1 or group 2 is
+# the package; neither, for the last upgrade pkm recorded.
+PACKAGE_ROLLBACK_REQUEST = (
+    r"^(?:(?:roll[\s-]*back|downgrade)\s+(?:the\s+|my\s+)?"
+    + _NOT_A_PACKAGE + r"(?!(?:last|latest|most)\b)([a-z][\w.+-]*)"
+    r"(?:\s+package)?(?:\s+to\s+(?:the|its|an?)\s+(?:previous|earlier|older|"
+    r"old|last)\s+(?:version|release))?"
+    r"|roll\s+(?:the\s+|my\s+)?" + _NOT_A_PACKAGE + r"([a-z][\w.+-]*)"
+    r"(?:\s+package)?\s+back"
+    r"|(?:roll[\s-]*back|undo)\s+(?:the\s+|my\s+)?(?:last|latest|most\s+recent)"
+    r"\s+(?:package\s+)?(?:update|upgrade))" + _REQUEST_END
 )
 
 
@@ -1076,6 +1142,13 @@ def _register_manage_packages(matcher: SemanticMatcher) -> None:
             r"(?!for\s+" + WEB_DOCUMENT_OBJECT + r")"
             r"(?:for\s+)?(?:a\s+|the\s+)?(?:package\s+)?",
             GET_PACKAGE_REQUEST,
+            # An install or a removal behind a request frame, "bring <name> up
+            # to date", "is <name> up to date?" and the roll-back asks: each
+            # expression's own comment says what it reads.
+            r"^" + PACKAGE_REQUEST_FRAME + r"(?:install|remove|uninstall)\s+",
+            BRING_UP_TO_DATE_REQUEST,
+            PACKAGE_CURRENCY_QUESTION,
+            PACKAGE_ROLLBACK_REQUEST,
             r"^what packages?\s+",
             r"^list\s+(?:installed\s+)?packages?",
             r"^show\s+(?:me\s+)?(?:my\s+|all\s+)?(?:installed\s+)?packages?\b",
