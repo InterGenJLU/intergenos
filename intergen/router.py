@@ -11243,7 +11243,7 @@ class ConversationRouter(RouterInterface):
             "open_application": r"(?:open|launch|start|run)",
             "take_screenshot": r"(?:take|capture|grab|screenshot|snap)",
             "write_file": r"(?:write|create|save)",
-            "run_command": r"(?:kill|run|execute|copy|move|delete|remove)",
+            "run_command": r"(?:kill|run|execute|copy|move|delete|remove|find)",
         }
         verb = verbs.get(tool_name)
         return place if verb and re.match(r"^\s*" + verb + r"\b", asked, re.IGNORECASE) else None

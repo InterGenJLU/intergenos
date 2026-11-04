@@ -52,3 +52,12 @@ class PlaceActions(_Elsewhere):
         self.assertEqual(self.asked, [])
         self.assertIn("Europe/Paris", result.text)
         self.assertIn("Europe/London", result.text)
+
+    def test_file_search_keeps_the_requested_machine(self):
+        result = self._asked_once("find the hidden files on that server")
+        self.assertEqual(result.text, "I only read this machine, and no reading here answers this.")
+        self.assertEqual(self.dispatched, [])
+        self.assertEqual(self.asked, [])
+        self._asked_once("find the hidden files in my home")
+        self.assertTrue(any(tool == "run_command" and args.get("command", "").startswith("find ")
+                            for tool, args in self.dispatched))
