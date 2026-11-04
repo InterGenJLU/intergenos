@@ -27,7 +27,9 @@ their answers.
 """
 from __future__ import annotations
 
+import io
 import os
+import tarfile
 
 import pytest
 
@@ -87,14 +89,20 @@ def test_a_rollback_cache_that_is_not_there_holds_no_copy(repo, tmp_path):
     assert package_questions.PackageRecord().rollback_copies("htop") == []
 
 
-def test_the_copies_a_rollback_cache_holds_are_read_by_their_names(
+def test_the_copies_a_rollback_cache_holds_are_read_by_their_identity(
         repo, tmp_path):
     repo.rollback = tmp_path / "rollback"
     repo.rollback.mkdir()
-    for name in ("htop-3.4.0-2.igos.tar.gz", "htop-3.3.0-1.igos.tar.gz",
-                 "htop-tools-1.0-1.igos.tar.gz", "nano-8.0-1.igos.tar.gz",
-                 "htop-3.4.0-2.igos.tar.gz.part"):
-        (repo.rollback / name).write_bytes(b"")
+    from pkm.archive_names import archive_filename
+    for name, version, release in (("htop", "3.4.0", 2), ("htop", "3.3.0", 1),
+                                   ("htop-tools", "1.0", 1), ("nano", "8.0", 1)):
+        path = repo.rollback / archive_filename(name, version, release)
+        raw = (f"pkgname = {name}\npkgver = {version}\npkgrel = {release}\n").encode()
+        with tarfile.open(path, "w:gz") as archive:
+            member = tarfile.TarInfo(".PKGINFO")
+            member.size = len(raw)
+            archive.addfile(member, io.BytesIO(raw))
+    (repo.rollback / "htop-3.4.0-2.igos.tar.gz.part").write_bytes(b"")
     assert package_questions.PackageRecord().rollback_copies("htop") == [
         ("3.3.0", 1, repo.rollback / "htop-3.3.0-1.igos.tar.gz"),
         ("3.4.0", 2, repo.rollback / "htop-3.4.0-2.igos.tar.gz")]

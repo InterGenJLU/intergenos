@@ -31,8 +31,9 @@ router's ``_package_in_index`` reads the index: the database opened read-only,
 the index through pkm's repository manager (which checks its signature with
 gpgv and its age as ``pkm search`` does, and keeps its record of the
 generation it accepted, which pkm's state directory lets only root write), the
-rollback cache by its listing. A part of the record that cannot be read is
-said as unread, never as an absence: a cache the process cannot list is not
+rollback cache by its listing and each candidate archive's metadata. A part
+of the record that cannot be read is said as unread, never as an absence:
+a cache the process cannot list is not
 an empty cache, and an index pkm refused is not an index never synced.
 Nothing is installed, downloaded or refreshed. ``PackageRecord`` is the one
 boundary; a test stands a record of its own in its place.
@@ -140,10 +141,11 @@ class PackageRecord:
     def rollback_copies(self, name: str) -> "list[tuple[str, int, Path]]":
         """(version, release, path) for each copy of ``name``'s archive in
         pkm's rollback cache. A cache that is not there holds none; a cache
-        the process cannot list is RecordUnreadable (a glob of it answers an
-        empty list, which is why it is listed by name)."""
+        the process cannot list or a candidate whose identity cannot be read
+        is RecordUnreadable. File names select candidates; pkm's archive
+        metadata reader identifies the package, version and release."""
         try:
-            from pkm.repo import RepoManager
+            from pkm.repo import ArchiveReadError, RepoManager, _read_package_meta
             directory = Path(RepoManager().rollback_dir())
         except Exception as exc:  # noqa: BLE001 — an unread cache is said
             raise RecordUnreadable(
@@ -162,13 +164,20 @@ class PackageRecord:
         for entry in names:
             if not (entry.startswith(f"{name}-") and entry.endswith(suffix)):
                 continue
-            # <name>-<version>-<release>.igos.tar.gz, the name pkm gives each
-            # copy; a longer name that begins with this one has a version
-            # that does not start with a digit, and is another package's.
-            stem = entry[len(name) + 1:-len(suffix)]
-            version, _, release = stem.rpartition("-")
-            if version[:1].isdigit() and release.isdigit():
-                copies.append((version, int(release), directory / entry))
+            path = directory / entry
+            try:
+                meta = _read_package_meta(path)
+            except (ArchiveReadError, ValueError) as exc:
+                raise RecordUnreadable(
+                    f"pkm's rollback archive {path} could not be read "
+                    f"({_first_sentence(exc)})") from exc
+            if (not meta or not meta.get("name") or not meta.get("version")
+                    or not isinstance(meta.get("release"), int)):
+                raise RecordUnreadable(
+                    f"pkm's rollback archive {path} could not be read "
+                    "(its package name, version or release is missing or invalid)")
+            if meta["name"] == name:
+                copies.append((meta["version"], meta["release"], path))
         return copies
 
 
