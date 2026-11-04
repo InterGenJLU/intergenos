@@ -95,11 +95,17 @@ LOCAL = ("here", "on this machine", "on this computer", "now", "right now")
 LEADS = ("why", "when")
 #: Words in a named group's place that name no group.
 NO_GROUP_NAMED = (
-    "am I in any group?", "am I in a group?", "am I in that group?",
+    "am I in that group?",
     "am I part of this group?", "am I in the right group?", "am I in the wrong group?",
-    "am I a member of the correct group?", "am I in some group?",
+    "am I a member of the correct group?",
     "am I in which group?", "am I in my group?", "am I in the same group?",
     "am I in the proper group?")
+#: Whether the person is in any group at all, which the groups answer.
+IN_ANY_GROUP = (
+    ("am I in any group?", "groups"), ("am I in a group?", "groups"),
+    ("am I in some group?", "groups"), ("am I in every group?", "groups"),
+    ("am I in any groups?", "groups"), ("am I a member of any group?", "groups"),
+    ("am I part of any group?", "groups"))
 #: The 41 phrasings the open arms answered with the wrong arm or with a clause
 #: dropped, every one by the code with no model asked; each with the arm it
 #: asks, or None for a question that is not the account's. A group named by its
@@ -111,8 +117,8 @@ WRONG_ARM = (
     ("am I an admin on my home network?", None), ("do I have sudo on my home server?", None),
     ("what groups am I in at home?", None), ("am I in the shell group?", "named_group"),
     ("am I an administrator in this shell?", None),
-    ("what's my user id on my home machine?", None), ("am I in any group?", None),
-    ("am I in a group?", None), ("am I in the right group?", None),
+    ("what's my user id on my home machine?", None), ("am I in any group?", "groups"),
+    ("am I in a group?", "groups"), ("am I in the right group?", None),
     ("am I in the wrong group?", None), ("am I a member of the correct group?", None),
     ("am I part of this group?", None), ("am I in that group?", None),
     ("am I in the root group?", "named_group"), ("am I in the sudo group?", "named_group"),
@@ -229,7 +235,8 @@ class AnArmClaimsOnlyTheQuestionItCloses(_Turns):
                 if arm is None:
                     self.assertNotClaimed(question)
                 else:
-                    group = re.search(r"the (\S+) group", question).group(1)
+                    group = (re.search(r"the (\S+) group", question).group(1)
+                             if arm == "named_group" else None)
                     self.assertAnswers(question, arm, group)
 
 
@@ -377,8 +384,13 @@ class ALeadOrAClosingWordLeavesTheArmItsQuestion(_Turns):
                          if arm == "named_group" else None)
                 self.assertAnswers(question, arm, group)
 
+    def test_whether_the_person_is_in_any_group_is_answered_by_the_groups(self) -> None:
+        for question, arm in IN_ANY_GROUP:
+            with self.subTest(question=question):
+                self.assertAnswers(question, arm)
+
     def test_the_function_reads_the_same_arm(self) -> None:
-        for question, arm in LEAD_OR_CLOSING:
+        for question, arm in LEAD_OR_CLOSING + IN_ANY_GROUP:
             with self.subTest(question=question):
                 read = _arm(question)
                 self.assertEqual(read and read[0], arm)

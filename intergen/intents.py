@@ -112,6 +112,8 @@ OWN_ACCOUNT_ARMS = (
         r"|do\s+i\s+(?:belong\s+(?:to|in)|have))",
         r"(?:what\s+are|list|show(?:\s+me)?|tell\s+me)\s+my\s+(?:current\s+)?groups",
         r"my\s+(?:current\s+)?groups",
+        # Whether the person is in any group at all: the groups answer it.
+        r"am\s+i\s+(?:in|a\s+member\s+of|(?:a\s+)?part\s+of)\s+(?:any|a|some|every)\s+groups?",
     )),
     ("named_group", (
         r"am\s+i\s+(?:currently\s+)?(?:in|a\s+member\s+of|(?:a\s+)?part\s+of)\s+(?:the\s+)?"
