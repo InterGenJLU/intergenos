@@ -6295,27 +6295,28 @@ class ConversationRouter(RouterInterface):
         # questions and requests for a reading so a how-to
         # ("how do I free up disk space") is NOT hijacked into a df dispatch.
         _s = time.monotonic()
-        _state_q = bool(_reading_stage_question(user_input))
+        _state_q = (self._looks_like_state_question(lower_input)
+                    and bool(_reading_stage_question(user_input)))
         if _state_q and not route_compound_whole:
             guard = self._try_deterministic_fallback(user_input)
             if guard.handled:
                 _span.set_attribute("route_to_tools_guard", True)
                 self._stage("state_question_guard", "matched", _s, guard,
-                            pattern="_state_question",
+                            pattern="_looks_like_state_question and _state_question",
                             tool_calls=[{"tool": tc.name,
                                          "arguments": tc.arguments}
                                         for tc in guard.tool_calls])
                 self._record(guard, t0, "keyword")
                 return guard
             self._stage("state_question_guard", "declined", _s,
-                        pattern="_state_question",
+                        pattern="_looks_like_state_question and _state_question",
                         reason="the command selector resolved no read-only "
                                "command")
         else:
             self._stage("state_question_guard",
                         "declined" if not _state_q else "skipped", _s, reason=(
                             "not a direct state question "
-                            "(_state_question)" if not _state_q
+                            "(_looks_like_state_question and _state_question)" if not _state_q
                             else "held whole for the model "
                                  "(route_compound_whole)"))
 
@@ -9967,7 +9968,8 @@ class ConversationRouter(RouterInterface):
         # trace: each sub ~50s). Gate to genuine state questions so a how-to sub
         # is not hijacked into a read-only dispatch; fall through unchanged when
         # the selector resolves nothing.
-        if _reading_stage_question(user_input):
+        if (self._looks_like_state_question(user_input.lower())
+                and _reading_stage_question(user_input)):
             guard = self._try_deterministic_fallback(user_input)
             if guard.handled:
                 _note("state_fastpath", "won")
