@@ -453,6 +453,14 @@ class BuilderAgainstSurfaceTests(unittest.TestCase):
                               content="(stood in)", success=False,
                               executed=False)
 
+        def _in_the_persons_process(call, tool_name, arguments):
+            # A write that is the person's own runs in a service of their own
+            # user manager (tool_registry._dispatch_in_the_persons_process).
+            self.paths.append("the person's service")
+            return ToolResult(call_id=call.call_id, name=tool_name,
+                              content="(stood in)", success=False,
+                              executed=False)
+
         # write_file's signed never-list is loaded once per process and kept
         # (write_file._policy_cache). It is pinned here to the state this case
         # reads, the manifest not loaded and the interim floor in force, so a
@@ -468,6 +476,9 @@ class BuilderAgainstSurfaceTests(unittest.TestCase):
                            lambda *a, **kw: "token"),
                 mock.patch.object(self.registry, "_dispatch_via_pkexec",
                                   _runner),
+                mock.patch.object(self.registry,
+                                  "_dispatch_in_the_persons_process",
+                                  _in_the_persons_process),
                 mock.patch.object(write_file, "_policy_cache", None),
                 mock.patch.object(write_file, "_policy_loaded", True),
                 mock.patch.object(write_file, "_policy_untrusted", False)):
@@ -598,6 +609,11 @@ class BuilderAgainstSurfaceTests(unittest.TestCase):
                 elif name in ("manage_services",):
                     self.assertEqual((self.paths, in_person), ([], [name]))
                     self.assertIn("--user", command)
+                    self.assertFalse(decision.needs_pkexec)
+                elif name == "write_file":
+                    # A write to the person's own file: their own service.
+                    self.assertEqual((self.paths, in_person),
+                                     (["the person's service"], []))
                     self.assertFalse(decision.needs_pkexec)
                 if name == "manage_packages" and arguments["action"] == "update":
                     guard = capability_registry.build_system_capability_guard()

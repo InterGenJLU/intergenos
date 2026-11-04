@@ -176,6 +176,9 @@ SYSTEMD_RUN = "/usr/bin/systemd-run"
 SYSTEMCTL = "/usr/bin/systemctl"
 BUSCTL = "/usr/bin/busctl"
 ENV = "/usr/bin/env"
+#: The interpreter a tool service runs the assistant's own code with (a write
+#: that runs as the person, tool_registry): the system's, never one on a PATH.
+PYTHON = "/usr/bin/python3"
 
 #: The system bus, at its fixed path: under the privileged runner the drop-in
 #: gate asks the system manager over it, never at an address the environment
@@ -949,7 +952,8 @@ def launch_argv(argv: list[str], *, unit: str,
                 runtime_max_sec: int | None = None,
                 setenv_names: tuple[str, ...] = (),
                 write_environment: bool = False,
-                collect: bool = True) -> list[str]:
+                collect: bool = True,
+                umask: str | None = None) -> list[str]:
     """The command line that starts `argv` as a tool service behind the boundary.
 
     With `write_environment` (every command the executor runs), the service
@@ -965,6 +969,10 @@ def launch_argv(argv: list[str], *, unit: str,
     Without `collect` the service is started without --collect, so one that
     fails stays loaded with the manager's record of how it ended until its
     caller reads that record and clears it (service_end).
+
+    With `umask` (an octal string), the service runs under that umask
+    instead of the manager's default: a write that runs as the person asks for
+    0077, so what it creates has the modes the privileged path gives it.
 
     Under the privileged runner the service is the system manager's
     (systemd-run --system, joining no namespace); everywhere else it is the user
@@ -1027,6 +1035,12 @@ def launch_argv(argv: list[str], *, unit: str,
             for p in manager_socket_paths()]
     if runtime_max_sec is not None:
         run.append(f"--property=RuntimeMaxSec={int(runtime_max_sec)}")
+    if umask is not None:
+        if not umask or any(c not in "01234567" for c in umask):
+            raise ToolProcessNotStarted(
+                f"{umask!r} is not an octal umask, so the tool's process was "
+                f"not started")
+        run.append(f"--property=UMask={umask}")
     joined = None if system else own_service_unit()
     if joined:
         run.append(f"--property=JoinsNamespaceOf={joined}")

@@ -146,6 +146,17 @@ argv, one per command, joined with `&&`.
   and its administrator prompt (`safety.command_needs_root`, read from the
   classifier's own parse; a target that cannot be read leaves the act with the
   person).
+- **A write inside the person's own home** runs in the person's own process
+  when its target, resolved, lies below their home and is theirs to write (the
+  file one they can write or, for a new file, the nearest directory one they
+  can write and enter, read from its owner, group and mode): a transient
+  service of their own user manager behind the tool boundary, the content on
+  its standard input, under the umask that gives a new file mode 0600 and a new
+  directory 0700, as the privileged path does. Its card has no administrator
+  prompt, and it is reviewed like every held write: a card every time. A path
+  outside the home, a path in it they cannot write, and a link that leads out
+  of it keep the privileged path. A write the person's process cannot make is
+  told in the kernel's words and never retried as root.
 - **A call that will be refused is refused before any card,** with its reason:
   an install or removal that names no package, a command line with a shell
   construct, a write to a relative path, a `daemon-reload` that names a unit,
@@ -234,8 +245,9 @@ gate-side classifier and the root-side enforcement, so the two cannot diverge.
 
 What remains from this section's original scope is the **Z1 "FREE for your own
 files" tier** — a write under the user's own home still classifies as CONFIRM
-rather than FREE — and the generalization of the zone classifier to the other
-tools.
+rather than FREE, though one the person can make runs in their own process with
+no administrator prompt (§5) — and the generalization of the zone classifier to
+the other tools.
 
 ---
 
@@ -260,10 +272,11 @@ tools.
   own argument validation, and runs only a call that the classifier's answer
   sends across the boundary. A read-only call, a change on the
   person's own service manager (`manage_services` with `user_mode`, which run
-  as root would reach root's manager, not theirs), and a held command whose act
-  needs no root, are refused there with the reason, recorded, and with the
-  approval unspent; a command's targets are read there for the account that
-  asked. `write_file` refuses a
+  as root would reach root's manager, not theirs), a held command whose act
+  needs no root, and a write the requesting person can make in their own home
+  (read for that account) are refused there with the reason, recorded, and
+  with the approval unspent; a command's targets are read there for the
+  account that asked. `write_file` refuses a
   relative path in its own validation, which the dispatcher re-runs, so that
   refusal does not rest on the caller either: under the runner a relative path
   would resolve against root's own home.
@@ -399,3 +412,4 @@ tools.
 | 2026-11-03 | §8: a command the sandbox stops (signal SYS, read from the manager's own record of its service, which is kept until read) is told as the sandbox's refusal; any other signal is recorded as that signal. |
 | 2026-11-03 | §5: a held command's card, the web card's footer and the fallback modal say it runs without administrator rights. |
 | 2026-11-03 | §8 "Under the privileged runner the system manager starts the command": an approved `run_command` under the privileged runner starts as a transient service of the system manager with the same hardening, credential masks and written environment, the manager sockets of root's and the requesting account's runtime directories masked; the drop-in gate reads the system manager's search path; a start the manager does not make is told as a command that was not run. |
+| 2026-11-04 | §5 "A write inside the person's own home": a `write_file` call whose resolved target lies below the install owner's home and is theirs to write is `USER_SCOPE_STATE_CHANGING` and runs in a transient service of their own user manager behind the tool boundary, the content on its standard input, under umask 0077; every other write keeps the privileged path; §8: the root side refuses such a write. |

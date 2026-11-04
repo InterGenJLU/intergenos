@@ -231,6 +231,14 @@ def _held_command_needs_root(arguments: dict[str, Any]) -> bool:
     return not isinstance(command, str) or command_needs_root(command)
 
 
+def _write_runs_as_the_person(arguments: dict[str, Any]) -> bool:
+    """write_file's own answer to whether a write is the install owner's own to
+    make: a target below their home that they can write
+    (write_file.runs_as_the_person)."""
+    from intergen.tools.write_file import runs_as_the_person
+    return runs_as_the_person(arguments if isinstance(arguments, dict) else {})
+
+
 def _declared_command_leaves(tool: BaseTool, arguments: dict[str, Any]) -> bool:
     """True when a command line the tool declares sends a request off the
     machine. The same declaration the install-secret screen reads: a tool that
@@ -282,6 +290,15 @@ def _classify_risk_tier(
     repositories or processes) is USER_SCOPE_STATE_CHANGING, a card every time
     in the person's own process; one whose act is root's own
     (safety.command_needs_root) is PRIVILEGED_STATE_CHANGING.
+
+    A WRITE INSIDE THE PERSON'S OWN HOME RUNS AS THE PERSON (2026-11-04). A
+    write_file call is held so the person sees it before it is made; that is
+    not a reason to make it as root. One whose target lies below the install
+    owner's home and is theirs to write (write_file.runs_as_the_person) is
+    USER_SCOPE_STATE_CHANGING: a card every time, without the administrator
+    prompt, and the write made in the person's own process
+    (_dispatch_in_the_persons_process). Every other write keeps the privileged
+    path.
     """
     if tool is None:
         # External handler or unknown — can't introspect the action. A known
@@ -312,6 +329,13 @@ def _classify_risk_tier(
         # like every held act of this tool (held_in_person); only a command
         # whose act is root's own (safety.command_needs_root) crosses the
         # privileged boundary.
+        return ToolRiskTier.USER_SCOPE_STATE_CHANGING
+    if (tool_name == "write_file" and safety == SafetyTier.CONFIRM
+            and _write_runs_as_the_person(arguments)):
+        # A change to the person's own file needs nothing of root's. Run as
+        # root it would act with root's authority on the person's things, so it
+        # is made in the person's own process, reviewed like every held act of
+        # this tool (held_in_person).
         return ToolRiskTier.USER_SCOPE_STATE_CHANGING
     if tool_name in _PRIVILEGED_TOOLS:
         return ToolRiskTier.PRIVILEGED_STATE_CHANGING
@@ -2254,11 +2278,11 @@ class ToolRegistry:
         dispatch_token_value: str | None = None
         privileged = decision.needs_pkexec
         # A held act of a tool on the privileged list that runs in the person's
-        # own process — a change on their own service manager, or a held
-        # command whose act needs no root, neither of which may cross the
-        # privileged boundary (_classify_risk_tier) — is reviewed exactly as
-        # the privileged ones are: a card every time, and an approval for the
-        # conversation honoured once and never remembered.
+        # own process — a change on their own service manager, a held command
+        # whose act needs no root, or a write to their own file, none of which
+        # may cross the privileged boundary (_classify_risk_tier) — is reviewed
+        # exactly as the privileged ones are: a card every time, and an approval
+        # for the conversation honoured once and never remembered.
         held_in_person = (
             not privileged
             and tool_name in _PRIVILEGED_TOOLS
@@ -2472,6 +2496,12 @@ class ToolRegistry:
                             # as every other refusal is (handoff_withheld).
                             result.effective_provenance = (
                                 decision.effective_provenance.value)
+                    elif tool_name == "write_file":
+                        # Never made in the daemon's own process: a write that is
+                        # not privileged is the person's own (_classify_risk_tier),
+                        # made in a service of their own user manager.
+                        result = self._dispatch_in_the_persons_process(
+                            call, tool_name, arguments)
                     else:
                         # Read-through cache for AUTO read-only calls: a fresh hit
                         # skips the system call (and downstream re-synthesis). Privileged
@@ -2779,6 +2809,103 @@ class ToolRegistry:
             success=False, executed=True, image_data=None,
             outcome="image_refused", refusal=sentence,
         )
+
+    #: The longest a write in the person's own process may run (its service's
+    #: RuntimeMaxSec): the old bytes read for the diff, the signed never-list
+    #: checked once, the new bytes written.
+    _PERSON_WRITE_SECONDS = 60
+
+    def _dispatch_in_the_persons_process(
+        self,
+        call: ToolCall,
+        tool_name: str,
+        arguments: dict[str, Any],
+    ) -> ToolResult:
+        """Make an approved write that is the person's own in their own process.
+
+        The process is a transient service of the person's own user manager,
+        started behind the boundary every tool process starts behind
+        (tool_process.launch_argv): the daemon's hardening, the install's
+        credential files masked, the manager's sockets out of reach, and the
+        umask 0077, so a new file has the mode the privileged path gives it
+        (0600) and a new directory 0700. The write is write_file's own execute
+        (write_file.PERSON_SIDE_LAUNCHER, this package imported from where the
+        daemon imported it), its arguments on the service's standard input as
+        one JSON object and its result read back from standard output. A start
+        the manager refused is told as not started, in the manager's words, and
+        whatever the write reports, a refusal in the kernel's words included,
+        is told as it reports it. Nothing is retried as root.
+        """
+        from intergen.tools import write_file
+        request = {name: arguments[name] for name in write_file._REQUEST_FIELDS
+                   if name in arguments}
+        package_root = str(Path(write_file.__file__).resolve().parents[2])
+        unit = tool_process.new_unit_name()
+
+        def not_made(words: str) -> ToolResult:
+            return ToolResult(
+                call_id=call.call_id, name=tool_name,
+                content=f"This write was not made: {words}", success=False,
+                executed=False, outcome="not_started", refusal=words)
+
+        try:
+            launch = tool_process.launch_argv(
+                [tool_process.PYTHON, "-I", "-B", "-c",
+                 write_file.PERSON_SIDE_LAUNCHER, package_root],
+                unit=unit, runtime_max_sec=self._PERSON_WRITE_SECONDS,
+                write_environment=True, umask="0077")
+        except tool_process.ToolProcessNotStarted as exc:
+            logger.error("write_file not started: %s", exc)
+            return not_made(str(exc))
+        try:
+            completed = subprocess.run(
+                launch, input=json.dumps(request), capture_output=True,
+                text=True, check=False,
+                timeout=(self._PERSON_WRITE_SECONDS
+                         + tool_process.CLIENT_GRACE_SECONDS))
+        except subprocess.TimeoutExpired:
+            # The service outlives a client that gave up, so it is stopped
+            # rather than left to finish a write no one will be told about.
+            tool_process.stop_unit(unit)
+            return ToolResult(
+                call_id=call.call_id, name=tool_name,
+                content=("The write's process did not answer within "
+                         f"{self._PERSON_WRITE_SECONDS} seconds and was "
+                         "stopped; the file may or may not have been "
+                         "changed."),
+                success=False)
+        except OSError as exc:
+            return not_made(f"the write's process could not be started ({exc})")
+        launched, stderr = tool_process.read_launch_report(
+            completed.stderr, unit)
+        if not launched:
+            reason = (stderr.strip()
+                      or f"systemd-run exited {completed.returncode}")
+            logger.error("write_file not started: %s", reason)
+            return not_made(f"the write's process was not started ({reason})")
+        lines = completed.stdout.strip().splitlines()
+        try:
+            fields = json.loads(lines[-1]) if lines else None
+        except ValueError:
+            fields = None
+        if (not isinstance(fields, dict)
+                or set(fields) != set(write_file.RESULT_FIELDS)):
+            logger.error("write_file's process ended without its result "
+                         "(exit %d): %s", completed.returncode, stderr.strip())
+            return ToolResult(
+                call_id=call.call_id, name=tool_name,
+                content=("The write's process ended without saying what it "
+                         f"did (exit {completed.returncode}): "
+                         f"{stderr.strip() or 'no output'}"),
+                success=False)
+        if stderr.strip():
+            logger.info("write_file's process said: %s", stderr.strip())
+        return ToolResult(call_id=call.call_id, name=tool_name,
+                          content=str(fields["content"]),
+                          success=bool(fields["success"]),
+                          executed=bool(fields["executed"]),
+                          outcome=str(fields["outcome"] or ""),
+                          refusal=str(fields["refusal"] or ""))
 
     @staticmethod
     def _dispatch_via_pkexec(

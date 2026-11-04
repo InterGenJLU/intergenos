@@ -5,9 +5,12 @@
 from __future__ import annotations
 
 import difflib
+import json
 import logging
 import os
+import pwd
 import stat
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -346,6 +349,78 @@ def _classify_path(path: Path) -> SafetyTier:
     return SafetyTier.CONFIRM
 
 
+def _the_owners_ids() -> tuple[int, frozenset[int]]:
+    """The account a write is for, and its groups: under the privileged runner
+    the requesting account (PKEXEC_UID, believed only in a root process, the
+    rule dispatch_token states), everywhere else this process's own."""
+    if os.getuid() == 0 and "PKEXEC_UID" in os.environ:
+        entry = pwd.getpwuid(int(os.environ["PKEXEC_UID"]))
+        return entry.pw_uid, frozenset(os.getgrouplist(entry.pw_name,
+                                                        entry.pw_gid))
+    return os.getuid(), frozenset(os.getgroups()) | {os.getegid()}
+
+
+def _mode_allows(st: os.stat_result, uid: int, groups: frozenset[int],
+                 bits: int) -> bool:
+    """Whether the mode bits give the account `bits` (2 write, 1 enter, 3
+    both), from the one class the kernel reads them from: the owner's, else the
+    group's, else everyone else's."""
+    shift = 6 if st.st_uid == uid else 3 if st.st_gid in groups else 0
+    return (st.st_mode >> shift) & bits == bits
+
+
+def runs_as_the_person(arguments: dict[str, Any]) -> bool:
+    """Whether a write is the install owner's own to make, so it runs in their
+    own process rather than as root (tool_registry._classify_risk_tier).
+
+    True when the path, resolved, lies below the owner's home, every directory
+    from the home down to it that exists is one the owner can enter, and the
+    file is a regular file the owner can write or, when it is not there yet,
+    the nearest directory that exists is one the owner can write and enter. It
+    is read from the owner, group and mode of what is there now, for the
+    account the call is for (_the_owners_ids), so the privileged dispatcher's
+    re-derivation of the route answers as the registry did. Everything else is
+    False and keeps the privileged path: a path outside the home, a path in it
+    the owner cannot write, a link that leads out of it, a path that cannot be
+    read. What the mode bits do not show (an access list, an immutable file, a
+    read-only mount) is met by the kernel in the owner's process and told in
+    its words there, never retried as root.
+    """
+    path_text = arguments.get("path", "") if isinstance(arguments, dict) else ""
+    if not isinstance(path_text, str) or not path_text:
+        return False
+    try:
+        named = dispatch_token.expanduser_for_install_owner(path_text)
+        if not named.is_absolute():
+            return False
+        target = named.resolve()
+        home = dispatch_token.expanduser_for_install_owner("~").resolve()
+        uid, groups = _the_owners_ids()
+        if str(home) == "/" or home not in target.parents:
+            return False
+        nearest = None
+        for directory in reversed(target.parents):
+            if directory != home and home not in directory.parents:
+                continue
+            try:
+                st = os.stat(directory)
+            except FileNotFoundError:
+                break
+            if not stat.S_ISDIR(st.st_mode) or not _mode_allows(st, uid, groups, 1):
+                return False
+            nearest = st
+        if nearest is None:
+            return False
+        try:
+            st = os.stat(target)
+        except FileNotFoundError:
+            return _mode_allows(nearest, uid, groups, 3)
+        return stat.S_ISREG(st.st_mode) and _mode_allows(st, uid, groups, 2)
+    except (dispatch_token.InstallOwnerUnresolved, KeyError, OSError,
+            RuntimeError, ValueError):
+        return False
+
+
 class WriteFileTool(BaseTool):
     """Write or edit a file, showing a diff before confirming."""
 
@@ -632,10 +707,6 @@ class WriteFileTool(BaseTool):
         try:
             fd = dispatch_token.opened_refusing_install_secrets(
                 path, flags, made=made)
-            with os.fdopen(fd, "w") as handle:
-                if not append:
-                    os.ftruncate(handle.fileno(), 0)
-                handle.write(content)
         except FileExistsError as e:
             if create_only:
                 return self._refused_create(path, "a file")
@@ -653,6 +724,23 @@ class WriteFileTool(BaseTool):
                 success=False,
                 executed=False, outcome="secret_refused",
             )
+        except OSError as e:
+            # Nothing opened, so nothing was written: the kernel's own words,
+            # told as a write not made (in the person's own process, a target
+            # they cannot write; it is never retried as root).
+            return ToolResult(
+                call_id="", name=self.name,
+                content=f"Write failed: {e}",
+                success=False,
+                executed=False, outcome="path_refused",
+                refusal=(f"{str(path)!r} could not be opened for writing "
+                         f"({e.strerror or e}); nothing was written"),
+            )
+        try:
+            with os.fdopen(fd, "w") as handle:
+                if not append:
+                    os.ftruncate(handle.fileno(), 0)
+                handle.write(content)
         except OSError as e:
             return ToolResult(
                 call_id="", name=self.name,
@@ -730,3 +818,51 @@ class WriteFileTool(BaseTool):
         except dispatch_token.InstallOwnerUnresolved:
             return None
         return never_list_refusal(path, own_ask=provenance == "user_direct")
+
+
+
+#: The program a write that runs as the person starts in a service of their own
+#: user manager (tool_registry, _dispatch_in_the_persons_process): this
+#: package imported from the directory the daemon itself imported it from (its
+#: one argument), so the service runs the daemon's own write path and no other.
+PERSON_SIDE_LAUNCHER = (
+    "import sys\n"
+    "sys.path.insert(0, sys.argv[1])\n"
+    "from intergen.tools.write_file import write_in_this_process\n"
+    "sys.exit(write_in_this_process())\n")
+
+#: The arguments a write's request carries to the person's own process, and the
+#: result fields it answers with.
+_REQUEST_FIELDS = {"path": str, "content": str, "create_dirs": bool,
+                   "append": bool}
+RESULT_FIELDS = ("content", "success", "executed", "outcome", "refusal")
+
+
+def write_in_this_process(stdin=None, stdout=None) -> int:
+    """The person's side of a write that runs as the person.
+
+    One request, a JSON object of write_file's own arguments, is read from
+    standard input, so the content is never on a command line or in a file;
+    the write is made here by the same execute every other context runs, and
+    its result is written to standard output as one JSON object. Returns 0 once
+    the result is written, 2 when the request is not one this side reads, with
+    nothing written and the reason on standard error.
+    """
+    stdin = sys.stdin if stdin is None else stdin
+    stdout = sys.stdout if stdout is None else stdout
+    try:
+        request = json.loads(stdin.read())
+    except ValueError:
+        request = None
+    if (not isinstance(request, dict) or not {"path", "content"} <= set(request)
+            or not set(request) <= set(_REQUEST_FIELDS)
+            or any(type(request[name]) is not _REQUEST_FIELDS[name]
+                   for name in request)):
+        print("the write's request is not one this side reads; nothing was "
+              "written", file=sys.stderr)
+        return 2
+    result = WriteFileTool().execute(request)
+    stdout.write(json.dumps({name: getattr(result, name)
+                             for name in RESULT_FIELDS}) + "\n")
+    stdout.flush()
+    return 0
