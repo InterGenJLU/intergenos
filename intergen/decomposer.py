@@ -148,6 +148,25 @@ _INTERROGATIVES = r"what|how|is|are|which|when|where|who|why|does|do|can"
 # immediately after "and" missed it. Kept narrow: the interposed form is the
 # explicit "if not" only, not any subordinate clause.
 _CONDITIONAL_JOIN = r"(?:if\s+not,?\s+)?"
+# THE END OF A COMMAND TO RUN. "run id, what groups am I in?" asks for two
+# things, the command and a question, and the command was handed the question
+# as its arguments: `id` was asked about a user called "what". A comma or a
+# semicolon that a question follows ends the command, and so does "to" before
+# a request to be told something ("execute id to list my groups"); "to"
+# before any other verb says what the command is for ("run the installer to
+# install it") and ends nothing. A comma inside a command ("awk -F, ...") is
+# followed by neither and ends nothing; neither does a prohibition ("run id,
+# do not ..."). Read by the splitter, which answers the
+# words after the boundary as their own sub-query, and by the router's run
+# grammar (router._extract_arguments), which hands the command only the words
+# before it, so the two cannot drift apart.
+RUN_CLAUSE_BOUNDARY = (
+    rf"\s*[,;]\s*(?=(?:{_INTERROGATIVES}|am)\b)(?!do\s+not\b)"
+    r"|\s+to\s+(?=(?:list|show|display|check|tell|find)\b)"
+)
+_RUN_CLAUSE_RE = re.compile(
+    rf"^(?P<run>\s*(?:please\s+)?(?:run|execute)\s+\S.*?)(?:{RUN_CLAUSE_BOUNDARY})",
+    re.IGNORECASE)
 # NEGATION SCOPE. A clause introduced by "do not" / "don't" / "never" is a
 # prohibition, and the list that follows it — "do not use tools, run commands,
 # access files, or contact external services" — names what NOT to do. The
@@ -284,6 +303,8 @@ _COMPOUND_SIGNALS = [
     # so such a query was split only when some OTHER signal had already matched.
     rf",\s*(?:and\s+)?{_CONDITIONAL_JOIN}(?:{_IMPERATIVE_VERBS})\b",
     r"\badditionally\b",
+    # A command to run, and the question or request after its end.
+    _RUN_CLAUSE_RE.pattern,
 ]
 
 _COMPOUND_PATTERNS = [re.compile(p, re.IGNORECASE) for p in _COMPOUND_SIGNALS]
@@ -476,8 +497,13 @@ def split_compound(query: str) -> list[str]:
     """Split a compound query into individual sub-queries.
 
     Uses conjunctive phrases as split points. Falls back to
-    sentence splitting if no conjunctions found.
+    sentence splitting if no conjunctions found. A command to run ends at its
+    clause boundary (RUN_CLAUSE_BOUNDARY), and the words after it are split as
+    a query of their own.
     """
+    run = _RUN_CLAUSE_RE.match(query)
+    if run is not None and query[run.end():].strip():
+        return [run.group("run").strip()] + split_compound(query[run.end():])
     # Split on the M5 conjunctive signals: sequencing + imperative-joining +
     # interrogative-joining. No "plus" (arithmetic) — that stays one query.
     split_pattern = re.compile(
