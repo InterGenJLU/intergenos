@@ -628,6 +628,22 @@ def _build_decomposition_message(count: int,
     Tone: competent, not apologetic. Not 'I can't handle this'
     but 'Let me take them one at a time so I get each one right.'
     """
+    # This describes the question forms in the parts; it does not decide how
+    # they route, whether they need a tool, or whether any action may run.
+    questions = sum(bool(re.match(
+        rf"^\s*(?:please[,\s]+)*(?:{_INTERROGATIVES}|am|was|were|"
+        r"have|has|had|could|would|should|will|may)\b", part, re.IGNORECASE))
+        for part in sub_queries)
+    if questions:
+        def number(value):
+            return {1: "one", 2: "two"}.get(value, str(value))
+
+        parts = f"{number(questions)} question" + ("s" if questions != 1 else "")
+        actions = count - questions
+        if actions:
+            parts += (f" and {number(actions)} thing"
+                      + ("s" if actions != 1 else "") + " you'd like done")
+        return f"I see {parts}. Let me take them one at a time."
     if count == 2:
         return ("I see two things you'd like done. Let me take them "
                 "one at a time — starting with the first.")
