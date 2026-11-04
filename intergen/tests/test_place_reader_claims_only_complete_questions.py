@@ -27,6 +27,7 @@ class PlaceQuestions(_Elsewhere):
                          "what is the date format?", "what's the time signature?",
                          "what is the ip address of google.com?",
                          "how much disk space does steam need on linux?",
+                         "how much ram for a server?", "what time is it in Tokyo tomorrow?",
                          "what time is it in 24 hour format?", "what's the date in two weeks?"):
             with self.subTest(question=question):
                 result = self._asked_once(question)
@@ -65,3 +66,9 @@ class PlaceQuestions(_Elsewhere):
         result = self._asked_once("what time is it at the center?")
         self.assertFalse(any("TZ=" in a.get("command", "") for _, a in self.dispatched))
         self.assertTrue(result.text.startswith("This is this machine's clock;"))
+
+    def test_a_combined_clock_with_no_known_zone_has_one_local_answer(self):
+        result = self._asked_once("what's the current date and time in Nowhere?")
+        self.assertEqual(result.text.count("This is this machine's clock;"), 1)
+        self.assertIn("Tuesday, November 3, 2026", result.text)
+        self.assertIn("2:50 PM CST", result.text)

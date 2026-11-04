@@ -3605,12 +3605,15 @@ def _place_changes_the_question(place: str, clock: str | None) -> bool:
         return False
     if clock and words[0] == "of":
         return True
+    if words[0] == "for" and len(words) > 1 and words[1] in ("a", "an"):
+        return True
     if words[0] in ("for", "without") and not names_another_account_place(place):
         return True
     return bool(re.search(
         r"\b(?:format|uppercase|binary|gigs|kilobytes|weeks?|days?|hours?|"
         r"readable|plain|json|bullet|full|detail|short|morning|midnight|noon|"
-        r"yesterday|friday|monday|last|past|startup|boot|vpn)\b", place))
+        r"yesterday|tomorrow|tonight|monday|tuesday|wednesday|thursday|friday|"
+        r"saturday|sunday|months?|years?|next|last|past|startup|boot|vpn)\b", place))
 
 
 def _to_the_person(phrase: str) -> str:
@@ -6703,7 +6706,9 @@ class ConversationRouter(RouterInterface):
         machine's own answer to the question, or None where no table here
         answers it in code. No model is asked."""
         words = place.split(" ", 1)[1] if " " in place else place
-        if clock == "date_time":
+        named = _zone_named(words) if clock else None
+        several_named = " and " in words and all(_zone_named(p) is not None for p in words.split(" and "))
+        if clock == "date_time" and ((named is not None and named[0]) or several_named):
             answers = [self._another_place_answer(user_input, place, part, here)
                        for part in ("date", "time")]
             return " ".join(answer[0] for answer in answers), answers[0][1]
@@ -6713,7 +6718,6 @@ class ConversationRouter(RouterInterface):
                 answers = [self._another_place_answer(user_input, "in " + part, clock, here)
                            for part in places]
                 return " ".join(answer[0] for answer in answers), answers[0][1]
-        named = _zone_named(words) if clock else None
         glass.emit("decision", "another_place", detail={
             "place": place, "clock": clock,
             "zone": named[0] if named else None})
@@ -6730,9 +6734,10 @@ class ConversationRouter(RouterInterface):
                     AnswerLinkage(kind="dispatch", tool="run_command",
                                   renderer="zone_clock"))
         if named is not None:
+            clock_words = "date and time" if clock == "date_time" else clock
             text = (f"{named[1]} spans {named[2]} time zones in this machine's time "
-                    f"zone database, so it has no single {clock}; name a city there "
-                    f"and I'll read its {clock}.")
+                    f"zone database, so it has no single {clock_words}; name a city there "
+                    f"and I'll read its {clock_words}.")
             return text, AnswerLinkage(kind="code", renderer="another_place")
         own = here()
         if own is None or not own[0]:
