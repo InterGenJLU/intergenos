@@ -1121,6 +1121,7 @@ _READING_STAGE_SUBJECT_RE = re.compile(
         key=len, reverse=True))
     + r"|system\s+(?:health|info|status)|" + _STATE_CACHE_SUBJECT_RE.pattern,
     re.IGNORECASE)
+_READING_REQUEST_PREFIX_RE = re.compile(r"^find(?:ing)?\s+out\s+", re.IGNORECASE)
 
 
 def _asks_about_state(sentence: str) -> bool:
@@ -1158,7 +1159,8 @@ def _terse_ask(sentence: str, subject: "re.Pattern") -> bool:
     return all(w in _STATE_TERSE_FILLER for w in rest)
 
 
-def _state_question(text: str, subject: "re.Pattern | None" = None) -> str:
+def _state_question(text: str, subject: "re.Pattern | None" = None, *,
+                    request_prefix: "re.Pattern | None" = None) -> str:
     """The sentences of a turn that ask about the machine's state, joined, or
     "" when none does. A reading stage looks for its subject in these alone;
     given the stage's subject pattern, a sentence that is the subject alone
@@ -1170,10 +1172,25 @@ def _state_question(text: str, subject: "re.Pattern | None" = None) -> str:
     for sentence in _STATE_SENTENCE_END_RE.split(t):
         s = sentence.strip()
         bare = _STATE_LEAD_IN_RE.sub("", s).strip()
+        if request_prefix is not None:
+            prefix = request_prefix.match(bare)
+            if prefix is not None:
+                bare = bare[prefix.end():].strip()
         if bare and (_asks_about_state(bare)
                      or (subject is not None and _terse_ask(bare, subject))):
             asks.append(s)
     return " ".join(asks)
+
+
+def _reading_stage_question(text: str) -> str:
+    """The keyword/guard vocabulary through the shared sentence reader.
+
+    "Find out how much disk space I have" asks for the same reading as the
+    question after its prefix. The reader still checks that question, so
+    "find out how to update the kernel" remains a how-to.
+    """
+    return _state_question(text, _READING_STAGE_SUBJECT_RE,
+                           request_prefix=_READING_REQUEST_PREFIX_RE)
 
 
 _BARE_NAME_RE = re.compile(r"^[a-z0-9][\w.+-]*$")
@@ -6278,7 +6295,7 @@ class ConversationRouter(RouterInterface):
         # questions and requests for a reading so a how-to
         # ("how do I free up disk space") is NOT hijacked into a df dispatch.
         _s = time.monotonic()
-        _state_q = bool(_state_question(user_input, _READING_STAGE_SUBJECT_RE))
+        _state_q = bool(_reading_stage_question(user_input))
         if _state_q and not route_compound_whole:
             guard = self._try_deterministic_fallback(user_input)
             if guard.handled:
@@ -9513,7 +9530,7 @@ class ConversationRouter(RouterInterface):
             # person handed us to repeat. Match the question's sentences, as
             # the cache and direct probes do, and select its command from the
             # same sentences below.
-            asked = _state_question(matched_text, _READING_STAGE_SUBJECT_RE)
+            asked = _reading_stage_question(matched_text)
             match = (self._semantic._match_keywords(asked) if asked
                      else MatchResult(intent_id=None, score=0.0, layer=1))
         if (match.tool_name == "run_command" and _LEADING_RUN_RE.match(user_input)
@@ -9561,7 +9578,7 @@ class ConversationRouter(RouterInterface):
         tools = getattr(self, "_tools", None)
         if tools is None or tools.get_tool(match.tool_name) is None:
             return False
-        asked_text = (_state_question(user_input, _READING_STAGE_SUBJECT_RE)
+        asked_text = (_reading_stage_question(user_input)
                       if match.intent_id == "system_info" else user_input)
         if self._extract_arguments(match.tool_name, asked_text) is not None:
             return True
@@ -9950,7 +9967,7 @@ class ConversationRouter(RouterInterface):
         # trace: each sub ~50s). Gate to genuine state questions so a how-to sub
         # is not hijacked into a read-only dispatch; fall through unchanged when
         # the selector resolves nothing.
-        if _state_question(user_input, _READING_STAGE_SUBJECT_RE):
+        if _reading_stage_question(user_input):
             guard = self._try_deterministic_fallback(user_input)
             if guard.handled:
                 _note("state_fastpath", "won")
@@ -9982,7 +9999,7 @@ class ConversationRouter(RouterInterface):
             match = self._keyword_claim(user_input)
         if match.intent_id is None:
             return RouteResult(handled=False, decline_reason="no_intent")
-        asked = (_state_question(user_input, _READING_STAGE_SUBJECT_RE)
+        asked = (_reading_stage_question(user_input)
                  if match.intent_id == "system_info" else user_input)
 
         # Bound on EVERY path, so the decline below can carry the attempt it made
@@ -10247,7 +10264,7 @@ class ConversationRouter(RouterInterface):
         elsewhere = self._another_place_read(user_input, "run_command", "keyword")
         if elsewhere is not None:
             return elsewhere
-        asked = _state_question(user_input, _READING_STAGE_SUBJECT_RE)
+        asked = _reading_stage_question(user_input)
         if not asked:
             return RouteResult(handled=False)
         call, tool_result = self._execute_tool_for_intent("run_command", asked)

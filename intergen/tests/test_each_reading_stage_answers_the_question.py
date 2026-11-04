@@ -116,6 +116,22 @@ class ReadingStagesTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.router()._keyword_claim(text).intent_id, "system_info")
 
+    def test_find_out_requests_keep_the_reading_and_howtos_do_not_take_one(self):
+        for text in ("find out how much disk space I have",
+                     "find out what's eating all my memory",
+                     "I changed the hostname. Find out what kernel I have."):
+            with self.subTest(text=text):
+                r = self.router()
+                self.assertTrue(r._try_deterministic_fallback(text).handled)
+                self.assertEqual(len(r.dispatched), 1)
+        for text in ("find out how to update the kernel",
+                     "find out how do I check memory",
+                     RELAY + "find out how much disk space I have"):
+            with self.subTest(text=text):
+                r = self.router()
+                self.assertFalse(r._try_deterministic_fallback(text).handled)
+                self.assertEqual(r.dispatched, [])
+
 
 if __name__ == "__main__":
     unittest.main()
