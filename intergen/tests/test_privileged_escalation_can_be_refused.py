@@ -138,7 +138,9 @@ class _NoEscalationPossible:
 
     def __enter__(self):
         import intergen.tool_registry as reg_mod
-        from intergen.tests.tool_process_fixture import unit_search_path_is
+        from intergen.tests.tool_process_fixture import (
+            systemd_run_answer, unit_search_path_is,
+        )
         self._patches = [
             mock.patch.object(reg_mod.subprocess, "run"),
             mock.patch.object(reg_mod.privileged_request, "write_request",
@@ -156,7 +158,8 @@ class _NoEscalationPossible:
         ]
         started = [p.start() for p in self._patches]
         self.run = started[0]
-        self.run.return_value = mock.Mock(returncode=0, stdout="", stderr="")
+        # Answered as systemd-run does for a service the manager started.
+        self.run.side_effect = lambda argv, *a, **kw: systemd_run_answer(argv)
         return self
 
     def __exit__(self, *exc):
