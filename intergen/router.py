@@ -8240,7 +8240,7 @@ class ConversationRouter(RouterInterface):
         # The preface counts the parts answered here: the sub-queries a route
         # replaced after the decomposer wrote its preface are the parts, and
         # the decomposer's own count was of action signals.
-        results_text = [decomposition_preface(decomposition.sub_queries), ""]
+        results_text = [decomposition_preface(decomposition.sub_queries)]
         all_tool_calls = []
         all_tool_results = []
         used_llm = False
@@ -8308,7 +8308,9 @@ class ConversationRouter(RouterInterface):
                 used_llm = True
 
         return RouteResult(
-            text="\n\n".join(results_text),
+            # The first answer follows the preface on the next line; only
+            # successive answers have a blank line between them.
+            text=results_text[0] + "\n" + "\n\n".join(results_text[1:]),
             source="decomposed",
             handled=True,
             tool_calls=all_tool_calls,
