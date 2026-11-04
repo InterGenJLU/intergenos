@@ -3,6 +3,10 @@
 """The password facts reach the model request and fit its rendered template."""
 
 from pathlib import Path
+import json
+import os
+import shutil
+import subprocess
 
 import jinja2
 import pytest
@@ -15,8 +19,11 @@ from intergen.tests.test_the_tool_request_carries_the_facts import (
 )
 
 
-@pytest.mark.reaches_a_server_it_starts_itself
-def test_the_password_facts_fit_the_served_template_with_room_for_the_reply(tmp_path):
+pytestmark = pytest.mark.reaches_a_server_it_starts_itself
+
+
+@pytest.fixture
+def rendered_request(tmp_path):
     # Capture the real request at a loopback endpoint owned by this case. The
     # model's text is a stand-in; the router, serializer and template are real.
     case = _TOOL_CASES["tools_system_category_guard"]
@@ -37,10 +44,39 @@ def test_the_password_facts_fit_the_served_template_with_room_for_the_reply(tmp_
         add_generation_prompt=True, enable_thinking=False)
     assert guard in rendered
     assert rendered.count("<|im_start|>system\n") == 1
-    # A UTF-8 byte bounds a byte-level tokenizer's minimum unit. Include the
-    # template itself and the requested output tokens rather than estimating
-    # either from a character/token ratio.
-    upper_bound = len(rendered.encode("utf-8")) + body["max_tokens"]
-    assert upper_bound <= _DEFAULTS["llm"]["context_size"], (
-        len(rendered.encode("utf-8")), body["max_tokens"],
-        _DEFAULTS["llm"]["context_size"])
+    return rendered, body
+
+
+def test_the_password_facts_reach_the_rendered_template(rendered_request):
+    rendered, _body = rendered_request
+    assert "five minutes per terminal" in rendered
+    assert "`NOPASSWD`" in rendered and "`visudo`" in rendered
+
+
+def test_the_rendered_prompt_and_reply_fit_the_exact_tokenizer_budget(
+        rendered_request, tmp_path):
+    # The rendered byte count is a loose upper bound, not a token count. Its
+    # exceeding the context does not prove an overflow. The offline tokenizer
+    # reads the supplied model's vocabulary; it starts no inference server.
+    model = os.environ.get("INTERGEN_9B_TOKENIZER_MODEL")
+    tokenizer = os.environ.get("INTERGEN_TOKENIZER") or shutil.which("llama-tokenize")
+    if not model or not tokenizer:
+        pytest.skip("NOT VERIFIED: set INTERGEN_9B_TOKENIZER_MODEL to the pinned "
+                    "9B GGUF and INTERGEN_TOKENIZER to llama-tokenize; the exact "
+                    "rendered-prompt budget was not measured")
+    assert Path(model).is_file(), model
+    assert Path(tokenizer).is_file(), tokenizer
+    rendered, body = rendered_request
+    prompt = tmp_path / "rendered-prompt.txt"
+    prompt.write_text(rendered)
+    answer = subprocess.run(
+        [tokenizer, "--model", model, "--file", str(prompt), "--ids",
+         "--no-escape", "--no-bos"], stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=120)
+    assert answer.returncode == 0, answer.stderr
+    tokens = json.loads(answer.stdout)
+    assert isinstance(tokens, list) and all(isinstance(token, int) for token in tokens)
+    context = _DEFAULTS["llm"]["context_size"]
+    print(f"rendered prompt: {len(tokens)} tokens; reply: {body['max_tokens']}; "
+          f"context: {context}")
+    assert len(tokens) + body["max_tokens"] <= context

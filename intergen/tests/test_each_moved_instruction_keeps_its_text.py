@@ -10,7 +10,7 @@ are the sha256 of each text as the tree built it before the move, and each
 text as a request carries it now must hash the same. A corrective is pinned
 as its regeneration sends it, for the fixed inputs of the order unit. The
 capability guard is pinned as it reads since it states that sudo is
-installed beside the assistant's own path
+installed beside the assistant's own path and now names the password defaults
 (test_the_privilege_grounding_states_both_truths.py), a change of what it
 says made after the move.
 """
@@ -33,7 +33,7 @@ PINS = {
     "FREEFORM_STATE_GUARD":
         "7106b1443bc64cd472be1c73ae1642a9920c693057474455dd5bbdf6be054c55",
     "SYSTEM_CAPABILITY_GUARD":
-        "911575d224f96be12cf95115d03c05c12e0a071996537286fd64dd8ce05cabd9",
+        "d27e1f97918ba04568bb237c867a7dd68ebcb1131a1779c2cfdafc2d96a05eed",
     "_PREVENTIVE_GROUNDING_NOTE":
         "b9a3201e4806dbb04c57d7a6fb90bf22ba5b75c823f9f04872ccd1158326d888",
     "_regenerate_without_claim":

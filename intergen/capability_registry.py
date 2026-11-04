@@ -371,6 +371,12 @@ SUDO_GUARD_FACT = (
     "- `sudo` IS installed on this system: in a terminal, and in a script run "
     "from one, a member of the wheel group runs a command as root with "
     "`sudo <command>` and their own password. "
+    "It normally asks for the invoking user's own password. "
+    "Successful authentication is cached for about five minutes per terminal "
+    "by default; sudoers can change that timeout. "
+    "Wheel membership alone does not remove the password prompt. "
+    "Passwordless sudo needs an explicit `NOPASSWD` rule, which an "
+    "administrator configures with `visudo`. "
     "When the user asks about using `sudo` themselves, answer from this fact: "
     "never say `sudo` is missing, is not part of the system or does not work, "
     "and never say they never type it.\n")
