@@ -11578,7 +11578,10 @@ class ConversationRouter(RouterInterface):
         """
         name = (service or "").strip().strip(".,;:!?'\"")
         if action not in _SERVICE_STATE_CHANGING_ACTIONS:
-            if another_place_named(user_input) is not None:
+            place = another_place_named(user_input)
+            # A closing phrase that names the unit itself ("status of cups",
+            # "is over running") is the question's object, not another place.
+            if place is not None and name.lower() not in place.split():
                 # A unit's status read here is not the answer to a question
                 # about another place's (intents.another_place_named): nothing
                 # is built, and the stage answers in code (_another_place_read).
