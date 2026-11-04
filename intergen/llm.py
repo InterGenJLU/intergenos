@@ -1402,11 +1402,50 @@ class LLMRouter(LLMInterface):
         if quality_issue or not text.strip():
             # WHICH failure is this? A server we could not reach at all is a
             # different situation from a model that answered badly, and the
-            # person can only act on one of them.
+            # person can only act on one of them. A game holding the pause is
+            # a third: the stop was planned, so no transport failure was
+            # recorded (_record_a_model_call_that_got_no_response), and the
+            # person was asked to rephrase while their game held the machine.
+            games = self.paused_for_games()
+            if games:
+                return self.paused_for_game_text(games), "paused_for_game"
             if self._transport_error:
                 return self._MODEL_SERVER_DOWN_FALLBACK, "model_server_down"
             return self._EMPTY_RESPONSE_FALLBACK, "empty_response"
         return text, ""
+
+    # The games holding the daemon's pause (PauseForGame), read when the
+    # last-resort text is chosen. Wired by the daemon, as the serving engine
+    # is; None on a router no daemon wired, which reads as no pause.
+    _pause_reader = None
+
+    def set_pause_reader(self, reader) -> None:
+        """Tell this router how to read the games that hold the daemon's
+        pause — a callable returning their names — or None to forget. The
+        router never pauses or resumes anything; it reads the names when a
+        reply came back empty, so the person is told the planned stop."""
+        self._pause_reader = reader
+
+    def paused_for_games(self) -> "list[str]":
+        """The games holding the pause now, or [] when none does or the read
+        fails: a status read never raises, and unknown is never a pause."""
+        reader = getattr(self, "_pause_reader", None)
+        if reader is None:
+            return []
+        try:
+            return [str(game) for game in (reader() or ())]
+        except Exception:  # noqa: BLE001 — a status read never raises
+            return []
+
+    @staticmethod
+    def paused_for_game_text(games) -> str:
+        """The sentence for a turn the paused engine cannot answer, naming the
+        games that hold the pause: one text for the bus and the panel."""
+        names = ", ".join(games) or "a game"
+        return (f"InterGen is paused while {names} is running, so no model "
+                "is loaded right now. Close the game and InterGen loads "
+                "again by itself — or change what happens at game launch in "
+                "the launch-monitor settings.")
 
     # ── whether the model endpoint is reachable at all ──────────────────────
     #

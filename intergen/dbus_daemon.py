@@ -365,14 +365,13 @@ class InterGenDaemon(InterGenDBusInterface):
         if self._paused:
             # Say what is actually happening rather than failing through the
             # router into a generic engine error: the model is not loaded, and
-            # the reason is one the user set up on purpose.
-            games = ", ".join(self._held_game_names()) or "a game"
+            # the reason is one the user set up on purpose. The words are the
+            # ones a turn already under way when the pause began is answered
+            # with (LLMRouter.paused_for_game_text), on this bus and the panel.
+            from intergen.llm import LLMRouter
             return json.dumps({
-                "response": (
-                    f"InterGen is paused while {games} is running, so no model "
-                    "is loaded right now. Close the game and InterGen loads "
-                    "again by itself — or change what happens at game launch in "
-                    "the launch-monitor settings."),
+                "response": LLMRouter.paused_for_game_text(
+                    self._held_game_names()),
                 "source": "paused",
                 "handled": False,
             })
@@ -2291,6 +2290,10 @@ class InterGenDaemon(InterGenDBusInterface):
             # deliberate stop is not recorded as an unreachable endpoint and
             # then reported to the person as a dead model server.
             self._llm.set_serving_engine(self._llama)
+            # And how to read the games that hold a pause, so a turn the
+            # paused engine cannot answer is told the planned stop by name —
+            # never asked to rephrase, never told the server failed.
+            self._llm.set_pause_reader(self._held_game_names)
             # Wire the runtime engine-health reaction ladder. The detector (in
             # the LLM stream) feeds every generation's flags to the monitor's
             # counter via this sink; on sustained corruption the monitor runs

@@ -3312,8 +3312,18 @@ class WebServer:
         # server-down sentence is served, as the console serves it
         # (LLMRouter._servable_reply). The panel asked the person to rephrase
         # while the console told them the server was down (2026-10-21).
+        # With a game holding the daemon's pause the stop was planned, so the
+        # model client recorded no transport failure, and the person was asked
+        # to rephrase while their game held the machine: they are told the
+        # pause by the game's name, as the bus tells it
+        # (LLMRouter.paused_for_game_text).
         if not full_response.strip() and not tool_results:
-            if isinstance(getattr(self._llm, "transport_error", None), str):
+            _paused_for = getattr(self._llm, "paused_for_games", None)
+            _games = _paused_for() if callable(_paused_for) else []
+            if _games:
+                full_response = LLMRouter.paused_for_game_text(_games)
+                _code_owned.append("paused_for_game")
+            elif isinstance(getattr(self._llm, "transport_error", None), str):
                 full_response = LLMRouter._MODEL_SERVER_DOWN_FALLBACK
                 _code_owned.append("model_server_down")
             else:

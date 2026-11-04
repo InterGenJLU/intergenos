@@ -13,7 +13,9 @@ the turn.
 
 Also here: a command that ran and failed on the keyword route is told by what
 its failure means, through the same synthesis and screens, never as its raw
-"[stderr] ... [exit code: 1]".
+"[stderr] ... [exit code: 1]"; and a turn the paused engine cannot answer — a
+game holds the pause — is told the pause by the game's name on both surfaces,
+never asked to rephrase.
 
 Every surface here is the real one: the daemon's ask() and the web server's
 message handler over a real router, registry, intents and screens. The model
@@ -25,11 +27,13 @@ from __future__ import annotations
 import asyncio
 import json
 import unittest
+import urllib.error
 from types import SimpleNamespace
 from unittest import mock
 
 from intergen.dbus_daemon import InterGenDaemon
 from intergen.interfaces.types import ToolResult
+from intergen.llm import LLMRouter
 from intergen.tests.test_truth_screens import _RecordingWS, _router
 from intergen.web_server import ConnectionContext, WebServer
 
@@ -62,6 +66,7 @@ SEARCH_DRAFT = ("I've installed the Debian 13 release notes for you. Your disk "
                 "is 92% full.")
 SYSMAP_ASK = "what's failing on my system?"
 SYSMAP_DRAFT = "I restarted the failed units for you. Your disk is 92% full."
+GAME = "steam_app_620"
 
 
 def _turn(surface, ask, *, output, model_text, success=True, setup=None):
@@ -257,6 +262,68 @@ class AFailedRunOnTheKeywordRouteIsToldByItsMeaningTests(unittest.TestCase):
                 self.assertNotIn("87%", text)
                 self.assertIn(("state_claim_screen", "violation_tool_output"),
                               decisions)
+
+
+class APausedEngineIsToldByTheGameItIsPausedForTests(unittest.TestCase):
+    """The pause is a planned stop: the model client records no transport
+    failure for it (llm.py), so the reply came back empty and the person was
+    asked to rephrase while their game held the machine."""
+
+    def _paused_router(self):
+        router = _router()
+        llm = LLMRouter({"endpoint": REFUSED})
+        llm.set_serving_engine(SimpleNamespace(_stopping=True))
+        # Read by the tip's client; an attribute nothing reads before it.
+        llm._pause_reader = lambda: [GAME]
+        router._llm = llm
+        return router
+
+    def test_a_turn_under_way_on_the_bus_names_the_game(self):
+        router = self._paused_router()
+        daemon = InterGenDaemon()
+        daemon._router = router
+        # The model client's own request path, refused at the connect as a
+        # stopped server refuses it; no socket is opened.
+        refused = urllib.error.URLError(
+            ConnectionRefusedError(111, "Connection refused"))
+        with mock.patch("urllib.request.urlopen", side_effect=refused):
+            text = json.loads(daemon.ask("Write one sentence about the sea."))[
+                "response"]
+        self.assertIsNone(router._llm.transport_error)
+        self.assertIn(f"paused while {GAME} is running", text)
+        self.assertNotIn("rephrase", text)
+
+    def test_a_turn_on_the_panel_names_the_game(self):
+        router = self._paused_router()
+        llm = router._llm
+
+        def stream_with_tools(messages, **_):
+            # The recorded shape of a paused turn: the request got no response,
+            # the client recorded it as a planned stop, and the stream gave
+            # nothing.
+            llm._record_a_model_call_that_got_no_response(
+                ConnectionRefusedError(111, "Connection refused"),
+                what="tool stream")
+            return
+            yield  # a generator, as the client's own is
+        llm.stream_with_tools = stream_with_tools
+        text = _panel(router, "Write one sentence about the sea.")
+        self.assertIsNone(llm.transport_error)
+        self.assertIn(f"paused while {GAME} is running", text)
+        self.assertNotIn("rephrase", text)
+
+    def test_a_turn_asked_while_paused_reads_the_same_words(self):
+        daemon = InterGenDaemon()
+        daemon._router = self._paused_router()
+        daemon._paused = True
+        daemon._pause_holds = [{"game": GAME, "owner": None}]
+        text = json.loads(daemon.ask("Write one sentence about the sea."))[
+            "response"]
+        self.assertEqual(text, (
+            f"InterGen is paused while {GAME} is running, so no model is loaded "
+            "right now. Close the game and InterGen loads again by itself — or "
+            "change what happens at game launch in the launch-monitor "
+            "settings."))
 
 
 if __name__ == "__main__":
