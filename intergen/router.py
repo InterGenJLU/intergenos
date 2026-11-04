@@ -11007,9 +11007,10 @@ class ConversationRouter(RouterInterface):
                 used_llm=True,
                 # A text a screen or the model client wrote is code's: the
                 # linkage names the last writer the turn recorded, as the
-                # freeform route's does.
+                # freeform route's does — except what the dispatch returned,
+                # served by a screen, which is the dispatch's.
                 answer_linkage=(
-                    AnswerLinkage(kind="code", renderer=fallbacks[-1])
+                    self._fallback_linkage(fallbacks, tool_results)
                     if fallbacks else
                     AnswerLinkage(
                         kind="dispatch", tool=tool_results[0].name,
@@ -11522,9 +11523,8 @@ class ConversationRouter(RouterInterface):
         let on claimed an act or a reading beside it that nothing performed."""
         if screen == "claim_screen" and refusal:
             return refusal
-        ran = next((tr for tr in tool_results or ()
-                    if getattr(tr, "executed", False)), None)
-        if ran is not None and screen in ("claim_screen", "state_claim_screen"):
+        ran = self._dispatch_output_served(screen, tool_results)
+        if ran is not None:
             return self._tool_output_answer(
                 ran.name, ran.content or "",
                 succeeded=getattr(ran, "success", None))
@@ -11552,6 +11552,18 @@ class ConversationRouter(RouterInterface):
         if screen == "refusal_screen":
             return honest_scope_steer()
         raise ValueError(f"no delivery screen is named {screen!r}")
+
+    @staticmethod
+    def _dispatch_output_served(screen: str, tool_results=()):
+        """The dispatch whose own output the delivery screen `screen` serves
+        in place of a draft it could not let on, or None: on a turn where a
+        tool ran, the claim and state screens serve what the first tool that
+        ran returned. One reading, for the text served (_screen_fallback) and
+        the linkage that names its writer (_fallback_linkage)."""
+        if screen not in ("claim_screen", "state_claim_screen"):
+            return None
+        return next((tr for tr in tool_results or ()
+                     if getattr(tr, "executed", False)), None)
 
     @staticmethod
     def _code_owned_name(reply) -> str:
@@ -14261,12 +14273,31 @@ class ConversationRouter(RouterInterface):
         """What a fast route's answer was composed from: the dispatch and the
         composer that phrased it, or, when a screen or the model client wrote
         the text delivered, that writer, as the tool route's linkage names
-        it."""
+        it (_fallback_linkage)."""
         if fallbacks:
-            return AnswerLinkage(kind="code", renderer=fallbacks[-1])
+            return self._fallback_linkage(fallbacks, (tool_result,))
         return AnswerLinkage(kind="dispatch", tool=tool,
                              call_id=tool_result.call_id,
                              renderer=self._synth_renderer(used_llm))
+
+    @classmethod
+    def _fallback_linkage(cls, fallbacks: "list[str]",
+                          tool_results=()) -> AnswerLinkage:
+        """The linkage of a text a screen or the model client wrote, the last
+        name on `fallbacks`: the code's, except what a dispatch returned,
+        served by a claim or state screen on a turn where it ran
+        (_dispatch_output_served). That text is the dispatch's, linked to it
+        as a rejected synthesis's is (tool_output_verbatim). Linked as the
+        screen's, the result-delivery check (find_unconsumed_dispatches) read
+        the command's own output as something served in its place: after one
+        `free -h`, a dispatch_unconsumed row was written over free's output on
+        the bus and the panel."""
+        ran = cls._dispatch_output_served(fallbacks[-1], tool_results)
+        if ran is not None:
+            return AnswerLinkage(kind="dispatch", tool=ran.name,
+                                 call_id=ran.call_id,
+                                 renderer="tool_output_verbatim")
+        return AnswerLinkage(kind="code", renderer=fallbacks[-1])
 
     @staticmethod
     def _ran_and_failed(tool_result) -> bool:

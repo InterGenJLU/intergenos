@@ -285,9 +285,13 @@ class TheConsoleServesWhatRanTests(unittest.TestCase):
                 self.assertIn((screen, "violation_tool_output"),
                               [d[:2] for d in decisions])
                 self.assertEqual(regenerations, [])
+                # What the dispatch returned is the dispatch's answer, as a
+                # rejected synthesis's is.
                 self.assertEqual((result.answer_linkage.kind,
+                                  result.answer_linkage.tool,
                                   result.answer_linkage.renderer),
-                                 ("code", screen))
+                                 ("dispatch", "run_command",
+                                  "tool_output_verbatim"))
 
     def test_a_figure_the_search_did_not_return_is_replaced_by_the_results(self):
         for draft in ("The listing asks $84,500 for the 2021 Tacoma TRD.",
