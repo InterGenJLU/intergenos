@@ -6207,30 +6207,30 @@ class ConversationRouter(RouterInterface):
         # yourself") — that freeform deflection was the dominant remaining
         # quality gap. Runs for BOTH the streaming and non-streaming paths (a
         # handled keyword result is a fast-path in both). Gated to state
-        # questions (how much / what's my / an action request) so a how-to
+        # questions and requests for a reading so a how-to
         # ("how do I free up disk space") is NOT hijacked into a df dispatch.
         _s = time.monotonic()
-        _state_q = self._looks_like_state_question(lower_input)
+        _state_q = bool(_state_question(user_input, _STATE_CACHE_SUBJECT_RE))
         if _state_q and not route_compound_whole:
             guard = self._try_deterministic_fallback(user_input)
             if guard.handled:
                 _span.set_attribute("route_to_tools_guard", True)
                 self._stage("state_question_guard", "matched", _s, guard,
-                            pattern="_looks_like_state_question",
+                            pattern="_state_question",
                             tool_calls=[{"tool": tc.name,
                                          "arguments": tc.arguments}
                                         for tc in guard.tool_calls])
                 self._record(guard, t0, "keyword")
                 return guard
             self._stage("state_question_guard", "declined", _s,
-                        pattern="_looks_like_state_question",
+                        pattern="_state_question",
                         reason="the command selector resolved no read-only "
                                "command")
         else:
             self._stage("state_question_guard",
                         "declined" if not _state_q else "skipped", _s, reason=(
                             "not a direct state question "
-                            "(_looks_like_state_question)" if not _state_q
+                            "(_state_question)" if not _state_q
                             else "held whole for the model "
                                  "(route_compound_whole)"))
 
@@ -9433,10 +9433,20 @@ class ConversationRouter(RouterInterface):
         uptime" names no application and stays a command."""
         user_input = read_request_frame(user_input).text
         match = self._semantic._match_keywords(user_input)
+        matched_text = user_input
         if match.intent_id is None and another_place_named(user_input) is not None:
             question = without_another_place(user_input) or ""
             if _whole_read_question(question):
                 match = self._semantic._match_keywords(question)
+                matched_text = question
+        if match.intent_id == "system_info":
+            # An unanchored subject word can claim a statement or words the
+            # person handed us to repeat. Match the question's sentences, as
+            # the cache and direct probes do, and select its command from the
+            # same sentences below.
+            asked = _state_question(matched_text, _STATE_CACHE_SUBJECT_RE)
+            match = (self._semantic._match_keywords(asked) if asked
+                     else MatchResult(intent_id=None, score=0.0, layer=1))
         if (match.tool_name == "run_command" and _LEADING_RUN_RE.match(user_input)
                 and self._installed_application_named(
                     _application_named(user_input)) is not None):
@@ -9482,7 +9492,9 @@ class ConversationRouter(RouterInterface):
         tools = getattr(self, "_tools", None)
         if tools is None or tools.get_tool(match.tool_name) is None:
             return False
-        if self._extract_arguments(match.tool_name, user_input) is not None:
+        asked_text = (_state_question(user_input, _STATE_CACHE_SUBJECT_RE)
+                      if match.intent_id == "system_info" else user_input)
+        if self._extract_arguments(match.tool_name, asked_text) is not None:
             return True
         # A question about another place that the table reads for this
         # machine is the keyword stage's to answer (_another_place_read).
@@ -9869,7 +9881,7 @@ class ConversationRouter(RouterInterface):
         # trace: each sub ~50s). Gate to genuine state questions so a how-to sub
         # is not hijacked into a read-only dispatch; fall through unchanged when
         # the selector resolves nothing.
-        if self._looks_like_state_question(user_input.lower()):
+        if _state_question(user_input, _STATE_CACHE_SUBJECT_RE):
             guard = self._try_deterministic_fallback(user_input)
             if guard.handled:
                 _note("state_fastpath", "won")
@@ -9901,6 +9913,8 @@ class ConversationRouter(RouterInterface):
             match = self._keyword_claim(user_input)
         if match.intent_id is None:
             return RouteResult(handled=False, decline_reason="no_intent")
+        asked = (_state_question(user_input, _STATE_CACHE_SUBJECT_RE)
+                 if match.intent_id == "system_info" else user_input)
 
         # Bound on EVERY path, so the decline below can carry the attempt it made
         # without depending on which branch got there. An intent that names no
@@ -9915,7 +9929,7 @@ class ConversationRouter(RouterInterface):
             if elsewhere is not None:
                 return elsewhere
             call, tool_result = self._execute_tool_for_intent(
-                match.tool_name, user_input, barrier_read=barrier_read
+                match.tool_name, asked, barrier_read=barrier_read
             )
             if tool_result and tool_result.success:
                 # Try template synthesis first (instant, no LLM). The executed
@@ -9923,7 +9937,7 @@ class ConversationRouter(RouterInterface):
                 # written for (the provenance gate), and the call so a
                 # state-changing success is told from its own result.
                 response = self._template_synthesis(
-                    user_input, tool_result.content, match.tool_name,
+                    asked, tool_result.content, match.tool_name,
                     succeeded=True, call=call
                 )
                 used_llm = False
@@ -9933,7 +9947,7 @@ class ConversationRouter(RouterInterface):
                     # (G3-22); the user still receives full `content` via
                     # tool_results below.
                     response = self._synthesize_tool_result(
-                        user_input, match.tool_name,
+                        asked, match.tool_name,
                         tool_result.model_summary or tool_result.content,
                         raw_output=tool_result.content,
                         success=tool_result.success,
@@ -10154,7 +10168,8 @@ class ConversationRouter(RouterInterface):
 
         Reuses the exact P1 dispatch + synthesis path. Returns handled=False
         when the selector resolves nothing, so the caller continues to P3/P4
-        unchanged. Caller gates this to genuine state questions.
+        unchanged. Only sentences asking for a reading reach the selector,
+        including when a caller invokes this helper directly.
         """
         # Partially-built router (no tool registry) → nothing to dispatch; let
         # the caller continue to P3/P4 unchanged.
@@ -10163,15 +10178,18 @@ class ConversationRouter(RouterInterface):
         elsewhere = self._another_place_read(user_input, "run_command", "keyword")
         if elsewhere is not None:
             return elsewhere
-        call, tool_result = self._execute_tool_for_intent("run_command", user_input)
+        asked = _state_question(user_input, _STATE_CACHE_SUBJECT_RE)
+        if not asked:
+            return RouteResult(handled=False)
+        call, tool_result = self._execute_tool_for_intent("run_command", asked)
         if tool_result and tool_result.success:
             response = self._template_synthesis(
-                user_input, tool_result.content, "run_command",
+                asked, tool_result.content, "run_command",
                 succeeded=True, call=call)
             used_llm = False
             if response is None:
                 response = self._synthesize_tool_result(
-                    user_input, "run_command",
+                    asked, "run_command",
                     tool_result.model_summary or tool_result.content,
                     raw_output=tool_result.content,
                     success=tool_result.success,
