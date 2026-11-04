@@ -17,15 +17,20 @@ each upgrade replaced, kept so it can be put back), so the answer says what
 those hold: no upgrade, an upgrade whose replaced release has a copy (named,
 with pkm's own command that puts it back), or an upgrade with none.
 
-Everything is read without root through pkm's read-only paths, the way the
+Everything is read without root through pkm's own read paths, the way the
 router's ``_package_in_index`` reads the index: the database opened read-only,
-the index through pkm's repository manager (which checks its signature and its
-age as ``pkm search`` does), the rollback cache by its listing. Nothing is
-written, started or refreshed. ``PackageRecord`` is the one boundary; a test
-stands a record of its own in its place.
+the index through pkm's repository manager (which checks its signature with
+gpgv and its age as ``pkm search`` does, and keeps its record of the
+generation it accepted, which pkm's state directory lets only root write), the
+rollback cache by its listing. A part of the record that cannot be read is
+said as unread, never as an absence: a cache the process cannot list is not
+an empty cache, and an index pkm refused is not an index never synced.
+Nothing is installed, downloaded or refreshed. ``PackageRecord`` is the one
+boundary; a test stands a record of its own in its place.
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -102,33 +107,57 @@ class PackageRecord:
         except Exception as exc:  # noqa: BLE001 — pkm's refusal is the reason
             raise RecordUnreadable(_first_sentence(exc)) from exc
         if entry is None and not indexes:
-            raise RecordUnreadable("no package index has been synced on this "
-                                   "machine")
+            raise RecordUnreadable(_why_no_index(repo))
         return entry
 
     def rollback_copies(self, name: str) -> "list[tuple[str, int, Path]]":
         """(version, release, path) for each copy of ``name``'s archive in
-        pkm's rollback cache. A cache that is not there holds none."""
+        pkm's rollback cache. A cache that is not there holds none; a cache
+        the process cannot list is RecordUnreadable (a glob of it answers an
+        empty list, which is why it is listed by name)."""
         try:
             from pkm.repo import RepoManager
             directory = Path(RepoManager().rollback_dir())
-            if not directory.exists():
-                return []
-            paths = sorted(directory.glob(f"{name}-*.igos.tar.gz"))
         except Exception as exc:  # noqa: BLE001 — an unread cache is said
             raise RecordUnreadable(
                 f"pkm's rollback cache could not be read "
                 f"({_first_sentence(exc)})") from exc
+        try:
+            names = sorted(os.listdir(directory))
+        except FileNotFoundError:
+            return []
+        except OSError as exc:
+            raise RecordUnreadable(
+                f"pkm's rollback cache {directory} could not be read "
+                f"({exc.strerror or _first_sentence(exc)})") from exc
+        suffix = ".igos.tar.gz"
         copies = []
-        for path in paths:
+        for entry in names:
+            if not (entry.startswith(f"{name}-") and entry.endswith(suffix)):
+                continue
             # <name>-<version>-<release>.igos.tar.gz, the name pkm gives each
             # copy; a longer name that begins with this one has a version
             # that does not start with a digit, and is another package's.
-            stem = path.name[len(name) + 1:-len(".igos.tar.gz")]
+            stem = entry[len(name) + 1:-len(suffix)]
             version, _, release = stem.rpartition("-")
             if version[:1].isdigit() and release.isdigit():
-                copies.append((version, int(release), path))
+                copies.append((version, int(release), directory / entry))
         return copies
+
+
+def _why_no_index(repo: Any) -> str:
+    """Why pkm loaded no package index: none synced, or a synced index pkm
+    refused (its signature, its age, its expiry, its format), which pkm
+    names in its own words as ``pkm search`` runs."""
+    try:
+        cache = Path(repo.db_cache())
+        held = [n for n in repo.repos if (cache / f"{n}.db").exists()]
+    except Exception:  # noqa: BLE001 — which of the two is not known
+        return "pkm loaded no package index on this machine"
+    if not held:
+        return "no package index has been synced on this machine"
+    return ("pkm refused the package index synced on this machine, and "
+            "pkm search names why")
 
 
 def _release(row: "dict[str, Any]") -> str:
