@@ -55,6 +55,11 @@ class RouterDeclaresItsCompositionTests(unittest.TestCase):
         r._execute_tool_for_intent = mock.Mock(return_value=(None, tr))
         r._append_history = mock.Mock()
         r._synthesize_tool_result = mock.Mock(return_value="No packages matching.")
+        # The delivery screens read the synthesis and let it on, as they do
+        # an answer true of what ran; what they decide is their own suite's
+        # (test_every_delivered_model_answer_passes_the_screens).
+        r._screen_synthesis = mock.Mock(
+            side_effect=lambda q, text, result, source: (text, []))
         with mock.patch.object(ConversationRouter, "_template_synthesis",
                                return_value=None):
             res = ConversationRouter._try_keyword_match(r, "search for a pdf editor")

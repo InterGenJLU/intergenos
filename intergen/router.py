@@ -14243,14 +14243,18 @@ class ConversationRouter(RouterInterface):
 
     @staticmethod
     def _ran_and_failed(tool_result) -> bool:
-        """Whether a dispatch RAN and failed: its process ran (executed), its
-        result is not a success, and no boundary refused it in its own words
-        (`refusal`) — the result whose meaning the synthesis tells."""
+        """Whether a dispatch RAN and failed with something to tell: its
+        process ran (executed), its result is not a success, no boundary
+        refused it in its own words (`refusal`), and its output says
+        something — the result whose meaning the synthesis tells. A failure
+        with no output has no meaning to tell, and the decline falls through
+        for it as before (_decline_answer)."""
         return (tool_result is not None
                 and getattr(tool_result, "executed", False)
                 and not getattr(tool_result, "success", False)
                 and not getattr(tool_result, "blocked", False)
-                and not getattr(tool_result, "refusal", ""))
+                and not getattr(tool_result, "refusal", "")
+                and bool((getattr(tool_result, "content", "") or "").strip()))
 
     def _synthesis_rejection_reason(self, response, text: str,
                                     user_input: str,
