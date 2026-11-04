@@ -12510,8 +12510,11 @@ class ConversationRouter(RouterInterface):
         when none is recoverable. "search for a markdown editor" -> "markdown
         editor"; "find vlc" -> "vlc". Requires a search verb — without one there
         is no grounded term, so the caller declines to search: a raw sentence
-        must never become the pkm query."""
-        low = user_input.lower().strip().rstrip("?.!")
+        must never become the pkm query. The courtesy the request closes with
+        is not part of the term: "search for vlc, thanks!" searches vlc, where
+        the normalizer, which strips one closing word with no mark after it,
+        left "vlc, thanks" to be searched."""
+        low = _without_courtesy(user_input).lower().strip().rstrip("?.!")
         # "find ME a photo editor" — the indirect object is part of the ASKING,
         # not part of what to search for. Without this the term came out as
         # "me a photo editor" and pkm was handed that as its query, which is the
