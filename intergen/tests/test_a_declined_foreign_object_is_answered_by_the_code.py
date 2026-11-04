@@ -28,8 +28,8 @@ machine's. No model is asked on the verdict.
 THE CELLS: the places the database names x the clock asks; the other places
 x the asks with this machine's value and without one; the same question at the
 keyword stage and the semantic path, and from a warm state cache; the service
-table's status and list reads; both surfaces (the delivered turn and the
-streaming decision); a zone
+table's status and list reads, and a unit named in the closing phrase; both
+surfaces (the delivered turn and the streaming decision); a zone
 file that does not load; the database's tables read and never trusted; and
 on the other side every question about this machine and every sentence no
 table claims, as before. Every turn goes through the tree's own router, built
@@ -37,6 +37,7 @@ as the account database's unit builds it, the model stubbed and counted.
 """
 from __future__ import annotations
 
+import re
 import tempfile
 import time
 import unittest
@@ -263,7 +264,10 @@ class TheKeywordStageAndTheSemanticPathSayTheSame(_Elsewhere):
                 semantic = r._try_semantic_match(question)
                 self.assertTrue(keyword.handled)
                 self.assertTrue(semantic.handled)
-                self.assertEqual(keyword.text, semantic.text)
+                # The figures, not the words, may move between the two turns:
+                # the memory is read live (measured: 12 GB used, then 13 GB).
+                self.assertEqual(re.sub(r"\d+", "N", keyword.text),
+                                 re.sub(r"\d+", "N", semantic.text))
                 self.assertEqual(self.asked, [])
 
     def test_the_line_is_the_direct_answers(self) -> None:
@@ -320,6 +324,11 @@ class TheServiceTableReadsNothingHereForAnotherPlace(_Elsewhere):
                          {"action": "status", "service": "apparmor"})
         self.assertEqual(build("manage_services", "what services are running?"),
                          {"action": "list", "service": ""})
+        # The unit named in the closing phrase is the question's object.
+        self.assertEqual(build("manage_services", "status of cups"),
+                         {"action": "status", "service": "cups"})
+        self.assertEqual(build("manage_services", "is over running"),
+                         {"action": "status", "service": "over"})
         for place, _said in ELSEWHERE:
             with self.subTest(place=place):
                 self.assertIsNone(build("manage_services", f"is apparmor enabled {place}?"))
