@@ -9984,6 +9984,32 @@ class ConversationRouter(RouterInterface):
         # stage will carry out goes to it; a genuine how-to still teaches.
         if not prior and self._keyword_stage_carries(user_input):
             return None, False
+        # A named service-status question already has a code-owned reader and
+        # renderer. Looking for a nearby how-to cannot supply its current state,
+        # and waits behind background wiki work on the shared embedding server.
+        # Keep the teaching prior above this check and leave dispatch in its
+        # normal position: this decides only whether retrieval has work to do.
+        if not prior:
+            status_input = self._status_ask_plain_form(user_input) or normalized
+            if self._semantic._match_keywords(status_input).tool_name == "manage_services":
+                status = self._status_question_unit(status_input)
+                # The existing argument reader also accepts these direct status
+                # commands. A referent without a named unit keeps its usual path.
+                parts = status_input.rstrip("?.! ").split()
+                command_unit = (
+                    parts[2] if len(parts) == 3 and
+                    [p.lower() for p in parts[:2]] == ["systemctl", "status"]
+                    else parts[1] if len(parts) == 3 and
+                    parts[0].lower() == "service" and parts[2].lower() == "status"
+                    else "")
+                if ((status is not None and status[0]) or
+                        (re.fullmatch(r"[\w@.:-]+", command_unit) and
+                         not _is_referential_argument(command_unit))):
+                    glass.path_entry(
+                        "retrieval", store="howto", query=normalized,
+                        backend="not_asked", admitted=False,
+                        reason="the keyword route reads the named service's status")
+                    return None, False
         # An orientation ask carries the instructional prior but names no
         # procedure, so the loose prior threshold lets ANY nearby corpus entry
         # capture it. Hold those to the strong threshold: a real match still
