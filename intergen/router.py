@@ -4923,6 +4923,21 @@ class ConversationRouter(RouterInterface):
         # dropped (the wave-6 unification's regression). The verb-compound whose
         # object rides the tail ("start and stop services") stays whole and is
         # intercepted here, so the wave-6 sf-cap fix is preserved.
+        # A closing place belongs to the whole account question. Read it
+        # before splitting, so an explicit first part cannot read this
+        # machine while the second part answers about another one.
+        account_place = another_place_named(user_input)
+        if (names_another_account_place(account_place)
+                and not names_own_account_facts(user_input)
+                and names_own_account_facts(without_another_place(user_input) or "")):
+            account_reply = self._another_place_read(user_input, "run_command", "keyword")
+            if account_reply is not None:
+                self._won("keyword", place=account_place)
+                self._stage("keyword", "matched", time.monotonic(), account_reply,
+                            place=account_place)
+                self._record(account_reply, t0, "keyword")
+                return account_reply
+
         decomposition = analyze_query(user_input, self._hardware_tier)
         web_clauses = _web_request_clauses(original_input)
         if web_clauses:

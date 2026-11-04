@@ -344,9 +344,11 @@ _OWN_ACCOUNT_GROUP_NAMED = r"(?:the\s+)?(?!" + _NOT_A_GROUP_NAME + r")[\w.-]+\s+
 
 
 def _own_account_compound_pattern(place: str = "") -> str:
+    when = r"(?:\s+(?:" + _words_pattern(OWN_ACCOUNT_WHEN) + r"))*"
     part = (r"(?:" + _OWN_ACCOUNT_SHAPES + r"|" + _OWN_ACCOUNT_AFTER_MY
-            + r"|" + _OWN_ACCOUNT_GROUP_NAMED + r")")
-    return (r"^\s*" + _own_account_lead() + r"(?P<first>" + _OWN_ACCOUNT_SHAPES + r")"
+            + r"|" + _OWN_ACCOUNT_GROUP_NAMED + r")" + when)
+    return (r"^\s*" + _own_account_lead() + r"(?P<first>(?:" + _OWN_ACCOUNT_SHAPES
+            + r")" + when + r")"
             r"(?P<rest>(?:(?:" + _OWN_ACCOUNT_JOIN + r")" + part + r")+)" + place
             + r"(?P<closing>(?:\s*,?\s+(?:" + _own_account_closing() + r"))*)\s*,?\s*[?.!]*\s*$")
 

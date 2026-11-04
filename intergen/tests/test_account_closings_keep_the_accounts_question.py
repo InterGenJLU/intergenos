@@ -63,3 +63,22 @@ class AccountClosings(_Turns):
                     self._cell(f"{question} on this {noun}?")
                     self.assertEqual(self.dispatched, [])
                     self.assertTrue(self.asked)
+
+    def test_a_compounds_place_governs_all_account_parts(self):
+        for first in ("what's my shell", "what's my shell right now"):
+            for second in ("what's my uid", "my uid"):
+                for close in ("on that server", "on that server right now"):
+                    question = f"{first} and {second} {close}?"
+                    with self.subTest(question=question):
+                        result = self._cell(question)
+                        self.assertEqual(result.text,
+                                         "I only read this machine, and no reading here answers this.")
+                        self.assertEqual(self.dispatched, [])
+                        self.assertEqual(self.asked, [])
+
+    def test_a_time_word_inside_an_account_compound_has_no_web_offer(self):
+        for question in ("what's my shell right now and my uid?",
+                         "what's my shell right now and what's my uid?",
+                         "what's my shell and my uid right now?"):
+            with self.subTest(question=question):
+                self.assertAnswersEach(question, ("shell", "uid"))
