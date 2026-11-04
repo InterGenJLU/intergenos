@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import subprocess
 import threading
 import time
@@ -153,6 +154,42 @@ _QUERY_TO_CACHE = {
     # return None. Restore alongside a netlink-free interface source.
     "service_list": ["services", "running services", "systemctl"],
 }
+
+# Some aliases are ordinary words in unrelated questions. A whole word keeps
+# ram/df/load out of program/PDF/download; these remaining aliases also need
+# the machine subject that gives the word its reading. A bare command or
+# subject remains a terse request.
+_KEYWORD_SUBJECTS = {
+    "how long": re.compile(
+        r"\b(?:uptime|boot(?:ed)?|reboot(?:ed)?)\b"
+        r"|\b(?:it|this|(?:this|the|my)\s+(?:machine|computer|system|box|pc|laptop))"
+        r"\s+(?:has\s+)?been\s+(?:up|on|running)\b", re.I),
+    "free": re.compile(r"^free(?:\s+--?[\w=-]+)*\s*[?.!]*$"
+                       r"|\b(?:memory|ram)\b", re.I),
+    "full": re.compile(r"\b(?:disk|storage|drive|partition|filesystem|ssd|nvme|hdd)\b", re.I),
+    "df": re.compile(r"^df(?:\s+--?[\w=-]+)*\s*[?.!]*$"
+                     r"|\b(?:show|check|display|read)\b[^?.!]*\bdf\s+output\b", re.I),
+    "load": re.compile(r"^load\s*[?.!]*$|\bload\s+average\b"
+                       r"|\b(?:my|system|cpu|current|processor)\s+load\b", re.I),
+    "space": re.compile(
+        r"^space\s*[?.!]*$|\b(?:disk|storage|drive|partition|filesystem|ssd|nvme|hdd)\b"
+        r"|\b(?:free|used|available|remaining)\s+space\b"
+        r"|\bspace\s+(?:left|remaining|available|usage)\b"
+        r"|\bhow\s+much\s+space\s+(?:do\s+i\s+have|is\s+left)\b", re.I),
+}
+
+
+def _query_cache_keys(query: str):
+    """The cache subjects named by this query, in lookup precedence order."""
+    text = query.strip().lower()
+    for key, keywords in _QUERY_TO_CACHE.items():
+        for word in keywords:
+            if not re.search(r"(?<!\w)" + re.escape(word) + r"(?!\w)", text):
+                continue
+            subject = _KEYWORD_SUBJECTS.get(word)
+            if subject is None or subject.search(text):
+                yield key
+                break
 
 
 # ── Display-adapter identity, read WITHOUT a configuration-space access ──────
@@ -501,13 +538,10 @@ class StateCache:
         Returns cached output if the query matches a cached key,
         or None if no cache hit (caller should execute live).
         """
-        lower = query.lower()
-
-        for cache_key, keywords in _QUERY_TO_CACHE.items():
-            if any(kw in lower for kw in keywords):
-                value = self.get(cache_key)
-                if value is not None:
-                    return value
+        for cache_key in _query_cache_keys(query):
+            value = self.get(cache_key)
+            if value is not None:
+                return value
 
         return None
 
@@ -522,12 +556,7 @@ class StateCache:
         like "what's my hostname" must count as fast-path-answerable even when the
         hostname poll has not run, or a mixed compound would be misread as pure
         knowledge and its system clause handed to an unground-able model turn."""
-        lower = query.lower()
-        return any(
-            kw in lower
-            for keywords in _QUERY_TO_CACHE.values()
-            for kw in keywords
-        )
+        return next(_query_cache_keys(query), None) is not None
 
     def _dated_block(self, key: str, label: str, empty_text: str) -> str:
         """One grounded block, carrying its age whenever the data is stale.
