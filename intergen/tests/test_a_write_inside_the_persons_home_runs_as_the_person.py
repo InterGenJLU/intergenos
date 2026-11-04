@@ -36,6 +36,7 @@ import asyncio
 import contextlib
 import json
 import os
+import pwd
 import socket
 import stat
 import subprocess
@@ -72,11 +73,15 @@ ADMIN_FOOTER = ("When you approve, InterGenOS will ask for your administrator "
                 "password before anything runs.")
 CONTENT = "hello\n"
 _REAL_RUN, _REAL_POPEN = subprocess.run, subprocess.Popen
+#: The account's own home, where no case may run the person's program.
+_REAL_HOME = pwd.getpwuid(os.getuid()).pw_dir
 
 # (class, the target under the scratch home H or a system path, how the case
 # prepares it, create_dirs, the process, the card)
 ROWS = (
     ("a new file in the home", "H/a-note.txt", None, False, PERSON, PLAIN),
+    ("a new file in the home spelled with ~", "~/a-tilde-note.txt", None,
+     False, PERSON, PLAIN),
     ("an existing file of the person's", "H/an-old-note.txt", "file-0644",
      False, PERSON, PLAIN),
     ("a file in one of the home's dot-trees",
@@ -127,7 +132,8 @@ def _no_model_and_no_root(registry, cell, *, manager_refuses=False):
     recorded, every connect refused, and every process start refused except
     systemd-run --user, which is answered as the manager answers it: the
     program after the environment the launcher writes runs here, for real,
-    under the umask the launcher asks the manager for."""
+    under the umask the launcher asks the manager for, with the case's home
+    as its HOME (the launcher writes the account's own, the real home)."""
 
     def _runner(call, tool_name, arguments, dispatch_token=None):
         cell.root.append(dict(arguments))
@@ -145,6 +151,10 @@ def _no_model_and_no_root(registry, cell, *, manager_refuses=False):
             return fixture.systemd_run_answer(
                 argv, refusal="Unit a-unit.service was already loaded")
         env, program = fixture.written_environment_and_program(argv)
+        env = dict(env, HOME=os.environ["HOME"])
+        if os.path.realpath(env["HOME"]) == os.path.realpath(_REAL_HOME):
+            raise AssertionError("a case would run the person's program in "
+                                 "the account's real home")
         umask = 0o077 if "--property=UMask=0077" in argv else -1
         with mock.patch.object(subprocess, "Popen", _REAL_POPEN):
             done = _REAL_RUN(program, input=input, capture_output=True,
@@ -317,7 +327,7 @@ class EveryTargetClassMeetsItsProcessAndItsCard(_Home):
                         self._clear(target)
 
     def _clear(self, target):
-        path = Path(target)
+        path = Path(target).expanduser()
         if not path.is_absolute() or self.home not in path.parents:
             return
         self._unlock()
@@ -377,6 +387,14 @@ class ThePersonsFileIsTheirsWithTodaysModes(_Home):
         self.assertEqual((st.st_uid, stat.S_IMODE(st.st_mode)),
                          (os.getuid(), 0o644))
         self.assertEqual(Path(target).read_text(), CONTENT)
+
+    def test_a_path_spelled_with_a_tilde_is_written_in_the_persons_home(self):
+        process, card, _cell, result = self.run_cell("~/a-tilde-note.txt")
+        self.assertEqual((process, card), (PERSON, PLAIN))
+        self.assertTrue(result.success, result.content)
+        target = self.home / "a-tilde-note.txt"
+        self.assertEqual(stat.S_IMODE(os.lstat(target).st_mode), 0o600)
+        self.assertEqual(target.read_text(), CONTENT)
 
     def test_the_content_reaches_the_service_on_its_standard_input(self):
         target = self.target("H/a-note.txt")
