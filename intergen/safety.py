@@ -6071,7 +6071,7 @@ _TOOL_INVOKE_RE = re.compile(
 # newline, an em/en dash or a sentence end closes an un-fenced one. Without this
 # the trailing English ("— that removes anything in /tmp") would be tokenised as
 # arguments and half of it read as invented flags.
-_CMD_END_RE = re.compile(r"[`\n]|\s[—–]\s|[.!?,;:]\s|[.!?]$")
+_CMD_END_RE = re.compile(r"[`\n]|\s[—–]\s|[.!?,:]\s|[.!?]$")
 
 # A command line's WORDS are the words a POSIX shell reads from it (shlex), so
 # a quoted value is one word. Split on whitespace, `pkm --root '/srv/a path'
@@ -6298,6 +6298,8 @@ def _lead_command_args(tool: str, line: str) -> list[str]:
     command so trailing prose cannot hide an invalid flag.
     """
     args = line.split()
+    if args and not _COMMAND_TOKEN_RE.match(args[0]):
+        return args
     spec = _tool_surface().get(tool, {})
     flags = _flag_table(spec.get("global_flags"))
     skip_next = False
@@ -6375,7 +6377,9 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
         if _negated_before(low, max(0, m.start() - 48), m.start(),
                            _CAP_NEGATORS):
             continue
-        body = re.split(r"[`\n]", text[m.start(1):], maxsplit=1)[0]
+        body = text[m.start(1):]
+        stop = _CMD_END_RE.search(body)
+        body = body[:stop.start()] if stop else body
         read_body(body, prose=not m.group(0).lstrip().startswith("`"))
 
     # A chain may start with a program outside the first-party surface. The
@@ -6389,7 +6393,9 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
     for m in _COMMAND_LEAD_RE.finditer(text):
         if any(span.start() <= m.start() < span.end() for span in spans):
             continue
-        body = re.split(r"[`\n]", text[m.end():], maxsplit=1)[0]
+        body = text[m.end():]
+        stop = _CMD_END_RE.search(body)
+        body = body[:stop.start()] if stop else body
         if (_SEGMENT_SPLIT_RE.search(body) and not _negated_before(
                 low, max(0, m.start() - 48), m.start(), _CAP_NEGATORS)):
             read_body(body, prose=True)
@@ -6407,6 +6413,10 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
                     or not re.fullmatch(r"[\w./-]+", first[0])
                     or not all(_COMMAND_TOKEN_RE.match(a) for a in first[1:])):
                 continue
+        hits = [hit for part in parts
+                if (hit := _standalone_line_invocation(part)) is not None]
+        if not hits:
+            continue
         # The negation guard reads the two lines BEFORE this one, and not this
         # one, so a correction that puts the bad command on its own line under
         # "there is no such command:" is still read as a correction — while a
@@ -6417,10 +6427,8 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
         if _negated_before(low, starts[max(0, i - 2)], starts[i],
                            _CAP_NEGATORS):
             continue
-        for part in parts:
-            hit = _standalone_line_invocation(part)
-            if hit is not None:
-                add(*hit, hit[1])
+        for hit in hits:
+            add(*hit, hit[1])
     return out
 
 

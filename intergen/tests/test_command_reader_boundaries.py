@@ -91,6 +91,16 @@ class TrailingProse(unittest.TestCase):
 
 
 class SeparatedCommands(unittest.TestCase):
+    def test_a_prose_lead_does_not_reach_a_later_sentence(self):
+        text = ("Applications use helper packages. Follow the license prompt; "
+                "pkm does not accept the license on your behalf.")
+        self.assertEqual(safety.screen_capability_claim(text), ("clean", None))
+
+    def test_a_parenthetical_description_is_not_a_trailing_clause(self):
+        self.assertEqual(safety.screen_capability_claim(
+            "When you run Forge (TUI or GUI), the partitioning stage offers "
+            "an encryption checkbox."), ("clean", None))
+
     def test_every_second_command_is_read_in_every_shape(self):
         for separator in ("&&", "||", ";", "|"):
             for invented, real in TOOLS.values():
