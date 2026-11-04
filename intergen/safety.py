@@ -4987,11 +4987,18 @@ _STATEMENT_ASKS = (
                         r"into|in)\s+(?:the\s+)?(?:file\s+)?(?P<name>(?:~|/)"
                         r"[\w./@+-]*[\w@+-])", re.IGNORECASE)),
 )
+# A package's availability is stated in the words the project's own pages use
+# for it: beside packaged, available, ships and installed, the installed wiki
+# says the system bundles, provides, includes, comes with and carries a package,
+# that one is installable, or absent or missing from the image (2026-11-04, 825
+# sentences naming a package; the recorded answers used none outside the first
+# set).
 _STATEMENT_STATES = {
     "install": re.compile(
         r"\b(?:packaged|available|offered|part\s+of|ships?|shipped|installed|"
-        r"supported|included|provided|on\s+the\s+mirror|in\s+the\s+(?:repository|"
-        r"repo|mirror|index))\b", re.IGNORECASE),
+        r"installable|supported|included|includes?|provided|provides?|bundled|"
+        r"bundles?|comes?\s+with|carr(?:y|ies)|absent|missing|on\s+the\s+mirror|"
+        r"in\s+the\s+(?:repository|repo|mirror|index))\b", re.IGNORECASE),
     "update": re.compile(
         r"\bno\s+record\s+of\b|\bno\s+(?:recent\s+)?updates?\s+(?:were|was|have|"
         r"has)\b|\bthere\s+(?:are|were)\s+no\s+(?:pending\s+|recent\s+|new\s+)?"

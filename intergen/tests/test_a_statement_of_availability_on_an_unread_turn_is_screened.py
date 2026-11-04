@@ -210,6 +210,22 @@ class EachStatementIsReadAgainstItsQuestion(unittest.TestCase):
                 self.assertEqual(safety.screen_local_state_claim(
                     answer, dispatched=False), ("clean", None))
 
+    def test_the_pages_own_availability_words_state_it(self):
+        for answer in ("InterGenOS bundles Steam as a download helper.",
+                       "The extra tier provides Steam.",
+                       "InterGenOS doesn't include Steam.",
+                       "InterGenOS comes with Steam in its extra tier.",
+                       "The mirror carries Steam.",
+                       "Steam is installable from the mirror.",
+                       "Steam is absent from the default image.",
+                       "Steam is missing from the repository."):
+            with self.subTest(answer=answer):
+                verdict, marker = _read(answer, "Is Steam app available?")
+                self.assertEqual(verdict, "violation")
+                self.assertTrue(marker.startswith("unread statement: "), marker)
+                self.assertEqual(_read(answer, "Is Steam app available?", PKM_INFO_STEAM),
+                                 ("clean", None))
+
     def test_an_entry_of_a_list_or_a_search_is_pkms_record_of_the_package(self):
         answer, question = "Chrome is installed on this machine.", "Is Chrome installed?"
         self.assertEqual(_read(answer, question)[0], "violation")
