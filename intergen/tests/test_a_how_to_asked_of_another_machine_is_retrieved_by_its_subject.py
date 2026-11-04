@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import unittest
 
+from intergen.intents import names_a_program_context
 from intergen.tests.test_truth_screens import _router
 
 
@@ -84,6 +85,41 @@ class AHowToWithAProgramContextKeepsItsSubject(unittest.TestCase):
     def test_the_phrase_s_own_how_to_stays_where_it_is_closer(self) -> None:
         _, there = _explain("how do I loop in a shell script?")
         self.assertIn("chmod +x ./script.sh", there.text)
+
+
+class AClosingPhraseOfTheQuestionsOwnIsRetrievedWithIt(unittest.TestCase):
+    """A closing phrase that names no machine and no program the how-to is
+    asked inside is the question's own object or time, and is retrieved with
+    the question: taken for a context and dropped, "how do I check for
+    updates" was taught the firewall's how-to and "how do I search for a
+    package" the web search's."""
+
+    def test_only_the_program_a_how_to_is_asked_inside_is_a_context(self) -> None:
+        for place, context in (
+                ("in a shell script", True), ("in a script", True), ("in bash", True),
+                ("from the terminal", True), ("for a package", False),
+                ("for updates", False), ("for system updates", False),
+                ("at my old files", False), ("at a set time each night", False),
+                ("on my computer to sync", False), ("from accessing files", False),
+                ("in intergenos", False), ("for printers with a command", False)):
+            with self.subTest(place=place):
+                self.assertIs(names_a_program_context(place), context)
+
+    def test_each_question_keeps_its_object(self) -> None:
+        for question, taught, never in (
+                ("how do I search for a package", "pkm search", "web-search tool"),
+                ("how do I check for updates", "pkm sync", "nftables"),
+                ("how do I check for system updates", "pkm sync", "nftables"),
+                ("how do I get at my old files?", "backup", "Update installed packages")):
+            with self.subTest(question=question):
+                _, there = _explain(question)
+                self.assertIsNotNone(there)
+                self.assertIn(taught, there.text)
+                self.assertNotIn(never, there.text)
+
+    def test_a_time_of_day_is_no_context(self) -> None:
+        _, there = _explain("how do I install at a set time each night?")
+        self.assertTrue(there is None or "Forge" not in there.text, there and there.text)
 
 
 if __name__ == "__main__":

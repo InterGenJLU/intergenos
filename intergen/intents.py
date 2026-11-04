@@ -251,6 +251,26 @@ def names_another_machine(place: str | None) -> bool:
     return bool(words) and words[-1] in OTHER_MACHINE_WORDS
 
 
+# The program a how-to is asked inside ("in a shell script", "in bash", "from
+# the terminal"): a closing phrase another_place_named reads that is neither a
+# machine nor the question's own object. "for a package", "for updates", "at
+# my old files" and "at a set time each night" are what the question asks
+# about, and taken for a context they were dropped from the retrieval:
+# "how do I check for updates" was taught the firewall's how-to.
+_PROGRAM_CONTEXT_PREPOSITIONS = frozenset("in from inside within".split())
+_PROGRAM_CONTEXT_WORDS = frozenset("script scripts shell bash terminal".split())
+
+
+def names_a_program_context(place: str | None) -> bool:
+    """Whether ``place``, a closing phrase another_place_named read as another
+    place, names the program a how-to is asked inside: it opens with in, from,
+    inside or within, and its last word is a script's, a shell's or the
+    terminal's."""
+    words = (place or "").lower().rstrip("?.!").split()
+    return (len(words) >= 2 and words[0] in _PROGRAM_CONTEXT_PREPOSITIONS
+            and words[-1] in _PROGRAM_CONTEXT_WORDS)
+
+
 def names_another_account_place(place: str | None) -> bool:
     """Whether ``place``, a closing phrase another_place_named read as another
     place, names a machine, a service, a site or a place the person's account

@@ -45,7 +45,8 @@ from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analyze_query,
                                  DecomposedQuery, turn_forbids_tools)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
-                              another_place_named, names_another_account_place,
+                              another_place_named, names_a_program_context,
+                              names_another_account_place,
                               names_another_machine, names_own_account_facts,
                               own_account_arm, without_another_place)
 from intergen.memory import (MemoryManager, _FORGET_DECLINED, fact_cache_text,
@@ -8479,18 +8480,22 @@ class ConversationRouter(RouterInterface):
         place = another_place_named(normalized) if prior else None
         context = None
         if not names_another_machine(place):
-            context, place = place, None
+            context = place if names_a_program_context(place) else None
+            place = None
         asked = (without_another_place(normalized) or normalized) if place else normalized
         strong = not (prior and not orientation)
         entry, score = self._howto.retrieve(asked, strong=strong)
-        # A how-to whose closing phrase names no machine but a program or
-        # another context ("in a shell script", "from the terminal") keeps its
-        # subject: "how do I use sudo in a shell script?" was taught how to run
-        # a script, sudo never named, while "how do I use sudo?" retrieves
-        # sudo's own. The question without the phrase is retrieved too, and
-        # taught when its how-to is at least as close; the phrase's own how-to
-        # stays where it is the closer one ("how do I loop in a shell
-        # script?"). The corpus's note is the taught query's.
+        # A how-to whose closing phrase names no machine but the program it is
+        # asked inside ("in a shell script", "from the terminal";
+        # intents.names_a_program_context) keeps its subject: "how do I use
+        # sudo in a shell script?" was taught how to run a script, sudo never
+        # named, while "how do I use sudo?" retrieves sudo's own. The question
+        # without the phrase is retrieved too, and taught when its how-to is at
+        # least as close; the phrase's own how-to stays where it is the closer
+        # one ("how do I loop in a shell script?"). Any other closing phrase is
+        # the question's own ("how do I check for updates", "how do I search
+        # for a package"), retrieved whole as before. The corpus's note is the
+        # taught query's.
         subject = without_another_place(normalized) if context else None
         if subject:
             s_entry, s_score = self._howto.retrieve(subject, strong=strong)
