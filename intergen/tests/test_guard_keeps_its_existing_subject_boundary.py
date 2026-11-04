@@ -10,7 +10,10 @@ from intergen.interfaces.types import ToolResult
 from intergen.tests.test_glass_decision_path import _router
 
 
-OTHER_SUBJECTS = (
+PREVIOUSLY_UNCLAIMED = (
+    "Are there any printers on the network I can use?",
+    "Good evening. Can you tell me what time it is?",
+    "Is my drive out of space?",
     "What is a computer bus, in hardware terms?",
     "What is a process in an operating system?",
     "What is a script in programming?",
@@ -30,6 +33,18 @@ OTHER_SUBJECTS = (
     "what does RAM do",
     "what does a CPU do",
     "what is ram",
+    "do i got any printers hooked up",
+    "hey, could you list processes",
+    "is any of my storage nearly full?",
+    "tell me if the drive is out of space",
+    "this is driving me crazy — are there printers configured?",
+    "what is this computer named on the network",
+    "what timezone am I in?",
+    "when i look at system monitor whats all these processes running",
+    "which os is this",
+    "would you mind checking if my drive is out of space?",
+    "wut OS is this?",
+    "wut is this machine called?",
 )
 
 
@@ -51,8 +66,8 @@ def _recording_router(text):
 
 
 @pytest.mark.parametrize("method", ("route", "_route_single"))
-@pytest.mark.parametrize("text", OTHER_SUBJECTS)
-def test_unrelated_questions_keep_their_route_without_a_machine_read(method, text):
+@pytest.mark.parametrize("text", PREVIOUSLY_UNCLAIMED)
+def test_previously_unclaimed_questions_keep_their_fallback_boundary(method, text):
     router, calls = _recording_router(text)
     result = getattr(router, method)(text)
     assert result.handled

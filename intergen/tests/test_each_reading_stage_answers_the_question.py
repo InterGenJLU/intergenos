@@ -116,6 +116,16 @@ class ReadingStagesTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.router()._keyword_claim(text).intent_id, "system_info")
 
+    def test_conjugated_show_request_keeps_its_reading(self):
+        r = self.router()
+        answer = r._try_keyword_match("just shows the kernel version")
+        self.assertTrue(answer.handled)
+        self.assertEqual(r.dispatched[0].arguments, {"command": "uname -r"})
+        for text in ("it shows the kernel version", "shows the kernel version broke",
+                     RELAY + "just shows the kernel version"):
+            with self.subTest(text=text):
+                self.assertFalse(self.router()._try_keyword_match(text).handled)
+
     def test_find_out_requests_keep_the_reading_and_howtos_do_not_take_one(self):
         for text in ("find out how much disk space I have",
                      "find out what's eating all my memory",

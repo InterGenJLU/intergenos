@@ -1121,7 +1121,8 @@ _READING_STAGE_SUBJECT_RE = re.compile(
         key=len, reverse=True))
     + r"|system\s+(?:health|info|status)|" + _STATE_CACHE_SUBJECT_RE.pattern,
     re.IGNORECASE)
-_READING_REQUEST_PREFIX_RE = re.compile(r"^find(?:ing)?\s+out\s+", re.IGNORECASE)
+_READING_REQUEST_PREFIX_RE = re.compile(
+    r"^(?:find(?:ing)?\s+out|shows)\s+", re.IGNORECASE)
 
 
 def _asks_about_state(sentence: str) -> bool:
