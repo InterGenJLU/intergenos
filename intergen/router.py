@@ -1802,8 +1802,10 @@ def _is_dated_history(text: str) -> bool:
 def _asks_about_the_own_account(text: str) -> bool:
     """Whether `text`, read as the keyword stage reads it (after the normalizer),
     is a question about the person's own account that an arm of
-    intents.OWN_ACCOUNT_PATTERN closes on: the account database answers it."""
-    return own_account_arm(SemanticMatcher._normalize_input(text or "")) is not None
+    intents.OWN_ACCOUNT_PATTERN closes on, or about two or more of the arms'
+    facts (intents.names_own_account_facts): the account database answers it."""
+    asked = SemanticMatcher._normalize_input(text or "")
+    return own_account_arm(asked) is not None or names_own_account_facts(asked)
 
 
 def _first_named(text: str, checks) -> "tuple[str, str] | None":

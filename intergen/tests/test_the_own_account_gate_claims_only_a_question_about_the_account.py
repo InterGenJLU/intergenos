@@ -265,7 +265,7 @@ class AnArmClaimsOnlyTheQuestionItCloses(_Turns):
 #: it in the order asked: the sentences asked on the 9B whose run_command
 #: refusal was relayed as the answer (2026-11-04: tip 2 rows 190, 198, 220,
 #: 224 and tip 1 row 26), each shape of the elided words, the and-am-I and
-#: who-am-I pairs, the comma list and the ampersand.
+#: who-am-I pairs, the comma list, the ampersand and a closing word of when.
 TWO_ARMS = (
     ("what is my home directory and my shell?", ("home", "shell")),
     ("what is my home directory and my shell please?", ("home", "shell")),
@@ -294,6 +294,8 @@ TWO_ARMS = (
     ("what shell am I using and where is my home directory?", ("shell", "home")),
     ("where is my home directory and what shell do I use?", ("home", "shell")),
     ("am I in the wheel group and the audio group?", ("named_group", "named_group")),
+    ("what is my home directory and my shell right now?", ("home", "shell")),
+    ("what's my shell and my uid right now?", ("shell", "uid")),
 )
 #: The same asked of another place (tip 2 rows 191 and 196), each place said back.
 TWO_ARMS_ELSEWHERE = (
