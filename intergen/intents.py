@@ -215,11 +215,24 @@ OTHER_MACHINE_WORDS = (
     "pcs", "box", "boxes", "host", "hosts", "laptop", "laptops", "desktop",
     "desktops", "workstation", "workstations", "vm", "vms", "container",
     "containers", "phone", "router", "device", "devices")
+# The same holds for a service, a site or a place the person has an account
+# or a machine at ("am I in some group on github?", "what's my uid on
+# google.com?", "what's my login shell at home?"): asked of github, the
+# model answered "You are in the 128000000 group on github", and "No, you are
+# not an administrator on GitHub" (2026-11-04). A phrase that only qualifies the
+# question ("without a password", "in a shell script", "on startup") names
+# none of these, and goes on as before.
+OTHER_SERVICE_WORDS = (
+    "github", "gitlab", "bitbucket", "codeberg", "sourcehut", "aws", "azure",
+    "gcp", "google", "cloud", "dropbox", "docker", "home", "work", "school",
+    "office")
+_SITE_RE = re.compile(r"[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}")
 OWN_ACCOUNT_ELSEWHERE_PATTERN = (
     _own_account_pattern().replace(
         r")(?:\s*,?\s+(?:",
         r")\s+(?:on|in|at|of|from)\s+(?:[\w'-]+\s+){0,4}?(?:"
-        + "|".join(OTHER_MACHINE_WORDS) + r")(?:\s*,?\s+(?:", 1))
+        + "|".join(OTHER_MACHINE_WORDS + OTHER_SERVICE_WORDS) + "|" + _SITE_RE.pattern
+        + r")(?:\s*,?\s+(?:", 1))
 
 
 def names_another_machine(place: str | None) -> bool:
@@ -227,6 +240,16 @@ def names_another_machine(place: str | None) -> bool:
     place, names another machine: its last word is a machine's."""
     words = (place or "").lower().rstrip("?.!").split()
     return bool(words) and words[-1] in OTHER_MACHINE_WORDS
+
+
+def names_another_account_place(place: str | None) -> bool:
+    """Whether ``place``, a closing phrase another_place_named read as another
+    place, names a machine, a service, a site or a place the person's account
+    could be at: its last word is a machine's or a service's, or a site's
+    name ("google.com")."""
+    words = (place or "").lower().rstrip("?.!").split()
+    return bool(words) and (words[-1] in OTHER_MACHINE_WORDS + OTHER_SERVICE_WORDS
+                            or _SITE_RE.fullmatch(words[-1]) is not None)
 _OWN_ACCOUNT_RE = re.compile(OWN_ACCOUNT_PATTERN, re.IGNORECASE)
 
 

@@ -412,6 +412,41 @@ class TheOwnAccountAskedOfAnotherMachine(_Turns):
                          f"{said}.", [], []))
 
 
+#: A service, a site or a place the account could be at, each said back.
+ANOTHER_ACCOUNT_PLACE = (("on github", "on github"), ("on gitlab", "on gitlab"),
+                         ("on aws", "on aws"), ("on google.com", "on google.com"),
+                         ("in the cloud", "in the cloud"), ("at home", "at home"),
+                         ("at work", "at work"))
+#: Phrases that only qualify the question: no place, as before.
+QUALIFIERS = ("without a password", "in a shell script", "for scripting",
+              "on startup", "on login")
+
+
+class TheOwnAccountAskedOfAServiceASiteOrAPlace(_Turns):
+    """As of another machine: not this machine's to read, never a yes or a
+    no, and nothing read; a phrase that only qualifies the question names no
+    place, and the question goes on as before."""
+
+    def test_each_shape_is_answered_as_not_this_machines_to_read(self) -> None:
+        for shape, _arm_asked in SHAPES:
+            for place, said in ANOTHER_ACCOUNT_PLACE:
+                question = f"{shape} {place}?"
+                with self.subTest(question=question):
+                    result = self._cell(question)
+                    self.assertEqual(
+                        (result.text, self.dispatched, self.asked),
+                        (f"I can only read this machine, so I can't tell you that "
+                         f"{said}.", [], []))
+
+    def test_a_qualifier_names_no_place(self) -> None:
+        for shape, _arm_asked in SHAPES:
+            for qualifier in QUALIFIERS:
+                question = f"{shape} {qualifier}?"
+                with self.subTest(question=question):
+                    result = self._cell(question)
+                    self.assertNotIn("I can only read this machine", result.text or "")
+
+
 class TheTemplateAnswersOnlyTheDatabasesRecord(unittest.TestCase):
 
     RECORD = "uid=1001(guest) gid=1001(guest) groups=1001(guest),97(wheel),1002(Developers)"
