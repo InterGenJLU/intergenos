@@ -56,7 +56,7 @@ from intergen.memory import (MemoryManager, _FORGET_DECLINED, fact_cache_text,
                              fact_key)
 from intergen.interfaces.router import RouterInterface
 from intergen.interfaces.semantic import MatchResult
-from intergen.state_cache import StateCache
+from intergen.state_cache import _QUERY_TO_CACHE, StateCache
 from intergen.reference import ReferenceIndex
 from intergen import disk_usage as _disk_usage
 from intergen import tool_process
@@ -91,6 +91,7 @@ from intergen.safety import (
 )
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
 from intergen.request_frames import path_named, read_file_path, read_request_frame
+from intergen.semantic_health import _QUESTION_WORDS, _YES_NO_OPENERS
 from intergen.tool_registry import (
     CallOrigin, SearchAsk, ToolRegistry, is_search_hold,
 )
@@ -1020,6 +1021,151 @@ def _follow_up_action(text: str) -> "tuple[str | None, str | None]":
             or _IMPERATIVE_START_RE.match(text)):
         return None, None
     return verb, _ACTION_VERB_KIND[verb]
+
+
+# ── A question about the machine's state, read sentence by sentence ──────────
+# The stages that answer with a reading of this machine (the direct-answer
+# probes and the state cache) answer a QUESTION about that state. Their
+# detectors find the subject's word wherever it stands, so a statement or an
+# action that named the subject was answered with the reading: "I'm deleting
+# the old kernels now" with the running kernel's version, "My battery died
+# yesterday" with the battery level. The turn is read sentence by sentence (a
+# sentence also ends at a colon, a semicolon or a spaced dash), and a stage
+# reads only the sentences that ask about the state:
+#   - a question word or an auxiliary leads the sentence after its lead-in
+#     ("so", "ok", "if you don't mind" ...), the shapes semantic_health reads
+#     a question by; or the sentence asks for a reading ("tell me the time",
+#     "show me the open ports", "check my uptime", "I want to know my
+#     hostname", "I was wondering if you could tell me ..."); or it is the
+#     subject alone ("uptime?", "kernel version", "machine name"), what is
+#     left of it once the stage's subject words are taken out being filler;
+#   - and it asks for no act: not whether the assistant did one ("did you
+#     update it?"), no modal over a person and a verb that is not a reading
+#     ("can you update the kernel?", "should I restart it?"), no how-to ("how
+#     do I update the kernel?"), no act verb after a frame such as "possible
+#     to" or "want you to" ("is it possible to update the kernel?"; "enough
+#     free memory to open this" asks about the memory), and no "do" that is
+#     the act itself ("do the update"). (_follow_up_action reads "do I have
+#     a firewall?" as that act, so it is not the reader here.)
+# A turn that hands the assistant words to say ("Reply with exactly this one
+# sentence and nothing else: ...") asks about nothing in those words. The
+# lead-ins, the typed heads and the wraps are the person-turn corpora's own
+# (tests/demand_corpus/surface_flex_gen.py's polite, emotional and typo
+# forms among them; "mind ..." is what the input normalizer leaves of
+# "would you mind ...").
+_STATE_SENTENCE_END_RE = re.compile(
+    r"(?<=[.!?:;])\s+|\s+[—–]\s+|\s+--\s+|\n+")
+_STATE_LEAD_IN_RE = re.compile(
+    r"^(?:(?:so|and|but|ok(?:ay)?|hey|hi|hello|also|please|just|now|well|oh|"
+    r"help|ugh|yes|yeah|yep|sure|first|great|thanks|"
+    r"if\s+you\s+don'?t\s+mind|(?:would\s+you\s+)?mind|i'?m\s+kind\s+of\s+stressed)"
+    r"\b[\s,]*)+", re.IGNORECASE)
+_STATE_HEAD_TYPOS = {"wut": "what", "wat": "what", "hwo": "how"}
+_STATE_RELAY_FRAME_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:reply|respond|answer|say|repeat|write|type|echo|"
+    r"print|output)\b(?=[^:\n]*\b(?:exactly|verbatim|word\s+for\s+word|"
+    r"nothing\s+else|only|these\s+words|this\s+(?:one\s+)?sentence|"
+    r"the\s+following|after\s+me)\b)[^:\n]*:", re.IGNORECASE)
+_STATE_READING_REQUEST_RE = re.compile(
+    r"^(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?"
+    r"(?:tell(?:ing)?\s+me|show(?:ing)?(?:\s+me)?|giv(?:e|ing)\s+me"
+    r"|list(?:ing)?(?:\s+me)?|let\s+me\s+(?:know|see)|check(?:ing)?"
+    r"|look(?:ing)?\s+up|display(?:ing)?|confirm(?:ing)?|verify(?:ing)?)\b"
+    r"|^i\s+(?:want|need|would\s+like|'d\s+like)\s+to\s+(?:know|see|check|"
+    r"find\s+out)\b"
+    r"|^i\s+(?:was\s+)?wonder(?:ing|ed)?\s+(?:if|whether|what|how|which|when|"
+    r"where|who)\b", re.IGNORECASE)
+# The verbs that ask for a reading after a modal and a person ("can you tell
+# me", "can I see", "would you know").
+_STATE_READING_VERBS = frozenset(
+    "tell show give list check read see know find look have get say report "
+    "confirm".split())
+_STATE_PAST_ACT_RE = re.compile(r"^(?:did|have|has|had)\s+you\b", re.IGNORECASE)
+_STATE_DO_ACT_RE = re.compile(
+    r"^do\s+(?:the|that|this|it|a|an|some|them|those|these)\b", re.IGNORECASE)
+_STATE_HOW_TO_RE = re.compile(
+    r"^how\s+(?:do|does|did|can|could|should|would|will|shall|may|might|must)"
+    r"\s+(?:i|you|we)\b", re.IGNORECASE)
+_STATE_MODAL_PERSON_RE = re.compile(
+    r"^(?:can|could|would|will|shall|should|may|might|must)\s+(?:i|you|we)\s+"
+    r"(?:please\s+)?([a-z]+)", re.IGNORECASE)
+_STATE_ACT_VERBS = (
+    sorted({form for forms in _ACTION_VERB_FORMS.values() for form in forms}
+           - {"do", "doing", "did", "does", "done"})
+    + ["change", "delete", "fix", "set", "close", "block", "shut", "kill",
+       "allow", "deny", "unblock", "forward", "configure", "encrypt", "decrypt",
+       "reboot", "reset", "rename", "clean", "wipe", "erase", "turn"])
+_STATE_TO_ACT_RE = re.compile(
+    r"\b(?:possible|able|going|want|wants|wanted|need|needs|needed|have|has|"
+    r"had|trying|try|plan|planning|ready|safe|okay|ok|fine|time|how|supposed|"
+    r"allowed|best|better|way|easy|hard|you|me)\s+to\s+(?:"
+    + "|".join(sorted(_STATE_ACT_VERBS, key=len, reverse=True)) + r")\b",
+    re.IGNORECASE)
+# What may stand beside the subject's words in a terse ask: a determiner, a
+# word that only qualifies the reading, a courtesy or a hurry.
+_STATE_TERSE_FILLER = frozenset(
+    "my the this your our current version info information status details "
+    "level usage name architecture model card cards device devices drive "
+    "drives stuff thing things please now right rn again and i'm im in a "
+    "hurry quick quickly real".split())
+# The state cache's subject words, as its lookup finds them (a substring).
+_STATE_CACHE_SUBJECT_RE = re.compile("|".join(
+    re.escape(kw) for kw in sorted(
+        {kw for kws in _QUERY_TO_CACHE.values() for kw in kws},
+        key=len, reverse=True)), re.IGNORECASE)
+
+
+def _asks_about_state(sentence: str) -> bool:
+    """True when one sentence, its lead-in already set aside, asks about the
+    machine's state in a question or request form (the block above)."""
+    low = (sentence or "").strip().lower().replace("’", "'")
+    words = low.split()
+    if not words:
+        return False
+    head = re.sub(r"[^a-z']", "", words[0]).split("'")[0]
+    head = _STATE_HEAD_TYPOS.get(head, head)
+    if head.endswith("s") and head[:-1] in _QUESTION_WORDS:
+        head = head[:-1]  # "whats", "hows" typed without the apostrophe
+    if not (head in _QUESTION_WORDS or head in ("any", "anything")
+            or re.sub(r"[^a-z]", "", words[0]) in _YES_NO_OPENERS
+            or _STATE_READING_REQUEST_RE.match(low)):
+        return False
+    if (_STATE_PAST_ACT_RE.match(low) or _STATE_HOW_TO_RE.match(low)
+            or _STATE_DO_ACT_RE.match(low)):
+        return False
+    modal = _STATE_MODAL_PERSON_RE.match(low)
+    if (modal is not None and modal.group(1) not in _STATE_READING_VERBS
+            and modal.group(1) not in _QUESTION_WORDS):
+        return False
+    return not _STATE_TO_ACT_RE.search(low)
+
+
+def _terse_ask(sentence: str, subject: "re.Pattern") -> bool:
+    """True when the sentence is the subject alone: the subject's words are in
+    it and every word left once they are taken out is filler."""
+    low = (sentence or "").lower().replace("’", "'")
+    if not subject.search(low):
+        return False
+    rest = re.findall(r"[a-z']+", subject.sub(" ", low))
+    return all(w in _STATE_TERSE_FILLER for w in rest)
+
+
+def _state_question(text: str, subject: "re.Pattern | None" = None) -> str:
+    """The sentences of a turn that ask about the machine's state, joined, or
+    "" when none does. A reading stage looks for its subject in these alone;
+    given the stage's subject pattern, a sentence that is the subject alone
+    asks too."""
+    t = (text or "").strip()
+    if not t or _STATE_RELAY_FRAME_RE.match(t):
+        return ""
+    asks = []
+    for sentence in _STATE_SENTENCE_END_RE.split(t):
+        s = sentence.strip()
+        bare = _STATE_LEAD_IN_RE.sub("", s).strip()
+        if bare and (_asks_about_state(bare)
+                     or (subject is not None and _terse_ask(bare, subject))):
+            asks.append(s)
+    return " ".join(asks)
 
 
 _BARE_NAME_RE = re.compile(r"^[a-z0-9][\w.+-]*$")
@@ -6782,7 +6928,11 @@ class ConversationRouter(RouterInterface):
         machine (_another_place_direct), and otherwise it goes where any other
         sentence goes. Not delivered (``deliver`` False), an answer is only
         composed (_direct_answer_result), and another place's question is
-        never read here."""
+        never read here.
+
+        A probe answers only a sentence that asks about the state
+        (_state_question): "My battery died yesterday" names the battery and
+        asks for no reading of it."""
         text = user_input or ""
         action_place = self._action_place("run_command", text)
         if (action_place is not None
@@ -6828,7 +6978,7 @@ class ConversationRouter(RouterInterface):
                     "date_time", "local", t0, deliver=deliver,
                     linkage=AnswerLinkage(kind="code", renderer="clock"))
             return None if deliver else _NO_READING
-        if _DA_BATTERY_RE.search(text):
+        if _DA_BATTERY_RE.search(_state_question(text, _DA_BATTERY_RE)):
             state = self._read_battery_state()
             if state == "no-battery":
                 return self._direct_answer_result(
@@ -6892,7 +7042,7 @@ class ConversationRouter(RouterInterface):
                     linkage=AnswerLinkage(kind="code", renderer="disk_usage_probe"),
                     deliver=deliver)
         for intent, detector, command, render in _DA_LOCAL_PROBES:
-            if not detector.search(text):
+            if not detector.search(_state_question(text, detector)):
                 continue
             if not _readonly_command_available(command):
                 glass.emit("decision", "direct_answer", detail={
@@ -6961,17 +7111,19 @@ class ConversationRouter(RouterInterface):
         from an unprivileged reading of this machine (see the readings' block
         above _da_render_time). An instruction ("close the open ports") is not
         a question about state and is declined here; a reading that cannot be
-        taken declines too, rather than guess."""
+        taken declines too, rather than guess. A reading answers only a
+        sentence that asks about the state (_state_question): "I closed the
+        listening ports" asks for no reading of them."""
         if _DA_POSTURE_INSTRUCTION_RE.search(text):
             return None
-        if _DA_PRIVACY_RE.search(text):
+        if _DA_PRIVACY_RE.search(_state_question(text, _DA_PRIVACY_RE)):
             return self._direct_answer_result(
                 text, self._privacy_answer(), "privacy", "local", t0,
                 # Composed in code from the live registry, the served model's
                 # name, the configured providers and the dispatch mode.
                 linkage=AnswerLinkage(kind="code", renderer="privacy_facts"),
                 deliver=deliver)
-        if _DA_POSTURE_RE.search(text):
+        if _DA_POSTURE_RE.search(_state_question(text, _DA_POSTURE_RE)):
             readings = [
                 _posture_secure_boot(),
                 self._posture_encrypted_root(),
@@ -7000,7 +7152,7 @@ class ConversationRouter(RouterInterface):
             ("pending_updates", _DA_UPDATES_RE, _posture_pending_updates, "code"),
         )
         for intent, detector, read, kind in probes:
-            if not detector.search(text):
+            if not detector.search(_state_question(text, detector)):
                 continue
             answer = read()
             if not answer:
@@ -9927,7 +10079,9 @@ class ConversationRouter(RouterInterface):
         answers, never a system-fact cache, which keys on the bare noun and
         answered such a question with the running kernel's version (measured
         2026-09-15). The live-state reading ("what kernel am I running") is
-        unaffected.
+        unaffected. Refused too when no sentence of the turn asks about the
+        state (_state_question): "I'm deleting the old kernels now" names the
+        kernel and asks for no reading of it.
         """
         if not self._state_cache or has_safety_trigger or route_compound_whole:
             return False
@@ -9935,7 +10089,7 @@ class ConversationRouter(RouterInterface):
             return False
         if self._is_system_noun_teach(user_input) or _general_reading_question(user_input):
             return False
-        return True
+        return bool(_state_question(user_input, _STATE_CACHE_SUBJECT_RE))
 
     def _try_state_cache(self, user_input: str, t0: float) -> RouteResult | None:
         """Answer a single-value system-state question from the state cache.
@@ -9952,8 +10106,13 @@ class ConversationRouter(RouterInterface):
         memory index event for the turn (the "a completed turn produces no
         index event" observation of the 2026-09-04 evaluation, for this
         disposition; the browser server's own write-back hid it there).
+
+        The cache is looked up in the sentences that ask about the state, and
+        the template reads them, so a statement beside the question ("I just
+        got back. What's the kernel?") lends the lookup no subject.
         """
-        cached = self._state_cache.lookup_for_query(user_input)
+        asked = _state_question(user_input, _STATE_CACHE_SUBJECT_RE)
+        cached = self._state_cache.lookup_for_query(asked) if asked else None
         if not cached or "\n" in cached.strip():
             return None
         linkage = from_cache = AnswerLinkage(kind="cache", renderer="template")
@@ -9978,7 +10137,7 @@ class ConversationRouter(RouterInterface):
             # (hostname / uname / uptime / date …), so it declares that
             # provenance rather than leaning on the parameter default.
             response = self._template_synthesis(
-                user_input, cached, self._SHELL_OUTPUT_TOOL)
+                asked, cached, self._SHELL_OUTPUT_TOOL)
         if not response:
             return None
         self._won("cache", single_value=True)
