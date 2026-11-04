@@ -1980,6 +1980,17 @@ def _first_named(text: str, checks) -> "tuple[str, str] | None":
     return None
 
 
+def _destructive_barrier(text: str) -> "tuple[str, str] | None":
+    """Which of the two deterministic destructive barriers holds for ``text``
+    (_first_named's answer), asked where the router declines a destructive
+    request and where the keyword stage leaves a package act to that decline.
+    The two are named at the call, so a case that stands in for either reaches
+    both places."""
+    return _first_named(text, (
+        ("is_destructive_execution", is_destructive_execution),
+        ("is_destructive_intent", is_destructive_intent)))
+
+
 # ── Does the REQUEST exceed what this tier can do? ──────────────────────────
 #
 # WHY THIS EXISTS. Whether a person was offered a larger model used to depend on
@@ -5975,9 +5986,7 @@ class ConversationRouter(RouterInterface):
         # For a security-only OS, NL destructive intent must not rest on model
         # judgment alone.
         _s = time.monotonic()
-        _barrier = _first_named(user_input, (
-            ("is_destructive_execution", is_destructive_execution),
-            ("is_destructive_intent", is_destructive_intent)))
+        _barrier = _destructive_barrier(user_input)
         # A package's removal is the package route's, whatever place it names
         # as the one the package leaves: "Can you help me remove Audacity from
         # the system?" read "the system" as the removal's object, and declined
@@ -9679,6 +9688,19 @@ class ConversationRouter(RouterInterface):
         """
         if match is None:
             match = self._keyword_claim(user_input)
+            # A PACKAGE ACT THE DESTRUCTIVE BARRIER FIRES ON IS THE BARRIER'S.
+            # This stage runs before the barrier, so claimed here "uninstall
+            # tmux and format the drive" was carded for tmux and the drive
+            # never declined, "remove /etc from the system" was carded as a
+            # package, and a request frame ("can you help me remove tmux and
+            # wipe the disk?") would have carried the same past it. Left
+            # unclaimed, the barrier reads the whole request: a package the
+            # index holds, with nothing high-stakes named beside it, it carries
+            # to the package route itself (this method, with its claim); the
+            # rest it declines.
+            if (match.tool_name == "manage_packages"
+                    and _destructive_barrier(user_input) is not None):
+                return RouteResult(handled=False, decline_reason="no_intent")
         if match.intent_id is None:
             return RouteResult(handled=False, decline_reason="no_intent")
 
