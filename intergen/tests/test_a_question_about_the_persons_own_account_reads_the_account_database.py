@@ -278,11 +278,18 @@ class TheAnswerWordsReadTheRecord(unittest.TestCase):
 class WhatIsNotTheClassStaysOutOfIt(_Case):
 
     def test_a_how_to_is_still_taught(self) -> None:
-        for question in ("how do I add a user to a group?", "how do I change my shell?"):
+        # The taught text is the how-to for the question, read on the fixture
+        # embedder (none): a real embedder ranks the corpus by its own scores.
+        for question, taught, not_taught in (
+                ("how do I add a user to a group?", "usermod -aG", "chsh"),
+                ("how do I change my shell?", "chsh -s", "chmod +x")):
             with self.subTest(question=question):
                 r = self._router()
-                self.assertEqual(self._turn(r, question).source, "explain")
+                result = self._turn(r, question)
+                self.assertEqual(result.source, "explain")
                 self.assertEqual(self.dispatched, [])
+                self.assertIn(taught, result.text or "")
+                self.assertNotIn(not_taught, result.text or "")
 
     def test_a_question_in_general_reads_no_account(self) -> None:
         for question in ("what is a shell?", "what groups are there on this system?",

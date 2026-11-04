@@ -141,6 +141,18 @@
     "requires": []
   },
   {
+    "id": "user-how-do-i-change-my-login-shell",
+    "domain": "users",
+    "triggers": [
+      "how do I change my shell",
+      "how do I change my login shell",
+      "how do I change my default shell"
+    ],
+    "answer": "Your login shell is the last field of your line in the account database, `/etc/passwd`. Change your own with `chsh`, which asks for your password; the new shell must be one of the login shells listed in `/etc/shells`:\n```\ncat /etc/shells                 # the login shells this machine allows\nchsh -s /bin/bash               # your own login shell\nsudo chsh -s /bin/bash <name>   # another user's (needs sudo)\n```\nThe new shell starts the next time you log in.",
+    "doc_source": "packages/core/shadow/build.sh; packages/core/intergenos-base-files/files/etc/shells",
+    "requires": []
+  },
+  {
     "id": "user-how-do-i-change-file-permissions",
     "domain": "users",
     "triggers": [
