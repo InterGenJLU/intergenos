@@ -129,7 +129,7 @@ def test_a_description_that_cannot_be_computed_is_never_asked_first(
     ("run_command", {"command": "cp ~/notes.txt /tmp/t && cat /tmp/t"},
      "shell_refused"),
     ("run_command", {"command": "cat 'unbalanced"}, "invalid_arguments"),
-    ("run_command", {"command": "cat /tmp/igosc-note"}, "private_tmp"),
+    ("run_command", {"command": "cat /tmp/a-note"}, "private_tmp"),
     ("write_file", {"path": "notes.txt", "content": "x"}, "invalid_arguments"),
     ("web_search", {"query": "weather in Dallas"}, reg_mod.SEARCH_NOT_ASKED),
 ], ids=["unknown tool", "validation", "blocked", "shell construct",
