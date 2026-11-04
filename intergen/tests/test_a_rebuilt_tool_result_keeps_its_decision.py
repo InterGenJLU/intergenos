@@ -10,15 +10,18 @@ left at their defaults. Nothing called it, and a path that would hide a
 refusal is removed rather than left to be wired in.
 
 What is pinned here: the compressor is gone, and every ToolResult the tree
-builds from another result's or call's fields names its decision fields
+builds from another result's or call's fields names all its decision fields
 itself; the reading finds the compressor's own shape.
 """
 
 from __future__ import annotations
 
 import ast
+import itertools
 import pathlib
+import tempfile
 import unittest
+from unittest import mock
 
 import intergen
 
@@ -83,8 +86,33 @@ class TheDeadCompressorIsGoneTests(unittest.TestCase):
             read += 1
             for line, keywords in _rebuilds(path.read_text(encoding="utf-8")):
                 with self.subTest(f"{rel}:{line}"):
-                    self.assertTrue(keywords & DECISION_FIELDS, sorted(keywords))
+                    self.assertTrue(DECISION_FIELDS <= keywords,
+                                    sorted(DECISION_FIELDS - keywords))
         self.assertGreater(read, 100)  # the tree's modules, not an empty glob
+
+    def test_the_census_rejects_every_incomplete_field_subset(self):
+        fields = sorted(DECISION_FIELDS)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            # Exercise the actual census, including its nonempty-tree check.
+            for index in range(101):
+                (root / f"module_{index}.py").write_text("", encoding="utf-8")
+            for size in range(len(fields) + 1):
+                for copied in itertools.combinations(fields, size):
+                    arguments = ", ".join(f"{name}=result.{name}" for name in copied)
+                    source = ("def rebuild(result):\n"
+                              "    return ToolResult(call_id=result.call_id, "
+                              "content=result.content"
+                              + (", " + arguments if arguments else "") + ")\n")
+                    (root / "rebuild.py").write_text(source, encoding="utf-8")
+                    result = unittest.TestResult()
+                    case = type(self)("test_every_rebuild_names_its_decision")
+                    with mock.patch(__name__ + ".ROOT", root):
+                        case.run(result)
+                    with self.subTest(copied=copied):
+                        self.assertFalse(result.errors)
+                        self.assertEqual(result.wasSuccessful(),
+                                         set(copied) == DECISION_FIELDS)
 
 
 if __name__ == "__main__":
