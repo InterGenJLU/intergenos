@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
 """A call that names one of the assistant's own credential files is refused as
 that, whatever else the call carries.
 
