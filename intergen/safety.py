@@ -3449,22 +3449,29 @@ def _simple_command_parts(command: str) -> list[str]:
     parts = []
     start = i = 0
     quote = None
+    redirect = False
     while i < len(command):
         char = command[i]
         if char == "\\" and quote != "'":
+            redirect = False
             i += 2
             continue
         if quote:
+            redirect = False
             if char == quote:
                 quote = None
         elif char in "\"'":
             quote = char
+            redirect = False
         else:
             separator = _SEGMENT_SPLIT_RE.match(command, i)
-            if separator:
+            # The pipe in >| is the clobber redirection, not a pipeline.
+            if separator and not (redirect and separator.group(0) == "|"):
                 parts.append(command[start:i].strip())
                 start = i = separator.end()
+                redirect = False
                 continue
+            redirect = char == ">"
         i += 1
     parts.append(command[start:].strip())
     return parts
@@ -6158,6 +6165,12 @@ def _before_closing_delimiter(text: str) -> str:
             quote = char
         elif char in pairs:
             stack.append(pairs[char])
+        elif char == ">":
+            # A shell redirection stays with this command, including every
+            # argument after its target. Only a paired placeholder consumes
+            # this character as a closing delimiter.
+            if stack and stack[-1] == char:
+                stack.pop()
         elif char in closers:
             if not stack or stack[-1] != char:
                 return text[:i]
@@ -6244,7 +6257,8 @@ _SPAN_COMMAND_RE = re.compile(_LINE_LEAD_RE.pattern, re.IGNORECASE)
 # the invented `--no-interactive` was ever looked at. A placeholder is not a
 # claim about a specific command, but the tokens AROUND it still are.
 _COMMAND_TOKEN_RE = re.compile(
-    r"^(?:[-\w](?:[\w.\-/=:@+]*[\w\-/=@+])?|<[^<>\s]+>|\{[^{}\s]+\}|\.{3}|…)$")
+    r"^(?:[-/\w](?:[\w.\-/=:@+]*[\w\-/=@+])?|<[^<>\s]+>|\{[^{}\s]+\}|"
+    r"[0-9]*(?:>>?|<<-?|<|<>|>\||[<>]&[0-9-]+)|&>>?|\.{3}|…)$")
 _MAX_COMMAND_TOKENS = 6
 # Words that open a sentence about a tool and are never a subcommand of one.
 _PROSE_OPENERS = frozenset({

@@ -91,6 +91,25 @@ class TrailingProse(unittest.TestCase):
 
 
 class SeparatedCommands(unittest.TestCase):
+    def test_redirections_keep_later_options_in_the_same_command(self):
+        commands = ("pkm sync", "forge --dry-run", "intergen status",
+                    "igos-game-window-density show")
+        redirects = ("> /tmp/output", ">> /tmp/output", "1> /tmp/output",
+                     "2> /tmp/output", "&> /tmp/output", "2>&1",
+                     "< /tmp/input", "<> /tmp/output", ">| /tmp/output")
+        for command in commands:
+            for redirect in redirects:
+                for _, form in SHAPES:
+                    for prefix in PREFIXES:
+                        text = form.format(f"{prefix}{command} {redirect} --frobnicate")
+                        with self.subTest(text=text):
+                            self.assertEqual(safety.screen_capability_claim(text)[0],
+                                             "violation")
+
+    def test_an_escaped_redirect_before_a_pipe_keeps_the_real_separator(self):
+        self.assertEqual(safety.screen_capability_claim(
+            "Run `echo \\> | pkm frobnicate`."), ("violation", "pkm frobnicate"))
+
     def test_a_prose_lead_does_not_reach_a_later_sentence(self):
         text = ("Applications use helper packages. Follow the license prompt; "
                 "pkm does not accept the license on your behalf.")
@@ -147,7 +166,7 @@ class ClosingDelimiters(unittest.TestCase):
         real = ("pkm sync", "forge --dry-run", "intergen status",
                 "igos-game-window-density show")
         for command in real:
-            for delimiter in (")", "]", "}", ">", "”", "’", "»"):
+            for delimiter in (")", "]", "}", "”", "’", "»"):
                 for form in ("Use {}", "Run `{}`.", "{}", "```sh\n{}\n```"):
                     text = form.format(command + delimiter)
                     with self.subTest(text=text):
@@ -159,7 +178,7 @@ class ClosingDelimiters(unittest.TestCase):
     def test_the_same_boundary_keeps_invented_commands_visible(self):
         for tool in ("pkm", "forge", "intergen", "igos-game-window-density"):
             command = tool + " frobnicate"
-            for delimiter in (")", "]", "}", ">", "”", "’", "»"):
+            for delimiter in (")", "]", "}", "”", "’", "»"):
                 for form in ("Use {}", "Run `{}`.", "{}", "```sh\n{}\n```"):
                     text = form.format(command + delimiter)
                     with self.subTest(text=text):
