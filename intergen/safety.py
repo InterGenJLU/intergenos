@@ -4796,10 +4796,31 @@ _LISTING_HOWTO_RE = re.compile(
     r"\b(?:run|type|use|lists?|shows?|to\s+(?:see|list|check|find))\b|"
     r"\bcommand\b|`", re.IGNORECASE)
 _LISTING_ITEM_RE = re.compile(r"[a-z0-9][a-z0-9+._@-]{1,60}")
+# pkm's listings (pkm/cli.py _print_pkg_entry): an entry line is four spaces,
+# the name, two spaces, the version (a download helper's carries its payload's,
+# "1.0-8 (payload 156.0.8078.47-1)"), then [tier] and a status; the description
+# follows, indented eight. A package is held where its output says it is
+# installed: an entry of the installed list, a search result marked
+# [installed], a pkm info report. The available list, a search result not so
+# marked, a download helper whose application has not been fetched ("(available
+# — run: pkm install chrome)", "payload: not installed") and an info report of
+# a package "available, not installed" list what this machine does not have —
+# read as held, they founded the available list's 1,146 entries, a search's
+# result not installed and two info reports of packages not installed, while
+# the installed list's four download helpers and a search's three installed
+# results went unread (2026-11-04). Any of these is pkm's record of the
+# package, which an availability statement repeats.
+_LISTED_PACKAGE_SECTION_RE = re.compile(
+    r"^ {2}(?:(?P<installed>Installed packages \(\d+\))|(?P<search>Search "
+    r"results for .* \(\d+ matches\))|Available packages \(\d+\)):$")
 _LISTED_PACKAGE_ENTRY_RE = re.compile(
-    r"^ {2,6}([A-Za-z0-9][\w+.@-]*) {2,}\S+ {2,}\[[\w-]+\]\s*$", re.MULTILINE)
+    r"^ {4}(?P<name>[A-Za-z0-9][\w+.@-]*) {2}\S+(?: \(payload [^)]*\))?"
+    r"(?: {2}\[[\w-]+\])?(?P<status>(?: {2}\S.*)?)$")
 _LISTED_INFO_NAME_RE = re.compile(
     r"^\s*={3,}\s*\n\s*([A-Za-z0-9][\w+.@-]*) \S+\s*\n\s*={3,}\s*$", re.MULTILINE)
+_LISTED_INFO_NOT_INSTALLED_RE = re.compile(
+    r"^\s*(?:status\s*:\s*available, not installed|payload\s*:\s*not installed)\b",
+    re.MULTILINE)
 _LISTED_UNIT_FILE_RE = re.compile(
     r"^\s*([\w@:.\\-]+\.(?:service|socket|timer|mount|target|path|slice|scope))"
     r"\s+(?:enabled|disabled|static|masked|indirect|generated|transient|alias|"
@@ -4810,17 +4831,46 @@ _UNIT_LIST_LOAD_STATES = frozenset(("loaded", "not-found", "bad-setting",
                                     "error", "masked"))
 
 
+def _pkm_packages(text: str) -> "tuple[set[str], set[str]]":
+    """(the packages a pkm output reads, the ones it lists as installed here),
+    lower-cased."""
+    read: "set[str]" = set()
+    installed: "set[str]" = set()
+    section = None
+    for line in text.splitlines():
+        header = _LISTED_PACKAGE_SECTION_RE.match(line)
+        if header:
+            section = header.lastgroup or "available"
+            continue
+        entry = _LISTED_PACKAGE_ENTRY_RE.match(line)
+        if entry and section:
+            name, status = entry.group("name").lower(), entry.group("status")
+            read.add(name)
+            if ((section == "installed" and "(available" not in status)
+                    or (section == "search" and "[installed]" in status)):
+                installed.add(name)
+        elif not line.startswith(" " * 8):
+            section = None
+    reports = list(_LISTED_INFO_NAME_RE.finditer(text))
+    for i, report in enumerate(reports):
+        name = report.group(1).lower()
+        read.add(name)
+        end = reports[i + 1].start() if i + 1 < len(reports) else len(text)
+        if not _LISTED_INFO_NOT_INSTALLED_RE.search(text, report.end(), end):
+            installed.add(name)
+    return read, installed
+
+
 def _listed_items_held(context) -> "tuple[frozenset[str], frozenset[str]]":
     """(the packages, the units) the context's outputs list in their own item
-    field, lower-cased. The person's message, the context's last text, is a
-    report and lists nothing."""
+    field, a package only where its output says it is installed, lower-cased.
+    The person's message, the context's last text, is a report and lists
+    nothing."""
     texts = [c for c in tuple(context or ())[:-1] if isinstance(c, str)]
     packages: "set[str]" = set()
     units: "set[str]" = set()
     for text in texts:
-        packages.update(m.group(1).lower()
-                        for rx in (_LISTED_PACKAGE_ENTRY_RE, _LISTED_INFO_NAME_RE)
-                        for m in rx.finditer(text))
+        packages.update(_pkm_packages(text)[1])
         units.update(m.group(1).lower()
                      for rx in (_LISTED_UNIT_FILE_RE, _LISTED_STATUS_HEADER_RE)
                      for m in rx.finditer(text))
@@ -4993,9 +5043,9 @@ def _statement_backed(kind: str, name: str | None, clause: str, context) -> bool
     if kind == "install":
         # pkm's own record of the package, or a sentence of the grounding that
         # states its packaging: the answer then repeats what it was given.
-        held, _ = _listed_items_held(context)
+        read = {p for o in outputs for p in _pkm_packages(o)[0]}
         named = re.compile(r"\b" + re.escape(name or "") + r"\b", re.IGNORECASE)
-        return bool(name) and (name in held or any(
+        return bool(name) and (name in read or any(
             f"package '{name}'" in o.lower() for o in outputs) or any(
             named.search(s) and _STATEMENT_STATES["install"].search(s)
             for o in outputs for s in re.split(r"(?<=[.!?])\s+|\n+", o)))

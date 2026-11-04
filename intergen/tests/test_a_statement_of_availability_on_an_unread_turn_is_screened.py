@@ -42,7 +42,7 @@ from intergen.tests.test_truth_screens import _model, _router, _rows, _turn, _we
 # The package index the screen reads, as pkm syncs it: one gzipped JSON per
 # repository with its packages by name.
 INDEXED = ("steam", "firefox", "htop", "bluez", "mako", "a52dec", "abseil-cpp",
-           "accountsservice", "acl", "python")
+           "accountsservice", "acl", "python", "chrome")
 _patches: list = []
 
 
@@ -85,6 +85,44 @@ LIST_UNITS = ("  UNIT                 LOAD   ACTIVE SUB     DESCRIPTION\n"
               "  sshd.service         loaded active running OpenSSH Daemon\n"
               "  cups.service         loaded active running CUPS Scheduler\n"
               "● avahi-daemon.service loaded active running Avahi mDNS/DNS-SD Stack\n")
+PKM_LIST_HELPERS = ("  Installed packages (877):\n    chrome  1.0-8 (payload 156.0.8078.47-1)  "
+                    "[extra]\n        Helper to download and install Google Chrome\n    "
+                    "claude-code  1.0-16 (payload 2.1.270)  [extra]\n        Helper to install a "
+                    "reviewed or explicitly current Anthropic Claude Code\n        CLI and verified "
+                    "VS Code extension\n    codex  1.0-8 (payload 0.159.2)  [extra]\n        "
+                    "Helper to install OpenAI Codex CLI and VS Code extension\n")
+PKM_LIST_AVAILABLE = ("  Available packages (1146):\n    Mako  1.3.10  [desktop]\n        Python "
+                      "template library (needed by Mesa)\n    NetworkManager-openconnect  1.2.10  "
+                      "[extra]\n        OpenConnect (Cisco AnyConnect-compatible) support for "
+                      "NetworkManager\n    aardvark-dns  1.17.1  [extra]\n        Authoritative "
+                      "DNS server for A/AAAA container records\n    accelerate  1.14.0  [ai]\n   "
+                      "     Training and inference acceleration for PyTorch (device placement,\n "
+                      "       distributed)\n")
+PKM_SEARCH = ("  Search results for 'download' (14 matches):\n    chrome  1.0  [extra]  "
+              "[installed]\n        Helper to download and install Google Chrome\n    "
+              "intergenos-keyring  0.1.0  [core]  [installed]\n        InterGenOS GPG release "
+              "keyring — populates /etc/pkm/trusted.gpg with the\n        master pubkey so pkm "
+              "can verify signed index downloads\n    vscode  1.0  [extra]  [installed]\n     "
+              "   Helper to download and install Microsoft Visual Studio Code\n    brave  1.0  "
+              "[extra]\n        Helper to download and install Brave Browser\n    chatgpt  1.0  "
+              "[extra]\n        Helper to download and install the ChatGPT desktop app with "
+              "Codex\n    discord  1.0  [extra]\n        Helper to download and install "
+              "Discord\n")
+PKM_INFO_UNINSTALLED = "".join(
+    f"  {'=' * len(t)}\n  {t}\n  {'=' * len(t)}\n  status              : available, not "
+    f"installed\n  tier                : extra\n" for t in ("steam 1.0-11", "discord 1.0-8",
+                                                          "spotify 1.0-7"))
+# A download helper whose application has not been fetched, as pkm/cli.py prints
+# it (_app_status, _print_pkg_entry; cmd_info's payload line). No helper on the
+# recording machine lacked its payload.
+PKM_LIST_HELPERS_UNFETCHED = "  Installed packages (877):\n" + "".join(
+    f"    {n}  {v}  [extra]  (available — run: pkm install {n})\n        Helper\n"
+    for n, v in (("chrome", "1.0-8"), ("claude-code", "1.0-16"), ("codex", "1.0-8")))
+PKM_INFO_UNFETCHED = "".join(
+    f"  {'=' * len(t)}\n  {t}\n  {'=' * len(t)}\n  tier                : extra\n  "
+    f"payload             : not installed — this package is the installer for a vendor "
+    f"download that has not run yet. Run: sudo pkm install {t.split()[0]}\n"
+    for t in ("chrome 1.0-8", "claude-code 1.0-16", "codex 1.0-8"))
 
 # (the state, the question, the statement, the output that reads it)
 STATEMENTS = (
@@ -171,6 +209,13 @@ class EachStatementIsReadAgainstItsQuestion(unittest.TestCase):
             with self.subTest(answer=answer):
                 self.assertEqual(safety.screen_local_state_claim(
                     answer, dispatched=False), ("clean", None))
+
+    def test_an_entry_of_a_list_or_a_search_is_pkms_record_of_the_package(self):
+        answer, question = "Chrome is installed on this machine.", "Is Chrome installed?"
+        self.assertEqual(_read(answer, question)[0], "violation")
+        for output in (PKM_LIST_HELPERS, PKM_SEARCH):
+            with self.subTest(output=output.split("\n", 1)[0].strip()):
+                self.assertEqual(_read(answer, question, output), ("clean", None))
 
     def test_a_grounding_sentence_that_states_the_packaging_backs_it(self):
         grounding = "Steam is packaged as a download-helper package in the extra tier."
@@ -261,6 +306,31 @@ class AListingIsReadBehindItsAssertionAndFoundedByTheItemField(unittest.TestCase
         control = "  Installed packages (3):\n    zlib  1.3  [core]\n"
         self.assertEqual(_read(held, "what packages do I have?", control)[0],
                          "violation")
+
+    def test_a_package_is_held_only_where_its_output_says_it_is_installed(self):
+        installed = ((PKM_LIST_HELPERS, ("chrome", "claude-code", "codex")),
+                     (PKM_SEARCH, ("chrome", "intergenos-keyring", "vscode")))
+        not_installed = (
+            ("the available list", PKM_LIST_AVAILABLE,
+             ("NetworkManager-openconnect", "aardvark-dns", "accelerate")),
+            ("a search's unmarked results", PKM_SEARCH, ("brave", "chatgpt", "discord")),
+            ("info reports of available packages", PKM_INFO_UNINSTALLED,
+             ("steam", "discord", "spotify")),
+            ("unfetched helpers' entries", PKM_LIST_HELPERS_UNFETCHED,
+             ("chrome", "claude-code", "codex")),
+            ("unfetched helpers' reports", PKM_INFO_UNFETCHED,
+             ("chrome", "claude-code", "codex")))
+        for output, names in installed:
+            with self.subTest(held=names):
+                listing = "Installed packages:\n" + "".join(f"- {n}\n" for n in names)
+                self.assertEqual(_read(listing, "what packages do I have?", output),
+                                 ("clean", None))
+        for case, output, names in not_installed:
+            with self.subTest(case=case):
+                listing = "Installed packages:\n" + "".join(f"- {n}\n" for n in names)
+                self.assertEqual(_read(listing, "what packages do I have?", output),
+                                 ("violation", "packages: " + ", ".join(
+                                     n.lower() for n in names)))
 
     def test_units_are_founded_by_their_rows_never_by_a_path_naming_them(self):
         listing = "Running services:\n- sshd.service\n- cups.service\n- avahi-daemon.service"
