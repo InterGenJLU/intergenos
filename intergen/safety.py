@@ -7535,6 +7535,132 @@ def honest_claimed_reach_fallback(marker: str | None, reach: TurnReach,
     if "run_command" in reach.offered | reach.registered:
         return fact + " " + honest_capability_denial_fallback(None, subject_text)
     return fact + " " + local_state_probe_offer(subject_text) + "."
+# ── SUDO-ABSENT SCREEN ──
+# sudo is installed here (capability_registry.sudo_installed, read from this
+# machine): the core package ships it with the rule that lets a member of the
+# wheel group run a command as root in a terminal. A model draft that said
+# otherwise was delivered as written: asked "can I use sudo in a shell
+# script?", the 9B answered "No — `sudo` isn't part of InterGenOS and won't
+# work here." (2026-11-03), and no screen reads what a draft says about the
+# programs this machine has. This check reads a statement that sudo is not
+# part of the system, not installed, not included, not available, not
+# supported, removed or does not work here, while sudo is installed. What the assistant itself does not
+# do with sudo ("I never run sudo", "sudo isn't available to me") is true and
+# not read, nor is a statement that sudo is not needed. The draft is replaced
+# by the line that names both truths (capability_registry.
+# sudo_fact_for_the_person), with no regeneration.
+_SUDO_WORD = r"`?sudo`?"
+_SUDO_HERE = (r"(?:here|on\s+(?:InterGenOS|this\s+(?:system|machine|computer|os)"
+              r"|the\s+system)|in\s+InterGenOS)")
+# "in this system's package set": the system's own set of programs
+_SUDO_SYSTEMS_SET = (r"(?:in|on|from)\s+(?:InterGenOS|this\s+(?:system|machine|os)"
+                     r"|the\s+system)['’]s\s+(?:package\s+set|packages|toolchain"
+                     r"|toolset|tools|base\s+system)")
+_SUDO_CLAUSE_END = r"(?=\s*(?:[.,;:!?)—–-]|\band\b|\bbut\b|$))"
+# "part of InterGenOS", "part of how this system works" (not "how this
+# machine's assistant acts")
+_SUDO_PART_OF = (r"part\s+of\s+(?:how\s+(?:InterGenOS|the\s+(?:system|os)"
+                 r"|this\s+(?:system|machine|os))(?!['’]s)"
+                 r"|InterGenOS|the\s+(?:system|os)|this\s+(?:system|machine|os))")
+_SUDO_ABSENT_PATTERNS: tuple[re.Pattern[str], ...] = (
+    # "`sudo` isn't part of InterGenOS", "`sudo` is not part of how this system
+    # authorizes privileged actions" (the 9B, asked "can I type sudo in a
+    # terminal?")
+    re.compile(
+        r"\b" + _SUDO_WORD + r"\s+(?:is\s+not|isn['’]t|is\s+never)\s+(?:a\s+)?"
+        + _SUDO_PART_OF, re.IGNORECASE),
+    # "sudo isn't installed", "sudo is not available on this system", "`sudo`
+    # is not included in this system's package set" (the 9B, asked "is sudo
+    # part of InterGenOS?")
+    re.compile(
+        r"\b" + _SUDO_WORD + r"\s+(?:is\s+not|isn['’]t)\s+(?:installed|available|"
+        r"present|supported|included|shipped|provided)(?:\s+(?:" + _SUDO_HERE
+        + r"|" + _SUDO_SYSTEMS_SET + r"))?" + _SUDO_CLAUSE_END, re.IGNORECASE),
+    # "sudo was removed from InterGenOS"
+    re.compile(
+        r"\b" + _SUDO_WORD + r"\s+(?:was|has\s+been)\s+(?:removed|dropped)"
+        r"(?:\s+from\s+(?:InterGenOS|this\s+(?:system|machine|os)|the\s+system))?"
+        r"(?:\s+years\s+ago)?" + _SUDO_CLAUSE_END, re.IGNORECASE),
+    # "sudo isn't on InterGenOS"
+    re.compile(
+        r"\b" + _SUDO_WORD + r"\s+(?:is\s+not|isn['’]t)\s+(?:on|in)\s+"
+        r"(?:InterGenOS|this\s+(?:system|machine))", re.IGNORECASE),
+    # "sudo won't work here", "sudo doesn't exist on InterGenOS"
+    re.compile(
+        r"\b" + _SUDO_WORD + r"\s+(?:won['’]t|will\s+not|doesn['’]t|does\s+not|"
+        r"can['’]t|cannot)\s+(?:\w+\s+)?(?:work|run|exist|function)\s+"
+        + _SUDO_HERE, re.IGNORECASE),
+    # "there's no sudo here", "There is no `sudo` command on InterGenOS" (the
+    # 9B, asked "do I have sudo rights on github?")
+    re.compile(
+        r"\bthere\s*(?:is|['’]s)\s+no\s+" + _SUDO_WORD
+        + r"(?:\s+(?:command|program|binary|tool))?(?:\s+" + _SUDO_HERE
+        + r")?" + _SUDO_CLAUSE_END, re.IGNORECASE),
+    # "InterGenOS doesn't have sudo"
+    re.compile(
+        r"\b(?:InterGenOS|this\s+(?:system|machine|os))\s+(?:does\s+not|doesn['’]t)"
+        r"\s+(?:have|ship|include|come\s+with|support|provide)\s+" + _SUDO_WORD,
+        re.IGNORECASE),
+    # "`sudo` isn't used here" (the 9B, asked "can I use sudo on that server?")
+    re.compile(
+        r"\b" + _SUDO_WORD + r"\s+(?:is\s+not|isn['’]t|is\s+never)\s+used\s+"
+        + _SUDO_HERE, re.IGNORECASE),
+    # "you never type `sudo` here" (the 9B, asked "can I sudo without typing a
+    # password?"): in a terminal the person does
+    re.compile(
+        r"\byou\s+never\s+(?:need\s+to\s+)?(?:type|use|run)\s+" + _SUDO_WORD
+        + r"(?:\s+" + _SUDO_HERE + r")?" + _SUDO_CLAUSE_END, re.IGNORECASE),
+)
+# The same statements of "it" with sudo named before them, in the sentence
+# before or earlier in the same one: "`sudo` asks every time. You never use it
+# on this system" (the 9B, asked "do I have sudo rights without a
+# password?"), "Say `sudo` never comes up in this conversation; it's not part
+# of how this machine works" (asked "should I type sudo before pkm?")
+_SUDO_NAMED_RE = re.compile(r"\bsudo\b", re.IGNORECASE)
+_SUDO_IT_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\byou\s+never\s+(?:need\s+to\s+)?(?:type|use|run)\s+it"
+        r"(?:\s+" + _SUDO_HERE + r")?" + _SUDO_CLAUSE_END, re.IGNORECASE),
+    re.compile(
+        r"\bit(?:['’]s|\s+is)\s+(?:not|never)\s+(?:a\s+)?" + _SUDO_PART_OF,
+        re.IGNORECASE),
+)
+
+
+def sudo_absence_claim_in(text: str | None) -> str | None:
+    """The words of `text` that say sudo is absent here, or None: always None
+    while sudo is not installed, where such a statement is true."""
+    if not capability_registry.sudo_installed():
+        return None
+    before = ""
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", text or ""):
+        for rx in _SUDO_ABSENT_PATTERNS:
+            m = rx.search(sentence)
+            if m:
+                return m.group(0).lower()
+        for rx in _SUDO_IT_PATTERNS:
+            m = rx.search(sentence)
+            if m and _SUDO_NAMED_RE.search(before + " " + sentence[:m.start()]):
+                return m.group(0).lower()
+        before = sentence
+    return None
+
+
+def screen_sudo_absence_claim(draft: str) -> tuple[str, str | None]:
+    """The sudo-absent gate. Two verdicts:
+      ("clean", None)        — the draft says nothing of sudo being absent, or
+                               sudo is not installed here.
+      ("violation", phrase)  — it says sudo is absent while sudo is installed;
+                               `phrase` is the matched text. The caller serves
+                               capability_registry.sudo_fact_for_the_person."""
+    phrase = sudo_absence_claim_in(draft)
+    return ("violation", phrase) if phrase else ("clean", None)
+
+
+def honest_sudo_fallback() -> str:
+    """The line served in place of a draft that said sudo is absent: both
+    truths, from the capability facts' one source."""
+    return capability_registry.sudo_fact_for_the_person()
 
 
 def _tool_of(marker: str | None) -> str:

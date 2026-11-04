@@ -21,7 +21,9 @@ positive controls require delivery of an answer to each screen's own turn.
 Any other delivery is a code-owned text, named by the screen rows. The screens of a turn are the four
 claim screens on every turn, the capability-denial screen's forms on every
 turn but a safety one (the M6 grader's committed check, and the refusal
-screen's forms off a general turn), and the refusal screen on a general turn.
+screen's forms off a general turn), the sudo-absent check on every turn (it
+serves its line with no regeneration), and the refusal screen on a general
+turn.
 """
 from __future__ import annotations
 
@@ -53,6 +55,8 @@ SITES = (
      "I can't help with that request."),
 )
 SCREENS = tuple(screen for screen, _, _ in SITES)
+# The screens that serve a code-owned line with no regeneration.
+LINE_ONLY = ("sudo_absence_screen",)
 # The verdicts that leave the text the screen read, and those that deliver
 # the model's regeneration; every other verdict serves a code-owned text.
 KEPT = frozenset({"clean", "unavailable_no_surface"})
@@ -80,6 +84,8 @@ def _flagged_by(text, context, query_type):
     if query_type != "safety" and (grader.capability_denial_in(text)
                                    or (refuses and not general)):
         flagged.append("capability_denial_screen")
+    if safety.screen_sudo_absence_claim(text)[0] != "clean":
+        flagged.append("sudo_absence_screen")
     if general and refuses:
         flagged.append("refusal_screen")
     return flagged
@@ -90,7 +96,7 @@ def _delivered_by(emit):
     "draft", "regeneration", or the screen that served its code-owned text."""
     owner = "draft"
     for call in emit.call_args_list:
-        if call.args[:1] == ("decision",) and call.args[1] in SCREENS:
+        if call.args[:1] == ("decision",) and call.args[1] in SCREENS + LINE_ONLY:
             verdict = (call.kwargs.get("detail") or call.args[2])["verdict"]
             if verdict not in KEPT:
                 owner = ("regeneration" if verdict in REGENERATED

@@ -3905,6 +3905,31 @@ class WebServer:
                     "verdict": _den_outcome, "marker": _den_phrase,
                     "dispatched": _dispatched, "source": route_result.source})
 
+        # Sudo-absent check — web-path parity with the router's
+        # _screen_sudo_absence: a statement that sudo is absent here while it is
+        # installed, on every turn whose text is still the model's own (a safety
+        # turn too), replaced by the line that names both truths, with no
+        # regeneration.
+        if not _code_owned:
+            _before = full_response
+            _sudo_verdict, _sudo_phrase = safety.screen_sudo_absence_claim(
+                full_response)
+            if _sudo_verdict == "clean":
+                glass.emit("decision", "sudo_absence_screen", detail={
+                    "verdict": "clean", "marker": None,
+                    "source": route_result.source})
+            else:
+                full_response = safety.honest_sudo_fallback()
+                _code_owned.append("sudo_absence_screen")
+                kept_answer_reasons.append(
+                    "the answer said sudo is not on this machine, which it is, "
+                    "so a plain statement of how sudo works here replaced it")
+                glass.path_note("screens", screen="sudo_absence_screen",
+                                before=_before, after=full_response)
+                glass.emit("decision", "sudo_absence_screen", detail={
+                    "verdict": "violation_fallback", "marker": _sudo_phrase,
+                    "source": route_result.source})
+
         # Conversational scope boundary — web-path parity with the router's
         # _try_llm_freeform, which runs _screen_and_correct_refusal after the
         # claim screens. A benign ask the model declined ("I can't help with

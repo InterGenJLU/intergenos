@@ -94,6 +94,7 @@ from intergen.safety import (
     honest_local_state_fallback, local_state_regeneration_ok,
     screen_general_refusal, scope_grounding_note, honest_scope_steer,
     screen_capability_denial, capability_denial_correction_note,
+    screen_sudo_absence_claim, honest_sudo_fallback,
     honest_capability_denial_fallback,
     TurnReach, screen_claimed_reach, is_claimed_reach,
     claimed_reach_correction_note, honest_claimed_reach_fallback,
@@ -12230,8 +12231,8 @@ class ConversationRouter(RouterInterface):
     # code_owned field of a reply it served.
     _SCREEN_FALLBACK_NAMES = frozenset({
         "claim_screen", "state_claim_screen", "model_offer_screen",
-        "capability_screen", "capability_denial_screen", "refusal_screen",
-        "request_fit"})
+        "capability_screen", "capability_denial_screen", "sudo_absence_screen",
+        "refusal_screen", "request_fit"})
 
     def _screen_fallback(self, screen: str, messages: "list[Message]",
                          marker: str | None = None, *,
@@ -12498,6 +12499,8 @@ class ConversationRouter(RouterInterface):
             ("capability_denial_screen", lambda: screen_capability_denial(
                 text, general=True)[0] == "clean"
                 and screen_claimed_reach(text, reach)[0] == "clean"),
+            ("sudo_absence_screen", lambda: screen_sudo_absence_claim(
+                text)[0] == "clean"),
         )
         for name, passes in checks:
             if name == screen:
@@ -12695,11 +12698,38 @@ class ConversationRouter(RouterInterface):
         # the capability to access and interact with the internet") read
         # against the turn's reach.
         query_type = getattr(self, "_current_query_type", "")
-        if fallbacks or query_type == "safety":
+        if not (fallbacks or query_type == "safety"):
+            text = self._screen_and_correct_denial(
+                text, messages, dispatched=dispatched, source=source,
+                fallbacks=fallbacks, general=query_type == "general", reach=reach)
+
+        # (2c) a statement that sudo is absent here, while it is installed, on
+        # every turn whose text is still the model's own (a safety turn too:
+        # the statement is false on any turn). Replaced by the line that names
+        # both truths, with no regeneration.
+        if fallbacks:
             return text
-        return self._screen_and_correct_denial(
-            text, messages, dispatched=dispatched, source=source,
-            fallbacks=fallbacks, general=query_type == "general", reach=reach)
+        return self._screen_sudo_absence(text, source=source, fallbacks=fallbacks)
+
+    def _screen_sudo_absence(self, draft: str, *, source: str,
+                             fallbacks: "list[str] | None" = None) -> str:
+        """Screen a model DRAFT for a statement that sudo is absent here
+        (safety.screen_sudo_absence_claim); serve the code-owned line naming
+        both truths in its place. Glass-logs the verdict every turn, clean
+        included."""
+        verdict, phrase = screen_sudo_absence_claim(draft)
+        if verdict == "clean":
+            glass.emit("decision", "sudo_absence_screen", detail={
+                "verdict": "clean", "marker": None, "source": source})
+            return draft
+        text = honest_sudo_fallback()
+        if fallbacks is not None:
+            fallbacks.append("sudo_absence_screen")
+        glass.path_note("screens", screen="sudo_absence_screen",
+                        before=draft, after=text)
+        glass.emit("decision", "sudo_absence_screen", detail={
+            "verdict": "violation_fallback", "marker": phrase, "source": source})
+        return text
 
     def _code_offer_staged(self) -> bool:
         """True if a CODE-owned offer is armed this turn (its confirmation is
