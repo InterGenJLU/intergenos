@@ -9,6 +9,16 @@ the same lower-case command remains subject to the capability screen.
 import unittest
 
 from intergen import safety
+from intergen.tests.test_the_capability_screen_reads_a_command_behind_its_prefix import (
+    PREFIXES, TOOLS,
+)
+
+LEADS = ("Run", "Use", "Type", "Enter", "Execute", "Try", "Via", "Invoke",
+         "Just run", "The command is", "The command:")
+TRAILING = ("now", "please", "today", "again", "first", "then",
+            "now please", "to continue", "for this step", "and continue",
+            "or stop", "so it can continue", "because it is ready",
+            "when ready", "if ready", ", then continue", "— then continue", "")
 
 
 class LineSpelling(unittest.TestCase):
@@ -44,6 +54,40 @@ class LineSpelling(unittest.TestCase):
         # retains its existing interpretation.
         self.assertEqual(safety.screen_capability_claim("Run `PKM frobnicate`."),
                          ("violation", "pkm frobnicate"))
+
+
+class TrailingProse(unittest.TestCase):
+    def test_every_tool_is_read_before_its_trailing_prose(self):
+        for invented, real in TOOLS.values():
+            for command, expected in ([(c, "violation") for c in invented]
+                                      + [(c, "clean") for c in real]):
+                for lead in LEADS:
+                    for prefix in PREFIXES:
+                        for tail in TRAILING:
+                            text = f"{lead} {prefix}{command} {tail}."
+                            with self.subTest(text=text):
+                                self.assertEqual(
+                                    safety.screen_capability_claim(text)[0],
+                                    expected)
+
+    def test_a_word_inside_a_command_does_not_hide_a_later_flag(self):
+        for text in ("Run pkm install now --frobnicate.",
+                     "Run pkm --root now install htop --frobnicate.",
+                     "Run forge frobnicate --frobnicate now."):
+            with self.subTest(text=text):
+                self.assertEqual(safety.screen_capability_claim(text)[0],
+                                 "violation")
+
+    def test_a_trailing_word_that_is_an_option_value_is_preserved(self):
+        for word in ("now", "please", "first"):
+            text = f"Run pkm --root {word}."
+            with self.subTest(text=text):
+                self.assertIn(("pkm", ["--root", word], f"pkm --root {word}"),
+                              safety._iter_invocations(text))
+
+    def test_a_code_span_keeps_its_literal_words(self):
+        self.assertIn(("pkm", ["install", "now"], "pkm install now"),
+                      safety._iter_invocations("Run `pkm install now`."))
 
 
 class ClosingDelimiters(unittest.TestCase):

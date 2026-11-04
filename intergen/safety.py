@@ -6236,6 +6236,46 @@ def _standalone_line_invocation(line: str) -> "tuple[str, list[str]] | None":
     return tool, args
 
 
+_COMMAND_TRAILING_WORDS = frozenset({"now", "please", "today", "again", "first", "then"})
+_COMMAND_TRAILING_CLAUSES = frozenset({"to", "for", "and", "or", "so",
+                                      "because", "when", "if"})
+
+
+def _lead_command_args(tool: str, line: str) -> list[str]:
+    """Keep the command before a lead's trailing courtesy word or clause.
+
+    'Run forge frobnicate now' names the same command as the bare form.
+    A code span never uses this prose boundary. Within a lead, option values
+    keep their spelling, and a suffix containing options stays with the
+    command so trailing prose cannot hide an invalid flag.
+    """
+    args = line.split()
+    spec = _tool_surface().get(tool, {})
+    flags = _flag_table(spec.get("global_flags"))
+    skip_next = False
+    for i, token in enumerate(args):
+        if skip_next:
+            skip_next = False
+            continue
+        if token == "--":
+            break
+        if token.startswith("-"):
+            name, equals, _ = token.partition("=")
+            skip_next = flags.get(name, False) and not equals
+            continue
+        word = token.lower()
+        if i and (all(a.lower() in _COMMAND_TRAILING_WORDS for a in args[i:])
+                  or (word in _COMMAND_TRAILING_CLAUSES and i + 1 < len(args)
+                      and not any(a.startswith("-") for a in args[i + 1:]))):
+            return args[:i]
+        for name, sub in (spec.get("subcommands") or {}).items():
+            if token == name or token in sub.get("aliases", ()):
+                flags.update(_flag_table(sub.get("flags")))
+                spec = sub
+                break
+    return args
+
+
 def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
     """Every non-negated first-party invocation as (tool, argument tokens,
     phrase, whether it stands in prose rather than in a code span or on a
@@ -6272,8 +6312,12 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
             rest[:stop.start()] if stop else rest))
         if _BARE_COMMAND_FRAME_RE.match(line):
             continue
-        words = _command_line_words(line)
         prose = not m.group(0).startswith("`")
+        if prose:
+            kept = _lead_command_args(tool, line)
+            if len(kept) < len(line.split()):
+                line = " ".join(line.split()[:len(kept)])
+        words = _command_line_words(line)
         if prose and words and words[0].lower() in _PROSE_AFTER_A_COMMAND:
             add(tool, [], [])
             continue
