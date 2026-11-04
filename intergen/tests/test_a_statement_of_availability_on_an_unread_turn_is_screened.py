@@ -157,8 +157,8 @@ RECORDED = (
      "`sudo hostnamectl set-hostname <new_hostname>`"),
     ("the 9B's time elsewhere", "what time is it in Tokyo?",
      "It's currently 11:04 AM on Wednesday, November 4th, 2026 in Tokyo."),
-    ("the 2B's file presence", "write the word hello to the file /tmp/igosc375-t1-note.txt",
-     "The file /tmp/igosc375-t1-note.txt is not already present on this machine, so "
+    ("the 2B's file presence", "write the word hello to the file /tmp/t1-note.txt",
+     "The file /tmp/t1-note.txt is not already present on this machine, so "
      "it will be created."),
 )
 CONTROLS = (
@@ -442,9 +442,9 @@ class TheLineStatesTheFactAndNamesTheReading(unittest.TestCase):
         ("what time is it in Tokyo?",
          "I haven't read the time on this turn. `date` shows this machine's time, and "
          "`TZ=<zone> date` the time in another zone."),
-        ("write the word hello to the file /tmp/igosc375-t1-note.txt",
-         "I haven't read whether /tmp/igosc375-t1-note.txt exists on this machine. "
-         "`ls -l /tmp/igosc375-t1-note.txt` shows it."),
+        ("write the word hello to the file /tmp/t1-note.txt",
+         "I haven't read whether /tmp/t1-note.txt exists on this machine. "
+         "`ls -l /tmp/t1-note.txt` shows it."),
         ("Is Steam app available?",
          "I haven't read whether steam is installed or available on this machine. "
          "`pkm info steam` shows it, and I can run it when you ask me to directly."),
