@@ -4659,6 +4659,61 @@ _TOOL_INVOKE_RE = re.compile(
 # arguments and half of it read as invented flags.
 _CMD_END_RE = re.compile(r"[`\n]|\s[—–]\s|[.!?,;:]\s|[.!?]$")
 
+# A command line's WORDS are the words a POSIX shell reads from it (shlex), so
+# a quoted value is one word. Split on whitespace, `pkm --root '/srv/a path'
+# upgrade` was four words: --root took "'/srv/a" as its value and "path'" was
+# read where pkm expects its subcommand, so a real command was reported as one
+# pkm does not accept. Every option that takes a value read that way, quoted
+# with either quote or written with an escaped space, after a space or an "=",
+# in a code span and not: measured across every level of every introspected
+# tool's own parser, 60 real commands were refused.
+#
+# Two things a shell would read otherwise are read as written. An apostrophe
+# between two letters is English, never a quote: "if you're sure it's needed"
+# stays five words, where a shell would join the middle three into one. And a
+# quote that nothing closes leaves its word as it stands, as before.
+_APOSTROPHE_IN_WORD_RE = re.compile(r"(?<=[A-Za-z])'(?=[A-Za-z])")
+_HELD_APOSTROPHE = ""
+
+
+def _command_line_words(line: str) -> "list[str]":
+    """The words of the command line `line`, as a POSIX shell reads them."""
+    held = _APOSTROPHE_IN_WORD_RE.sub(_HELD_APOSTROPHE, line)
+    spans = [m.span() for m in re.finditer(r"\S+", held)]
+    words: list[str] = []
+    i = 0
+    while i < len(spans):
+        start, end = spans[i]
+        if not re.search(r"['\"\\]", held[start:end]):
+            words.append(held[start:end])
+            i += 1
+            continue
+        # The fewest words from this one that the shell's rules read whole.
+        for j in range(i, len(spans)):
+            try:
+                read = shlex.split(held[start:spans[j][1]])
+            except ValueError:
+                continue
+            words.extend(read)
+            i = j + 1
+            break
+        else:
+            words.append(held[start:end])
+            i += 1
+    return [w.replace(_HELD_APOSTROPHE, "'") for w in words]
+
+
+# A pronoun after the tool's name is the sentence going on, never a
+# subcommand: "software changes only when you run pkm yourself" names pkm and
+# nothing of it. Read as a command line, the gate called `pkm yourself` an
+# invented subcommand, on a sentence of the shipped wiki's own system
+# administration page. Out of a code span only: `pkm it` written as code is a
+# command. No first-party tool has a subcommand of these names, which
+# test_no_pronoun_is_a_real_subcommand asserts against the real surface.
+_PRONOUNS_AFTER_A_TOOL = frozenset({
+    "it", "itself", "me", "myself", "them", "themselves", "us", "ourselves",
+    "yourself", "yourselves"})
+
 # A command named as the MEANS to an end, not run: "use pkm to install Steam",
 # "run pkm for a full upgrade", "use pkm command to list packages". "to" and
 # "for" are no first-party tool's subcommand, and neither is the noun naming the
@@ -4782,12 +4837,13 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str]]":
     out: list[tuple[str, list[str], str]] = []
     seen: set[tuple[str, tuple[str, ...]]] = set()
 
-    def add(tool: str, args: list[str]) -> None:
+    def add(tool: str, args: list[str], written: list[str]) -> None:
+        # The phrase is the command as the draft wrote it, quotes and all.
         key = (tool, tuple(args))
         if key in seen:
             return
         seen.add(key)
-        out.append((tool, args, " ".join([tool, *args])))
+        out.append((tool, args, " ".join([tool, *written])))
 
     low = _lower_keeping_offsets(text)
     for m in _TOOL_INVOKE_RE.finditer(text):
@@ -4800,7 +4856,12 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str]]":
         line = rest[:stop.start()] if stop else rest
         if _BARE_COMMAND_FRAME_RE.match(line):
             continue
-        add(tool, line.split())
+        words = _command_line_words(line)
+        if (words and words[0].lower() in _PRONOUNS_AFTER_A_TOOL
+                and not m.group(0).startswith("`")):
+            add(tool, [], [])
+            continue
+        add(tool, words, line.split())
 
     lines = text.splitlines()
     starts = [0]
@@ -4820,7 +4881,7 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str]]":
         if _negated_before(low, starts[max(0, i - 2)], starts[i],
                            _CAP_NEGATORS):
             continue
-        add(*hit)
+        add(*hit, hit[1])
     return out
 
 
@@ -4975,8 +5036,15 @@ _REGISTRY_TOOL_OF_COMMAND = {"pkm": "manage_packages"}
 # --all` to ..." is read, as the purpose after "Run `pkm upgrade` to ..." is.
 _PURPOSE_NOT_FRAME = (r"(?!(?:command|tool|utility|program|package|cli|to|for|"
                       r"can|lets|allows|helps|is)\b)")
-_PURPOSE_OPTION = (r"(?:[ \t]+--?[a-z0-9][a-z0-9-]*(?:=[^\s`]+)?"
-                   r"(?:[ \t]+" + _PURPOSE_NOT_FRAME + r"[^\s`-][^\s`]*)?){0,4}")
+# A value is one word as _command_line_words reads it: quoted with either
+# quote, with an escaped space, or plain. Read up to its first space, the "for"
+# inside `pkm --db "/var/lib/a for b" sync` began a purpose ("b sync") that
+# pkm was then said not to serve, and the purpose after `pkm --root '/a b'
+# upgrade` was never read at all.
+_PURPOSE_VALUE = r"""(?:'[^'`\n]*'|"[^"`\n]*"|\\[^\n`]|[^\s`'"\\])+"""
+_PURPOSE_OPTION = (r"(?:[ \t]+--?[a-z0-9][a-z0-9-]*(?:=" + _PURPOSE_VALUE + r")?"
+                   r"(?:[ \t]+" + _PURPOSE_NOT_FRAME + r"(?!-)" + _PURPOSE_VALUE
+                   + r")?){0,4}")
 _PURPOSE_COMMAND = (
     r"`?" + _TOOL_NAME + r"(" + _PURPOSE_OPTION + r"(?:[ \t]+"
     + _PURPOSE_NOT_FRAME + r"[a-z][a-z0-9-]*" + _PURPOSE_OPTION + r"){0,2})`?"
@@ -5092,7 +5160,7 @@ def _command_words(tool: str, written: str) -> "list[str] | None":
     level = spec.get("subcommands") or {}
     words: list[str] = []
     value_next = False
-    for token in written.split():
+    for token in _command_line_words(written):
         if value_next:
             value_next = False
             continue
@@ -5299,7 +5367,8 @@ def screen_capability_claim(draft: str) -> tuple[str, str | None]:
         if verdict == "violation":
             return ("violation", marker)
         if unverifiable is None:
-            unverifiable = marker
+            # As written: the reply that names it shows its quotes.
+            unverifiable = phrase
     purpose = _unserved_purpose(text)
     if purpose is not None:
         return ("violation", purpose)
