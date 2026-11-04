@@ -6146,10 +6146,11 @@ _CAP_NEGATORS = re.compile(
 # `- pkm database populated correctly` (a bullet in a design note) and
 # `7. PKM DATABASE UPDATE` (a numbered heading) were all read as commands. A
 # command a model writes on its own line does not need a bullet in front of it.
-# The prompt and the prefix commands are _COMMAND_PREFIX's.
+# The prompt and the prefix commands are _COMMAND_PREFIX's. The tool itself
+# uses its shipped spelling: "InterGen assistant FAQ" is a title, not an
+# invocation of intergen. Prefix commands keep their own matching rules.
 _LINE_LEAD_RE = re.compile(
-    r"^[ \t]*" + _COMMAND_PREFIX + _TOOL_NAME + r"(?![\w./\-(*'\u2019])",
-    re.IGNORECASE)
+    r"^[ \t]*" + _COMMAND_PREFIX + _TOOL_NAME + r"(?![\w./\-(*'\u2019])")
 # A dot or a colon may sit INSIDE a token (a filename, a host:port) but not at
 # the end of one, where it is sentence punctuation: `intergen package install.`
 # and `Forge operates on three foundational principles:` are prose.
