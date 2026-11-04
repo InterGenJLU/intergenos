@@ -168,6 +168,11 @@ class AuditRecord:
     # The glass turn this row belongs to ("" outside a served turn). Written only
     # when it holds a value, so a row from before it existed still reads whole.
     turn_id: str = ""
+    # A scan verdict's own words when a scanner other than the rules floor
+    # decided, inside the UNTRUSTED-INGRESS markers (intergen/scan_reason.py);
+    # result_summary holds only the reason that may be shown. Written only when
+    # it holds a value; `intergen tool-log` never renders it.
+    scan_reason: str = ""
 
     def to_jsonl_dict(self) -> dict[str, Any]:
         """Serialize to a dict suitable for json.dumps + newline."""
@@ -191,6 +196,8 @@ class AuditRecord:
                 d["details"] = self.details
         if self.turn_id:
             d["turn_id"] = self.turn_id
+        if self.scan_reason:
+            d["scan_reason"] = self.scan_reason
         return d
 
 

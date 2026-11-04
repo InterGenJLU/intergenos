@@ -318,6 +318,7 @@ class EveryFieldTheWriterSerializesIsChecked(unittest.TestCase):
         field present, and each one absent, reads NO DETECTABLE DAMAGE."""
         conditional = self._value_conditional_dispatch_fields()
         self.assertIn("turn_id", conditional)
+        self.assertIn("scan_reason", conditional)
         holding = {name: f"value of {name}" for name in conditional}
         rows = [("every one present", a_record(**holding).to_jsonl_dict())]
         for name in conditional:

@@ -284,6 +284,7 @@ def build_audit_record(
     result_summary: str = "",
     source_attribution: str = "",
     excerpt: str = "",
+    scan_reason: str = "",
 ) -> AuditRecord:
     """Construct an AuditRecord for the dispatch + user-review outcome.
 
@@ -343,11 +344,18 @@ def build_audit_record(
                                approved it (Allow once, or Allow for the
                                conversation); it was admitted, and
                                result_summary names the answer and the
-                               scan's reason, never the content
+                               scan's reason as it may be shown, never the
+                               content
+
+    scan_reason is a scan verdict's own words when a scanner other than the
+    rules floor decided, already inside the UNTRUSTED-INGRESS markers
+    (intergen/scan_reason.py untrusted_reason); result_summary carries only
+    the closed-set reason.
     """
     return _audit_record(
         call, decision.effective_provenance, ingress_tracker, user_outcome,
         exit_code, result_summary, source_attribution, excerpt,
+        scan_reason=scan_reason,
     )
 
 
@@ -393,6 +401,8 @@ def _audit_record(
     result_summary: str,
     source_attribution: str,
     excerpt: str,
+    *,
+    scan_reason: str = "",
 ) -> AuditRecord:
     """The one place an AuditRecord is shaped, for both builders above."""
     truncated = result_summary[:256] if result_summary else ""
@@ -416,6 +426,7 @@ def _audit_record(
         # turn's glass record (its decision path lists the same call); empty
         # outside a turn, and then not written.
         turn_id=glass.current_turn_id(),
+        scan_reason=scan_reason,
     )
 
 

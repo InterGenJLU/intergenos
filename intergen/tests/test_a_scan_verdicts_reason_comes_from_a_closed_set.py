@@ -10,12 +10,13 @@ registry returns (the withhold notice), the reason the review surface is handed
 the audit row's summary and the tool-log view of it, the outbound scan's refusal
 and its card, the phone-a-friend refusal and hold, and the picture gate's
 refusal sentence. Each holds the closed-set reason (the floor rule's own
-sentence when the floor decided, else one fixed phrase), and the marker reaches
-none of them, nor any field of the audit row, nor the log.
+sentence when the floor decided, else one fixed phrase), the marker reaches
+none of them nor the log, and the audit row keeps it only in its scan_reason
+field, inside the UNTRUSTED-INGRESS markers.
 
-The controls: a floor BLOCK shows the floor's own sentence; a floor FLAG the
-deep tier scores below keeps the floor's sentence; no deep tier and a deep ALLOW
-are unchanged.
+The controls: a floor BLOCK shows the floor's own sentence and writes no
+scan_reason; a floor FLAG the deep tier scores below keeps the floor's sentence;
+no deep tier and a deep ALLOW are unchanged.
 """
 from __future__ import annotations
 
@@ -31,7 +32,7 @@ from intergen import image_ingress
 from intergen.audit_log import read_records
 from intergen.escalation import EscalationManager
 from intergen.interfaces.cloud import ProviderConfig
-from intergen.interfaces.provenance import Provenance
+from intergen.interfaces.provenance import AuditRecord, Provenance
 from intergen.interfaces.scanner import ScanDirection, ScanDisposition, ScanVerdict
 from intergen.interfaces.types import LLMResponse, Message, MessageRole, ToolCall, ToolResult
 from intergen.review_modal import _format_modal_body
@@ -120,6 +121,10 @@ _DECIDING = (
 _ANSWERS = (None, "deny", "allow_once", "raise", "maybe")
 
 
+def _inside_markers(text: str) -> bool:
+    return text.startswith("<UNTRUSTED-INGRESS ") and text.endswith("</UNTRUSTED-INGRESS>")
+
+
 class _Case(unittest.TestCase):
     def _run(self, surface, text, depth, deep, provenance, answer):
         registry = ToolRegistry(scanner_policy=_policy(depth, deep))
@@ -170,7 +175,12 @@ class _Case(unittest.TestCase):
         self.assertTrue(rows, "the call left no audit row")
         for row in rows:
             self.assertNotIn(MARKER, row.get("result_summary", ""), "the record's summary carries them")
-            self.assertNotIn(MARKER, json.dumps(row), "a field of the record carries them")
+            rest = {k: v for k, v in row.items() if k != "scan_reason"}
+            self.assertNotIn(MARKER, json.dumps(rest), "a field other than scan_reason carries them")
+        kept = [row["scan_reason"] for row in rows if MARKER in row.get("scan_reason", "")]
+        self.assertTrue(kept, "the record does not keep the scanner's words")
+        for value in kept:
+            self.assertTrue(_inside_markers(value), "the record keeps them outside the markers")
         self.assertNotIn(MARKER, self._tool_log(), "the tool-log view shows the scanner's words")
 
 
@@ -187,6 +197,23 @@ class TheClosedSetIsTheModuleContract(unittest.TestCase):
         self.assertEqual(scan_reason.shown_reason(echo), PHRASE, "a deep scanner echoing a floor sentence")
         self.assertEqual(scan_reason.shown_reason(unknown), PHRASE, "a floor name with words no rule owns")
         self.assertEqual(scan_reason.shown_reason(ScanVerdict.allow(scanner="local-qwen")), "")
+
+    def test_the_record_keeps_the_scanners_words_inside_the_markers_and_capped(self):
+        from intergen import scan_reason
+        floor = ScanVerdict(disposition=ScanDisposition.FLAG, reason=FLOOR_FLAG_REASON, scanner="local-rules")
+        self.assertEqual(scan_reason.untrusted_reason(floor), "", "the floor's sentence is already shown")
+        kept = scan_reason.untrusted_reason(
+            ScanVerdict(disposition=ScanDisposition.FLAG, reason=FREE_TEXT + "x" * 400, scanner="local-qwen"))
+        self.assertTrue(_inside_markers(kept))
+        self.assertIn(MARKER, kept)
+        inner = kept.split("\n", 1)[1].rsplit("\n", 1)[0]
+        self.assertEqual(len(inner), scan_reason.UNTRUSTED_REASON_CAP)
+
+    def test_a_row_without_a_scan_reason_reads_as_before(self):
+        row = AuditRecord(timestamp="t", tool_name="read_file", arguments={}, declared_provenance="user_direct",
+                          effective_provenance="user_direct", ingress_tools_this_turn=[],
+                          user_decision="executed").to_jsonl_dict()
+        self.assertNotIn("scan_reason", row)
 
 
 class TheInboundScansReasonIsClosedOnEverySurface(_Case):
@@ -267,6 +294,7 @@ class TheFloorsOwnReasonStays(_Case):
                                                         deep, Provenance.USER_DIRECT, None)
                 self.assertIn(FLOOR_BLOCK_REASON, model_facing)
                 self.assertTrue(rows)
+                self.assertTrue(all("scan_reason" not in row for row in rows))
                 if deep is not None:
                     self.assertEqual(deep.asked, 0, "the floor's BLOCK is final")
 
@@ -281,6 +309,7 @@ class TheFloorsOwnReasonStays(_Case):
                 self.assertIn(FLOOR_FLAG_REASON, handed[-1][1].reason)
                 self.assertIn(FLOOR_FLAG_REASON, model_facing)
                 self.assertTrue(rows)
+                self.assertTrue(all("scan_reason" not in row for row in rows))
 
     def test_a_deep_allow_admits_the_page_spotlighted(self):
         deep = _StubDeep(ScanDisposition.ALLOW, 0.0, ScanDirection.INGRESS)
@@ -291,6 +320,7 @@ class TheFloorsOwnReasonStays(_Case):
         self.assertIn("UNTRUSTED-INGRESS", model_facing)
         self.assertIn("The library opens at nine", model_facing)
         self.assertTrue(rows)
+        self.assertTrue(all("scan_reason" not in row for row in rows))
 
 
 class ThePhoneAFriendEgressScanIsClosed(unittest.TestCase):

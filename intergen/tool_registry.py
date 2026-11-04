@@ -123,7 +123,7 @@ from intergen.dispatch_token import (
     DispatchTokenError,
     mint_token,
 )
-from intergen.scan_reason import shown_reason
+from intergen.scan_reason import shown_reason, untrusted_reason
 from intergen.spotlighting import is_wrapped, wrap_ingress_content
 from intergen import glass
 from intergen import privileged_request
@@ -2101,6 +2101,9 @@ class ToolRegistry:
         # user-authorized. BLOCK refuses before the args leave the machine; FLAG
         # folds into the ONE consolidated human modal (decision #1) below.
         egress_flag_reason: str | None = None
+        # A scan verdict's own words, for the audit record only and inside the
+        # UNTRUSTED-INGRESS markers (intergen/scan_reason.py untrusted_reason).
+        scan_record = ""
         if (
             external_handler is not None
             and self._scanner is not None
@@ -2127,6 +2130,7 @@ class ToolRegistry:
                     result_summary=f"Sentinel egress-scan BLOCK: {egress_shown}",
                     source_attribution=source_attribution,
                     excerpt=excerpt,
+                    scan_reason=untrusted_reason(egress_verdict),
                 )
                 return ToolResult(
                     call_id=call.call_id,
@@ -2142,6 +2146,7 @@ class ToolRegistry:
                 )
             if egress_verdict.disposition is ScanDisposition.FLAG:
                 egress_flag_reason = egress_shown or "outbound content flagged"
+                scan_record = untrusted_reason(egress_verdict)
 
         user_outcome = "executed"
         dispatch_token_value: str | None = None
@@ -2178,6 +2183,7 @@ class ToolRegistry:
                         decision, "No review UI available; implicit refusal"),
                     source_attribution=source_attribution,
                     excerpt=excerpt,
+                    scan_reason=scan_record,
                 )
                 return ToolResult(
                     call_id=call.call_id,
@@ -2232,6 +2238,7 @@ class ToolRegistry:
                         decision, "User denied via review modal"),
                     source_attribution=source_attribution,
                     excerpt=excerpt,
+                    scan_reason=scan_record,
                 )
                 return ToolResult(
                     call_id=call.call_id,
@@ -2265,6 +2272,7 @@ class ToolRegistry:
                         if review_error is not None else "")),
                     source_attribution=source_attribution,
                     excerpt=excerpt,
+                    scan_reason=scan_record,
                 )
                 return ToolResult(
                     call_id=call.call_id,
@@ -2304,6 +2312,7 @@ class ToolRegistry:
                         result_summary=f"dispatch-token mint failed: {exc}",
                         source_attribution=source_attribution,
                         excerpt=excerpt,
+                        scan_reason=scan_record,
                     )
                     return ToolResult(
                         call_id=call.call_id,
@@ -2472,8 +2481,11 @@ class ToolRegistry:
                 ),
             )
             # What the notice, the review card and the record's summary may say
-            # of the verdict: its closed-set reason (intergen/scan_reason.py).
+            # of the verdict: its closed-set reason (intergen/scan_reason.py);
+            # its own words go to the record only, inside the markers.
             ingress_shown = shown_reason(ingress_verdict)
+            scan_record = "\n".join(
+                r for r in (scan_record, untrusted_reason(ingress_verdict)) if r)
             if ingress_verdict.disposition is ScanDisposition.BLOCK:
                 content_withheld = True
                 user_outcome = f"{user_outcome}+ingress_blocked"
@@ -2554,6 +2566,7 @@ class ToolRegistry:
             result_summary=result_summary,
             source_attribution=source_attribution,
             excerpt=excerpt,
+            scan_reason=scan_record,
         )
 
         # Record this tool fire in the per-turn tracker so subsequent
@@ -3290,6 +3303,7 @@ class ToolRegistry:
         result_summary: str,
         source_attribution: str,
         excerpt: str,
+        scan_reason: str = "",
     ) -> None:
         """Best-effort audit log write per RFC §9."""
         record = build_audit_record(
@@ -3301,6 +3315,7 @@ class ToolRegistry:
             result_summary=result_summary,
             source_attribution=source_attribution,
             excerpt=excerpt,
+            scan_reason=scan_reason,
         )
         write_record(record)
         # The same decision on the turn's decision path, joined to the audit

@@ -12,17 +12,25 @@ set:
 - the floor rule's own fixed reason when the rules floor decided (each one a
   sentence written in ``intergen/scanner/local_rules.py``), else
 - one fixed phrase, :data:`DEEP_SCAN_REASON`.
+
+The free text itself is kept only in the dispatch audit record, in its own
+``scan_reason`` field, inside the UNTRUSTED-INGRESS markers and capped
+(:func:`untrusted_reason`); nothing renders that field for a person or a model.
 """
 from __future__ import annotations
 
 from intergen.interfaces.scanner import ScanDisposition, ScanVerdict
 from intergen.scanner.local_rules import LocalRulesScanner
+from intergen.spotlighting import wrap_ingress_content
 
 #: The phrase shown for any verdict the rules floor did not decide: a deep
 #: scanner's FLAG or BLOCK, and a deep scan that failed closed. A noun phrase,
 #: as each floor sentence is, so every text that names a reason reads whole
 #: ("it carries ...", "flagged as unsafe to re-enter context (...)").
 DEEP_SCAN_REASON = "content the deep scan did not clear"
+
+#: The longest free text the audit record keeps of a verdict's reason.
+UNTRUSTED_REASON_CAP = 300
 
 _FLOOR_NAME = LocalRulesScanner().name
 # The floor's rule table, read (never changed) for the sentences its rules own.
@@ -43,3 +51,17 @@ def shown_reason(verdict: ScanVerdict) -> str:
     if verdict.scanner == _FLOOR_NAME and verdict.reason in _FLOOR_REASONS:
         return verdict.reason
     return DEEP_SCAN_REASON
+
+
+def untrusted_reason(verdict: ScanVerdict) -> str:
+    """The verdict's own words for the audit record: "" when what is shown is
+    already that reason (the floor's sentence) or there is none, else the free
+    text inside the UNTRUSTED-INGRESS markers, capped at
+    :data:`UNTRUSTED_REASON_CAP`."""
+    if not verdict.reason or verdict.reason == shown_reason(verdict):
+        return ""
+    return wrap_ingress_content(
+        verdict.reason[:UNTRUSTED_REASON_CAP],
+        source=f"scan-verdict:{verdict.scanner or 'scanner'}",
+        source_type="scanner_reason",
+    )
