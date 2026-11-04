@@ -283,7 +283,9 @@ class WriteFileTool(BaseTool):
                     },
                     "content": {
                         "type": "string",
-                        "description": "The full content to write to the file.",
+                        "description": (
+                            "The full content to write to the file, or with "
+                            "append the text to add at its end."),
                     },
                     "create_dirs": {
                         "type": "boolean",
@@ -296,6 +298,14 @@ class WriteFileTool(BaseTool):
                             "Create a NEW file only: a path that is already "
                             "there is refused and left exactly as it is, "
                             "never replaced or emptied."),
+                        "default": False,
+                    },
+                    "append": {
+                        "type": "boolean",
+                        "description": (
+                            "Add the content after what the file already holds "
+                            "instead of replacing it; a file not there is "
+                            "created with the content."),
                         "default": False,
                     },
                 },
@@ -338,6 +348,7 @@ class WriteFileTool(BaseTool):
         content = arguments.get("content", "")
         create_dirs = arguments.get("create_dirs", False)
         create_only = bool(arguments.get("create_only", False))
+        append = bool(arguments.get("append", False))
 
         # A write refused before anything is written ran nothing: each refusal
         # below is told in its own words (`refusal`), or by its outcome, never
@@ -434,7 +445,17 @@ class WriteFileTool(BaseTool):
             if there is not None:
                 return self._refused_create(path, there)
 
-        # Generate diff for existing files
+        # An append of no words would change nothing; it is told so, and the
+        # file is never opened (a write's open would empty it).
+        if append and not content:
+            return ToolResult(
+                call_id="", name=self.name,
+                content=f"No changes needed — there is nothing to append to {path}",
+                success=True,
+            )
+
+        # Generate diff for existing files. An append's new content is what the
+        # file holds now followed by the words added.
         diff_text = ""
         if not create_only and path.exists():
             try:
@@ -443,7 +464,8 @@ class WriteFileTool(BaseTool):
                 # the same boundary applies to it.
                 old_content = dispatch_token.read_text_refusing_install_secrets(
                     path)
-                if old_content == content:
+                new_content = old_content + content if append else content
+                if old_content == new_content:
                     return ToolResult(
                         call_id="", name=self.name,
                         content=f"No changes needed — file already has this content: {path}",
@@ -451,7 +473,7 @@ class WriteFileTool(BaseTool):
                     )
                 diff_lines = difflib.unified_diff(
                     old_content.splitlines(keepends=True),
-                    content.splitlines(keepends=True),
+                    new_content.splitlines(keepends=True),
                     fromfile=f"a/{path.name}",
                     tofile=f"b/{path.name}",
                 )
@@ -508,14 +530,19 @@ class WriteFileTool(BaseTool):
         # (dispatch_token.PathNotOpenedAsChecked).
         # A create's open is exclusive, so a path that is there by now is
         # refused by the open itself and never emptied.
+        # An append opens for append and is never truncated: every byte the
+        # file held stays, the words added land after them.
         flags = os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC
         if create_only:
             flags |= os.O_EXCL
+        if append:
+            flags |= os.O_APPEND
         try:
             fd = dispatch_token.opened_refusing_install_secrets(
                 path, flags, made=made)
             with os.fdopen(fd, "w") as handle:
-                os.ftruncate(handle.fileno(), 0)
+                if not append:
+                    os.ftruncate(handle.fileno(), 0)
                 handle.write(content)
         except FileExistsError as e:
             if create_only:
@@ -541,7 +568,11 @@ class WriteFileTool(BaseTool):
                 success=False,
             )
 
-        if diff_text:
+        if diff_text and append:
+            size = len(content)
+            result_text = (f"Appended {size} character{'' if size == 1 else 's'} "
+                           f"to {path}:\n{diff_text}")
+        elif diff_text:
             result_text = f"Updated {path}:\n{diff_text}"
         else:
             line_count = content.count("\n") + (1 if content and not content.endswith("\n") else 0)

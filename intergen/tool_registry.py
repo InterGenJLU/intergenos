@@ -876,6 +876,9 @@ def describe_call(tool_call: "ToolCall",
                     f"file; nothing was proposed")
             sentence = (f"Create the new file {target} with {chars}; a file "
                         f"already there is refused, never replaced")
+        elif args.get("append"):
+            sentence = (f"Append {chars} to the end of {target}, after what it "
+                        f"holds now; a file not there is created with them")
         elif there is None:
             sentence = f"Write {chars} to {target}, a new file"
         elif there == "unknown":
