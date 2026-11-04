@@ -363,7 +363,21 @@ class AListingIsReadBehindItsAssertionAndFoundedByTheItemField(unittest.TestCase
                 "bluetooth.service is installed with the desktop tier.",
                 "libvirtd and its sockets ship disabled by default. docker.service and "
                 "docker.socket come with the docker package, and libvirtd.socket is "
-                "running only once you enable it."):
+                "running only once you enable it.",
+                # "these" determines the counts, not the packages after them
+                "These counts drift as packages are added and revised; treat the live "
+                "tree as the source of truth, not any fixed number.\nA 21-phase "
+                "from-source build, in fixed order: validate → verify-sources → setup → "
+                "toolchain → chroot-prep → chroot-tools → core → config → core-extra → "
+                "base → kernel → desktop → extra → compute → ai → bootloader → image → "
+                "manifest → squashfs → ukis-verity → iso, with an optional publish step. "
+                "The build always runs through the bootloader, ISO, install, and boot "
+                "chain, because a clean compile is not the same as a known-good system.",
+                "These counts drift as packages land; derive the current numbers from "
+                "the tree rather than treating any number as fixed.\nPick the tier that "
+                "matches the package: foundational utilities go to core or base; GUI and "
+                "desktop applications go to desktop; servers, dev tooling, browsers, and "
+                "system utilities go to extra; the local AI runtime goes to ai."):
             with self.subTest(text=text[:40]):
                 self.assertEqual(_read(text, "how does this work?"), ("clean", None))
 

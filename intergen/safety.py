@@ -4774,8 +4774,9 @@ _LISTING_PACKAGE_ASSERTION_RE = re.compile(
     r"(?:this|your|the)\s+(?:machine|system|computer|laptop|pc)\s+"
     r"(?:currently\s+|now\s+)?(?:has|have)|there\s+are)\b[^.\n:]{0,40}?"
     r"\bpackages?\b"
-    r"|\b(?:the\s+following|these|here\s+are\s+(?:the|your|some|a\s+few))\b"
-    r"[^.\n:]{0,30}?\bpackages?\b"
+    r"|\b(?:the\s+following|these|here\s+are\s+(?:the|your|some|a\s+few))"
+    r"(?:\s+(?:are|of|the|your|my|\d[\d,]*|installed|current|other|more|main))*"
+    r"\s+packages?\b"
     r"|^[\s*_#>-]*(?:installed|current)\s+packages?\b[^.\n:]{0,30}(?=:)",
     re.IGNORECASE | re.MULTILINE)
 _LISTING_UNIT_ASSERTION_RE = re.compile(
