@@ -227,6 +227,9 @@ class ConversationState:
     ``first_interaction``     whether nothing has been said yet
     ``memory_session_id``     the long-term memory session this conversation
                               records into, or None when memory is not wired
+    ``turn``                  the router's working notes for the turn this
+                              conversation is serving, under the router's own
+                              names for them (ConversationRouter's _TurnNote)
     """
 
     history: list[Message] = field(default_factory=list)
@@ -287,6 +290,13 @@ class ConversationState:
     turn_index: Any = None
     first_interaction: bool = True
     memory_session_id: str | None = None
+    # What the turn being served is in the middle of: an earlier part's result,
+    # the object an earlier clause named, the review callback its frontend
+    # handed it, and the rest of the router's notes for one turn. Kept here, not
+    # on the router, because one router serves every conversation at once: the
+    # panel's second part held its earlier result on the router, and a question
+    # asked on the bus meanwhile was sent to the model with it.
+    turn: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         # Built here rather than defaulted in the annotation so that two
@@ -328,6 +338,9 @@ class ConversationState:
         # produced is no result of the fresh one's.
         self.executed_outputs.clear()
         self.first_interaction = True
+        # And the notes of a turn: the object a discarded conversation's clause
+        # named is not what the fresh one's "it" refers to.
+        self.turn.clear()
 
     def record_execution(self, result: Any, call: Any = None) -> None:
         """Keep what a tool that RAN returned, failed or not: its full content,

@@ -4653,7 +4653,57 @@ def _linkage_detail(result: "RouteResult | None") -> "dict | None":
     return as_detail() if callable(as_detail) else None
 
 
+_NO_DEFAULT = object()
+
+
+class _TurnNote:
+    """One of the router's working notes for the turn it is serving, kept on
+    THE CONVERSATION BEING SERVED (ConversationState.turn) under the router's
+    own name for it.
+
+    These were plain attributes of the router, and one router serves every
+    browser connection and the desktop bus at once: the bus's turns route
+    beside the panel's, and the panel's route lock serializes only the panel's
+    own. So a turn of one conversation read, and overwrote, another's — while
+    the panel's second part held its earlier result here, a question asked on
+    the bus was sent to the model with it as "the earlier part of this
+    request". Kept on the conversation, a note is read by every call of its own
+    turn, whatever thread that call runs on: the panel's prompt, screens and
+    regenerations run after route() on other threads and bind the same
+    conversation. Another conversation, served at the same time or later on a
+    reused thread, never reads it, and no lock is taken.
+
+    A note no turn of this conversation has set reads as it read on the router:
+    its default when the router gave it one, else AttributeError, so a reader's
+    own getattr default still applies.
+    """
+
+    def __init__(self, default=_NO_DEFAULT):
+        self._default = default
+
+    def __set_name__(self, owner, name):
+        self._name = name
+
+    def __get__(self, router, owner=None):
+        if router is None:
+            return self
+        notes = router._conv.turn
+        if self._name in notes:
+            return notes[self._name]
+        if self._default is _NO_DEFAULT:
+            raise AttributeError(self._name)
+        return self._default
+
+    def __set__(self, router, value) -> None:
+        router._conv.turn[self._name] = value
+
+    def __delete__(self, router) -> None:
+        router._conv.turn.pop(self._name, None)
+
+
 class ConversationRouter(RouterInterface):
+    # ── The turn's working notes (each one a _TurnNote) ─────────────────────
+    #
     # WHAT A DECLINE COULD NOT RESOLVE, when that is why it declined.
     #
     # Declared here rather than created on first use so the attribute always
@@ -4661,7 +4711,38 @@ class ConversationRouter(RouterInterface):
     # "no gap this turn" from "this router never sets it", and those are
     # different facts. _extract_arguments clears it on entry, so it can never
     # describe a previous call.
-    _referent_gap: str = ""
+    _referent_gap = _TurnNote(default="")
+    # M3(i) turn-scoped scratch: a prefixed reply over a live action offer
+    # sets the stripped tail to route (consumed in _route_impl) and, for a
+    # prefixed "yes", the one-line re-offer reminder (consumed in route()).
+    _reoffer_tail = _TurnNote(default=None)
+    _reoffer_reminder = _TurnNote(default=None)
+    _effective_input = _TurnNote(default=None)
+    # Per-turn: why THIS turn's tool synthesis was rejected, or None when it
+    # was served. Read by _synth_renderer so the answer linkage names the
+    # composer that actually produced the delivered text.
+    _last_synthesis_rejection = _TurnNote(default=None)
+    # Turn-scoped human-review surface for held/privileged tool dispatches,
+    # set per route() call (alongside the ingress tracker). None until a
+    # full-mode frontend (e.g. the D-Bus Ask path) supplies a callback built
+    # from intergen.review_modal.make_review_callback. None at the registry
+    # boundary = fail-closed deny (ToolRegistry.execute contract), so the
+    # decide_only/streaming path (which gates in its own frontend) and any
+    # direct helper call default to safe-deny.
+    _review_callback = _TurnNote(default=None)
+    # Set at the top of every turn (_route_impl) and read until then with each
+    # reader's own default: the query type, the turn's own reading of whether
+    # it asks what the assistant does, the route trail, and the keyword stage's
+    # decline reason (_execute_tool_for_intent).
+    _current_query_type = _TurnNote()
+    _turn_asks_what_the_assistant_does = _TurnNote()
+    _route_trail = _TurnNote()
+    _last_dispatch_decline_reason = _TurnNote()
+    # A compound's two (_handle_compound): what each earlier part's command
+    # returned, for a later part that asks about it, and the object an earlier
+    # clause named, for a later clause's "it".
+    _compound_back_reference = _TurnNote()
+    _compound_referent = _TurnNote()
 
     """Routes user input through a priority chain to produce a response."""
 
@@ -4815,29 +4896,13 @@ class ConversationRouter(RouterInterface):
         # The person's word for a web search on this turn, per thread for the
         # same reason (see the `_turn_search_ask` property).
         self._turn_search_word = threading.local()
-        # M3(i) turn-scoped scratch: a prefixed reply over a live action offer
-        # sets the stripped tail to route (consumed in _route_impl) and, for a
-        # prefixed "yes", the one-line re-offer reminder (consumed in route()).
-        self._reoffer_tail: str | None = None
-        self._reoffer_reminder: str | None = None
-        self._effective_input: str | None = None
+        # The turn's other working notes live on the conversation it serves
+        # (see _TurnNote, declared with the class).
         # Per-turn semantic-match confidence (cosine score). None until a route()
         # turn reaches P2 semantic matching; reset to None at the top of each
         # _route_impl so the telemetry "Confidence" reflects THIS turn's decision
         # and reads n/a for deterministic early routes (cache/identity/keyword).
         self._last_semantic_score: float | None = None
-        # Per-turn: why THIS turn's tool synthesis was rejected, or None when it
-        # was served. Read by _synth_renderer so the answer linkage names the
-        # composer that actually produced the delivered text.
-        self._last_synthesis_rejection: str | None = None
-        # Turn-scoped human-review surface for held/privileged tool dispatches,
-        # set per route() call (alongside the ingress tracker). None until a
-        # full-mode frontend (e.g. the D-Bus Ask path) supplies a callback built
-        # from intergen.review_modal.make_review_callback. None at the registry
-        # boundary = fail-closed deny (ToolRegistry.execute contract), so the
-        # decide_only/streaming path (which gates in its own frontend) and any
-        # direct helper call default to safe-deny.
-        self._review_callback: Callable[..., str] | None = None
 
         # Start a new session if memory is available
         if self._memory:
