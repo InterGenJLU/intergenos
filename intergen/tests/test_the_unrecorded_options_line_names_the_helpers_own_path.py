@@ -41,6 +41,9 @@ def _helpers():
 class TheLineNamesTheHelpersOwnPath(unittest.TestCase):
 
     def test_every_helper_is_named_the_path_its_own_error_names(self):
+        if not (TREE / "packages").is_dir():
+            self.skipTest("packaging tree (packages/) not present: each "
+                          "helper's error is read from its own recipe there")
         helpers = _helpers()
         self.assertEqual(len(helpers), 15)
         for tool, named in helpers:
