@@ -17,12 +17,17 @@ it, through the template; the same words through the router, the model stubbed a
 counted; and a real group for each account, as the positive control. The list of
 words that pick out no group stays (intents._NOT_A_GROUP_NAME) and those sentences
 stay unclaimed.
+
+THE ARMS' TAIL. A whole-sentence arm closes on where it is asked: here, or on or in
+this machine by the words intents.another_place_named reads as one. A sentence that
+names another place is no arm's and is never answered from this machine's record;
+it goes where any other sentence goes, as that reader sends it.
 """
 from __future__ import annotations
 
 import unittest
 
-from intergen import tool_process
+from intergen import intents, tool_process
 from intergen.router import ConversationRouter
 from intergen.tests.test_the_own_account_gate_claims_only_a_question_about_the_account import (  # noqa: E501
     _Turns)
@@ -107,6 +112,56 @@ class TheRouterAnswersIt(_Turns):
             for shape in SHAPES:
                 question = shape.format(word)
                 with self.subTest(question=question):
+                    self.assertNotClaimed(question)
+
+
+#: An ask of each arm, with the arm that asks it.
+ARMS = (("am I an admin", "admin"), ("am I in the wheel group", "named_group"),
+        ("what groups am I in", "groups"), ("what shell do I use", "shell"),
+        ("where is my home directory", "home"), ("what is my uid", "uid"))
+#: The tails that name this machine, by the reader's own words.
+THIS_MACHINE = tuple(f"{prep} {det} {word}" for prep in ("on", "in")
+                     for det in ("this", "my", "the", "our")
+                     for word in ("machine", "computer", "pc", "box", "system",
+                                  "workstation", "laptop", "desktop"))
+#: The tails that name another place, or a thing that is not this machine.
+ELSEWHERE = ("on that server", "on my server", "on the server", "on github",
+             "at home", "on my home network", "on my network", "on my home",
+             "in a shell script", "in a container", "on the router", "on 192.0.2.5",
+             "on example.com", "in docker", "on this website", "in this shell",
+             "in this script", "on this server", "in this terminal",
+             "in this directory", "on these servers")
+
+
+class TheTailIsAWholeMachine(_Turns):
+
+    def test_the_reader_reads_every_tail_an_arm_closes_on_as_this_machine(self) -> None:
+        for tail in THIS_MACHINE:
+            with self.subTest(tail=tail):
+                self.assertIsNone(intents.another_place_named(tail))
+
+    def test_every_arm_closes_on_this_machine(self) -> None:
+        for ask, arm in ARMS:
+            for tail in THIS_MACHINE:
+                for time in ("", " right now"):
+                    question = f"{ask} {tail}{time}?"
+                    with self.subTest(question=question):
+                        claimed = intents.own_account_arm(question)
+                        self.assertEqual(claimed and claimed[0], arm)
+
+    def test_the_router_answers_it_from_the_record(self) -> None:
+        for ask, arm in ARMS:
+            for tail in ("on this laptop", "on my computer", "in the system"):
+                question = f"{ask} {tail}?"
+                with self.subTest(question=question):
+                    self.assertAnswers(question, arm, "wheel" if arm == "named_group" else None)
+
+    def test_no_arm_closes_on_another_place(self) -> None:
+        for ask, _arm in ARMS:
+            for tail in ELSEWHERE:
+                question = f"{ask} {tail}?"
+                with self.subTest(question=question):
+                    self.assertIsNone(intents.own_account_arm(question))
                     self.assertNotClaimed(question)
 
 
