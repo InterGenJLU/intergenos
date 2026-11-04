@@ -645,7 +645,7 @@
             "takes_value": false
           }
         ],
-        "help": ""
+        "help": "Re-checks the files a package installed, or every installed package's with --all: by default each file must still exist and its SHA-256 hash must still match the one pkm recorded at install time; --fast checks existence only. Reports files that are missing or modified, owned links that are dangling and install hooks that left the package degraded."
       },
       "depends": {
         "aliases": [

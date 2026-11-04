@@ -1172,7 +1172,18 @@ def build_parser():
     p_provides.add_argument("file")
 
     # -- verify --
-    p_verify = sub.add_parser("verify", help="Verify package integrity")
+    p_verify = sub.add_parser(
+        "verify",
+        help="Verify package integrity",
+        description=(
+            "Re-checks the files a package installed, or every installed "
+            "package's with --all: by default each file must still exist and "
+            "its SHA-256 hash must still match the one pkm recorded at install "
+            "time; --fast checks existence only. Reports files that are "
+            "missing or modified, owned links that are dangling and install "
+            "hooks that left the package degraded."
+        ),
+    )
     p_verify.add_argument("package", nargs="?")
     p_verify.add_argument("--all", action="store_true", dest="verify_all")
     p_verify.add_argument(

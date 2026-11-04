@@ -5045,10 +5045,15 @@ _PURPOSE_VALUE = r"""(?:'[^'`\n]*'|"[^"`\n]*"|\\[^\n`]|[^\s`'"\\])+"""
 _PURPOSE_OPTION = (r"(?:[ \t]+--?[a-z0-9][a-z0-9-]*(?:=" + _PURPOSE_VALUE + r")?"
                    r"(?:[ \t]+" + _PURPOSE_NOT_FRAME + r"(?!-)" + _PURPOSE_VALUE
                    + r")?){0,4}")
+# A dot closes the command unless a word or a slash follows it: `pkm.repo`
+# and `pkm/cli.py` are prose, and "To free up disk space, run pkm
+# autoremove." names autoremove. Closed at every dot, the fronted frame lost
+# the subcommand before a sentence's full stop and judged the purpose against
+# pkm alone, while the same sentence with the command in a code span passed.
 _PURPOSE_COMMAND = (
     r"`?" + _TOOL_NAME + r"(" + _PURPOSE_OPTION + r"(?:[ \t]+"
     + _PURPOSE_NOT_FRAME + r"[a-z][a-z0-9-]*" + _PURPOSE_OPTION + r"){0,2})`?"
-    r"(?![\w./\-(*'’])")
+    r"(?![\w/\-(*'’]|\.[\w/])")
 _PURPOSE_AFTER_RE = re.compile(
     r"\b(?:use|run|try|using|with|via)\s+(?:the\s+)?" + _PURPOSE_COMMAND
     + r"(?:\s+" + _BARE_COMMAND_NOUN + r")?\s+(?:to|for)\s+", re.IGNORECASE)
@@ -5061,10 +5066,13 @@ _PURPOSE_FRONTED_RE = re.compile(
     r"(?:use|run|try)\s+(?:the\s+)?" + _PURPOSE_COMMAND, re.IGNORECASE)
 _PURPOSE_END_RE = re.compile(r"[.!?;:\n(]|,\s|\s[—–]\s")
 # The package words pkm's subcommands act on, beyond the registry phrase's own.
+# An archive is the file a package comes in (`pkm install --archive`,
+# --archive-trust): "pkm can verify an incoming archive against a trusted
+# index", a sentence of the shipped wiki, was refused without it.
 _PACKAGE_PURPOSE_RE = re.compile(
     r"\b(?:(?:re|un)install\w*|remov\w*|upgrad\w*|downgrad\w*|autoremov\w*|"
     r"packages?|dependenc(?:y|ies)|repositor(?:y|ies)|repos?|versions?|"
-    r"releases?|updates?|cache|unhold|hold)\b",
+    r"releases?|updates?|cache|unhold|hold|archives?)\b",
     re.IGNORECASE)
 # A purpose of freeing disk space, and the words of a subcommand that removes
 # what it names: `pkm cache clean` names the cache and that it cleans it, so it
@@ -5217,7 +5225,8 @@ def _purpose_is_served(tool: str, purpose: str, words: "list[str]" = (),
     on and that it removes it (`pkm cache clean`);
     a word of the capability guard's stated purpose of the named subcommand in
     any of its forms ("refresh" for "refreshes"); or a word of the named
-    subcommand's description. "Up to date" reads as "update"."""
+    subcommand's description, in any of its forms too. "Up to date" reads
+    as "update"."""
     low = _UP_TO_DATE_RE.sub("update", purpose.lower())
     phrase = [w.rstrip("s") for w in
               re.findall(r"[a-z]{4,}", (_registry_phrase(tool) or "").lower())
@@ -5240,7 +5249,10 @@ def _purpose_is_served(tool: str, purpose: str, words: "list[str]" = (),
     if any(re.search(r"\b" + re.escape(_word_root(w)), purpose.lower())
            for w in _content_words(guard)):
         return True
-    return bool(_content_words(purpose) & _content_words(description))
+    # In any of its forms, as the guard's words are read: "re-check" is a word
+    # of "Re-checks the files a package installed" (pkm verify).
+    return bool({_word_root(w) for w in _content_words(purpose)}
+                & {_word_root(w) for w in _content_words(description)})
 
 
 def _purpose_text(text: str) -> str:
