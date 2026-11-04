@@ -70,9 +70,9 @@ class PackageRecord:
     """pkm's record of the machine, read-only."""
 
     def _database(self):
-        from pkm.database import PackageDatabase
         try:
-            return PackageDatabase(read_only=True, create_if_missing=False)
+            from pkm.database import PackageDB
+            return PackageDB(read_only=True, create_if_missing=False)
         except Exception as exc:  # noqa: BLE001 — an unread record is said
             raise RecordUnreadable(
                 f"pkm's database could not be read ({_first_sentence(exc)})"

@@ -10,13 +10,20 @@ Measured at the record's reader before this change:
     back htop" was told the cache holds no earlier copy when nothing had been
     read;
   * a package index pkm refused (its signature, its age, its expiry) was
-    reported as "no package index has been synced on this machine".
+    reported as "no package index has been synced on this machine";
+  * the database was opened through a class pkm's database module does not
+    define (PackageDatabase; pkm's is PackageDB), so on a real machine every
+    question that reads the installed record raised ImportError: the cases
+    stood a record of their own where the reader opens pkm's database, and
+    the one real read of a machine's record found it.
 
 THE TEST THAT FINDS THIS CLASS: the record's own reader, with pkm's repository
-manager stood in where the reader imports it (pkm.repo.RepoManager), each part
-of the record made unreadable the way the filesystem or pkm makes it; each
-answer must say that part was not read, and the controls (a cache that is not
-there, a cache that holds copies, an index never synced) keep their answers.
+manager stood in where the reader imports it (pkm.repo.RepoManager) and pkm's
+own database written by pkm's own class in the case's directory, each part of
+the record made unreadable the way the filesystem or pkm makes it; each answer
+must say that part was not read, and the controls (a cache that is not there,
+a cache that holds copies, an index never synced, a database pkm wrote) keep
+their answers.
 """
 from __future__ import annotations
 
@@ -144,3 +151,38 @@ def test_an_index_pkm_refused_is_said_refused_and_never_unsynced(
     (repo.cache / "intergenos-current.db.sig").write_bytes(b"")
     assert _index_unread(repo) == ("pkm refused the package index synced on "
                                    "this machine, and pkm search names why")
+
+
+# ── the database ────────────────────────────────────────────────────────────
+
+def test_the_record_reads_the_database_pkm_writes(repo, tmp_path, monkeypatch):
+    import pkm.database
+    path = tmp_path / "pkm.db"
+    db = pkm.database.PackageDB(db_path=path)
+    db.add_installed("htop", "3.4.1", release=1)
+    db.log_operation("upgrade", "htop", old_version="3.4.0",
+                     new_version="3.4.1", method="archive")
+    db.close()
+    monkeypatch.setattr(pkm.database, "DB_PATH", path)
+    repo.rollback = tmp_path / "rollback"
+    record = package_questions.PackageRecord()
+    assert record.installed("htop")["version"] == "3.4.1"
+    assert record.installed("nano") is None
+    told = package_questions.rollback_answer("htop", record)
+    assert told.startswith("htop was upgraded from 3.4.0 to 3.4.1 on "), told
+    assert told.endswith("htop 3.4.1-1 is installed. pkm's rollback cache "
+                         "holds no copy of an earlier release of htop, so "
+                         "this machine has no archive to put it back from.")
+
+
+def test_a_database_pkm_has_not_written_is_said_unread(repo, tmp_path,
+                                                         monkeypatch):
+    import pkm.database
+    path = tmp_path / "pkm.db"
+    monkeypatch.setattr(pkm.database, "DB_PATH", path)
+    told = package_questions.currency_answer(
+        "htop", package_questions.PackageRecord())
+    assert told == ("Whether htop is up to date is not known: pkm's database "
+                    f"could not be read (pkm database does not exist at "
+                    f"{path}).")
+    assert not path.exists()
