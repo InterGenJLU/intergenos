@@ -47,6 +47,7 @@ from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analyze_query,
                                  refers_back, turn_forbids_tools)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               BRING_UP_TO_DATE_REQUEST,
+                              SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN,
                               WRITE_CONTENT_FIRST, WRITE_TARGET_FIRST,
                               WRITE_THE_FOLLOWING,
                               another_place_named, names_a_program_context,
@@ -5756,6 +5757,19 @@ class ConversationRouter(RouterInterface):
             decomposition = dataclasses.replace(
                 decomposition, is_compound=True, action_count=len(web_clauses),
                 needs_decomposition=True, sub_queries=web_clauses)
+        # A STATUS QUESTION ASKED WITH AN URGENCY OR TONE WORD IS ONE QUESTION.
+        # "production is DOWN, check nginx immediately" was split at its comma,
+        # and the remark went to the model as a clause of its own, with no tools,
+        # beside the question it framed. A request whose plain form (the urgency
+        # and tone words set aside) is a status question about a named unit is
+        # not split; it goes on whole, and the keyword stage reads its plain form.
+        elif (decomposition.needs_decomposition
+              and self._status_ask_plain_form(user_input) is not None):
+            decomposition = dataclasses.replace(
+                decomposition, needs_decomposition=False)
+            self._trail_note("decompose", "info",
+                             held_whole="a status question with an urgency or "
+                                        "tone word")
         _s = time.monotonic()
         _whole_ask = (not web_clauses
                       and self._capability_is_whole_ask(decomposition))
@@ -10205,16 +10219,28 @@ class ConversationRouter(RouterInterface):
         ``match`` is a claim a later stage has already made for this request
         (the destructive barrier's package removal); without one, the keyword
         stage's own claim is read.
+        A status question about a named unit asked with an urgency or tone word
+        ("check nginx immediately", "oh great, is sshd even running?") is
+        matched and read as its plain form (_status_ask_plain_form), so the unit
+        it names is the unit read; the person's own words are what the history
+        records and what a synthesis is asked about.
         """
         # The barrier's own claim has been read by the barrier; any other is
         # read by it where the dispatch is made (_execute_tool_for_intent).
         barrier_read = match is not None
+        plain = self._status_ask_plain_form(user_input)
+        read = user_input if plain is None else plain
+        if plain is not None:
+            glass.emit("decision", "urgency_and_tone_set_aside", detail={
+                "asked": user_input, "plain": plain})
+            self._trail_note("keyword", "info", set_aside="urgency_and_tone",
+                             plain=plain)
         if match is None:
-            match = self._keyword_claim(user_input)
+            match = self._keyword_claim(read)
         if match.intent_id is None:
             return RouteResult(handled=False, decline_reason="no_intent")
-        asked = (_reading_stage_question(user_input)
-                 if match.intent_id == "system_info" else user_input)
+        asked = (_reading_stage_question(read)
+                 if match.intent_id == "system_info" else read)
 
         # Bound on EVERY path, so the decline below can carry the attempt it made
         # without depending on which branch got there. An intent that names no
@@ -13231,6 +13257,20 @@ class ConversationRouter(RouterInterface):
                 return {"action": "search", "query": term}
             return None
         if tool_name == "manage_services":
+            # A status question about one unit, in the phrasings the keyword
+            # stage claims for it, is read with the same patterns and in the
+            # person's own spelling (the manager's names are case-sensitive).
+            # Before this, "status of sshd" was a status read of a unit named
+            # "of", and "check nginx" named no unit at all.
+            status = self._status_question_unit(user_input)
+            if status is not None:
+                unit, state, why = status
+                if unit:
+                    return {"action": "status", "service": unit}
+                self._record_service_decline(
+                    "status", state, why, user_input,
+                    name=self._status_question_name(user_input))
+                return None
             parts = _without_courtesy(user_input).lower().split()
             for action in ("start", "stop", "restart", "status", "enable", "disable"):
                 if action in parts:
@@ -13456,6 +13496,107 @@ class ConversationRouter(RouterInterface):
                            action, name, words)
         return None
 
+    # "is <unit> running / active / up / enabled": the unit the reading below
+    # (_extract_arguments, any position) takes from the same words, anchored
+    # here so the plain form of a question is read the way that reading reads it.
+    _STATUS_IS_RE = re.compile(
+        r"^(?:is|are)\s+(?P<unit>[\w@.:-]+)\s+(?:running|active|up|enabled)\b",
+        re.IGNORECASE)
+    _STATUS_CHECK_RE = re.compile(SERVICE_CHECK_PATTERN, re.IGNORECASE)
+    _STATUS_OF_RE = re.compile(SERVICE_STATUS_OF_PATTERN, re.IGNORECASE)
+
+    @classmethod
+    def _status_question_name(cls, text: str) -> str:
+        """The unit word a status question names, as the person spelled it, or
+        "" when the text is none of the status phrasings."""
+        t = (text or "").strip()
+        for rx in (cls._STATUS_CHECK_RE, cls._STATUS_OF_RE, cls._STATUS_IS_RE):
+            m = rx.match(t)
+            if m:
+                return m.group("unit").strip(".,;:!?'\"")
+        return ""
+
+    def _status_question_unit(self, text: str) -> "tuple[str, str, str] | None":
+        """THE UNIT A STATUS QUESTION NAMES, READ BEFORE ANY DISPATCH.
+
+        None when the text is not one of the status phrasings, or names its unit
+        by a referent ("is it running?"), which the reading below this one
+        resolves or declines as it always has. Otherwise ``(unit, state, why)``:
+        the unit to read, or "" with the service manager's state and its words.
+
+        "is X running" and "status of X" at the start of the question are read
+        for any name: "Unit over.service could not be found" is a true answer
+        to "status of over". "check X", and "what is the status of X" after a
+        lead-in, are claimed by a rule that also hears other questions ("check
+        email"), so the name is read only when it is a service the router
+        recognises (_KNOWN_SERVICES, or a name ending in ".service") or a unit
+        this machine's service manager knows; anything else is not built.
+        """
+        t = (text or "").strip()
+        check = self._STATUS_CHECK_RE.match(t)
+        of = None if check else self._STATUS_OF_RE.match(t)
+        is_ = None if (check or of) else self._STATUS_IS_RE.match(t)
+        m = check or of or is_
+        if m is None:
+            return None
+        name = m.group("unit").strip(".,;:!?'\"")
+        if not name or _is_referential_argument(name):
+            return None
+        if is_ is not None or (of is not None
+                               and t.lower().startswith("status")):
+            return name, "", ""
+        bare = name.lower().removesuffix(".service")
+        if bare in self._KNOWN_SERVICES or name.lower().endswith(".service"):
+            return name, "", ""
+        state, unit, words = self._read_service_unit(
+            _SERVICE_ALIASES.get(bare, name))
+        if state == "known":
+            return unit, state, ""
+        return "", state, words
+
+    def _status_ask_plain_form(self, text: str) -> "str | None":
+        """THE PLAIN FORM OF A STATUS QUESTION ASKED WITH AN URGENCY OR TONE WORD.
+
+        "production is DOWN, check nginx immediately" asks what "check nginx"
+        asks. The words of the closed list are set aside
+        (SemanticMatcher.set_aside_urgency_and_tone) and the rest is read the
+        way the keyword stage reads it: the plain form is returned only when the
+        service tool claims it and it names a unit the status read will be
+        built for (_status_question_unit). Anything else, a remark that asks
+        about no unit, an action or a name that is not a unit, gets None and is
+        routed exactly as the person wrote it.
+        """
+        asked = (text or "").strip()
+        plain = self._semantic.set_aside_urgency_and_tone(asked)
+        if not plain or plain == asked:
+            return None
+        plain = self._semantic._normalize_input(plain)
+        if self._semantic._match_keywords(plain).tool_name != "manage_services":
+            return None
+        status = self._status_question_unit(plain)
+        if status is None or not status[0]:
+            return None
+        return plain
+
+    def _record_service_decline(self, action: str, state: str, why: str,
+                                user_input: str, *, name: str) -> None:
+        """A service read or change that was not built, recorded in words, the
+        way _a_unit_the_manager_knows records it."""
+        reason = {"unreadable": "service_manager_unreadable",
+                  "unnamed": "service_not_named"}.get(state, "service_unit_not_known")
+        self._last_dispatch_decline_reason = reason
+        self._trail_note("dispatch", "rejected", tool="manage_services",
+                         reason=reason, service=name, why=why)
+        glass.emit("decision", "dispatch_declined", detail={
+            "tool": "manage_services",
+            "reason": reason,
+            "action": action,
+            "service": name,
+            "why": why,
+            "path": "code_owned_intent",
+            "sub_query": user_input,
+        })
+
     @staticmethod
     def _asks_about(lower: str, *tokens: str) -> bool:
         """Whole-word token test for template selection.
@@ -13494,6 +13635,64 @@ class ConversationRouter(RouterInterface):
     # / uptime / date / ip / nproc), and `run_command` is the only executor that
     # produces that stdout. See _template_synthesis's provenance gate.
     _SHELL_OUTPUT_TOOL = "run_command"
+
+    # `systemctl status <unit>` as the service tool returns it: a header line
+    # naming the unit ("● sshd.service - ..."), the block under it, then, after
+    # the first blank line, the unit's journal. Only the header and the FIRST
+    # Loaded and Active lines of its block are read. The journal is the unit's
+    # own log, written by whatever the unit runs, and is never its state; so is
+    # anything the block prints later (a process's command line under CGroup).
+    _UNIT_STATUS_HEADER_RE = re.compile(
+        r"^(?:[^\w\s]\s+)?(?P<unit>[\w@.:\\-]+\.(?:service|socket|timer|"
+        r"target|mount|automount|path|scope|slice|swap|device))\s+-\s")
+    _UNIT_STATUS_FIELD_RE = re.compile(
+        r"^\s*(?P<key>Loaded|Active):\s+(?P<value>\S.*?)\s*$")
+    _UNIT_NOT_FOUND_RE = re.compile(
+        r"^(?:\[stderr\]\s+)?Unit (?P<unit>[\w@.:\\-]+) could not be found\.$")
+
+    @staticmethod
+    def _unit_status_sentence(out: str) -> "str | None":
+        """The unit's state in the service manager's own words, or None when the
+        output is not one unit's status.
+
+        "sshd.service is active (running) since Mon 2026-11-02 07:31:50 CST;
+        2 days ago. Its unit file is enabled." -- the Active line as it reads,
+        and the unit-file state from the Loaded line. A unit the manager does
+        not know is said to be unknown, which answers "is nginx running?" on a
+        machine without it as truly as a state would.
+        """
+        lines = [line.rstrip() for line in (out or "").strip().splitlines()]
+        if not lines:
+            return None
+        if len(lines) == 1:
+            missing = ConversationRouter._UNIT_NOT_FOUND_RE.match(lines[0].strip())
+            if missing:
+                return ("The service manager on this machine has no unit named "
+                        f"{missing.group('unit')}.")
+        header = ConversationRouter._UNIT_STATUS_HEADER_RE.match(lines[0])
+        if header is None:
+            return None
+        fields: dict[str, str] = {}
+        for line in lines[1:]:
+            if not line.strip():
+                break
+            m = ConversationRouter._UNIT_STATUS_FIELD_RE.match(line)
+            if m and m.group("key") not in fields:
+                fields[m.group("key")] = m.group("value")
+        unit = header.group("unit")
+        load, _, detail = fields.get("Loaded", "").partition(" (")
+        if load == "not-found":
+            return f"The service manager on this machine has no unit named {unit}."
+        active = fields.get("Active")
+        if not active:
+            return None
+        sentence = f"{unit} is {active}."
+        if load and load != "loaded":
+            sentence += f" Its load state is {load}."
+        parts = [p.strip() for p in detail.rstrip(")").split(";")]
+        if len(parts) >= 2 and re.fullmatch(r"[\w-]+", parts[1]):
+            sentence += f" Its unit file is {parts[1]}."
+        return sentence
 
     @staticmethod
     def _status_template(lower: str, out: str) -> str | None:
@@ -13628,6 +13827,15 @@ class ConversationRouter(RouterInterface):
             if unmatched:
                 return (f"There's no package named '{unmatched.group(1)}' in "
                         f"the package index.")
+        # A UNIT'S STATUS IS STATED IN CODE. The service tool's status read is
+        # the service manager's own account of the unit, and the person is told
+        # its Active and Loaded lines as they are (_unit_status_sentence). Read
+        # for the service tool's output only: another tool's output that quotes
+        # such lines (a web page, a file) is not this machine's unit.
+        if tool_name == "manage_services":
+            stated = ConversationRouter._unit_status_sentence(out)
+            if stated is not None:
+                return stated
 
         # Provenance gate. Output that did NOT come from the shell executor can
         # only take the tool-agnostic templates; the system-info renderers below

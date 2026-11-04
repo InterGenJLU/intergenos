@@ -76,6 +76,28 @@ _TRAILING_FILLER = (
     "thank you",
 )
 
+# The URGENCY and TONE words a question can carry without changing what it asks
+# about, set aside by set_aside_urgency_and_tone. A CLOSED list, read from the
+# measured corpus ("production is DOWN, check nginx immediately", "oh great,
+# another permission denied error, wonderful", "CRITICAL: disk is at 99%, need
+# to free space NOW", "yo what's my host") and from the recorded battery's
+# other turns ("UGH my disk is full AGAIN", "is the service even on?", "what the
+# hell is going on", "this stupid thing"). Never a content word and never a
+# name; case is ignored, so a word in capitals is the same word.
+#
+# A REMARK is a whole comma-separated part made only of these words; an EDGE
+# word opens or closes the sentence; a WITHIN word is an intensifier that is
+# never the object of a question, wherever it stands. None is set aside as part
+# of a longer word ("critical-backup", "even-numbered", "yoda").
+_TONE_REMARKS = frozenset({
+    "production is down", "oh great", "wonderful", "ugh", "yo", "critical",
+    "immediately",
+})
+_TONE_EDGE_WORDS = ("critical", "immediately", "again", "now", "ugh", "yo")
+_TONE_WITHIN_WORDS = ("the hell", "stupid", "even")
+_TONE_NOT_PART_OF_A_WORD = r"(?<![\w-]){}(?![\w-])"
+_TONE_PART_PUNCT = " \t.!?:;"
+
 
 class SemanticMatcher(SemanticMatcherInterface):
     """4-layer semantic matching for intent resolution.
@@ -372,6 +394,47 @@ class SemanticMatcher(SemanticMatcherInterface):
                 result = result[:-(len(trail) + 1)]
                 break
         return result.strip() or q
+
+    @staticmethod
+    def set_aside_urgency_and_tone(text: str) -> str:
+        """The question with its urgency and tone words set aside, or "" when
+        nothing else is left.
+
+        Only the closed lists above are removed, and nothing else is: a remark
+        that is a whole part of the sentence ("production is DOWN", "oh great",
+        "wonderful"), an edge word that opens or closes it ("CRITICAL:",
+        "immediately", "again"), and an intensifier wherever it stands ("even",
+        "the hell", "stupid"). The words left keep their order and spelling, so
+        the unit a status question names is the unit its plain form names, and
+        the mark that closes the question is kept.
+        """
+        s = (text or "").strip()
+        if not s:
+            return ""
+        pieces = re.split(r"(,\s*|[?!.]+\s+)", s)
+        kept = []
+        for i in range(0, len(pieces), 2):
+            part = pieces[i]
+            after = pieces[i + 1] if i + 1 < len(pieces) else ""
+            if part.strip(_TONE_PART_PUNCT).lower() in _TONE_REMARKS:
+                continue
+            kept.append(part + after)
+        s = "".join(kept).strip().rstrip(",").strip()
+        edge = "|".join(re.escape(w) for w in _TONE_EDGE_WORDS)
+        lead = re.compile(_TONE_NOT_PART_OF_A_WORD.format(f"(?:{edge})")
+                          + r"[\s:,!.]*", re.IGNORECASE)
+        while (m := lead.match(s)) and m.end() > 0:
+            s = s[m.end():]
+        body, close = re.match(r"^(.*?)([\s?!.]*)$", s, re.DOTALL).groups()
+        trail = re.compile(r"[\s,]+" + _TONE_NOT_PART_OF_A_WORD.format(f"(?:{edge})")
+                           + r"$", re.IGNORECASE)
+        while (m := trail.search(body)):
+            body = body[:m.start()]
+        for word in _TONE_WITHIN_WORDS:
+            body = re.sub(_TONE_NOT_PART_OF_A_WORD.format(re.escape(word)), "",
+                          body, flags=re.IGNORECASE)
+        body = re.sub(r"\s{2,}", " ", body).strip(" ,")
+        return (body + close.strip()) if body else ""
 
     @staticmethod
     def _expand_fragment(query: str) -> str:

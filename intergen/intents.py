@@ -842,6 +842,26 @@ WRITE_THE_FOLLOWING = (
 # "searching for my keys"). The measurement, form by form, is the fixture of
 # intergen/tests/test_a_leading_verbs_ing_form_is_read_as_the_verb.py.
 
+# The status questions about one unit that no other rule claims, shared with the
+# service argument builder for the same reason as the two patterns above: the
+# rule that claims "check nginx" or "what is the current status of
+# systemd-journald?" and the builder that reads the unit out of it read the same
+# words. A unit name is systemd's spelling (letters, digits and @ . : _ -), one
+# word, optionally followed by "service", "unit" or "daemon", and nothing after
+# it but the closing mark. Registered LAST (_register_service_status), so every
+# "check" another carrier already claims ("check disk", "check if docker is
+# installed", "check /etc/hostname") keeps its carrier.
+SERVICE_UNIT_WORD = r"[\w@.:-]+"
+SERVICE_CHECK_PATTERN = (
+    rf"^check\s+(?:on\s+)?(?:the\s+)?(?P<unit>{SERVICE_UNIT_WORD})"
+    r"(?:\s+(?:service|unit|daemon))?\s*[?.!]*$"
+)
+SERVICE_STATUS_OF_PATTERN = (
+    r"^(?:what(?:'s|\s+is)\s+)?(?:the\s+)?(?:current\s+)?status\s+of\s+"
+    rf"(?:the\s+)?(?P<unit>{SERVICE_UNIT_WORD})(?:\s+(?:service|unit|daemon))?"
+    r"\s*[?.!]*$"
+)
+
 
 def register_all_intents(matcher: SemanticMatcher) -> None:
     """Register all keyword and semantic intents for core tools."""
@@ -867,6 +887,9 @@ def register_all_intents(matcher: SemanticMatcher) -> None:
     _register_web_search(matcher)
     _register_system_info(matcher)
     _register_analyze_file(matcher)
+    # LAST, for the first-match reason above: these status questions are claimed
+    # only when no carrier registered earlier claims the sentence.
+    _register_service_status(matcher)
 
 
 def _register_run_command(matcher: SemanticMatcher) -> None:
@@ -1362,7 +1385,10 @@ def _register_manage_services(matcher: SemanticMatcher) -> None:
         "manage_services",
         [
             r"^(?:start|stop|restart|enable|disable)\s+(?:the\s+)?(?:service\s+)?",
-            r"^(?:is|check)\s+\w+\s+(?:running|active|enabled)",
+            # A unit name in systemd's spelling: "is systemd-journald running"
+            # and "is alsa-state active" are the same question as "is sshd
+            # running", and a word-only name lost them.
+            rf"^(?:is|check)\s+{SERVICE_UNIT_WORD}\s+(?:running|active|enabled)",
             r"^(?:service|systemctl)\s+",
             r"^(?:status\s+(?:of\s+)?)",
             r"what services?\s+are\s+running",
@@ -1404,6 +1430,19 @@ def _register_manage_services(matcher: SemanticMatcher) -> None:
             "bring nginx back up",
         ],
         threshold=0.85,
+        tool_name="manage_services",
+    )
+
+
+def _register_service_status(matcher: SemanticMatcher) -> None:
+    """The status questions about one unit no earlier rule claims: "check
+    nginx", "what is the current status of systemd-journald?". Keyword only; the
+    service argument builder reads the unit with the same patterns, and builds
+    the read only for a name it recognises as a service or the service manager
+    knows as a unit."""
+    matcher.register_keyword_pattern(
+        "service_status",
+        [SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN],
         tool_name="manage_services",
     )
 
@@ -1606,7 +1645,10 @@ def _register_system_info(matcher: SemanticMatcher) -> None:
             # run_command live-state; require the signal so the teach reading falls
             # through to the model. "what is a kernel" (article) never matched here.
             r"^(?:how much\s+(?:my\s+)?|what(?:'s| is)\s+my\s+)(?:disk|storage|space|memory|ram|cpu|uptime|hostname|kernel|ip|os|operating system|arch|gpu)",
-            r"^(?:show|check|display|get)\s+(?:me\s+)?(?:my\s+)?(?:disk|storage|memory|ram|cpu|system|hostname|kernel|ip|network)\s*(?:usage|info|space|status|address|version)?",
+            # The noun is a whole word (a plural is the same word): "check
+            # systemd-journald" is a question about a unit, not about the
+            # "system", and the bare prefix claimed it for run_command.
+            r"^(?:show|check|display|get)\s+(?:me\s+)?(?:my\s+)?(?:disk|storage|memory|ram|cpu|system|hostname|kernel|ip|network)s?(?![\w-])\s*(?:usage|info|space|status|address|version)?",
             r"^(?:free|df|du|top|htop|uname|uptime|hostname|lscpu|lsblk|lspci|lsusb|ip\s+addr)\b",
             r"^system\s+(?:info|status|health)",
             r"what(?:'s| is) my (?:host|ip|kernel|os|arch|gpu|hostname|ip address)",
