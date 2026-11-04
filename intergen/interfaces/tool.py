@@ -76,6 +76,13 @@ class BaseTool(ABC):
         """
         return None
 
+    def blocked_refusal(self, arguments: dict[str, Any],
+                        provenance: str = "") -> str | None:
+        """This tool's own code-owned sentence for a call classify_safety
+        refuses outright (BLOCKED), read under the provenance the gate gives
+        the call; None leaves the classifier's line (get_blocked_response)."""
+        return None
+
     def validate_arguments(self, arguments: dict[str, Any]) -> str | None:
         """Validate arguments before execution.
 

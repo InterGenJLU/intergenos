@@ -4303,8 +4303,12 @@ class WebServer:
                 # can't make InterGen weaken InterGen. Transparent anti-HAL
                 # refusal (states what/why + "you can do it yourself"), then the
                 # turn ends. The user may still do it manually; InterGen won't.
+                from intergen.tool_registry import _effective_before_gate
                 from intergen.zones import forbidden_reason
-                refusal = forbidden_reason(item.name, item.arguments)
+                refusal = forbidden_reason(
+                    item.name, item.arguments,
+                    provenance=_effective_before_gate(
+                        item, ctx.conversation.ingress_tracker).value)
                 if refusal:
                     logger.info(
                         "Gate: FORBIDDEN Z3 action %s — transparent refusal",

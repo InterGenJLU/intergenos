@@ -26,7 +26,7 @@ from pathlib import Path
 from unittest import mock
 
 from intergen.tools.write_file import (
-    WriteFileTool, _classify_path, _is_sensitive_prefix,
+    NEVER_LIST_REASONS, WriteFileTool, _classify_path, _is_sensitive_prefix,
 )
 from intergen.interfaces.types import SafetyTier
 
@@ -163,15 +163,19 @@ class ExecuteGuardTests(unittest.TestCase):
     def test_protected_blocked(self):
         result = self.tool.execute({"path": "/etc/shadow", "content": "x"})
         self.assertFalse(result.success)
-        self.assertIn("protected", result.content.lower())
+        self.assertTrue(result.content.startswith(
+            "I won't change /etc/shadow: "
+            f"{NEVER_LIST_REASONS['identity_auth_privilege']}."), result.content)
 
     def test_danger_equivalent_prefix_blocked(self):
-        # Blocked in EVERY context — the message names the danger-equivalent path.
+        # Blocked in EVERY context — the message names the path and why.
         result = self.tool.execute(
             {"path": "/etc/sudoers.d/evil", "content": "ALL ALL=(ALL) NOPASSWD:ALL"}
         )
         self.assertFalse(result.success)
-        self.assertIn("danger-equivalent", result.content.lower())
+        self.assertTrue(result.content.startswith(
+            "I won't change /etc/sudoers.d/evil: "
+            f"{NEVER_LIST_REASONS['identity_auth_privilege']}."), result.content)
 
     def test_unprivileged_sensitive_write_refused(self):
         # Tests run unprivileged (euid != 0); a sensitive-prefix write must be
@@ -202,13 +206,14 @@ class ExecuteGuardTests(unittest.TestCase):
         # on filesystem permissions, and the root-context case mocks geteuid
         # without actually gaining privilege — so it would fail the same way. Both
         # assertions therefore read the REFUSAL ITSELF. The block names the
-        # never-list and says it holds in every context; the euid backstop's
-        # message says "system-sensitive prefix" instead, so the two cannot be
+        # path and the never-list's reason for it; the euid backstop's message
+        # says "system-sensitive prefix" instead, so the two cannot be
         # confused, and a filesystem error would say neither.
         target = "/usr/lib/systemd/system/evil.service"
         result = self.tool.execute({"path": target, "content": "x"})
         self.assertFalse(result.success)
-        self.assertIn("every context", result.content.lower(), result.content)
+        self.assertIn(NEVER_LIST_REASONS["system_binaries"], result.content,
+                      result.content)
 
         with mock.patch("intergen.tools.write_file.os.geteuid", return_value=0):
             as_root = self.tool.execute({"path": target, "content": "x"})
@@ -217,7 +222,8 @@ class ExecuteGuardTests(unittest.TestCase):
             "a never-listed path was accepted in root context — the never-list is "
             "meant to hold in EVERY context, not only unprivileged ones",
         )
-        self.assertIn("every context", as_root.content.lower(), as_root.content)
+        self.assertIn(NEVER_LIST_REASONS["system_binaries"], as_root.content,
+                      as_root.content)
 
     def test_root_context_sensitive_write_allowed(self):
         # In root context (the reviewed privileged path) the euid backstop does

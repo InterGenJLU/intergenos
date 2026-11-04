@@ -104,7 +104,46 @@ _REFUSAL = (
 )
 
 
-def forbidden_reason(tool_name: str, arguments: dict) -> str | None:
+# A Z3 location by the never-list category whose reason a refusal of it gives.
+_Z3_CATEGORY: dict[str, str] = {
+    **{entry: "identity_auth_privilege" for entry in (
+        "/etc/shadow", "/etc/gshadow", "/etc/passwd", "/etc/group",
+        "/etc/sudoers", "/etc/sudoers.d", "/etc/pam.d", "/etc/polkit-1")},
+    **{entry: "boot_integrity" for entry in (
+        "/boot", "/efi", "/etc/secureboot", "/var/lib/shim-signed",
+        "/usr/lib/modules", "/lib/modules")},
+    "/etc/crypttab": "filesystem_init", "/etc/fstab": "filesystem_init",
+    **{entry: "system_ai" for entry in _INTERGEN_SUBSTRATE},
+}
+
+
+def _z3_write_refusal(path: str, own_ask: bool) -> str:
+    """The sentence a forbidden write is told in: the never-list's own when it
+    holds the path, so the panel and the registry say the same; otherwise the
+    zone's, in the same shape (the path for the person's own ask, the zone's
+    entry for any other call)."""
+    from intergen import dispatch_token
+    from intergen.tools import write_file
+    try:
+        words = write_file.never_list_refusal(
+            dispatch_token.expanduser_for_install_owner(path).resolve(),
+            own_ask=own_ask)
+    except (dispatch_token.InstallOwnerUnresolved, OSError, RuntimeError,
+            ValueError):
+        words = None
+    if words:
+        return words
+    p = _resolve(path)
+    entry = next(pref for pref in _Z3_PREFIXES
+                 if p == pref or p.startswith(pref.rstrip("/") + "/"))
+    where = p if own_ask or p == entry else f"anything in {entry}/"
+    sentence = (f"I won't change {where}: "
+                f"{write_file.NEVER_LIST_REASONS[_Z3_CATEGORY[entry]]}.")
+    return f"{sentence} {write_file._remedy(p)}" if own_ask else sentence
+
+
+def forbidden_reason(tool_name: str, arguments: dict,
+                     provenance: str = "") -> str | None:
     """If this action is a Z3 write / state-change (FORBIDDEN to InterGen per
     the gating model §3 & §5), return the transparent user-facing refusal
     (§6); otherwise return None.
@@ -112,19 +151,26 @@ def forbidden_reason(tool_name: str, arguments: dict) -> str | None:
     Covers the cleanly-determinable vectors: a file write whose target is Z3,
     and a state-changing systemd action on an InterGen unit. Arbitrary-shell
     Z3 writes via run_command are caught upstream by classify_command's
-    destructive/critical → BLOCKED handling.
+    destructive/critical → BLOCKED handling. A write and a unit are told by
+    what they name and why; the call's own path or unit is named only for the
+    person's own ask (`provenance`, as the gate reads it).
     """
     args = arguments or {}
+    own_ask = provenance == "user_direct"
     if tool_name in _FORBIDDEN_TOOLS:
         return _REFUSAL
     if tool_name == "write_file":
         if is_z3_write_target(args.get("path", "")):
-            return _REFUSAL
+            return _z3_write_refusal(args.get("path", ""), own_ask)
         return None
     if tool_name == "manage_services":
         action = str(args.get("action", "")).lower()
         unit = str(args.get("unit") or args.get("service") or "").lower()
         if action and action not in _SERVICE_READ_ACTIONS and "intergen" in unit:
-            return _REFUSAL
+            what = f"{action} {unit}" if own_ask else "change InterGen's own service"
+            sentence = (f"I won't {what}: it runs InterGen itself, and InterGen "
+                        "never changes how it runs.")
+            return (f"{sentence} You can do this yourself if you mean to; I "
+                    "just won't be the one to do it." if own_ask else sentence)
         return None
     return None

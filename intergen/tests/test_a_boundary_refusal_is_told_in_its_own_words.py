@@ -536,7 +536,8 @@ class EverySiteRefusesWithoutRunning(_Checks):
                    "invalid_arguments", "no file was named")
         args = {"path": "/etc/shadow", "content": "x"}
         self._told("write_file", args, WriteFileTool().execute(args),
-                   "path_refused", "protected system file")
+                   "path_refused", "I won't change /etc/shadow: "
+                   + write_file_mod.NEVER_LIST_REASONS["identity_auth_privilege"])
         args = {"path": "/etc/boundary-words.conf", "content": "x"}
         with mock.patch.object(write_file_mod.os, "geteuid", return_value=1000):
             self._told("write_file", args, WriteFileTool().execute(args),

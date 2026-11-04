@@ -1473,8 +1473,13 @@ def refusal_without_handoff(tool_call: "ToolCall",
     is told in the block's own words, computed from the call as the registry
     computes them (safety.get_blocked_response under the provenance the gate
     read, the result's effective_provenance): a result's content is written for
-    the model and the record, so it is never taken as the person's text."""
+    the model and the record, so it is never taken as the person's text. A
+    block its own tool worded (the never-list's path and reason, the
+    registry's `refusal` on the blocked result) is told in those words."""
     if getattr(tool_result, "blocked", False):
+        words = str(getattr(tool_result, "refusal", "") or "").strip()
+        if words:
+            return words
         from intergen.safety import get_blocked_response
         arguments = (tool_call.arguments
                      if isinstance(tool_call.arguments, dict) else {})
@@ -2009,23 +2014,30 @@ class ToolRegistry:
             # Its WORDING reads the provenance, though: the redirect names the
             # call's own packages only for the person's own ask, as the gate
             # would read it (get_blocked_response).
+            # A tool's own sentence for the block (the never-list's path and
+            # reason) is the content, the record's reason and the person's
+            # words (refusal) alike.
             safety = tool.classify_safety(arguments)
             if safety == SafetyTier.BLOCKED:
                 from intergen.safety import get_blocked_response
                 cmd = arguments.get("command", str(arguments))
                 effective = _effective_before_gate(call, ingress_tracker)
+                words = tool.blocked_refusal(arguments, effective.value) or ""
                 self._audit_log_refusal(
                     call, ingress_tracker,
-                    f"Blocked: {tool_name} classifies this call in the BLOCKED "
-                    "safety tier, so it was refused before the dispatcher gate.",
+                    words or (
+                        f"Blocked: {tool_name} classifies this call in the "
+                        "BLOCKED safety tier, so it was refused before the "
+                        "dispatcher gate."),
                     source_attribution=source_attribution,
                     excerpt=excerpt,
                 )
                 return ToolResult(
                     call_id=call.call_id,
                     name=tool_name,
-                    content=get_blocked_response(
+                    content=words or get_blocked_response(
                         cmd, provenance=effective.value),
+                    refusal=words,
                     success=False,
                     # Safety block — surface it like run_command's so the router
                     # synth-skips it (deterministic refusal, never narrated).

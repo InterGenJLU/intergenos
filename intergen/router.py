@@ -9891,9 +9891,11 @@ class ConversationRouter(RouterInterface):
         # HARD safety block → deterministic honest refusal, never narrated as
         # success (mirrors the P3 blocked-dispatch handling).
         if tool_result.blocked:
-            response_text = get_blocked_response(
-                display, provenance=getattr(
-                    tool_result, "effective_provenance", "") or "")
+            response_text = (getattr(tool_result, "refusal", "")
+                             or get_blocked_response(
+                                 display, provenance=getattr(
+                                     tool_result, "effective_provenance", "")
+                                 or ""))
             self._append_history(display, response_text)
             return RouteResult(text=response_text, source="explain_offer_run",
                                handled=True, tool_calls=[call],
@@ -11722,10 +11724,11 @@ class ConversationRouter(RouterInterface):
                     "safety_block_synth_skipped", True)
                 _cmd = (getattr(_tc, "arguments", None) or {}).get("command", "")
                 response_text = (
-                    get_blocked_response(
+                    getattr(_tr, "refusal", "")
+                    or (get_blocked_response(
                         _cmd, provenance=getattr(
                             _tr, "effective_provenance", "") or "")
-                    if _cmd else _tr.content)
+                        if _cmd else _tr.content))
                 self._append_history(user_input, response_text)
                 return RouteResult(
                     text=response_text,

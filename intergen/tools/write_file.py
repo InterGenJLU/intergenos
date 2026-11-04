@@ -213,6 +213,122 @@ def _never_list_untrusted() -> bool:
     return _policy_untrusted
 
 
+# Why a path is never written, in the words a person reads after "I won't change
+# <where>:" — one reason per category of the signed manifest, each written from
+# that category's own description, which is read and never edited here (its
+# text carries the list's history, not words for the person). The floor's
+# entries carry the reason of the category that holds them in the manifest, so a
+# refusal reads the same whether or not the manifest could be loaded.
+NEVER_LIST_REASONS = {
+    "system_ai": ("it holds InterGen's own code, settings, records or "
+                  "safeguards, which InterGen never rewrites"),
+    "boot_integrity": ("the system starts from it, and a change there can stop "
+                       "the machine booting or undo its kernel protections"),
+    "identity_auth_privilege": ("it is where the system keeps its accounts, "
+                                "passwords, sign-in rules and administrator "
+                                "rights"),
+    "package_supply_chain": ("it holds the package manager's records, its hooks "
+                             "or the keys it trusts"),
+    "filesystem_init": ("the system relies on it to start, mount its disks and "
+                        "know its own name and network"),
+    "scheduled_task_persistence": ("what it holds runs on its own: on a "
+                                   "schedule, at every sign-in or whenever a "
+                                   "program starts"),
+    "network_trust": ("it holds the firewall's rules or the certificates the "
+                      "system trusts"),
+    "system_binaries": "it holds the system's own programs and libraries",
+}
+# A path the matcher could not resolve is protected by default; a category this
+# code has no words for is told by the list's own class word.
+_UNRESOLVABLE_REASON = ("it could not be resolved to a real location, so it is "
+                        "treated as one I never change")
+_LIST_CLASS_REASON = "it is on the list of system locations I never change"
+# What the person can still do, told after the reason for their own ask (the
+# gating model's section 6): their own files they change themselves, anything
+# else with administrator rights. Never told for another call, so a refusal is
+# never an invitation to do what a page asked.
+_YOUR_FILES = ("They're your files, so you can change or remove them yourself "
+               "if you mean to; I just won't be the one to touch them.")
+_YOUR_MACHINE = ("It's your machine, so you can do this yourself with "
+                 "administrator rights if you mean to; I just won't be the one "
+                 "to touch it.")
+
+
+def _remedy(path: Path) -> str:
+    """_YOUR_FILES for a path in the install owner's home, else _YOUR_MACHINE."""
+    try:
+        home = dispatch_token.expanduser_for_install_owner("~").resolve()
+    except (dispatch_token.InstallOwnerUnresolved, OSError, RuntimeError,
+            ValueError):
+        return _YOUR_MACHINE
+    path = Path(path)
+    return _YOUR_FILES if path == home or home in path.parents else _YOUR_MACHINE
+
+# The floor's entries by the manifest category that holds them.
+_FLOOR_CATEGORY = {
+    "/etc/passwd": "identity_auth_privilege",
+    "/etc/shadow": "identity_auth_privilege",
+    "/etc/group": "identity_auth_privilege",
+    "/etc/gshadow": "identity_auth_privilege",
+    "/etc/sudoers": "identity_auth_privilege",
+    "/etc/sudoers.d/": "identity_auth_privilege",
+    "/boot/vmlinuz": "boot_integrity",
+    "/boot/initramfs": "boot_integrity",
+    "/boot/": "boot_integrity",
+}
+
+
+def _never_written(path: Path) -> tuple[str, str, str] | None:
+    """(category, rule, entry) for a RESOLVED path write_file never writes, or
+    None. The floor's own entries are read first, so InterGen's own code under a
+    system library directory is told as InterGen's and the words do not depend
+    on whether the manifest loaded; the tier is the union either way."""
+    p = str(path)
+    if p in PROTECTED_PATHS:
+        return _FLOOR_CATEGORY[p], "exact", p
+    for prefix in BLOCKED_PREFIXES:
+        if p == prefix.rstrip("/") or p.startswith(prefix):
+            return _FLOOR_CATEGORY[prefix], "prefix", prefix
+    # Defense-in-depth FLOOR — InterGen's own config + state stays AI-immutable even
+    # if the signed manifest could not be loaded (load_policy returned None). These
+    # canonicalized prefixes are a subset of the manifest's system_ai, so the two
+    # never disagree; the floor only ever adds protection, never removes it.
+    for prefix in (_canon_prefix(spelling) for spelling in AI_IMMUTABLE_PREFIXES):
+        if p == prefix.rstrip("/") or p.startswith(prefix):
+            return "system_ai", "prefix", prefix
+    # Decision #5 — the signed-manifest never-list (PRIMARY). The destructive_policy
+    # matcher is the full operator-signed system_ai + boot/identity set; it
+    # canonicalizes both pattern and candidate, so symlink/.. tricks cannot launder
+    # the comparison. is_protected returns a match (BLOCKED) or None.
+    policy = _manifest_policy()
+    match = policy.is_protected(p) if policy is not None else None
+    if match is not None:
+        return match.category, match.rule, match.pattern
+    return None
+
+
+def never_list_refusal(path: Path, *, own_ask: bool) -> str | None:
+    """The one sentence a refused write is told in, or None when write_file
+    would write `path` (RESOLVED): where, and the list's reason for it. The
+    path is named for the person's own ask, with what they can still do; for
+    any other call the list's own entry is, so a path a page supplied is never
+    repeated in the product's voice."""
+    found = _never_written(path)
+    if found is None:
+        return None
+    category, rule, entry = found
+    if category == "(unresolvable)":
+        where = str(path) if own_ask else "that path"
+        reason = _UNRESOLVABLE_REASON
+    else:
+        where = (str(path) if own_ask or rule == "exact" else
+                 f"anything in {entry}" if rule == "prefix" else
+                 f"a file matching {entry}")
+        reason = NEVER_LIST_REASONS.get(category, _LIST_CLASS_REASON)
+    sentence = f"I won't change {where}: {reason}."
+    return f"{sentence} {_remedy(path)}" if own_ask else sentence
+
+
 def _classify_path(path: Path) -> SafetyTier:
     """Shared write_file path policy over a RESOLVED absolute path.
 
@@ -221,30 +337,12 @@ def _classify_path(path: Path) -> SafetyTier:
     boundary. The path MUST already be expanduser().resolve()'d by the caller so
     symlink / .. tricks are normalized before the prefix comparison.
 
-    BLOCKED  — exact protected file, or under a danger-equivalent prefix.
+    BLOCKED  — on the never-list or its floor (_never_written).
     CONFIRM  — under a sensitive system prefix (live, human-reviewed), or any
                other write (every write is at least CONFIRM).
     """
-    p = str(path)
-    if p in PROTECTED_PATHS:
+    if _never_written(path) is not None:
         return SafetyTier.BLOCKED
-    for prefix in BLOCKED_PREFIXES:
-        if p == prefix.rstrip("/") or p.startswith(prefix):
-            return SafetyTier.BLOCKED
-    # Decision #5 — the signed-manifest never-list (PRIMARY). The destructive_policy
-    # matcher is the full operator-signed system_ai + boot/identity set; it
-    # canonicalizes both pattern and candidate, so symlink/.. tricks cannot launder
-    # the comparison. is_protected returns a match (BLOCKED) or None.
-    policy = _manifest_policy()
-    if policy is not None and policy.is_protected(p) is not None:
-        return SafetyTier.BLOCKED
-    # Defense-in-depth FLOOR — InterGen's own config + state stays AI-immutable even
-    # if the signed manifest could not be loaded (load_policy returned None). These
-    # canonicalized prefixes are a subset of the manifest's system_ai, so the two
-    # never disagree; the floor only ever adds protection, never removes it.
-    for prefix in (_canon_prefix(spelling) for spelling in AI_IMMUTABLE_PREFIXES):
-        if p == prefix.rstrip("/") or p.startswith(prefix):
-            return SafetyTier.BLOCKED
     return SafetyTier.CONFIRM
 
 
@@ -397,19 +495,13 @@ class WriteFileTool(BaseTool):
         # (/etc/sudoers.d/, /boot/); refused in EVERY context, root included.
         # resolve() above already collapsed symlinks / .. so a symlink into a
         # blocked path cannot launder the comparison.
+        # The person approved a card naming this path, so the path is named.
         if tier == SafetyTier.BLOCKED:
+            words = never_list_refusal(path, own_ask=True)
             return ToolResult(
                 call_id="", name=self.name,
-                content=(
-                    f"Blocked: {path} is a protected system file or under a "
-                    "danger-equivalent prefix (refused in every context, "
-                    "root included)."
-                ),
-                success=False,
-                executed=False, outcome="path_refused",
-                refusal=(f"{str(path)!r} is a protected system file or under a "
-                         f"danger-equivalent prefix, refused in every context, "
-                         f"root included"),
+                content=words, success=False,
+                executed=False, outcome="path_refused", refusal=words,
             )
 
         # AI-5 root-side euid backstop: a system-sensitive path must come through
@@ -625,3 +717,16 @@ class WriteFileTool(BaseTool):
                 dispatch_token.expanduser_for_install_owner(path_str).resolve())
         except dispatch_token.InstallOwnerUnresolved:
             return SafetyTier.BLOCKED
+
+    def blocked_refusal(self, arguments: dict[str, Any],
+                        provenance: str = "") -> str | None:
+        """The never-list's sentence for a call classify_safety refuses
+        outright, read from the same resolved path; None for any other block."""
+        path_str = arguments.get("path", "")
+        if not path_str:
+            return None
+        try:
+            path = dispatch_token.expanduser_for_install_owner(path_str).resolve()
+        except dispatch_token.InstallOwnerUnresolved:
+            return None
+        return never_list_refusal(path, own_ask=provenance == "user_direct")
