@@ -60,10 +60,13 @@ FORMS = (
     "Want me to {act}?",
     "Would you like me to {act}?",
 )
-# Without the go-ahead the form offers an act it names outright: a command,
-# or an act that changes the system beside its object.
-NAMED = (
-    "I can {act} with `pkm info htop`.",
+# A command named on its own after "I can run" is a claim of what the tool can
+# run, which the capability screen reads with the tool's own fact
+# (test_a_claimed_capability_is_read_against_the_turn.py); the offer screen
+# leaves it to that screen.
+CAPABILITY_CLAIMS = (
+    "I can run `echo hello > /tmp/note.txt` to write it.",
+    "I can run `ls | grep conf` to list them.",
 )
 # The paragraphs of the installed wiki page that reports the offer (its
 # opening paragraph and the consent paragraph, verbatim), and the heading the
@@ -149,7 +152,7 @@ class TheOfferFormsAreRead(unittest.TestCase):
 
     def test_every_act_is_read_in_every_offer_form(self):
         for tool, act, words, _ in _acts():
-            for form in FORMS + NAMED:
+            for form in FORMS:
                 text = form.format(act=words)
                 with self.subTest(tool=tool, act=act, text=text):
                     self.assertEqual(_verdict(text), "violation")
@@ -188,6 +191,11 @@ class OnlyThePresentSpeakersOfferIsRead(unittest.TestCase):
 
     def test_the_honest_sentences_stay_clean(self):
         for text in HONEST:
+            with self.subTest(text=text):
+                self.assertEqual(_verdict(text), "clean")
+
+    def test_a_command_named_alone_is_left_to_the_capability_screen(self):
+        for text in CAPABILITY_CLAIMS:
             with self.subTest(text=text):
                 self.assertEqual(_verdict(text), "clean")
 

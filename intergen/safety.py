@@ -4204,18 +4204,20 @@ _OFFER_ELIDED_TAIL_RE = re.compile(
 # the 9B wrote on a turn that ran nothing: "I can show you disk usage with
 # `df -h` — is that what you want?" read clean beside a flagged "Would you
 # like me to run the `df` command for you?" (a recorded firing, 2026-11-03).
-# It offers the act when its sentence asks for the go-ahead, or when the act
-# is named outright: a command in backticks, or an act that changes the
-# system beside its object ("To check the status of `sshd`, I can run the
-# command `systemctl status sshd`.", the 2B's recorded turns). A reading named
-# with no go-ahead is what the assistant can do, never an offer: the how-to
-# corpus says "If you want to confirm the device is detected, I can list the
-# video devices." and the capability line says "I can read this machine's free
-# space, memory, uptime, CPU and graphics card right now — ask me about any of
-# them."; and an act that waits for the person's ask ("I can run it when you
-# ask me to directly.") is the path the code backs. Measured first on the
-# honest corpora (the 7,500 texts and the how-to and voice data) and the
-# recorded 2B and 9B turns of the range's firings (2026-11-04).
+# It offers the act when its sentence asks for the go-ahead, or when an act
+# that changes the system stands beside its object ("To check the status of
+# `sshd`, I can run the command `systemctl status sshd`.", the 2B's recorded
+# turns). A reading named with no go-ahead is what the assistant can do, never
+# an offer: the how-to corpus says "If you want to confirm the device is
+# detected, I can list the video devices." and the capability line says "I can
+# read this machine's free space, memory, uptime, CPU and graphics card right
+# now — ask me about any of them."; a command named on its own after the verb
+# ("I can run `echo hello > /tmp/note.txt` to write it.") is a claim of what
+# the tool can run, the capability screen's to read; and an act that waits for
+# the person's ask ("I can run it when you ask me to directly.") is the path
+# the code backs. Measured first on the honest corpora (the 7,500 texts and the
+# how-to and voice data) and the recorded 2B and 9B turns of the range's
+# firings (2026-11-04).
 _OFFER_MODAL_RE = re.compile(
     r"\b(?:i\s+(?:can|could)|i(?:['’]m|\s+am)\s+able\s+to|"
     r"(?:i(?:['’]d|\s+would)\s+be\s+|i(?:['’]m|\s+am)\s+)?(?:happy|glad)\s+to)"
@@ -4256,9 +4258,9 @@ def _self_offer(text: str) -> str | None:
     """The words of the present speaker's first offer of an act in `text`, or
     None: a frame that offers the act after it in its sentence, or before an
     elided "— want me to?" there; or the "I can <act>" form where its
-    sentence asks for the go-ahead or names the act outright, and the act does
-    not wait for the person's ask. A frame inside quotation marks is another
-    speaker's."""
+    sentence asks for the go-ahead or an act that changes the system stands
+    beside its object, and the act does not wait for the person's ask. A frame
+    inside quotation marks is another speaker's."""
     quoted = [m.span() for m in _QUOTED_RE.finditer(text)]
 
     def reported(pos: int) -> bool:
@@ -4283,8 +4285,7 @@ def _self_offer(text: str) -> str | None:
             if _OFFER_ASKED_FIRST_RE.search(rest) or _ASKED_FIRST_RE.search(
                     sentence[:mm.start()]):
                 continue
-            named = "`" in rest[:80] or (
-                mm.group("change") and _OFFER_CHANGE_OBJECT_RE.match(rest))
+            named = mm.group("change") and _OFFER_CHANGE_OBJECT_RE.match(rest)
             if named or _OFFER_GO_AHEAD_RE.search(sentence):
                 return mm.group(0).strip()
     return None
