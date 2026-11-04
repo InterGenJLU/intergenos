@@ -359,9 +359,9 @@ class RunCommandTool(BaseTool):
                 raise
             launched, stderr = tool_process.read_launch_report(result.stderr, unit)
             if not launched:
-                # The manager never started the command (under the privileged
-                # runner, systemd-run's start line is absent): told so in the
-                # launcher's own words, never as a run that failed.
+                # The manager never started the command (systemd-run's start
+                # line is absent, on either manager): told so in the launcher's
+                # own words, never as a run that failed.
                 reason = stderr.strip() or f"systemd-run exited {result.returncode}"
                 log.error("Command not started: %s — %s", command, reason)
                 words = f"the command's process was not started ({reason})"

@@ -2952,8 +2952,12 @@ class ToolRegistry:
         # named, not even as "no": the default is already no, and a unit that
         # mentions the flag at all is one edit away from reproducing the defect
         # this whole design exists to correct.
+        #
+        # Not quiet: a start the user manager refuses and a runner that ran and
+        # failed both exit 1, and only systemd-run's start line tells them apart
+        # (tool_process.read_launch_report).
         argv = [
-            _SYSTEMD_RUN, "--user", "--quiet", "--collect", "--wait", "--pipe",
+            _SYSTEMD_RUN, "--user", "--collect", "--wait", "--pipe",
             f"--unit={unit_name}",
             f"--property=RuntimeMaxSec={_DISPATCH_UNIT_MAX_SECONDS}",
             # Everything after this is the command. A request identifier is
@@ -3072,6 +3076,19 @@ class ToolRegistry:
                     refusal=(f"the privileged runner for {tool_name} could not "
                              f"be started ({exc.strerror or exc}), so nothing "
                              f"was dispatched"),
+                )
+
+            # What the runner and the program behind it wrote, the start line
+            # and the summary taken out; without the start line the user
+            # manager never started the runner, and stderr is its own words.
+            launched, stderr = tool_process.read_launch_report(
+                completed.stderr, f"{unit_name}.service")
+            completed = subprocess.CompletedProcess(
+                argv, completed.returncode, completed.stdout, stderr)
+            if not launched:
+                return ToolRegistry._privileged_failure_result(
+                    call, tool_name, completed, request_id=request_id,
+                    started=False,
                 )
 
             if completed.returncode == 0:
@@ -3278,6 +3295,7 @@ class ToolRegistry:
         completed: Any,
         *,
         request_id: str = "",
+        started: bool = True,
     ) -> ToolResult:
         """Build the failure ToolResult, stating ONLY what was measured.
 
@@ -3321,6 +3339,13 @@ class ToolRegistry:
         than as a run that errored; the line itself is not part of the content.
         Without that line nothing about the call's shape is known, and the
         result is built as it always was.
+
+        A START THE USER MANAGER DID NOT MAKE (`started` False). Without
+        systemd-run's start line the manager never started the runner's
+        service, so pkexec never ran and no password was asked for: that is
+        established, so it is said, and the result is a dispatch not started
+        (outcome not_started) with the manager's own words, never one that
+        ran and did not complete.
         """
         shape, stdout_text = read_privileged_result_line(
             completed.stdout, request_id)
@@ -3350,6 +3375,12 @@ class ToolRegistry:
                 f"this account's systemd user manager answered "
                 f"{manager_facts['answer']!r}, so the privileged runner for "
                 f"{tool_name} could not be started"
+            )
+        elif not started:
+            headline = (
+                f"the user manager did not start the privileged runner for "
+                f"{tool_name}, so nothing was dispatched and no password was "
+                f"asked for"
             )
         elif runner_facts["state"] == ToolRegistry._PATH_ABSENT:
             headline = (
@@ -3387,6 +3418,9 @@ class ToolRegistry:
             content=content,
             success=False,
         )
+        if not started:
+            return replace(result, executed=False, outcome="not_started",
+                           refusal=content)
         if shape is None:
             return result
         return replace(

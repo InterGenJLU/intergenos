@@ -354,8 +354,11 @@ class OutsideTheRunnerEveryLaunchIsWhatItWas(unittest.TestCase):
                 argv = tool_process.launch_argv(["/usr/bin/true"], unit="intergen-tool-0.service",
                                                 write_environment=True)
                 sockets = tool_process.manager_socket_paths()
-                report = tool_process.read_launch_report("err\n", "intergen-tool-0.service")
-        self.assertEqual(argv[:9], [tool_process.SYSTEMD_RUN, "--user", "--quiet", "--collect",
+                report = tool_process.read_launch_report(
+                    "Running as unit: intergen-tool-0.service\nerr\n" + _summary(0),
+                    "intergen-tool-0.service")
+        # Not quiet there either: the start line is read on both managers.
+        self.assertEqual(argv[:8], [tool_process.SYSTEMD_RUN, "--user", "--collect",
                                     "--wait", "--pipe", "--same-dir", "--expand-environment=no",
                                     "--unit=intergen-tool-0.service"])
         self.assertNotIn("--system", argv)

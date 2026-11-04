@@ -104,9 +104,9 @@ manager. The system manager itself stays reachable from the command, as it is
 from any root process whose account owns its private socket: an approved act
 such as systemctl reload needs it, and every command that reaches the runner
 was reviewed and authenticated with an administrator's password, unlike an MCP
-server's tools. systemd-run is not quiet there, so the start line it writes
-once the manager has accepted the service tells a start that failed from a
-command that ran (read_launch_report).
+server's tools. systemd-run is not quiet there, nor on the user manager, so the
+start line it writes once the manager has accepted the service tells a start
+that failed from a command that ran (read_launch_report).
 
 IT FAILS CLOSED. A credential file that is absent cannot be masked, and systemd
 refuses to start a service whose mask it cannot make, so the launcher checks
@@ -967,8 +967,9 @@ def launch_argv(argv: list[str], *, unit: str,
     caller reads that record and clears it (service_end).
 
     Under the privileged runner the service is the system manager's
-    (systemd-run --system, not quiet, joining no namespace); everywhere else it
-    is the user manager's, as it always was.
+    (systemd-run --system, joining no namespace); everywhere else it is the user
+    manager's, as it always was. On both, systemd-run is not quiet, so its start
+    line can be read (read_launch_report).
 
     Raises ToolProcessNotStarted when a credential file is absent, cannot be
     read or cannot be named, when the program cannot be named to env, or when
@@ -1010,12 +1011,12 @@ def launch_argv(argv: list[str], *, unit: str,
     read_back_link_counts(credentials)
     environment = tool_environment() if write_environment else None
     check_unit_dropins(unit)
-    # Under the privileged runner the system manager is the one root reaches,
-    # and systemd-run is not quiet there, so its start line can be read
-    # (read_launch_report).
+    # Under the privileged runner the system manager is the one root reaches.
+    # systemd-run is not quiet on either manager: a start the manager refused
+    # and a command that ran and failed both exit 1, and only its start line
+    # tells them apart (read_launch_report).
     system = under_the_privileged_runner()
-    run = ([SYSTEMD_RUN, "--system"] if system
-           else [SYSTEMD_RUN, "--user", "--quiet"])
+    run = [SYSTEMD_RUN, "--system" if system else "--user"]
     if collect:
         run.append("--collect")
     run += ["--wait", "--pipe", "--same-dir", "--expand-environment=no",
@@ -1043,17 +1044,13 @@ def launch_argv(argv: list[str], *, unit: str,
 def read_launch_report(stderr: str, unit: str) -> tuple[bool, str]:
     """Whether the manager started `unit`, and the command's own standard error.
 
-    Under the privileged runner systemd-run is not quiet (launch_argv). It
-    writes its start line once the manager has accepted the service, and a
-    summary of how the service ended after everything the command wrote. A
-    start that failed has no start line, since nothing ran that could have
-    written one, so its absence is the fact: (False, systemd-run's own words).
-    A command that ran keeps its own output, with the start line and the
-    summary taken out. Everywhere else systemd-run is quiet and the whole of
-    `stderr` is the command's: (True, stderr).
+    systemd-run is not quiet on either manager (launch_argv). It writes its
+    start line once the manager has accepted the service, and a summary of how
+    the service ended after everything the command wrote. A start that failed
+    has no start line, since nothing ran that could have written one, so its
+    absence is the fact: (False, systemd-run's own words). A command that ran
+    keeps its own output, with the start line and the summary taken out.
     """
-    if not under_the_privileged_runner():
-        return True, stderr
     lines = stderr.split("\n")
     started = f"{_LAUNCH_STARTED}{unit}"
     for index, line in enumerate(lines):

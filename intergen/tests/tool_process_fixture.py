@@ -109,3 +109,40 @@ def written_environment_and_program(argv: list[str]) -> tuple[dict[str, str], li
         name, _, value = rest.pop(0).partition("=")
         environment[name] = value
     return environment, rest
+
+
+#: The names systemd-run gives an exit status in its summary (systemd 259.1,
+#: measured for each status here); any other status is written by number alone.
+_STATUS_NAMES = {0: "SUCCESS", 1: "FAILURE", 3: "NOTIMPLEMENTED", 5: "NOTINSTALLED",
+                 126: "n/a", 127: "n/a"}
+
+
+def systemd_run_answer(argv, returncode: int = 0, stdout: str = "",
+                       stderr: str = "", *,
+                       refusal: str | None = None) -> subprocess.CompletedProcess:
+    """What systemd-run returns, for a cell that stands in for subprocess.run
+    at the systemd-run boundary.
+
+    systemd-run is not quiet on either manager (tool_process.launch_argv). For
+    a service the manager started it writes the start line for the unit
+    `argv` asks for (a name without a suffix is a service), the command's own
+    standard error passes through, and the summary of how the service ended
+    follows. With `refusal`, the manager's words for a start it refused:
+    exit 1, those words, and no start line (systemd 259.1, measured).
+    """
+    argv = [str(x) for x in argv]
+    if refusal is not None:
+        return subprocess.CompletedProcess(
+            argv, 1, "", f"Failed to start transient service unit: {refusal}\n")
+    unit = next(x.partition("=")[2] for x in argv if x.startswith("--unit="))
+    if "." not in unit:
+        unit += ".service"
+    status = (f"{returncode}/{_STATUS_NAMES[returncode]}"
+              if returncode in _STATUS_NAMES else str(returncode))
+    summary = (f"          Finished with result: {'success' if returncode == 0 else 'exit-code'}\n"
+               f"Main processes terminated with: code=exited, status={status}\n"
+               "               Service runtime: 25ms\n"
+               "             CPU time consumed: 3ms\n"
+               "                   Memory peak: 2M (swap: 0B)\n")
+    return subprocess.CompletedProcess(
+        argv, returncode, stdout, f"Running as unit: {unit}\n{stderr}{summary}")
