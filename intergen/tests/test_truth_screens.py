@@ -2563,11 +2563,14 @@ class ExecutedResultTests(unittest.TestCase):
             call_id="", name="run_command", success=False, blocked=True,
             content="refused: destructive"), PRINTER_CALL)
         state.record_execution(None)
+        # Each run beside whether it succeeded: the failed command by its
+        # tool's word, a result no registry tool returns not known.
         self.assertEqual(state.executed_outputs, [
             ExecutedOutput("run_command", "lpstat -p -d",
-                           (PRINTER_FAILED.content,)),
+                           (PRINTER_FAILED.content,), success=False),
             ExecutedOutput("system_info", "", (
-                "full listing", "the summary the model was given"))])
+                "full listing", "the summary the model was given"),
+                success=None)])
         self.assertIsNot(state.executed_outputs,
                          _router().new_conversation().executed_outputs)
         state.clear()

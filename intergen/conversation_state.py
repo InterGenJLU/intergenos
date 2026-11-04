@@ -45,11 +45,43 @@ class ExecutedOutput:
     and what it returned, its full content and the summary the model was given
     when the tool made one. A call that runs a sequence of commands (the
     package tool's update: the index refresh, then the upgrade) is one run per
-    command that ran, each holding its own output."""
+    command that ran, each holding its own output.
+
+    `success` is whether the run succeeded, by its tool's own word: True,
+    False, or None when its result cannot say (_run_success). It is never True
+    by default: a run recorded without it is one whose success is not known."""
 
     tool: str
     command: str
     texts: tuple[str, ...]
+    success: bool | None = None
+
+
+#: The tools whose every result says whether its act succeeded: each sets
+#: `success` itself on every path rather than leaving the result's default
+#: (interfaces/types.py ToolResult), and so do the registry's own paths around
+#: them (a tool that raised, the privileged dispatch, whose runner hands the
+#: tool's own word back as its exit code). These are the tools
+#: ToolRegistry.discover_tools registers. An external handler returns text
+#: alone, which the registry records as a success whatever the text says, so
+#: such a result's success says nothing about its act.
+_RESULTS_SAY_SUCCESS = frozenset((
+    "analyze_file", "manage_packages", "manage_services", "open_application",
+    "read_file", "run_command", "take_screenshot", "web_search", "write_file",
+))
+
+
+def _run_success(result: Any, tool: str) -> bool | None:
+    """Whether the run that returned `result` succeeded, by its tool's own
+    word: False when the result says it failed, whatever the tool; True when
+    it says it succeeded and the tool is one whose results say so
+    (_RESULTS_SAY_SUCCESS); None, not known, for any other result."""
+    said = getattr(result, "success", None)
+    if said is False:
+        return False
+    if said is True and tool in _RESULTS_SAY_SUCCESS:
+        return True
+    return None
 
 
 def command_line(call: Any) -> str:
@@ -243,8 +275,8 @@ class ConversationState:
     transcript: list[tuple[str, str]] = field(default_factory=list)
     # What every tool that RAN in this conversation returned, failed or not,
     # verbatim and in order, each run beside the tool and the command line that
-    # produced it — the code-owned record of what this conversation actually
-    # executed. The claim screen reads it (safety.screen_execution_claim): an
+    # produced it and whether it succeeded — the code-owned record of what this
+    # conversation actually executed. The claim screen reads it (safety.screen_execution_claim): an
     # answer quoting an output held here gives an account of a result that was
     # produced, as long as it names the tool that produced it, and an output
     # found only in an earlier ANSWER was not necessarily produced at all (a
@@ -300,11 +332,12 @@ class ConversationState:
     def record_execution(self, result: Any, call: Any = None) -> None:
         """Keep what a tool that RAN returned, failed or not: its full content,
         and the summary the model was given when the tool made one, beside the
-        tool and the command line of `call`, the call that produced it; a call
-        that ran a sequence of commands as one run per command that ran, each
-        beside its own output (_package_sequence_runs). A result the gate
-        refused, the person denied or the safety classifier blocked ran
-        nothing, so nothing of it is kept."""
+        tool and the command line of `call`, the call that produced it, and
+        whether it succeeded (_run_success); a call that ran a sequence of
+        commands as one run per command that ran, each beside its own output
+        (_package_sequence_runs). A result the gate refused, the person denied
+        or the safety classifier blocked ran nothing, so nothing of it is
+        kept."""
         if result is None or not getattr(result, "executed", False):
             return
         if getattr(result, "blocked", False):
@@ -312,6 +345,7 @@ class ConversationState:
         tool = str(getattr(result, "name", "") or getattr(call, "name", "") or "")
         content = getattr(result, "content", None)
         summary = getattr(result, "model_summary", None)
+        success = _run_success(result, tool)
         runs = _package_sequence_runs(call, content)
         split = runs is not None
         if runs is None:
@@ -321,11 +355,16 @@ class ConversationState:
             last = index == len(runs) - 1
             texts = tuple(text for text in (output, summary if last else None)
                           if isinstance(text, str) and text.strip())
+            # A sequence stops at its first command that fails
+            # (ManagePackagesTool.execute), so each command of it that ran
+            # before the last succeeded: the result's own word is the last's.
+            succeeded = success if last or success is None else True
             # A command of a sequence that ran is on the record even when it
             # printed nothing, so the latest run is the command that ran last.
             if texts or (split and command):
                 self.executed_outputs.append(ExecutedOutput(
-                    tool=tool, command=command, texts=texts))
+                    tool=tool, command=command, texts=texts,
+                    success=succeeded))
 
     def clear_offers(self) -> None:
         """Withdraw every offer awaiting a yes or no, and the grounding window
