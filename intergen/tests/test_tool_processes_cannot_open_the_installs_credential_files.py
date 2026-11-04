@@ -52,7 +52,7 @@ _UNIT_FILE = Path(__file__).resolve().parents[1] / "data" / "intergen.service"
 
 #: [Service] keys that describe the daemon's own start and life, not its sandbox.
 _LIFECYCLE_KEYS = {"Type", "BusName", "ExecCondition", "ExecStart", "Restart",
-                   "RestartSec", "Environment"}
+                   "RestartSec", "Environment", "KillMode"}
 
 
 class _AFixtureInstall(unittest.TestCase):
@@ -334,6 +334,15 @@ class TheLauncher(_AFixtureInstall):
         properties = [a[len("--property="):] for a in launch if a.startswith("--property=")]
         for line in tool_process.DAEMON_HARDENING:
             self.assertIn(line, properties)
+        # The daemon forwards child signals; an arbitrary tool does not.
+        # Both stop policies must retain cleanup of the whole process group.
+        daemon_modes = [line.strip() for line in _UNIT_FILE.read_text().splitlines()
+                        if line.strip().startswith("KillMode=")]
+        self.assertIn(daemon_modes or ["KillMode=control-group"],
+                      (["KillMode=mixed"], ["KillMode=control-group"]))
+        tool_modes = [line for line in properties if line.startswith("KillMode=")]
+        self.assertEqual(tool_modes or ["KillMode=control-group"],
+                         ["KillMode=control-group"])
 
     def test_the_launch_masks_both_credentials_and_hands_over_the_command(self) -> None:
         from intergen import tool_process
