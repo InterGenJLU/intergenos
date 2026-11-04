@@ -4830,6 +4830,12 @@ _LISTED_STATUS_HEADER_RE = re.compile(
     r"^[●○×*]?\s*([\w@:.\\-]+\.(?:service|socket|timer)) - ", re.MULTILINE)
 _UNIT_LIST_LOAD_STATES = frozenset(("loaded", "not-found", "bad-setting",
                                     "error", "masked"))
+# A unit's row of a unit list, its description words and all, is a line of the
+# list and not of prose: "accounts-daemon.service loaded active running
+# Accounts Service" under "Currently running services:" is the list itself.
+_LISTED_UNIT_ROW_RE = re.compile(
+    r"^[\s●○×*]*[\w@:.\\-]+\.(?:service|socket|timer|mount|target|path|slice|"
+    r"scope)\s+(?:" + "|".join(sorted(_UNIT_LIST_LOAD_STATES)) + r")\s")
 
 
 def _pkm_packages(text: str) -> "tuple[set[str], set[str]]":
@@ -4886,9 +4892,15 @@ def _listed_items_held(context) -> "tuple[frozenset[str], frozenset[str]]":
 
 def _listing_items(text: str) -> "list[str]":
     """The names a list holds: an inline list's comma-separated entries, or a
-    block's lines, the first word of each, as names (lower-cased)."""
-    entries = (re.split(r",|\band\b", text) if "\n" not in text.strip()
-               else text.strip().splitlines())
+    block's lines, the first word of each, as names (lower-cased). A line
+    indented under the block's first continues the entry above it (pkm's
+    description beneath its entry line) and names nothing."""
+    if "\n" not in text.strip():
+        entries = re.split(r",|\band\b", text)
+    else:
+        rows = [r.expandtabs() for r in text.splitlines() if r.strip()]
+        depth = len(rows[0]) - len(rows[0].lstrip())
+        entries = [r for r in rows if len(r) - len(r.lstrip()) <= depth]
     items = []
     for raw in entries:
         word = raw.strip().strip("-*•`'\"“”‘’ ").split(" ", 1)[0]
@@ -4915,7 +4927,9 @@ def _listed_after(draft: str, end: int) -> str:
         return line
     lines = []
     for row in tail.splitlines():
-        if len(row.split()) > 6 and not re.match(r"\s*[-*•\d]", row):
+        if (len(row.split()) > 6 and not re.match(r"\s*[-*•\d]", row)
+                and not _LISTED_UNIT_ROW_RE.match(row)
+                and not (lines and row.startswith(" " * 8))):
             break
         lines.append(row)
     return "\n".join(lines)

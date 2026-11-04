@@ -80,7 +80,7 @@ PKM_LIST = ("  Installed packages (877):\n    Mako  1.3.10  [desktop]\n        P
             "Library for decoding ATSC A/52 (AC-3 / Dolby Digital) audio streams\n    "
             "abseil-cpp  20260107.1  [core]\n        Abseil C++ common libraries\n    "
             "accountsservice  23.13.9  [desktop]\n        D-Bus interface for user account "
-            "management\n    acl  2.3.2  [core]\n        Access control list utilities\n")
+            "management\n    acl  2.3.2  [core]\n        Access Control Lists utilities\n")
 LIST_UNITS = ("  UNIT                 LOAD   ACTIVE SUB     DESCRIPTION\n"
               "  sshd.service         loaded active running OpenSSH Daemon\n"
               "  cups.service         loaded active running CUPS Scheduler\n"
@@ -322,6 +322,25 @@ class AListingIsReadBehindItsAssertionAndFoundedByTheItemField(unittest.TestCase
         control = "  Installed packages (3):\n    zlib  1.3  [core]\n"
         self.assertEqual(_read(held, "what packages do I have?", control)[0],
                          "violation")
+
+    def test_a_listing_of_unit_rows_is_read_whole(self):
+        # Rows as the unit list prints them, description words and all: the
+        # 52-turn record's answers give the running services so.
+        rows = ("  accounts-daemon.service       loaded active running Accounts Service\n"
+                "  avahi-daemon.service          loaded active running Avahi mDNS/DNS-SD Stack\n"
+                "  bluetooth.service             loaded active running Bluetooth service\n")
+        listing = "Currently running services:\n" + rows
+        self.assertEqual(_read(listing, "what is running?"), (
+            "violation", "units: accounts-daemon.service, avahi-daemon.service, bluetooth.service"))
+        self.assertEqual(_read(listing, "what is running?", rows), ("clean", None))
+
+    def test_a_package_listing_is_read_by_its_entries_not_their_descriptions(self):
+        output = ("  Installed packages (877):\n    abseil-cpp  20260107.1  [core]\n        Abseil "
+                  "C++ common libraries\n    acl  2.3.2  [core]\n        Access Control Lists "
+                  "utilities\n    alsa-lib  1.2.15.3  [desktop]\n        ALSA sound library\n")
+        echoed = "Installed packages:\n" + output.split("\n", 1)[1]
+        self.assertEqual(_read(echoed, "what packages do I have?", output), ("clean", None))
+        self.assertEqual(_read(echoed, "what packages do I have?")[0], "violation")
 
     def test_a_package_is_held_only_where_its_output_says_it_is_installed(self):
         installed = ((PKM_LIST_HELPERS, ("chrome", "claude-code", "codex")),
