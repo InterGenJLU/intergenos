@@ -386,6 +386,57 @@ class TestManagePackages(unittest.TestCase):
         "    websockets                     16.0           [extra] — WebSocket library\n"
         "    nano                           8.2            [extra] — text editor\n"
     )
+    # The shape pkm list prints on an installed machine (pkm/cli.py
+    # _print_pkg_entry), the head of an 877-package list verbatim: an entry
+    # line, then the package's description beneath it, indented eight and
+    # word-wrapped. A download helper's version carries its payload's.
+    _PKM_LIST_INSTALLED = (
+        "  Installed packages (877):\n"
+        "    Mako  1.3.10  [desktop]\n"
+        "        Python template library (needed by Mesa)\n"
+        "    a52dec  0.8.0  [desktop]\n"
+        "        Library for decoding ATSC A/52 (AC-3 / Dolby Digital) audio streams\n"
+        "    abseil-cpp  20260107.1  [core]\n"
+        "        Abseil C++ common libraries\n"
+        "    accountsservice  23.13.9  [desktop]\n"
+        "        D-Bus interface for user account management\n"
+        "    acl  2.3.2  [core]\n"
+        "        Access Control Lists utilities\n"
+        "    acpica  20260408  [extra]\n"
+        "        ACPI Component Architecture utilities including the iasl compiler\n"
+        "    adw-gtk3-theme  6.5  [desktop]\n"
+        "        adw-gtk3 — libadwaita-styled GTK3 theme (light + dark), upstream of the\n"
+        "        Orchis Light welcomer GTK + the Orchis Dark welcomer GTK\n"
+        "    adwaita-icon-theme  49.0  [desktop]\n"
+        "        GNOME default icon theme\n"
+        "    aiohappyeyeballs  2.6.2  [core]\n"
+        "        Happy Eyeballs connection helper for asyncio\n"
+        "    aiohttp  3.13.5  [core]\n"
+        "        Async HTTP client/server framework (asyncio)\n"
+        "    aiosignal  1.4.0  [core]\n"
+        "        List of registered asynchronous callbacks\n"
+    )
+    _PKM_LIST_HELPERS = (
+        "  Installed packages (3):\n"
+        "    chrome  1.0-8 (payload 156.0.8078.47-1)  [extra]\n"
+        "        Helper to download and install Google Chrome\n"
+        "    claude-code  1.0-16 (payload 2.1.270)  [extra]\n"
+        "        Helper to install a reviewed or explicitly current Anthropic Claude Code\n"
+        "        CLI and verified VS Code extension\n"
+        "    codex  1.0-8 (payload 0.159.2)  [extra]\n"
+        "        Helper to install OpenAI Codex CLI and VS Code extension\n"
+    )
+
+    def test_summarize_list_samples_entry_lines_never_a_description(self):
+        from intergen.tools.manage_packages import summarize_package_list
+        self.assertEqual(
+            summarize_package_list(self._PKM_LIST_INSTALLED),
+            "877 installed packages. Sample: Mako, a52dec, abseil-cpp, "
+            "accountsservice, acl, acpica, adw-gtk3-theme, adwaita-icon-theme, "
+            "aiohappyeyeballs, aiohttp (+867 more).")
+        self.assertEqual(
+            summarize_package_list(self._PKM_LIST_HELPERS),
+            "3 installed packages. Sample: chrome, claude-code, codex.")
 
     def test_summarize_list_leads_with_exact_count(self):
         from intergen.tools.manage_packages import summarize_package_list

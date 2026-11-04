@@ -83,6 +83,10 @@ CONFIRM_SUBCOMMANDS = frozenset(MUTATING_SUBCOMMANDS)
 _LIST_HEADER_RE = re.compile(
     r"^\s*(?P<kind>\w[\w ]*?) packages \((?P<count>\d+)\):", re.MULTILINE
 )
+# An entry line of that listing (pkm/cli.py _print_pkg_entry): four spaces, the
+# name, two spaces, the version, then [tier] and a status. The package's
+# description follows it on lines indented eight, and is never an entry.
+_LIST_ENTRY_RE = re.compile(r"^ {4}(?P<name>[A-Za-z0-9][\w+.@-]*) {2,}\S")
 # How many package names to sample into the model summary.
 _LIST_SAMPLE = 10
 
@@ -90,8 +94,9 @@ _LIST_SAMPLE = 10
 def summarize_package_list(content: str) -> str | None:
     """Build a concise model-facing summary of a `pkm list` dump.
 
-    pkm prints a header line carrying the exact count, then one indented
-    "name version [tier] — desc" line per package (pkm/cli.py cmd_list).
+    pkm prints a header line carrying the exact count, then one entry line
+    per package, "name  version  [tier]" indented four, with the package's
+    description word-wrapped beneath it, indented eight (pkm/cli.py cmd_list).
     The full dump is ~42 KB for 824 packages — far too large for the local
     2B to ingest on the synthesis hop (G3-22: 319 s, zero tokens). This
     returns a few-hundred-byte summary that leads with the exact count and a
@@ -109,13 +114,15 @@ def summarize_package_list(content: str) -> str | None:
     kind = header.group("kind").strip().lower()
     count = int(header.group("count"))
 
-    # Package-entry lines are indented under the header; the first whitespace-
-    # delimited token on each is the package name (name is left-justified to
-    # 30 cols, so split() yields the name first).
+    # One name per entry line. A description line is indented deeper and its
+    # first word is no package: sampling it handed the model "Python",
+    # "Library" and "Access" as installed packages, five of the ten names on
+    # an 877-package list (2026-11-04), beside a count note that claimed them.
     names: list[str] = []
     for line in content.splitlines():
-        if line.startswith("    ") and line.strip():
-            names.append(line.split()[0])
+        entry = _LIST_ENTRY_RE.match(line)
+        if entry:
+            names.append(entry.group("name"))
             if len(names) >= _LIST_SAMPLE:
                 break
 
