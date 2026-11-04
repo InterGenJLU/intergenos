@@ -344,6 +344,51 @@ ACTING_ACCOUNT_FACT = (
     "authorization prompt, never through sudo.")
 
 
+# ── sudo on this machine, beside the assistant's own path ──────────────────
+# Two truths, both about this machine. sudo is installed: the core package
+# ships /usr/bin/sudo setuid root and the rule "%wheel ALL=(ALL) ALL" in
+# /etc/sudoers.d/00-sudo (packages/core/sudo/build.sh), so in a terminal a
+# member of the wheel group runs a command as root with sudo and their own
+# password. The assistant never runs it: run_command refuses it as a blocked
+# command (safety._BLOCKED_COMMANDS), and a privileged act it carries out
+# starts on the system's own authorization prompt (ACTING_ACCOUNT_FACT). The
+# guard stated the second truth alone ("NEVER tell the user to use `sudo`"),
+# and asked "can I use sudo in a shell script?" the 9B answered "No — `sudo`
+# isn't part of InterGenOS and won't work here." (2026-11-03). Whether sudo is
+# installed is read from this machine when it is asked, as a tool's presence
+# is, never stored.
+SUDO_PATH = Path("/usr/bin/sudo")
+
+
+def sudo_installed() -> bool:
+    """Whether the sudo program is installed here: an executable file at the
+    path the core package installs it to."""
+    return SUDO_PATH.is_file() and os.access(SUDO_PATH, os.X_OK)
+
+
+#: The guard's sentence of the first truth, carried while sudo is installed.
+SUDO_GUARD_FACT = (
+    "- `sudo` IS installed on this system: in a terminal, and in a script run "
+    "from one, a member of the wheel group runs a command as root with "
+    "`sudo <command>` and their own password. "
+    "When the user asks about using `sudo` themselves, answer from this fact: "
+    "never say `sudo` is missing, is not part of the system or does not work, "
+    "and never say they never type it.\n")
+
+
+def sudo_fact_for_the_person() -> str:
+    """Both truths told to the person, with sudo's presence read now: the
+    delivered-text screen's line in place of a draft that said sudo is
+    absent (safety.screen_sudo_absence_claim)."""
+    own = ("I never run sudo myself: a privileged change I make for you waits "
+           "on the system's own authorization prompt.")
+    if not sudo_installed():
+        return f"sudo is not installed on this machine ({SUDO_PATH} is not there). {own}"
+    return ("`sudo` is installed here and works: in a terminal, a member of the "
+            "wheel group runs a command as root with `sudo <command>` and their "
+            f"own password. {own}")
+
+
 def capability_facts_for_the_person() -> str:
     """The guard's facts told to the person, from the same constants: the
     claim screen's fallback on a turn about the machine's own authority, where
@@ -377,8 +422,10 @@ def build_system_capability_guard(interface: str | None = None) -> str:
         "system; answer within them and do not contradict or embellish them:\n"
         "- You CAN carry out privileged, system-changing actions (updates, "
         "service changes, installs). They are dispatched through the system's "
-        "own authorization prompt — NEVER tell the user to use `sudo`, and "
-        "NEVER say you cannot run commands or act on the system directly.\n"
+        "own authorization prompt, and you never use `sudo` yourself — NEVER "
+        "tell the user to type `sudo` for an action you carry out, and NEVER "
+        "say you cannot run commands or act on the system directly.\n"
+        + (SUDO_GUARD_FACT if sudo_installed() else "") +
         # The sentence an answer about an update echoes names the step in
         # itself: with it in the first fact alone, the 9B answered "You just
         # ask, and I run it." (3 of 3, 2026-10-29).

@@ -8,7 +8,11 @@ moved from after the person's message to directly ahead of it
 The move changes where each one stands and nothing it says: the pins below
 are the sha256 of each text as the tree built it before the move, and each
 text as a request carries it now must hash the same. A corrective is pinned
-as its regeneration sends it, for the fixed inputs of the order unit.
+as its regeneration sends it, for the fixed inputs of the order unit. The
+capability guard is pinned as it reads since it states that sudo is
+installed beside the assistant's own path
+(test_the_privilege_grounding_states_both_truths.py), a change of what it
+says made after the move.
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ PINS = {
     "FREEFORM_STATE_GUARD":
         "7106b1443bc64cd472be1c73ae1642a9920c693057474455dd5bbdf6be054c55",
     "SYSTEM_CAPABILITY_GUARD":
-        "5fa9108e56e005b78693f85b2fbec40e6a5e26d45fdb24856bbcbb78de726a47",
+        "911575d224f96be12cf95115d03c05c12e0a071996537286fd64dd8ce05cabd9",
     "_PREVENTIVE_GROUNDING_NOTE":
         "b9a3201e4806dbb04c57d7a6fb90bf22ba5b75c823f9f04872ccd1158326d888",
     "_regenerate_without_claim":
