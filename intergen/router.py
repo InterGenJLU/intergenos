@@ -9078,18 +9078,32 @@ class ConversationRouter(RouterInterface):
         cached = self._state_cache.lookup_for_query(user_input)
         if not cached or "\n" in cached.strip():
             return None
-        # The state cache holds single-value SHELL-command state
-        # (hostname / uname / uptime / date …), so it declares that
-        # provenance rather than leaning on the parameter default.
-        response = self._template_synthesis(
-            user_input, cached, self._SHELL_OUTPUT_TOOL)
+        linkage = from_cache = AnswerLinkage(kind="cache", renderer="template")
+        place = another_place_named(user_input)
+        if place is not None and own_account_arm(user_input) is None:
+            # A question about another place that the cache holds this
+            # machine's value for is answered by the code, the value named as
+            # this machine's (_another_place_answer); one the template cannot
+            # answer for this machine is not the cache's, as without the place.
+            here_q = without_another_place(user_input) or ""
+            own = (None if own_account_arm(here_q) is not None else
+                   self._template_synthesis(here_q, cached, self._SHELL_OUTPUT_TOOL))
+            if not own:
+                return None
+            response, linkage = self._another_place_answer(
+                user_input, place, _clock_ask(here_q), lambda: (own, from_cache))
+        else:
+            # The state cache holds single-value SHELL-command state
+            # (hostname / uname / uptime / date …), so it declares that
+            # provenance rather than leaning on the parameter default.
+            response = self._template_synthesis(
+                user_input, cached, self._SHELL_OUTPUT_TOOL)
         if not response:
             return None
         self._won("cache", single_value=True)
         self._append_history(user_input, response)
         result = RouteResult(text=response, source="cache", handled=True,
-                             answer_linkage=AnswerLinkage(
-                                 kind="cache", renderer="template"))
+                             answer_linkage=linkage)
         self._record(result, t0, "cache")
         return result
 

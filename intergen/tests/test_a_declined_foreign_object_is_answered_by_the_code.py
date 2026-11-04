@@ -15,7 +15,8 @@ machine reads Tokyo's time itself.
 
 THE RULE these cells hold (ConversationRouter._another_place_answer): the
 code answers whichever stage declines — the direct answers, the address
-answer, the keyword stage, the semantic path and the state fallback. The
+answer, the state cache, the keyword stage, the semantic path and the state
+fallback. The
 time or the date of a place this machine's time zone database names (a zone,
 a zone's city, a city with its country, a country with one zone) is read by
 one date command with the zone set and named with its zone; a country with
@@ -26,8 +27,9 @@ machine's. No model is asked on the verdict.
 
 THE CELLS: the places the database names x the clock asks; the other places
 x the asks with this machine's value and without one; the same question at the
-keyword stage and the semantic path; the service table's status and list
-reads; both surfaces (the delivered turn and the streaming decision); a zone
+keyword stage and the semantic path, and from a warm state cache; the service
+table's status and list reads; both surfaces (the delivered turn and the
+streaming decision); a zone
 file that does not load; the database's tables read and never trusted; and
 on the other side every question about this machine and every sentence no
 table claims, as before. Every turn goes through the tree's own router, built
@@ -36,6 +38,7 @@ as the account database's unit builds it, the model stubbed and counted.
 from __future__ import annotations
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -275,6 +278,36 @@ class TheKeywordStageAndTheSemanticPathSayTheSame(_Elsewhere):
         result = self._router()._try_deterministic_fallback("what's my hostname on that server?")
         self.assertTrue(result.handled)
         self.assertTrue(result.text.startswith(_the_line("on that server")))
+        self.assertEqual(self.asked, [])
+
+
+class TheStateCacheSaysTheSame(_Elsewhere):
+    """The daemon's state cache, warm with this machine's kernel: it claims a
+    sentence by the value's word, so a question about another place it holds
+    this machine's value for is answered there, by the code."""
+
+    def _warm(self) -> ConversationRouter:
+        from intergen import state_cache
+        r = self._router()
+        cache = state_cache.StateCache()
+        cache._cache["kernel"] = state_cache.CachedValue(
+            value="6.18.0", timestamp=time.monotonic(), command="uname -r", stale_after=3600.0)
+        r._state_cache = cache
+        return r
+
+    def test_a_question_about_another_place(self) -> None:
+        for question, said in (("kernel on github?", "on github"),
+                               ("what kernel am I running on that server?", "on that server"),
+                               ("kernel at home?", "at home")):
+            with self.subTest(question=question):
+                result = self._turn(self._warm(), question)
+                self.assertEqual(self.asked, [], "the model was asked")
+                self.assertEqual(result.text, f"{_the_line(said)} On this machine: "
+                                              f"You're running kernel 6.18.0.")
+
+    def test_the_question_here_as_before(self) -> None:
+        result = self._turn(self._warm(), "kernel?")
+        self.assertEqual((result.source, result.text), ("cache", "You're running kernel 6.18.0."))
         self.assertEqual(self.asked, [])
 
 
