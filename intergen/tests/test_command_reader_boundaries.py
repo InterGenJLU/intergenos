@@ -46,5 +46,47 @@ class LineSpelling(unittest.TestCase):
                          ("violation", "pkm frobnicate"))
 
 
+class ClosingDelimiters(unittest.TestCase):
+    def test_a_closing_delimiter_preserves_the_real_command(self):
+        real = ("pkm sync", "forge --dry-run", "intergen status",
+                "igos-game-window-density show")
+        for command in real:
+            for delimiter in (")", "]", "}", ">", "”", "’", "»"):
+                for form in ("Use {}", "Run `{}`.", "{}", "```sh\n{}\n```"):
+                    text = form.format(command + delimiter)
+                    with self.subTest(text=text):
+                        self.assertEqual(safety.screen_capability_claim(text),
+                                         ("clean", None))
+                        self.assertIn(command, [p for _, _, p in
+                                               safety._iter_invocations(text)])
+
+    def test_the_same_boundary_keeps_invented_commands_visible(self):
+        for tool in ("pkm", "forge", "intergen", "igos-game-window-density"):
+            command = tool + " frobnicate"
+            for delimiter in (")", "]", "}", ">", "”", "’", "»"):
+                for form in ("Use {}", "Run `{}`.", "{}", "```sh\n{}\n```"):
+                    text = form.format(command + delimiter)
+                    with self.subTest(text=text):
+                        self.assertEqual(safety.screen_capability_claim(text),
+                                         ("violation", command))
+
+    def test_balanced_placeholders_and_argument_punctuation_are_preserved(self):
+        for command in ("pkm <subcommand>", "pkm {subcommand}",
+                        "pkm [subcommand]", "pkm install <package>",
+                        "pkm info file[1]", "pkm info name(part)",
+                        "pkm info 'name)'", 'pkm info "name]"',
+                        "pkm info name\\)"):
+            text = f"Run `{command}`."
+            with self.subTest(command=command):
+                self.assertEqual(safety.screen_capability_claim(text),
+                                 ("clean", None))
+                self.assertIn(command, [p for _, _, p in
+                                       safety._iter_invocations(text)])
+
+    def test_the_documentation_sentence_ends_at_its_parenthesis(self):
+        self.assertEqual(safety.screen_capability_claim(
+            "Index (synced via pkm sync) is current."), ("clean", None))
+
+
 if __name__ == "__main__":
     unittest.main()

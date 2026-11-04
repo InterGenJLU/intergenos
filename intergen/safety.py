@@ -6086,6 +6086,37 @@ _PRONOUNS_AFTER_A_TOOL = frozenset({
     "it", "itself", "me", "myself", "them", "themselves", "us", "ourselves",
     "yourself", "yourselves"})
 
+def _before_closing_delimiter(text: str) -> str:
+    """End at an unmatched prose delimiter, preserving paired argument text.
+
+    The ')' in 'via pkm sync)' closes the prose around the command. Balanced
+    placeholders, quoted arguments and punctuation within an argument keep
+    their spelling; none of their closing characters ends the command.
+    """
+    pairs = {"(": ")", "[": "]", "{": "}", "<": ">",
+             "“": "”", "‘": "’", "«": "»"}
+    closers = set(pairs.values())
+    stack = []
+    quote = None
+    escaped = False
+    for i, char in enumerate(text):
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+        elif char in pairs:
+            stack.append(pairs[char])
+        elif char in closers:
+            if not stack or stack[-1] != char:
+                return text[:i]
+            stack.pop()
+    return text
+
 # A command named as the MEANS to an end, not run: "use pkm to install Steam",
 # "run pkm for a full upgrade", "use pkm command to list packages". "to" and
 # "for" are no first-party tool's subcommand, and neither is the noun naming the
@@ -6186,7 +6217,8 @@ def _standalone_line_invocation(line: str) -> "tuple[str, list[str]] | None":
     tool = m.group(1).lower()
     # A shell comment after the command is no part of it: its words are not
     # command-shaped, and read with them the line was no command line.
-    args = _without_trailing_comment(line[m.end():]).split()
+    args = _without_trailing_comment(
+        _before_closing_delimiter(line[m.end():])).split()
     if not args or len(args) > _MAX_COMMAND_TOKENS:
         return None
     if not all(_COMMAND_TOKEN_RE.match(a) for a in args):
@@ -6236,7 +6268,8 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
         tool = m.group(1).lower()
         rest = text[m.end():]
         stop = _CMD_END_RE.search(rest)
-        line = _without_trailing_comment(rest[:stop.start()] if stop else rest)
+        line = _without_trailing_comment(_before_closing_delimiter(
+            rest[:stop.start()] if stop else rest))
         if _BARE_COMMAND_FRAME_RE.match(line):
             continue
         words = _command_line_words(line)
