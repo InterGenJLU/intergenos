@@ -385,11 +385,20 @@ class LocalStateClaimTests(unittest.TestCase):
         self.assertEqual(self._screen(answer, reading), ("clean", None))
 
     def test_names_the_context_holds_are_not_a_claim(self):
+        # A unit is held by its row of the unit list that ran, the person's
+        # question last; a bare mention of its name reads nothing.
         units = "Running services: nginx.service, sshd.service, cups.service."
+        rows = ("  nginx.service     loaded active running nginx web server\n"
+                "  sshd.service      loaded active running OpenSSH Daemon\n"
+                "  cups.service      loaded active running CUPS Scheduler\n"
+                "  bluetooth.service loaded active running Bluetooth service\n")
+        self.assertEqual(self._screen(units, rows, "what's running?"),
+                         ("clean", None))
         self.assertEqual(
             self._screen(units, "live data: nginx.service sshd.service "
-                                "cups.service bluetooth.service"),
-            ("clean", None))
+                                "cups.service bluetooth.service",
+                         "what's running?")[0],
+            "violation")
 
     def test_a_dispatched_turn_reads_its_figures_against_what_ran(self):
         # The df that ran printed none of the invented table's figures; the
