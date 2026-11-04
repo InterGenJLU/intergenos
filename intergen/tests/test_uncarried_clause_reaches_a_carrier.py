@@ -122,6 +122,10 @@ def _router(tier: HardwareTierLevel, *, replies=()):
     r = ConversationRouter(
         tool_registry=reg, semantic_matcher=matcher, llm=LLMRouter(config=None),
         lock_dispatch=locked_for(tier), hardware_tier=tier)
+    from types import SimpleNamespace
+    r._pkm_record = SimpleNamespace(
+        installed=lambda name: {"version": "1.0", "release": 1},
+        index_entry=lambda name: None)
 
     dispatched = []
 
@@ -140,6 +144,7 @@ def _router(tier: HardwareTierLevel, *, replies=()):
         return seq[min(calls["n"] - 1, len(seq) - 1)] if seq else _Resp("")
 
     r._llm.chat = _chat
+    r._test_model_calls = calls
     return r, dispatched
 
 
@@ -173,11 +178,11 @@ CARRIED = (
     ("is there an app for editing pdfs",
      {"action": "search", "query": "editing pdfs"}),
     ("check if docker is installed",
-     {"action": "info", "package": "docker"}),
+     None),
     ("is docker installed",
-     {"action": "info", "package": "docker"}),
+     None),
     ("do I have docker installed",
-     {"action": "info", "package": "docker"}),
+     None),
 )
 
 
@@ -200,11 +205,10 @@ class ASoftwareFindClauseIsRecognised(unittest.TestCase):
                     self.assertEqual(m.tool_name, "manage_packages")
 
 
-class TheInstalledQuestionBuildsItsArguments(unittest.TestCase):
-    """RED at base: the extractor has no branch for "is X installed", returns
-    None, and the rung that DID recognise the clause declines because of it."""
+class TheInstalledQuestionReadsTheRecord(unittest.TestCase):
+    """The installed check is answered in code from the same package record."""
 
-    def test_an_is_installed_question_becomes_an_info_lookup(self) -> None:
+    def test_an_is_installed_question_becomes_a_code_answer(self) -> None:
         for name, tier in TIERS:
             r, _ = _router(tier)
             for clause in ("check if docker is installed",
@@ -213,12 +217,9 @@ class TheInstalledQuestionBuildsItsArguments(unittest.TestCase):
                            "check whether docker is installed",
                            "is the docker package installed"):
                 with self.subTest(tier=name, clause=clause):
-                    self.assertEqual(
-                        r._extract_arguments("manage_packages", clause),
-                        {"action": "info", "package": "docker"},
-                        f"[{name}] {clause!r} names a package and asks one "
-                        f"question about it; `pkm info` answers that question "
-                        f"whether or not the package is installed")
+                    self.assertIsNone(r._extract_arguments("manage_packages", clause))
+                    self.assertEqual(r._package_question_answer(clause),
+                                     "docker 1.0-1 is installed on this machine.")
 
     def test_the_search_clause_already_extracted_and_still_does(self) -> None:
         """The half that was never broken — asserted so the recognition fix
@@ -262,11 +263,15 @@ class TheClauseReachesItsCarrierEndToEnd(unittest.TestCase):
                         result.source, "llm_freeform",
                         f"[{name}] {clause!r} still falls to the no-tool model "
                         f"turn — this is the defect that lane pinned")
-                    self.assertEqual(
-                        [c.name for c in dispatched], ["manage_packages"],
-                        f"[{name}] {clause!r} must reach manage_packages exactly "
-                        f"once")
-                    self.assertEqual(dispatched[0].arguments, args)
+                    if args is None:
+                        self.assertEqual(dispatched, [])
+                        self.assertEqual(result.text,
+                                         "docker 1.0-1 is installed on this machine.")
+                        self.assertEqual(result.answer_linkage.renderer, "pkm_record")
+                        self.assertEqual(r._test_model_calls["n"], 0)
+                    else:
+                        self.assertEqual([c.name for c in dispatched], ["manage_packages"])
+                        self.assertEqual(dispatched[0].arguments, args)
 
     def test_the_compound_both_clauses_came_from_still_splits(self) -> None:
         """The re-drive's whole question, end to end: both halves reach a carrier
@@ -384,9 +389,9 @@ class TheFixReadsNoTier(unittest.TestCase):
             r, _ = _router(tier)
             seen_intent.add(
                 r._semantic._match_keywords("find a pdf editor").intent_id)
-            seen_args.add(tuple(sorted(
-                r._extract_arguments(
-                    "manage_packages", "check if docker is installed").items())))
+            seen_args.add((r._extract_arguments(
+                "manage_packages", "check if docker is installed"),
+                r._package_question_answer("check if docker is installed")))
         self.assertEqual(len(seen_intent), 1, "recognition differed by tier")
         self.assertEqual(len(seen_args), 1, "extraction differed by tier")
 

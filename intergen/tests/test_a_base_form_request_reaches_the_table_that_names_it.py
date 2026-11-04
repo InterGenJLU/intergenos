@@ -62,11 +62,11 @@ ROWS = (
     ("run uptime", ("run_command", {"command": "uptime"})),
     # "see if" is read as "check if" is.
     ("see if gimp is installed",
-     ("manage_packages", {"action": "info", "package": "gimp"})),
+     "gimp 1.0-1 is installed on this machine."),
     ("see whether the vlc package is installed",
-     ("manage_packages", {"action": "info", "package": "vlc"})),
+     "vlc 1.0-1 is installed on this machine."),
     ("check if gimp is installed",
-     ("manage_packages", {"action": "info", "package": "gimp"})),
+     "gimp 1.0-1 is installed on this machine."),
 )
 
 
@@ -74,5 +74,10 @@ ROWS = (
 def test_the_request_is_handed_the_call_its_table_names(stage, request_, call):
     router, calls, _launcher = stage
     calls.clear()
-    router._try_keyword_match(request_)
-    assert calls == [call], (request_, calls)
+    result = router._try_keyword_match(request_)
+    if isinstance(call, str):
+        assert calls == [] and result.text == call
+        assert result.handled and not result.used_llm
+        assert result.answer_linkage.renderer == "pkm_record"
+    else:
+        assert calls == [call], (request_, calls)

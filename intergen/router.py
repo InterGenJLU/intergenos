@@ -9271,7 +9271,7 @@ class ConversationRouter(RouterInterface):
         # available?" is claimed by no table.
         asked = _package_questions.asked(user_input)
         if (match.intent_id is None and asked is not None
-                and asked[0].startswith("availability")
+                and (asked[0].startswith("availability") or asked[0] == "installed")
                 and self._package_question_answer(user_input) is not None):
             return MatchResult(intent_id="manage_packages", score=1.0,
                                layer="keyword", tool_name="manage_packages")
@@ -9352,19 +9352,24 @@ class ConversationRouter(RouterInterface):
     _pkm_record = _package_questions.PackageRecord()
 
     def _package_question_answer(self, user_input: str) -> "str | None":
-        """The code's answer to a package's currency, roll-back or
+        """The code's answer to a package's currency, roll-back, installed or
         availability question (package_questions.asked), or None for any
         other request."""
         asked = _package_questions.asked(user_input)
         if asked is None:
             return None
         kind, name = asked
+        if kind == "installed" and _is_referential_argument(name):
+            name = self._resolved_referent()
+            if not name:
+                self._referent_gap = "package"
+                return None
         if kind == "currency":
             return _package_questions.currency_answer(name, self._pkm_record)
         if kind == "rollback":
             return _package_questions.rollback_answer(name, self._pkm_record)
         return _package_questions.availability_answer(
-            name, self._pkm_record, said_absent=(kind == "availability"))
+            name, self._pkm_record, said_absent=(kind in {"availability", "installed"}))
 
     def ground_package_call(self, call: ToolCall,
                             user_input: str) -> "ToolCall | str":
@@ -12191,7 +12196,7 @@ class ConversationRouter(RouterInterface):
         if tool_name == "manage_packages":
             low = user_input.lower()
             parts = low.split()
-            # A package's currency, its roll-back or its availability is
+            # A package's currency, roll-back, installed status or availability is
             # answered in code from pkm's record at the keyword stage
             # (package_questions), with no call: nothing is built for it here,
             # "roll back the last update", which carries "update", is never
@@ -12201,6 +12206,12 @@ class ConversationRouter(RouterInterface):
             # pkm's record does not know the name: "is there a photoshop app?"
             # is the package search's.
             asked = _package_questions.asked(user_input)
+            if asked is not None and asked[0] == "installed":
+                if _is_referential_argument(asked[1]):
+                    name = self._resolved_referent()
+                    if not name:
+                        self._referent_gap = "package"
+                return None
             if asked is not None and (
                     asked[0] != "availability_if_known"
                     or self._package_question_answer(user_input) is not None):
@@ -12295,60 +12306,6 @@ class ConversationRouter(RouterInterface):
             ver = re.search(r"version of (?:the )?([\w.+-]+)", low)
             if ver:
                 return {"action": "info", "package": ver.group(1)}
-            # IS IT INSTALLED — "is docker installed", "check if docker is
-            # installed", "do I have docker installed". The intent corpus has
-            # listed these exact sentences as manage_packages examples all along
-            # (intents.py, the manage_packages keyword pattern r"^is \w+
-            # installed" and the embedding examples "is docker installed" / "do I
-            # have docker installed" / "is this package installed"), so the clause
-            # was RECOGNISED and then dropped here: with no branch for the
-            # question this fell past LIST, past SEARCH, and returned None, which
-            # makes _execute_tool_for_intent return (None, None) and BOTH the
-            # keyword and the semantic rung report handled=False. The clause then
-            # landed in a no-tool freeform turn and the model hedged about data it
-            # had no way to read ("I don't have current data on whether Docker is
-            # installed") while pkm was one call away. Measured on the live daemon
-            # on 2026-08-26: glass turn 43ac041305fde8d9, semantic_score 0.9387 —
-            # well over the 0.85 admission bar — and source=llm_freeform,
-            # tool_count=0 regardless.
-            #
-            # manage_services already answers the mirror-image question one
-            # extractor below ("is X running" -> action=status); this is its
-            # counterpart. `info` is the read-only pkm action that ANSWERS the
-            # question either way: `pkm info docker` prints "Package 'docker' is
-            # not installed" and exits 0, `pkm info bash` prints the record with
-            # its install_date and exits 0, so the carrier reports the truth
-            # instead of failing back into the model's lap.
-            #
-            # MUST precede LIST: "is the docker package installed" carries both
-            # "installed" and "package", which LIST's loose co-occurrence test
-            # would otherwise swallow into a whole-corpus listing — the same
-            # ordering constraint the VERSION branch above was given, for the same
-            # reason. MUST follow VERSION so "what version of the X package is
-            # installed" stays a version answer.
-            installed_q = (
-                re.search(r"\bis\s+(?:the\s+)?([\w.+-]+)\s+(?:package\s+)?"
-                          r"installed\b", low)
-                # "see if" with "check if": both lead the keyword pattern that
-                # claims the question, and "see if gimp is installed" was
-                # claimed and built nothing (measured 2026-11-03).
-                or re.search(r"\b(?:check|see)\s+(?:if|whether)\s+(?:the\s+)?"
-                             r"([\w.+-]+)\s+(?:package\s+)?is\s+installed\b", low)
-                or re.search(r"\bdo\s+(?:i|we|you)\s+have\s+(?:the\s+)?"
-                             r"([\w.+-]+)\s+(?:package\s+)?installed\b", low)
-            )
-            if installed_q:
-                name = installed_q.group(1)
-                # A referent is not a package name (the referential-argument rule): "is it
-                # installed" and "is this package installed" name nothing, so
-                # prefer the object an earlier clause of the same turn named and
-                # otherwise decline, letting the turn ask which package.
-                if _is_referential_argument(name):
-                    name = self._resolved_referent()
-                    if not name:
-                        self._referent_gap = "package"
-                        return None
-                return {"action": "info", "package": name}
             # LIST — "what packages are installed", "list (installed) packages",
             # "what packages do I have". MUST be detected before the search
             # fallback: searching for the literal phrase finds nothing and the

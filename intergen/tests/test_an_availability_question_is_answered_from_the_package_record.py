@@ -317,9 +317,12 @@ def test_an_update_question_beside_another_is_never_an_update(turn):
 
 @pytest.mark.parametrize("request_,arguments", [
     ("install steam", {"action": "install", "package": "steam"}),
-    ("is steam installed?", {"action": "info", "package": "steam"}),
+    ("is steam installed?", AVAILABLE),
 ])
-def test_the_install_and_the_installed_check_keep_their_calls(
+def test_the_install_acts_and_the_installed_check_reads_the_record(
         turn, request_, arguments):
-    _result, calls, _asked, _left = turn(request_)
-    assert calls == [("manage_packages", arguments)]
+    result, calls, asked, left = turn(request_)
+    if isinstance(arguments, str):
+        assert _answered_in_code(result, calls, asked, left) == arguments
+    else:
+        assert calls == [("manage_packages", arguments)]

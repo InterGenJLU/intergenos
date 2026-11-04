@@ -233,6 +233,9 @@ REMAINDER = {
     # the_currency_question).
     "is htop up to date?": "ANSWERED",
     "roll back htop": "ANSWERED",
+    "is vim installed": "ANSWERED",
+    "check if gimp is installed": "ANSWERED",
+    "do I have python3 installed": "ANSWERED",
     # No one command answers it; the question goes on to the model's turn.
     "system health": "UNRESOLVED",
     # The route's code-owned IP answer serves an IP ask before this stage
@@ -383,6 +386,16 @@ def test_the_keyword_stage_hands_the_tool_the_object(stage, asked, request_,
                                                      key, obj):
     verdict, built = _verdict(stage, asked, request_, key, obj)
     assert verdict == REMAINDER.get(request_, "CARRIED"), (request_, built)
+    installed_answers = {
+        "is vim installed": "No installed package is named 'vim', and the package "
+                            "index this machine last synced lists no package of that name.",
+        "check if gimp is installed": "gimp 1.0-1 is installed on this machine.",
+        "do I have python3 installed": "No installed package is named 'python3', and "
+                                     "the package index this machine last synced "
+                                     "lists no package of that name.",
+    }
+    if request_ in installed_answers:
+        assert built == installed_answers[request_]
 
 
 # Each request the builders this class fixed carry, closed as a person closes

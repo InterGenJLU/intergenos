@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
-"""Three questions about one package answered from pkm's own record.
+"""Package questions answered from pkm's own record.
+
+"Is Steam installed?", "check if htop is installed" and "do I have vlc
+installed?" read the installed record and package index in code, including
+the states where the package is not installed or the record is unreadable.
 
 "Is Steam app available?", "do you have htop?" and "is gimp in the repo?" are
 the two reads ``pkm info`` makes, in its order: the installed record, then the
@@ -45,7 +49,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from intergen.intents import (PACKAGE_AVAILABLE_QUESTION,
+from intergen.intents import (_ON_THIS_MACHINE, _REQUEST_END, _SOFTWARE_NOUN,
+                              PACKAGE_AVAILABLE_QUESTION,
                               PACKAGE_CURRENCY_QUESTION,
                               PACKAGE_HAVE_QUESTION,
                               PACKAGE_ROLLBACK_REQUEST,
@@ -56,6 +61,15 @@ _ROLLBACK = re.compile(PACKAGE_ROLLBACK_REQUEST, re.IGNORECASE)
 _AVAILABLE = re.compile(PACKAGE_AVAILABLE_QUESTION, re.IGNORECASE)
 _HAVE = re.compile(PACKAGE_HAVE_QUESTION, re.IGNORECASE)
 _THERE = re.compile(PACKAGE_THERE_QUESTION, re.IGNORECASE)
+_INSTALLED = tuple(re.compile(expression + r"(?:\s+" + _ON_THIS_MACHINE
+                              + r")?" + _REQUEST_END, re.IGNORECASE)
+                   for expression in (
+    r"^is\s+(?:the\s+)?([\w.+-]+)\s+(?:" + _SOFTWARE_NOUN + r"\s+)?installed",
+    r"^(?:check|see)\s+(?:if|whether)\s+(?:the\s+)?([\w.+-]+)\s+"
+    r"(?:" + _SOFTWARE_NOUN + r"\s+)?is\s+installed",
+    r"^do\s+(?:i|we|you)\s+have\s+(?:the\s+)?([\w.+-]+)\s+"
+    r"(?:" + _SOFTWARE_NOUN + r"\s+)?installed",
+))
 
 
 def asked(text: str) -> "tuple[str, str] | None":
@@ -63,6 +77,7 @@ def asked(text: str) -> "tuple[str, str] | None":
     answers, the name "" for a roll-back of the last upgrade pkm recorded;
     ("availability", name) for an availability question that names software
     or the index, and ("availability_if_known", name) for one that does not;
+    ("installed", name) for a question about an installed package;
     None for any other request."""
     t = (text or "").strip()
     found = _CURRENCY.match(t)
@@ -71,6 +86,10 @@ def asked(text: str) -> "tuple[str, str] | None":
     found = _ROLLBACK.match(t)
     if found:
         return "rollback", (found.group(1) or found.group(2) or "").lower()
+    for expression in _INSTALLED:
+        found = expression.match(t)
+        if found:
+            return "installed", found.group(1).lower()
     for expression in (_AVAILABLE, _HAVE, _THERE):
         found = expression.match(t)
         if found:
@@ -260,7 +279,7 @@ def availability_answer(name: str, record: PackageRecord, *,
     """Whether ``name`` is installed here, offered by the package index, or
     neither, read as ``pkm info`` reads it: the installed record, then the
     index this machine last synced. ``said_absent`` is the question's naming
-    software or the index ("is the steam app available?"), with which a name
+    software, the index or an installed check, with which a name
     pkm knows neither installed nor in its index is said to be absent; without
     it ("is wifi available?") that name, and a record that cannot be read, are
     left to the stages after this one (None)."""
