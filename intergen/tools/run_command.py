@@ -26,7 +26,7 @@ from typing import Any
 from intergen import tool_process
 from intergen.interfaces.tool import BaseTool
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
-from intergen.safety import classify_command, names_private_tmp
+from intergen.safety import classify_command, default_in_private_tmp, names_private_tmp
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +71,17 @@ def private_tmp_record(word: str, directory: str) -> str:
     return (f"This command was not run: {word!r} names {directory}, and the "
             f"{directory} a command sees here is the assistant's own private "
             f"one, not the one the person sees.")
+
+
+def private_tmp_default_record(program: str, directory: str) -> str:
+    """The record of a command refused because the program it runs would read or
+    write under the assistant's own /tmp or /var/tmp by its own default
+    (default_in_private_tmp): its result's content, given before any card
+    (describe_call) and by execute alike."""
+    return (f"This command was not run: {program} reads or writes under "
+            f"{directory} by its own default when no option names another "
+            f"place, and the {directory} a command sees here is the "
+            f"assistant's own private one, not the one the person sees.")
 
 # How long a command may run: the seconds it asks for, 30 when it asks for
 # none, never more than 300 (the schema's "timeout" parameter).
@@ -263,6 +274,21 @@ class RunCommandTool(BaseTool):
                 call_id="",
                 name=self.name,
                 content=private_tmp_record(*named),
+                success=False,
+                executed=False,
+                outcome="private_tmp",
+                refusal=tool_process.PRIVATE_TMP_WORDS,
+            )
+        # A program that would read or write there by its own default, no word
+        # naming the place: the same refusal, before any process starts.
+        default = default_in_private_tmp(argv)
+        if default:
+            log.warning("Refused a command whose program's own default is the "
+                        "assistant's own %s: %s", default[1], command)
+            return ToolResult(
+                call_id="",
+                name=self.name,
+                content=private_tmp_default_record(*default),
                 success=False,
                 executed=False,
                 outcome="private_tmp",

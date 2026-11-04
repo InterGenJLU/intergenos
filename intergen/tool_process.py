@@ -48,7 +48,9 @@ WHAT THE SANDBOX DOES IS SAID, NEVER LEFT TO SURPRISE. The /tmp and /var/tmp a
 tool's service sees are private ones of the assistant's, not the person's, so a
 call that names a path under either is refused before any card, in words that
 say so (PRIVATE_TMP_WORDS): a command naming one (run_command, any word of it),
-and a path a tool reads or writes in a process whose own /tmp is private
+a command whose program would reach one by its own default, no word naming it
+(safety.default_in_private_tmp: mktemp, scan-build, the Kerberos tools), and a
+path a tool reads or writes in a process whose own /tmp is private
 (in_the_assistants_tmp). A program the system call filter stops ends on signal
 SYS; systemd-run's exit status cannot tell that from an exit 1, so a command's
 service is started without --collect and the manager's own record of how it

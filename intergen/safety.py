@@ -631,6 +631,13 @@ def _watch_wrapped_command(parts: list[str]) -> str | None:
     to the classifier: `watch free` is AUTO, `watch 'rm -rf x'` is BLOCKED --
     never a flat pass that launders the wrapped command past the gate.
     """
+    rest = parts[_watch_command_start(parts):]
+    return _dequote(" ".join(rest)) if rest else None
+
+
+def _watch_command_start(parts: list[str]) -> int:
+    """The index of the word the command `watch` runs starts at, after watch and
+    its own options (len(parts) when watch wraps nothing)."""
     i, n = 1, len(parts)
     while i < n:
         tok = parts[i]
@@ -644,8 +651,7 @@ def _watch_wrapped_command(parts: list[str]) -> str | None:
             i += 1
             continue
         break                                            # first real token = wrapped command
-    rest = parts[i:]
-    return _dequote(" ".join(rest)) if rest else None
+    return i
 
 
 def _prefix_wrapped_command(parts: list[str]) -> str | None:
@@ -656,6 +662,14 @@ def _prefix_wrapped_command(parts: list[str]) -> str | None:
     behind the wrapper. Fail-safe: over-stripping yields None (bare wrapper -> AUTO,
     nothing runs); the pattern-based blocks catch destructive content regardless.
     """
+    rest = parts[_prefix_command_start(parts):]
+    return _dequote(" ".join(rest)) if rest else None
+
+
+def _prefix_command_start(parts: list[str]) -> int:
+    """The index of the word the command an exec-prefix wrapper runs starts at,
+    after the wrapper, its options and its leading positional arguments
+    (len(parts) when it wraps nothing)."""
     wrapper = os.path.basename(parts[0])
     value_flags, positionals = _PREFIX_SPECS[wrapper]
     i, n = 1, len(parts)
@@ -683,8 +697,7 @@ def _prefix_wrapped_command(parts: list[str]) -> str | None:
     for _ in range(positionals):                         # e.g. timeout DURATION / flock LOCK / taskset MASK
         if i < n and os.path.basename(parts[i]) not in _POSITIONAL_STOP:
             i += 1                                        # ...but never skip PAST a hidden blocked command
-    rest = parts[i:]
-    return _dequote(" ".join(rest)) if rest else None
+    return i
 
 
 # Value-taking shell options that precede -c with a SEPARATE-token value: the
@@ -711,6 +724,17 @@ def _shell_c_argument(parts: list[str]) -> str | None:
     skipped so the bailout below does not read that value as a script file and miss
     the -c payload (F1' fix, 2026-07-02).
     """
+    k = _shell_c_index(parts)
+    rest = parts[k + 1:] if k is not None else []
+    if not rest:
+        return None
+    return _dequote(" ".join(rest))
+
+
+def _shell_c_index(parts: list[str]) -> int | None:
+    """The index of the word that gives a shell (or `script`) its -c, alone or in
+    a short-flag bundle, or None when there is none (a bare shell, a script
+    file)."""
     skip_value = False
     for k, tok in enumerate(parts[1:], start=1):
         if skip_value:                                    # prior option's separate-token value
@@ -720,10 +744,7 @@ def _shell_c_argument(parts: list[str]) -> str | None:
             tok.startswith("-") and not tok.startswith("--")
             and "c" in tok[1:] and "=" not in tok
         ):
-            rest = parts[k + 1:]
-            if not rest:
-                return None
-            return _dequote(" ".join(rest))
+            return k
         if tok in _SHELL_VALUE_OPTS:                      # value-taking opt: skip it + its value
             skip_value = True
             continue
@@ -1419,7 +1440,8 @@ def names_private_tmp(argv: list[str], _depth: int = 0) -> tuple[str, str] | Non
     Read from the words alone (tool_process.under_private_tmp, no link
     followed), so the description before a card and the executor give the same
     answer. Whether the command is held, refused or free is classify_command's;
-    this asks only where its paths are."""
+    this asks only where its paths are. A program that reaches either directory
+    by its own default, no word naming it, is default_in_private_tmp's."""
     from intergen import tool_process
     if not tool_process.TOOL_TMP_IS_PRIVATE:
         return None
@@ -1445,6 +1467,489 @@ def names_private_tmp(argv: list[str], _depth: int = 0) -> tuple[str, str] | Non
             if found:
                 return found
     return None
+
+
+# ── A held program's own default in the assistant's /tmp (2026-11-04) ──
+#
+# names_private_tmp reads where a command's words point; a program can reach
+# /tmp or /var/tmp with no word naming either. mktemp with no directory creates
+# its file under /tmp and prints a path the person cannot find, scan-build
+# writes its reports there, the Kerberos tools keep the person's tickets in
+# FILE:/tmp/krb5cc_<uid>, and xmlto --noclean or autoconf --debug keep their
+# temporary files there. A tool's service starts with no TMPDIR, TMP, TEMP or
+# KRB5CCNAME (tool_process.tool_environment writes none, and the service unsets
+# TMPDIR for env itself), so each program takes its own default unless the
+# command line sets one, with env or a shell's own assignment. Each program is
+# read by its own option grammar, every rule from the program's code or
+# measured on the real program, over every program the tables name and every
+# manual page in sections 1 and 8 that names a temporary directory or file on
+# the reference machine (2026-11-04).
+
+#: A shell's own assignment ahead of the command it runs (NAME=VALUE).
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def _read_argv(args: list[str], short_values: str = "", long_values=(),
+               long_flags=(), long_optional=(), *, permute: bool = True
+               ) -> tuple[list[tuple[str, str]], list[str]]:
+    """(option, value) pairs and the operands of an argv tail, read as a
+    getopt-style parser reads it: a short option in `short_values` takes the rest
+    of its word or the next word, any other short letter is a flag of a bundle, a
+    long option takes its value after = (one in `long_values` also the next
+    word, one in `long_optional` only after =), an unambiguous abbreviation of a
+    long option is that option, -- ends the options and, unless the parser
+    permutes, so does the first operand. An unknown or ambiguous long option is
+    kept as written, so it matches no rule: its program refuses it before it
+    writes anything."""
+    longs = (*long_values, *long_flags, *long_optional)
+    options, operands, i = [], [], 0
+    while i < len(args):
+        word = args[i]
+        i += 1
+        if word == "--":
+            operands += args[i:]
+            break
+        if word.startswith("--"):
+            name, equals, value = word[2:].partition("=")
+            if name not in longs:
+                matches = [n for n in longs if name and n.startswith(name)]
+                name = matches[0] if len(matches) == 1 else name
+            if name in long_values and not equals and i < len(args):
+                value = args[i]
+                i += 1
+            options.append(("--" + name, value))
+            continue
+        if word.startswith("-") and word != "-":
+            for k, letter in enumerate(word[1:], start=2):
+                if letter in short_values:
+                    value = word[k:]
+                    if not value and i < len(args):
+                        value = args[i]
+                        i += 1
+                    options.append(("-" + letter, value))
+                    break
+                options.append(("-" + letter, ""))
+            continue
+        operands.append(word)
+        if not permute:
+            operands += args[i:]
+            break
+    return options, operands
+
+
+def _given(options: list[tuple[str, str]]) -> set[str]:
+    return {name for name, _ in options}
+
+
+def _tmp_from(env: dict[str, str], names=("TMPDIR",), default: str = "/tmp") -> str | None:
+    """The assistant's /tmp or /var/tmp a program reaches when it takes its
+    directory from the first of `names` the command line sets to a non-empty
+    value, else its own `default`; None when that directory is another (one
+    under /tmp the words name, which names_private_tmp refuses, included)."""
+    from intergen import tool_process
+    for name in names:
+        if env.get(name):
+            return None
+    return tool_process.under_private_tmp(default)
+
+
+def _mktemp_default(args: list[str], env: dict[str, str]) -> str | None:
+    # coreutils mktemp: with no TEMPLATE, or with -t, -p or --tmpdir, the file is
+    # made in a directory: the last -p or --tmpdir's (an empty one names none),
+    # else $TMPDIR, else /tmp; -t asks $TMPDIR first. Measured on 9.10.
+    options, operands = _read_argv(args, "p", ("suffix",),
+                                   ("directory", "dry-run", "quiet", "help", "version"),
+                                   ("tmpdir",))
+    given = _given(options)
+    if given & {"--help", "--version"} or len(operands) > 1:
+        return None                     # its help, or its own refusal: no file
+    template = operands[0] if operands else ""
+    if template and not given & {"-p", "--tmpdir", "-t"}:
+        return None                     # the template is the path the words name
+    if template.startswith("/") or ("-t" in given and "/" in template):
+        return None                     # a template it refuses: no file
+    if next((v for n, v in reversed(options) if n in ("-p", "--tmpdir")), ""):
+        return None                     # the directory the words name
+    return _tmp_from(env)
+
+
+#: scan-build's own options that take the next word (each spelled whole).
+_SCAN_BUILD_VALUES = frozenset({
+    "-o", "--generate-index-only", "--html-title", "--use-cc", "--use-c++",
+    "--analyzer-target", "-analyzer-config", "-maxloop", "-enable-checker",
+    "-disable-checker", "--exclude", "-load-plugin", "--use-analyzer"})
+
+
+def _scan_build_default(args: list[str], env: dict[str, str]) -> str | None:
+    # scan-build reads its own options up to the build command; without -o its
+    # reports go under $TMPDIR, $TEMP, $TMP, else /tmp (its ProcessArgs).
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        if args[i] in ("-h", "--help", "-o", "--generate-index-only"):
+            return None
+        i += 2 if args[i] in _SCAN_BUILD_VALUES else 1
+    return _tmp_from(env, ("TMPDIR", "TEMP", "TMP"))
+
+
+#: The Kerberos library's configuration file (KRB5_CONFIG is never set for a tool).
+_KRB5_CONFIG = "/etc/krb5.conf"
+#: The library's compiled default credentials cache (krb5 1.22.2, its libkrb5).
+_KRB5_COMPILED_CACHE = "FILE:/tmp/krb5cc_%{uid}"
+
+
+def _krb5_default_cache() -> str:
+    """The default credentials cache the Kerberos tools take: the
+    default_ccache_name of the configuration's [libdefaults], else the library's
+    compiled one. A file the configuration includes is not read."""
+    try:
+        text = Path(_KRB5_CONFIG).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return _KRB5_COMPILED_CACHE
+    section = ""
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            section = line
+        elif section == "[libdefaults]" and line.partition("=")[0].strip() == "default_ccache_name":
+            return line.partition("=")[2].strip()
+    return _KRB5_COMPILED_CACHE
+
+
+def _krb5_cache(options: list[tuple[str, str]], env: dict[str, str]) -> str | None:
+    # A cache -c names, or KRB5CCNAME, is the words' own; else the default.
+    from intergen import tool_process
+    if "-c" in _given(options) or env.get("KRB5CCNAME"):
+        return None
+    kind, colon, residual = _krb5_default_cache().partition(":")
+    return tool_process.under_private_tmp(residual if colon else kind)
+
+
+def _klist_default(args: list[str], env: dict[str, str]) -> str | None:
+    # klist names its cache by an operand; -k reads a keytab, -V only prints.
+    options, operands = _read_argv(args)
+    if operands or _given(options) & {"-k", "-V"}:
+        return None
+    return _krb5_cache([], env)
+
+
+def _dbus_cleanup_sockets_default(args: list[str], env: dict[str, str]) -> str | None:
+    # dbus-cleanup-sockets [--version] [--help] <socketdir>: with no directory it
+    # cleans its compiled socket directory, /tmp (its binary).
+    if any(a in ("--help", "-h", "-?", "--version") for a in args):
+        return None
+    return None if any(not a.startswith("-") for a in args) else "/tmp"
+
+
+def _xfs_copy_default(args: list[str], env: dict[str, str]) -> str | None:
+    # xfs_copy logs to /var/tmp/xfs_copy.log.XXXXXX unless -L names the log.
+    return None if _given(_read_argv(args, "L")[0]) & {"-L", "-V"} else "/var/tmp"
+
+
+def _xfs_fsr_default(args: list[str], env: dict[str, str]) -> str | None:
+    # xfs_fsr with no filesystem or file keeps /var/tmp/.fsrlast_xfs unless -f.
+    options, operands = _read_argv(args, "tpfm")
+    return None if operands or _given(options) & {"-f", "-V"} else "/var/tmp"
+
+
+#: alsa-info.sh's own words its option loop passes over.
+_ALSA_INFO_PASSES = frozenset({
+    "--upload", "--no-upload", "--with-all", "--with-aplay", "--with-amixer",
+    "--with-alsactl", "--with-devices", "--with-dmesg", "--with-configs",
+    "--with-packages"})
+
+
+def _alsa_info_default(args: list[str], env: dict[str, str]) -> str | None:
+    # alsa-info.sh makes its report and its working directory with mktemp -t,
+    # then reads its words in order: --output FILE names the report, --debug
+    # keeps the working directory, --update and --pastebin fetch the script with
+    # mktemp -t, and --stdout, --about, its help and any other word end it after
+    # it removes what it made. Leading --no-dialog words are its first loop's.
+    words = list(args)
+    while words[:1] == ["--no-dialog"]:
+        words = words[1:]
+    kept = named = False
+    i = 0
+    while i < len(words):
+        word = words[i]
+        i += 1
+        if word == "--output":
+            named = True
+            i += 1
+        elif word == "--debug":
+            kept = True
+        elif word in ("--update", "--pastebin"):
+            return _tmp_from(env)
+        elif word not in _ALSA_INFO_PASSES:
+            return _tmp_from(env) if kept else None
+    return _tmp_from(env) if kept or not named else None
+
+
+def _glilypond_option(word: str) -> str:
+    # glilypond's own reading of a long option: any case, abbreviated to its
+    # first letters (its option table).
+    name = word.lower()
+    for prefix, option in (("li", "license"), ("ly", "ly2eps"), ("pd", "pdf2eps"),
+                           ("verb", "verbose"), ("vers", "version"), ("e", "eps_dir"),
+                           ("f", "prefix"), ("h", "help"), ("k", "keep_all"),
+                           ("o", "output"), ("p", "prefix"), ("t", "temp_dir"),
+                           ("u", "help")):
+        if name.startswith(prefix):
+            return option
+    return name
+
+
+def _glilypond_default(args: list[str], env: dict[str, str]) -> str | None:
+    # glilypond's temporary directory, which keeps the EPS files its output
+    # names, is made under File::Spec->tmpdir ($TMPDIR, else /tmp) unless
+    # --temp_dir names one, or --eps_dir takes the EPS files out with nothing
+    # kept (--keep_all keeps every file there).
+    short = {"?": "help", "e": "eps_dir", "h": "help", "l": "license", "k": "keep_all",
+             "o": "output", "p": "prefix", "t": "temp_dir", "v": "verbose", "V": "verbose"}
+    values = {"eps_dir", "output", "prefix", "temp_dir"}
+    given: dict[str, str] = {}
+    i = 0
+    while i < len(args):
+        word = args[i]
+        i += 1
+        if word == "--":
+            break
+        if word.startswith("--"):
+            name, equals, value = word[2:].partition("=")
+            option = _glilypond_option(name)
+            if option in values and not equals and i < len(args):
+                value = args[i]
+                i += 1
+            given[option] = value
+        elif word.startswith("-") and word != "-":
+            for k, letter in enumerate(word[1:], start=2):
+                option = short.get(letter, letter)
+                value = ""
+                if option in values:
+                    value = word[k:]
+                    if not value and i < len(args):
+                        value = args[i]
+                        i += 1
+                given[option] = value
+                if option in values:
+                    break
+    if given.keys() & {"help", "license", "version"} or given.get("temp_dir"):
+        return None
+    if given.get("eps_dir") and "keep_all" not in given:
+        return None
+    return _tmp_from(env)
+
+
+#: samba-tool gpo fetch's and gpo backup's own options that take a value.
+_SAMBA_GPO_VALUES = (
+    "tmpdir", "color", "simple-bind-dn", "password", "username", "workgroup",
+    "ipaddress", "use-kerberos", "use-krb5-ccache", "authentication-file",
+    "kerberos", "configfile", "debuglevel", "option", "realm", "entities")
+
+
+def _samba_tool_default(args: list[str], env: dict[str, str]) -> str | None:
+    # samba-tool gpo fetch and gpo backup leave the policy in --tmpdir's
+    # directory, else in one tempfile.mkdtemp() makes ($TMPDIR, $TEMP, $TMP,
+    # else /tmp), which they keep (samba/netcmd/gpo.py construct_tmpdir).
+    options, operands = _read_argv(args, "HUWAksd", _SAMBA_GPO_VALUES,
+                                   ("help", "no-pass", "machine-pass", "version", "generalize"))
+    if operands[:2] not in (["gpo", "fetch"], ["gpo", "backup"]):
+        return None
+    if _given(options) & {"-h", "--help", "-V", "--version", "--tmpdir"}:
+        return None
+    return _tmp_from(env, ("TMPDIR", "TEMP", "TMP"))
+
+
+def _ssh_agent_default(args: list[str], env: dict[str, str]) -> str | None:
+    # ssh-agent -T binds its socket under $TMPDIR, else /tmp (measured on
+    # OpenSSH 10.2), unless -a names it; its options end at the command it runs.
+    given = _given(_read_argv(args, "aEOPt", permute=False)[0])
+    if "-T" in given and not given & {"-a", "-k", "-u"}:
+        return _tmp_from(env)
+    return None
+
+
+def _ldapsearch_default(args: list[str], env: dict[str, str]) -> str | None:
+    # ldapsearch -t writes the values it fetches under -T's directory, else
+    # $TMPDIR, $TMP, $TEMP, else /tmp (its option string and its binary).
+    given = _given(_read_argv(args, "abEFlsSTzdDefHOoPRUwXyY")[0])
+    if "-t" in given and "-T" not in given:
+        return _tmp_from(env, ("TMPDIR", "TMP", "TEMP"))
+    return None
+
+
+def _xmlto_default(args: list[str], env: dict[str, str]) -> str | None:
+    # xmlto --noclean keeps its temporary files under ${TMPDIR:-/tmp}.
+    given = _given(_read_argv(
+        args, "xmop", ("searchpath", "stringparam"),
+        ("help", "version", "extensions", "skip-validation", "noclean", "noautosize",
+         "noextensions", "profile", "with-fop", "with-dblatex"))[0])
+    if "--noclean" in given and not given & {"--help", "--version"}:
+        return _tmp_from(env)
+    return None
+
+
+#: The autoconf family's own options (Getopt::Long, bundled): the short ones
+#: that take a value, the long ones that take one, the long flags.
+_AUTOCONF_FAMILY = {
+    "autoconf": ("oWBIt", ("output", "warnings", "prepend-include", "include", "trace"),
+                 ("help", "version", "verbose", "debug", "force", "initialization")),
+    "autoheader": ("WBI", ("warnings", "prepend-include", "include"),
+                   ("help", "version", "verbose", "debug", "force")),
+    "autom4te": ("oWlCmBItp", ("output", "warnings", "language", "cache", "mode",
+                               "prepend-include", "include", "trace", "preselect"),
+                 ("help", "version", "verbose", "debug", "force", "no-cache", "melt",
+                  "freeze")),
+    "autoreconf": ("WBI", ("warnings", "prepend-include", "include"),
+                   ("help", "version", "verbose", "debug", "force", "install",
+                    "no-recursive", "symlink", "make")),
+    "autoscan": ("BI", ("prepend-include", "include"), ("help", "version", "verbose", "debug")),
+    "autoupdate": ("BI", ("prepend-include", "include"),
+                   ("help", "version", "verbose", "debug", "force")),
+}
+
+
+def _autoconf_debug(program: str):
+    # --debug keeps the temporary directory each makes (Autom4te::General
+    # mktmpdir, under File::Spec->tmpdir: $TMPDIR, else /tmp).
+    short, values, flags = _AUTOCONF_FAMILY[program]
+
+    def rule(args: list[str], env: dict[str, str]) -> str | None:
+        given = _given(_read_argv(args, short, values, flags)[0])
+        if given & {"-d", "--debug"} and not given & {"-h", "--help", "-V", "--version"}:
+            return _tmp_from(env)
+        return None
+    return rule
+
+
+#: The class: each held program whose own default reads or writes under the
+#: assistant's /tmp or /var/tmp, its rule given the argv after the program and
+#: the assignments the command line makes, answering the directory or None.
+_TMP_DEFAULT_RULES = {
+    "mktemp": _mktemp_default,
+    "scan-build": _scan_build_default,
+    "kinit": lambda a, e: _krb5_cache(_read_argv(
+        a, "lsrtcSITX", (), ("request-pac", "no-request-pac"))[0], e),
+    "klist": _klist_default,
+    "kdestroy": lambda a, e: _krb5_cache(_read_argv(a, "cp")[0], e),
+    "kswitch": lambda a, e: _krb5_cache(_read_argv(a, "cp")[0], e),
+    "kvno": lambda a, e: _krb5_cache(_read_argv(
+        a, "cekSFIU", ("u2u", "out-cache"), ("cached-only", "no-store"))[0], e),
+    "dbus-cleanup-sockets": _dbus_cleanup_sockets_default,
+    "xfs_copy": _xfs_copy_default,
+    "xfs_fsr": _xfs_fsr_default,
+    "alsa-info.sh": _alsa_info_default,
+    "glilypond": _glilypond_default,
+    "samba-tool": _samba_tool_default,
+    "ssh-agent": _ssh_agent_default,
+    "ldapsearch": _ldapsearch_default,
+    "xmlto": _xmlto_default,
+    **{program: _autoconf_debug(program) for program in _AUTOCONF_FAMILY},
+    # foomatic-rip -v writes its debugging log as /tmp/foomatic-rip-XXXXXX.log
+    # (its binary's own path), whatever the environment says.
+    "foomatic-rip": lambda a, e: "/tmp" if "-v" in a else None,
+}
+
+
+def _split_words(text: str) -> list[str]:
+    try:
+        return shlex.split(text)
+    except ValueError:
+        return text.split()
+
+
+def _env_assignments(words: list[str], env: dict[str, str]) -> None:
+    """Apply to `env` what env's own words before its command do: -i (or -)
+    empties it, -u NAME removes NAME, NAME=VALUE sets it."""
+    i = 0
+    while i < len(words):
+        tok = words[i]
+        i += 1
+        if tok == "-":
+            env.clear()
+        elif tok.startswith("--"):
+            name, equals, value = tok[2:].partition("=")
+            if name and "ignore-environment".startswith(name):
+                env.clear()
+                continue
+            opt = next((o for o in _ENV_LONG_VALUES if name and o.startswith(name)), None)
+            if opt and not equals and i < len(words):
+                value = words[i]
+                i += 1
+            if opt == "unset":
+                env.pop(value, None)
+        elif tok.startswith("-"):
+            for k, letter in enumerate(tok[1:], start=2):
+                if letter == "i":
+                    env.clear()
+                elif letter in _ENV_SHORT_VALUES:
+                    value = tok[k:]
+                    if not value and i < len(words):
+                        value = words[i]
+                        i += 1
+                    if letter == "u":
+                        env.pop(value, None)
+                    break
+        elif "=" in tok:
+            name, _, value = tok.partition("=")
+            env[name] = value
+
+
+def default_in_private_tmp(argv: list[str], _env: dict[str, str] | None = None,
+                           _shell: bool = False, _depth: int = 0) -> tuple[str, str] | None:
+    """(program, directory) when the program a command runs would read or write
+    under the assistant's own /tmp or /var/tmp by its own default, no word of the
+    command naming that place (names_private_tmp reads where the words point),
+    or None.
+
+    The program is found as the classifier finds it, through env and the
+    assignments it makes, a shell's -c and its own assignments, watch and the
+    exec prefixes (_PREFIX_SPECS), and read by its own option grammar
+    (_TMP_DEFAULT_RULES); a program in no rule has no such default. Read from the
+    words alone, the Kerberos configuration's default cache aside, so the
+    description before a card and the executor give the same answer."""
+    from intergen import tool_process
+    if not tool_process.TOOL_TMP_IS_PRIVATE or _depth > 4:
+        return None
+    env = dict(_env or {})
+    words = list(argv)
+    while _shell and words and _ASSIGNMENT.match(words[0]):
+        name, _, value = words.pop(0).partition("=")
+        env[name] = value
+    if not words:
+        return None
+    if any(c.isspace() for c in words[0]):
+        # A command line carried as one word (env -S's, watch's, a quoted one).
+        return default_in_private_tmp(_split_words(words[0]) + words[1:], env,
+                                      _shell, _depth + 1)
+    base = os.path.basename(words[0])
+    if base == "env":
+        start, split = _env_command_start(words)
+        _env_assignments(words[1:start], env)
+        rest = (_split_words(split) if split else []) + words[start:]
+        return default_in_private_tmp(rest, env, False, _depth + 1)
+    if base in _CMDSTRING_WRAPPERS:
+        k = _shell_c_index(words)
+        if k is None or k + 1 >= len(words):
+            return None
+        return default_in_private_tmp(_split_words(words[k + 1]), env, True, _depth + 1)
+    if base == "watch":
+        # watch hands the words after its options to sh -c as one line.
+        rest = words[_watch_command_start(words):]
+        return default_in_private_tmp(_split_words(" ".join(rest)), env, True,
+                                      _depth + 1)
+    if base in _PREFIX_SPECS:
+        return default_in_private_tmp(words[_prefix_command_start(words):], env,
+                                      False, _depth + 1)
+    if _shell and base == "exec":
+        rest = words[1:]
+        while rest and rest[0] in ("-c", "-l", "-cl", "-lc"):
+            rest = rest[1:]
+        if rest[:1] == ["-a"]:
+            rest = rest[2:]
+        return default_in_private_tmp(rest, env, True, _depth + 1)
+    rule = _TMP_DEFAULT_RULES.get(base)
+    directory = rule(words[1:], env) if rule else None
+    return (base, directory) if directory else None
 
 
 def classify_command(command: str, _piped: bool = False,

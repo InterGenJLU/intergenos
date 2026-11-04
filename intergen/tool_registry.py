@@ -746,6 +746,15 @@ def describe_call(tool_call: "ToolCall",
             from intergen.tools.run_command import private_tmp_record
             return ActDescription("", (), root, private_tmp_record(*named), False,
                                   tool_process.PRIVATE_TMP_WORDS, "private_tmp")
+        from intergen.safety import default_in_private_tmp
+        default = default_in_private_tmp(words)
+        if default:
+            # A program that would read or write there by its own default:
+            # run_command's own refusal (its execute()), given here, before any
+            # card.
+            from intergen.tools.run_command import private_tmp_default_record
+            return ActDescription("", (), root, private_tmp_default_record(*default),
+                                  False, tool_process.PRIVATE_TMP_WORDS, "private_tmp")
         program = words[0]
         # Resolved as run_command's execute resolves it, in the person's process
         # and under the privileged runner alike: on the fixed TOOL_PATH, so the
