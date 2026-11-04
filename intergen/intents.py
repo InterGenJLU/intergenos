@@ -134,10 +134,10 @@ OWN_ACCOUNT_ARMS = (
     )),
     ("home", (
         r"where(?:'s|\s+is)\s+my\s+home(?:\s+(?:directory|folder|dir))?",
-        r"(?:what(?:'s|\s+is)|show(?:\s+me)?)\s+my\s+home\s+(?:directory|folder|dir)",
+        r"(?:what(?:'s|\s+is)|show(?:\s+me)?|tell\s+me)\s+my\s+home\s+(?:directory|folder|dir)",
     )),
     ("uid", (
-        r"(?:what(?:'s|\s+is)|show(?:\s+me)?)\s+my\s+(?:uid|user\s+id)",
+        r"(?:what(?:'s|\s+is)|show(?:\s+me)?|tell\s+me)\s+my\s+(?:uid|user\s+id)",
         r"what\s+(?:uid|user\s+id)\s+am\s+i",
     )),
     # The account's name: the record `id <name>` prints names it.
@@ -185,17 +185,23 @@ def _words_pattern(phrases) -> str:
                     for p in sorted(set(phrases), key=len, reverse=True))
 
 
+def _own_account_lead() -> str:
+    return r"(?:(?:" + _words_pattern(OWN_ACCOUNT_LEADS) + r")\s*[,:]?\s+){0,2}"
+
+
+def _own_account_closing() -> str:
+    machine = "|".join(_THIS_MACHINE_WORDS)
+    return (r"(?:" + _words_pattern(_TRAILING_FILLER + OWN_ACCOUNT_WHEN)
+            + r"|(?:on\s+)?here|(?:on|in)\s+(?:this|these)\s+(?:" + machine + r")"
+            r"|(?:on|in)\s+(?:my|the|our)\s+(?:" + machine + r"))")
+
+
 def _own_account_pattern() -> str:
     """OWN_ACCOUNT_PATTERN: an arm, the lead words before it and the closing
     words after it, the sentence closed on both sides."""
-    lead = r"(?:(?:" + _words_pattern(OWN_ACCOUNT_LEADS) + r")\s*[,:]?\s+){0,2}"
-    machine = "|".join(_THIS_MACHINE_WORDS)
-    closing = (r"(?:" + _words_pattern(_TRAILING_FILLER + OWN_ACCOUNT_WHEN)
-               + r"|(?:on\s+)?here|(?:on|in)\s+(?:this|these)\s+(?:" + machine + r")"
-               r"|(?:on|in)\s+(?:my|the|our)\s+(?:" + machine + r"))")
-    return (r"^\s*" + lead + r"(?:"
+    return (r"^\s*" + _own_account_lead() + r"(?:"
             + "|".join(f"(?P<{arm}>{'|'.join(shapes)})" for arm, shapes in OWN_ACCOUNT_ARMS)
-            + r")(?:\s*,?\s+(?:" + closing + r"))*\s*[?.!]*\s*$")
+            + r")(?:\s*,?\s+(?:" + _own_account_closing() + r"))*\s*[?.!]*\s*$")
 
 
 OWN_ACCOUNT_PATTERN = _own_account_pattern()
@@ -227,12 +233,15 @@ OTHER_SERVICE_WORDS = (
     "gcp", "google", "cloud", "dropbox", "docker", "home", "work", "school",
     "office")
 _SITE_RE = re.compile(r"[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}")
+# The closing phrase of a question asked of another machine, a service, a site
+# or a place: a preposition, at most four words, and a machine's or a
+# service's word or a site's name.
+_ELSEWHERE_PLACE = (
+    r"\s+(?:on|in|at|of|from)\s+(?:[\w'-]+\s+){0,4}?(?:"
+    + "|".join(OTHER_MACHINE_WORDS + OTHER_SERVICE_WORDS) + "|" + _SITE_RE.pattern + r")")
 OWN_ACCOUNT_ELSEWHERE_PATTERN = (
     _own_account_pattern().replace(
-        r")(?:\s*,?\s+(?:",
-        r")\s+(?:on|in|at|of|from)\s+(?:[\w'-]+\s+){0,4}?(?:"
-        + "|".join(OTHER_MACHINE_WORDS + OTHER_SERVICE_WORDS) + "|" + _SITE_RE.pattern
-        + r")(?:\s*,?\s+(?:", 1))
+        r")(?:\s*,?\s+(?:", r")" + _ELSEWHERE_PLACE + r"(?:\s*,?\s+(?:", 1))
 
 
 def names_another_machine(place: str | None) -> bool:
@@ -264,6 +273,80 @@ def own_account_arm(text: str) -> tuple[str, str | None] | None:
         return None
     arm = next(arm for arm, _shapes in OWN_ACCOUNT_ARMS if m.group(arm) is not None)
     return arm, m.group("group_name") if arm == "named_group" else None
+
+
+# A QUESTION ABOUT TWO OR MORE OF THE ARMS AT ONCE ("what is my home directory
+# and my shell?", "what's my shell, my home directory and my uid?", "what
+# groups am I in and am I an admin?"). No arm closes on it, so it went to the
+# model, which ran a shell construct the executor refuses and relayed the
+# refusal as the answer: "Nothing was run: this tool runs a single command with
+# no shell ..." (2026-11-04, 11 of the 225 sentences asked on the 9B). Each part
+# is an arm's question: an arm's shape, or the words an arm reads after "my"
+# with the first part's words before its "my" left out ("and my shell"), or a
+# group's name with the first part's words before its group left out ("am I
+# in the wheel group and the audio group"), joined by "and", a comma or "&",
+# with the lead words before the first part and the closing words after the
+# last. The parts are split into the arms' own sentences
+# (own_account_compound_parts), the elided words restored from the first part
+# ("what is my home directory and my shell" -> "what is my shell"), and each
+# is answered by its arm through the decomposer's split. A compound with a
+# part no arm reads ("and my IP address", "and why") is no such compound, and
+# goes on as before.
+_OWN_ACCOUNT_JOIN = r"\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*"
+_OWN_ACCOUNT_SHAPES = "|".join(
+    shape for _arm, shapes in OWN_ACCOUNT_ARMS for shape in shapes
+).replace("(?P<group_name>", "(?:")
+# The words each arm reads after "my", from the arms' own shapes, and a group
+# named as the named_group arm names one.
+_OWN_ACCOUNT_AFTER_MY = "|".join(dict.fromkeys(
+    shape[shape.index(r"my\s+"):]
+    for _arm, shapes in OWN_ACCOUNT_ARMS for shape in shapes if r"my\s+" in shape))
+_OWN_ACCOUNT_GROUP_NAMED = r"(?:the\s+)?(?!" + _NOT_A_GROUP_NAME + r")[\w.-]+\s+group"
+
+
+def _own_account_compound_pattern(place: str = "") -> str:
+    part = (r"(?:" + _OWN_ACCOUNT_SHAPES + r"|" + _OWN_ACCOUNT_AFTER_MY
+            + r"|" + _OWN_ACCOUNT_GROUP_NAMED + r")")
+    return (r"^\s*" + _own_account_lead() + r"(?P<first>" + _OWN_ACCOUNT_SHAPES + r")"
+            r"(?P<rest>(?:(?:" + _OWN_ACCOUNT_JOIN + r")" + part + r")+)" + place
+            + r"(?:\s*,?\s+(?:" + _own_account_closing() + r"))*\s*[?.!]*\s*$")
+
+
+_OWN_ACCOUNT_COMPOUND_RE = re.compile(_own_account_compound_pattern(), re.IGNORECASE)
+# The same compound asked of another machine, a service, a site or a place:
+# the keyword gate claims it, and the code answers once that it is not this
+# machine's to read (router._another_place_read).
+OWN_ACCOUNT_COMPOUND_ELSEWHERE_PATTERN = _own_account_compound_pattern(_ELSEWHERE_PLACE)
+
+
+def names_own_account_facts(text: str) -> bool:
+    """Whether `text` is a question about two or more of the arms' facts."""
+    return _OWN_ACCOUNT_COMPOUND_RE.search(text or "") is not None
+
+
+def own_account_compound_parts(text: str) -> list[str] | None:
+    """The arms' own sentences of a question about two or more of the arms'
+    facts, in the order asked, or None when a part is one no arm closes on as
+    a sentence of its own or with the first part's words restored."""
+    m = _OWN_ACCOUNT_COMPOUND_RE.search(text or "")
+    if m is None:
+        return None
+    first = m.group("first")
+    frame = re.match(r"(.*?\b)my\s", first, re.IGNORECASE)
+    named = own_account_arm(first)
+    group_frame = (first[:first.lower().rindex(named[1].lower())]
+                   if named is not None and named[0] == "named_group" else None)
+    parts = [first]
+    for part in re.split(_OWN_ACCOUNT_JOIN, m.group("rest"), flags=re.IGNORECASE)[1:]:
+        if own_account_arm(part) is None:
+            if frame is not None and re.match(r"my\s", part, re.IGNORECASE):
+                part = frame.group(1) + part
+            elif group_frame is not None:
+                part = group_frame + re.sub(r"^the\s+", "", part, flags=re.IGNORECASE)
+        if own_account_arm(part) is None:
+            return None
+        parts.append(part)
+    return parts
 
 
 # A QUESTION ABOUT ANOTHER PLACE. The tables and templates that answer with a
@@ -1179,6 +1262,7 @@ def _register_system_info(matcher: SemanticMatcher) -> None:
             # explain gate with the how-to for account tasks, and read nothing.
             OWN_ACCOUNT_PATTERN,
             OWN_ACCOUNT_ELSEWHERE_PATTERN,
+            OWN_ACCOUNT_COMPOUND_ELSEWHERE_PATTERN,
         ],
         tool_name="run_command",
     )

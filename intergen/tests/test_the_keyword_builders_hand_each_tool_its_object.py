@@ -195,6 +195,7 @@ ROWS = (
     ("system_info", "what groups am I in", "command",
      f"id {pwd.getpwuid(os.getuid()).pw_name}"),
     ("system_info", "what groups am I in on that server", "command", ""),
+    ("system_info", "what is my home directory and my shell on that server", "command", ""),
 )
 _TOOL_OF_INTENT = {"system_info": "run_command"}
 
@@ -224,8 +225,10 @@ REMAINDER = {
     # (router._IP_QUERY_RE: a composite of several reads, never one command).
     "what's my local ip address": "UNRESOLVED",
     # The own account asked of another machine: the code answers that it is
-    # not this machine's to read (router._another_place_read), no command run.
+    # not this machine's to read (router._another_place_read), no command run;
+    # once for a question about two or more of its facts.
     "what groups am I in on that server": "ANSWERED",
+    "what is my home directory and my shell on that server": "ANSWERED",
 }
 
 # The installed applications the launch requests are matched against: the

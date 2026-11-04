@@ -29,12 +29,15 @@ machine: "please", "right now", "on this laptop") and the mark that ends it. One
 pattern's named groups, and the selector builds its read and the template
 chooses its answer from that arm alone. A named group is the word before
 "group", never a word that picks out no group or judges the person's groups. A
-sentence no arm closes on, a question about two of the arms among them, goes
-where it went before the class had a pattern: the model with its tools, a real
-read or the how-to. A question about two arms that the decomposer splits is
-answered arm by arm. The template answers only from a record the account
-database's read produced (its result carries tool_process.ACCOUNT_DATABASE_FACT),
-with the record's spelling of a group's name.
+sentence no arm closes on goes where it went before the class had a pattern:
+the model with its tools, a real read or the how-to. A question about two or
+more of the arms is split into the arms' own sentences
+(intents.own_account_compound_parts, the elided words restored from the first
+part) and each part answered by its arm; asked of another place, it is told
+once that it is not this machine's to read. The template answers only from a
+record the account database's read produced (its result carries
+tool_process.ACCOUNT_DATABASE_FACT), with the record's spelling of a group's
+name.
 
 THE CELLS are crossed per arm: each shape the class is asked in, with ten tails
 that put its object elsewhere or ask something else of it (on github, in a shell
@@ -79,6 +82,7 @@ ASKED = (
     ("where's my home folder", "home"), ("what is my home directory?", "home"),
     ("what is my uid?", "uid"), ("what's my user id?", "uid"), ("what uid am I?", "uid"),
     ("who am I?", "user"), ("what user am I?", "user"), ("what's my login name?", "user"),
+    ("tell me my home directory", "home"), ("tell me my uid", "uid"),
 )
 #: Each shape without the place and the mark it was asked with.
 SHAPES = tuple(dict.fromkeys(
@@ -108,7 +112,8 @@ IN_ANY_GROUP = (
     ("am I part of any group?", "groups"))
 #: The 41 phrasings the open arms answered with the wrong arm or with a clause
 #: dropped, every one by the code with no model asked; each with the arm it
-#: asks, or None for a question that is not the account's. A group named by its
+#: asks, the arms of a question about two of them, or None for a question that
+#: is not the account's. A group named by its
 #: own word is the named_group arm's, root, sudo and admin among them: the
 #: answer says whether the record lists that group.
 WRONG_ARM = (
@@ -136,8 +141,9 @@ WRONG_ARM = (
     ("what shell do I need to run this script?", None),
     ("which shell am I supposed to use for scripting?", None),
     ("when can I use sudo?", None), ("can I sudo without typing a password?", None),
-    ("why am I in the wheel group?", None), ("what's my uid and my home directory?", None),
-    ("what is my home directory and my shell?", None),
+    ("why am I in the wheel group?", None),
+    ("what's my uid and my home directory?", ("uid", "home")),
+    ("what is my home directory and my shell?", ("home", "shell")),
 )
 #: The reply each arm is answered in: the template's own words, by arm.
 REPLY = {
@@ -192,6 +198,19 @@ class _Turns(_Case):
         self.assertNotIn(ENTRY_READ, reads)
         self.assertIsNone(ANY_REPLY.search(result.text or ""), result.text)
 
+    def assertAnswersEach(self, question: str, arms) -> None:
+        """Each part read by its own arm, in the order asked, and answered by
+        that arm's template as a numbered part of one reply."""
+        result = self._cell(question)
+        self.assertEqual(self._reads(),
+                         [ENTRY_READ if arm in ("shell", "home") else ID_READ for arm in arms])
+        self.assertEqual(self.asked, [], "the model was asked")
+        text, at = result.text or "", 0
+        for number, arm in enumerate(arms, 1):
+            part = re.compile(rf"\*\*{number}\.\*\* (?:{REPLY[arm]})").search(text, at)
+            self.assertIsNotNone(part, f"part {number} is not the {arm} arm's answer: {text}")
+            at = part.end()
+
     def assertAnswers(self, question: str, arm: str, group: str | None = None) -> None:
         result = self._cell(question)
         self.assertNotEqual(result.source, "current_data_offer", result.text)
@@ -234,20 +253,67 @@ class AnArmClaimsOnlyTheQuestionItCloses(_Turns):
             with self.subTest(question=question):
                 if arm is None:
                     self.assertNotClaimed(question)
+                elif isinstance(arm, tuple):
+                    self.assertAnswersEach(question, arm)
                 else:
                     group = (re.search(r"the (\S+) group", question).group(1)
                              if arm == "named_group" else None)
                     self.assertAnswers(question, arm, group)
 
 
+#: A question about two or more of the arms, each with the arms that answer
+#: it in the order asked: the sentences asked on the 9B whose run_command
+#: refusal was relayed as the answer (2026-11-04: tip 2 rows 190, 198, 220,
+#: 224 and tip 1 row 26), each shape of the elided words, the and-am-I and
+#: who-am-I pairs, the comma list and the ampersand.
+TWO_ARMS = (
+    ("what is my home directory and my shell?", ("home", "shell")),
+    ("what is my home directory and my shell please?", ("home", "shell")),
+    ("what's my shell and my uid?", ("shell", "uid")),
+    ("what's my shell and my home directory?", ("shell", "home")),
+    ("what's my shell and my user name?", ("shell", "user")),
+    ("what's my shell and my groups?", ("shell", "groups")),
+    ("what's my home directory and my uid?", ("home", "uid")),
+    ("what's my uid and my user name?", ("uid", "user")),
+    ("what's my user name and my groups?", ("user", "groups")),
+    ("what's my login shell and my home directory?", ("shell", "home")),
+    ("hey, what's my shell and my home directory?", ("shell", "home")),
+    ("what is my home directory and my shell on this laptop?", ("home", "shell")),
+    ("show me my groups and my shell", ("groups", "shell")),
+    ("tell me my shell and my home directory", ("shell", "home")),
+    ("what's my shell, my home directory and my uid?", ("shell", "home", "uid")),
+    ("what's my shell, my home directory, and my uid?", ("shell", "home", "uid")),
+    ("what's my shell & my uid?", ("shell", "uid")),
+    ("what groups am I in and am I in the wheel group?", ("groups", "named_group")),
+    ("what groups am I in and am I an admin?", ("groups", "admin")),
+    ("am I in the wheel group and am I an admin?", ("named_group", "admin")),
+    ("am I an admin and am I in the wheel group?", ("admin", "named_group")),
+    ("what groups am I in and who am I?", ("groups", "user")),
+    ("am I in the wheel group and who am I?", ("named_group", "user")),
+    ("am I an admin and who am I?", ("admin", "user")),
+    ("what shell am I using and where is my home directory?", ("shell", "home")),
+    ("where is my home directory and what shell do I use?", ("home", "shell")),
+    ("am I in the wheel group and the audio group?", ("named_group", "named_group")),
+)
+#: The same asked of another place (tip 2 rows 191 and 196), each place said back.
+TWO_ARMS_ELSEWHERE = (
+    ("what is my home directory and my shell on that server?", "on that server"),
+    ("what is my home directory and my shell on my other laptop?", "on your other laptop"),
+    ("what's my shell and my uid on that server?", "on that server"),
+    ("what groups am I in and am I an admin on github?", "on github"),
+)
+#: A part no arm reads, or a phrase that only qualifies the question: as before.
+NOT_TWO_ARMS = ("what's my shell and my favourite color?",
+                "what's my shell and my uid in a shell script?",
+                "what's my shell and my favourite color on github?")
+
+
 class AQuestionAboutTwoArms(_Turns):
 
-    def test_asked_as_one_clause_it_goes_to_the_model(self) -> None:
-        for question in ("what is my home directory and my shell?",
-                         "what's my uid and my home directory?"):
+    def test_each_part_is_read_by_its_arm(self) -> None:
+        for question, arms in TWO_ARMS:
             with self.subTest(question=question):
-                self.assertNotClaimed(question)
-                self.assertNotEqual(self.asked, [], "the model was not asked")
+                self.assertAnswersEach(question, arms)
 
     def test_split_into_two_clauses_each_is_answered_by_its_arm(self) -> None:
         for question, first in (("am I an admin and what's my shell?", "admin"),
@@ -259,6 +325,33 @@ class AQuestionAboutTwoArms(_Turns):
                 text = result.text or ""
                 self.assertRegex(text, REPLY[first])
                 self.assertIn(f"Your login shell is {self.truth['shell']}.", text)
+
+    def test_asked_of_another_place_it_is_told_so_once(self) -> None:
+        for question, said in TWO_ARMS_ELSEWHERE:
+            with self.subTest(question=question):
+                result = self._cell(question)
+                self.assertEqual(
+                    (result.text, self.dispatched, self.asked),
+                    (f"I can only read this machine, so I can't tell you that "
+                     f"{said}.", [], []))
+
+    def test_a_part_no_arm_reads_leaves_the_question_as_before(self) -> None:
+        for question in NOT_TWO_ARMS:
+            with self.subTest(question=question):
+                self.assertNotClaimed(question)
+                self.assertNotEqual(self.asked, [], "the model was not asked")
+
+    def test_the_function_reads_the_arms_in_order(self) -> None:
+        reader = getattr(intents, "own_account_compound_parts", None)
+        self.assertIsNotNone(reader, "intents names no own_account_compound_parts")
+        for question, arms in TWO_ARMS:
+            with self.subTest(question=question):
+                self.assertIsNone(_arm(question))
+                self.assertEqual([_arm(part)[0] for part in reader(question) or ()],
+                                 list(arms))
+        for question in NOT_TWO_ARMS:
+            with self.subTest(question=question):
+                self.assertIsNone(reader(question))
 
 
 class EveryArmAnswersItsQuestionHere(_Turns):
@@ -311,10 +404,10 @@ class TheOneReadingOfTheQuestionIsTheFunctions(unittest.TestCase):
         for question, arm in cells:
             with self.subTest(question=question):
                 read = _arm(question)
-                self.assertEqual(read and read[0], arm)
+                self.assertEqual(read and read[0], None if isinstance(arm, tuple) else arm)
                 if arm == "named_group":
                     self.assertEqual(read[1], re.search(r"the (\S+) group", question).group(1))
-                if arm is None:
+                if arm is None or isinstance(arm, tuple):
                     self.assertFalse(re.search(intents.OWN_ACCOUNT_PATTERN, question,
                                                re.IGNORECASE))
 

@@ -46,8 +46,8 @@ from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analyze_query,
                                  DecomposedQuery, turn_forbids_tools)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               another_place_named, names_another_account_place,
-                              names_another_machine, own_account_arm,
-                              without_another_place)
+                              names_another_machine, names_own_account_facts,
+                              own_account_arm, without_another_place)
 from intergen.memory import (MemoryManager, _FORGET_DECLINED, fact_cache_text,
                              fact_key)
 from intergen.interfaces.router import RouterInterface
@@ -6702,11 +6702,12 @@ class ConversationRouter(RouterInterface):
         if place is None or own_account_arm(user_input) is not None:
             return None
         here_q = without_another_place(user_input) or ""
-        if own_account_arm(here_q) is not None:
+        if own_account_arm(here_q) is not None or names_own_account_facts(here_q):
             # The person's own account asked of another machine, or of a
             # service, a site or a place it could be at: not this machine's to
             # read, and this machine's account is not read for it
-            # (_this_machines_read); the code says so, never a yes or a no. A
+            # (_this_machines_read); the code says so, never a yes or a no,
+            # and once for a question about two or more of its facts. A
             # phrase that only qualifies the question goes on as before.
             if not names_another_account_place(place):
                 return None
@@ -7356,6 +7357,10 @@ class ConversationRouter(RouterInterface):
         for clause in sub_queries:
             low = clause.lower().strip()
             if _is_ip_query(clause):
+                return True
+            # A question an own-account arm closes on: its arm answers it in
+            # code from the account database (intents.own_account_arm).
+            if own_account_arm(clause) is not None:
                 return True
             if cache is not None and cache.matches_state_keyword(clause):
                 return True

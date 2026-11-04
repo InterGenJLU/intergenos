@@ -43,6 +43,7 @@ import re
 from dataclasses import dataclass, field
 
 from intergen import glass
+from intergen.intents import own_account_compound_parts
 from intergen.interfaces.types import HardwareTierLevel
 
 logger = logging.getLogger(__name__)
@@ -388,7 +389,10 @@ def detect_compound(query: str) -> bool:
         for match in pattern.finditer(query):
             if not _governed(match.start(), spans):
                 return True
-    return False
+    # A question about two or more of the own-account arms' facts, each part
+    # an arm's question ("what is my home directory and my shell?"): split
+    # into the arms' sentences below, so each part is read by its own arm.
+    return own_account_compound_parts(query) is not None
 
 
 def count_actions(query: str) -> int:
@@ -504,6 +508,11 @@ def split_compound(query: str) -> list[str]:
     run = _RUN_CLAUSE_RE.match(query)
     if run is not None and query[run.end():].strip():
         return [run.group("run").strip()] + split_compound(query[run.end():])
+    # The own-account arms' sentences, the elided words restored from the
+    # first part (intents.own_account_compound_parts).
+    own = own_account_compound_parts(query)
+    if own is not None:
+        return own
     # Split on the M5 conjunctive signals: sequencing + imperative-joining +
     # interrogative-joining. No "plus" (arithmetic) — that stays one query.
     split_pattern = re.compile(
