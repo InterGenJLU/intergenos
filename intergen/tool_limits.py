@@ -3,8 +3,6 @@
 """Tool call rate limiting — prevents infinite tool loops and salami attacks.
 
 Per B-014: max 5 tool calls per turn, max 2 per-tool per turn.
-Tool result compression on chains deeper than 3 calls to prevent
-context window exhaustion from accumulated tool output.
 """
 
 from __future__ import annotations
@@ -13,13 +11,12 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from intergen.interfaces.types import ToolCall, ToolResult
+from intergen.interfaces.types import ToolCall
 
 logger = logging.getLogger(__name__)
 
 MAX_TOOL_CALLS_PER_TURN = 5
 MAX_PER_TOOL_PER_TURN = 2
-MAX_TOOL_RESULT_CHARS_DEEP_CHAIN = 500
 
 
 @dataclass
@@ -57,32 +54,6 @@ class ToolLimitTracker:
         """Record a tool call."""
         self.total_calls += 1
         self.per_tool[tool_name] = self.per_tool.get(tool_name, 0) + 1
-
-
-def compress_tool_result(result: ToolResult, call_depth: int) -> ToolResult:
-    """Compress tool result content for deep tool call chains.
-
-    After 3 calls in a chain, result content is truncated to prevent
-    context window exhaustion from accumulating verbose tool output.
-    The full result is still available in the audit log.
-    """
-    if call_depth <= 3 or not result.content:
-        return result
-
-    if len(result.content) > MAX_TOOL_RESULT_CHARS_DEEP_CHAIN:
-        compressed = (
-            result.content[:MAX_TOOL_RESULT_CHARS_DEEP_CHAIN - 50]
-            + f"\n... (truncated at depth {call_depth}, "
-            + f"{len(result.content)} chars total)"
-        )
-        return ToolResult(
-            call_id=result.call_id,
-            name=result.name,
-            content=compressed,
-            success=result.success,
-        )
-
-    return result
 
 
 def format_limit_message(tracker: ToolLimitTracker) -> str:
