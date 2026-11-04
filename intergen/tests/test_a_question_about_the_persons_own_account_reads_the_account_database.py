@@ -78,6 +78,7 @@ TABLE = (
     ("where is my home?", ENTRY_READ), ("where is my home directory?", ENTRY_READ),
     ("where's my home folder", ENTRY_READ), ("what is my home directory?", ENTRY_READ),
     ("what is my uid?", ID_READ), ("what's my user id?", ID_READ), ("what uid am I?", ID_READ),
+    ("who am I?", ID_READ), ("what user am I?", ID_READ), ("what's my login name?", ID_READ),
 )
 #: The three asks of the lane's real firing.
 NAMED = ("what groups am I in?", "am I an administrator on this machine?",

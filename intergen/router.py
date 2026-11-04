@@ -11877,8 +11877,9 @@ class ConversationRouter(RouterInterface):
         that claims it (intents.own_account_arm), from the record
         _own_account_command read for that arm: the groups, one group by its
         name, whether the person is in wheel, the group sudo lets run commands
-        as root (packages/core/sudo), and the user id from `id <name>`; the
-        login shell and the home directory from the person's /etc/passwd line.
+        as root (packages/core/sudo), and the user id and the account's name
+        from `id <name>`; the login shell and the home directory from the
+        person's /etc/passwd line.
 
         Only a record the account database's read produced is answered: its
         result carries tool_process.ACCOUNT_DATABASE_FACT. Any other record of
@@ -11926,6 +11927,9 @@ class ConversationRouter(RouterInterface):
             if arm == "uid":
                 return (f"Your user id is {uid}, and your main group is {main} "
                         f"(group id {main_gid}).")
+            if arm == "user":
+                return (f"You are {m.group(2)}, user id {uid}, and your main "
+                        f"group is {main}.")
             others = [g for g in groups if g != main]
             listed = ", ".join(others[:-1]) + (" and " if len(others) > 1 else "") + (
                 others[-1] if others else "")

@@ -75,10 +75,11 @@ FILE_SEARCH_PATTERN = (
 
 # A question about the person's own account: the groups they are in, one group
 # by its name, whether they are an administrator, their login shell, their home
-# directory, their user id. Each arm below is a whole sentence: it opens the
-# question and closes on its object, with nothing after it but where (here, on
-# this machine, on this computer), when (now, right now) and the mark that ends
-# it. An arm open on either side claimed another question by the words it shares
+# directory, their user id, their account's name. Each arm below is a whole
+# sentence: it opens the question and closes on its object, with nothing before
+# it but the lead words and nothing after it but the closing words (both lists
+# below the arms: where on this machine, when, a courtesy) and the mark that
+# ends it. An arm open on either side claimed another question by the words it shares
 # with one of these, and the template then answered the arm's question instead:
 # "can I sudo without typing a password?" was told Yes from the administrators'
 # group, "can I use sudo in a shell script?" was told the login shell, "why am I
@@ -107,27 +108,27 @@ _NOT_A_GROUP_NAME = (
 )
 OWN_ACCOUNT_ARMS = (
     ("groups", (
-        r"(?:what|which)\s+groups?\s+(?:am\s+i\s+(?:in|a\s+member\s+of|part\s+of)"
-        r"|do\s+i\s+(?:belong\s+to|have))",
-        r"(?:what\s+are|list|show(?:\s+me)?|tell\s+me)\s+my\s+groups",
-        r"my\s+groups",
+        r"(?:what|which)\s+groups?\s+(?:am\s+i\s+(?:in|on|a\s+member\s+of|(?:a\s+)?part\s+of)"
+        r"|do\s+i\s+(?:belong\s+(?:to|in)|have))",
+        r"(?:what\s+are|list|show(?:\s+me)?|tell\s+me)\s+my\s+(?:current\s+)?groups",
+        r"my\s+(?:current\s+)?groups",
     )),
     ("named_group", (
-        r"am\s+i\s+(?:in|a\s+member\s+of|part\s+of)\s+(?:the\s+)?"
+        r"am\s+i\s+(?:currently\s+)?(?:in|a\s+member\s+of|(?:a\s+)?part\s+of)\s+(?:the\s+)?"
         r"(?!" + _NOT_A_GROUP_NAME + r")(?P<group_name>[\w.-]+)\s+group",
     )),
     ("admin", (
         r"am\s+i\s+(?:an?\s+)?(?:admin|administrator|sudoer|superuser)",
         r"am\s+i\s+in\s+(?:the\s+)?sudoers(?:\s+(?:file|list))?",
-        r"do\s+i\s+have\s+(?:admin|administrator|sudo|root|superuser)"
+        r"do\s+i\s+(?:currently\s+)?have\s+(?:admin|administrator|sudo|root|superuser)"
         r"(?:\s+(?:rights|privileges|access|permissions?))?",
         r"can\s+i\s+(?:use\s+)?sudo",
-        r"is\s+my\s+account\s+(?:an?\s+)?(?:admin|administrator)(?:\s+account)?",
+        r"is\s+my\s+(?:account|user)\s+(?:an?\s+)?(?:admin|administrator)(?:\s+account)?",
     )),
     ("shell", (
         r"(?:what|which)\s+shell\s+(?:do\s+i\s+use|am\s+i\s+using)",
         r"(?:what(?:'s|\s+is)|show(?:\s+me)?|tell\s+me)\s+my\s+"
-        r"(?:login\s+|default\s+|user\s+)?shell",
+        r"(?:current\s+|login\s+|default\s+|user\s+)?shell",
     )),
     ("home", (
         r"where(?:'s|\s+is)\s+my\s+home(?:\s+(?:directory|folder|dir))?",
@@ -137,13 +138,65 @@ OWN_ACCOUNT_ARMS = (
         r"(?:what(?:'s|\s+is)|show(?:\s+me)?)\s+my\s+(?:uid|user\s+id)",
         r"what\s+(?:uid|user\s+id)\s+am\s+i",
     )),
+    # The account's name: the record `id <name>` prints names it.
+    ("user", (
+        r"who\s+am\s+i",
+        r"what\s+user\s+am\s+i",
+        r"(?:what(?:'s|\s+is)|show(?:\s+me)?|tell\s+me)\s+my\s+"
+        r"(?:user\s*name|login(?:\s+name)?|account\s+name)",
+    )),
 )
-OWN_ACCOUNT_PATTERN = (
-    r"^\s*(?:"
-    + "|".join(f"(?P<{arm}>{'|'.join(shapes)})" for arm, shapes in OWN_ACCOUNT_ARMS)
-    + r")(?:\s+(?:here|on\s+this\s+(?:machine|computer)))?"
-    r"(?:\s+(?:right\s+)?now)?\s*[?.!]*\s*$"
+
+# WORDS AROUND THE QUESTION THAT CHANGE NOTHING OF IT. An arm closed on the
+# question alone, so a sentence that opened with a word of address or of
+# segue ("hey, what groups am I in?", "btw, what's my home directory?", "right
+# now, what groups am I in?") or closed with a courtesy, a word of when or a
+# phrase naming this machine ("what's my shell please?", "am I an admin on
+# this laptop?", "what groups am I in, right now?") was handed to the model,
+# or to the live-data offer, while one read of the account database answers
+# it (a second reading, 2026-11-04: 30 such sentences on the model and 31 on
+# the offer). Each arm is read with them: before it, up to two of the lead
+# words below, each with or without a comma or a colon after it; after it,
+# any number of the closing words, each after a space or a comma: the
+# courtesy the matcher strips from a request (semantic._TRAILING_FILLER), the
+# words of when, and a phrase that names this machine as another_place_named
+# reads one ("here", "on here", "on this laptop", "on my computer"). Each list
+# is closed: a word not in it ("without typing a password", "in a shell
+# script", "on that server") still closes no arm.
+OWN_ACCOUNT_LEADS = (
+    "hey", "hi", "hello", "so", "ok", "okay", "well", "please", "btw",
+    "by the way", "also", "and", "intergen", "quick question", "one more thing",
+    "tell me", "can you tell me", "could you tell me", "do you know",
+    "right now", "now",
 )
+OWN_ACCOUNT_WHEN = ("right now", "now", "currently", "at the moment", "today")
+# The words a phrase names this machine by: "this", "these" or a determiner of
+# one's own before the machine (another_place_named's _MACHINES and
+# _MACHINE_DETERMINERS, below).
+_THIS_MACHINE_WORDS = (
+    "machine", "computer", "pc", "box", "system", "workstation", "laptop",
+    "desktop", "device")
+
+
+def _words_pattern(phrases) -> str:
+    return "|".join(r"\s+".join(map(re.escape, p.split()))
+                    for p in sorted(set(phrases), key=len, reverse=True))
+
+
+def _own_account_pattern() -> str:
+    """OWN_ACCOUNT_PATTERN: an arm, the lead words before it and the closing
+    words after it, the sentence closed on both sides."""
+    lead = r"(?:(?:" + _words_pattern(OWN_ACCOUNT_LEADS) + r")\s*[,:]?\s+){0,2}"
+    machine = "|".join(_THIS_MACHINE_WORDS)
+    closing = (r"(?:" + _words_pattern(_TRAILING_FILLER + OWN_ACCOUNT_WHEN)
+               + r"|(?:on\s+)?here|(?:on|in)\s+(?:this|these)\s+(?:" + machine + r")"
+               r"|(?:on|in)\s+(?:my|the|our)\s+(?:" + machine + r"))")
+    return (r"^\s*" + lead + r"(?:"
+            + "|".join(f"(?P<{arm}>{'|'.join(shapes)})" for arm, shapes in OWN_ACCOUNT_ARMS)
+            + r")(?:\s*,?\s+(?:" + closing + r"))*\s*[?.!]*\s*$")
+
+
+OWN_ACCOUNT_PATTERN = _own_account_pattern()
 _OWN_ACCOUNT_RE = re.compile(OWN_ACCOUNT_PATTERN, re.IGNORECASE)
 
 

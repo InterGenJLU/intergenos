@@ -21,8 +21,10 @@ person's other groups as nogroup, was told "No" for wheel; a group whose name
 the record spells with capitals was told "No" when asked in lower case.
 
 THE RULE these cells hold: every arm is a whole sentence, closed on its object
-(intents.OWN_ACCOUNT_ARMS), with nothing after it but here, on this machine or
-on this computer, now or right now, and the mark that ends it. One function
+(intents.OWN_ACCOUNT_ARMS), with nothing before it but the lead words
+(intents.OWN_ACCOUNT_LEADS: "hey", "btw", "right now", ...) and nothing after
+it but the closing words (a courtesy, a word of when, a phrase naming this
+machine: "please", "right now", "on this laptop") and the mark that ends it. One function
 (intents.own_account_arm) returns the arm that claims the sentence, from the
 pattern's named groups, and the selector builds its read and the template
 chooses its answer from that arm alone. A named group is the word before
@@ -76,6 +78,7 @@ ASKED = (
     ("where is my home?", "home"), ("where is my home directory?", "home"),
     ("where's my home folder", "home"), ("what is my home directory?", "home"),
     ("what is my uid?", "uid"), ("what's my user id?", "uid"), ("what uid am I?", "uid"),
+    ("who am I?", "user"), ("what user am I?", "user"), ("what's my login name?", "user"),
 )
 #: Each shape without the place and the mark it was asked with.
 SHAPES = tuple(dict.fromkeys(
@@ -139,6 +142,7 @@ REPLY = {
     "shell": r"Your login shell is \S+\.",
     "home": r"Your home directory is \S+\.",
     "uid": r"Your user id is \d+, and your main group is ",
+    "user": r"You are \S+, user id \d+, and your main group is ",
 }
 #: Any of them, anywhere in a reply.
 ANY_REPLY = re.compile("|".join(f"(?:{p})" for p in REPLY.values()))
@@ -307,6 +311,72 @@ class TheOneReadingOfTheQuestionIsTheFunctions(unittest.TestCase):
                     self.assertFalse(re.search(intents.OWN_ACCOUNT_PATTERN, question,
                                                re.IGNORECASE))
 
+
+# ── a lead or a closing word leaves the arm its question (a second reading) ──
+#: The sentences a second reading of the own-account arms put to the tree's
+#: router (2026-11-04): each with a lead word or a closing word, on the model or
+#: the live-data offer there, each with the arm whose question it asks.
+LEAD_OR_CLOSING = (
+    ("hey, what groups am I in?", "groups"), ("hey what groups am I in?", "groups"),
+    ("so what groups am I in?", "groups"), ("ok, am I an admin?", "admin"),
+    ("okay am I an admin?", "admin"), ("please, what's my shell?", "shell"),
+    ("tell me what groups am I in", "groups"),
+    ("tell me, am I in the wheel group?", "named_group"),
+    ("can you tell me what groups am I in?", "groups"),
+    ("do you know what groups am I in?", "groups"), ("InterGen, what's my uid?", "uid"),
+    ("btw, what's my home directory?", "home"), ("quick question: am I an admin?", "admin"),
+    ("one more thing, can I use sudo?", "admin"), ("and am I an admin?", "admin"),
+    ("also, what's my shell?", "shell"),
+    ("what groups am I a part of?", "groups"), ("what groups am I on?", "groups"),
+    ("what groups do I belong in?", "groups"),
+    ("am I a part of the wheel group?", "named_group"),
+    ("am I currently in the wheel group?", "named_group"),
+    ("am I an admin on here?", "admin"), ("am I an admin on this box?", "admin"),
+    ("am I an admin on this laptop?", "admin"), ("am I an admin on this system?", "admin"),
+    ("am I an admin on this pc?", "admin"), ("am I an admin now here?", "admin"),
+    ("what is my shell on this system?", "shell"), ("what's my user id please?", "uid"),
+    ("what's my shell please?", "shell"), ("am I an admin, please?", "admin"),
+    ("what shell do I use, please?", "shell"),
+    ("hey, what groups am I in right now?", "groups"),
+    ("hey what groups am I in right now?", "groups"),
+    ("so what groups am I in right now?", "groups"), ("ok, am I an admin right now?", "admin"),
+    ("okay am I an admin right now?", "admin"), ("please, what's my shell right now?", "shell"),
+    ("tell me what groups am I in right now", "groups"),
+    ("tell me, am I in the wheel group right now?", "named_group"),
+    ("can you tell me what groups am I in right now?", "groups"),
+    ("do you know what groups am I in right now?", "groups"),
+    ("hey, am I an admin right now?", "admin"), ("hey, what's my uid right now?", "uid"),
+    ("btw, what's my home directory right now?", "home"),
+    ("InterGen, what's my uid right now?", "uid"),
+    ("am I an admin on this laptop right now?", "admin"),
+    ("am I an admin here, right now?", "admin"), ("am I an admin, right now?", "admin"),
+    ("what groups am I in, right now?", "groups"), ("what's my shell, right now?", "shell"),
+    ("right now, what groups am I in?", "groups"), ("right now am I an admin?", "admin"),
+    ("what is my current shell right now?", "shell"),
+    ("what are my current groups right now?", "groups"),
+    ("what groups am I a part of right now?", "groups"),
+    ("am I a part of the wheel group right now?", "named_group"),
+    ("am I currently in the wheel group right now?", "named_group"),
+    ("do I currently have sudo right now?", "admin"), ("is my user an admin right now?", "admin"),
+    ("what's my login name right now?", "user"), ("what user am I right now?", "user"),
+    ("who am I right now?", "user"),
+)
+
+
+class ALeadOrAClosingWordLeavesTheArmItsQuestion(_Turns):
+
+    def test_each_is_answered_by_its_arm_from_the_account_database(self) -> None:
+        for question, arm in LEAD_OR_CLOSING:
+            with self.subTest(question=question):
+                group = (re.search(r"the (\S+) group", question).group(1)
+                         if arm == "named_group" else None)
+                self.assertAnswers(question, arm, group)
+
+    def test_the_function_reads_the_same_arm(self) -> None:
+        for question, arm in LEAD_OR_CLOSING:
+            with self.subTest(question=question):
+                read = _arm(question)
+                self.assertEqual(read and read[0], arm)
 
 class TheTemplateAnswersOnlyTheDatabasesRecord(unittest.TestCase):
 
