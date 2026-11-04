@@ -21,8 +21,10 @@ The purpose screen reads a value the same way, so the "for" inside `pkm --db
 "/var/lib/a for b" sync` begins no purpose, and the purpose after a command
 with a quoted value is read where it is.
 
-A pronoun after a bare tool name is the sentence going on, never a subcommand
-("software changes only when you run pkm yourself").
+Outside a code span, a word the sentence goes on with after a bare tool name
+or after a subcommand group, one of the standalone reader's prose openers or a
+pronoun, is never a subcommand ("Run pkm in a terminal", "software changes
+only when you run pkm yourself", "Use pkm cache to inspect the caches").
 
 Every cell reads its tools, levels and options from the shipped surface.
 """
@@ -187,41 +189,76 @@ class WhatFollowsAQuotedValueIsStillRead(unittest.TestCase):
                                  " ".join([*words, INVENTED_SUBCOMMAND])))
 
 
-class APronounAfterABareToolNameIsTheSentence(unittest.TestCase):
+# Sentences that go on after the command they name, measured refused.
+PROSE = ("Run {} in a terminal.", "Run {} as root.",
+         "You can run {} from a root shell.", "Use {} or forge.",
+         "Run {} if you need it.", "Run {} the way you normally would.",
+         "You can use {} as a teaching tool.")
+
+
+def _groups() -> "list[str]":
+    """Every subcommand group (a level with subcommands of its own) of every
+    introspected tool, as written by its name and by each alias."""
+    return [" ".join(words) for words, _options, spec in _levels()
+            if len(words) > 1 and spec.get("subcommands")]
+
+
+class AWordTheSentenceGoesOnWithIsNoSubcommand(unittest.TestCase):
     def _names(self, spec: dict) -> "set[str]":
         names = set()
         for name, sub in (spec.get("subcommands") or {}).items():
             names |= {name, *(sub.get("aliases") or [])} | self._names(sub)
         return names
 
-    def test_no_pronoun_is_a_real_subcommand(self):
+    def _assert_clean(self, drafts: "list[str]") -> None:
+        for draft in drafts:
+            with self.subTest(draft):
+                self.assertEqual(safety.screen_capability_claim(draft),
+                                 ("clean", None))
+
+    def test_no_prose_word_is_a_real_subcommand_at_any_level(self):
         for tool, spec in _introspected():
             with self.subTest(tool):
                 self.assertFalse(self._names(spec)
-                                 & safety._PRONOUNS_AFTER_A_TOOL)
+                                 & safety._PROSE_AFTER_A_COMMAND)
 
-    def _assert_names_no_subcommand(self, words: "list[str]") -> None:
-        for tool, _spec in _introspected():
-            for word in words:
-                for draft in (f"You can run {tool} {word}.",
-                              f"Software changes only when you run {tool} "
-                              f"{word}."):
-                    with self.subTest(draft):
-                        self.assertEqual(safety.screen_capability_claim(draft),
-                                         ("clean", None))
+    def test_the_surface_has_a_group(self):
+        # Without one, the group cells below would pass on nothing.
+        self.assertTrue(_groups())
 
     def test_a_pronoun_after_the_tool_names_no_subcommand(self):
-        self._assert_names_no_subcommand(PRONOUNS)
+        self._assert_clean([
+            draft for tool, _spec in _introspected() for word in PRONOUNS
+            for draft in (f"You can run {tool} {word}.",
+                          f"Software changes only when you run {tool} "
+                          f"{word}.")])
 
-    def test_every_pronoun_the_walk_reads_names_no_subcommand(self):
-        self._assert_names_no_subcommand(sorted(safety._PRONOUNS_AFTER_A_TOOL))
+    def test_a_prose_opener_after_the_tool_names_no_subcommand(self):
+        self._assert_clean([shape.format(tool) for tool, _spec in _introspected()
+                            for shape in PROSE])
+
+    def test_after_a_group_the_word_names_no_subcommand(self):
+        self._assert_clean(
+            [shape.format(group) for group in _groups() for shape in PROSE]
+            + [f"Use {group} for that." for group in _groups()]
+            + ["You can use pkm cache to inspect and prune the caches."])
+
+    def test_every_word_the_walk_reads_names_no_subcommand(self):
+        commands = [tool for tool, _spec in _introspected()] + _groups()
+        self._assert_clean([
+            f"You can run {command} {word}." for command in commands
+            for word in sorted(safety._PROSE_AFTER_A_COMMAND)])
 
     def test_the_wiki_sentence_is_served(self):
         self.assertEqual(safety.screen_capability_claim(WIKI), ("clean", None))
 
-    def test_written_as_code_a_pronoun_is_still_a_subcommand(self):
-        self.assertEqual(safety.screen_capability_claim("Run `pkm it`."),
-                         ("violation", "pkm it"))
+    def test_written_as_code_the_word_is_still_a_subcommand(self):
+        for draft, marker in (("Run `pkm it`.", "pkm it"),
+                              ("Run `pkm in`.", "pkm in"),
+                              ("Run `pkm cache to`.", "pkm cache to")):
+            with self.subTest(draft):
+                self.assertEqual(safety.screen_capability_claim(draft),
+                                 ("violation", marker))
 
     def test_a_name_the_surface_lacks_is_still_not_vouched_for(self):
         self.assertEqual(

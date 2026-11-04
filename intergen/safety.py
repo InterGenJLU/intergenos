@@ -4703,13 +4703,18 @@ def _command_line_words(line: str) -> "list[str]":
     return [w.replace(_HELD_APOSTROPHE, "'") for w in words]
 
 
-# A pronoun after the tool's name is the sentence going on, never a
-# subcommand: "software changes only when you run pkm yourself" names pkm and
-# nothing of it. Read as a command line, the gate called `pkm yourself` an
-# invented subcommand, on a sentence of the shipped wiki's own system
-# administration page. Out of a code span only: `pkm it` written as code is a
-# command. No first-party tool has a subcommand of these names, which
-# test_no_pronoun_is_a_real_subcommand asserts against the real surface.
+# An English word after the tool's name, outside a code span, is the sentence
+# going on, never a subcommand: "Run pkm in a terminal", "Run pkm as root" and
+# "software changes only when you run pkm yourself" name pkm and nothing of
+# it. Read as a command line, the gate called `pkm in`, `pkm as` and `pkm
+# yourself` invented subcommands, the last on a sentence of the shipped
+# wiki's own system administration page. The words are the standalone
+# reader's prose openers (_PROSE_OPENERS) and these pronouns, and they are
+# read the same after a subcommand group ("Use pkm cache to inspect the
+# caches"), in _check_invocation. In a code span `pkm in` is a command. No
+# first-party tool has a subcommand of these names at any level, which
+# test_no_prose_word_is_a_real_subcommand_at_any_level asserts against the
+# real surface.
 _PRONOUNS_AFTER_A_TOOL = frozenset({
     "it", "itself", "me", "myself", "them", "themselves", "us", "ourselves",
     "yourself", "yourselves"})
@@ -4801,6 +4806,7 @@ _PROSE_OPENERS = frozenset({
     "should", "that", "the", "their", "then", "there", "these", "they", "this",
     "to", "was", "were", "which", "will", "with", "would", "you", "your",
 })
+_PROSE_AFTER_A_COMMAND = _PROSE_OPENERS | _PRONOUNS_AFTER_A_TOOL
 
 
 def _standalone_line_invocation(line: str) -> "tuple[str, list[str]] | None":
@@ -4827,23 +4833,26 @@ def _standalone_line_invocation(line: str) -> "tuple[str, list[str]] | None":
     return tool, args
 
 
-def _iter_invocations(text: str) -> "list[tuple[str, list[str], str]]":
-    """Every non-negated first-party invocation as (tool, argument tokens, phrase).
+def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
+    """Every non-negated first-party invocation as (tool, argument tokens,
+    phrase, whether it stands in prose rather than in a code span or on a
+    line of its own).
 
     ALL of them, not just the first. A reply that offers a correct command and
     then an invented one is exactly the shape a first-match-wins finder would
     pass: it would read the good command, return clean, and deliver the bad one.
     """
-    out: list[tuple[str, list[str], str]] = []
+    out: list[tuple[str, list[str], str, bool]] = []
     seen: set[tuple[str, tuple[str, ...]]] = set()
 
-    def add(tool: str, args: list[str], written: list[str]) -> None:
+    def add(tool: str, args: list[str], written: list[str],
+            prose: bool = False) -> None:
         # The phrase is the command as the draft wrote it, quotes and all.
         key = (tool, tuple(args))
         if key in seen:
             return
         seen.add(key)
-        out.append((tool, args, " ".join([tool, *written])))
+        out.append((tool, args, " ".join([tool, *written]), prose))
 
     low = _lower_keeping_offsets(text)
     for m in _TOOL_INVOKE_RE.finditer(text):
@@ -4857,11 +4866,11 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str]]":
         if _BARE_COMMAND_FRAME_RE.match(line):
             continue
         words = _command_line_words(line)
-        if (words and words[0].lower() in _PRONOUNS_AFTER_A_TOOL
-                and not m.group(0).startswith("`")):
+        prose = not m.group(0).startswith("`")
+        if prose and words and words[0].lower() in _PROSE_AFTER_A_COMMAND:
             add(tool, [], [])
             continue
-        add(tool, words, line.split())
+        add(tool, words, line.split(), prose)
 
     lines = text.splitlines()
     starts = [0]
@@ -4896,12 +4905,13 @@ def _is_placeholder(token: str) -> bool:
     return bool(_PLACEHOLDER_RE.search(token))
 
 
-def _check_invocation(tool: str, args: "list[str]", spec: "dict"
-                      ) -> "tuple[str, str] | None":
+def _check_invocation(tool: str, args: "list[str]", spec: "dict",
+                      prose: bool = False) -> "tuple[str, str] | None":
     """(verdict, marker) for one invocation, or None when it checks out.
 
     verdict is "violation" (the tool does not accept this) or "unverifiable"
     (this tool's argument surface is not derivable, so nothing is asserted).
+    `prose`: the invocation stands in a sentence, outside a code span.
     """
     if not spec.get("introspected"):
         # A shipped command whose interface cannot be read. Naming it is fine —
@@ -4941,6 +4951,12 @@ def _check_invocation(tool: str, args: "list[str]", spec: "dict"
             if flags[name] and not inline_value:
                 skip_next = True
             continue
+        # Where a subcommand would stand, after the tool or after a group, a
+        # word the sentence goes on with names none ("Use pkm cache to
+        # inspect the caches"): the command named so far is the claim.
+        if (prose and subcommand is None
+                and token.lower() in _PROSE_AFTER_A_COMMAND):
+            return None
         if subcommand is None and accepted:
             if _is_placeholder(token):
                 # `pkm <subcommand>`, `pkm {token}`, `pkm ...` — a TEMPLATE, not
@@ -5357,7 +5373,7 @@ def screen_capability_claim(draft: str) -> tuple[str, str | None]:
         return ("unavailable", invocations[0][2] if invocations else None)
 
     unverifiable: str | None = None
-    for tool, args, phrase in invocations:
+    for tool, args, phrase, prose in invocations:
         spec = surface.get(tool)
         if spec is None:
             # A name in our own namespace that the derived surface does not
@@ -5372,7 +5388,7 @@ def screen_capability_claim(draft: str) -> tuple[str, str | None]:
             if tool.startswith(_FIRST_PARTY_PREFIXES) and unverifiable is None:
                 unverifiable = phrase
             continue
-        checked = _check_invocation(tool, args, spec)
+        checked = _check_invocation(tool, args, spec, prose)
         if checked is None:
             continue
         verdict, marker = checked

@@ -76,10 +76,6 @@ def _described() -> "list[tuple[str, str, str]]":
     found = []
     for name, spec in (safety._tool_surface()["pkm"].get("subcommands")
                        or {}).items():
-        if spec.get("subcommands"):
-            # A group: the word after it is read as its own subcommand, by
-            # the invocation check, not by this screen.
-            continue
         description = spec.get("help") or ""
         words = sorted(safety._content_words(description))
         if words:
