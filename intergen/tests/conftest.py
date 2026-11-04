@@ -83,9 +83,11 @@ surfaces is tests/installed.
 from __future__ import annotations
 
 import atexit
+import inspect
 import os
 import pwd
 import shutil
+import subprocess
 import sys
 import tempfile
 import urllib.request
@@ -338,6 +340,124 @@ def _judge_the_launch_report() -> None:
 _judge_the_launch_report()
 
 
+# EVERY PROGRAM A STAND-IN LAUNCHES RUNS WITH ITS HOME UNDER THE SCRATCH ROOT.
+#
+# A case that stands in for systemd-run can run, for real, the program the
+# launcher asked the manager to start, after the environment the launcher
+# wrote, whose HOME is the account's own from the password database: measured
+# 2026-11-04, a case of this directory wrote a path its program spelled with ~
+# into the account's real home that way. So every launch the product builds
+# while a case runs is recorded (tool_process.launch_argv: the program, and the
+# command after its "--"), and a process started directly as either one, a
+# stand-in starting what the manager was asked to start, is judged before it
+# starts by the HOME it will run with (home_a_start_runs_with). That HOME must
+# lie under the run's scratch root: the temporary directory below which
+# pytest's basetemp, the project-root conftest's throwaway home, the floor above
+# and every temporary directory a case makes are all made. A program with no
+# HOME at all is refused as well, since ~ then resolves from the password
+# database. Any other start is the product's own or the case's, and is not
+# judged here: a launch through systemd-run itself hands its command to the
+# manager, with the environment the product writes.
+SCRATCH_ROOT = os.path.realpath(tempfile.gettempdir())
+
+# The running case's launches, recorded by the hook below.
+_LAUNCHED: set[tuple[str, ...]] = set()
+
+_REAL_POPEN_INIT = subprocess.Popen.__init__
+_POPEN_SIGNATURE = inspect.signature(_REAL_POPEN_INIT)
+
+
+class AStandInStartedAProgramWithAHomeOutsideTheScratchRoot(BaseException):
+    """Deliberately not an Exception — see the model-server boundary."""
+
+
+def _words(args) -> tuple[str, ...]:
+    if isinstance(args, (str, bytes, os.PathLike)):
+        return (os.fsdecode(args),)
+    return tuple(os.fsdecode(word) for word in args)
+
+
+def home_a_start_runs_with(args, env=None) -> str | None:
+    """The HOME a process started as ``args`` with ``env`` runs with, or None.
+
+    Read as the program gets it: through env, from env's own assignments over
+    the environment it starts from (-i, or a lone -, empties it first; -u
+    unsets a name); otherwise the environment handed to the start, or else this
+    process's own. An option of env this does not read is refused rather than
+    guessed past. Pure apart from reading the environment, so a case can
+    assert the rule directly.
+    """
+    words = list(_words(args))
+    environment = {os.fsdecode(name): os.fsdecode(value) for name, value in
+                   (os.environ if env is None else env).items()}
+    if not words or os.path.basename(words[0]) != "env":
+        return environment.get("HOME")
+    rest = words[1:]
+    while rest and rest[0].startswith("-") and "=" not in rest[0]:
+        option = rest.pop(0)
+        if option in ("-i", "--ignore-environment", "-"):
+            environment.clear()
+        elif option in ("-u", "--unset") and rest:
+            environment.pop(rest.pop(0), None)
+        elif option == "--":
+            break
+        else:
+            raise AStandInStartedAProgramWithAHomeOutsideTheScratchRoot(
+                f"{words!r} starts through env with {option!r}, which "
+                f"intergen/tests/conftest.py does not read, so the HOME the "
+                f"program runs with is not known.")
+    while rest and "=" in rest[0]:
+        name, _, value = rest.pop(0).partition("=")
+        environment[name] = value
+    return environment.get("HOME")
+
+
+def home_is_under_the_scratch_root(home: str | None) -> bool:
+    """True when ``home`` is set and lies under the run's scratch root."""
+    if not home:
+        return False
+    path = os.path.realpath(home)
+    return path == SCRATCH_ROOT or path.startswith(SCRATCH_ROOT + os.sep)
+
+
+def _recorded_launch_argv(shipped):
+    def launch_argv(argv, *args, **kwargs):
+        command = shipped(argv, *args, **kwargs)
+        if _RUNNING["item"] is not None:
+            _LAUNCHED.add(_words(argv))
+            _LAUNCHED.add(_words(command[command.index("--") + 1:]))
+        return command
+
+    return launch_argv
+
+
+def _judged_start(self, *args, **kwargs):
+    item = _RUNNING["item"]
+    if item is not None and _LAUNCHED:
+        bound = _POPEN_SIGNATURE.bind(self, *args, **kwargs).arguments
+        if not bound.get("shell") and _words(bound["args"]) in _LAUNCHED:
+            home = home_a_start_runs_with(bound["args"], bound.get("env"))
+            if not home_is_under_the_scratch_root(home):
+                raise AStandInStartedAProgramWithAHomeOutsideTheScratchRoot(
+                    f"{item.nodeid} started {_words(bound['args'])[0]}, a "
+                    f"program the launcher asked the manager to start, with "
+                    f"HOME {home!r}, which is not under the run's scratch root "
+                    f"{SCRATCH_ROOT}: a path the program spells with ~ would "
+                    f"resolve there. A stand-in that runs the program gives it "
+                    f"the case's own HOME. See intergen/tests/conftest.py.")
+    _REAL_POPEN_INIT(self, *args, **kwargs)
+
+
+def _judge_the_stand_ins_starts() -> None:
+    """The launches recorded and every process start judged, for the whole run."""
+    from intergen import tool_process
+    tool_process.launch_argv = _recorded_launch_argv(tool_process.launch_argv)
+    subprocess.Popen.__init__ = _judged_start
+
+
+_judge_the_stand_ins_starts()
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item):
     """A case marked as modelling a refused start must read one."""
@@ -359,6 +479,7 @@ def pytest_runtest_setup(item):
     """
     _RUNNING["item"] = item
     _NOT_STARTED_READS["count"] = 0
+    _LAUNCHED.clear()
 
 
 def pytest_runtest_logfinish(nodeid, location):
