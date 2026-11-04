@@ -10306,9 +10306,11 @@ class ConversationRouter(RouterInterface):
             # over a result that said the file was created.
             if tool_results[0].success:
                 from intergen.tool_registry import success_line
+                # getattr-safe: a registry stand-in need not carry get_tool.
+                _get_tool = getattr(self._tools, "get_tool", None)
                 _told = success_line(
                     tool_calls[0], tool_results[0].content,
-                    self._tools.get_tool(tool_calls[0].name))
+                    _get_tool(tool_calls[0].name) if callable(_get_tool) else None)
                 if _told:
                     self._append_history(user_input, _told)
                     return RouteResult(

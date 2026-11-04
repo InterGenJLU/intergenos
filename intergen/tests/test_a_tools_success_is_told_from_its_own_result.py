@@ -265,8 +265,11 @@ def test_a_command_tools_line_is_its_card_line(name, arguments, content, printed
     ("take_screenshot", {}, "[Image captured via grim: 245KB PNG]"),
     ("open_application", {"name": "firefox"}, "Launched Firefox"),
     ("read_file", {"path": "/home/user/a.txt"}, "hello"),
+    ("mcp_notes", {"text": "hello"}, "saved"),
+    ("run_command", {"command": "python3 -c 'print(1); print(2)'"}, "1\n2"),
 ], ids=["a read command", "a status read", "a screenshot", "a launch",
-        "a file read"])
+        "a file read", "a handler outside the built-in tools",
+        "a call its own tool refuses before any card"])
 def test_a_call_that_changes_nothing_has_no_line(name, arguments, content):
     assert _line()(_call(name, **arguments), content) == ""
 

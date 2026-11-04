@@ -973,9 +973,12 @@ def gate_refusal_message(tool_call: "ToolCall", tool_result: "ToolResult",
 # from the result: a write's created, replaced or unchanged and the whole path,
 # its size from the call's own content (the figure the card showed; the result
 # carries a line count, never a size), and a command's own line with what it
-# printed. A tool whose result is a picture is described by the model: the
-# picture is what the person asked to have described.
-_PICTURE_TOOLS = frozenset({"take_screenshot"})
+# printed. The four built-in tools whose held acts change something have the
+# line; every other tool is told as before (a screenshot's picture is what the
+# person asked to have described, and a handler outside this machine's own
+# tools says what it did in its own result).
+_SUCCESS_LINE_TOOLS = frozenset({"write_file", "manage_services",
+                                 "manage_packages", "run_command"})
 
 
 def _the_write_told(args: dict[str, Any], content: str) -> str:
@@ -1010,10 +1013,12 @@ def _the_write_told(args: dict[str, Any], content: str) -> str:
 
 def success_line(tool_call: "ToolCall", content: str,
                  tool_obj: "BaseTool | None" = None) -> str:
-    """The code-owned line for a call that SUCCEEDED and whose act changes
-    something (its risk tier is user-scope or privileged state-changing), from
-    the tool's own result `content`; "" for a call that changes nothing (a read,
-    which the model may phrase) and for a tool whose result is a picture.
+    """The code-owned line for a call of the four tools above that SUCCEEDED
+    and whose act changes something (its risk tier is user-scope or privileged
+    state-changing), from the tool's own result `content`; "" for a call that
+    changes nothing (a read, which the model may phrase), for any other tool,
+    and for a call its own tool refuses before any card (it never ran as a
+    held act, so there is no act to tell).
 
     THE SINGLE SOURCE for every surface, as gate_refusal_message is for a call
     that ran nothing: the router's template step, its model tool route and the
@@ -1021,10 +1026,10 @@ def success_line(tool_call: "ToolCall", content: str,
     asked to say what a state-changing act did."""
     name = tool_call.name
     args = tool_call.arguments if isinstance(tool_call.arguments, dict) else {}
-    if name in _PICTURE_TOOLS:
+    if name not in _SUCCESS_LINE_TOOLS:
         return ""
-    tier = _classify_risk_tier(
-        tool_obj if tool_obj is not None else _builtin_tool(name), args, name)
+    tool_obj = tool_obj if isinstance(tool_obj, BaseTool) else _builtin_tool(name)
+    tier = _classify_risk_tier(tool_obj, args, name)
     if tier not in (ToolRiskTier.USER_SCOPE_STATE_CHANGING,
                     ToolRiskTier.PRIVILEGED_STATE_CHANGING):
         return ""
@@ -1032,9 +1037,8 @@ def success_line(tool_call: "ToolCall", content: str,
     if name == "write_file":
         return _the_write_told(args, content)
     act = describe_call(tool_call, tool_obj)
-    if not act.command_line:
-        # A tool with no command line: its own result, as it said it.
-        return content.strip() or f"Done: {act.what}"
+    if act.refusal or not act.command_line:
+        return ""
     printed = content.strip()
     if not printed or printed == "(no output)":
         return f"{act.command_line} finished successfully, with no output."

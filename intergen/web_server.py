@@ -4090,9 +4090,10 @@ class WebServer:
                 # the file was created.
                 if tr.success:
                     from intergen.tool_registry import success_line
+                    get_tool = getattr(self._tools, "get_tool", None)
                     told = success_line(
                         item, tr.content,
-                        self._tools.get_tool(item.name) if self._tools else None)
+                        get_tool(item.name) if callable(get_tool) else None)
                     if told:
                         collected_tokens.append(told)
                         await ctx.ws.send_json({
