@@ -3086,6 +3086,30 @@ _DA_DISK_USAGE_RE = re.compile(
 _DA_DISK_USAGE_NOT_RE = re.compile(
     r"\b(?:upload|attach|e-?mail|quota|cloud|onedrive|dropbox|google\s+drive"
     r"|maximum|max\s+size|allowed|can\s+i\s+(?:send|upload))\b", re.IGNORECASE)
+# The usage probe was designed to answer these complaints as requests too.
+# Their present-state head carries the subject when the following question
+# says only "what is it?" or "what's the culprit?".
+_DA_DISK_COMPLAINT_RE = re.compile(
+    r"^(?:(?:(?:my|the|this|our)\s+)?" + _DA_DISK_NOUNS
+    + r"\s+(?:is\s+)?(?:almost|nearly|basically|getting|so)?\s*full\b"
+    r"|something\s+is\s+" + _DA_USAGE_VERBS + r"\b"
+    r"|(?:i(?:'?m|\s+am)|i\s+keep\s+running|my\s+(?:laptop|computer|machine)"
+    r"\s+says\s+it'?s)\s+out\s+of\s+(?:space|storage|room|disk)\b)", re.I)
+
+
+def _disk_usage_question(text: str) -> str:
+    """A usage question or the usage probe's designed complaint/request."""
+    text = (text or "").strip()
+    if _STATE_RELAY_FRAME_RE.match(text):
+        return ""
+    bare = _STATE_LEAD_IN_RE.sub("", text)
+    if (_DA_DISK_USAGE_RE.search(bare)
+            and (_DA_DISK_COMPLAINT_RE.match(bare)
+                 or re.match(r"^find\b", bare, re.I))):
+        return text
+    return _state_question(text, _DA_DISK_USAGE_RE)
+
+
 # A bare scope follow-up to a usage question: "and in my home folder?", "what
 # about the root filesystem", "ok which ones are the biggest".
 _DA_DISK_USAGE_FOLLOWUP_RE = re.compile(
@@ -4165,6 +4189,9 @@ _DA_EXTERNAL_RE = re.compile(
     r"comes?\s+up)\b|\bstill\s+(?:light|dark)\s+(?:out|outside)\b"
     r"|\bget(?:ting)?\s+dark\b|\bhow\s+much\s+daylight\b|\bdaylight\s+(?:left|hours)\b"
     r"|\bnear\s+me\b|\baround\s+here\b",
+    re.IGNORECASE)
+_DA_EXTERNAL_SUBJECT_RE = re.compile(
+    r"\b(?:weather|forecast|temperature|sunset|sunrise|daylight|store\s+hours)\b",
     re.IGNORECASE)
 # A nearby-business "open?" / hours ask — scoped to a store/business/hours signal so
 # a system-or-service "is X open" ("is port 22 open", "is ssh open") is NOT captured.
@@ -7025,14 +7052,15 @@ class ConversationRouter(RouterInterface):
         # usage question asks where the space went, and df's answer (how much is
         # left) is the wrong answer to it. A bare scope follow-up binds only to
         # a usage question in the turn before; anything else declines here.
-        usage_text = text
+        usage_text = _disk_usage_question(text)
         if _DA_DISK_USAGE_FOLLOWUP_RE.search(text.strip()):
             # The follow-up is read WITH the turn before it: the pair passes the
             # same detector and the same guards as a single question would, so a
             # scope word after a time question binds to nothing.
             transcript = self._conv.transcript
             prior = transcript[-1][0] if transcript else ""
-            usage_text = f"{prior} {text}" if prior else ""
+            prior_ask = _disk_usage_question(prior)
+            usage_text = f"{prior_ask} {text}" if prior_ask else ""
         if usage_text and _DA_DISK_USAGE_RE.search(usage_text):
             answer = self._da_disk_usage(usage_text)
             if answer is not None:
@@ -7264,7 +7292,7 @@ class ConversationRouter(RouterInterface):
         real location provider lands, _location_available() flips True and this
         yields to the search-offer path (the ack-fetch-report seam). Scoped to the
         location-IMPLICIT forms — an explicit-place ask falls through unchanged."""
-        text = user_input or ""
+        text = _state_question(user_input, _DA_EXTERNAL_SUBJECT_RE)
         if not (_DA_EXTERNAL_RE.search(text) or _DA_STORE_OPEN_RE.search(text)):
             return None
         # A web-search DISPATCH ("search the web for the weather") or a system ACTION
