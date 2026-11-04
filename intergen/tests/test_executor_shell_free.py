@@ -35,8 +35,9 @@ from intergen.state_cache import (
     StateCache, _DYNAMIC_COMMANDS, _STATIC_COMMANDS, _pipeline_display,
 )
 from intergen.tests.tool_process_fixture import (
-    NO_USER_MANAGER, install_lives_in, unit_search_path_is, user_manager_answers,
-    visible_directory, write_fake_credentials, written_environment_and_program,
+    NO_USER_MANAGER, install_lives_in, systemd_run_answer, unit_search_path_is,
+    user_manager_answers, visible_directory, write_fake_credentials,
+    written_environment_and_program,
 )
 from intergen.tools.run_command import RunCommandTool
 
@@ -99,7 +100,8 @@ class RunCommandShellFreeTest(unittest.TestCase):
                             return_value=paths), \
                  unit_search_path_is(home), \
                  mock.patch("intergen.tools.run_command.subprocess.run",
-                            return_value=_FAKE_OK) as mrun:
+                            side_effect=lambda argv, *a, **kw: systemd_run_answer(
+                                argv, stdout="ok\n")) as mrun:
                 res = self.tool.execute({"command": "df -h"})
         self.assertTrue(res.success)
         self.assertEqual(mrun.call_count, 1)

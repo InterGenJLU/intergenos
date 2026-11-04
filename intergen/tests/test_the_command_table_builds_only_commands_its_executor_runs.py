@@ -54,7 +54,7 @@ from intergen.llm import LLMRouter
 from intergen.router import ConversationRouter as R
 from intergen.semantic import SemanticMatcher
 from intergen.tests.tool_process_fixture import (
-    unit_search_path_is, written_environment_and_program,
+    systemd_run_answer, unit_search_path_is, written_environment_and_program,
 )
 from intergen.tool_registry import ToolRegistry
 from intergen.tools.run_command import _SHELL_CONSTRUCT_CHARS, RunCommandTool
@@ -222,6 +222,8 @@ class _Turn(_Selector):
             own = written_environment_and_program(argv)[1] if "--" in argv else argv
             self.ran.append(own)
             out = LSCPU + "\n" if own == ["/usr/bin/lscpu"] else ""
+            if os.path.basename(argv[0]) == "systemd-run":
+                return systemd_run_answer(argv, 0 if out else 1, out)
             return subprocess.CompletedProcess(argv, 0 if out else 1, out, "")
 
         def _popen(args, *a, **kw):

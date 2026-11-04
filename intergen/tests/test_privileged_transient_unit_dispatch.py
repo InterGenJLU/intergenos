@@ -61,7 +61,9 @@ from intergen import privileged_request as pr
 from intergen.tests.escalation_posture import (
     escalation_allowed_for_a_stubbed_dispatch,
 )
-from intergen.tests.tool_process_fixture import unit_search_path_is
+from intergen.tests.tool_process_fixture import (
+    systemd_run_answer, unit_search_path_is,
+)
 from intergen import tool_registry as tr
 from intergen.tool_registry import ToolRegistry
 from intergen.interfaces.types import ToolCall
@@ -119,12 +121,15 @@ class _DispatchTestCase(unittest.TestCase):
 
     def _dispatch(self, completed=None, *, raises=None,
                   runner_present=True, systemd_run_present=True,
-                  manager_present=True):
+                  manager_present=True, started=True):
         """Drive the dispatcher against a canned subprocess result.
 
         The three *_present flags control what the dispatcher MEASURES about
         its environment, so a test can put the machine in a chosen state
-        without changing the machine.
+        without changing the machine. With `started` (the default) the user
+        manager started the runner's service and systemd-run answers as it
+        does then (systemd_run_answer); without it the canned result is
+        systemd-run's own for a start that never happened.
         """
         if completed is None:
             completed = _Completed(0, "done", "")
@@ -148,6 +153,9 @@ class _DispatchTestCase(unittest.TestCase):
             self.recorded_kwargs.append(dict(kwargs))
             if raises is not None:
                 raise raises
+            if started:
+                return systemd_run_answer(argv, completed.returncode,
+                                          completed.stdout, completed.stderr)
             return completed
 
         # REAL files, not a patched os.path.exists (changed 2026-08-24).
@@ -501,7 +509,7 @@ class DiagnosticMeasuresTheNewDependencyTests(_DispatchTestCase):
     def test_an_unreachable_user_manager_is_reported_as_such(self):
         result = self._dispatch(
             _Completed(1, "", "Failed to connect to user scope bus"),
-            manager_present=False,
+            manager_present=False, started=False,
         )
         lowered = result.content.lower()
         self.assertTrue(
@@ -512,7 +520,7 @@ class DiagnosticMeasuresTheNewDependencyTests(_DispatchTestCase):
     def test_an_unreachable_manager_does_not_blame_the_runner(self):
         result = self._dispatch(
             _Completed(1, "", "Failed to connect to user scope bus"),
-            manager_present=False, runner_present=True,
+            manager_present=False, runner_present=True, started=False,
         )
         lowered = result.content.lower()
         self.assertNotIn("misinstalled", lowered, result.content)

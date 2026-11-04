@@ -52,7 +52,9 @@ from intergen import tool_registry as tr
 from intergen.tests.escalation_posture import (
     escalation_allowed_for_a_stubbed_dispatch,
 )
-from intergen.tests.tool_process_fixture import unit_search_path_is
+from intergen.tests.tool_process_fixture import (
+    systemd_run_answer, unit_search_path_is,
+)
 from intergen.tool_registry import ToolRegistry
 from intergen.interfaces.types import ToolCall
 from intergen.interfaces.provenance import Provenance
@@ -113,13 +115,13 @@ def _manager_routing_run(dispatch_result, manager_answer):
                 raise FileNotFoundError(2, "No such file or directory", argv[0])
             return _Completed(0 if manager_answer == "running" else 1,
                               manager_answer + "\n", "")
-        return dispatch_result
+        return dispatch_result(argv)
 
     return _run
 
 
 def _dispatch(returncode, stdout, stderr, *, runner_present,
-              systemd_run_present=True, manager_present=True):
+              systemd_run_present=True, manager_present=True, started=True):
     """Run the dispatcher against a canned result and a chosen environment.
 
     The three *_present flags are the environment facts the diagnostic
@@ -137,9 +139,17 @@ def _dispatch(returncode, stdout, stderr, *, runner_present,
     systemd-run's presence is a real file on a real path here for the same
     reason the runner's is.
 
+    With `started` (the default), the user manager started the runner's
+    service and systemd-run answers as it does then (systemd_run_answer), the
+    canned result being pkexec's and the runner's; without it nothing was
+    started, and the canned result is systemd-run's own.
+
     Returns ToolResult.content.
     """
-    completed = _Completed(returncode, stdout, stderr)
+    def completed(argv):
+        if started:
+            return systemd_run_answer(argv, returncode, stdout, stderr)
+        return _Completed(returncode, stdout, stderr)
 
     with tempfile.TemporaryDirectory(prefix="privdiag-") as runtime:
         runtime_path = Path(runtime)
@@ -241,7 +251,8 @@ class PrivilegedDiagnosticTruthTests(unittest.TestCase):
         conclusion from something the code really has.
         """
         content = _dispatch(1, "", "Failed to connect to user scope bus",
-                            runner_present=True, manager_present=False)
+                            runner_present=True, manager_present=False,
+                            started=False)
         lowered = content.lower()
         self.assertNotIn("misinstalled", lowered, content)
         self.assertNotIn("not at fault", lowered, content)
@@ -315,8 +326,10 @@ _FORBIDDEN_CAUSE_CLAIMS = (
 
 def _dispatch_with_real_runner_path(returncode, stderr, runner_path,
                                     *, stdout=""):
-    """Dispatch against a canned result but a REAL runner path on disk."""
-    completed = _Completed(returncode, stdout, stderr)
+    """Dispatch against a canned result but a REAL runner path on disk; the
+    user manager started the runner's service (systemd_run_answer)."""
+    def completed(argv):
+        return systemd_run_answer(argv, returncode, stdout, stderr)
     with tempfile.TemporaryDirectory(prefix="privdiag-real-") as runtime:
         # The manager answers "running", so it is not the thing under test here
         # and the runner's own state is what the message has to turn on.
@@ -487,8 +500,6 @@ def _dispatch_with_manager(manager_answer, *, socket_present, returncode=127,
     temporary directory's own random name is the difference it measures — which
     is the mistake this parameter exists to stop.
     """
-    completed = _Completed(returncode, "", stderr)
-
     def _run(argv, *args, **kwargs):
         # Route on the command being run, so the dispatch result and the
         # manager probe cannot be confused for one another.
@@ -497,7 +508,9 @@ def _dispatch_with_manager(manager_answer, *, socket_present, returncode=127,
                 raise FileNotFoundError(2, "No such file or directory", argv[0])
             return _Completed(0 if manager_answer == "running" else 1,
                               manager_answer + "\n", "")
-        return completed
+        # The user manager started the runner's service: systemd-run answers
+        # as it does then, the canned result being pkexec's and the runner's.
+        return systemd_run_answer(argv, returncode, "", stderr)
 
     with contextlib.ExitStack() as stack:
         if runtime is None:

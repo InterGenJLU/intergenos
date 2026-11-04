@@ -52,7 +52,9 @@ from intergen.interfaces.types import SafetyTier, ToolCall, ToolResult
 from intergen.tests.escalation_posture import (
     escalation_allowed_for_a_stubbed_dispatch,
 )
-from intergen.tests.tool_process_fixture import unit_search_path_is
+from intergen.tests.tool_process_fixture import (
+    systemd_run_answer, unit_search_path_is,
+)
 
 
 _KEY = "cd" * dt.KEY_BYTES
@@ -169,8 +171,10 @@ class _ChainTestCase(unittest.TestCase):
                                      f"{argv!r}")
             request_id = argv[-1]
             self.request_id = request_id
+            # The user manager starts the runner's service; systemd-run answers
+            # as it does for a service it started.
             if canned_stdout is not None:
-                return _Completed(1, canned_stdout(request_id))
+                return systemd_run_answer(argv, 1, canned_stdout(request_id))
             out = io.StringIO()
             env = {"PKEXEC_UID": str(self.uid), "PKEXEC_USER": self.user}
             # The runner hands the dispatcher the tool pkexec authenticated
@@ -183,7 +187,7 @@ class _ChainTestCase(unittest.TestCase):
                 except SystemExit as exc:
                     code = exc.code
             self.dispatcher_output = out.getvalue()
-            return _Completed(code, out.getvalue())
+            return systemd_run_answer(argv, code, out.getvalue())
 
         call = ToolCall(name=_TOOL, arguments=dict(_ARGS),
                         call_id="runner-shape",

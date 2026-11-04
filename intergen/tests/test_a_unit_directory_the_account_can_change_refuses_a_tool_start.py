@@ -31,7 +31,8 @@ from intergen import tool_process
 from intergen.interfaces.mcp import MCPServerConfig, MCPTrustTier
 from intergen.mcp_client import _MCPServerConnection
 from intergen.tests.tool_process_fixture import (
-    install_lives_in, unit_search_path_is, visible_directory, write_fake_credentials,
+    install_lives_in, systemd_run_answer, unit_search_path_is, visible_directory,
+    write_fake_credentials,
 )
 from intergen.tools.run_command import RunCommandTool
 
@@ -238,7 +239,12 @@ class ThePrivilegedDispatchMeetsTheGate(unittest.TestCase):
             units.mkdir(parents=True)
             for name in entries:
                 (units / name).mkdir()
-            run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, "done\n", ""))
+            def _answer(argv, *a, **kw):
+                if os.path.basename(str(argv[0])) == "systemd-run":
+                    return systemd_run_answer(argv, stdout="done\n")
+                return subprocess.CompletedProcess(argv, 0, "done\n", "")
+
+            run = mock.Mock(side_effect=_answer)
             with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime}), \
                     mock.patch.object(tool_registry.subprocess, "run", run), \
                     unit_search_path_is(units), escalation_allowed_for_a_stubbed_dispatch():

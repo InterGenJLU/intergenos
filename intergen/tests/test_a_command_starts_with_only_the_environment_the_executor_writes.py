@@ -40,8 +40,8 @@ from unittest import mock
 
 from intergen import tool_process
 from intergen.tests.tool_process_fixture import (
-    NO_USER_MANAGER, install_lives_in, user_manager_answers, visible_directory,
-    write_fake_credentials, written_environment_and_program,
+    NO_USER_MANAGER, install_lives_in, systemd_run_answer, user_manager_answers,
+    visible_directory, write_fake_credentials, written_environment_and_program,
 )
 from intergen.tools.run_command import RunCommandTool
 
@@ -83,7 +83,8 @@ _UNIT = tool_process.new_unit_name()
 class _Runs:
     """subprocess.run as the launcher meets it: busctl's read of the manager's
     UnitPath is answered with `directories`, as busctl prints it; every other
-    process is recorded and, with `start`, really started."""
+    process is recorded and, with `start`, really started, systemd-run otherwise
+    answering as it does for a service the manager started."""
 
     def __init__(self, directories, *, start: bool = False) -> None:
         self.directories = [str(d) for d in directories]
@@ -100,6 +101,8 @@ class _Runs:
         self.launched.append(argv)
         if self.start:
             return _REAL_RUN(args, *a, **kw)
+        if os.path.basename(argv[0]) == "systemd-run":
+            return systemd_run_answer(argv, stdout="ok\n")
         return subprocess.CompletedProcess(argv, 0, "ok\n", "")
 
 
