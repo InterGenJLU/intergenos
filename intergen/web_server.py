@@ -4082,6 +4082,26 @@ class WebServer:
                     })
                     break
 
+                # A CALL THAT CHANGED SOMETHING AND SUCCEEDED is told in the
+                # code's words from the tool's own result, the router's one
+                # renderer (tool_registry.success_line), never the model's
+                # paraphrase: asked to say what a write did, the model said
+                # "the command was added to the file" over a result that said
+                # the file was created.
+                if tr.success:
+                    from intergen.tool_registry import success_line
+                    told = success_line(
+                        item, tr.content,
+                        self._tools.get_tool(item.name) if self._tools else None)
+                    if told:
+                        collected_tokens.append(told)
+                        await ctx.ws.send_json({
+                            "type": "stream_token",
+                            "turn_id": turn_id,
+                            "token": told,
+                        })
+                        break
+
                 # Ask LLM to synthesize the tool result. Feed the model the
                 # structured summary when the tool provides one (G3-22 real
                 # fix); the user still gets full tr.content via tool_executed.

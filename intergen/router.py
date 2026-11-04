@@ -8870,7 +8870,7 @@ class ConversationRouter(RouterInterface):
         # there is one rule rather than one rule and one local convention.
         response = self._template_synthesis(
             display, tool_result.content, tool,
-            executed_command=command, succeeded=tool_result.success)
+            executed_command=command, succeeded=tool_result.success, call=call)
         used_llm = False
         if response is None:
             response = self._synthesize_tool_result(
@@ -9678,9 +9678,11 @@ class ConversationRouter(RouterInterface):
             if tool_result and tool_result.success:
                 # Try template synthesis first (instant, no LLM). The executed
                 # tool is passed so a template can only render output it was
-                # written for (the provenance gate).
+                # written for (the provenance gate), and the call so a
+                # state-changing success is told from its own result.
                 response = self._template_synthesis(
-                    user_input, tool_result.content, match.tool_name
+                    user_input, tool_result.content, match.tool_name,
+                    succeeded=True, call=call
                 )
                 used_llm = False
                 if response is None:
@@ -9896,7 +9898,8 @@ class ConversationRouter(RouterInterface):
         call, tool_result = self._execute_tool_for_intent("run_command", user_input)
         if tool_result and tool_result.success:
             response = self._template_synthesis(
-                user_input, tool_result.content, "run_command")
+                user_input, tool_result.content, "run_command",
+                succeeded=True, call=call)
             used_llm = False
             if response is None:
                 response = self._synthesize_tool_result(
@@ -9958,7 +9961,8 @@ class ConversationRouter(RouterInterface):
             )
             if tool_result and tool_result.success:
                 response = self._template_synthesis(
-                    user_input, tool_result.content, match.tool_name
+                    user_input, tool_result.content, match.tool_name,
+                    succeeded=True, call=call
                 )
                 used_llm = False
                 if response is None:
@@ -10293,6 +10297,34 @@ class ConversationRouter(RouterInterface):
                         answer_linkage=AnswerLinkage(
                             kind="code", tool=_tr.name, call_id=_tr.call_id,
                             renderer="gate_refusal"),
+                    )
+
+            # A CALL THAT CHANGED SOMETHING AND SUCCEEDED is told in the code's
+            # words from the tool's own result (tool_registry.success_line), as
+            # the template step tells it on the other routes: asked to say what
+            # a write did, the model said "the command was added to the file"
+            # over a result that said the file was created.
+            if tool_results[0].success:
+                from intergen.tool_registry import success_line
+                _told = success_line(
+                    tool_calls[0], tool_results[0].content,
+                    self._tools.get_tool(tool_calls[0].name))
+                if _told:
+                    self._append_history(user_input, _told)
+                    return RouteResult(
+                        text=_told,
+                        source="llm_tools",
+                        handled=True,
+                        full_output=tool_results[0].content,
+                        tool_calls=tool_calls,
+                        tool_results=tool_results,
+                        used_llm=True,
+                        # Composed from the dispatch's own result by a template,
+                        # as the keyword path's success is.
+                        answer_linkage=AnswerLinkage(
+                            kind="dispatch", tool=tool_results[0].name,
+                            call_id=tool_results[0].call_id,
+                            renderer="template"),
                     )
 
             # Feed the model the structured summary when present (G3-22 real
@@ -12583,7 +12615,8 @@ class ConversationRouter(RouterInterface):
     def _template_synthesis(user_input: str, output: str,
                             tool_name: str | None = None, *,
                             executed_command: str | None = None,
-                            succeeded: bool | None = None) -> str | None:
+                            succeeded: bool | None = None,
+                            call: "ToolCall | None" = None) -> str | None:
         """Template-based synthesis for P1 matches — instant, no LLM.
 
         Maps known query patterns to natural language templates.
@@ -12612,6 +12645,13 @@ class ConversationRouter(RouterInterface):
 
         Failure interpretations additionally require the executed command and
         its failed status; the user's wording does not establish either.
+
+        A STATE-CHANGING CALL THAT SUCCEEDED (``call`` with ``succeeded`` True)
+        is told in the code's words from the tool's own result
+        (tool_registry.success_line), never handed on to the model: told by the
+        model, a write's success was "the command was added to the file" over a
+        result that said the file was created. Every caller that holds the call
+        passes it.
         """
         if _general_reading_question(user_input):
             return None
@@ -12633,6 +12673,12 @@ class ConversationRouter(RouterInterface):
                 and not re.search(BOOT_PERF_COMPLAINT_PATTERN, lower)):
             return None
         out = output.strip()
+
+        if call is not None and succeeded is True:
+            from intergen.tool_registry import success_line
+            told = success_line(call, output)
+            if told:
+                return told
 
         if not out:
             return None

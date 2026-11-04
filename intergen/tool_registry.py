@@ -962,6 +962,85 @@ def gate_refusal_message(tool_call: "ToolCall", tool_result: "ToolResult",
                                   outcome=getattr(tool_result, "outcome", "") or "")
 
 
+# ── A HELD ACT THAT SUCCEEDED, TOLD IN THE CODE'S WORDS (2026-11-04) ──────────
+#
+# A call that changes something is told its success from the tool's own result,
+# never in a model's paraphrase of it. Told by the model, a write's success came
+# back as "the command was added to the file" over a result that said "Created
+# <path> (1 lines)" (the 2B, a write-to-path ask): an act the tool did not do,
+# and "added" would tell a replace as an append. The card describes the act from
+# the call before it runs (describe_call); this is the same act after it ran,
+# from the result: a write's created, replaced or unchanged and the whole path,
+# its size from the call's own content (the figure the card showed; the result
+# carries a line count, never a size), and a command's own line with what it
+# printed. A tool whose result is a picture is described by the model: the
+# picture is what the person asked to have described.
+_PICTURE_TOOLS = frozenset({"take_screenshot"})
+
+
+def _the_write_told(args: dict[str, Any], content: str) -> str:
+    """write_file's success from its own result: "Created P (N lines)",
+    "Updated P:" over a diff, or "No changes needed — … : P", with the
+    never-list's untrusted banner kept first when the result opens with it."""
+    from intergen.tools.write_file import _UNTRUSTED_BANNER
+    banner = ""
+    if content.startswith(_UNTRUSTED_BANNER):
+        banner, content = _UNTRUSTED_BANNER, content[len(_UNTRUSTED_BANNER):]
+    first = content.split("\n", 1)[0]
+    size = len(str(args.get("content", "") or ""))
+    chars = f"{size} character{'' if size == 1 else 's'}"
+    if first.startswith("Created ") and first.endswith(")") and " (" in first:
+        path = first[len("Created "):first.rindex(" (")]
+        line = (f"Created {path}, a new empty file." if size == 0 else
+                f"Wrote {chars} to {path}, a new file.")
+    elif first.startswith("Updated ") and first.endswith(":"):
+        path = first[len("Updated "):-1]
+        line = (f"Emptied {path}: what it held was replaced with nothing."
+                if size == 0 else
+                f"Wrote {chars} to {path}, replacing what it held.")
+    elif first.startswith("No changes needed") and ": " in first:
+        path = first.split(": ", 1)[1]
+        line = f"{path} already held exactly that, so nothing was changed."
+    else:
+        # A shape this does not know is told in the tool's own words, never
+        # handed to the model.
+        line = content.strip()
+    return banner + line
+
+
+def success_line(tool_call: "ToolCall", content: str,
+                 tool_obj: "BaseTool | None" = None) -> str:
+    """The code-owned line for a call that SUCCEEDED and whose act changes
+    something (its risk tier is user-scope or privileged state-changing), from
+    the tool's own result `content`; "" for a call that changes nothing (a read,
+    which the model may phrase) and for a tool whose result is a picture.
+
+    THE SINGLE SOURCE for every surface, as gate_refusal_message is for a call
+    that ran nothing: the router's template step, its model tool route and the
+    browser's stream path all tell a success from here, so the model is never
+    asked to say what a state-changing act did."""
+    name = tool_call.name
+    args = tool_call.arguments if isinstance(tool_call.arguments, dict) else {}
+    if name in _PICTURE_TOOLS:
+        return ""
+    tier = _classify_risk_tier(
+        tool_obj if tool_obj is not None else _builtin_tool(name), args, name)
+    if tier not in (ToolRiskTier.USER_SCOPE_STATE_CHANGING,
+                    ToolRiskTier.PRIVILEGED_STATE_CHANGING):
+        return ""
+    content = str(content or "")
+    if name == "write_file":
+        return _the_write_told(args, content)
+    act = describe_call(tool_call, tool_obj)
+    if not act.command_line:
+        # A tool with no command line: its own result, as it said it.
+        return content.strip() or f"Done: {act.what}"
+    printed = content.strip()
+    if not printed or printed == "(no output)":
+        return f"{act.command_line} finished successfully, with no output."
+    return f"{act.command_line} finished successfully. It printed:\n{printed}"
+
+
 def handoff_withheld(tool_call: "ToolCall", tool_result: "ToolResult | None" = None,
                      tool_obj: "BaseTool | None" = None) -> str:
     """Why the command line of a call that ran nothing must NOT be handed to the
