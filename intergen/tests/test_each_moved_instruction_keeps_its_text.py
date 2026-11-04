@@ -31,23 +31,23 @@ pytestmark = pytest.mark.reaches_a_server_it_starts_itself
 
 PINS = {
     "FREEFORM_STATE_GUARD":
-        "7106b1443bc64cd472be1c73ae1642a9920c693057474455dd5bbdf6be054c55",
+        "7106b1443bc64cd472be1c73ae1642a9920c693057474455dd5bbdf6be054c55",  # sha256 of the carried instruction text
     "SYSTEM_CAPABILITY_GUARD":
-        "d27e1f97918ba04568bb237c867a7dd68ebcb1131a1779c2cfdafc2d96a05eed",
+        "d27e1f97918ba04568bb237c867a7dd68ebcb1131a1779c2cfdafc2d96a05eed",  # sha256 of the carried instruction text
     "_PREVENTIVE_GROUNDING_NOTE":
-        "b9a3201e4806dbb04c57d7a6fb90bf22ba5b75c823f9f04872ccd1158326d888",
+        "b9a3201e4806dbb04c57d7a6fb90bf22ba5b75c823f9f04872ccd1158326d888",  # sha256 of the carried instruction text
     "_regenerate_without_claim":
-        "d7498898406e566f5488b20b16bf5fc629ba34a8b514c08fff900abacf60e217",
+        "d7498898406e566f5488b20b16bf5fc629ba34a8b514c08fff900abacf60e217",  # sha256 of the carried instruction text
     "_regenerate_without_state_claim":
-        "a9c20d7b4cc55df0c81700fe446d5e6309b532e30d2c57274f9520310b75df89",
+        "a9c20d7b4cc55df0c81700fe446d5e6309b532e30d2c57274f9520310b75df89",  # sha256 of the carried instruction text
     "_regenerate_without_selfoffer":
-        "a6189c6cdabd6dcda2210dfa9e8798e31002398506729a2b431fa8a76748e034",
+        "a6189c6cdabd6dcda2210dfa9e8798e31002398506729a2b431fa8a76748e034",  # sha256 of the carried instruction text
     "_regenerate_with_capability_grounding":
-        "5e752c957e6f61900cf2050dd5a746625642d821d477f5fd314743bd90a0e284",
+        "5e752c957e6f61900cf2050dd5a746625642d821d477f5fd314743bd90a0e284",  # sha256 of the carried instruction text
     "_regenerate_without_denial":
-        "d78cfc95c487ff726682202a964452acb856abffe5ef11c31449fbe751351616",
+        "d78cfc95c487ff726682202a964452acb856abffe5ef11c31449fbe751351616",  # sha256 of the carried instruction text
     "_regenerate_without_refusal":
-        "17aaa5f3ce1c954f8bfc6f991bedc80c712c9f007449d96c34f4ddd659146d77",
+        "17aaa5f3ce1c954f8bfc6f991bedc80c712c9f007449d96c34f4ddd659146d77",  # sha256 of the carried instruction text
 }
 
 
