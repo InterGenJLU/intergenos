@@ -45,6 +45,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 from intergen import consent_dialog
 from intergen import consent_dialog_proto as proto
 from intergen import tool_process
@@ -421,6 +423,7 @@ class ARefusalInThePersonsProcessIsNeverRetriedAsRoot(_Home):
         self.assertIn("Permission denied", result.content)
         self.assertFalse(os.path.exists(target))
 
+    @pytest.mark.models_a_refused_start
     def test_a_start_the_manager_refuses(self):
         target = self.target("H/a-note.txt")
         process, _card, cell, result = self.run_cell(target,

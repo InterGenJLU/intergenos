@@ -48,6 +48,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 from intergen import tool_registry as tr
 from intergen.tests.escalation_posture import (
     escalation_allowed_for_a_stubbed_dispatch,
@@ -236,6 +238,7 @@ class PrivilegedDiagnosticTruthTests(unittest.TestCase):
         self.assertNotEqual(both_present, no_systemd_run)
         self.assertNotEqual(no_manager, no_systemd_run)
 
+    @pytest.mark.models_a_refused_start
     def test_a_missing_user_manager_is_reported_as_the_measured_fact(self):
         """Rewritten 2026-08-24, twice, and the second rewrite is the point.
 

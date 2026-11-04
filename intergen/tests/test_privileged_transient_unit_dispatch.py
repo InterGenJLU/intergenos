@@ -57,6 +57,8 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
+import pytest
+
 from intergen import privileged_request as pr
 from intergen.tests.escalation_posture import (
     escalation_allowed_for_a_stubbed_dispatch,
@@ -507,6 +509,7 @@ class DiagnosticMeasuresTheNewDependencyTests(_DispatchTestCase):
     that is reported as an old one is the same false-diagnostic class that sent
     a person in the field to reinstall a package that was never broken."""
 
+    @pytest.mark.models_a_refused_start
     def test_an_unreachable_user_manager_is_reported_as_such(self):
         result = self._dispatch(
             _Completed(1, "", "Failed to connect to user scope bus"),
@@ -518,6 +521,7 @@ class DiagnosticMeasuresTheNewDependencyTests(_DispatchTestCase):
             f"an unreachable user manager was not named: {result.content}",
         )
 
+    @pytest.mark.models_a_refused_start
     def test_an_unreachable_manager_does_not_blame_the_runner(self):
         result = self._dispatch(
             _Completed(1, "", "Failed to connect to user scope bus"),

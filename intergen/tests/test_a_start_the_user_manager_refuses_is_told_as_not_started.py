@@ -30,6 +30,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 from intergen import tool_process
 from intergen import tool_registry as tr
 from intergen.interfaces.provenance import Provenance
@@ -123,6 +125,7 @@ class _RunCommandCells:
             stack.enter_context(mock.patch.object(subprocess, "run", launcher))
             return RunCommandTool().execute({"command": "df -h", "timeout": 30})
 
+    @pytest.mark.models_a_refused_start
     def test_a_start_the_manager_refuses_is_told_as_a_command_not_run(self) -> None:
         launcher = _Launcher(refusal=_REFUSED)
         result = self.execute(launcher)
@@ -192,6 +195,7 @@ class EveryLaunchReadsItsStartLine(unittest.TestCase):
                     ["/usr/bin/true"], unit="intergen-tool-0.service", write_environment=True)
                 self.assertNotIn("--quiet", argv[:argv.index("--")])
 
+    @pytest.mark.models_a_refused_start
     def test_the_stand_ins_two_answers_are_read_the_same_on_both_managers(self) -> None:
         """The fixture's answers are the fake every stand-in here uses: a
         refused start (no start line) reads as not started, a start that ran
@@ -241,6 +245,7 @@ class ThePrivilegedDispatchsOwnLauncher(unittest.TestCase):
                 return ToolRegistry._dispatch_via_pkexec(
                     _call(), "manage_packages", {"action": "upgrade"}, "token-placeholder")
 
+    @pytest.mark.models_a_refused_start
     def test_a_start_the_user_manager_refuses_is_told_as_not_dispatched(self) -> None:
         launcher = _Launcher(refusal=_REFUSED)
         result = self.dispatch(launcher)

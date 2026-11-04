@@ -47,6 +47,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 from intergen import tool_process
 from intergen.tests.tool_process_fixture import (
     install_lives_in, write_fake_credentials, written_environment_and_program,
@@ -275,6 +277,7 @@ class TheSystemManagersSearchPathIsRead(_RunnerCase):
 
 class AStartThatFailsSaysSo(_RunnerCase):
 
+    @pytest.mark.models_a_refused_start
     def test_a_start_the_system_manager_refuses_is_told_as_a_command_not_run(self) -> None:
         managers = _Managers([self.units], refusal="Access denied")
         result = self.execute(managers)
