@@ -279,6 +279,25 @@ def rollback_answer(name: str, record: PackageRecord) -> "str | None":
     from functools import cmp_to_key
     version, release, path = sorted(earlier, key=cmp_to_key(
         lambda a, b: _compare((a[0], a[1]), (b[0], b[1]))))[-1]
-    return (f"{lead} pkm kept a copy of {version}-{release} in its rollback "
-            f"cache ({path}). pkm puts it back with this command, which runs "
-            f"as root: pkm upgrade --archive {path} --allow-downgrade {name}")
+    kept = (f"{lead} pkm kept a copy of {version}-{release} in its rollback "
+            f"cache ({path}).")
+    command = f"pkm upgrade --archive {path} --allow-downgrade"
+    # pkm's default trust (strict) installs a named archive only when the
+    # signed index carries that exact archive (cli._explicit_archive_trust),
+    # and an index that has moved on lists the release that replaced the copy.
+    try:
+        entry = record.index_entry(name)
+        listed = (f"the package index lists {name} {_release(entry)}"
+                  if entry is not None else
+                  f"the package index has no entry for {name}")
+    except RecordUnreadable as exc:
+        entry, listed = None, f"the package index could not be read ({exc})"
+    if entry is not None and _compare(entry, (version, release)) == 0:
+        return (f"{kept} pkm puts it back with this command, which runs as "
+                f"root and first checks the copy against the package index's "
+                f"entry for {version}-{release}: {command} {name}")
+    return (f"{kept} pkm's default check installs such an archive only when "
+            f"the package index carries that exact build, and {listed}, so "
+            f"pkm refuses this copy unless --archive-trust loose skips that "
+            f"check. The command, which runs as root: {command} "
+            f"--archive-trust loose {name}")

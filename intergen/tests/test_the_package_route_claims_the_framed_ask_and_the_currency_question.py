@@ -176,18 +176,44 @@ def test_a_rollback_with_no_upgrade_recorded_says_there_is_nothing_earlier(
                     "back to.")
 
 
-def test_a_rollback_names_the_copy_the_rollback_cache_holds_and_pkms_command(
-        stage):
-    copy = ROLLBACK_DIR / "htop-3.4.0-2.igos.tar.gz"
+COPY = ROLLBACK_DIR / "htop-3.4.0-2.igos.tar.gz"
+
+
+def _refused(listed):
+    return ("pkm's default check installs such an archive only when the "
+            f"package index carries that exact build, and {listed}, so pkm "
+            "refuses this copy unless --archive-trust loose skips that check. "
+            f"The command, which runs as root: pkm upgrade --archive {COPY} "
+            "--allow-downgrade --archive-trust loose htop")
+
+
+@pytest.mark.parametrize("listed,index_error,said", [
+    ({"htop": _release("3.4.1")}, "",
+     _refused("the package index lists htop 3.4.1-1")),
+    ({}, "", _refused("the package index has no entry for htop")),
+    ({}, "no package index has been synced on this machine",
+     _refused("the package index could not be read (no package index has "
+              "been synced on this machine)")),
+    ({"htop": _release("3.4.0", 2)}, "",
+     "pkm puts it back with this command, which runs as root and first "
+     "checks the copy against the package index's entry for 3.4.0-2: "
+     f"pkm upgrade --archive {COPY} --allow-downgrade htop"),
+], ids=["the index lists the release installed", "the index lists none",
+        "the index unread", "the index lists the copy's release"])
+def test_a_rollback_names_the_copy_and_the_trust_pkms_restore_needs(
+        stage, listed, index_error, said):
+    """pkm's default trust installs a named archive only when the signed index
+    carries that exact archive (pkm/cli.py, _explicit_archive_trust), so a
+    command it would refuse is never given as the way back."""
     record = _Record(installed={"htop": _release("3.4.1")},
                      history=[_upgrade("htop", "3.4.0", "3.4.1")],
-                     copies=[("3.4.0", 2, copy)])
+                     listed=listed, index_error=index_error,
+                     copies=[("3.4.0", 2, COPY)])
     told = _answered_in_code(*_asked(stage, "downgrade htop", record))
     assert told == (
         "htop was upgraded from 3.4.0 to 3.4.1 on 2026-10-30. htop 3.4.1-1 "
         "is installed. pkm kept a copy of 3.4.0-2 in its rollback cache "
-        f"({copy}). pkm puts it back with this command, which runs as root: "
-        f"pkm upgrade --archive {copy} --allow-downgrade htop")
+        f"({COPY}). {said}")
 
 
 def test_a_release_only_upgrade_names_the_earlier_release_of_its_version(
