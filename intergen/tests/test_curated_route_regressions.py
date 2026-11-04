@@ -8,7 +8,9 @@ only the system probes are replaced. Row 97 replays the networking entry present
 in its recorded answer because keyword retrieval differs at that boundary.
 BASE_ROUTE records the result of this same fixture at the input revision.
 Row 97 is the named correction: its weak local-address candidate is refused
-and generation is deferred. Every other row must retain its baseline route.
+and generation is deferred. The current-state questions in rows 33, 36 and
+148 now use the identity and live-reading paths; their probe and rendering
+boundaries are checked explicitly. Other rows retain the recorded route.
 Live embedding selection and the correctness of the recorded answer are not
 measured by this route regression.
 """
@@ -33,6 +35,9 @@ def test_regression_table_population():
 
 
 CURATED = {"explain", "keyword", "cache", "direct_answer", "ip_answer", "identity"}
+CURRENT_STATE_ROUTES = {"33": "identity", "36": "keyword", "148": "keyword"}
+CPU_COMMAND = "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers"
+CPU_READING = "90.0 1.0 example-worker\n"
 
 
 def route_row(router, row):
@@ -48,6 +53,8 @@ def route_row(router, row):
         "free -h": "               total used free shared buff/cache available\n"
                    "Mem:           16Gi 4Gi 8Gi 0Gi 4Gi 12Gi\nSwap: 0B 0B 0B",
         "uname -r": "6.12-example",
+        "uname -m": "x86_64",
+        CPU_COMMAND: CPU_READING,
         "cat /etc/os-release": 'PRETTY_NAME="InterGenOS example"\nNAME="InterGenOS"\nVERSION="example"\nID=intergenos',
         "lscpu": "Architecture: x86_64\nCPU(s): 8\nModel name: Example CPU",
         "nproc": "8",
@@ -82,4 +89,17 @@ def test_recorded_curated_route(router, row, request):
         assert not result.handled
     else:
         assert result.source in CURATED
-        assert result.source == row["BASE_ROUTE"], (row["IDX"], result.source, result.text)
+        expected = CURRENT_STATE_ROUTES.get(row["IDX"], row["BASE_ROUTE"])
+        assert result.source == expected, (row["IDX"], result.source, result.text)
+    if row["IDX"] == "33":
+        assert "InterGenOS" in result.text
+        assert result.tool_calls == []
+    elif row["IDX"] == "36":
+        assert [c.arguments["command"] for c in result.tool_calls] == ["uname -m"]
+        assert "x86_64" in result.text
+    elif row["IDX"] == "148":
+        assert [c.arguments["command"] for c in result.tool_calls] == [CPU_COMMAND]
+        router._llm.chat.assert_not_called()
+        assert "example-worker" in result.text
+        assert "90% CPU" in result.text
+        assert "1% memory" in result.text
