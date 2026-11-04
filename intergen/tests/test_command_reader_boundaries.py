@@ -10,7 +10,7 @@ import unittest
 
 from intergen import safety
 from intergen.tests.test_the_capability_screen_reads_a_command_behind_its_prefix import (
-    PREFIXES, TOOLS,
+    PREFIXES, SHAPES, TOOLS,
 )
 
 LEADS = ("Run", "Use", "Type", "Enter", "Execute", "Try", "Via", "Invoke",
@@ -88,6 +88,48 @@ class TrailingProse(unittest.TestCase):
     def test_a_code_span_keeps_its_literal_words(self):
         self.assertIn(("pkm", ["install", "now"], "pkm install now"),
                       safety._iter_invocations("Run `pkm install now`."))
+
+
+class SeparatedCommands(unittest.TestCase):
+    def test_every_second_command_is_read_in_every_shape(self):
+        for separator in ("&&", "||", ";", "|"):
+            for invented, real in TOOLS.values():
+                for command, expected in ([(c, "violation") for c in invented]
+                                          + [(c, "clean") for c in real]):
+                    for _, form in SHAPES:
+                        for prefix in PREFIXES:
+                            text = form.format(f"true {separator} {prefix}{command}")
+                            with self.subTest(text=text):
+                                self.assertEqual(
+                                    safety.screen_capability_claim(text)[0],
+                                    expected)
+
+    def test_a_later_real_command_does_not_hide_the_first_invented_one(self):
+        for separator in ("&&", "||", ";", "|"):
+            for _, form in SHAPES:
+                text = form.format(f"forge frobnicate {separator} pkm sync")
+                with self.subTest(text=text):
+                    self.assertEqual(safety.screen_capability_claim(text),
+                                     ("violation", "forge frobnicate"))
+
+    def test_quotes_comments_and_negation_do_not_create_commands(self):
+        for text in ("Run `echo 'ok | pkm frobnicate'`.",
+                     'Run `echo "ok && pkm frobnicate"`.',
+                     "Run `echo ok \\| pkm frobnicate`.",
+                     "Run `true # ignored && pkm frobnicate`.",
+                     "echo 'ok | pkm frobnicate'",
+                     "Do not run `true && pkm frobnicate`.",
+                     "There is no such command:\n\ntrue && pkm frobnicate"):
+            with self.subTest(text=text):
+                self.assertEqual(safety.screen_capability_claim(text),
+                                 ("clean", None))
+
+    def test_the_record_reader_uses_the_same_separator_boundary(self):
+        segments = safety._command_segments(
+            "echo 'ok | pkm frobnicate' && sudo pkm sync")
+        self.assertEqual(len(segments), 2)
+        self.assertEqual(segments[0][0], "echo")
+        self.assertEqual(segments[1], ["pkm", "sync"])
 
 
 class ClosingDelimiters(unittest.TestCase):

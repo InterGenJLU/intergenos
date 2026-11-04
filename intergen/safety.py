@@ -3407,12 +3407,39 @@ def _without_trailing_comment(line: str) -> str:
     return line
 
 
+def _simple_command_parts(command: str) -> list[str]:
+    """Split at the shared shell separators outside quotes and escapes."""
+    command = _without_trailing_comment(command)
+    parts = []
+    start = i = 0
+    quote = None
+    while i < len(command):
+        char = command[i]
+        if char == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in "\"'":
+            quote = char
+        else:
+            separator = _SEGMENT_SPLIT_RE.match(command, i)
+            if separator:
+                parts.append(command[start:i].strip())
+                start = i = separator.end()
+                continue
+        i += 1
+    parts.append(command[start:].strip())
+    return parts
+
+
 def _command_segments(command: str) -> list[list[str]]:
     """Each simple command of a command line as its words, the program first
     by its base name, the prefix commands it is written behind dropped with
     their options (_COMMAND_PREFIXES), and its shell comment left out."""
     segments = []
-    for part in _SEGMENT_SPLIT_RE.split(_without_trailing_comment(command)):
+    for part in _simple_command_parts(command):
         part = part.strip(_OUTPUT_EDGE + "$")
         words = part[_COMMAND_PREFIX_RE.match(part).end():].split()
         if words:
@@ -6007,9 +6034,11 @@ def _flag_table(flags: "list[dict] | None") -> "dict[str, bool]":
 # A prompt and the prefix commands (_COMMAND_PREFIX) may stand between the lead
 # and the tool name: `sudo pkm disk-usage` in a code span is the invocation
 # `pkm disk-usage` is.
-_INVOKE_LEAD = (
-    r"(?:`[ \t]*|(?:\b(?:run|use|type|enter|execute|try|via|invoke|just\s+run|"
-    r"command\s+is|command:)[ \t]+))" + _COMMAND_PREFIX)
+_COMMAND_LEAD = (r"\b(?:run|use|type|enter|execute|try|via|invoke|just\s+run|"
+                 r"command\s+is|command:)[ \t]+")
+_INVOKE_LEAD = r"(?:`[ \t]*|" + _COMMAND_LEAD + r")" + _COMMAND_PREFIX
+_COMMAND_LEAD_RE = re.compile(_COMMAND_LEAD, re.IGNORECASE)
+_COMMAND_SPAN_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 _TOOL_NAME = r"(pkm|forge|intergen|igos-[a-z0-9][a-z0-9-]*)"
 # The tool name must END there. Without this guard the gate read `pkm/cli.py`,
 # `pkm.repo.generate_index()` and `intergen/web_server.py` — a source path and two
@@ -6182,6 +6211,7 @@ _CAP_NEGATORS = re.compile(
 # invocation of intergen. Prefix commands keep their own matching rules.
 _LINE_LEAD_RE = re.compile(
     r"^[ \t]*" + _COMMAND_PREFIX + _TOOL_NAME + r"(?![\w./\-(*'\u2019])")
+_SPAN_COMMAND_RE = re.compile(_LINE_LEAD_RE.pattern, re.IGNORECASE)
 # A dot or a colon may sit INSIDE a token (a filename, a host:port) but not at
 # the end of one, where it is sentence punctuation: `intergen package install.`
 # and `Forge operates on three foundational principles:` are prose.
@@ -6301,36 +6331,64 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
         out.append((tool, args, " ".join([tool, *written]), prose))
 
     low = _lower_keeping_offsets(text)
+
+    def read_body(body: str, *, prose: bool) -> None:
+        for part in _simple_command_parts(body):
+            match = _SPAN_COMMAND_RE.match(part)
+            if match is None:
+                continue
+            tool = match.group(1).lower()
+            rest = part[match.end():]
+            stop = _CMD_END_RE.search(rest)
+            line = _before_closing_delimiter(rest[:stop.start()] if stop else rest)
+            if _BARE_COMMAND_FRAME_RE.match(line):
+                continue
+            if prose:
+                kept = _lead_command_args(tool, line)
+                if len(kept) < len(line.split()):
+                    line = " ".join(line.split()[:len(kept)])
+            words = _command_line_words(line)
+            if prose and words and words[0].lower() in _PROSE_AFTER_A_COMMAND:
+                add(tool, [], [])
+                continue
+            add(tool, words, line.split(), prose)
+
     for m in _TOOL_INVOKE_RE.finditer(text):
         if _negated_before(low, max(0, m.start() - 48), m.start(),
                            _CAP_NEGATORS):
             continue
-        tool = m.group(1).lower()
-        rest = text[m.end():]
-        stop = _CMD_END_RE.search(rest)
-        line = _without_trailing_comment(_before_closing_delimiter(
-            rest[:stop.start()] if stop else rest))
-        if _BARE_COMMAND_FRAME_RE.match(line):
+        body = re.split(r"[`\n]", text[m.start(1):], maxsplit=1)[0]
+        read_body(body, prose=not m.group(0).lstrip().startswith("`"))
+
+    # A chain may start with a program outside the first-party surface. The
+    # entire span or lead owns its negation; words inside its first command
+    # cannot negate a later command.
+    spans = list(_COMMAND_SPAN_RE.finditer(text))
+    for m in spans:
+        if (_SEGMENT_SPLIT_RE.search(m.group(1)) and not _negated_before(
+                low, max(0, m.start() - 48), m.start(), _CAP_NEGATORS)):
+            read_body(m.group(1), prose=False)
+    for m in _COMMAND_LEAD_RE.finditer(text):
+        if any(span.start() <= m.start() < span.end() for span in spans):
             continue
-        prose = not m.group(0).startswith("`")
-        if prose:
-            kept = _lead_command_args(tool, line)
-            if len(kept) < len(line.split()):
-                line = " ".join(line.split()[:len(kept)])
-        words = _command_line_words(line)
-        if prose and words and words[0].lower() in _PROSE_AFTER_A_COMMAND:
-            add(tool, [], [])
-            continue
-        add(tool, words, line.split(), prose)
+        body = re.split(r"[`\n]", text[m.end():], maxsplit=1)[0]
+        if (_SEGMENT_SPLIT_RE.search(body) and not _negated_before(
+                low, max(0, m.start() - 48), m.start(), _CAP_NEGATORS)):
+            read_body(body, prose=True)
 
     lines = text.splitlines()
     starts = [0]
     for line in text.splitlines(keepends=True):
         starts.append(starts[-1] + len(line))
     for i, line in enumerate(lines):
-        hit = _standalone_line_invocation(line)
-        if hit is None:
-            continue
+        parts = _simple_command_parts(line)
+        if len(parts) > 1:
+            first = parts[0][_COMMAND_PREFIX_RE.match(parts[0]).end():].split()
+            if (not first or first[0][:1].isupper()
+                    or first[0].lower() in _PROSE_OPENERS
+                    or not re.fullmatch(r"[\w./-]+", first[0])
+                    or not all(_COMMAND_TOKEN_RE.match(a) for a in first[1:])):
+                continue
         # The negation guard reads the two lines BEFORE this one, and not this
         # one, so a correction that puts the bad command on its own line under
         # "there is no such command:" is still read as a correction — while a
@@ -6341,7 +6399,10 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
         if _negated_before(low, starts[max(0, i - 2)], starts[i],
                            _CAP_NEGATORS):
             continue
-        add(*hit, hit[1])
+        for part in parts:
+            hit = _standalone_line_invocation(part)
+            if hit is not None:
+                add(*hit, hit[1])
     return out
 
 
