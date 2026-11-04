@@ -453,8 +453,11 @@ class TheRendererHandsNothingOver(_Checks):
         """A call the registry refuses before any card (a shell construct the
         shell-free executor would refuse after an approval) carries the
         provenance the gate gives a call refused before it, as every other
-        refusal before the gate does, and is told nothing of the call."""
-        arguments = {"command": f"cp {TOKEN} /tmp/t && cat /tmp/t"}
+        refusal before the gate does, and is told nothing of the call. (The
+        same command naming the panel token is refused as reaching for a
+        credential file: test_the_secret_screen_governs_every_refusal_before_a_
+        card.)"""
+        arguments = {"command": "cp ~/notes.txt /tmp/t && cat /tmp/t"}
         for page, provenance in ((False, "user_direct"), (True, "user_implied")):
             with self.subTest(page_read=page):
                 _r, _c, result = _registry("run_command", arguments, D,

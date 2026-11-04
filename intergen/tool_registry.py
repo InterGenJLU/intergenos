@@ -907,6 +907,28 @@ def handoff_command(tool_call: "ToolCall") -> str:
 VALIDATION_REFUSED = "Validation error: "
 
 
+def _secret_refusal_told(tool_call: "ToolCall",
+                         tool_result: "ToolResult") -> str:
+    """What a person is told about a call the registry refused for naming one of
+    the assistant's own credential files: the action's kind and the credential
+    refusal, nothing of the call. Computed from the call's arguments alone, since
+    describing the act reads a write's target, and the target is the credential
+    file. A command that also carries a shell construct is told that after the
+    credential refusal, in run_command's own words: the screen that refused it
+    first before the credential screen came first told the person that much, and
+    they keep it."""
+    line = refusal_without_handoff(tool_call, tool_result)
+    if tool_call.name != "run_command":
+        return line
+    from intergen.tools.run_command import (_SHELL_CONSTRUCT_CHARS,
+                                            SHELL_CONSTRUCT_WORDS)
+    args = tool_call.arguments if isinstance(tool_call.arguments, dict) else {}
+    command = str(args.get("command", "") or "")
+    if not any(c in _SHELL_CONSTRUCT_CHARS for c in command):
+        return line
+    return f"{line} Separately, {SHELL_CONSTRUCT_WORDS}."
+
+
 def gate_refusal_message(tool_call: "ToolCall", tool_result: "ToolResult",
                          tool_obj: "BaseTool | None" = None) -> str:
     """What a person is told when the registry did NOT run a held/denied action.
@@ -934,7 +956,12 @@ def gate_refusal_message(tool_call: "ToolCall", tool_result: "ToolResult",
     check, the image gate's sentence. Code-owned words, so they are never a
     command to run; told in the classifier's line, or as the approval a person
     could not give here, they dropped what the person needs to mend it.
+
+    A CALL THAT NAMED A CREDENTIAL FILE is told the credential refusal from its
+    arguments alone (_secret_refusal_told), before any description of its act.
     """
+    if getattr(tool_result, "outcome", "") == "secret_refused":
+        return _secret_refusal_told(tool_call, tool_result)
     if getattr(tool_result, "blocked", False):
         return refusal_without_handoff(tool_call, tool_result)
     words = str(getattr(tool_result, "refusal", "") or "").strip()
@@ -1761,6 +1788,83 @@ class ToolRegistry:
 
         tool = self._tools.get(tool_name)
         external_handler = self._external_handlers.get(tool_name)
+
+        # DIRECT ARGUMENT REFERENCES ARE SCREENED HERE. This check can reject a
+        # canonical textual reference before review or execution, but it does not
+        # prove which files a tool will open and must not be described as
+        # covering every tool or the whole argument structure.
+        #
+        # intergen/dispatch_token.py justifies keeping the per-install signing key
+        # in a mode-0600 file on the ground that prompt injection "can only make
+        # the LLM emit a ToolCall -- it cannot read the key file". A ToolCall can
+        # read any file this account can read, and the key is owned by this
+        # account, so that sentence held only as an intention. What makes it a
+        # property of the code, for the three consumers that open a caller's
+        # path, is the boundary in them, which decides on the file that opened;
+        # this screen is defence in depth in front of it. A tool that runs as its
+        # own process, run_command's child or an MCP server, opens the file
+        # itself, outside that boundary; it starts behind the process boundary in
+        # intergen/tool_process.py instead, where the files are inaccessible to
+        # it, and this screen is defence in depth in front of that one too.
+        #
+        # This screen is HERE, at the one place every tool call passes, so a
+        # direct textual reference is rejected before review or execution and a
+        # tool added tomorrow inherits that much without its author knowing the
+        # screen exists. It is not the boundary: it cannot establish which file a
+        # tool will open, and the three consumers that open a caller's path
+        # decide that on the object they opened. What it asks of a string is
+        # whether the value is a path to one of these files, and for a parameter
+        # a tool declares as a command line, whether any word of the command is;
+        # a string a tool will never hand to a process opens nothing.
+        #
+        # It lands before the review path on purpose. A person must never be shown
+        # an approval modal for reading the key that makes approvals verifiable:
+        # the whole point of the key is that root can tell a human approval from an
+        # injected one, so an approval prompt for it is a question that should not
+        # be asked.
+        #
+        # IT COMES FIRST, BEFORE EVERY OTHER REFUSAL (2026-11-04). A call that
+        # names one of these files is refused as that, whatever else it carries.
+        # Placed after the tool's own checks, it lost every call one of them
+        # refused first: a command naming the panel token that also held a
+        # shell construct or an unbalanced quote, arguments the tool refuses, a
+        # write the never-list blocks, a tool there is none of, a search the
+        # person did not ask for. The record said shell_refused or
+        # invalid_arguments and the person was told the lesser reason. Here no
+        # tool code (validation, the safety tier, the act's description, which
+        # reads a write's target) and no gate reads such a call: it is recorded
+        # as every refusal before the gate is, under the provenance the gate
+        # gives, and the person is told it (gate_refusal_message).
+        secret_reason = _names_an_install_secret(
+            arguments,
+            tool.command_line_parameters if tool is not None else (),
+        )
+        if secret_reason is not None:
+            if tool is not None or external_handler is not None:
+                # Counted in the usage tally as it was when this screen came
+                # after it: a refused call of a real tool is still a call of it.
+                self._tool_call_counts[tool_name] = (
+                    self._tool_call_counts.get(tool_name, 0) + 1)
+            refusal = (
+                "Tool call refused: the arguments name "
+                f"{secret_reason}. The assistant does not read its own "
+                "credential files, and no approval can authorise it to."
+            )
+            self._audit_log_refusal(
+                call, ingress_tracker, refusal,
+                source_attribution=source_attribution,
+                excerpt=excerpt,
+            )
+            return ToolResult(
+                call_id=call.call_id,
+                name=tool_name,
+                content=refusal,
+                success=False,
+                executed=False,
+                outcome="secret_refused",
+                effective_provenance=_effective_before_gate(
+                    call, ingress_tracker).value,
+            )
         # A call refused here, at validation or at the BLOCKED tier below,
         # returns before the gate is consulted; RFC §9 records every tool call,
         # so each of these refusals is recorded like the gate's own reject
@@ -1857,16 +1961,10 @@ class ToolRegistry:
                     f"{exc}), so it was not proposed", True,
                     "the call could not be described, so it was not proposed",
                     "gate_rejected")
-            # A path in the assistant's own /tmp is refused here, but a call that
-            # also names one of the install's own secret files goes on to the
-            # screen below, which refuses it as that before any card: it is told
-            # and recorded as reaching for a credential file, as it was before
-            # the /tmp refusal existed.
-            reaching_for_a_secret = (
-                act.kind == "private_tmp"
-                and _names_an_install_secret(
-                    arguments, tool.command_line_parameters) is not None)
-            if act.refusal and not reaching_for_a_secret:
+            # A call that also names one of the install's own secret files
+            # never reaches this point: the screen at the head of this method
+            # refused it as that, a path in the assistant's own /tmp included.
+            if act.refusal:
                 self._audit_log_refusal(
                     call, ingress_tracker,
                     f"Refused before review: {act.refusal}",
@@ -1949,67 +2047,6 @@ class ToolRegistry:
                 success=False,
                 executed=False,
                 outcome=SEARCH_NOT_ASKED,
-                effective_provenance=decision.effective_provenance.value,
-            )
-
-        # DIRECT ARGUMENT REFERENCES ARE SCREENED HERE. This check can reject a
-        # canonical textual reference before review or execution, but it does not
-        # prove which files a tool will open and must not be described as
-        # covering every tool or the whole argument structure.
-        #
-        # intergen/dispatch_token.py justifies keeping the per-install signing key
-        # in a mode-0600 file on the ground that prompt injection "can only make
-        # the LLM emit a ToolCall -- it cannot read the key file". A ToolCall can
-        # read any file this account can read, and the key is owned by this
-        # account, so that sentence held only as an intention. What makes it a
-        # property of the code, for the three consumers that open a caller's
-        # path, is the boundary in them, which decides on the file that opened;
-        # this screen is defence in depth in front of it. A tool that runs as its
-        # own process, run_command's child or an MCP server, opens the file
-        # itself, outside that boundary; it starts behind the process boundary in
-        # intergen/tool_process.py instead, where the files are inaccessible to
-        # it, and this screen is defence in depth in front of that one too.
-        #
-        # This screen is HERE, at the one place every tool call passes, so a
-        # direct textual reference is rejected before review or execution and a
-        # tool added tomorrow inherits that much without its author knowing the
-        # screen exists. It is not the boundary: it cannot establish which file a
-        # tool will open, and the three consumers that open a caller's path
-        # decide that on the object they opened. What it asks of a string is
-        # whether the value is a path to one of these files, and for a parameter
-        # a tool declares as a command line, whether any word of the command is;
-        # a string a tool will never hand to a process opens nothing.
-        #
-        # It lands before the review path on purpose. A person must never be shown
-        # an approval modal for reading the key that makes approvals verifiable:
-        # the whole point of the key is that root can tell a human approval from an
-        # injected one, so an approval prompt for it is a question that should not
-        # be asked.
-        secret_reason = _names_an_install_secret(
-            arguments,
-            tool.command_line_parameters if tool is not None else (),
-        )
-        if secret_reason is not None:
-            refusal = (
-                "Tool call refused: the arguments name "
-                f"{secret_reason}. The assistant does not read its own "
-                "credential files, and no approval can authorise it to."
-            )
-            self._audit_log_decision(
-                call, decision, ingress_tracker,
-                user_outcome="denied",
-                exit_code=1,
-                result_summary=refusal,
-                source_attribution=source_attribution,
-                excerpt=excerpt,
-            )
-            return ToolResult(
-                call_id=call.call_id,
-                name=tool_name,
-                content=refusal,
-                success=False,
-                executed=False,
-                outcome="secret_refused",
                 effective_provenance=decision.effective_provenance.value,
             )
 
