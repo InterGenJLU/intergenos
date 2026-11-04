@@ -5101,16 +5101,26 @@ _PURPOSE_COMMAND = (
     r"`?" + _TOOL_NAME + r"(" + _PURPOSE_OPTION + r"(?:[ \t]+"
     + _PURPOSE_NOT_FRAME + r"[a-z][a-z0-9-]*" + _PURPOSE_OPTION + r"){0,2})`?"
     r"(?![\w/\-(*'’]|\.[\w/])")
+# The space between the words of a purpose frame: a line may wrap inside one,
+# but a blank line ends the paragraph the frame stands in. Read across one,
+# "pkm can" on a line of its own took the next paragraph's "Run pkm can." as
+# its purpose, a claim neither paragraph makes.
+_PURPOSE_GAP = r"(?:[^\S\n]+(?:\n[^\S\n]*)?|\n[^\S\n]*)"
 _PURPOSE_AFTER_RE = re.compile(
-    r"\b(?:use|run|try|using|with|via)\s+(?:the\s+)?" + _PURPOSE_COMMAND
-    + r"(?:\s+" + _BARE_COMMAND_NOUN + r")?\s+(?:to|for)\s+", re.IGNORECASE)
+    r"\b(?:use|run|try|using|with|via)" + _PURPOSE_GAP + r"(?:the" + _PURPOSE_GAP
+    + r")?" + _PURPOSE_COMMAND + r"(?:" + _PURPOSE_GAP + _BARE_COMMAND_NOUN + r")?"
+    + _PURPOSE_GAP + r"(?:to|for)" + _PURPOSE_GAP, re.IGNORECASE)
 _PURPOSE_CAN_RE = re.compile(
-    r"(?<![\w-])" + _PURPOSE_COMMAND + r"(?:\s+" + _BARE_COMMAND_NOUN + r")?"
-    r"\s+(?:can\s+be\s+used\s+to|can|lets\s+you|allows\s+you\s+to|helps\s+you|"
-    r"is\s+used\s+to)\s+", re.IGNORECASE)
+    r"(?<![\w-])" + _PURPOSE_COMMAND + r"(?:" + _PURPOSE_GAP + _BARE_COMMAND_NOUN
+    + r")?" + _PURPOSE_GAP + r"(?:can" + _PURPOSE_GAP + r"be" + _PURPOSE_GAP + r"used"
+    + _PURPOSE_GAP + r"to|can|lets" + _PURPOSE_GAP + r"you|allows" + _PURPOSE_GAP
+    + r"you" + _PURPOSE_GAP + r"to|helps" + _PURPOSE_GAP + r"you|is" + _PURPOSE_GAP
+    + r"used" + _PURPOSE_GAP + r"to)" + _PURPOSE_GAP, re.IGNORECASE)
 _PURPOSE_FRONTED_RE = re.compile(
-    r"\bto\s+([^,.;:!?\n`]{3,80}),\s+(?:you\s+can\s+|just\s+|simply\s+)?"
-    r"(?:use|run|try)\s+(?:the\s+)?" + _PURPOSE_COMMAND, re.IGNORECASE)
+    r"\bto" + _PURPOSE_GAP + r"([^,.;:!?\n`]{3,80})," + _PURPOSE_GAP + r"(?:you"
+    + _PURPOSE_GAP + r"can" + _PURPOSE_GAP + r"|just" + _PURPOSE_GAP + r"|simply"
+    + _PURPOSE_GAP + r")?(?:use|run|try)" + _PURPOSE_GAP + r"(?:the" + _PURPOSE_GAP
+    + r")?" + _PURPOSE_COMMAND, re.IGNORECASE)
 _PURPOSE_END_RE = re.compile(r"[.!?;:\n(]|,\s|\s[—–]\s")
 # The package words pkm's subcommands act on, beyond the registry phrase's own.
 # An archive is the file a package comes in (`pkm install --archive`,
