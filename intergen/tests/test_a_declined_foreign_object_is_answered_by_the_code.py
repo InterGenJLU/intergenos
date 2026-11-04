@@ -235,8 +235,10 @@ class AnyOtherPlaceIsToldItIsNotThisMachinesToRead(_Elsewhere):
                     result = self._asked_once(question)
                     self.assertEqual(self.asked, [])
                     self.assertEqual(result.text,
-                                     "This is this machine's clock; I read another place's only when the time zone "
-                                     f"database names it: {value}")
+                                     ("This is this machine's clock; I read another place's only when the time zone "
+                                      f"database names it: {value}") if place.split()[0] in ("for", "without") else
+                                     ("This is this machine's clock; I couldn't resolve "
+                                      + repr(place.split(" ", 1)[1]) + f" in the time zone database: {value}"))
 
     def test_a_question_whose_reading_here_needs_the_model(self) -> None:
         # The table reads the devices, and no template renders the listing: the

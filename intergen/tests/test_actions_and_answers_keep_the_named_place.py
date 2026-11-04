@@ -37,8 +37,8 @@ class PlaceActions(_Elsewhere):
                          "This machine's hostname is box.")
         result = self._asked_once("what time is it on that server?")
         self.assertEqual(result.text,
-                         "This is this machine's clock; I read another place's only when the time zone "
-                         "database names it: It's currently 2:50 PM CST.")
+                         "This is this machine's clock; I couldn't resolve 'that server' "
+                         "in the time zone database: It's currently 2:50 PM CST.")
 
     def test_the_keyword_read_keeps_its_raw_output(self):
         router = self._router()

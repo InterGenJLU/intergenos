@@ -6769,6 +6769,13 @@ class ConversationRouter(RouterInterface):
         text = ("This is this machine's clock; I read another place's only when the "
                 "time zone database names it: " if clock else
                 "This is this machine's answer; I didn't look anywhere else: ")
+        if clock and place.split()[0] not in ("for", "without"):
+            from intergen.intents import _place_phrase
+            span = _place_phrase(user_input)
+            original = user_input[span[1]:span[2]].strip(" ,?!") if span else place
+            name = original.split(" ", 1)[1] if " " in original else original
+            text = ("This is this machine's clock; I couldn't resolve " + repr(name)
+                    + " in the time zone database: ")
         return (text + own[0],
                 own[1] or AnswerLinkage(kind="code", renderer="another_place"))
 

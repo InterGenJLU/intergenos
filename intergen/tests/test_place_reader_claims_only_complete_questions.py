@@ -96,3 +96,10 @@ class PlaceQuestions(_Elsewhere):
                 self.assertTrue(result.text.startswith(("This is this machine's answer;",
                                                        "This is this machine's clock;")), result.text)
                 self.assertTrue(self.dispatched, result.text)
+
+    def test_an_unresolved_clock_names_the_place_and_the_clock_scope(self):
+        result = self._asked_once("what time is it in the United States of America?")
+        self.assertEqual(result.text,
+                         "This is this machine's clock; I couldn't resolve 'the United States of America' "
+                         "in the time zone database: It's currently 2:50 PM CST.")
+        self.assertEqual(self.asked, [])
