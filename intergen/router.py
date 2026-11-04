@@ -45,8 +45,8 @@ from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analyze_query,
                                  DecomposedQuery, turn_forbids_tools)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
-                              another_place_named, own_account_arm,
-                              without_another_place)
+                              another_place_named, names_another_machine,
+                              own_account_arm, without_another_place)
 from intergen.memory import (MemoryManager, _FORGET_DECLINED, fact_cache_text,
                              fact_key)
 from intergen.interfaces.router import RouterInterface
@@ -6701,6 +6701,18 @@ class ConversationRouter(RouterInterface):
         if place is None or own_account_arm(user_input) is not None:
             return None
         here_q = without_another_place(user_input) or ""
+        if own_account_arm(here_q) is not None:
+            # The person's own account asked of another machine: not this
+            # machine's to read, and this machine's account is not read for it
+            # (_this_machines_read); the code says so, never a yes or a no.
+            # Asked of any other place, it goes on as before.
+            if not names_another_machine(place):
+                return None
+            text, linkage = self._another_place_answer(
+                user_input, place, None, lambda: None)
+            self._append_history(user_input, text)
+            return RouteResult(text=text, source=source, handled=True,
+                               answer_linkage=linkage)
         read = self._this_machines_read(tool_name, here_q)
         if read is None:
             return None

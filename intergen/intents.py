@@ -197,6 +197,34 @@ def _own_account_pattern() -> str:
 
 
 OWN_ACCOUNT_PATTERN = _own_account_pattern()
+
+# THE OWN ACCOUNT ASKED OF ANOTHER MACHINE ("do I have root on that server?",
+# "what groups am I in on my other laptop?"). This machine's account database
+# is not read for it (router._this_machines_read), and no arm claims it, so it
+# went to the model, which answered about a machine it cannot see ("No — I run
+# as your user and get elevated only through the system's own authorization
+# step.", 2026-11-03). The keyword gate claims it by this pattern, an arm and a
+# closing phrase whose last word is a machine, and the code answers that it is
+# not this machine's to read (router._another_place_read), never a yes or a
+# no. Which phrases name this machine is another_place_named's to say ("on my
+# laptop" does): the pattern only claims, and the answer reads the place.
+OTHER_MACHINE_WORDS = (
+    "server", "servers", "machine", "machines", "computer", "computers", "pc",
+    "pcs", "box", "boxes", "host", "hosts", "laptop", "laptops", "desktop",
+    "desktops", "workstation", "workstations", "vm", "vms", "container",
+    "containers", "phone", "router", "device", "devices")
+OWN_ACCOUNT_ELSEWHERE_PATTERN = (
+    _own_account_pattern().replace(
+        r")(?:\s*,?\s+(?:",
+        r")\s+(?:on|in|at|of|from)\s+(?:[\w'-]+\s+){0,4}?(?:"
+        + "|".join(OTHER_MACHINE_WORDS) + r")(?:\s*,?\s+(?:", 1))
+
+
+def names_another_machine(place: str | None) -> bool:
+    """Whether ``place``, a closing phrase another_place_named read as another
+    place, names another machine: its last word is a machine's."""
+    words = (place or "").lower().rstrip("?.!").split()
+    return bool(words) and words[-1] in OTHER_MACHINE_WORDS
 _OWN_ACCOUNT_RE = re.compile(OWN_ACCOUNT_PATTERN, re.IGNORECASE)
 
 
@@ -1125,6 +1153,7 @@ def _register_system_info(matcher: SemanticMatcher) -> None:
             # their name. Without it, "what groups am I in?" was answered by the
             # explain gate with the how-to for account tasks, and read nothing.
             OWN_ACCOUNT_PATTERN,
+            OWN_ACCOUNT_ELSEWHERE_PATTERN,
         ],
         tool_name="run_command",
     )

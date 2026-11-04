@@ -361,6 +361,11 @@ LEAD_OR_CLOSING = (
     ("what's my login name right now?", "user"), ("what user am I right now?", "user"),
     ("who am I right now?", "user"),
 )
+#: Phrases naming another machine, each said back to the person.
+ANOTHER_MACHINE = (("on that server", "on that server"),
+                   ("on my other laptop", "on your other laptop"),
+                   ("on the remote host", "on the remote host"),
+                   ("on my server", "on your server"))
 
 
 class ALeadOrAClosingWordLeavesTheArmItsQuestion(_Turns):
@@ -377,6 +382,23 @@ class ALeadOrAClosingWordLeavesTheArmItsQuestion(_Turns):
             with self.subTest(question=question):
                 read = _arm(question)
                 self.assertEqual(read and read[0], arm)
+
+
+class TheOwnAccountAskedOfAnotherMachine(_Turns):
+    """Not this machine's to read: the code says so, never a yes or a no, and
+    this machine's account database is not read for it."""
+
+    def test_each_shape_is_answered_as_not_this_machines_to_read(self) -> None:
+        for shape, _arm_asked in SHAPES:
+            for place, said in ANOTHER_MACHINE:
+                question = f"{shape} {place}?"
+                with self.subTest(question=question):
+                    result = self._cell(question)
+                    self.assertEqual(
+                        (result.text, self.dispatched, self.asked),
+                        (f"I can only read this machine, so I can't tell you that "
+                         f"{said}.", [], []))
+
 
 class TheTemplateAnswersOnlyTheDatabasesRecord(unittest.TestCase):
 

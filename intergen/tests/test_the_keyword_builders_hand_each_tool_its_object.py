@@ -194,6 +194,7 @@ ROWS = (
      "systemd-analyze time"),
     ("system_info", "what groups am I in", "command",
      f"id {pwd.getpwuid(os.getuid()).pw_name}"),
+    ("system_info", "what groups am I in on that server", "command", ""),
 )
 _TOOL_OF_INTENT = {"system_info": "run_command"}
 
@@ -222,6 +223,9 @@ REMAINDER = {
     # The route's code-owned IP answer serves an IP ask before this stage
     # (router._IP_QUERY_RE: a composite of several reads, never one command).
     "what's my local ip address": "UNRESOLVED",
+    # The own account asked of another machine: the code answers that it is
+    # not this machine's to read (router._another_place_read), no command run.
+    "what groups am I in on that server": "ANSWERED",
 }
 
 # The installed applications the launch requests are matched against: the
