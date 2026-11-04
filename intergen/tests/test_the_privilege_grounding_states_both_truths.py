@@ -17,6 +17,7 @@ states both truths, the first while sudo is installed, read from this machine.
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from intergen import capability_registry, persona
@@ -28,6 +29,37 @@ def _installed(value=True):
 
 
 class TheGuardStatesBothTruths(unittest.TestCase):
+
+    def guard(self):
+        with _installed():
+            return capability_registry.build_system_capability_guard()
+
+    def test_the_default_password_is_the_invoking_users_own(self):
+        self.assertIn("normally asks for the invoking user's own password", self.guard())
+
+    def test_successful_authentication_has_a_per_terminal_timeout(self):
+        guard = self.guard()
+        self.assertIn("Successful authentication is cached for about five minutes "
+                      "per terminal by default", guard)
+        self.assertIn("sudoers can change that timeout", guard)
+
+    def test_wheel_membership_does_not_remove_the_password_prompt(self):
+        self.assertIn("Wheel membership alone does not remove the password prompt",
+                      self.guard())
+
+    def test_passwordless_sudo_requires_an_explicit_rule_edited_with_visudo(self):
+        self.assertIn("Passwordless sudo needs an explicit `NOPASSWD` rule, "
+                      "which an administrator configures with `visudo`", self.guard())
+
+    def test_the_shipped_recipe_keeps_the_authenticated_wheel_default(self):
+        recipe = (Path(__file__).resolve().parents[2]
+                  / "packages/core/sudo/build.sh").read_text()
+        active = "\n".join(line for line in recipe.splitlines()
+                           if not line.lstrip().startswith("#"))
+        self.assertIn("%wheel ALL=(ALL) ALL\n", active)
+        for override in ("NOPASSWD", "timestamp_timeout", "timestamp_type",
+                         "rootpw", "targetpw", "runaspw", "--with-timeout"):
+            self.assertNotIn(override, active, override)
 
     def test_the_first_truth_sudo_is_installed_for_a_wheel_member_in_a_terminal(self):
         with _installed():
