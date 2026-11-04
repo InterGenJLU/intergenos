@@ -190,10 +190,24 @@ def _serialized_fields(kind: str) -> frozenset[str]:
 
 _DEFAULT_KIND = next(f.default for f in fields(AuditRecord) if f.name == "kind")
 
+
+def _serialized_when_holding_values(kind: str) -> frozenset[str]:
+    """Fields serialized for a row of ``kind`` whose every field holds a value.
+
+    A field the writer serializes only when it holds a value (a served turn's
+    turn_id) is serialized here for every kind, so it never reads as a field of
+    another kind; only the kind itself decides what is left out.
+    """
+    values = {f.name: f"value of {f.name}" for f in fields(AuditRecord) if f.name != "kind"}
+    return frozenset(AuditRecord(**values, kind=kind).to_jsonl_dict())
+
+
 # Fields the writer serializes only beside a kind other than the default one, so a
-# row that carries one of them without a kind has lost its kind field.
-_KIND_FIELDS = (frozenset(f.name for f in fields(AuditRecord))
-                - _serialized_fields(_DEFAULT_KIND))
+# row that carries one of them without a kind has lost its kind field. A field that
+# is serialized only when it holds a value is not one of them: a row carrying it, or
+# leaving it out, is a row as the writer writes it.
+_KIND_FIELDS = (_serialized_when_holding_values("a kind other than " + _DEFAULT_KIND)
+                - _serialized_when_holding_values(_DEFAULT_KIND))
 
 
 def _missing_serialized_field(row: dict) -> bool:

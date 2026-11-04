@@ -303,6 +303,48 @@ class EveryFieldTheWriterSerializesIsChecked(unittest.TestCase):
         reading = audit_log.read_integrity(self.path)
         self.assertFalse(reading.damaged, reading.report())
 
+    def _value_conditional_dispatch_fields(self) -> list[str]:
+        """The fields a dispatch row serializes only when they hold a value, read
+        from the writer: what a row with every field holding a value serializes
+        beyond a row whose optional fields are empty."""
+        empty = a_record()
+        holding = {name: f"value of {name}" for name, value in vars(empty).items()
+                   if name != "kind" and value in ("", 0, None, [])}
+        return sorted(set(a_record(**holding).to_jsonl_dict()) - set(empty.to_jsonl_dict()))
+
+    def test_a_field_written_only_when_it_holds_a_value_is_no_damage_present_or_absent(self):
+        """A dispatch row written inside a served turn carries its turn's identifier;
+        one written outside a turn leaves it out. Neither is damage: every such
+        field present, and each one absent, reads NO DETECTABLE DAMAGE."""
+        conditional = self._value_conditional_dispatch_fields()
+        self.assertIn("turn_id", conditional)
+        holding = {name: f"value of {name}" for name in conditional}
+        rows = [("every one present", a_record(**holding).to_jsonl_dict())]
+        for name in conditional:
+            row = a_record(**holding).to_jsonl_dict()
+            del row[name]
+            rows.append((f"{name} absent", row))
+        for label, row in rows:
+            with self.subTest(row=label):
+                self.path.write_text(json.dumps(row, separators=(",", ":")) + "\n",
+                                     encoding="utf-8")
+                reading = audit_log.read_integrity(self.path)
+                self.assertFalse(reading.damaged, reading.report())
+                self.assertEqual(reading.incomplete_rows, [])
+                self.assertTrue(reading.verdict.startswith("NO DETECTABLE DAMAGE"),
+                                reading.verdict)
+
+    def test_a_governance_row_that_lost_its_kind_is_still_damage(self):
+        """The control: a field written only beside another kind, found on a row
+        with no kind, still means the row lost its kind field."""
+        row = a_record(kind="governance_decision", event_type="tier_change",
+                       details={"from": 1, "to": 2}).to_jsonl_dict()
+        del row["kind"]
+        self.path.write_text(json.dumps(row, separators=(",", ":")) + "\n", encoding="utf-8")
+        reading = audit_log.read_integrity(self.path)
+        self.assertTrue(reading.damaged, reading.report())
+        self.assertEqual(reading.incomplete_rows, [1])
+
 
 class ConcurrentAppendsInReversedEventTimeOrder(unittest.TestCase):
     """Two valid appends whose event times are reversed in the file.
