@@ -273,6 +273,83 @@ def _refuse(request, *args, **kwargs):
 urllib.request.urlopen = _refuse
 
 
+# A LAUNCH THAT READS AS NOT STARTED IS A CASE THAT SAYS SO.
+#
+# tool_process.read_launch_report tells a start the manager refused from a
+# command that ran by the start line systemd-run writes once the manager has
+# accepted the service: a launch whose report has no such line reads as not
+# started. A stand-in for systemd-run that answers without that line therefore
+# makes every launch of its case read as a refused start, and the case passes or
+# fails for a reason it does not state. Measured 2026-11-04 over this directory:
+# nine cases read a launch as not started, and each of them models a start the
+# manager refuses on purpose.
+#
+# So a not-started read fails its case at the moment it is made, unless the case
+# is marked `models_a_refused_start` (pytest.ini): the visible act of a case that
+# models the manager refusing the start. The mark is a claim the run checks as
+# well: a marked case none of whose launches reads as not started fails too, so
+# a mark cannot outlive the refusal it names. What is judged is the helper's own
+# answer, never a match on the report's text; a case that replaces the helper is
+# answered by its replacement, and a read made while no case of this directory
+# runs is not this directory's to judge. Raised as a BaseException for the
+# reason the model-server boundary above is: ToolRegistry.execute wraps a tool's
+# execution in `except Exception` and answers with a failed result, which a case
+# that expects a refusal would pass with.
+REFUSED_START_MARKER = "models_a_refused_start"
+
+# The not-started reads of the running case, counted by the hook below.
+_NOT_STARTED_READS = {"count": 0}
+
+
+class ALaunchReadAsNotStartedInACaseThatDoesNotSaySo(BaseException):
+    """Deliberately not an Exception — see the model-server boundary."""
+
+
+def _judged_launch_report(shipped):
+    def read_launch_report(stderr: str, unit: str) -> tuple[bool, str]:
+        answer = shipped(stderr, unit)
+        item = _RUNNING["item"]
+        if answer[0] or item is None:
+            return answer
+        _NOT_STARTED_READS["count"] += 1
+        if item.get_closest_marker(REFUSED_START_MARKER) is None:
+            raise ALaunchReadAsNotStartedInACaseThatDoesNotSaySo(
+                f"{item.nodeid} read the launch of {unit} as not started: its "
+                f"report has no start line. A stand-in for systemd-run answers "
+                f"a start the manager accepted with that line "
+                f"(tool_process_fixture.systemd_run_answer); a case that models "
+                f"the manager refusing the start is marked "
+                f"{REFUSED_START_MARKER}. See intergen/tests/conftest.py.")
+        return answer
+
+    return read_launch_report
+
+
+def _judge_the_launch_report() -> None:
+    """The judged read in place of the shipped one, for the whole run.
+
+    Imported here rather than at the top of this file, so the per-user floor
+    above is set before any module of the product is."""
+    from intergen import tool_process
+    tool_process.read_launch_report = _judged_launch_report(
+        tool_process.read_launch_report)
+
+
+_judge_the_launch_report()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    """A case marked as modelling a refused start must read one."""
+    result = yield
+    if (item.get_closest_marker(REFUSED_START_MARKER) is not None
+            and not _NOT_STARTED_READS["count"]):
+        raise ALaunchReadAsNotStartedInACaseThatDoesNotSaySo(
+            f"{item.nodeid} is marked {REFUSED_START_MARKER}, and none of its "
+            f"launches read as not started. See intergen/tests/conftest.py.")
+    return result
+
+
 def pytest_runtest_setup(item):
     """Arm the boundary for this case before anything of it is set up.
 
@@ -281,6 +358,7 @@ def pytest_runtest_setup(item):
     rather than escaping the way it did while this was a per-case fixture.
     """
     _RUNNING["item"] = item
+    _NOT_STARTED_READS["count"] = 0
 
 
 def pytest_runtest_logfinish(nodeid, location):
