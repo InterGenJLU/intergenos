@@ -159,6 +159,138 @@ def own_account_arm(text: str) -> tuple[str, str | None] | None:
     arm = next(arm for arm, _shapes in OWN_ACCOUNT_ARMS if m.group(arm) is not None)
     return arm, m.group("group_name") if arm == "named_group" else None
 
+
+# A QUESTION ABOUT ANOTHER PLACE. The tables and templates that answer with a
+# reading of this machine and no model between them (the direct answers, the
+# address answer, the command selector and the system-information templates)
+# found their question by its words wherever the words stood, so a sentence
+# about another place was answered with this machine's value: "how much disk
+# space do I have on github?" was told this machine's disk, and "what time is
+# it in Tokyo?" this machine's clock.
+#
+# The place is the phrase that closes the sentence, as with the account arms
+# above: a preposition and at most five words after it, read after the words
+# of when ("now", "right now", "today", "at the moment"), of this place
+# ("here") and of courtesy ("please", "for me"), and after a phrase that names
+# no place at all ("in total", "in gb", "in human-readable form", "for a
+# while"). The phrase names this machine when its words are
+#   - "here", or a path ("/", "/home", "~/Downloads");
+#   - a part of a machine (a disk, a drive, a partition, a folder, the root
+#     filesystem, the memory, the wifi, a port, the time zone), whatever its
+#     determiner: "that folder" is a folder of this machine;
+#   - a machine, its network or its home folder (machine, computer, pc, box,
+#     system, workstation, laptop, desktop, network, home) with "my", "the"
+#     or "our" and nothing between: "my computer", "the network", "in my
+#     home", but not "my other computer", "my work laptop", "my home network"
+#     or "at home";
+#   - anything at all after "this" or "these": "this laptop", "this vm".
+# A part that belongs to something ("my server's disk") is read as what it
+# belongs to. Anything else names another place: another machine ("that
+# server", "a vm", "my phone", "my work laptop"), a service ("github", "aws"), a
+# place ("home", "work", "tokyo"), a program ("a shell script"), a purpose
+# ("scripting"). A sentence that closes on no such phrase names no place: it
+# is a question about this machine, and the reading answers it.
+_PLACE_PREPOSITIONS = frozenset(
+    "on in at from for of without inside within across over via through under".split())
+_PLACE_WORD_RE = re.compile(r"[\w'./~%+-]+")
+# Closing words that say when, say here, or ask politely: none names another
+# place.
+_PLACE_CLOSING_WORDS = (
+    ("right", "here"), ("here",), ("right", "now"), ("now",), ("today",),
+    ("currently",), ("at", "the", "moment"),
+    ("at", "this", "moment"), ("at", "present"), ("please",), ("thanks",),
+    ("thank", "you"), ("for", "me"), ("already",), ("again",), ("exactly",),
+    ("precisely",), ("roughly",), ("approximately",), ("too",), ("as", "well"),
+)
+# The words of a clause, never of the noun phrase a preposition governs: a
+# preposition followed by one of these ("what time of day is it") closes no
+# place.
+_NOT_IN_A_PLACE_PHRASE = frozenset(
+    "i you we they he she is are am was were be been being do does did have "
+    "has had can could will would should may might must what which who how "
+    "why when where if there i'm it's that's what's".split())
+# Phrases after a preposition that name no place: a quantity or its unit, a
+# form of the answer, a span of time, the person, a referent.
+_NO_PLACE_PHRASES = frozenset({
+    "total", "gb", "gib", "mb", "mib", "tb", "tib", "kb", "kib", "bytes",
+    "megabytes", "gigabytes", "terabytes", "percent", "percentage", "%",
+    "human-readable form", "human-readable format", "human readable form",
+    "human readable format", "human-readable", "short", "detail", "details",
+    "general", "summary", "a word", "a nutshell", "plain english", "english",
+    "words", "numbers", "a list", "a table", "one line", "a sentence", "use",
+    "me", "us", "it", "them", "day", "the day", "a glance", "long", "so long",
+    "a while", "ages", "a long time", "seconds", "minutes", "hours", "days",
+})
+# The parts of a machine: a phrase whose last word is one of these names a
+# part of this machine, whatever determines it.
+_MACHINE_PARTS = frozenset(
+    "disk disks drive drives ssd ssds hdd hdds nvme partition partitions "
+    "filesystem filesystems fs root volume volumes mount mounts mountpoint "
+    "folder folders directory directories dir dirs memory ram swap space "
+    "storage cpu cpus processor processors core cores gpu gpus wifi wi-fi "
+    "ethernet interface interfaces battery port ports clock timezone zone "
+    "screen display kernel".split())
+_MACHINES = frozenset(
+    "machine computer pc box system workstation laptop desktop network home".split())
+_MACHINE_DETERMINERS = frozenset(("my", "the", "our"))
+
+
+def _without_closing_words(words: list[str]) -> list[str]:
+    stripped = True
+    while stripped and words:
+        stripped = False
+        for closing in _PLACE_CLOSING_WORDS:
+            if tuple(words[-len(closing):]) == closing:
+                words = words[:-len(closing)]
+                stripped = True
+                break
+    return words
+
+
+def _phrase_names_this_machine(phrase: list[str]) -> bool:
+    for i, word in enumerate(phrase[:-1]):
+        if word.endswith("'s") and word not in ("it's", "that's", "what's"):
+            # "my server's disk" is a part of what it belongs to.
+            return _phrase_names_this_machine(phrase[:i] + [word[:-2]])
+    if phrase == ["here"] or phrase[0] in ("this", "these"):
+        return True
+    if len(phrase) == 1 and phrase[0][:1] in ("/", "~"):
+        return True
+    head = next((w for w in reversed(phrase) if not w.replace(".", "").isdigit()), "")
+    if head in _MACHINE_PARTS:
+        return True
+    return (head in _MACHINES and len(phrase) == 2
+            and phrase[0] in _MACHINE_DETERMINERS)
+
+
+def another_place_named(text: str) -> str | None:
+    """The closing phrase of `text` when it names a place that is not this
+    machine ("on github", "at home", "in a shell script"), or None for a
+    sentence about this machine: one that closes on no place, on a phrase that
+    names none, or on this machine or one of its parts. The one reading of the
+    question's object for every table and template that answers with a
+    reading of this machine and no model between."""
+    # A word keeps the dots inside it ("google.com", "~/.config"), never the
+    # ones that close the sentence ("on my disk.", "on the disk...").
+    words = [w.rstrip(".") for w in _PLACE_WORD_RE.findall((text or "").lower())]
+    words = [w for w in words if w]
+    while True:
+        words = _without_closing_words(words)
+        start = next((i for i in range(len(words) - 1, max(len(words) - 7, -1), -1)
+                      if words[i] in _PLACE_PREPOSITIONS), None)
+        if start is None:
+            return None
+        phrase = words[start + 1:]
+        if not phrase or any(w in _NOT_IN_A_PLACE_PHRASE for w in phrase):
+            return None
+        joined = " ".join(phrase)
+        if joined in _NO_PLACE_PHRASES or all(w.replace(".", "").isdigit() for w in phrase):
+            words = words[:start]
+            continue
+        if _phrase_names_this_machine(phrase):
+            return None
+        return " ".join(words[start:])
+
 # THE -ING FORMS OF THE LEADING VERBS. Every pattern below reads a leading
 # verb in its base form, so "executing uname -r", "capturing the screen" and
 # "creating /tmp/x with hello" were claimed by no table and went on to the

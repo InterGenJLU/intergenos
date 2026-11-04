@@ -45,7 +45,7 @@ from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (analyze_query, DecomposedQuery,
                                  turn_forbids_tools)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
-                              own_account_arm)
+                              another_place_named, own_account_arm)
 from intergen.memory import (MemoryManager, _FORGET_DECLINED, fact_cache_text,
                              fact_key)
 from intergen.interfaces.router import RouterInterface
@@ -413,6 +413,10 @@ def _is_ip_query(user_input: str) -> bool:
     if _IP_HOWTO_LEADIN.search(user_input):
         return False
     if _IP_DEFINITIONAL_LEADIN.search(user_input):
+        return False
+    # This machine's addresses are not the answer to a question about another
+    # place's ("what's my ip on that server?").
+    if another_place_named(user_input) is not None:
         return False
     return any(p.search(user_input) for p in _IP_QUERY_RE)
 
@@ -6083,8 +6087,19 @@ class ConversationRouter(RouterInterface):
         command carries NO user text and runs through the safety-gated run_command
         path; a probe whose tool is not on this box (or that returns nothing) DECLINES
         (returns None) rather than claim a value it could not read — the honest,
-        security-first default. Battery reads sysfs directly (no shell)."""
+        security-first default. Battery reads sysfs directly (no shell).
+
+        A question that names another place ("what time is it in Tokyo?",
+        "how much disk space do I have on github?") is not answered with a
+        reading of this machine: the class declines it, and it goes where any
+        other sentence goes (intents.another_place_named)."""
         text = user_input or ""
+        place = another_place_named(text)
+        if place is not None:
+            glass.emit("decision", "direct_answer", detail={
+                "class": "local", "verdict": "declined_another_place",
+                "place": place})
+            return None
         if _DA_BATTERY_RE.search(text):
             state = self._read_battery_state()
             if state == "no-battery":
@@ -6177,7 +6192,8 @@ class ConversationRouter(RouterInterface):
         (intergen.disk_usage) over the root filesystem and the home, or over the
         one scope the question names. A probe that cannot run DECLINES (None)
         with the reason in the glass, never a guessed figure."""
-        if _DA_DISK_USAGE_NOT_RE.search(text):
+        if (_DA_DISK_USAGE_NOT_RE.search(text)
+                or another_place_named(text) is not None):
             glass.emit("decision", "direct_answer", detail={
                 "class": "local", "intent": "disk_usage",
                 "verdict": "declined_not_this_machine"})
@@ -11335,6 +11351,16 @@ class ConversationRouter(RouterInterface):
             if page is not None and not page[1] and not _web_search_snippets(output):
                 return f"The page returned no readable text; the link is {page[0]}"
 
+        # This machine's value is not the answer to a question about another
+        # place (intents.another_place_named), whatever read produced it: the
+        # state cache's polled hostname answered "what's my hostname on that
+        # server?" once the direct answer declined it (measured 2026-11-03). A
+        # question the account arms claim whole is theirs ("am I in the wheel
+        # group?" names a group, not a place).
+        if (own_account_arm(user_input) is None
+                and another_place_named(user_input) is not None):
+            return None
+
         # Provenance gate. Output that did NOT come from the shell executor can
         # only take the tool-agnostic templates; the system-info renderers below
         # would be reading a shape they were never written for.
@@ -11788,6 +11814,12 @@ class ConversationRouter(RouterInterface):
             if cmd is None:
                 return None
             return cmd if _readonly_command_available(cmd) else None
+
+        # A question that names another place ("how much disk space do I have
+        # on github?") builds no read of this machine (intents.
+        # another_place_named): the sentence goes on as one nothing here claims.
+        if another_place_named(lower) is not None:
+            return None
 
         # Every command here is ONE argv: run_command runs it with no shell and
         # refuses a pipe, a redirection, "&&" and the rest before anything runs,
