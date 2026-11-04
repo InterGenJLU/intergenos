@@ -1113,6 +1113,14 @@ _STATE_CACHE_SUBJECT_RE = re.compile("|".join(
     re.escape(kw) for kw in sorted(
         {kw for kws in _QUERY_TO_CACHE.values() for kw in kws},
         key=len, reverse=True)), re.IGNORECASE)
+# The keyword stage also carries bare inventory commands and system-health
+# nouns. These are subjects for the same sentence reader, not another reader.
+_READING_STAGE_SUBJECT_RE = re.compile(
+    "|".join(re.escape(word) for word in sorted(
+        set(_BARE_SYSTEM_COMMANDS) | set(_BARE_SYSTEM_COMMANDS.values()),
+        key=len, reverse=True))
+    + r"|system\s+(?:health|info|status)|" + _STATE_CACHE_SUBJECT_RE.pattern,
+    re.IGNORECASE)
 
 
 def _asks_about_state(sentence: str) -> bool:
@@ -3094,7 +3102,9 @@ _DA_DISK_COMPLAINT_RE = re.compile(
     + r"\s+(?:is\s+)?(?:almost|nearly|basically|getting|so)?\s*full\b"
     r"|something\s+is\s+" + _DA_USAGE_VERBS + r"\b"
     r"|(?:i(?:'?m|\s+am)|i\s+keep\s+running|my\s+(?:laptop|computer|machine)"
-    r"\s+says\s+it'?s)\s+out\s+of\s+(?:space|storage|room|disk)\b)", re.I)
+    r"\s+says\s+it'?s)\s+out\s+of\s+(?:space|storage|room|disk)\b"
+    r"|i\s+keep\s+getting\s+(?:a|the)\s+message\s+that\s+(?:my|the)\s+"
+    + _DA_DISK_NOUNS + r"\s+is\s+full\b)", re.I)
 
 
 def _disk_usage_question(text: str) -> str:
@@ -4191,8 +4201,39 @@ _DA_EXTERNAL_RE = re.compile(
     r"|\bnear\s+me\b|\baround\s+here\b",
     re.IGNORECASE)
 _DA_EXTERNAL_SUBJECT_RE = re.compile(
-    r"\b(?:weather|forecast|temperature|sunset|sunrise|daylight|store\s+hours)\b",
+    r"\b(?:(?:today'?s|tomorrow'?s|tonight'?s|local|current|next)\s+)?"
+    r"(?:weather|forecast|temperature|sunset|sunrise|daylight|store\s+hours)"
+    r"(?:\s+(?:in|for)\s+(?!(?:is|was|looks|seems|feels)\b)[\w.-]+)?\b"
+    r"|^(?:(?:cheapest|cheap|top\s+rated|nearest|good)\s+)?"
+    r"(?:restaurants?|gas|movie\s+showtimes|sushi\s+place|urgent\s+care"
+    r"|somewhere\s+good\s+to\s+eat)\s+(?:near\s+me|around\s+here)"
+    r"(?:\s+(?:today|tonight|tomorrow|open\s+late))?\s*[?.!]*$",
     re.IGNORECASE)
+_DA_EXTERNAL_REQUEST_RE = re.compile(
+    r"^(?:find|locate)\b"
+    r"|^i\s+really\s+(?:need|want)\s+to\s+know\b"
+    r"|^wen\s+(?:is|are|does|will)\b"
+    r"|^i'?m\s+(?:flying|travelling|traveling|going|heading)\b[^.!?]*"
+    r"\bwhat(?:'?s|\s+is)\s+(?:the\s+)?(?:weather|forecast)\b", re.I)
+
+
+def _external_question(text: str) -> str:
+    """The external stage's questions, including its corpus's terse asks."""
+    text = (text or "").strip()
+    if _STATE_RELAY_FRAME_RE.match(text):
+        return ""
+    if _DA_EXTERNAL_REQUEST_RE.match(text):
+        return text
+    # A question after a conversational preface still belongs to this turn.
+    # Split only before a question head, leaving comma-separated noun phrases
+    # intact. The shared sentence reader decides each resulting sentence.
+    sentences = re.sub(
+        r",\s*(?=(?:what|when|where|how|which|who|is|are|will|does|do)\b)",
+        ". ", text, flags=re.I)
+    if ("?" in text and re.match(
+            r"^(?:so\s+)?you\s+can'?t\s+(?:check|find|look\s+up)\b", text, re.I)):
+        return text
+    return _state_question(sentences, _DA_EXTERNAL_SUBJECT_RE)
 # A nearby-business "open?" / hours ask — scoped to a store/business/hours signal so
 # a system-or-service "is X open" ("is port 22 open", "is ssh open") is NOT captured.
 _DA_STORE_OPEN_RE = re.compile(
@@ -6237,7 +6278,7 @@ class ConversationRouter(RouterInterface):
         # questions and requests for a reading so a how-to
         # ("how do I free up disk space") is NOT hijacked into a df dispatch.
         _s = time.monotonic()
-        _state_q = bool(_state_question(user_input, _STATE_CACHE_SUBJECT_RE))
+        _state_q = bool(_state_question(user_input, _READING_STAGE_SUBJECT_RE))
         if _state_q and not route_compound_whole:
             guard = self._try_deterministic_fallback(user_input)
             if guard.handled:
@@ -7292,7 +7333,7 @@ class ConversationRouter(RouterInterface):
         real location provider lands, _location_available() flips True and this
         yields to the search-offer path (the ack-fetch-report seam). Scoped to the
         location-IMPLICIT forms — an explicit-place ask falls through unchanged."""
-        text = _state_question(user_input, _DA_EXTERNAL_SUBJECT_RE)
+        text = _external_question(user_input)
         if not (_DA_EXTERNAL_RE.search(text) or _DA_STORE_OPEN_RE.search(text)):
             return None
         # A web-search DISPATCH ("search the web for the weather") or a system ACTION
@@ -9472,7 +9513,7 @@ class ConversationRouter(RouterInterface):
             # person handed us to repeat. Match the question's sentences, as
             # the cache and direct probes do, and select its command from the
             # same sentences below.
-            asked = _state_question(matched_text, _STATE_CACHE_SUBJECT_RE)
+            asked = _state_question(matched_text, _READING_STAGE_SUBJECT_RE)
             match = (self._semantic._match_keywords(asked) if asked
                      else MatchResult(intent_id=None, score=0.0, layer=1))
         if (match.tool_name == "run_command" and _LEADING_RUN_RE.match(user_input)
@@ -9520,7 +9561,7 @@ class ConversationRouter(RouterInterface):
         tools = getattr(self, "_tools", None)
         if tools is None or tools.get_tool(match.tool_name) is None:
             return False
-        asked_text = (_state_question(user_input, _STATE_CACHE_SUBJECT_RE)
+        asked_text = (_state_question(user_input, _READING_STAGE_SUBJECT_RE)
                       if match.intent_id == "system_info" else user_input)
         if self._extract_arguments(match.tool_name, asked_text) is not None:
             return True
@@ -9909,7 +9950,7 @@ class ConversationRouter(RouterInterface):
         # trace: each sub ~50s). Gate to genuine state questions so a how-to sub
         # is not hijacked into a read-only dispatch; fall through unchanged when
         # the selector resolves nothing.
-        if _state_question(user_input, _STATE_CACHE_SUBJECT_RE):
+        if _state_question(user_input, _READING_STAGE_SUBJECT_RE):
             guard = self._try_deterministic_fallback(user_input)
             if guard.handled:
                 _note("state_fastpath", "won")
@@ -9941,7 +9982,7 @@ class ConversationRouter(RouterInterface):
             match = self._keyword_claim(user_input)
         if match.intent_id is None:
             return RouteResult(handled=False, decline_reason="no_intent")
-        asked = (_state_question(user_input, _STATE_CACHE_SUBJECT_RE)
+        asked = (_state_question(user_input, _READING_STAGE_SUBJECT_RE)
                  if match.intent_id == "system_info" else user_input)
 
         # Bound on EVERY path, so the decline below can carry the attempt it made
@@ -10206,7 +10247,7 @@ class ConversationRouter(RouterInterface):
         elsewhere = self._another_place_read(user_input, "run_command", "keyword")
         if elsewhere is not None:
             return elsewhere
-        asked = _state_question(user_input, _STATE_CACHE_SUBJECT_RE)
+        asked = _state_question(user_input, _READING_STAGE_SUBJECT_RE)
         if not asked:
             return RouteResult(handled=False)
         call, tool_result = self._execute_tool_for_intent("run_command", asked)

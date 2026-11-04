@@ -111,6 +111,11 @@ class ReadingStagesTests(unittest.TestCase):
         self.assertTrue(answer.handled)
         r._execute_tool_for_intent.assert_called_once_with("run_command", "run uname -r")
 
+    def test_bare_inventory_subjects_keep_their_keyword_claim(self):
+        for text in ("system health", "lspci", "df -h", "free -h", "uname -a"):
+            with self.subTest(text=text):
+                self.assertEqual(self.router()._keyword_claim(text).intent_id, "system_info")
+
 
 if __name__ == "__main__":
     unittest.main()

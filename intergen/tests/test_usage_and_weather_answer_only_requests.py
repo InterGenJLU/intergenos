@@ -19,6 +19,20 @@ DISK_STATEMENTS = (
 WEATHER_QUESTIONS = (
     "What's the weather like?", "Will it rain today?", "weather?",
     "What time is sunset?", "Is the store open?", "How cold is it outside?",
+    "I really want to go out tonight, what movies are playing near me?",
+    "I'm going to miss it, when's the next bus near me?",
+    "So you can't check the Walmart store hours near me? Are you sure?",
+    "cheapest gas near me", "could you please find the next bus time near me?",
+    "could you please find what movies are playing near me tonight?",
+    "find the next bus time near me", "find walmart's hours near me",
+    "find what movies are playing near me tonight",
+    "gas is killing my budget, what are current prices near me right now?",
+    "i really need to know what time walmart opens near me",
+    "im flying to chicago friday whats the weather look like",
+    "movie showtimes near me tonight", "ok moving on, whats the weather",
+    "restaurants near me", "somewhere good to eat around here", "tomorrows weather",
+    "top rated sushi place near me", "urgent care near me open late",
+    "weather in miami", "wen is da nex bus near me",
 )
 WEATHER_STATEMENTS = (
     "The weather was nice yesterday.", "I read the forecast yesterday.",
@@ -39,7 +53,8 @@ class UsageAndWeatherRequestTests(unittest.TestCase):
 
     def test_designed_disk_complaints_and_questions_keep_their_probe(self):
         for text in IDIOMS + ["Something is eating the disk, find it",
-                              "find the biggest files in my home"]:
+                              "find the biggest files in my home",
+                              "i keep getting a message that my disk is full but i didnt download anything"]:
             with self.subTest(text=text):
                 r = _da_router()
                 r._da_disk_usage = mock.Mock(return_value="USAGE-READING")

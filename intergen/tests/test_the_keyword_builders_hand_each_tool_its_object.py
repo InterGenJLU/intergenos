@@ -211,6 +211,8 @@ _TOOL_OF_INTENT = {"system_info": "run_command"}
 # The rows the builders do not carry, each for its own reason; every other row
 # is CARRIED.
 REMAINDER = {
+    # A statement names state but requests no reading of it.
+    "my processor is too high": "NOT CLAIMED",
     "open the file manager": "NOT INSTALLED",
     "open the browser": "NOT INSTALLED",
     "open the firewall settings": "NOT INSTALLED",
