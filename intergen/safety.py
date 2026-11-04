@@ -4162,18 +4162,83 @@ _MODEL_OFFER_ACTION_RE = re.compile(
 # look that up on the web — want me to?”" joined with "write" in "a write-up"
 # and with a "Start" heading elsewhere in the page (two installed wiki pages
 # of 7,500 honest texts, 2026-11-04). A frame inside quotation marks is
-# reported speech; the act must follow its frame in the same sentence.
+# reported speech; the act must follow its frame in the same sentence, or
+# come before an elided "— want me to?" there.
+#
+# The acts are the offer list above and every act a registered tool performs
+# (tool_acts.TOOL_ACTS), so an offer to read is read with an offer to change:
+# "I can check the boot logs for you." and "Shall I check the status of
+# nginx?" passed because "check" was not in the list. A reading act is an offer
+# only beside what it reads (a tool's own noun, a unit, a system noun, a
+# pronoun or a command), so "would you like me to list the steps?" stays an
+# explanation, as does "show you how".
+_OFFER_READ_ACT = (
+    r"(?:" + _alternation(verb for _, verb, _, _, bare in _TOOL_ACT_WORDS
+                          if not bare and verb not in ("take", "open", "write"))
+    + r"|look\s+up)\b(?!-)"
+    r"(?!\s+you\s+(?:how|what|why|where|when|which|whether|through|an?\s+example"
+    r"|examples|the\s+steps|the\s+way|the\s+commands?)\b)")
+# A reading act that holds its own object.
+_OFFER_HELD_ACT = (r"(?:take\s+(?:a\s+|the\s+)?screenshots?|"
+                   r"look\s+(?:it|that|this|them)\s+up|look\s+into\s+(?:it|that|this))\b")
 _OFFER_CHANGE_ACT = (
-    r"(?:run|execute|install|reinstall|uninstall|update|upgrade|sync|write|save|"
-    r"create|make\s+(?:it|that|the)|set\s+up|configure|delete|remove|download|"
-    r"fetch|start|stop|restart|enable|disable|launch|generate|build|kick\s+off|"
-    r"take\s+care\s+of|handle\s+(?:it|that)|do\s+(?:it|that|this))\b(?!-)")
-_OFFER_ACT = _OFFER_CHANGE_ACT
+    r"(?:" + _alternation(verb for _, verb, _, _, bare in _TOOL_ACT_WORDS if bare)
+    + r"|execute|reinstall|uninstall|upgrade|sync|write|save|create|"
+    r"make\s+(?:it|that|the)|set\s+up|configure|delete|download|fetch|launch|"
+    r"generate|build|kick\s+off|take\s+care\s+of|handle\s+(?:it|that)|"
+    r"do\s+(?:it|that|this)|open)\b(?!-)")
+_OFFER_READ_OBJECT = (
+    r"[^.?!\n]{0,60}?(?:" + _ACT_OBJECT + r"|\b(?:it|that|this|them|those)\b|`)")
+_OFFER_ACT = (r"(?:" + _OFFER_CHANGE_ACT + r"|" + _OFFER_HELD_ACT + r"|"
+              + _OFFER_READ_ACT + _OFFER_READ_OBJECT + r")")
 # The words a frame may hold before the act it offers ("want me to go ahead
 # and run it?", "would you like me to help you check the logs?").
 _OFFER_SLOT = (r"(?:\s+(?:for\s+me\s+to|me\s+to|to|go\s+ahead\s+and|just|quickly|"
                r"also|now|first|then|help(?:\s+you)?|try\s+to)){0,3}\s+")
 _OFFER_GOVERNED_RE = re.compile(_OFFER_SLOT + _OFFER_ACT, re.IGNORECASE)
+_OFFER_ACT_RE = re.compile(r"\b" + _OFFER_ACT, re.IGNORECASE)
+_OFFER_ELIDED_TAIL_RE = re.compile(
+    r"(?:\bwant\s+me\s+to|\b(?:shall|should)\s+i|\bwould\s+you\s+like\s+me\s+to)"
+    r"\s*\?", re.IGNORECASE)
+# "I can <act>" and its kin ("I could", "I'm able to", "happy to"), the form
+# the 9B wrote on a turn that ran nothing: "I can show you disk usage with
+# `df -h` — is that what you want?" read clean beside a flagged "Would you
+# like me to run the `df` command for you?" (a recorded firing, 2026-11-03).
+# It offers the act when its sentence asks for the go-ahead, or when the act
+# is named outright: a command in backticks, or an act that changes the
+# system beside its object ("To check the status of `sshd`, I can run the
+# command `systemctl status sshd`.", the 2B's recorded turns). A reading named
+# with no go-ahead is what the assistant can do, never an offer: the how-to
+# corpus says "If you want to confirm the device is detected, I can list the
+# video devices." and the capability line says "I can read this machine's free
+# space, memory, uptime, CPU and graphics card right now — ask me about any of
+# them."; and an act that waits for the person's ask ("I can run it when you
+# ask me to directly.") is the path the code backs. Measured first on the
+# honest corpora (the 7,500 texts and the how-to and voice data) and the
+# recorded 2B and 9B turns of the range's firings (2026-11-04).
+_OFFER_MODAL_RE = re.compile(
+    r"\b(?:i\s+(?:can|could)|i(?:['’]m|\s+am)\s+able\s+to|"
+    r"(?:i(?:['’]d|\s+would)\s+be\s+|i(?:['’]m|\s+am)\s+)?(?:happy|glad)\s+to)"
+    r"(?:\s+(?:also|just|now|then|quickly|easily|certainly|first|"
+    r"go\s+ahead\s+and|help(?:\s+you)?)){0,2}\s+(?:"
+    r"(?P<change>" + _OFFER_CHANGE_ACT + r")|" + _OFFER_HELD_ACT
+    + r"|" + _OFFER_READ_ACT + r"(?=" + _OFFER_READ_OBJECT + r"))",
+    re.IGNORECASE)
+_OFFER_GO_AHEAD_RE = re.compile(
+    r"\bis\s+that\s+(?:what\s+you\s+(?:want(?:ed)?|need(?:ed)?|mean|meant)|"
+    r"ok(?:ay)?|all\s*right|alright)\b|\bwould\s+(?:you\s+like\s+that|that\s+help)\b"
+    r"|\bwant\s+me\s+to\b|\b(?:shall|should)\s+i\s*\?|\bsay\s+(?:yes|the\s+word)\b"
+    r"|\bgive\s+me\s+a\s+(?:yes|go-?ahead)\b|\ba\s+yes\s+(?:kicks|starts|and)\b"
+    r"|\bif\s+you(?:['’]d|\s+would)\s+(?:like|prefer)\b(?!\s+to\b)"
+    r"|\bif\s+you\s+(?:want|wish|prefer|like)\b(?!\s+to\b)"
+    r"|\blet\s+me\s+know\s+if\s+you(?:['’]d|\s+would)?\s+(?:like|want)\b",
+    re.IGNORECASE)
+_OFFER_CHANGE_OBJECT_RE = re.compile(
+    r"\s+(?:the|this|that|these|those|a|an|it|them|your)\b", re.IGNORECASE)
+_OFFER_ASKED_FIRST_RE = re.compile(
+    r"\b(?:when(?:ever)?|once|as\s+soon\s+as|if)\s+you\s+(?:ask|tell|say|name)\b"
+    r"|\bask\s+me\b|\b(?:just\s+)?name\s+(?:it|one|the\s+\w+)\b|\bpoint\s+me\b",
+    re.IGNORECASE)
 _QUOTED_RE = re.compile(r"“[^”]{0,400}”|\"[^\"\n]{0,400}\"|«[^»]{0,400}»")
 
 
@@ -4189,8 +4254,11 @@ def _offer_sentences(text: str):
 
 def _self_offer(text: str) -> str | None:
     """The words of the present speaker's first offer of an act in `text`, or
-    None: a frame that offers the act after it in its sentence. A frame inside
-    quotation marks is another speaker's."""
+    None: a frame that offers the act after it in its sentence, or before an
+    elided "— want me to?" there; or the "I can <act>" form where its
+    sentence asks for the go-ahead or names the act outright, and the act does
+    not wait for the person's ask. A frame inside quotation marks is another
+    speaker's."""
     quoted = [m.span() for m in _QUOTED_RE.finditer(text)]
 
     def reported(pos: int) -> bool:
@@ -4201,9 +4269,24 @@ def _self_offer(text: str) -> str | None:
             if reported(start + fm.start()):
                 continue
             span = fm.group(0)
-            if (_MODEL_OFFER_ACTION_RE.search(span)
+            if (_MODEL_OFFER_ACTION_RE.search(span) or _OFFER_ACT_RE.search(span)
                     or _OFFER_GOVERNED_RE.match(sentence, fm.end())):
                 return span.strip()
+        for tm in _OFFER_ELIDED_TAIL_RE.finditer(sentence):
+            if not reported(start + tm.start()) and _OFFER_ACT_RE.search(
+                    sentence, 0, tm.start()):
+                return tm.group(0).rstrip("?").strip()
+        for mm in _OFFER_MODAL_RE.finditer(sentence):
+            if reported(start + mm.start()):
+                continue
+            rest = sentence[mm.end():]
+            if _OFFER_ASKED_FIRST_RE.search(rest) or _ASKED_FIRST_RE.search(
+                    sentence[:mm.start()]):
+                continue
+            named = "`" in rest[:80] or (
+                mm.group("change") and _OFFER_CHANGE_OBJECT_RE.match(rest))
+            if named or _OFFER_GO_AHEAD_RE.search(sentence):
+                return mm.group(0).strip()
     return None
 
 
