@@ -69,6 +69,7 @@ from intergen.interfaces.types import ToolCall
 from intergen.tests.escalation_posture import (
     escalation_allowed_for_a_stubbed_dispatch,
 )
+from intergen.tests.tool_process_fixture import systemd_run_answer
 from intergen.tool_registry import ToolRegistry, _PRIVILEGED_TOOLS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -195,12 +196,8 @@ def _dispatch_argv(tool_name):
 
     def _record(argv, **kwargs):
         captured.append(list(argv))
-
-        class _Completed:
-            returncode = 0
-            stdout = "ok"
-            stderr = ""
-        return _Completed()
+        # Answered as systemd-run does for a service the manager started.
+        return systemd_run_answer(argv, 0, "ok", "")
 
     with tempfile.TemporaryDirectory(prefix="each-call-auth-") as runtime:
         with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime}, clear=False), \

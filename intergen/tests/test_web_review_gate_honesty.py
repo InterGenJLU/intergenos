@@ -31,7 +31,6 @@ from __future__ import annotations
 import asyncio
 import os
 import shlex
-import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -487,12 +486,14 @@ class BuilderAgainstSurfaceTests(unittest.TestCase):
             return [argv], shlex.join(argv)
         if name == "run_command":
             from intergen import tool_process
+            from intergen.tests.tool_process_fixture import systemd_run_answer
             from intergen.tools.run_command import RunCommandTool
             captured = []
 
             def _capture(args, *a, **kw):
                 captured.append(list(args))
-                return subprocess.CompletedProcess(args, 0, "", "")
+                # Answered as systemd-run does for a service the manager started.
+                return systemd_run_answer(args)
             # The unit search path the launcher reads before every start is
             # stood in by a directory that does not exist (no drop-in applies),
             # so the one process start captured is the launch itself.

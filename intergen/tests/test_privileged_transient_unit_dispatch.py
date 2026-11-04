@@ -437,7 +437,8 @@ class NoProtectedValueOnTheCommandLineTests(_DispatchTestCase):
                 pr.request_dir(), f"{pr.REQUEST_PREFIX}{request_id}")
             with open(path, encoding="utf-8") as fh:
                 captured["payload"] = json.load(fh)
-            return _Completed(0, "done", "")
+            # Answered as systemd-run does for a service the manager started.
+            return systemd_run_answer(argv, 0, "done", "")
 
         def _fake_which(name):
             return f"/usr/bin/{name}"

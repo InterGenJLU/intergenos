@@ -613,7 +613,8 @@ class TheSystemdRunPathIsAbsoluteTests(unittest.TestCase):
 
         def _run(argv, *args, **kwargs):
             seen.setdefault("argv", list(argv))
-            return _Completed(0, "done", "")
+            # Answered as systemd-run does for a service the manager started.
+            return systemd_run_answer(argv, 0, "done", "")
 
         with tempfile.TemporaryDirectory(prefix="privdiag-abs-") as runtime:
             with mock.patch.dict(

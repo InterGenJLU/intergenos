@@ -564,12 +564,8 @@ class Leg3ProcCanaryTests(unittest.TestCase):
 
         def _capture(argv, **kwargs):
             captured["argv"] = list(argv)
-
-            class _R:
-                returncode = 0
-                stdout = "ok"
-                stderr = ""
-            return _R()
+            # Answered as systemd-run does for a service the manager started.
+            return systemd_run_answer(argv, 0, "ok", "")
 
         import tempfile
         from unittest import mock
@@ -577,7 +573,9 @@ class Leg3ProcCanaryTests(unittest.TestCase):
         from intergen.tests.escalation_posture import (
             escalation_allowed_for_a_stubbed_dispatch,
         )
-        from intergen.tests.tool_process_fixture import unit_search_path_is
+        from intergen.tests.tool_process_fixture import (
+            systemd_run_answer, unit_search_path_is,
+        )
 
         with tempfile.TemporaryDirectory(prefix="privboundary-canary-") as runtime:
             # The unit-directory gate reads the user manager's unit search path
@@ -605,6 +603,14 @@ class Leg3ProcCanaryTests(unittest.TestCase):
 
         argv = captured.get("argv")
         self.assertIsNotNone(argv, "the dispatcher built no command at all")
+        # The stand-in keeps the last command it was handed, so a command run
+        # after the dispatch's own (a probe of the user manager) would be the
+        # one scanned below. The scan is of the dispatch's words or of nothing.
+        self.assertTrue(
+            argv[0].endswith("systemd-run") and "pkexec" in argv,
+            f"the command captured is not the dispatch's, so the scan below "
+            f"would measure another command's words: {argv}",
+        )
 
         # A marker travels alongside the real argv so liveness is proven by
         # something this test placed, not by a word that might coincidentally
