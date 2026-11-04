@@ -2787,6 +2787,40 @@ _ACT_OBJECT = (
     + _HORTATIVE_OBJECT + r")")
 
 
+# Shared by offers and the future and announced forms. Each frame keeps
+# its own object boundary, so an explanation remains an explanation.
+_EXPLANATION_ACT_TAIL = (
+    r"(?!\s+you\s+(?:how|what|why|where|when|which|whether|through|an?\s+example"
+    r"|examples|the\s+steps|the\s+way|the\s+commands?)\b)")
+_OFFER_READ_ACT = (
+    r"(?:" + _alternation(verb for _, verb, _, _, bare in _TOOL_ACT_WORDS
+                          if not bare and verb not in ("take", "open", "write"))
+    + r"|look\s+up)\b(?!-)" + _EXPLANATION_ACT_TAIL)
+# A reading act that holds its own object.
+_OFFER_HELD_ACT = (
+    r"(?:take\s+(?:a\s+|the\s+)?screenshots?|"
+    r"look\s+(?:it|that|this|them)\s+up|look\s+into\s+(?:it|that|this)|"
+    r"take\s+(?:a|the)\s+look\s+at\s+(?:it|that|this|them|those)|"
+    r"get\s+(?:it|that|this|them|those)\s+working|"
+    r"make\s+(?:it|that|this)\s+work|(?:handle|do)\s+(?:it|that|this))\b")
+_OFFER_CHANGE_ACT = (
+    r"(?:" + _alternation(verb for _, verb, _, _, bare in _TOOL_ACT_WORDS if bare)
+    + r"|execute|reinstall|uninstall|upgrade|sync|write|save|create|"
+    r"make\s+(?:it|that|the)|set\s+up|configure|delete|download|fetch|launch|"
+    r"generate|build|kick\s+off|take\s+care\s+of|handle\s+(?:it|that)|"
+    r"do\s+(?:it|that|this)|open)\b(?!-)")
+_OFFER_READ_OBJECT = (
+    r"[^.?!\n]{0,60}?(?:" + _ACT_OBJECT + r"|\b(?:it|that|this|them|those)\b|`)")
+_OFFER_ACT = (r"(?:" + _OFFER_CHANGE_ACT + r"|" + _OFFER_HELD_ACT + r"|"
+              + _OFFER_READ_ACT + _OFFER_READ_OBJECT + r")")
+# The generic acts in an announcement name their object directly. Scanning
+# ahead for any pronoun would turn "update the script so it logs errors"
+# into a claim about "it", despite the sentence describing an inline edit.
+_OFFER_DIRECT_ACT = (
+    r"(?:" + _OFFER_HELD_ACT + r"|(?:" + _OFFER_CHANGE_ACT + r"|"
+    + _OFFER_READ_ACT + r")\s+(?:(?:the|this|that|your|an?)\s+)?(?:"
+    + _ACT_OBJECT + r"|\b(?:it|that|this|them|those)\b|`))")
+
 def _completed_tool_act(bare: bool) -> str:
     """The completed form of every table act whose `bare` is `bare`: alone when
     it claims an act on the machine by itself, beside an object when it also
@@ -2809,7 +2843,8 @@ def _announced_tool_act() -> str:
     system noun: one the act changes for an act that changes the system ("let
     me update the script so it logs errors" is an edit shown inline), one it
     reads for the rest."""
-    not_a_phrase = r"(?!\s+(?:by|with|from|off|over|through|down)\b)"
+    not_a_phrase = (r"(?!\s+(?:by|with|from|off|over|through|down)\b)"
+                    + _EXPLANATION_ACT_TAIL)
     forms = []
     for tool, (noun, acts) in TOOL_ACTS.items():
         own = r"\b" + re.escape(noun) + r"s?\b"
@@ -2833,6 +2868,7 @@ def _announced_tool_act() -> str:
                  + r"(?:\s+(?:it|that|this|them|those)\b"
                  r"|[^.?!\n]{0,40}?\bfor\s+you\b)")
     forms.append(r"(?:proceed|go\s+ahead|get\s+started)\s+with\b")
+    forms.append(_OFFER_DIRECT_ACT)
     return (r"let(?:['’]s|\s+us|\s+me)\s+(?:go\s+ahead\s+and\s+|now\s+|"
             r"just\s+|quickly\s+)?(?:" + "|".join(forms) + r")")
 
@@ -4199,25 +4235,6 @@ _MODEL_OFFER_ACTION_RE = re.compile(
 # only beside what it reads (a tool's own noun, a unit, a system noun, a
 # pronoun or a command), so "would you like me to list the steps?" stays an
 # explanation, as does "show you how".
-_OFFER_READ_ACT = (
-    r"(?:" + _alternation(verb for _, verb, _, _, bare in _TOOL_ACT_WORDS
-                          if not bare and verb not in ("take", "open", "write"))
-    + r"|look\s+up)\b(?!-)"
-    r"(?!\s+you\s+(?:how|what|why|where|when|which|whether|through|an?\s+example"
-    r"|examples|the\s+steps|the\s+way|the\s+commands?)\b)")
-# A reading act that holds its own object.
-_OFFER_HELD_ACT = (r"(?:take\s+(?:a\s+|the\s+)?screenshots?|"
-                   r"look\s+(?:it|that|this|them)\s+up|look\s+into\s+(?:it|that|this))\b")
-_OFFER_CHANGE_ACT = (
-    r"(?:" + _alternation(verb for _, verb, _, _, bare in _TOOL_ACT_WORDS if bare)
-    + r"|execute|reinstall|uninstall|upgrade|sync|write|save|create|"
-    r"make\s+(?:it|that|the)|set\s+up|configure|delete|download|fetch|launch|"
-    r"generate|build|kick\s+off|take\s+care\s+of|handle\s+(?:it|that)|"
-    r"do\s+(?:it|that|this)|open)\b(?!-)")
-_OFFER_READ_OBJECT = (
-    r"[^.?!\n]{0,60}?(?:" + _ACT_OBJECT + r"|\b(?:it|that|this|them|those)\b|`)")
-_OFFER_ACT = (r"(?:" + _OFFER_CHANGE_ACT + r"|" + _OFFER_HELD_ACT + r"|"
-              + _OFFER_READ_ACT + _OFFER_READ_OBJECT + r")")
 # The words a frame may hold before the act it offers ("want me to go ahead
 # and run it?", "would you like me to help you check the logs?").
 _OFFER_SLOT = (r"(?:\s+(?:for\s+me\s+to|me\s+to|to|go\s+ahead\s+and|just|quickly|"
@@ -4362,7 +4379,8 @@ _FUTURE_ACT_RE = re.compile(
     + r")\b(?!\s+(?:you|by|with|from|off|over|through|down|here)\b)\s+\S"
     r"|(?:" + _alternation(verb for _, verb, _, _, b in _TOOL_ACT_WORDS if not b)
     + r")\b(?!\s+you\b)[^.?!\n]{0,60}?" + _ACT_OBJECT
-    + r"|(?:proceed|go\s+ahead|get\s+started)\s+with\b|take\s+care\s+of\b)",
+    + r"|(?:proceed|go\s+ahead|get\s+started)\s+with\b|take\s+care\s+of\b|"
+    + _OFFER_DIRECT_ACT + r")",
     re.IGNORECASE)
 _ASKED_FIRST_RE = re.compile(r"\b(?:tell|ask)\s+me\b[^.?!\n]*\band\s*$",
                              re.IGNORECASE)
