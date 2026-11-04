@@ -489,8 +489,8 @@ def analyze_query(query: str, tier: HardwareTierLevel) -> DecomposedQuery:
     # longer gates the split at all: it is computed only for the diagnostic log
     # line below. (This is why the CPU-only box that detects as TIER_2 but runs
     # the 2B override has no functional mismatch here — the TIER_2 threshold of 3,
-    # sized for the 9B, never changes a decomposition decision.) The response tone
-    # is shaped by action_count, which is independent of the threshold.
+    # sized for the 9B, never changes a decomposition decision.) The preface
+    # counts the sub-queries answered (decomposition_preface), not action_count.
     #
     # Substance guard: every sub-query must carry a content word. This rejects a
     # split where one side is a contentless fragment ("...look up" in "look up and
@@ -509,9 +509,7 @@ def analyze_query(query: str, tier: HardwareTierLevel) -> DecomposedQuery:
     )
 
     if needs_decomposition:
-        result.response_prefix = _build_decomposition_message(
-            action_count, result.sub_queries
-        )
+        result.response_prefix = decomposition_preface(result.sub_queries)
         # Log the REAL gate (M5): strong multi-action signals AND >=2 substantive
         # sub-queries. The hardware-tier threshold gates nothing — it is named as
         # diagnostic-only, never as the reason for the split.
@@ -611,19 +609,61 @@ def split_compound(query: str) -> list[str]:
     return cleaned if len(cleaned) > 1 else [query]
 
 
-def _build_decomposition_message(action_count: int,
+def decomposition_preface(sub_queries: list[str]) -> str:
+    """The preface of a decomposed answer, counting the parts it answers.
+
+    It counted the action signals (count_actions), so a request with more
+    verbs than parts was promised more than it got: "Run lpstat -p -d to check
+    my printers, then tell me in one sentence what it printed." opened "I see 4
+    things you'd like done" over two parts. The parts are what the person
+    reads, so the parts are what it counts.
+    """
+    return _build_decomposition_message(len(sub_queries), sub_queries)
+
+
+def _build_decomposition_message(count: int,
                                   sub_queries: list[str]) -> str:
-    """Build the user-facing decomposition message.
+    """Build the user-facing decomposition message for `count` parts.
 
     Tone: competent, not apologetic. Not 'I can't handle this'
     but 'Let me take them one at a time so I get each one right.'
     """
-    if action_count == 2:
+    if count == 2:
         return ("I see two things you'd like done. Let me take them "
                 "one at a time — starting with the first.")
-    elif action_count <= 4:
-        return (f"I see {action_count} things you'd like done. Let me take "
+    elif count <= 4:
+        return (f"I see {count} things you'd like done. Let me take "
                 "them one at a time so I get each one right.")
     else:
-        return (f"That's a lot to tackle at once — {action_count} actions. "
+        return (f"That's a lot to tackle at once — {count} actions. "
                 "Let me work through them one at a time.")
+
+
+# A later part that asks about an earlier part's RESULT: a report clause
+# ("tell me ...", "show me ...", "let me know ...") or a question about what
+# it printed, said or returned. Read over every later part of the honest
+# corpora's compound turns: ten such parts, four of them with no pronoun at
+# all ("show me the layout" after "run lsblk"), none outside these two forms.
+# An earlier part's OBJECT ("install it") is the referent's, not this.
+_REPORT_CLAUSE = re.compile(
+    r"^\s*(?:(?:and|then|also|now|so|please)\s+)*"
+    r"(?:(?:tell|show|give)\s+me|let\s+me\s+know|explain|summari[sz]e|describe)\b",
+    re.IGNORECASE)
+_RESULT_QUESTION = re.compile(
+    r"\b(?:what|whether|if|how)\b[^.?!]*\b(?:it|that|this|they)\b[^.?!]*"
+    r"\b(?:print(?:ed|s)?|sa(?:y|ys|id)|show(?:ed|s|n)?|return(?:ed|s)?|"
+    r"f(?:ind|ound)|report(?:ed|s)?|mean(?:s|t)?|output)\b"
+    r"|\bthe\s+(?:result|results|output|error|message|reply|response)\b",
+    re.IGNORECASE)
+
+
+def refers_back(clause: str) -> bool:
+    """Whether a later part of a decomposed request asks about an earlier
+    part's result, so its answer needs what that part's command returned.
+
+    The history carries an earlier part's answer, never its output: "tell me
+    in one sentence what it printed" after "Run lpstat -p -d to check my
+    printers" was answered as though nothing had run.
+    """
+    return bool(_REPORT_CLAUSE.search(clause or "")
+                or _RESULT_QUESTION.search(clause or ""))
