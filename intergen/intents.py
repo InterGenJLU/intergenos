@@ -1119,6 +1119,46 @@ PACKAGE_ROLLBACK_REQUEST = (
     r"\s+(?:package\s+)?(?:update|upgrade))" + _REQUEST_END
 )
 
+# "Is Steam app available?", "do you have htop?", "can I get vlc?", "is gimp
+# in the repo?": whether a package is installed here, offered by the package
+# index, or neither, answered in code from the two reads pkm info makes
+# (package_questions.availability_answer). No rule claimed the question, so
+# on the locked floor the model answered it from a wiki passage with nothing
+# read (measured on the 2B, 2026-11-04). These are not keyword patterns: the
+# router claims such a question for the package route only when pkm's record
+# answers it (ConversationRouter._keyword_claim), because "is an update
+# available?" has this shape, and a claim of it would hand the package
+# table's builder the word "update". Group "name" is the package. "kind"
+# (app, application, program, software, package), "index" ("packaged", "in
+# the repo") and "install" ("to install") name it as a package, and a name pkm
+# does not know is then said to be absent; "a" ("is a pdf app available?",
+# "is there a music app?") describes a program rather than naming one, which
+# the package search answers, and such a name is left to the stages after
+# this one, as is a name asked about with none of them ("is wifi
+# available?").
+_SOFTWARE_NOUN = r"(?:app|application|program|software|package)"
+_ON_THIS_MACHINE = (r"(?:here|on\s+intergenos|(?:on|for)\s+(?:this|my|the)\s+"
+                    r"(?:system|computer|machine|laptop|pc))")
+PACKAGE_AVAILABLE_QUESTION = (
+    r"^is\s+(?:(?P<a>an?)\s+|the\s+|my\s+)?" + _NOT_A_PACKAGE
+    + r"(?P<name>[a-z][\w.+-]*)(?:\s+(?P<kind>" + _SOFTWARE_NOUN + r"))?\s+"
+    r"(?:available|offered|(?P<index>packaged|in\s+the\s+(?:repo|repos|"
+    r"repository|repositories|package\s+index)))"
+    r"(?:\s+(?P<install>to\s+install|for\s+install(?:ation)?)|\s+"
+    + _ON_THIS_MACHINE + r")?" + _REQUEST_END
+)
+PACKAGE_HAVE_QUESTION = (
+    r"^(?:do\s+(?:you|we|i)\s+have|can\s+(?:i|we)\s+get)\s+"
+    r"(?:(?P<a>an?)\s+|the\s+)?" + _NOT_A_PACKAGE
+    + r"(?P<name>[a-z][\w.+-]*)(?:\s+(?P<kind>" + _SOFTWARE_NOUN + r"))?"
+    r"(?:\s+" + _ON_THIS_MACHINE + r")?" + _REQUEST_END
+)
+PACKAGE_THERE_QUESTION = (
+    r"^is\s+there\s+(?P<a>an?)\s+" + _NOT_A_PACKAGE
+    + r"(?P<name>[a-z][\w.+-]*)\s+" + _SOFTWARE_NOUN
+    + r"(?:\s+(?:available|" + _ON_THIS_MACHINE + r"))?" + _REQUEST_END
+)
+
 
 def _register_manage_packages(matcher: SemanticMatcher) -> None:
     matcher.register_keyword_pattern(

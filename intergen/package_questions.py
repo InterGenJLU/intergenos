@@ -1,6 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
-"""Two questions about one package answered from pkm's own record.
+"""Three questions about one package answered from pkm's own record.
+
+"Is Steam app available?", "do you have htop?" and "is gimp in the repo?" are
+the two reads ``pkm info`` makes, in its order: the installed record, then the
+package index this machine last synced. The package is installed here (at its
+release), offered by the index and not installed (at the release the index
+lists), or neither. A question that names software or the index ("the steam
+app", "packaged", "in the repo") is told the absence; one that does not ("is
+wifi available?", "do you have a minute?") is answered only for a name pkm
+knows, and any other is left to the stages after this one.
 
 "Is htop up to date?" is the installed record against the package index: the
 release pkm installed, compared by pkm's own comparison (the one ``pkm list
@@ -35,16 +44,24 @@ import re
 from pathlib import Path
 from typing import Any
 
-from intergen.intents import (PACKAGE_CURRENCY_QUESTION,
-                              PACKAGE_ROLLBACK_REQUEST)
+from intergen.intents import (PACKAGE_AVAILABLE_QUESTION,
+                              PACKAGE_CURRENCY_QUESTION,
+                              PACKAGE_HAVE_QUESTION,
+                              PACKAGE_ROLLBACK_REQUEST,
+                              PACKAGE_THERE_QUESTION)
 
 _CURRENCY = re.compile(PACKAGE_CURRENCY_QUESTION, re.IGNORECASE)
 _ROLLBACK = re.compile(PACKAGE_ROLLBACK_REQUEST, re.IGNORECASE)
+_AVAILABLE = re.compile(PACKAGE_AVAILABLE_QUESTION, re.IGNORECASE)
+_HAVE = re.compile(PACKAGE_HAVE_QUESTION, re.IGNORECASE)
+_THERE = re.compile(PACKAGE_THERE_QUESTION, re.IGNORECASE)
 
 
 def asked(text: str) -> "tuple[str, str] | None":
     """("currency", name) or ("rollback", name) for a question this module
     answers, the name "" for a roll-back of the last upgrade pkm recorded;
+    ("availability", name) for an availability question that names software
+    or the index, and ("availability_if_known", name) for one that does not;
     None for any other request."""
     t = (text or "").strip()
     found = _CURRENCY.match(t)
@@ -53,6 +70,16 @@ def asked(text: str) -> "tuple[str, str] | None":
     found = _ROLLBACK.match(t)
     if found:
         return "rollback", (found.group(1) or found.group(2) or "").lower()
+    for expression in (_AVAILABLE, _HAVE, _THERE):
+        found = expression.match(t)
+        if found:
+            parts = found.groupdict()
+            # "the steam app", "packaged", "in the repo" and "to install" name
+            # a package; "a pdf app" describes one, which is the search's.
+            named = not parts.get("a") and any(
+                parts.get(word) for word in ("kind", "index", "install"))
+            return ("availability" if named else "availability_if_known",
+                    parts["name"].lower())
     return None
 
 
@@ -217,6 +244,45 @@ def currency_answer(name: str, record: PackageRecord) -> "str | None":
     return (f"{name} {here} is installed, and it is the release the package "
             f"index lists, so it is up to date as of the index this machine "
             f"last synced.")
+
+
+def availability_answer(name: str, record: PackageRecord, *,
+                        said_absent: bool) -> "str | None":
+    """Whether ``name`` is installed here, offered by the package index, or
+    neither, read as ``pkm info`` reads it: the installed record, then the
+    index this machine last synced. ``said_absent`` is the question's naming
+    software or the index ("is the steam app available?"), with which a name
+    pkm knows neither installed nor in its index is said to be absent; without
+    it ("is wifi available?") that name, and a record that cannot be read, are
+    left to the stages after this one (None)."""
+    try:
+        installed = record.installed(name)
+    except RecordUnreadable as exc:
+        return (f"Whether {name} is installed or available is not known: "
+                f"{exc}." if said_absent else None)
+    if installed is not None:
+        told = f"{name} {_release(installed)} is installed on this machine."
+        # A download helper's own release is the helper's; pkm records the
+        # build of the application it installed beside it (pkm info's
+        # payload_version).
+        if installed.get("payload_version"):
+            told += (f" The application build it installed is "
+                     f"{installed['payload_version']}.")
+        return told
+    try:
+        entry = record.index_entry(name)
+    except RecordUnreadable as exc:
+        return (f"No installed package is named {name!r}. Whether the package "
+                f"index offers it is not known: the package index could not be "
+                f"read ({exc}). It was not refreshed for this question; pkm "
+                f"sync refreshes it." if said_absent else None)
+    if entry is None:
+        return (f"No installed package is named {name!r}, and the package "
+                f"index this machine last synced lists no package of that "
+                f"name." if said_absent else None)
+    return (f"{name} {_release(entry)} is available from the package index "
+            f"this machine last synced, and it is not installed here. pkm "
+            f"installs it with: sudo pkm install {name}")
 
 
 def _last_upgrade(rows: "list[dict[str, Any]]") -> "dict[str, Any] | None":

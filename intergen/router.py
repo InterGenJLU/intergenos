@@ -7994,6 +7994,11 @@ class ConversationRouter(RouterInterface):
                 return True
             if self._COMPOUND_MEMORY_RE.search(clause):
                 return True
+            # A package question pkm's record answers in code
+            # (_package_question_answer): "is steam available and is htop
+            # available?" was held whole for the model, which read nothing.
+            if self._package_question_answer(clause) is not None:
+                return True
         return False
 
     @staticmethod
@@ -9260,6 +9265,18 @@ class ConversationRouter(RouterInterface):
                     _application_named(user_input)) is not None):
             return MatchResult(intent_id="open_application", score=match.score,
                                layer=match.layer, tool_name="open_application")
+        # An availability question ("Is Steam app available?", "do you have
+        # htop?") is the package route's when pkm's record answers it, and is
+        # answered there in code (_package_question_answer). One the record
+        # does not answer keeps the claim the patterns make: "is there a
+        # photoshop app?" stays the package search, and "is an update
+        # available?" is claimed by no table.
+        asked = _package_questions.asked(user_input)
+        if (match.intent_id is None and asked is not None
+                and asked[0].startswith("availability")
+                and self._package_question_answer(user_input) is not None):
+            return MatchResult(intent_id="manage_packages", score=1.0,
+                               layer="keyword", tool_name="manage_packages")
         return match
 
     def _installed_application_named(self, name: str):
@@ -9297,10 +9314,15 @@ class ConversationRouter(RouterInterface):
                 and self._this_machines_read(
                     match.tool_name, without_another_place(user_input) or "") is not None):
             return True
-        # A package's currency or its roll-back is answered at this stage in
-        # code, with no call (_package_question_answer).
-        return (match.tool_name == "manage_packages"
-                and _package_questions.asked(user_input) is not None)
+        # A package's currency, its roll-back or its availability is answered
+        # at this stage in code, with no call (_package_question_answer); an
+        # availability question that names no package ("is wifi available?")
+        # only when pkm's record knows the name.
+        asked = _package_questions.asked(user_input)
+        if match.tool_name != "manage_packages" or asked is None:
+            return False
+        return (asked[0] != "availability_if_known"
+                or self._package_question_answer(user_input) is not None)
 
     def _package_the_removal_names(self, user_input: str) -> str:
         """The package a removal request names, or "": the keyword route's own
@@ -9332,15 +9354,19 @@ class ConversationRouter(RouterInterface):
     _pkm_record = _package_questions.PackageRecord()
 
     def _package_question_answer(self, user_input: str) -> "str | None":
-        """The code's answer to a package's currency or roll-back question
-        (package_questions.asked), or None for any other request."""
+        """The code's answer to a package's currency, roll-back or
+        availability question (package_questions.asked), or None for any
+        other request."""
         asked = _package_questions.asked(user_input)
         if asked is None:
             return None
         kind, name = asked
         if kind == "currency":
             return _package_questions.currency_answer(name, self._pkm_record)
-        return _package_questions.rollback_answer(name, self._pkm_record)
+        if kind == "rollback":
+            return _package_questions.rollback_answer(name, self._pkm_record)
+        return _package_questions.availability_answer(
+            name, self._pkm_record, said_absent=(kind == "availability"))
 
     def ground_package_call(self, call: ToolCall,
                             user_input: str) -> "ToolCall | str":
@@ -9778,12 +9804,15 @@ class ConversationRouter(RouterInterface):
                         text=probed, source="keyword", handled=True,
                         answer_linkage=AnswerLinkage(
                             kind="code", renderer="disk_usage_probe"))
-            # A PACKAGE'S CURRENCY OR ITS ROLL-BACK, FROM PKM'S OWN RECORD. "is
-            # htop up to date?" was answered from the installed record alone or
-            # not at all, and "roll back htop" was the model's to act on, with
-            # no pkm command for it. The extractor builds no call for either;
-            # the installed record against the package index, and pkm's history
-            # with its rollback cache, answer them here, read-only, in code.
+            # A PACKAGE'S CURRENCY, ITS ROLL-BACK OR ITS AVAILABILITY, FROM
+            # PKM'S OWN RECORD. "is htop up to date?" was answered from the
+            # installed record alone or not at all, "roll back htop" was the
+            # model's to act on, with no pkm command for it, and "Is Steam app
+            # available?" was claimed by no rule and answered by the model with
+            # nothing read. The extractor builds no call for any of them; the
+            # installed record against the package index, pkm's history with
+            # its rollback cache, and the two reads pkm info makes answer them
+            # here, read-only, in code.
             if (match.tool_name == "manage_packages" and call is None
                     and tool_result is None
                     and getattr(self, "_last_dispatch_decline_reason", None) is None):
@@ -12148,11 +12177,19 @@ class ConversationRouter(RouterInterface):
         if tool_name == "manage_packages":
             low = user_input.lower()
             parts = low.split()
-            # A package's currency or its roll-back is answered in code from
-            # pkm's record at the keyword stage (package_questions), with no call:
-            # nothing is built for it here, and "roll back the last update",
-            # which carries "update", is never read as an update below.
-            if _package_questions.asked(user_input) is not None:
+            # A package's currency, its roll-back or its availability is
+            # answered in code from pkm's record at the keyword stage
+            # (package_questions), with no call: nothing is built for it here,
+            # "roll back the last update", which carries "update", is never
+            # read as an update below, and "do you have the steam package?",
+            # which carries "package" and "have", is never a listing. An
+            # availability question that names no package is built below when
+            # pkm's record does not know the name: "is there a photoshop app?"
+            # is the package search's.
+            asked = _package_questions.asked(user_input)
+            if asked is not None and (
+                    asked[0] != "availability_if_known"
+                    or self._package_question_answer(user_input) is not None):
                 return None
             if "install" in parts:
                 idx = parts.index("install")
