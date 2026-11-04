@@ -72,6 +72,7 @@ from intergen.interfaces.types import (
     Message,
     ToolSchema,
 )
+from intergen.scan_reason import shown_reason
 
 logger = logging.getLogger(__name__)
 
@@ -389,19 +390,22 @@ class EscalationManager(EscalationManagerInterface):
                     tool_name="phone_a_friend",
                 ),
             )
+            # The person and the log read the verdict's closed-set reason, never
+            # a deep scanner's own words (intergen/scan_reason.py).
+            shown = shown_reason(verdict)
             if verdict.disposition is ScanDisposition.BLOCK:
-                logger.warning("phone-a-friend egress BLOCKED by Sentinel: %s", verdict.reason)
+                logger.warning("phone-a-friend egress BLOCKED by Sentinel: %s", shown)
                 return self._error_response(
                     "Escalation refused: Sentinel blocked the outbound content before "
-                    f"it left the machine ({verdict.reason or 'exfil risk'})."
+                    f"it left the machine ({shown or 'exfil risk'})."
                 )
             if verdict.disposition is ScanDisposition.FLAG:
                 # A derived egress the floor finds suspicious must get explicit
                 # human sign-off (the wiring's consent modal), not auto-send.
-                logger.info("phone-a-friend egress FLAGGED; consent required: %s", verdict.reason)
+                logger.info("phone-a-friend egress FLAGGED; consent required: %s", shown)
                 return self._error_response(
                     "Escalation held: the outbound content was flagged for your review "
-                    f"({verdict.reason or 'review required'}); confirm to send."
+                    f"({shown or 'review required'}); confirm to send."
                 )
 
         if stop is not None and stop.is_set():

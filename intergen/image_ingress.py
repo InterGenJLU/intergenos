@@ -54,6 +54,7 @@ from intergen.interfaces.scanner import (
     ScanVerdict,
     most_severe,
 )
+from intergen.scan_reason import shown_reason
 
 logger = logging.getLogger(__name__)
 
@@ -253,9 +254,12 @@ class ImageIngressGate:
                            f"({type(exc).__name__})", "image.scanner-failed",
                            chars=chars)
 
-        # This module's own floor over the transcription.
+        # This module's own floor over the transcription. The scanner's reason
+        # is taken as it may be shown (intergen/scan_reason.py): the refusal
+        # sentence, the glass record and the log never carry a deep scanner's
+        # own words, which the transcription they judged could have steered.
         disposition = verdict.disposition
-        reason = verdict.reason
+        reason = shown_reason(verdict)
         categories = list(verdict.categories)
         scanner_name = verdict.scanner or "scanner"
         for category, pattern, why in _IMAGE_RULES:

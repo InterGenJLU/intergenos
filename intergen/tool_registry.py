@@ -123,6 +123,7 @@ from intergen.dispatch_token import (
     DispatchTokenError,
     mint_token,
 )
+from intergen.scan_reason import shown_reason
 from intergen.spotlighting import is_wrapped, wrap_ingress_content
 from intergen import glass
 from intergen import privileged_request
@@ -2114,12 +2115,16 @@ class ToolRegistry:
                     trust_tier=decision.effective_provenance.value,
                 ),
             )
+            # What the record's summary, the model and the review card may say
+            # of the verdict is its closed-set reason (intergen/scan_reason.py),
+            # never a deep scanner's own words.
+            egress_shown = shown_reason(egress_verdict)
             if egress_verdict.disposition is ScanDisposition.BLOCK:
                 self._audit_log_decision(
                     call, decision, ingress_tracker,
                     user_outcome="egress_blocked",
                     exit_code=1,
-                    result_summary=f"Sentinel egress-scan BLOCK: {egress_verdict.reason}",
+                    result_summary=f"Sentinel egress-scan BLOCK: {egress_shown}",
                     source_attribution=source_attribution,
                     excerpt=excerpt,
                 )
@@ -2128,7 +2133,7 @@ class ToolRegistry:
                     name=tool_name,
                     content=(
                         "Tool call refused: Sentinel blocked the outbound content "
-                        f"before it left the machine ({egress_verdict.reason or 'exfil risk'})."
+                        f"before it left the machine ({egress_shown or 'exfil risk'})."
                     ),
                     success=False,
                     executed=False,
@@ -2136,7 +2141,7 @@ class ToolRegistry:
                     effective_provenance=decision.effective_provenance.value,
                 )
             if egress_verdict.disposition is ScanDisposition.FLAG:
-                egress_flag_reason = egress_verdict.reason or "outbound content flagged"
+                egress_flag_reason = egress_shown or "outbound content flagged"
 
         user_outcome = "executed"
         dispatch_token_value: str | None = None
@@ -2466,14 +2471,17 @@ class ToolRegistry:
                     tool_name=tool_name,
                 ),
             )
+            # What the notice, the review card and the record's summary may say
+            # of the verdict: its closed-set reason (intergen/scan_reason.py).
+            ingress_shown = shown_reason(ingress_verdict)
             if ingress_verdict.disposition is ScanDisposition.BLOCK:
                 content_withheld = True
                 user_outcome = f"{user_outcome}+ingress_blocked"
                 result_summary = (
-                    f"Sentinel ingress-scan BLOCK: {ingress_verdict.reason}; "
+                    f"Sentinel ingress-scan BLOCK: {ingress_shown}; "
                     "content withheld from context"
                 )
-                result.content = _withheld_notice(tool_name, ingress_verdict.reason)
+                result.content = _withheld_notice(tool_name, ingress_shown)
                 # Withhold the model-facing summary too — else the model would
                 # fall through to a scanned-clean notice but a poisoned summary
                 # could survive. None => router/web fall back to content (= the
@@ -2484,7 +2492,7 @@ class ToolRegistry:
                     decision,
                     reason=(
                         "Sentinel ingress scan flagged the returned content: "
-                        f"{ingress_verdict.reason}"
+                        f"{ingress_shown}"
                     ),
                 )
                 # The call has already run here, so a callback that raised
@@ -2508,7 +2516,7 @@ class ToolRegistry:
                     if choice in ("deny", "deny_conversation"):
                         user_outcome = f"{user_outcome}+ingress_flag_denied"
                         result_summary = (
-                            f"Sentinel ingress-scan FLAG denied: {ingress_verdict.reason}; "
+                            f"Sentinel ingress-scan FLAG denied: {ingress_shown}; "
                             "content withheld from context"
                         )
                     else:
@@ -2524,9 +2532,9 @@ class ToolRegistry:
                                     f"{flag_error}")
                         result_summary = (
                             f"Sentinel ingress-scan FLAG not approved ({what}): "
-                            f"{ingress_verdict.reason}; content withheld from context"
+                            f"{ingress_shown}; content withheld from context"
                         )
-                    result.content = _withheld_notice(tool_name, ingress_verdict.reason)
+                    result.content = _withheld_notice(tool_name, ingress_shown)
                     result.model_summary = None
                 else:
                     # The person approved it: the content is admitted, and the
@@ -2535,7 +2543,7 @@ class ToolRegistry:
                     user_outcome = f"{user_outcome}+ingress_flag_approved"
                     result_summary = (
                         f"Sentinel ingress-scan FLAG approved ({choice}): "
-                        f"{ingress_verdict.reason}; content admitted to context"
+                        f"{ingress_shown}; content admitted to context"
                     )
 
         # Audit-log the dispatch decision + execution outcome (+ scan verdict).
