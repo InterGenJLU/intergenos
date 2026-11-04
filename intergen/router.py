@@ -12587,7 +12587,10 @@ class ConversationRouter(RouterInterface):
                     return f"Yes, you are in the {named} group."
                 if folded:
                     return None
-                return f"No, you are not in the {asked} group."
+                # What the record holds and nothing more: the word may name no
+                # group at all ("the required group"), and the read does not say.
+                return ("The account database does not list you in a group "
+                        f"named {asked}.")
             if arm == "uid":
                 return (f"Your user id is {uid}, and your main group is {main} "
                         f"(group id {main_gid}).")

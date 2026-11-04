@@ -269,7 +269,7 @@ class TheAnswerWordsReadTheRecord(unittest.TestCase):
         self.assertEqual(synth("am i in the audio group", record, "run_command"),
                          "Yes, you are in the audio group.")
         self.assertEqual(synth("am i in the video group", record, "run_command"),
-                         "No, you are not in the video group.")
+                         "The account database does not list you in a group named video.")
         self.assertEqual(synth("what groups am i in", record, "run_command"),
                          "The account database lists you in 2 groups: guest, your main "
                          "group, and audio.")

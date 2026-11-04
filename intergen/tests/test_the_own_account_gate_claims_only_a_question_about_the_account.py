@@ -149,7 +149,8 @@ WRONG_ARM = (
 #: The reply each arm is answered in: the template's own words, by arm.
 REPLY = {
     "groups": r"(?:No\. )?The account database lists you in \d+ groups?: ",
-    "named_group": r"(?:Yes, you are|No, you are not) in the (?P<group>\S+) group\.",
+    "named_group": r"(?:Yes, you are in the (?P<group>\S+) group\."
+                   r"|The account database does not list you in a group named (?P<absent>\S+)\.)",
     "admin": r"(?:Yes|No)\. The account database (?:lists|does not list) you in the "
              r"wheel group",
     "shell": r"Your login shell is \S+\.",
@@ -229,7 +230,7 @@ class _Turns(_Case):
         reply = re.fullmatch(REPLY[arm] + r".*", _without_scope(result.text or ""), re.DOTALL)
         self.assertIsNotNone(reply, result.text)
         if group is not None:
-            self.assertEqual(reply.group("group"), group)
+            self.assertEqual(reply.group("group") or reply.group("absent"), group)
 
 
 # ── the cells: red before the correction ────────────────────────────────────
@@ -391,7 +392,7 @@ class EveryArmAnswersItsQuestionHere(_Turns):
                 self.assertEqual(
                     result.text,
                     f"Yes, you are in the {group} group." if group in self.truth["groups"]
-                    else f"No, you are not in the {group} group.")
+                    else f"The account database does not list you in a group named {group}.")
 
 
 class TheOneReadingOfTheQuestionIsTheFunctions(unittest.TestCase):
@@ -575,9 +576,9 @@ class TheTemplateAnswersOnlyTheDatabasesRecord(unittest.TestCase):
     def test_the_arm_not_a_word_in_the_sentence_chooses_the_answer(self) -> None:
         record = tool_process.with_account_database_fact(self.RECORD)
         self.assertEqual(self._synth("am I in the root group?", record),
-                         "No, you are not in the root group.")
+                         "The account database does not list you in a group named root.")
         self.assertEqual(self._synth("am I in the shell group?", record),
-                         "No, you are not in the shell group.")
+                         "The account database does not list you in a group named shell.")
         self.assertIsNone(self._synth("can I sudo without typing a password?", record))
         entry = tool_process.with_account_database_fact(
             "guest:x:1001:1001::/home/guest:/bin/zsh")

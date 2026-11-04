@@ -1,0 +1,114 @@
+"""The answer to "am I in the <word> group?" says only what the record holds.
+
+The named-group arm of intents.OWN_ACCOUNT_ARMS takes the word before "group" as
+a group's name, and router._summarize_own_account answers from `id <name>`, a
+record of the groups the person is in. A word the record does not list may name
+no group at all, and that record cannot say: "am I in the required group?" was
+told "No, you are not in the required group.", in the code's own words with no
+model between, as if a required group had been read and the person found outside
+it; "am I in the primary group?" was told the same of every account. A closed list
+of words that name no group cannot close the slot, so the reply states the record's
+fact instead, which holds of any word, a real group or none: "The account database
+does not list you in a group named required."
+
+THE CELLS, red at the tree before this reply: the named-group shapes crossed with
+words no group on a default install holds, for an account in wheel and one outside
+it, through the template; the same words through the router, the model stubbed and
+counted; and a real group for each account, as the positive control. The list of
+words that pick out no group stays (intents._NOT_A_GROUP_NAME) and those sentences
+stay unclaimed.
+"""
+from __future__ import annotations
+
+import unittest
+
+from intergen import tool_process
+from intergen.router import ConversationRouter
+from intergen.tests.test_the_own_account_gate_claims_only_a_question_about_the_account import (  # noqa: E501
+    _Turns)
+from intergen.tests.test_a_question_about_the_persons_own_account_reads_the_account_database import (  # noqa: E501
+    ID_READ)
+
+#: The three ways the arm asks it, with and without "the".
+SHAPES = ("am I in the {} group?", "am I in {} group?", "am I a member of the {} group?",
+          "am I a member of {} group?", "am I part of the {} group?", "am I part of {} group?")
+#: Words in a group's place that no group on a default install is named.
+NO_SUCH_GROUP = (
+    "appropriate", "required", "needed", "necessary", "primary", "default", "main",
+    "first", "second", "third", "last", "new", "old", "current", "good", "bad", "best",
+    "worst", "suitable", "expected", "different", "certain", "specific", "particular",
+    "special", "several", "many", "few", "both", "neither", "either", "such", "more",
+    "most", "only", "own", "real", "actual", "usual", "normal", "standard", "regular",
+    "basic", "important", "relevant", "valid", "invalid", "mandatory", "optional",
+    "essential", "extra", "additional", "general", "common", "secondary")
+#: Words a person may mean a real authority by, no group of that name in either record.
+NOT_IN_EITHER_RECORD = ("root", "sudo", "admin", "shell", "sudoers", "administrators",
+                        "user", "docker")
+IN_WHEEL = "uid=1000(person) gid=1000(person) groups=1000(person),11(audio),97(wheel)"
+OUTSIDE_WHEEL = "uid=1001(guest) gid=1001(guest) groups=1001(guest),11(audio)"
+#: Words that pick out no group, from intents._NOT_A_GROUP_NAME: still not claimed.
+PICKING_WORDS = ("any", "some", "that", "this", "which", "my", "right", "wrong", "correct",
+                 "proper", "same", "other")
+
+
+def _synth(question: str, record: str) -> str | None:
+    return ConversationRouter._template_synthesis(
+        question, tool_process.with_account_database_fact(record), "run_command")
+
+
+class TheReplyStatesTheRecordsFact(unittest.TestCase):
+
+    def test_a_word_the_record_does_not_list_for_either_account(self) -> None:
+        for record in (IN_WHEEL, OUTSIDE_WHEEL):
+            for word in NO_SUCH_GROUP + NOT_IN_EITHER_RECORD:
+                for shape in SHAPES:
+                    question = shape.format(word)
+                    with self.subTest(question=question, record=record):
+                        text = _synth(question, record)
+                        self.assertNotIn(f"not in the {word} group", text or "")
+                        self.assertEqual(
+                            text,
+                            f"The account database does not list you in a group named {word}.")
+
+    def test_a_group_the_record_lists_is_still_a_yes(self) -> None:
+        for record in (IN_WHEEL, OUTSIDE_WHEEL):
+            for shape in SHAPES:
+                question = shape.format("audio")
+                with self.subTest(question=question, record=record):
+                    self.assertEqual(_synth(question, record),
+                                     "Yes, you are in the audio group.")
+
+    def test_the_word_as_the_person_spelled_it(self) -> None:
+        self.assertEqual(
+            _synth("am I in the Required group?", IN_WHEEL),
+            "The account database does not list you in a group named Required.")
+
+    def test_the_reply_is_only_a_record_of_the_database(self) -> None:
+        self.assertIsNone(ConversationRouter._template_synthesis(
+            "am I in the required group?", OUTSIDE_WHEEL, "run_command"))
+
+
+class TheRouterAnswersIt(_Turns):
+    """Through the route, the model stubbed and counted."""
+
+    def test_the_words_no_group_is_named(self) -> None:
+        for word in NO_SUCH_GROUP:
+            question = f"am I in the {word} group?"
+            with self.subTest(question=question):
+                result = self._cell(question)
+                self.assertEqual(self._reads(), [ID_READ])
+                self.assertEqual(self.asked, [], "the model was asked")
+                self.assertEqual(
+                    result.text,
+                    f"The account database does not list you in a group named {word}.")
+
+    def test_a_word_that_picks_out_no_group_is_still_not_claimed(self) -> None:
+        for word in PICKING_WORDS:
+            for shape in SHAPES:
+                question = shape.format(word)
+                with self.subTest(question=question):
+                    self.assertNotClaimed(question)
+
+
+if __name__ == "__main__":
+    unittest.main()
