@@ -8461,16 +8461,26 @@ class ConversationRouter(RouterInterface):
         # teaches, a weak one falls through instead of delivering a doc page as
         # an answer to "how do I get started".
         orientation = bool(_EXPLAIN_ORIENTATION_RE.search(normalized))
+        # A how-to asked of another machine is retrieved by its subject, the
+        # place taken out as the tables take it (intents.another_place_named):
+        # "how do I check the kernel on that server?" retrieved the services
+        # how-to by its frame words, the kernel's own check never asked. Only
+        # a how-to (the prior) names a place here, and only another machine
+        # is one to run it on: "am I in any group?" names neither.
+        place = another_place_named(normalized) if prior else None
+        if not names_another_machine(place):
+            place = None
+        asked = (without_another_place(normalized) or normalized) if place else normalized
         entry, score = self._howto.retrieve(
-            normalized, strong=not (prior and not orientation))
+            asked, strong=not (prior and not orientation))
         # What the corpus weighed is the note its retrieve() left for this
         # query; a corpus that left none is said to.
         glass.path_entry("retrieval", **{
-            **(glass.path_take_note("retrieval", store="howto", query=normalized)
+            **(glass.path_take_note("retrieval", store="howto", query=asked)
                or {"explained": False,
                    "reason_unexplained": "the corpus left no account of what "
                                          "it weighed"}),
-            "store": "howto", "query": normalized, "admitted": entry is not None,
+            "store": "howto", "query": asked, "admitted": entry is not None,
             "entry": entry.id if entry is not None else None, "score": score,
             "prior": prior})
         if entry is None:
@@ -8504,6 +8514,13 @@ class ConversationRouter(RouterInterface):
             return None, prior
         self._last_semantic_score = score
         answer = entry.answer
+        if place is not None:
+            # Taught for another place: named as not this machine's to read,
+            # and nothing offered to run here.
+            answer = (f"{answer}\n\nI can only read this machine, so run it "
+                      f"{_to_the_person(place)} yourself; that is how it is done "
+                      "on InterGenOS.")
+            offer_action = False
         if entry.action is not None and offer_action:
             # explain-FIRST, then OFFER the gated action (decision #4). the honest-handoff work:
             # a previously-declined action is not re-offered — the honest handoff

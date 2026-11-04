@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""A how-to asked of another machine is retrieved by its subject.
+
+"how do I check the kernel on that server?" was taught the services how-to
+(svc-status, at 0.6667) while the same question without the place retrieves
+the kernel's own check (system-kernel-version, at 1.0): the retrieval read the
+place's words as the question's. The tables read the place with
+intents.another_place_named; the how-to retrieval now does too, for a how-to
+(the instructional prior) naming another machine: it retrieves by the question
+with the place taken out, names the place as not this machine's to read, and
+offers nothing to run here. A sentence with no prior, or one whose place is no
+machine, is retrieved as before.
+"""
+from __future__ import annotations
+
+import unittest
+
+from intergen.tests.test_truth_screens import _router
+
+
+def _explain(question: str):
+    router = _router()
+    result, _prior = router._try_explain(question)
+    return router, result
+
+
+class AHowToOfAnotherMachine(unittest.TestCase):
+
+    def test_the_kernel_check_on_that_server_is_the_kernel_s(self) -> None:
+        _, here = _explain("how do I check the kernel?")
+        router, there = _explain("how do I check the kernel on that server?")
+        self.assertIsNotNone(there)
+        self.assertIn("uname -r", there.text)
+        self.assertNotIn("systemctl status", there.text)
+        self.assertTrue(there.text.startswith(here.text.split("\n\n")[0]), there.text)
+        self.assertIn("I can only read this machine, so run it on that server "
+                      "yourself", there.text)
+        self.assertIsNone(router._conv.pending_action_offer)
+
+    def test_the_place_is_said_back_to_the_person(self) -> None:
+        _, there = _explain("how do I check the kernel on my other laptop?")
+        self.assertIn("run it on your other laptop yourself", there.text)
+
+
+class EverythingElseIsRetrievedAsBefore(unittest.TestCase):
+
+    def test_without_a_place_there_is_no_note(self) -> None:
+        _, here = _explain("how do I check the kernel?")
+        self.assertNotIn("I can only read this machine", here.text)
+
+    def test_a_question_without_the_prior_is_not_retrieved_by_a_place(self) -> None:
+        # "in any group" is no place to run anything.
+        _, result = _explain("am I in any group?")
+        self.assertTrue(result is None or "intergen status" not in result.text,
+                        result and result.text)
+
+    def test_a_place_that_is_no_machine_adds_no_note(self) -> None:
+        _, result = _explain("how do I use sudo in a shell script?")
+        self.assertTrue(result is None or "I can only read this machine" not in result.text)
+
+
+if __name__ == "__main__":
+    unittest.main()
