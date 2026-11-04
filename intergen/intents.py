@@ -164,7 +164,8 @@ OWN_ACCOUNT_ARMS = (
 # words of when, and a phrase that names this machine as another_place_named
 # reads one ("here", "on here", "on this laptop", "on my computer"). Each list
 # is closed: a word not in it ("without typing a password", "on that server")
-# still closes no arm. The listed qualifiers leave the account fact unchanged.
+# still closes no arm. A qualifier is admitted only for the shapes whose fact
+# it leaves unchanged: group membership cannot answer password or script use.
 OWN_ACCOUNT_LEADS = (
     "hey", "hi", "hello", "so", "ok", "okay", "well", "please", "btw",
     "by the way", "also", "and", "intergen", "quick question", "one more thing",
@@ -196,22 +197,32 @@ def _own_account_lead() -> str:
     return r"(?:(?:" + _words_pattern(OWN_ACCOUNT_LEADS) + r")\s*[,:]?\s+){0,2}"
 
 
-def _own_account_closing() -> str:
+def _own_account_closing(qualifiers=_ACCOUNT_QUALIFIERS) -> str:
     machine = "|".join(_THIS_MACHINE_WORDS)
     local = _words_pattern(_LOCAL_MACHINE_ADJECTIVES)
-    return (r"(?:" + _words_pattern(_TRAILING_FILLER + OWN_ACCOUNT_WHEN + _ACCOUNT_QUALIFIERS)
+    return (r"(?:" + _words_pattern(_TRAILING_FILLER + OWN_ACCOUNT_WHEN + qualifiers)
             + r"|(?:on\s+)?here|(?:on|in)\s+(?:this|these)\s+(?:[\w'-]+\s+){0,3}(?:"
             + "|".join(_DEMONSTRATIVE_MACHINE_WORDS) + r")"
             r"|(?:on|in)\s+(?:my|the|our)\s+(?:local|current|present)\s+(?:server|host)"
             r"|(?:on|in)\s+(?:my|the|our)\s+(?:(?:" + local + r")\s+)?(?:" + machine + r"))")
 
 
-def _own_account_pattern() -> str:
-    """OWN_ACCOUNT_PATTERN: an arm, the lead words before it and the closing
-    words after it, the sentence closed on both sides."""
-    return (r"^\s*" + _own_account_lead() + r"(?:"
-            + "|".join(f"(?P<{arm}>{'|'.join(shapes)})" for arm, shapes in OWN_ACCOUNT_ARMS)
-            + r")(?:\s*,?\s+(?:" + _own_account_closing() + r"))*\s*,?\s*[?.!]*\s*$")
+def _own_account_pattern(place: str = "") -> str:
+    """Each shape closes only on words its account record can answer."""
+    arms = []
+    for arm, shapes in OWN_ACCOUNT_ARMS:
+        variants = []
+        for shape in shapes:
+            qualifiers = _ACCOUNT_QUALIFIERS
+            if arm == "admin":
+                qualifiers = ("at home",)
+            elif arm == "shell" and r"my\s+" not in shape:
+                qualifiers = ("without a password", "at home")
+            variants.append(r"(?:" + shape + r")" + place
+                            + r"(?:\s*,?\s+(?:" + _own_account_closing(qualifiers) + r"))*")
+        arms.append(f"(?P<{arm}>" + "|".join(variants) + ")")
+    return (r"^\s*" + _own_account_lead() + "(?:" + "|".join(arms)
+            + r")\s*,?\s*[?.!]*\s*$")
 
 
 OWN_ACCOUNT_PATTERN = _own_account_pattern()
@@ -249,9 +260,7 @@ _SITE_RE = re.compile(r"[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}")
 _ELSEWHERE_PLACE = (
     r"\s+(?:on|in|at|of|from)\s+(?:[\w'-]+\s+){0,4}?(?:"
     + "|".join(OTHER_MACHINE_WORDS + OTHER_SERVICE_WORDS) + "|" + _SITE_RE.pattern + r")")
-OWN_ACCOUNT_ELSEWHERE_PATTERN = (
-    _own_account_pattern().replace(
-        r")(?:\s*,?\s+(?:", r")" + _ELSEWHERE_PLACE + r"(?:\s*,?\s+(?:", 1))
+OWN_ACCOUNT_ELSEWHERE_PATTERN = _own_account_pattern(_ELSEWHERE_PLACE)
 
 
 def names_another_machine(place: str | None) -> bool:
@@ -339,7 +348,7 @@ def _own_account_compound_pattern(place: str = "") -> str:
             + r"|" + _OWN_ACCOUNT_GROUP_NAMED + r")")
     return (r"^\s*" + _own_account_lead() + r"(?P<first>" + _OWN_ACCOUNT_SHAPES + r")"
             r"(?P<rest>(?:(?:" + _OWN_ACCOUNT_JOIN + r")" + part + r")+)" + place
-            + r"(?:\s*,?\s+(?:" + _own_account_closing() + r"))*\s*,?\s*[?.!]*\s*$")
+            + r"(?P<closing>(?:\s*,?\s+(?:" + _own_account_closing() + r"))*)\s*,?\s*[?.!]*\s*$")
 
 
 _OWN_ACCOUNT_COMPOUND_RE = re.compile(_own_account_compound_pattern(), re.IGNORECASE)
@@ -351,7 +360,7 @@ OWN_ACCOUNT_COMPOUND_ELSEWHERE_PATTERN = _own_account_compound_pattern(_ELSEWHER
 
 def names_own_account_facts(text: str) -> bool:
     """Whether `text` is a question about two or more of the arms' facts."""
-    return _OWN_ACCOUNT_COMPOUND_RE.search(text or "") is not None
+    return own_account_compound_parts(text) is not None
 
 
 def own_account_compound_parts(text: str) -> list[str] | None:
@@ -376,6 +385,11 @@ def own_account_compound_parts(text: str) -> list[str] | None:
         if own_account_arm(part) is None:
             return None
         parts.append(part)
+    closing = m.group("closing")
+    if closing:
+        parts = [part + closing for part in parts]
+        if any(own_account_arm(part) is None for part in parts):
+            return None
     return parts
 
 

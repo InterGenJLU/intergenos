@@ -95,7 +95,7 @@ FOREIGN = ("on github", "on that server", "on my home network",
            "config file")
 #: Tails that keep the object here.
 LOCAL = ("here", "on this machine", "on this computer", "now", "right now",
-         "in a shell script", "at home", "without a password")
+         "at home")
 #: Leads that ask why or when, of a shape that asks whether.
 LEADS = ("why", "when")
 #: Words in a named group's place that name no group.
@@ -118,7 +118,7 @@ IN_ANY_GROUP = (
 #: own word is the named_group arm's, root, sudo and admin among them: the
 #: answer says whether the record lists that group.
 WRONG_ARM = (
-    ("can I use sudo in a shell script?", "admin"),
+    ("can I use sudo in a shell script?", None),
     ("can I use sudo from my home directory?", None),
     ("am I an admin on my home network?", None), ("do I have sudo on my home server?", None),
     ("what groups am I in at home?", "groups"), ("am I in the shell group?", "named_group"),
@@ -167,6 +167,14 @@ def _arm(question: str):
     return reader(question) if reader is not None else "intents names no own_account_arm"
 
 
+def _without_scope(text):
+    def plain(m):
+        value = m.group(1)
+        value = re.sub(r"^(yes|no), the ", lambda p: p[1].capitalize() + ". The ", value)
+        return value[0].upper() + value[1:] + "."
+    return re.sub(r"On this machine, (.*?); I can only read this machine\.", plain, text)
+
+
 class _Turns(_Case):
     """One router for a table, a fresh conversation for each of its cells, the
     stand-in answering the two reads with what they printed outside any
@@ -206,7 +214,7 @@ class _Turns(_Case):
         self.assertEqual(self._reads(),
                          [ENTRY_READ if arm in ("shell", "home") else ID_READ for arm in arms])
         self.assertEqual(self.asked, [], "the model was asked")
-        text, at = result.text or "", 0
+        text, at = _without_scope(result.text or ""), 0
         for number, arm in enumerate(arms, 1):
             part = re.compile(rf"\*\*{number}\.\*\* (?:{REPLY[arm]})").search(text, at)
             self.assertIsNotNone(part, f"part {number} is not the {arm} arm's answer: {text}")
@@ -218,7 +226,7 @@ class _Turns(_Case):
         read = ENTRY_READ if arm in ("shell", "home") else ID_READ
         self.assertEqual(self.dispatched, [("run_command", {"command": read})])
         self.assertEqual(self.asked, [], "the model was asked")
-        reply = re.fullmatch(REPLY[arm] + r".*", result.text or "", re.DOTALL)
+        reply = re.fullmatch(REPLY[arm] + r".*", _without_scope(result.text or ""), re.DOTALL)
         self.assertIsNotNone(reply, result.text)
         if group is not None:
             self.assertEqual(reply.group("group"), group)

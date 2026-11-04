@@ -47,7 +47,8 @@ class AccountClosings(_Turns):
 
     def test_qualifiers_leave_the_account_fact_unchanged(self):
         for question, arm in ARMS:
-            for tail in ("without a password", "in a shell script", "at home"):
+            for tail in (("at home",) if arm == "admin" else
+                         ("without a password", "in a shell script", "at home")):
                 with self.subTest(question=question, tail=tail):
                     self.assertAnswers(f"{question} {tail}?", arm)
 

@@ -11991,6 +11991,11 @@ class ConversationRouter(RouterInterface):
         # The person's own account, from the account database's record of it.
         account = ConversationRouter._summarize_own_account(user_input, out)
         if account is not None:
+            if re.search(r"\bat\s+home\b", user_input, re.IGNORECASE):
+                fact = account.rstrip(".")
+                fact = re.sub(r"^(Yes|No)\. The ", r"\1, the ", fact)
+                return ("On this machine, " + fact[0].lower() + fact[1:]
+                        + "; I can only read this machine.")
             return account
 
         # Single-line output templates (most system info queries). These wrap a
