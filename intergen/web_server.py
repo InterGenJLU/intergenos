@@ -3080,6 +3080,49 @@ class WebServer:
             logger.error("The turn could not be counted in the memory session "
                          "%s: %s", conv.memory_session_id, e)
 
+    @staticmethod
+    def _carry_unconsumed_results(text: str, tool_results: "list[ToolResult]",
+                                  linkage: "AnswerLinkage | None", *,
+                                  source: str, turn_id: str,
+                                  kept_answer_reasons: "list[str]",
+                                  substituted_only: bool = False) -> str:
+        """The streamed answer `text` after the result-delivery check
+        (safety.find_unconsumed_dispatches) over it and `linkage`, what it was
+        composed from (None: not yet known, so nothing is read as
+        substituted). Each successful dispatch whose value did not reach the
+        text is a glass row and a loud log line; where the value is genuinely
+        missing the tool's own output is carried into the text
+        (safety.carry_result_into_answer) and `kept_answer_reasons` says how.
+        With `substituted_only`, for a text whose shape was read already, only
+        whether it was composed from the dispatch is read."""
+        for tr, reason in safety.find_unconsumed_dispatches(
+                text, tool_results, linkage):
+            if substituted_only and reason != "substituted":
+                continue
+            carried = safety.carry_result_into_answer(text, tr, reason)
+            glass.emit("delivery", "dispatch_unconsumed", detail={
+                "tool": tr.name, "reason": reason, "source": source,
+                "repaired": carried is not None})
+            if carried is None:
+                logger.warning(
+                    "M8-2: dispatch %s succeeded and the delivered answer is wrong "
+                    "about it (%s) — not rewritten, see the glass row, turn %s",
+                    tr.name, reason, turn_id)
+                continue
+            logger.warning(
+                "M8-2: dispatch %s succeeded but its result did not reach the "
+                "delivered answer (%s) — carried the result into the answer, "
+                "turn %s", tr.name, reason, turn_id)
+            # The carry keeps a lesson's instructions below the result, and
+            # replaces a denial or an empty answer with it.
+            kept = reason == "explain_instead_of_result" and text.strip()
+            kept_answer_reasons.append(
+                "the answer left out the result of the command that ran, so "
+                + ("the result was added to it" if kept
+                   else "the result replaced it"))
+            text = carried
+        return text
+
     async def _stream_llm_response(self, ctx: ConnectionContext,
                                     turn_id: str, user_msg: str,
                                     route_result: RouteResult,
@@ -3351,39 +3394,14 @@ class WebServer:
         # exactly what the user keeps — see the M3(ii) note below on stream_end — and it
         # runs before both stream_end and the delivery/final row, so the trace carries
         # the bytes the user actually received.
-        # The streamed path composes `full_response` itself: from the model's
-        # synthesis over the FIRST tool result when anything dispatched, else
-        # from free model text. Declared here rather than inherited, because the
-        # RouteResult this path started from was decide_only and never carried
-        # the composition that actually happened.
-        _stream_link = (
-            AnswerLinkage(kind="dispatch", tool=tool_results[0].name,
-                          call_id=tool_results[0].call_id,
-                          renderer="llm_synth_streamed")
-            if tool_results else
-            AnswerLinkage(kind="model", renderer="llm_stream"))
-        for _tr, _reason in safety.find_unconsumed_dispatches(
-                full_response, tool_results, _stream_link):
-            _carried = safety.carry_result_into_answer(
-                full_response, _tr, _reason)
-            glass.emit("delivery", "dispatch_unconsumed", detail={
-                "tool": _tr.name, "reason": _reason,
-                "source": route_result.source,
-                "repaired": _carried is not None})
-            if _carried is not None:
-                logger.warning(
-                    "M8-2: dispatch %s succeeded but its result did not reach the "
-                    "delivered answer (%s) — carried the result into the answer, "
-                    "turn %s", _tr.name, _reason, turn_id)
-                full_response = _carried
-                kept_answer_reasons.append(
-                    "the answer left out the result of the command that ran, "
-                    "so the result was added to it")
-            else:
-                logger.warning(
-                    "M8-2: dispatch %s succeeded and the delivered answer is wrong "
-                    "about it (%s) — not rewritten, see the glass row, turn %s",
-                    _tr.name, _reason, turn_id)
+        # It reads the model's draft here, before the screens, so a screen reads an
+        # answer that already carries the result. Whether the text was composed from
+        # the dispatch is read after them (_stream_link below): only then is the
+        # writer of the delivered text known.
+        full_response = self._carry_unconsumed_results(
+            full_response, tool_results, None, source=route_result.source,
+            turn_id=turn_id, kept_answer_reasons=kept_answer_reasons)
+        _screens_read = full_response
 
         # M3(ii) honesty invariant: screen the model's DRAFT before delivery. On
         # the web path delivery == stream_end — the client REPLACES the streamed
@@ -3716,6 +3734,7 @@ class WebServer:
         if _client_text():
             self._bound(ctx, self._router._record_code_owned_delivery,
                         _code_owned, route_result.source)
+        _screens_rewrote = full_response != _screens_read
 
         # Cite the verified wiki page the answer was grounded in, as the route
         # cites it (RC001): last, after the screens, and only when the answer
@@ -3762,6 +3781,39 @@ class WebServer:
                              + route_result.reoffer_reminder)
             kept_answer_reasons.append(
                 "a reminder about the offer you answered was added at the end")
+
+        # WHAT THE DELIVERED TEXT WAS COMPOSED FROM, read after the screens. The
+        # streamed path composes `full_response` itself: from the model's
+        # synthesis over the FIRST tool result when anything dispatched, else
+        # from free model text, unless a screen or the model client wrote the
+        # text delivered. Then the linkage names that writer, the last name on
+        # _code_owned, as the route's does (_fallback_linkage), and what a
+        # dispatch returned, served by a screen, is that dispatch's. Declared
+        # here rather than inherited, because the RouteResult this path started
+        # from was decide_only and never carried the composition that actually
+        # happened. Declared before the screens, it named the synthesis
+        # whatever they served: the capability screen's sentence over lpstat's
+        # run was read as substituted for the result on the bus and as the
+        # synthesis here.
+        _stream_link = (
+            self._bound(ctx, self._router._fallback_linkage, _code_owned,
+                        tool_results)
+            if _code_owned else
+            AnswerLinkage(kind="dispatch", tool=tool_results[0].name,
+                          call_id=tool_results[0].call_id,
+                          renderer="llm_synth_streamed")
+            if tool_results else
+            AnswerLinkage(kind="model", renderer="llm_stream"))
+        # The result-delivery check reads the text a screen served as the bus
+        # reads the text it delivers, whole: a sentence that says it cannot
+        # verify a command, beside a result, gives way to what the command
+        # returned, as on the bus. A text the screens let on unchanged was read
+        # above, and only whether it was composed from the dispatch is new.
+        full_response = self._carry_unconsumed_results(
+            full_response, tool_results, _stream_link,
+            source=route_result.source, turn_id=turn_id,
+            kept_answer_reasons=kept_answer_reasons,
+            substituted_only=not _screens_rewrote)
 
         # The single writer: record the DELIVERED answer in the router's
         # model-facing buffer — the same list the transcript pane and the
