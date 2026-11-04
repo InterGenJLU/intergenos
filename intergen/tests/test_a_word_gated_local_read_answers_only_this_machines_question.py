@@ -19,9 +19,11 @@ after the words of when and of courtesy and after a phrase that names no place
 ("in total", "in gb"). It names this machine when it is "here", a path, a part
 of a machine whatever determines it, a machine with "my", "the" or "our", or
 anything after "this"; anything else names another place. A sentence that
-names another place builds no read of this machine at any of those tables and
-templates, and goes where a sentence none of them claims goes. A sentence that
-closes on no place, on a phrase that names none, or on this machine, is
+names another place builds no read of this machine for that place at any of
+those tables and templates: the code answers it, telling the person the place
+is not this machine's to read, and the only read is the question asked of this
+machine (test_a_declined_foreign_object_is_answered_by_the_code). A sentence
+that closes on no place, on a phrase that names none, or on this machine, is
 answered as it was.
 
 THE CELLS: the fourteen word-search arms of the templates, each asked in its
@@ -96,6 +98,10 @@ NO_PLACE = (
 
 #: What reads this machine and answers with no model between.
 _READS_HERE = ("direct_answer", "ip_answer", "ip_answer_v6", "cache", "keyword")
+#: How the code's answer to a question about another place begins.
+_ANSWERED_ELSEWHERE = ("I can only read this machine, so I can't tell you that ",
+                       "I can only read the time on this machine and in the places ",
+                       "I can only read the date on this machine and in the places ")
 #: What each read prints in these cells.
 _PRINTS = {
     "hostname": "box", "uname -r": "6.18.0", "uname -m": "x86_64", "nproc": "16",
@@ -169,7 +175,10 @@ class _Reads(_Case):
         return r
 
 
-class AQuestionAboutAnotherPlaceReadsNothingHere(_Reads):
+class AQuestionAboutAnotherPlaceIsAnsweredByTheCode(_Reads):
+    """No model is asked: the code tells the person the place is not this
+    machine's to read, and reads nothing but the question asked of this
+    machine, which every arm here is claimed by a table for."""
 
     def _cell(self, question: str, *, warm: bool):
         r = self._router()
@@ -177,41 +186,38 @@ class AQuestionAboutAnotherPlaceReadsNothingHere(_Reads):
             r._state_cache = _warm()
         return self._turn(r, question)
 
-    def _where_an_unclaimed_sentence_goes(self, tail: str, *, warm: bool) -> str:
-        result = self._cell(_asked("what is my favourite colour", tail), warm=warm)
-        self.assertEqual(self.dispatched, [], "control: the unclaimed sentence read something")
-        return str(result.source)
+    def _reads_here(self, shape: str) -> set:
+        """What the question reads asked of this machine, with no cache."""
+        self._cell(_asked(shape, ""), warm=False)
+        return {arguments.get("command", name) for name, arguments in self.dispatched}
+
+    def _grid(self, shapes: tuple) -> None:
+        for shape in shapes:
+            here = self._reads_here(shape)
+            for warm in (False, True):
+                for tail in ELSEWHERE:
+                    question = _asked(shape, tail)
+                    with self.subTest(question=question, warm=warm):
+                        result = self._cell(question, warm=warm)
+                        self.assertEqual(self.asked, [])
+                        self.assertTrue(result.text.startswith(_ANSWERED_ELSEWHERE),
+                                        result.text)
+                        self.assertLessEqual(
+                            {arguments.get("command", name)
+                             for name, arguments in self.dispatched}, here)
 
     def test_the_templates_arms(self) -> None:
-        for warm in (False, True):
-            for tail in ELSEWHERE:
-                unclaimed = self._where_an_unclaimed_sentence_goes(tail, warm=warm)
-                for shape in ARMS:
-                    question = _asked(shape, tail)
-                    with self.subTest(question=question, warm=warm):
-                        result = self._cell(question, warm=warm)
-                        self.assertEqual(self.dispatched, [])
-                        self.assertNotIn(str(result.source), _READS_HERE)
-                        self.assertEqual(str(result.source), unclaimed)
+        self._grid(ARMS)
 
     def test_the_direct_answers(self) -> None:
-        # The direct answers and the cache decline; a table of another tool that
-        # claims the sentence after them (a service's status, the system map)
-        # hands its reading to the model, which is asked.
-        for warm in (False, True):
-            for tail in ELSEWHERE:
-                for shape in DIRECT:
-                    question = _asked(shape, tail)
-                    with self.subTest(question=question, warm=warm):
-                        result = self._cell(question, warm=warm)
-                        self.assertNotIn(str(result.source), _READS_HERE[:4])
-                        if self.dispatched or str(result.source) == "keyword":
-                            self.assertNotEqual(self.asked, [])
+        self._grid(DIRECT)
 
     def test_the_time_in_a_named_city(self) -> None:
         result = self._cell("what time is it in Tokyo?", warm=True)
-        self.assertEqual(self.dispatched, [])
-        self.assertNotEqual(result.source, "direct_answer")
+        self.assertEqual(self.dispatched, [
+            ("run_command", {"command": "env TZ=Asia/Tokyo date +%-I:%M%n%p%n%Z"})])
+        self.assertEqual(result.source, "direct_answer")
+        self.assertEqual(self.asked, [])
 
 
 class TheSelectorBuildsNoReadForAnotherPlace(unittest.TestCase):

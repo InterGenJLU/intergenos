@@ -45,7 +45,8 @@ from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analyze_query,
                                  DecomposedQuery, turn_forbids_tools)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
-                              another_place_named, own_account_arm)
+                              another_place_named, own_account_arm,
+                              without_another_place)
 from intergen.memory import (MemoryManager, _FORGET_DECLINED, fact_cache_text,
                              fact_key)
 from intergen.interfaces.router import RouterInterface
@@ -3400,6 +3401,157 @@ _DA_LOCAL_PROBES = (
     ("memory_free", _DA_MEMORY_RE, "free -h", _da_render_memory_free),
 )
 
+# A QUESTION ABOUT ANOTHER PLACE THAT A TABLE HERE CLAIMS IS ANSWERED BY THE
+# CODE. A table that answers with a reading of this machine declines a
+# question whose object is another place (intents.another_place_named), and
+# the sentence went on to the model, which answered with a state or a time
+# nothing had read: "what's my hostname on that server?" was told "The
+# hostname is not set", and "what time is it in Tokyo?" a time ten hours off
+# (measured on the 9B 2026-11-04). The answer is the code's whichever stage
+# declines (ConversationRouter._another_place_answer): the time or the date of
+# a place this machine's time zone database names is read with the zone set
+# for one date command; any other place is told plainly that it is not this
+# machine's to read, and this machine's own reading of the question, where a
+# table here has one, is named as this machine's.
+#
+# The places are the database's own names, read from its tables (never
+# copied): a zone ("Asia/Tokyo", "UTC"), the city a zone is named for
+# ("Tokyo", "New York"), a city with its country ("Paris, France"), and a
+# country the database gives one zone ("Japan"); a country it gives several
+# is named with how many, and a city it does not name is another place.
+_ZONEINFO_DIR = Path("/usr/share/zoneinfo")
+# A zone name as the database spells one; a table row naming anything else is
+# not a place, and nothing in it reaches a command.
+_ZONE_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_+-]*(?:/[A-Za-z][A-Za-z0-9_+-]*)*")
+# One value per line, so no format word needs quoting on the command line;
+# the zone's abbreviation last, read back against a zone file that did not load.
+_ZONE_CLOCK_FORMATS = {"time": "+%-I:%M%n%p%n%Z", "date": "+%A,%n%B%n%-d,%n%Y%n%Z"}
+_FIRST_PERSON = {"my": "your", "our": "your", "mine": "yours", "me": "you",
+                 "i": "you", "myself": "yourself", "ours": "yours"}
+# What a direct answer composed and not delivered returns for a question it
+# claims and could not read here (a probe that did not run or printed nothing it
+# renders): the question is still the table's, answered with no value.
+_NO_READING = RouteResult(text="", source="direct_answer", handled=False)
+
+
+def _place_key(name: str) -> str:
+    """A place's name as a key: its words in lower case, an underscore a space,
+    a leading "the" dropped."""
+    key = " ".join(name.replace("_", " ").replace(",", " ").lower().split())
+    return key[4:] if key.startswith("the ") else key
+
+
+def _zone_table(directory: Path, name: str) -> "list[list[str]]":
+    try:
+        text = (directory / name).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    return [line.split("\t") for line in text.splitlines()
+            if line.strip() and not line.startswith("#")]
+
+
+@functools.lru_cache(maxsize=4)
+def _zone_places(directory: str
+                 ) -> "tuple[dict[str, tuple[str, str]], dict[str, tuple[str, int]]]":
+    """The places the time zone database in `directory` names, as two maps
+    from a place's key: to (zone, name) for a place with one zone, and to
+    (name, count) for a country with several. A name two places share is in
+    neither. Read from zone.tab, zone1970.tab and iso3166.tab; a zone whose
+    name is not a zone name or whose file is not in the database is skipped."""
+    root = Path(directory)
+    # zone.tab gives each country its zones; zone1970.tab may name more zones.
+    countries = [(r[0], r[2]) for r in _zone_table(root, "zone.tab") if len(r) >= 3]
+    zones = {zone for _code, zone in countries}
+    zones |= {r[2] for r in _zone_table(root, "zone1970.tab") if len(r) >= 3}
+    usable = {zone for zone in zones
+              if _ZONE_NAME_RE.fullmatch(zone) and (root / zone).is_file()}
+    by_country: dict[str, set[str]] = {}
+    for code, zone in countries:
+        if zone in usable:
+            by_country.setdefault(code, set()).add(zone)
+    names = {r[0]: r[1] for r in _zone_table(root, "iso3166.tab") if len(r) >= 2}
+    bases: dict[str, int] = {}
+    for name in names.values():
+        base = re.sub(r"\s*\(.*?\)", "", name).strip().lower()
+        bases[base] = bases.get(base, 0) + 1
+
+    def forms(name: str) -> "tuple[str, list[str]]":
+        """The country's name as the answer says it, and every form it is asked by."""
+        m = re.fullmatch(r"(.*?)\s*\((.+?)\)\s*(.*)", name)
+        if m is None:
+            return name, [name]
+        base = " ".join(p for p in (m.group(1), m.group(3)) if p)
+        unique = bases.get(base.lower(), 0) == 1
+        said = base if unique else f"{m.group(2)} {base}"
+        asked = [re.sub(r"[()]", "", name), f"{m.group(2)} {base}"]
+        if unique:
+            asked.append(base)
+            if m.group(2).isupper():
+                asked.append(m.group(2))
+        return said, asked
+
+    found: dict[str, set[tuple[str, str]]] = {}
+
+    def add(key: str, zone: str, name: str) -> None:
+        found.setdefault(_place_key(key), set()).add((zone, name))
+
+    for zone in usable:
+        city = zone.rsplit("/", 1)[-1].replace("_", " ")
+        add(zone, zone, city)
+        add(city, zone, city)
+    for utc in ("UTC", "GMT"):
+        if (root / utc).is_file():
+            add(utc, utc, utc)
+    several: dict[str, tuple[str, int]] = {}
+    for code, zones in by_country.items():
+        if code not in names:
+            continue
+        said, asked = forms(names[code])
+        for zone in zones:
+            city = zone.rsplit("/", 1)[-1].replace("_", " ")
+            for form in asked:
+                add(f"{city} {form}", zone, city)
+        for form in asked:
+            if len(zones) == 1:
+                add(form, next(iter(zones)), said)
+            else:
+                several[_place_key(form)] = (said, len(zones))
+    places = {key: next(iter(v)) for key, v in found.items()
+              if len({zone for zone, _name in v}) == 1}
+    return places, {k: v for k, v in several.items() if k not in found}
+
+
+def _zone_named(words: str) -> "tuple[str, str, int] | None":
+    """The place `words` name in this machine's time zone database: (zone,
+    name, 1) for one zone, ("", name, count) for a country with several, or
+    None. "new york city" is New York."""
+    places, several = _zone_places(str(_ZONEINFO_DIR))
+    key = _place_key(words)
+    for k in (key, key[:-len(" city")] if key.endswith(" city") else ""):
+        if k in places:
+            return places[k][0], places[k][1], 1
+        if k in several:
+            return "", several[k][0], several[k][1]
+    return None
+
+
+def _clock_ask(text: str) -> "str | None":
+    """"time" or "date" when `text` asks the clock, by the direct answer's own
+    detectors in its order (an uptime question is not a time question)."""
+    if _DA_UPTIME_RE.search(text):
+        return None
+    if _DA_TIME_RE.search(text):
+        return "time"
+    if _DA_DATE_RE.search(text):
+        return "date"
+    return None
+
+
+def _to_the_person(phrase: str) -> str:
+    """The person's own words said back to them: "on my other laptop" -> "on
+    your other laptop"."""
+    return " ".join(_FIRST_PERSON.get(w, w) for w in phrase.split())
+
 # D2 — EXTERNAL basics (weather / daylight / a nearby place's hours). These are
 # LOCATION-DEPENDENT. The capability surface today: web_search SHIPS (AUTO), but
 # NO location source exists in the tree — so the location-known ack-fetch-report
@@ -5028,6 +5180,16 @@ class ConversationRouter(RouterInterface):
         # reduced to a single-command ifconfig dispatch.
         _s = time.monotonic()
         _ip = _is_ip_query(user_input)
+        # The address question asked about another place: the code's answer,
+        # this machine's own address named as this machine's (_answer_ip_elsewhere).
+        _ip_place = (another_place_named(user_input)
+                     if not _ip and _is_ip_query(without_another_place(user_input) or "")
+                     else None)
+        if _ip_place and not forget_in_compound and not web_clauses:
+            self._won("ip", matched=True, place=_ip_place)
+            self._stage("ip", "matched", _s, pattern="_is_ip_query",
+                        answered_by="_answer_ip_elsewhere")
+            return self._answer_ip_elsewhere(user_input, _ip_place, t0)
         if _ip and not forget_in_compound and not web_clauses:
             self._won("ip", matched=True)
             self._stage("ip", "matched", _s, pattern="_is_ip_query",
@@ -6081,7 +6243,8 @@ class ConversationRouter(RouterInterface):
             # Read out of this conversation's own verbatim record, in code.
             linkage=AnswerLinkage(kind="code", renderer="conversation_transcript"))
 
-    def _try_direct_local(self, user_input: str, t0: float) -> "RouteResult | None":
+    def _try_direct_local(self, user_input: str, t0: float, *,
+                          deliver: bool = True) -> "RouteResult | None":
         """D1 — LOCAL basics: a fixed, code-owned, read-only probe per enumerated
         intent (uptime / time / date / hostname / disk-free / battery). The probe
         command carries NO user text and runs through the safety-gated run_command
@@ -6091,15 +6254,16 @@ class ConversationRouter(RouterInterface):
 
         A question that names another place ("what time is it in Tokyo?",
         "how much disk space do I have on github?") is not answered with a
-        reading of this machine: the class declines it, and it goes where any
-        other sentence goes (intents.another_place_named)."""
+        reading of this machine (intents.another_place_named): the code
+        answers it when a direct answer claims the question asked of this
+        machine (_another_place_direct), and otherwise it goes where any other
+        sentence goes. Not delivered (``deliver`` False), an answer is only
+        composed (_direct_answer_result), and another place's question is
+        never read here."""
         text = user_input or ""
         place = another_place_named(text)
         if place is not None:
-            glass.emit("decision", "direct_answer", detail={
-                "class": "local", "verdict": "declined_another_place",
-                "place": place})
-            return None
+            return self._another_place_direct(user_input, place, t0) if deliver else None
         if _DA_BATTERY_RE.search(text):
             state = self._read_battery_state()
             if state == "no-battery":
@@ -6107,14 +6271,16 @@ class ConversationRouter(RouterInterface):
                     user_input,
                     "This system doesn't report a battery — it looks like a desktop, "
                     "or the battery isn't exposed to the OS.",
-                    "battery", "local", t0)
+                    "battery", "local", t0, deliver=deliver)
             if state:
                 return self._direct_answer_result(
                     user_input, state, "battery", "local", t0,
                     # Composed from a direct sysfs read in code — no dispatch.
-                    linkage=AnswerLinkage(kind="code", renderer="sysfs_probe"))
-            return None  # sysfs read error → fall through honestly
-        posture = self._try_direct_posture(text, t0)
+                    linkage=AnswerLinkage(kind="code", renderer="sysfs_probe"),
+                    deliver=deliver)
+            # A sysfs read error: fall through honestly.
+            return None if deliver else _NO_READING
+        posture = self._try_direct_posture(text, t0, deliver=deliver)
         if posture is not None:
             return posture
         # A conversational-memory ask says "memory"/"remember" about the
@@ -6159,7 +6325,8 @@ class ConversationRouter(RouterInterface):
                 return self._direct_answer_result(
                     user_input, answer, "disk_usage", "local", t0,
                     # Composed in code from the probe's own measurement — no dispatch.
-                    linkage=AnswerLinkage(kind="code", renderer="disk_usage_probe"))
+                    linkage=AnswerLinkage(kind="code", renderer="disk_usage_probe"),
+                    deliver=deliver)
         for intent, detector, command, render in _DA_LOCAL_PROBES:
             if not detector.search(text):
                 continue
@@ -6167,20 +6334,23 @@ class ConversationRouter(RouterInterface):
                 glass.emit("decision", "direct_answer", detail={
                     "class": "local", "intent": intent,
                     "verdict": "probe_unavailable"})
-                return None
+                return None if deliver else _NO_READING
             out = self._run_fixed_command(command)
             if not out or not out.strip():
-                return None
+                return None if deliver else _NO_READING
             rendered = render(out)
             if not rendered:
-                return None
+                return None if deliver else _NO_READING
             return self._direct_answer_result(
                 user_input, rendered, intent, "local", t0,
                 # Composed from the fixed read-only command's live output
                 # (a real gated run_command dispatch; the helper carries no
                 # ToolResult, so the tool name is the join).
                 linkage=AnswerLinkage(kind="dispatch", tool="run_command",
-                                      renderer="direct_answer_render"))
+                                      renderer="direct_answer_render"), deliver=deliver)
+        if not deliver and usage_text and _DA_DISK_USAGE_RE.search(usage_text):
+            # A question about where the space went that the probe could not read.
+            return _NO_READING
         return None
 
     # The probe's wall-clock budget for one answer (the whole answer: the known
@@ -6221,7 +6391,8 @@ class ConversationRouter(RouterInterface):
                 "verdict": "probe_failed", "error": type(exc).__name__})
             return None
 
-    def _try_direct_posture(self, text: str, t0: float) -> "RouteResult | None":
+    def _try_direct_posture(self, text: str, t0: float, *,
+                            deliver: bool = True) -> "RouteResult | None":
         """D1 — SECURITY POSTURE and the assistant's own privacy: each answered
         from an unprivileged reading of this machine (see the readings' block
         above _da_render_time). An instruction ("close the open ports") is not
@@ -6234,7 +6405,8 @@ class ConversationRouter(RouterInterface):
                 text, self._privacy_answer(), "privacy", "local", t0,
                 # Composed in code from the live registry, the served model's
                 # name, the configured providers and the dispatch mode.
-                linkage=AnswerLinkage(kind="code", renderer="privacy_facts"))
+                linkage=AnswerLinkage(kind="code", renderer="privacy_facts"),
+                deliver=deliver)
         if _DA_POSTURE_RE.search(text):
             readings = [
                 _posture_secure_boot(),
@@ -6246,13 +6418,13 @@ class ConversationRouter(RouterInterface):
             ]
             taken = [r for r in readings if r]
             if not taken:
-                return None
+                return None if deliver else _NO_READING
             answer = ("Here is what I can read about this machine's protections:\n"
                       + "\n".join(f"- {r}" for r in taken))
             return self._direct_answer_result(
                 text, answer, "security_posture", "local", t0,
                 linkage=AnswerLinkage(kind="dispatch", tool="run_command",
-                                      renderer="security_posture"))
+                                      renderer="security_posture"), deliver=deliver)
         probes = (
             ("secure_boot", _DA_SECURE_BOOT_RE, _posture_secure_boot, "code"),
             ("encrypted_root", _DA_ENCRYPTION_RE, self._posture_encrypted_root,
@@ -6271,13 +6443,13 @@ class ConversationRouter(RouterInterface):
                 glass.emit("decision", "direct_answer", detail={
                     "class": "local", "intent": intent,
                     "verdict": "probe_unavailable"})
-                return None
+                return None if deliver else _NO_READING
             linkage = (AnswerLinkage(kind="dispatch", tool="run_command",
                                      renderer="security_posture")
                        if kind == "dispatch"
                        else AnswerLinkage(kind="code", renderer="security_posture"))
             return self._direct_answer_result(text, answer, intent, "local", t0,
-                                              linkage=linkage)
+                                              linkage=linkage, deliver=deliver)
         return None
 
     def _posture_encrypted_root(self) -> "str | None":
@@ -6416,16 +6588,167 @@ class ConversationRouter(RouterInterface):
 
     def _direct_answer_result(self, user_input: str, text: str, intent: str,
                               cls: str, t0: float,
-                              linkage: "AnswerLinkage | None" = None
-                              ) -> "RouteResult":
-        """Emit a D1 local-basic answer with its glass decided/source events (D4)."""
-        glass.emit("decision", "direct_answer", detail={
-            "class": cls, "intent": intent, "verdict": "answered"})
+                              linkage: "AnswerLinkage | None" = None,
+                              *, deliver: bool = True) -> "RouteResult":
+        """Emit a D1 local-basic answer with its glass decided/source events (D4).
+        Not delivered (``deliver`` False), it is only composed: nothing is
+        written to the conversation or recorded, for an answer that names it
+        as this machine's (_another_place_direct)."""
         result = RouteResult(text=text, source="direct_answer", handled=True,
                              answer_linkage=linkage)
+        if not deliver:
+            return result
+        glass.emit("decision", "direct_answer", detail={
+            "class": cls, "intent": intent, "verdict": "answered"})
         self._append_history(user_input, text)
         self._record(result, t0, "direct_answer")
         return result
+
+    def _another_place_answer(self, user_input: str, place: str, clock: "str | None",
+                              here: "Callable[[], tuple[str, AnswerLinkage | None] | None]"
+                              ) -> "tuple[str, AnswerLinkage]":
+        """THE ANSWER TO A QUESTION ABOUT ANOTHER PLACE THAT A TABLE HERE
+        CLAIMS, whichever stage declined it (the note at _ZONEINFO_DIR): the
+        text and its linkage. ``place`` is the closing phrase that names the
+        place (intents.another_place_named), ``clock`` the question's clock
+        ("time", "date" or None, _clock_ask), and ``here`` composes this
+        machine's own answer to the question, or None where no table here
+        answers it in code. No model is asked."""
+        words = place.split(" ", 1)[1] if " " in place else place
+        named = _zone_named(words) if clock else None
+        glass.emit("decision", "another_place", detail={
+            "place": place, "clock": clock,
+            "zone": named[0] if named else None})
+        if named is not None and named[0]:
+            zone, name = named[0], named[1]
+            reading = self._read_zone_clock(zone, clock)
+            where = f" in {name} ({zone})" if name != zone else ""
+            if reading is None:
+                return (f"I couldn't read the {clock}{where or ' in ' + zone} on this "
+                        f"machine.", AnswerLinkage(kind="code", renderer="zone_clock"))
+            # Composed from the fixed date command's live output (a real gated
+            # run_command dispatch; the helper carries no ToolResult).
+            return (f"It's {reading}{where}.",
+                    AnswerLinkage(kind="dispatch", tool="run_command",
+                                  renderer="zone_clock"))
+        if named is not None:
+            text = (f"{named[1]} spans {named[2]} time zones in this machine's time "
+                    f"zone database, so it has no single {clock}; name a city there "
+                    f"and I'll read its {clock}.")
+        elif clock:
+            text = (f"I can only read the {clock} on this machine and in the places "
+                    f"its time zone database names, so I can't tell you the {clock} "
+                    f"{_to_the_person(place)}.")
+        else:
+            text = (f"I can only read this machine, so I can't tell you that "
+                    f"{_to_the_person(place)}.")
+        own = here()
+        if own is None or not own[0]:
+            return text, AnswerLinkage(kind="code", renderer="another_place")
+        return (f"{text} On this machine: {own[0]}",
+                own[1] or AnswerLinkage(kind="code", renderer="another_place"))
+
+    def _read_zone_clock(self, zone: str, clock: str) -> "str | None":
+        """The time or the date in ``zone`` (a name from this machine's time
+        zone database, never the person's text), read by one fixed date
+        command with the zone set, or None when it did not read."""
+        command = f"env TZ={zone} date {_ZONE_CLOCK_FORMATS[clock]}"
+        if not _ZONE_NAME_RE.fullmatch(zone) or not _readonly_command_available(command):
+            return None
+        lines = [ln.strip() for ln in (self._run_fixed_command(command) or "").splitlines()
+                 if ln.strip()]
+        if len(lines) != _ZONE_CLOCK_FORMATS[clock].count("%n") + 1:
+            return None
+        # A zone file the command cannot load is read as UTC under the zone's
+        # first word ("TZ=Nowhere/Fake date +%Z%z" prints "Nowhere+0000",
+        # measured), which is no reading of the zone.
+        if "/" in zone and lines[-1].lower() == zone.split("/", 1)[0].lower():
+            logger.warning("zone %s did not load for the date command; no reading", zone)
+            return None
+        return " ".join(lines) if clock == "time" else " ".join(lines[:-1])
+
+    def _another_place_direct(self, user_input: str, place: str, t0: float
+                              ) -> "RouteResult | None":
+        """The direct answers' reply to a question about another place: the
+        code's (_another_place_answer) when a direct answer claims the question
+        asked of this machine, else None, and the sentence goes on."""
+        here_q = without_another_place(user_input) or ""
+        clock = _clock_ask(here_q)
+        held: list = []
+
+        def here() -> "tuple[str, AnswerLinkage | None] | None":
+            if not held:
+                held.append(self._try_direct_local(here_q, t0, deliver=False))
+            return (held[0].text, held[0].answer_linkage) if held[0] is not None else None
+
+        if clock is None and here() is None:
+            glass.emit("decision", "direct_answer", detail={
+                "class": "local", "verdict": "declined_another_place",
+                "place": place})
+            return None
+        text, linkage = self._another_place_answer(user_input, place, clock, here)
+        return self._direct_answer_result(user_input, text, "another_place", "local",
+                                          t0, linkage=linkage)
+
+    def _another_place_read(self, user_input: str, tool_name: str, source: str
+                            ) -> "RouteResult | None":
+        """The keyword stage's, the semantic path's and the state fallback's
+        reply to a question about another place that their table reads for
+        this machine: the code's (_another_place_answer), with this machine's
+        reading by the same table named as this machine's. None for any other
+        request, which the stage handles as before."""
+        place = another_place_named(user_input)
+        if place is None or own_account_arm(user_input) is not None:
+            return None
+        here_q = without_another_place(user_input) or ""
+        read = self._this_machines_read(tool_name, here_q)
+        if read is None:
+            return None
+        calls: list = []
+        results: list = []
+
+        def here() -> "tuple[str, AnswerLinkage | None] | None":
+            if read == "disk_usage":
+                text = self._da_disk_usage(here_q)
+                return (text, AnswerLinkage(kind="code", renderer="disk_usage_probe")
+                        ) if text else None
+            call, result = self._execute_tool_for_intent(tool_name, here_q)
+            if call is not None:
+                calls.append(call)
+            if result is None or not result.success:
+                return None
+            results.append(result)
+            text = self._template_synthesis(here_q, result.content, tool_name)
+            if text is None:
+                return None
+            return text, AnswerLinkage(kind="dispatch", tool=tool_name,
+                                       call_id=result.call_id, renderer="template")
+
+        text, linkage = self._another_place_answer(user_input, place,
+                                                   _clock_ask(here_q), here)
+        self._append_history(user_input, text)
+        return RouteResult(text=text, source=source, handled=True,
+                           tool_calls=calls, tool_results=results,
+                           answer_linkage=linkage)
+
+    def _this_machines_read(self, tool_name: str, text: str) -> "str | None":
+        """The read a word-gated table builds for ``text`` asked of this
+        machine — "command" for the command selector, "disk_usage" for where
+        the space went, "service" for a service's status or the running list
+        — or None for a request no such table reads (an action, an explicit
+        command, anything else)."""
+        matcher = getattr(self, "_semantic", None)
+        if tool_name == "run_command" and isinstance(matcher, SemanticMatcher):
+            asked = matcher._expand_fragment(matcher.base_form(text, tool_name))
+            if self._natural_language_to_command(asked) is not None:
+                return "command"
+            return "disk_usage" if _DA_DISK_USAGE_RE.search(text) else None
+        if tool_name == "manage_services":
+            arguments = self._extract_arguments(tool_name, text)
+            if (arguments is not None
+                    and arguments.get("action") not in _SERVICE_STATE_CHANGING_ACTIONS):
+                return "service"
+        return None
 
     def _web_search_available(self) -> bool:
         """True iff web_search is registered on the LIVE tool registry (grounded,
@@ -8010,6 +8333,27 @@ class ConversationRouter(RouterInterface):
         self._record(result, t0, "ip_answer")
         return result
 
+    def _answer_ip_elsewhere(self, user_input: str, place: str, t0: float
+                             ) -> RouteResult:
+        """The address question asked about another place ("what's my ip on
+        that server?"): the code's answer (_another_place_answer), with this
+        machine's internal IPv4 from the fixed ifconfig probe named as this
+        machine's. Nothing is looked up outside: the external lookup answers a
+        question about this machine, which this is not."""
+        def here() -> "tuple[str, AnswerLinkage] | None":
+            internal = _parse_internal_ip(
+                self._run_fixed_command("/usr/sbin/ifconfig") or "", v6=False)
+            if not internal:
+                return None
+            return (f"Your internal IPv4 is {internal}.",
+                    AnswerLinkage(kind="code", renderer="ip_handler"))
+
+        text, linkage = self._another_place_answer(user_input, place, None, here)
+        result = RouteResult(text=text, source="ip_answer", handled=True,
+                             answer_linkage=linkage)
+        self._record(result, t0, "ip_answer")
+        return result
+
     def _answer_ipv6(self, t0: float) -> RouteResult:
         """The gated IPv6 follow-up (fired only on accept): internal global inet6
         (excl link-local) + external dig -6 via the Cloudflare v6 literal. Graceful:
@@ -8214,7 +8558,14 @@ class ConversationRouter(RouterInterface):
         tools = getattr(self, "_tools", None)
         if tools is None or tools.get_tool(match.tool_name) is None:
             return False
-        return self._extract_arguments(match.tool_name, user_input) is not None
+        if self._extract_arguments(match.tool_name, user_input) is not None:
+            return True
+        # A question about another place that the table reads for this
+        # machine is the keyword stage's to answer (_another_place_read).
+        return (another_place_named(user_input) is not None
+                and own_account_arm(user_input) is None
+                and self._this_machines_read(
+                    match.tool_name, without_another_place(user_input) or "") is not None)
 
     def _package_in_index(self, name: str) -> bool:
         """Whether the package index resolves `name`, asked of pkm's own
@@ -8543,6 +8894,12 @@ class ConversationRouter(RouterInterface):
         call = None
         tool_result = None
         if match.tool_name:
+            # A question about another place that this table reads for this
+            # machine is answered by the code, never handed on (the note at
+            # _ZONEINFO_DIR).
+            elsewhere = self._another_place_read(user_input, match.tool_name, "keyword")
+            if elsewhere is not None:
+                return elsewhere
             call, tool_result = self._execute_tool_for_intent(
                 match.tool_name, user_input
             )
@@ -8744,6 +9101,9 @@ class ConversationRouter(RouterInterface):
         # the caller continue to P3/P4 unchanged.
         if getattr(self, "_tools", None) is None:
             return RouteResult(handled=False)
+        elsewhere = self._another_place_read(user_input, "run_command", "keyword")
+        if elsewhere is not None:
+            return elsewhere
         call, tool_result = self._execute_tool_for_intent("run_command", user_input)
         if tool_result and tool_result.success:
             response = self._template_synthesis(
@@ -8801,6 +9161,9 @@ class ConversationRouter(RouterInterface):
             return RouteResult(handled=False)
 
         if match.tool_name:
+            elsewhere = self._another_place_read(user_input, match.tool_name, "semantic")
+            if elsewhere is not None:
+                return elsewhere
             call, tool_result = self._execute_tool_for_intent(
                 match.tool_name, user_input
             )
@@ -11036,8 +11399,11 @@ class ConversationRouter(RouterInterface):
             if running_match:
                 return self._a_unit_the_manager_knows(
                     "status", running_match.group(1), user_input)
-            # "What services are running?" → list
+            # "What services are running?" → list (this machine's: a list
+            # asked about another place builds no read, as a status does not)
             if "services" in user_input.lower() or "list" in user_input.lower():
+                if another_place_named(user_input) is not None:
+                    return None
                 return {"action": "list", "service": ""}
             # Indirect phrasing — the service is named in a DIFFERENT clause than
             # the question ("I can't connect via SSH, is the service even on?").
@@ -11207,16 +11573,23 @@ class ConversationRouter(RouterInterface):
         """
         name = (service or "").strip().strip(".,;:!?'\"")
         if action not in _SERVICE_STATE_CHANGING_ACTIONS:
-            if name:
+            if another_place_named(user_input) is not None:
+                # A unit's status read here is not the answer to a question
+                # about another place's (intents.another_place_named): nothing
+                # is built, and the stage answers in code (_another_place_read).
+                state, unit, words = "elsewhere", "", "the question names another place"
+            elif name:
                 return {"action": action, "service": service}
-            state, unit, words = "unnamed", "", "no service was named"
+            else:
+                state, unit, words = "unnamed", "", "no service was named"
         else:
             name = _SERVICE_ALIASES.get(name.lower().removesuffix(".service"), name)
             state, unit, words = self._read_service_unit(name)
             if state == "known":
                 return {"action": action, "service": unit}
         reason = {"unreadable": "service_manager_unreadable",
-                  "unnamed": "service_not_named"}.get(state, "service_unit_not_known")
+                  "unnamed": "service_not_named",
+                  "elsewhere": "another_place"}.get(state, "service_unit_not_known")
         self._last_dispatch_decline_reason = reason
         self._trail_note("dispatch", "rejected", tool="manage_services",
                          reason=reason, service=name, why=words)

@@ -263,19 +263,17 @@ def _phrase_names_this_machine(phrase: list[str]) -> bool:
             and phrase[0] in _MACHINE_DETERMINERS)
 
 
-def another_place_named(text: str) -> str | None:
-    """The closing phrase of `text` when it names a place that is not this
-    machine ("on github", "at home", "in a shell script"), or None for a
-    sentence about this machine: one that closes on no place, on a phrase that
-    names none, or on this machine or one of its parts. The one reading of the
-    question's object for every table and template that answers with a
-    reading of this machine and no model between."""
+def _another_place(text: str) -> tuple[str, int, int] | None:
+    """The closing phrase of `text` that names another place, with where it
+    starts and ends in `text`, or None (another_place_named)."""
     # A word keeps the dots inside it ("google.com", "~/.config"), never the
     # ones that close the sentence ("on my disk.", "on the disk...").
-    words = [w.rstrip(".") for w in _PLACE_WORD_RE.findall((text or "").lower())]
-    words = [w for w in words if w]
+    spans = [(m.group().lower().rstrip("."), m.start(), m.end())
+             for m in _PLACE_WORD_RE.finditer(text or "")]
+    spans = [s for s in spans if s[0]]
     while True:
-        words = _without_closing_words(words)
+        words = _without_closing_words([s[0] for s in spans])
+        spans = spans[:len(words)]
         start = next((i for i in range(len(words) - 1, max(len(words) - 7, -1), -1)
                       if words[i] in _PLACE_PREPOSITIONS), None)
         if start is None:
@@ -285,11 +283,33 @@ def another_place_named(text: str) -> str | None:
             return None
         joined = " ".join(phrase)
         if joined in _NO_PLACE_PHRASES or all(w.replace(".", "").isdigit() for w in phrase):
-            words = words[:start]
+            spans = spans[:start]
             continue
         if _phrase_names_this_machine(phrase):
             return None
-        return " ".join(words[start:])
+        return " ".join(words[start:]), spans[start][1], spans[-1][2]
+
+
+def another_place_named(text: str) -> str | None:
+    """The closing phrase of `text` when it names a place that is not this
+    machine ("on github", "at home", "in a shell script"), or None for a
+    sentence about this machine: one that closes on no place, on a phrase that
+    names none, or on this machine or one of its parts. The one reading of the
+    question's object for every table and template that answers with a
+    reading of this machine and no model between."""
+    found = _another_place(text)
+    return found[0] if found is not None else None
+
+
+def without_another_place(text: str) -> str | None:
+    """`text` with the phrase that names another place taken out ("what's my
+    hostname on that server?" -> "what's my hostname?"), or None for a
+    sentence that names none: the question a table answers for this machine
+    when the person asked it about another place."""
+    found = _another_place(text)
+    if found is None:
+        return None
+    return (text[:found[1]].rstrip() + text[found[2]:]).strip()
 
 # THE -ING FORMS OF THE LEADING VERBS. Every pattern below reads a leading
 # verb in its base form, so "executing uname -r", "capturing the screen" and
