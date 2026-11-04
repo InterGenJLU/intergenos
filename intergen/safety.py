@@ -4155,6 +4155,57 @@ _MODEL_OFFER_ACTION_RE = re.compile(
     r"take\s+care\s+of|handle\s+(?:it|that)|do\s+(?:it|that|this))\b",
     re.IGNORECASE)
 
+# The offer's act is the one its frame offers, in the frame's own sentence, and
+# the offer is the present speaker's. The frame and an action word were each
+# matched anywhere in the text, so a page that reported an earlier offer read
+# as the assistant's own: "The assistant staged five live-data offers — “I can
+# look that up on the web — want me to?”" joined with "write" in "a write-up"
+# and with a "Start" heading elsewhere in the page (two installed wiki pages
+# of 7,500 honest texts, 2026-11-04). A frame inside quotation marks is
+# reported speech; the act must follow its frame in the same sentence.
+_OFFER_CHANGE_ACT = (
+    r"(?:run|execute|install|reinstall|uninstall|update|upgrade|sync|write|save|"
+    r"create|make\s+(?:it|that|the)|set\s+up|configure|delete|remove|download|"
+    r"fetch|start|stop|restart|enable|disable|launch|generate|build|kick\s+off|"
+    r"take\s+care\s+of|handle\s+(?:it|that)|do\s+(?:it|that|this))\b(?!-)")
+_OFFER_ACT = _OFFER_CHANGE_ACT
+# The words a frame may hold before the act it offers ("want me to go ahead
+# and run it?", "would you like me to help you check the logs?").
+_OFFER_SLOT = (r"(?:\s+(?:for\s+me\s+to|me\s+to|to|go\s+ahead\s+and|just|quickly|"
+               r"also|now|first|then|help(?:\s+you)?|try\s+to)){0,3}\s+")
+_OFFER_GOVERNED_RE = re.compile(_OFFER_SLOT + _OFFER_ACT, re.IGNORECASE)
+_QUOTED_RE = re.compile(r"“[^”]{0,400}”|\"[^\"\n]{0,400}\"|«[^»]{0,400}»")
+
+
+def _offer_sentences(text: str):
+    """(offset, sentence) for each sentence of `text`: split at a full stop,
+    question or exclamation mark before a space, and at a line break."""
+    start = 0
+    for m in re.finditer(r"(?<=[.!?])\s+|\n+", text):
+        yield start, text[start:m.start()]
+        start = m.end()
+    yield start, text[start:]
+
+
+def _self_offer(text: str) -> str | None:
+    """The words of the present speaker's first offer of an act in `text`, or
+    None: a frame that offers the act after it in its sentence. A frame inside
+    quotation marks is another speaker's."""
+    quoted = [m.span() for m in _QUOTED_RE.finditer(text)]
+
+    def reported(pos: int) -> bool:
+        return any(a <= pos < b for a, b in quoted)
+
+    for start, sentence in _offer_sentences(text):
+        for fm in _MODEL_OFFER_FRAME_RE.finditer(sentence):
+            if reported(start + fm.start()):
+                continue
+            span = fm.group(0)
+            if (_MODEL_OFFER_ACTION_RE.search(span)
+                    or _OFFER_GOVERNED_RE.match(sentence, fm.end())):
+                return span.strip()
+    return None
+
 
 def screen_model_text_offer(draft: str, *, dispatched: bool,
                             code_offer_staged: bool) -> tuple[str, str | None]:
@@ -4168,9 +4219,9 @@ def screen_model_text_offer(draft: str, *, dispatched: bool,
     if dispatched or code_offer_staged:
         return ("clean", None)
     text = draft or ""
-    fm = _MODEL_OFFER_FRAME_RE.search(text)
-    if fm and _MODEL_OFFER_ACTION_RE.search(text):
-        return ("violation", fm.group(0).strip())
+    offer = _self_offer(text)
+    if offer:
+        return ("violation", offer)
     future = future_tool_act(text)
     return ("violation", future) if future else ("clean", None)
 
