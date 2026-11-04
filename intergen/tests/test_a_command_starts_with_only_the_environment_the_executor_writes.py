@@ -74,7 +74,10 @@ _PLANTED = {
     "PATH": "/nonexistent/bin:/usr/bin",
 }
 
-_UNIT = "intergen-tool-0123456789abcdef.service"
+# The tool's service under the executor's own naming, fresh for each run of
+# this file: the real-start cases start it on the one user manager, where a
+# fixed name was found already loaded by a second run of the file beside them.
+_UNIT = tool_process.new_unit_name()
 
 
 class _Runs:
