@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import unittest
+from types import SimpleNamespace
 
 from intergen.interfaces.types import Message, MessageRole, RouteResult, ToolCall
 from intergen.router import ConversationRouter
@@ -232,15 +233,19 @@ class TheRouteIsNotTheClaimTest(unittest.TestCase):
         asyncio.run(server._stream_llm_response(
             ctx, "turn1", ROW22_SENTENCE,
             RouteResult(text="", source="llm_tools", handled=False)))
-        self.assertEqual(llm.tools_offered, [[{"name": "stub"}]])
+        self.assertEqual(llm.tools_offered, [[_STUB_SCHEMA]])
         self.assertEqual(ctx.ws.of_type("tool_ack"), [])
+
+
+# A schema as get_tool_schemas() returns one: the streamer reads its name.
+_STUB_SCHEMA = SimpleNamespace(name="stub")
 
 
 class _StubToolRegistry:
     """Just enough registry to answer get_tool_schemas()."""
 
     def get_tool_schemas(self):
-        return [{"name": "stub"}]
+        return [_STUB_SCHEMA]
 
     def get_tool(self, name):
         return None

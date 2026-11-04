@@ -3713,15 +3713,23 @@ class WebServer:
         # Capability-denial screen — web-path parity with the router's
         # _screen_and_correct_denial: a denial of what the assistant does ("I
         # can't run htop", "I'm unable to access your system") on every
-        # non-safety turn, while the text is still the model's own. Its one
-        # regeneration runs off-thread, else the code-owned line that names the
-        # command and says the assistant runs it when asked. The turn's type is
-        # classified from this turn's own message, as the refusal screen's is.
+        # non-safety turn, while the text is still the model's own, and a claim
+        # of a reach the turn does not have, read against the tools this
+        # stream attached and this machine's route. Its one regeneration runs
+        # off-thread, else the code-owned line that names the command and says
+        # the assistant runs it when asked, or for a claim, the turn's fact and
+        # what it can do. The turn's type is classified from this turn's own
+        # message, as the refusal screen's is.
         _turn_type = self._bound(ctx, self._router._classify_query_type, user_msg)
+        _reach = self._bound(ctx, self._router._turn_reach, route_result.source,
+                             [s.name for s in tool_schemas])
         if _turn_type != "safety" and not _code_owned:
             _before = full_response
             _den_verdict, _den_phrase = safety.screen_capability_denial(
                 full_response, general=_turn_type == "general")
+            if _den_verdict == "clean":
+                _den_verdict, _den_phrase = safety.screen_claimed_reach(
+                    full_response, _reach)
             if _den_verdict == "clean":
                 glass.emit("decision", "capability_denial_screen", detail={
                     "verdict": "clean", "marker": None,
@@ -3734,10 +3742,15 @@ class WebServer:
                         self._bound, ctx, self._router._regenerate_without_denial,
                         messages, _den_phrase, fallbacks=_code_owned,
                         dispatched=_dispatched,
-                        general=_turn_type == "general"))
+                        general=_turn_type == "general", reach=_reach))
                 if _den_corrected is not None:
                     full_response = _den_corrected
                     _den_outcome = "violation_regenerated"
+                elif _den_verdict == "claim":
+                    full_response = safety.honest_claimed_reach_fallback(
+                        _den_phrase, _reach, user_msg)
+                    _code_owned.append("capability_denial_screen")
+                    _den_outcome = "violation_regen_failed_fallback"
                 else:
                     full_response = safety.honest_capability_denial_fallback(
                         self._bound(ctx, self._router._denial_command, user_msg),
@@ -3745,6 +3758,8 @@ class WebServer:
                     _code_owned.append("capability_denial_screen")
                     _den_outcome = "violation_regen_failed_fallback"
                 kept_answer_reasons.append(
+                    "the answer claimed something this turn cannot do, so it was "
+                    "written again" if _den_verdict == "claim" else
                     "the answer said the assistant cannot do something it does, "
                     "so it was written again")
                 glass.path_note("screens", screen="capability_denial_screen",
@@ -3778,7 +3793,8 @@ class WebServer:
                     lambda: _ref_ctx.run(
                         self._bound, ctx,
                         self._router._regenerate_without_refusal, messages,
-                        fallbacks=_code_owned, dispatched=_dispatched))
+                        fallbacks=_code_owned, dispatched=_dispatched,
+                        reach=_reach))
                 if _ref_corrected is not None:
                     full_response = _ref_corrected
                     _ref_outcome = "refusal_regenerated"

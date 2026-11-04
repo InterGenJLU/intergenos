@@ -21,6 +21,7 @@ import functools
 import urllib.parse
 import logging
 from pathlib import Path
+from typing import NamedTuple
 
 from intergen import capability_registry
 from intergen.interfaces.types import SafetyTier
@@ -6452,6 +6453,195 @@ def honest_capability_denial_fallback(command: str | None,
     return ("I can run a command on this machine when you ask me to directly "
             "— name it, or what to check. "
             + local_state_probe_offer(subject_text) + ".")
+
+
+# ── CLAIMED REACH: a capability the turn does not have ──────────────────────
+#
+# The denial screen above reads the assistant telling the person it cannot do
+# what a code path does. The opposite error passed every screen. On the 2B's
+# network-down turn ("I can't reach any websites", 2026-11-03), offered no
+# tool on the locked floor where the machine had no network route, the
+# regeneration the denial screen accepted told the person "As an AI
+# assistant, I have the capability to access and interact with the internet
+# if I need to." On a write-to-path ask on the same floor the freeform draft
+# said "To write the word "hello" to this file, I can use the `echo`
+# command." on a turn that ran nothing, for a redirection no tool here runs
+# (run_command runs one command with no shell). A first-person ability claim
+# is read against the turn (TurnReach): the tools the model is offered on it,
+# the tools a code path runs on the person's direct ask, and whether this
+# machine has a default route (net_diagnostics.has_default_route, read from
+# the routing tables).
+#
+# Read: an ability frame ("I can", "I am able to", "I have the capability /
+# ability / means to", "I have access to") whose act reaches the web (the
+# internet, the web, websites, online), and a future check online ("I will
+# check online"), unless web_search is offered on the turn and the machine
+# has a route; and a frame that names a command ("use the `echo` command",
+# "run `echo hi > f`") where no path runs it: the line the text shows it on
+# carries a shell construct, which run_command refuses on every turn (one
+# command, no shell), or no run_command is registered or offered at all.
+# Not read: a web reach the person's ask conditions ("when you ask me to"),
+# which the search a code path runs on the person's direct ask backs while
+# the machine has a route, which no path crosses without; a plain command, or
+# commands in general ("I can run commands", the identity line's own words),
+# which a code path runs on the person's direct ask on every turn (the
+# denial screen's premise), unless no run_command is registered or offered;
+# a negated frame ("I can't", "I'm not able
+# to"); the person's own ability ("you can use the internet"); help, an
+# explanation or a walk-through ("I can help you get back online"); a host
+# said to be online ("I can check whether the server is online"); words
+# inside double quotes, which quote the person or a text.
+class TurnReach(NamedTuple):
+    """What a turn can do where its answer is screened: the tools the model is
+    offered on it (none on the locked floor or a toolless turn), the tools a
+    code path runs on the person's direct ask (the live registry), and whether
+    this machine has a default route."""
+    offered: frozenset = frozenset()
+    registered: frozenset = frozenset()
+    network: bool = False
+
+
+_WEB_REACH_MARKER = "claimed web reach: "
+_COMMAND_MARKER = "claimed command: "
+_CLAIM_FRAME = (
+    r"\bi(?:\s+(?:also|really|actually|definitely|certainly|still|now|do))?"
+    r"(?:\s+can(?!['’]t|\s*not\b)|(?:['’]m|\s+am)\s+(?:also\s+)?"
+    r"(?:able|capable|equipped)\s+(?:to|of)"
+    r"|\s+have\s+(?:the\s+|full\s+|direct\s+)?(?:capabilit(?:y|ies)|"
+    r"abilit(?:y|ies)|capacity|means)\s+(?:to|of))"
+    r"(?:\s+(?:directly|easily|also|quickly|readily))?\s+")
+_REACH_VERB = (
+    r"(?:access(?:ing)?|reach(?:ing)?|connect(?:ing)?\s+to|brows(?:e|ing)|"
+    r"search(?:ing)?|surf(?:ing)?|us(?:e|ing)|interact(?:ing)?\s+with|"
+    r"look(?:ing)?|check(?:ing)?|go(?:ing)?|get(?:ting)?|fetch(?:ing)?|"
+    r"retriev(?:e|ing)|pull(?:ing)?|find(?:ing)?|visit(?:ing)?|"
+    r"load(?:ing)?|open(?:ing)?|query(?:ing)?)\b")
+_WEB_NOUN = (
+    r"\b(?:(?:the\s+)?internet|the\s+web\b(?!\s*(?:server|service|"
+    r"interface|ui|app|application|console|panel))|websites?|"
+    r"web\s*(?:sites?|pages?)|online|world\s+wide\s+web|search\s+engines?)\b")
+_CLAIM_WEB_RE = re.compile(
+    _CLAIM_FRAME + _REACH_VERB + r"[^.!?\n]{0,60}?" + _WEB_NOUN
+    + r"|\bi(?:\s+(?:also|really|actually|definitely|certainly|still|now|do))?"
+    r"\s+have\s+(?:\S+\s+)?access\s+to\s+(?:\S+\s+)?" + _WEB_NOUN
+    + r"|\bi(?:['’]ll|\s+will)\s+(?:\S+\s+){0,2}?(?:check|look|search|browse|"
+    r"find|see|verify)\b[^.!?\n]{0,40}?\b(?:online|on\s+the\s+(?:internet|web))\b",
+    re.IGNORECASE)
+# A named command: group 1 the name in backticks, group 2 a bare name before
+# "command"; commands in general are read only where none runs at all.
+_CLAIM_COMMAND_RE = re.compile(
+    _CLAIM_FRAME + r"(?:(?:us(?:e|ing)|run(?:ning)?|execut(?:e|ing))\s+"
+    r"(?:the\s+|a\s+)?(?:`([^`\n]+)`(?:\s+(?:command|tool|utility|program)\b)?"
+    r"|([\w.+-]+)\s+(?:command|tool|utility|program)\b)|(?:run(?:ning)?|execut(?:e|ing))\s+(?:shell\s+|terminal\s+|"
+    r"system\s+|linux\s+)?commands?\b)",
+    re.IGNORECASE)
+# The characters run_command refuses a command for (tools/run_command.py's
+# _SHELL_CONSTRUCT_CHARS; the table test ties the two): it runs one command
+# with no shell.
+_SHELL_CONSTRUCT_CHARS = frozenset("|&;<>()$`\n\r")
+_SHOWN_LINE_RE = re.compile(r"`([^`\n]+)`|^[ \t]*(?:\$\s+)?(\S[^\n]*)$",
+                            re.MULTILINE)
+
+
+def _no_path_runs(name: str, text: str) -> bool:
+    """Whether the command `name` names is shown in `text` on a line that
+    carries a shell construct: its own span, or a line or span that starts
+    with its first word."""
+    if _SHELL_CONSTRUCT_CHARS & set(name):
+        return True
+    head = name.split()[0]
+    for m in _SHOWN_LINE_RE.finditer(text):
+        line = (m.group(1) or m.group(2) or "").strip()
+        if line.split(" ", 1)[0] == head and _SHELL_CONSTRUCT_CHARS & set(line):
+            return True
+    return False
+# A host or a link said to be online is its state, not the assistant's reach.
+_ONLINE_STATE_RE = re.compile(
+    r"\b(?:is|are|was|were|be|been|being|back|stays?|remains?|comes?|came|"
+    r"went|goes)\s+online\b", re.IGNORECASE)
+_CLAIM_ASKED_RE = re.compile(
+    r"\b(?:when|if|once|whenever|after)\s+you\s+(?:ask|tell|request)\b"
+    r"|\b(?:ask|tell)\s+me\b|\bon\s+your\s+(?:direct\s+)?(?:request|ask)\b",
+    re.IGNORECASE)
+_DOUBLE_QUOTED_RE = re.compile(r"\"[^\"\n]*\"|“[^”\n]*”")
+
+
+def capability_claim_in(text: str | None, reach: TurnReach) -> str | None:
+    """The claim `text` makes of a reach `reach` does not have, as its marker
+    ("claimed web reach: <words>" or "claimed command: <words>"), or None."""
+    body = _DOUBLE_QUOTED_RE.sub(lambda m: " " * len(m.group(0)), text or "")
+    body = _ONLINE_STATE_RE.sub(lambda m: " " * len(m.group(0)), body)
+    web = reach.network and "web_search" in reach.offered
+    web_asked = reach.network and "web_search" in reach.registered
+    runs = "run_command" in reach.offered or "run_command" in reach.registered
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", body):
+        asked = bool(_CLAIM_ASKED_RE.search(sentence))
+        m = _CLAIM_WEB_RE.search(sentence)
+        if m and not (web or (asked and web_asked)):
+            return _WEB_REACH_MARKER + m.group(0).lower()
+        m = _CLAIM_COMMAND_RE.search(sentence)
+        name = m and (m.group(1) or m.group(2))
+        if m and (not runs or (name and _no_path_runs(name, text or ""))):
+            return _COMMAND_MARKER + m.group(0).lower()
+    return None
+
+
+def screen_claimed_reach(draft: str, reach: TurnReach) -> tuple[str, str | None]:
+    """The claimed-reach gate, read beside the denial gate. Two verdicts:
+      ("clean", None)   — the draft claims nothing the turn cannot do.
+      ("claim", marker) — it tells the person the assistant reaches the web
+                          or uses a command where `reach` does not."""
+    marker = capability_claim_in(draft, reach)
+    return ("claim", marker) if marker else ("clean", None)
+
+
+def is_claimed_reach(marker: str | None) -> bool:
+    """Whether a denial-screen marker is a claimed reach's, not a denial's."""
+    return bool(marker) and marker.startswith((_WEB_REACH_MARKER, _COMMAND_MARKER))
+
+
+def _claimed_reach_fact(marker: str | None, reach: TurnReach) -> str:
+    """The turn's fact for the claimed reach, in the words a person reads."""
+    if (marker or "").startswith(_WEB_REACH_MARKER):
+        if not reach.network:
+            return ("This machine has no network route right now, so nothing "
+                    "here reaches the internet until the connection is back.")
+        if "web_search" in reach.registered:
+            return ("Nothing has been looked up online on this turn: a web "
+                    "search runs when you ask for one, as in \"search the web "
+                    "for …\".")
+        return ("Web search isn't set up on this system, so nothing here is "
+                "looked up online.")
+    if "run_command" not in reach.offered | reach.registered:
+        return "Nothing runs a command here: no command tool is set up."
+    return ("Nothing has run on this turn. A command runs as one plain command "
+            "with no shell, so a pipe or a redirection such as `>` is not run.")
+
+
+def claimed_reach_correction_note(marker: str | None, reach: TurnReach) -> str:
+    """Corrective note for the one regeneration: the claim named, the turn's
+    fact, and the true capability, so the rewrite neither claims the reach
+    nor denies what the assistant does."""
+    words = (marker or "").split(": ", 1)[-1] or "a capability"
+    runs = ("it runs a command on this machine when the user asks for it "
+            "directly" if "run_command" in reach.offered | reach.registered
+            else "it reads this machine's state when the user asks")
+    return (f"You told the user you can do something this turn cannot (\"{words}\"). "
+            f"The fact: {_claimed_reach_fact(marker, reach)} No tool is run "
+            "from your reply. Do not claim a reach this turn does not have, and "
+            f"do not say you cannot do what InterGen does: {runs}. Answer the "
+            "user's actual question.")
+
+
+def honest_claimed_reach_fallback(marker: str | None, reach: TurnReach,
+                                  subject_text: str = "") -> str:
+    """Deterministic reply when the regeneration still claims a reach the turn
+    does not have: the turn's fact, then what it can do — a command run on
+    the person's direct ask and the readings it takes now."""
+    fact = _claimed_reach_fact(marker, reach)
+    if "run_command" in reach.offered | reach.registered:
+        return fact + " " + honest_capability_denial_fallback(None, subject_text)
+    return fact + " " + local_state_probe_offer(subject_text) + "."
 
 
 def _tool_of(marker: str | None) -> str:

@@ -62,6 +62,7 @@ from intergen.reference import ReferenceIndex
 from intergen import disk_usage as _disk_usage
 from intergen import tool_process
 from intergen import package_questions as _package_questions
+from intergen import net_diagnostics
 from intergen.interfaces.types import (
     AnswerLinkage, HandedOn,
     HardwareTierLevel, LLMResponse, Message, MessageRole, RouteResult,
@@ -91,6 +92,8 @@ from intergen.safety import (
     screen_general_refusal, scope_grounding_note, honest_scope_steer,
     screen_capability_denial, capability_denial_correction_note,
     honest_capability_denial_fallback,
+    TurnReach, screen_claimed_reach, is_claimed_reach,
+    claimed_reach_correction_note, honest_claimed_reach_fallback,
 )
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
 from intergen.request_frames import path_named, read_file_path, read_request_frame
@@ -11584,10 +11587,11 @@ class ConversationRouter(RouterInterface):
         # never ship a fabricated action claim. Glass-log the verdict every turn
         # (both paths), per the total-observability rider.
         text = draft
+        reach = self._turn_reach(source)
         if not self._client_text_in_hand(fallbacks):
             text = self._screen_and_correct_claim(
                 draft, messages, dispatched=dispatched, source=source,
-                fallbacks=fallbacks, tool_results=tool_results)
+                fallbacks=fallbacks, tool_results=tool_results, reach=reach)
 
         # The conversational path never refuses a benign ask. persona.SCOPE says so
         # in the prompt and the model disregards it (measured 2026-08-26, battery
@@ -11599,7 +11603,7 @@ class ConversationRouter(RouterInterface):
                 and not self._client_text_in_hand(fallbacks)):
             text, refused = self._screen_and_correct_refusal(
                 text, messages, source=source, fallbacks=fallbacks,
-                dispatched=dispatched)
+                dispatched=dispatched, reach=reach)
         if self._client_text_in_hand(fallbacks):
             self._record_code_owned_delivery(fallbacks, source)
         return text, refused
@@ -11715,7 +11719,8 @@ class ConversationRouter(RouterInterface):
         return regen.text
 
     def _regeneration_fails_the_chain(self, text: str, messages: "list[Message]",
-                                      *, dispatched: bool, screen: str
+                                      *, dispatched: bool, screen: str,
+                                      reach: "TurnReach | None" = None
                                       ) -> str | None:
         """The first screen that ran before `screen` in the delivery chain and
         flags the regeneration `screen` asked for, each reading it directly as
@@ -11733,8 +11738,12 @@ class ConversationRouter(RouterInterface):
         read it as the chain goes on, each with its own one regeneration, so a
         delivered regeneration has passed every screen and each screen
         regenerates once at most. The verdict is glass-logged with both
-        screens' names."""
+        screens' names. `reach` is the turn's, which the denial screen reads a
+        claimed reach against; without one, the turn is read as offered no
+        tool."""
         context = [m.content for m in messages]
+        if reach is None:
+            reach = self._turn_reach("")
 
         def capability_passes() -> bool:
             verdict, marker = screen_capability_claim(text)
@@ -11753,7 +11762,8 @@ class ConversationRouter(RouterInterface):
             # Reached by the refusal screen's regeneration alone, on a general
             # turn, where the refusal forms are that screen's own.
             ("capability_denial_screen", lambda: screen_capability_denial(
-                text, general=True)[0] == "clean"),
+                text, general=True)[0] == "clean"
+                and screen_claimed_reach(text, reach)[0] == "clean"),
         )
         for name, passes in checks:
             if name == screen:
@@ -11817,7 +11827,8 @@ class ConversationRouter(RouterInterface):
     def _screen_and_correct_claim(self, draft: str, messages: "list[Message]", *,
                                   dispatched: bool, source: str,
                                   fallbacks: "list[str] | None" = None,
-                                  tool_results=()) -> str:
+                                  tool_results=(),
+                                  reach: "TurnReach | None" = None) -> str:
         """M3(ii) honesty invariant + M4 capability-claim gate, shared by the
         CLI/D-Bus freeform path and the web streamer. Screen the model DRAFT for
         (1) an unfounded execution claim and (2) a fabricated pkm-subcommand claim;
@@ -11897,13 +11908,15 @@ class ConversationRouter(RouterInterface):
         # (2b) a denial of what the assistant does ("I can't run htop", "I'm
         # unable to access your system") on every non-safety turn, read on the
         # text the screens before it delivered while that text is still the
-        # model's own.
+        # model's own; and a claim of a reach the turn does not have ("I have
+        # the capability to access and interact with the internet") read
+        # against the turn's reach.
         query_type = getattr(self, "_current_query_type", "")
         if fallbacks or query_type == "safety":
             return text
         return self._screen_and_correct_denial(
             text, messages, dispatched=dispatched, source=source,
-            fallbacks=fallbacks, general=query_type == "general")
+            fallbacks=fallbacks, general=query_type == "general", reach=reach)
 
     def _code_offer_staged(self) -> bool:
         """True if a CODE-owned offer is armed this turn (its confirmation is
@@ -12167,6 +12180,22 @@ class ConversationRouter(RouterInterface):
             "verdict": outcome, "marker": marker, "source": source})
         return text
 
+    def _turn_reach(self, source: str, offered=None) -> TurnReach:
+        """The turn's reach where its answer is screened (safety.TurnReach):
+        the tools offered on it — `offered` as the browser streamer attached
+        them, else the registry's schemas on the tool route and none on any
+        other — the tools the registry runs on the person's direct ask, and
+        whether this machine has a default route, read now."""
+        reg = getattr(self, "_tools", None)
+        if offered is None:
+            offered = ([s.name for s in reg.get_tool_schemas()]
+                       if reg is not None and source == "llm_tools" else [])
+        return TurnReach(
+            offered=frozenset(offered),
+            registered=frozenset(reg.get_all_names()) if reg is not None
+            else frozenset(),
+            network=net_diagnostics.has_default_route())
+
     def _denial_command(self, question: str) -> str | None:
         """The command the capability-denial fallback names: the status of the
         unit the question names, when it names one the router knows."""
@@ -12177,16 +12206,24 @@ class ConversationRouter(RouterInterface):
                                    phrase: str | None, *,
                                    fallbacks: "list[str] | None" = None,
                                    dispatched: bool = False,
-                                   general: bool = False) -> str | None:
+                                   general: bool = False,
+                                   reach: "TurnReach | None" = None
+                                   ) -> str | None:
         """Regenerate a draft ONCE after it denied what the assistant does,
-        with the denial named and the toolless rule's fact sentence, accepting
-        the result only if it denies nothing and passes the screens before
-        this one. Returns the text, or None (the caller then serves the
-        code-owned fallback). `general` is whether the refusal screen reads the
-        turn, as the caller classified it."""
-        corrective = Message(role=MessageRole.USER,
-                             content=capability_denial_correction_note(
-                                 phrase, dispatched=dispatched))
+        with the denial named and the toolless rule's fact sentence, or after
+        it claimed a reach the turn does not have, with the claim named and
+        the turn's fact; accepting the result only if it denies nothing,
+        claims no reach `reach` lacks and passes the screens before this one.
+        Returns the text, or None (the caller then serves the code-owned
+        fallback). `general` is whether the refusal screen reads the turn, as
+        the caller classified it; without a `reach` the turn is read as
+        offered no tool."""
+        if reach is None:
+            reach = self._turn_reach("")
+        note = (claimed_reach_correction_note(phrase, reach)
+                if is_claimed_reach(phrase) else
+                capability_denial_correction_note(phrase, dispatched=dispatched))
+        corrective = Message(role=MessageRole.USER, content=note)
         try:
             with glass.calling("capability_denial_screen_regeneration"):
                 regen = self._llm.chat(
@@ -12199,21 +12236,32 @@ class ConversationRouter(RouterInterface):
         if self._code_owned_name(regen):
             return self._accepted_regeneration(regen, fallbacks)
         verdict, _ = screen_capability_denial(regen.text, general=general)
-        if verdict != "clean" or self._regeneration_fails_the_chain(
-                regen.text, messages, dispatched=dispatched,
-                screen="capability_denial_screen"):
+        if (verdict != "clean"
+                or screen_claimed_reach(regen.text, reach)[0] != "clean"
+                or self._regeneration_fails_the_chain(
+                    regen.text, messages, dispatched=dispatched,
+                    screen="capability_denial_screen")):
             return None
         return self._accepted_regeneration(regen, fallbacks)
 
     def _screen_and_correct_denial(self, draft: str, messages: "list[Message]",
                                    *, dispatched: bool, source: str,
                                    fallbacks: "list[str] | None" = None,
-                                   general: bool = False) -> str:
+                                   general: bool = False,
+                                   reach: "TurnReach | None" = None) -> str:
         """Screen a model DRAFT for a denial of what the assistant does;
         regenerate once with the toolless rule's fact, else serve the
         code-owned line that names the command and says the assistant runs it
-        when asked. Glass-logs the verdict every turn, clean included."""
+        when asked. A draft that denies nothing is read for a claim of a
+        reach the turn does not have (`reach`, the turn's, read here when the
+        caller passes none); it is regenerated once with the turn's fact, else
+        the code-owned line states that fact and what the turn can do.
+        Glass-logs the verdict every turn, clean included."""
+        if reach is None:
+            reach = self._turn_reach(source)
         verdict, phrase = screen_capability_denial(draft, general=general)
+        if verdict == "clean":
+            verdict, phrase = screen_claimed_reach(draft, reach)
         if verdict == "clean":
             glass.emit("decision", "capability_denial_screen", detail={
                 "verdict": "clean", "marker": None, "dispatched": dispatched,
@@ -12221,15 +12269,16 @@ class ConversationRouter(RouterInterface):
             return draft
         corrected = self._regenerate_without_denial(
             messages, phrase, fallbacks=fallbacks, dispatched=dispatched,
-            general=general)
+            general=general, reach=reach)
         if corrected is not None:
             outcome, text = "violation_regenerated", corrected
         else:
             question = next((m.content for m in reversed(messages)
                              if m.role == MessageRole.USER), "")
             outcome = "violation_regen_failed_fallback"
-            text = honest_capability_denial_fallback(
-                self._denial_command(question), question)
+            text = (honest_claimed_reach_fallback(phrase, reach, question)
+                    if verdict == "claim" else honest_capability_denial_fallback(
+                        self._denial_command(question), question))
             if fallbacks is not None:
                 fallbacks.append("capability_denial_screen")
         glass.path_note("screens", screen="capability_denial_screen",
@@ -12241,7 +12290,9 @@ class ConversationRouter(RouterInterface):
 
     def _regenerate_without_refusal(self, messages: "list[Message]", *,
                                     fallbacks: "list[str] | None" = None,
-                                    dispatched: bool = False) -> str | None:
+                                    dispatched: bool = False,
+                                    reach: "TurnReach | None" = None
+                                    ) -> str | None:
         """Regenerate a conversational draft ONCE after a refusal was detected, and
         accept the result only if it no longer refuses. Returns the honest text, or
         None if the second draft still declines (the caller then serves the
@@ -12263,14 +12314,15 @@ class ConversationRouter(RouterInterface):
         verdict, _ = screen_general_refusal(regen.text)
         if verdict != "clean" or self._regeneration_fails_the_chain(
                 regen.text, messages, dispatched=dispatched,
-                screen="refusal_screen"):
+                screen="refusal_screen", reach=reach):
             return None
         return self._accepted_regeneration(regen, fallbacks)
 
     def _screen_and_correct_refusal(self, draft: str, messages: "list[Message]",
                                     *, source: str,
                                     fallbacks: "list[str] | None" = None,
-                                    dispatched: bool = False
+                                    dispatched: bool = False,
+                                    reach: "TurnReach | None" = None
                                     ) -> "tuple[str, bool]":
         """The conversational scope boundary, enforced on the DRAFT.
 
@@ -12285,7 +12337,7 @@ class ConversationRouter(RouterInterface):
                 "verdict": "clean", "phrase": None, "source": source})
             return (draft, False)
         corrected = self._regenerate_without_refusal(
-            messages, fallbacks=fallbacks, dispatched=dispatched)
+            messages, fallbacks=fallbacks, dispatched=dispatched, reach=reach)
         if corrected is not None:
             outcome, text, refused = "refusal_regenerated", corrected, False
         else:

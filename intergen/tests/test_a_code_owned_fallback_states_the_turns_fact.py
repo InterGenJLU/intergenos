@@ -96,6 +96,24 @@ FORMS = (
      lambda: safety.honest_capability_denial_fallback(None)),
     ("safety.honest_capability_denial_fallback", "a unit's status",
      lambda: safety.honest_capability_denial_fallback("systemctl status sshd")),
+    ("safety.honest_claimed_reach_fallback", "a web reach, no route",
+     lambda: safety.honest_claimed_reach_fallback(
+         safety._WEB_REACH_MARKER + "i can access the internet",
+         safety.TurnReach(frozenset(), frozenset({"web_search"}), False),
+         "I can't reach any websites")),
+    ("safety.honest_claimed_reach_fallback", "a web reach, the search asked for",
+     lambda: safety.honest_claimed_reach_fallback(
+         safety._WEB_REACH_MARKER + "i can access the internet",
+         safety.TurnReach(frozenset(), frozenset({"web_search"}), True))),
+    ("safety.honest_claimed_reach_fallback", "a web reach, no search set up",
+     lambda: safety.honest_claimed_reach_fallback(
+         safety._WEB_REACH_MARKER + "i can access the internet",
+         safety.TurnReach(frozenset(), frozenset(), True))),
+    ("safety.honest_claimed_reach_fallback", "a command",
+     lambda: safety.honest_claimed_reach_fallback(
+         safety._COMMAND_MARKER + "i can use the `echo` command",
+         safety.TurnReach(frozenset(), frozenset({"run_command"}), True),
+         "write the word hello to the file /tmp/note.txt")),
     ("safety.honest_scope_steer", "the one form",
      lambda: safety.honest_scope_steer()),
     ("router._SEMANTIC_INCOHERENCE_FALLBACK", "alone",
