@@ -4871,12 +4871,15 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
     pass: it would read the good command, return clean, and deliver the bad one.
     """
     out: list[tuple[str, list[str], str, bool]] = []
-    seen: set[tuple[str, tuple[str, ...]]] = set()
+    seen: set[tuple[str, tuple[str, ...], bool]] = set()
 
     def add(tool: str, args: list[str], written: list[str],
             prose: bool = False) -> None:
-        # The phrase is the command as the draft wrote it, quotes and all.
-        key = (tool, tuple(args))
+        # The phrase is the command as the draft wrote it, quotes and all. A
+        # repeat is the same words in the same frame: prose is read by rules
+        # of its own (_check_invocation), so the same words in a code span or
+        # on a line of their own are checked even after a sentence named them.
+        key = (tool, tuple(args), prose)
         if key in seen:
             return
         seen.add(key)
