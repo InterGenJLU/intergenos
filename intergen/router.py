@@ -2614,15 +2614,17 @@ _DA_TEACH_GUARD_RE = re.compile(
 # teach-guard above + _EXPLAIN_PRIOR_RE cover the instructional readings; these need
 # only recognise the value ask.
 _DA_TIME_RE = re.compile(
-    r"(?:\bwhat\s+time(?:\s+of\s+day)?\s+is\s+it\b|\bwhat(?:'?s|\s+is)\s+the\s+time(?:\s+of\s+day)?\b"
+    r"(?:\bwhat\s+time(?:\s+of\s+day)?\s+is\s+it\b|\bwhat(?:'?s|\s+is)\s+the\s+(?:(?:current|local)\s+)?time(?:\s+of\s+day)?\b"
     r"|\b(?:current|local)\s+time\b|\bthe\s+time\s+(?:right\s+)?now\b"
     r"|\btime\s+right\s+now\b|\b(?:got|have)\s+the\s+time\b"
-    r"|\btell\s+me\s+the\s+time\b|^time)\s*[?.!]*$",
+    r"|\btell\s+me\s+the\s+time\b|^time)"
+    r"(?:\s+(?:here|right\s+now|now|currently|please|today))*\s*[?.!]*$",
     re.IGNORECASE)
 _DA_DATE_RE = re.compile(
     r"(?:\bwhat(?:'?s|\s+is)\s+(?:the|today'?s?)\s+date\b|\btoday'?s?\s+date\b"
     r"|\bthe\s+date\s+today\b|\bwhat\s+day(?:\s+of\s+the\s+week)?\s+is\s+(?:it|today)\b"
-    r"|\bwhat(?:'?s|\s+is)\s+today'?s?\s+date\b|\bwhat\s+is\s+today\b|^date)\s*[?.!]*$",
+    r"|\bwhat(?:'?s|\s+is)\s+today'?s?\s+date\b|\bwhat\s+is\s+today\b|^date)"
+    r"(?:\s+(?:here|right\s+now|now|currently|please|today))*\s*[?.!]*$",
     re.IGNORECASE)
 _DA_UPTIME_RE = re.compile(
     r"\buptime\b"
@@ -3564,7 +3566,9 @@ _LOCAL_READING_SHAPE = re.compile(
     + r"(?:\s+(?:do\s+i\s+have|is\s+(?:free|available|left)))?"
     + r"|what\s+processes\s+are\s+running|what\s+ports\s+are\s+listening"
     + r"|is\s+(?:secure\s+boot|apparmor)\s+enabled|is\s+my\s+disk\s+encrypted"
-    + r"|is\s+the\s+firewall\s+on|are\s+there\s+updates\s+available)", re.IGNORECASE)
+    + r"|is\s+the\s+firewall\s+on|are\s+there\s+updates\s+available"
+    + r"|what\s+services\s+are\s+running|(?:list|show)\s+(?:the\s+)?(?:running\s+)?services"
+    + r"|status\s+(?:of\s+)?[\w.-]+|is\s+[\w.-]+\s+(?:running|active|up|enabled))", re.IGNORECASE)
 
 
 def _whole_read_question(text: str) -> bool:
@@ -6668,6 +6672,12 @@ class ConversationRouter(RouterInterface):
         machine's own answer to the question, or None where no table here
         answers it in code. No model is asked."""
         words = place.split(" ", 1)[1] if " " in place else place
+        if clock and " and " in words:
+            places = words.split(" and ")
+            if all(_zone_named(part) is not None for part in places):
+                answers = [self._another_place_answer(user_input, "in " + part, clock, here)
+                           for part in places]
+                return " ".join(answer[0] for answer in answers), answers[0][1]
         named = _zone_named(words) if clock else None
         glass.emit("decision", "another_place", detail={
             "place": place, "clock": clock,
@@ -6688,17 +6698,15 @@ class ConversationRouter(RouterInterface):
             text = (f"{named[1]} spans {named[2]} time zones in this machine's time "
                     f"zone database, so it has no single {clock}; name a city there "
                     f"and I'll read its {clock}.")
-        elif clock:
-            text = (f"I can only read the {clock} on this machine and in the places "
-                    f"its time zone database names, so I can't tell you the {clock} "
-                    f"{_to_the_person(place)}.")
-        else:
-            text = (f"I can only read this machine, so I can't tell you that "
-                    f"{_to_the_person(place)}.")
+            return text, AnswerLinkage(kind="code", renderer="another_place")
         own = here()
         if own is None or not own[0]:
-            return text, AnswerLinkage(kind="code", renderer="another_place")
-        return (f"{text} On this machine: {own[0]}",
+            return ("I only read this machine, and no reading here answers this.",
+                    AnswerLinkage(kind="code", renderer="another_place"))
+        text = ("This is this machine's clock; I read another place's only when the "
+                "time zone database names it: " if clock else
+                "This is this machine's answer; I didn't look anywhere else: ")
+        return (text + own[0],
                 own[1] or AnswerLinkage(kind="code", renderer="another_place"))
 
     def _read_zone_clock(self, zone: str, clock: str) -> "str | None":
@@ -6755,6 +6763,10 @@ class ConversationRouter(RouterInterface):
         place = another_place_named(user_input)
         if place is None or own_account_arm(user_input) is not None:
             return None
+        if self._action_place(tool_name, user_input) is not None:
+            text, linkage = self._another_place_answer(user_input, place, None, lambda: None)
+            self._append_history(user_input, text)
+            return RouteResult(text=text, source=source, handled=True, answer_linkage=linkage)
         here_q = without_another_place(user_input) or ""
         if own_account_arm(here_q) is not None or names_own_account_facts(here_q):
             # The person's own account asked of another machine, or of a
@@ -6801,6 +6813,7 @@ class ConversationRouter(RouterInterface):
         self._append_history(user_input, text)
         return RouteResult(text=text, source=source, handled=True,
                            tool_calls=calls, tool_results=results,
+                           full_output="\n".join(result.content for result in results),
                            answer_linkage=linkage)
 
     def _this_machines_read(self, tool_name: str, text: str) -> "str | None":
@@ -8601,9 +8614,8 @@ class ConversationRouter(RouterInterface):
         if place is not None:
             # Taught for another place: named as not this machine's to read,
             # and nothing offered to run here.
-            answer = (f"{answer}\n\nI can only read this machine, so run it "
-                      f"{_to_the_person(place)} yourself; that is how it is done "
-                      "on InterGenOS.")
+            answer = (f"{answer}\n\nThat is how it is done on InterGenOS. "
+                      f"I can only read this machine, so I can't check it {_to_the_person(place)}.")
             offer_action = False
         if entry.action is not None and offer_action:
             # explain-FIRST, then OFFER the gated action (decision #4). the honest-handoff work:
@@ -9199,6 +9211,9 @@ class ConversationRouter(RouterInterface):
             # this machine's (_another_place_answer); one the template cannot
             # answer for this machine is not the cache's, as without the place.
             here_q = without_another_place(user_input) or ""
+            if (not _whole_read_question(here_q)
+                    or _place_changes_the_question(place, _clock_ask(here_q))):
+                return None
             own = (None if own_account_arm(here_q) is not None else
                    self._template_synthesis(here_q, cached, self._SHELL_OUTPUT_TOOL))
             if not own:
@@ -11138,7 +11153,38 @@ class ConversationRouter(RouterInterface):
                 return value
         return ""
 
+    def _action_place(self, tool_name: str, user_input: str) -> str | None:
+        """The place of a table-built action, shared by the reply and builder."""
+        place = another_place_named(user_input)
+        if place is None or _place_changes_the_question(place, None):
+            return None
+        asked = without_another_place(user_input) or ""
+        matcher = getattr(self, "_semantic", None)
+        if isinstance(matcher, SemanticMatcher):
+            asked = matcher.base_form(asked, tool_name)
+        verbs = {
+            "manage_packages": r"(?:install|remove|uninstall|update|upgrade)",
+            "manage_services": r"(?:start|stop|restart|enable|disable)",
+            "open_application": r"(?:open|launch|start|run)",
+            "take_screenshot": r"(?:take|capture|grab|screenshot|snap)",
+            "write_file": r"(?:write|create|save)",
+            "run_command": r"(?:kill|run|execute|copy|move|delete|remove)",
+        }
+        verb = verbs.get(tool_name)
+        return place if verb and re.match(r"^\s*" + verb + r"\b", asked, re.IGNORECASE) else None
+
     def _extract_arguments(self, tool_name: str,
+                           user_input: str) -> dict[str, Any] | None:
+        if self._action_place(tool_name, user_input) is not None:
+            self._last_dispatch_decline_reason = "another_place"
+            self._trail_note("dispatch", "rejected", tool=tool_name, reason="another_place")
+            glass.emit("decision", "dispatch_declined", detail={
+                "tool": tool_name, "reason": "another_place", "sub_query": user_input,
+                "path": "code_owned_intent"})
+            return None
+        return self._build_arguments(tool_name, user_input)
+
+    def _build_arguments(self, tool_name: str,
                            user_input: str) -> dict[str, Any] | None:
         """Extract tool arguments from user input.
 

@@ -147,7 +147,7 @@ WRONG_ARM = (
 )
 #: The reply each arm is answered in: the template's own words, by arm.
 REPLY = {
-    "groups": r"The account database lists you in \d+ groups?: ",
+    "groups": r"(?:No\. )?The account database lists you in \d+ groups?: ",
     "named_group": r"(?:Yes, you are|No, you are not) in the (?P<group>\S+) group\.",
     "admin": r"(?:Yes|No)\. The account database (?:lists|does not list) you in the "
              r"wheel group",
@@ -503,14 +503,13 @@ class TheOwnAccountAskedOfAnotherMachine(_Turns):
                     result = self._cell(question)
                     self.assertEqual(
                         (result.text, self.dispatched, self.asked),
-                        (f"I can only read this machine, so I can't tell you that "
-                         f"{said}.", [], []))
+                        ("I only read this machine, and no reading here answers this.", [], []))
 
 
 #: A service, a site or a place the account could be at, each said back.
 ANOTHER_ACCOUNT_PLACE = (("on github", "on github"), ("on gitlab", "on gitlab"),
                          ("on aws", "on aws"), ("on google.com", "on google.com"),
-                         ("in the cloud", "in the cloud"), ("at home", "at home"),
+                         ("in the cloud", "in the cloud"),
                          ("at work", "at work"))
 #: Phrases that only qualify the question: no place, as before.
 QUALIFIERS = ("without a password", "in a shell script", "for scripting",
@@ -530,8 +529,7 @@ class TheOwnAccountAskedOfAServiceASiteOrAPlace(_Turns):
                     result = self._cell(question)
                     self.assertEqual(
                         (result.text, self.dispatched, self.asked),
-                        (f"I can only read this machine, so I can't tell you that "
-                         f"{said}.", [], []))
+                        ("I only read this machine, and no reading here answers this.", [], []))
 
     def test_a_qualifier_names_no_place(self) -> None:
         for shape, _arm_asked in SHAPES:

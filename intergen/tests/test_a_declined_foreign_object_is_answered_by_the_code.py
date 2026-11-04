@@ -115,7 +115,7 @@ def _zone_read(zone: str, form: str) -> str:
 
 
 def _the_line(said: str) -> str:
-    return f"I can only read this machine, so I can't tell you that {said}."
+    return "I only read this machine, and no reading here answers this."
 
 
 def _the_clock_line(clock: str, said: str) -> str:
@@ -207,7 +207,7 @@ class ATimeInAPlaceTheZoneDatabaseNamesIsReadThere(_Elsewhere):
         self.assertEqual(result.text,
                          f"United States spans {count} time zones in this machine's time zone "
                          f"database, so it has no single time; name a city there and I'll "
-                         f"read its time. On this machine: It's currently 2:50 PM CST.")
+                         f"read its time.")
 
 
 class AnyOtherPlaceIsToldItIsNotThisMachinesToRead(_Elsewhere):
@@ -223,7 +223,7 @@ class AnyOtherPlaceIsToldItIsNotThisMachinesToRead(_Elsewhere):
                 with self.subTest(question=question):
                     result = self._asked_once(question)
                     self.assertEqual(self.asked, [])
-                    self.assertEqual(result.text, f"{_the_line(said)} On this machine: {value}")
+                    self.assertEqual(result.text, f"This is this machine's answer; I didn't look anywhere else: {value}")
                     self.assertNotIn("dig", " ".join(
                         d[1].get("command", "") for d in self.dispatched))
 
@@ -235,7 +235,8 @@ class AnyOtherPlaceIsToldItIsNotThisMachinesToRead(_Elsewhere):
                     result = self._asked_once(question)
                     self.assertEqual(self.asked, [])
                     self.assertEqual(result.text,
-                                     f"{_the_clock_line(clock, said)} On this machine: {value}")
+                                     "This is this machine's clock; I read another place's only when the time zone "
+                                     f"database names it: {value}")
 
     def test_a_question_whose_reading_here_needs_the_model(self) -> None:
         # The table reads the devices, and no template renders the listing: the
@@ -275,13 +276,13 @@ class TheKeywordStageAndTheSemanticPathSayTheSame(_Elsewhere):
             with self.subTest(question=question):
                 direct = self._asked_once(question).text
                 keyword = self._router()._try_keyword_match(question).text
-                self.assertEqual(keyword.split(" On this machine: ")[0],
-                                 direct.split(" On this machine: ")[0])
+                self.assertEqual(keyword.split(": ", 1)[0],
+                                 direct.split(": ", 1)[0])
 
     def test_the_state_fallback(self) -> None:
         result = self._router()._try_deterministic_fallback("what's my hostname on that server?")
         self.assertTrue(result.handled)
-        self.assertTrue(result.text.startswith(_the_line("on that server")))
+        self.assertTrue(result.text.startswith("This is this machine's answer; I didn't look anywhere else: "))
         self.assertEqual(self.asked, [])
 
 
@@ -306,7 +307,7 @@ class TheStateCacheSaysTheSame(_Elsewhere):
             with self.subTest(question=question):
                 result = self._turn(self._warm(), question)
                 self.assertEqual(self.asked, [], "the model was asked")
-                self.assertEqual(result.text, f"{_the_line(said)} On this machine: "
+                self.assertEqual(result.text, "This is this machine's answer; I didn't look anywhere else: "
                                               f"You're running kernel 6.18.0.")
 
     def test_the_question_here_as_before(self) -> None:
@@ -339,7 +340,7 @@ class TheServiceTableReadsNothingHereForAnotherPlace(_Elsewhere):
             with self.subTest(place=place):
                 result = self._router()._try_keyword_match(f"is apparmor enabled {place}?")
                 self.assertTrue(result.handled)
-                self.assertTrue(result.text.startswith(_the_line(said)), result.text)
+                self.assertEqual(result.text, _the_line(said))
                 self.assertEqual(self.asked, [])
 
 
@@ -372,7 +373,7 @@ class TheDatabasesTablesAreReadNeverTrusted(unittest.TestCase):
             with self.subTest(words=words):
                 text, _linkage = r._another_place_answer(
                     f"what time is it in {words}?", f"in {words}", "time", lambda: None)
-                self.assertTrue(text.startswith("I can only read the time"), text)
+                self.assertEqual(text, _the_line(words))
         self.assertEqual(reads, [])
 
 

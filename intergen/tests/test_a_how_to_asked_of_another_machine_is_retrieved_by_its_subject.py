@@ -41,7 +41,8 @@ class AHowToOfAnotherMachine(unittest.TestCase):
 
     def test_the_place_is_said_back_to_the_person(self) -> None:
         _, there = _explain("how do I check the kernel on my other laptop?")
-        self.assertIn("run it on your other laptop yourself", there.text)
+        self.assertIn("That is how it is done on InterGenOS. I can only read this machine, "
+                      "so I can't check it on your other laptop.", there.text)
 
 
 class EverythingElseIsRetrievedAsBefore(unittest.TestCase):
