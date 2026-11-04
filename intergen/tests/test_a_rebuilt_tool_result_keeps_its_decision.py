@@ -20,10 +20,10 @@ import ast
 import pathlib
 import unittest
 
-from intergen import tool_limits
+import intergen
 
 DECISION_FIELDS = {"blocked", "executed", "denied_by_user", "outcome", "refusal"}
-ROOT = pathlib.Path(tool_limits.__file__).resolve().parent
+ROOT = pathlib.Path(intergen.__file__).resolve().parent
 
 # The removed compressor's own construction, for the reading's true positive.
 COMPRESSOR = '''
@@ -66,9 +66,8 @@ def _rebuilds(source):
 
 class TheDeadCompressorIsGoneTests(unittest.TestCase):
 
-    def test_tool_limits_has_no_compressor(self):
-        self.assertFalse(hasattr(tool_limits, "compress_tool_result"))
-        self.assertFalse(hasattr(tool_limits, "MAX_TOOL_RESULT_CHARS_DEEP_CHAIN"))
+    def test_the_unused_tool_limit_module_is_gone(self):
+        self.assertFalse((ROOT / "tool_limits.py").exists())
 
     def test_the_reading_finds_the_compressors_shape(self):
         found = list(_rebuilds(COMPRESSOR))
