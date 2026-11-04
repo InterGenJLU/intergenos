@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""A place must belong to the whole question a local table answers."""
+import tempfile
+from pathlib import Path
+from unittest import mock
+
+from intergen import intents, router as router_module
+from intergen.tests.test_a_declined_foreign_object_is_answered_by_the_code import _Elsewhere
+
+
+class PlaceQuestions(_Elsewhere):
+    def test_local_names_are_not_other_places(self):
+        for place in ("on localhost", "on intergenos", "on linux", "in the terminal",
+                      "in my downloads", "in my documents", "on wlan0", "on eth0",
+                      "on enp3s0", "in the background", "in bash", "in gnome"):
+            with self.subTest(place=place):
+                self.assertIsNone(intents.another_place_named("what's my hostname " + place + "?"))
+
+    def test_knowledge_questions_are_not_answered_by_a_local_read(self):
+        for question in ("what's the date of easter?", "what's the date of easter in greece?",
+                         "what's the time of the kickoff in london?",
+                         "what is the time complexity of quicksort?", "what's the time limit?",
+                         "what is the date format?", "what's the time signature?",
+                         "what is the ip address of google.com?",
+                         "how much disk space does steam need on linux?",
+                         "what time is it in 24 hour format?", "what's the date in two weeks?"):
+            with self.subTest(question=question):
+                result = self._asked_once(question)
+                self.assertEqual(self.dispatched, [], result.text)
+                self.assertTrue(self.asked, result.text)
+
+    def test_places_with_internal_prepositions_remain_whole(self):
+        for place in ("the isle of man", "the united states of america"):
+            with self.subTest(place=place):
+                self.assertEqual(intents.another_place_named("what time is it in " + place + "?"),
+                                 "in " + place)
+
+    def test_leading_place_and_short_clock_questions(self):
+        for question in ("in Tokyo, what time is it?", "time in Tokyo?", "Tokyo time?",
+                         "what day of the week is it in Tokyo?"):
+            with self.subTest(question=question):
+                result = self._asked_once(question)
+                self.assertEqual(self.asked, [])
+                self.assertIn("Asia/Tokyo", result.text)
+                self.assertTrue(any("TZ=Asia/Tokyo" in a.get("command", "")
+                                    for _, a in self.dispatched))
+
+    def test_missing_zone_tables_are_retried(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with mock.patch.object(router_module, "_ZONEINFO_DIR", root):
+                self.assertIsNone(router_module._zone_named("Tokyo"))
+                (root / "Asia").mkdir()
+                (root / "Asia/Tokyo").write_text("zone fixture")
+                (root / "zone.tab").write_text("JP\t+3539+13944\tAsia/Tokyo\n")
+                (root / "iso3166.tab").write_text("JP\tJapan\n")
+                self.assertEqual(router_module._zone_named("Tokyo"), ("Asia/Tokyo", "Tokyo", 1))

@@ -2614,15 +2614,15 @@ _DA_TEACH_GUARD_RE = re.compile(
 # teach-guard above + _EXPLAIN_PRIOR_RE cover the instructional readings; these need
 # only recognise the value ask.
 _DA_TIME_RE = re.compile(
-    r"\bwhat\s+time\s+is\s+it\b|\bwhat(?:'?s|\s+is)\s+the\s+time\b"
+    r"(?:\bwhat\s+time(?:\s+of\s+day)?\s+is\s+it\b|\bwhat(?:'?s|\s+is)\s+the\s+time(?:\s+of\s+day)?\b"
     r"|\b(?:current|local)\s+time\b|\bthe\s+time\s+(?:right\s+)?now\b"
     r"|\btime\s+right\s+now\b|\b(?:got|have)\s+the\s+time\b"
-    r"|\btell\s+me\s+the\s+time\b",
+    r"|\btell\s+me\s+the\s+time\b|^time)\s*[?.!]*$",
     re.IGNORECASE)
 _DA_DATE_RE = re.compile(
-    r"\bwhat(?:'?s|\s+is)\s+(?:the|today'?s?)\s+date\b|\btoday'?s?\s+date\b"
-    r"|\bthe\s+date\s+today\b|\bwhat\s+day\s+is\s+(?:it|today)\b"
-    r"|\bwhat(?:'?s|\s+is)\s+today'?s?\s+date\b|\bwhat\s+is\s+today\b",
+    r"(?:\bwhat(?:'?s|\s+is)\s+(?:the|today'?s?)\s+date\b|\btoday'?s?\s+date\b"
+    r"|\bthe\s+date\s+today\b|\bwhat\s+day(?:\s+of\s+the\s+week)?\s+is\s+(?:it|today)\b"
+    r"|\bwhat(?:'?s|\s+is)\s+today'?s?\s+date\b|\bwhat\s+is\s+today\b|^date)\s*[?.!]*$",
     re.IGNORECASE)
 _DA_UPTIME_RE = re.compile(
     r"\buptime\b"
@@ -3455,7 +3455,6 @@ def _zone_table(directory: Path, name: str) -> "list[list[str]]":
             if line.strip() and not line.startswith("#")]
 
 
-@functools.lru_cache(maxsize=4)
 def _zone_places(directory: str
                  ) -> "tuple[dict[str, tuple[str, str]], dict[str, tuple[str, int]]]":
     """The places the time zone database in `directory` names, as two maps
@@ -3550,6 +3549,46 @@ def _clock_ask(text: str) -> "str | None":
     if _DA_DATE_RE.search(text):
         return "date"
     return None
+
+
+_LOCAL_READING_NOUN = (
+    r"(?:hostname|host|kernel(?:\s+version)?|uptime|architecture|os|operating\s+system|"
+    r"disk(?:\s+space|\s+usage)?|space|storage|memory|ram|cpu|gpu|processor|cores|"
+    r"usb\s+devices|block\s+devices|ip(?:\s+address)?|battery(?:\s+level)?|processes)")
+_LOCAL_READING_SHAPE = re.compile(
+    r"(?:" + _LOCAL_READING_NOUN
+    + r"|(?:what(?:'s|\s+is)|show(?:\s+me)?|tell\s+me|list|check|display|get)\s+my\s+"
+    + _LOCAL_READING_NOUN
+    + r"|(?:what|which)\s+" + _LOCAL_READING_NOUN + r"\s+(?:am\s+i\s+running|do\s+i\s+have)"
+    + r"|how\s+(?:much|many)\s+(?:free\s+)?" + _LOCAL_READING_NOUN
+    + r"(?:\s+(?:do\s+i\s+have|is\s+(?:free|available|left)))?"
+    + r"|what\s+processes\s+are\s+running|what\s+ports\s+are\s+listening"
+    + r"|is\s+(?:secure\s+boot|apparmor)\s+enabled|is\s+my\s+disk\s+encrypted"
+    + r"|is\s+the\s+firewall\s+on|are\s+there\s+updates\s+available)", re.IGNORECASE)
+
+
+def _whole_read_question(text: str) -> bool:
+    """Only a complete value question is eligible for a table's place answer."""
+    text = SemanticMatcher._normalize_input(text).strip(" ,?.!")
+    if own_account_arm(text) is not None or _LOCAL_READING_SHAPE.fullmatch(text):
+        return True
+    detectors = [p[1] for p in _DA_LOCAL_PROBES] + [_DA_DISK_USAGE_RE, _DA_BATTERY_RE]
+    return any(p.fullmatch(text) for p in detectors)
+
+
+def _place_changes_the_question(place: str, clock: str | None) -> bool:
+    """A format, time span or purpose is not a location for a fixed reading."""
+    words = place.split()
+    if not words:
+        return False
+    if clock and words[0] == "of":
+        return True
+    if words[0] in ("for", "without") and not names_another_account_place(place):
+        return True
+    return bool(re.search(
+        r"\b(?:format|uppercase|binary|gigs|kilobytes|weeks?|days?|hours?|"
+        r"readable|plain|json|bullet|full|detail|short|morning|midnight|noon|"
+        r"yesterday|friday|monday|last|past|startup|boot)\b", place))
 
 
 def _to_the_person(phrase: str) -> str:
@@ -5188,7 +5227,8 @@ class ConversationRouter(RouterInterface):
         # The address question asked about another place: the code's answer,
         # this machine's own address named as this machine's (_answer_ip_elsewhere).
         _ip_place = (another_place_named(user_input)
-                     if not _ip and _is_ip_query(without_another_place(user_input) or "")
+                     if not _ip and _whole_read_question(without_another_place(user_input) or "")
+                     and _is_ip_query(without_another_place(user_input) or "")
                      else None)
         if _ip_place and not forget_in_compound and not web_clauses:
             self._won("ip", matched=True, place=_ip_place)
@@ -6268,6 +6308,12 @@ class ConversationRouter(RouterInterface):
         text = user_input or ""
         if own_account_arm(text) is not None:
             return None
+        from intergen.intents import without_a_local_place
+        local = without_a_local_place(text)
+        if local != text:
+            if not _whole_read_question(local):
+                return None
+            text = local
         place = another_place_named(text)
         if place is not None:
             return self._another_place_direct(user_input, place, t0) if deliver else None
@@ -6681,6 +6727,8 @@ class ConversationRouter(RouterInterface):
         asked of this machine, else None, and the sentence goes on."""
         here_q = without_another_place(user_input) or ""
         clock = _clock_ask(here_q)
+        if not _whole_read_question(here_q) or _place_changes_the_question(place, clock):
+            return None
         held: list = []
 
         def here() -> "tuple[str, AnswerLinkage | None] | None":
@@ -6722,6 +6770,9 @@ class ConversationRouter(RouterInterface):
             self._append_history(user_input, text)
             return RouteResult(text=text, source=source, handled=True,
                                answer_linkage=linkage)
+        if (not _whole_read_question(here_q)
+                or _place_changes_the_question(place, _clock_ask(here_q))):
+            return None
         read = self._this_machines_read(tool_name, here_q)
         if read is None:
             return None
@@ -11794,6 +11845,16 @@ class ConversationRouter(RouterInterface):
         its failed status; the user's wording does not establish either.
         """
         lower = user_input.lower().strip()
+
+        from intergen.intents import without_a_local_place
+        local = without_a_local_place(lower)
+        if local != lower:
+            if not _whole_read_question(local):
+                return None
+            lower = local
+        if (re.search(r"\b(?:time|date)\b", lower)
+                and _clock_ask(lower) is None and not _DA_UPTIME_RE.search(lower)):
+            return None
         out = output.strip()
 
         if not out:
@@ -12236,6 +12297,15 @@ class ConversationRouter(RouterInterface):
         to a known query (falls through to LLM for complex cases).
         """
         lower = user_input.lower().strip()
+        from intergen.intents import without_a_local_place
+        local = without_a_local_place(lower)
+        if local != lower:
+            if not _whole_read_question(local):
+                return None
+            lower = local
+        if (re.search(r"\b(?:time|date)\b", lower)
+                and _clock_ask(lower) is None and not _DA_UPTIME_RE.search(lower)):
+            return None
 
         # FACE defense-in-depth (a backstop): a shopping/comparison frame never
         # resolves to a live-state command, even if the recall gate over-matched.

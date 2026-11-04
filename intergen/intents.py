@@ -450,6 +450,9 @@ _MACHINE_PARTS = frozenset(
 _MACHINES = frozenset(
     "machine computer pc box system workstation laptop desktop network home".split())
 _MACHINE_DETERMINERS = frozenset(("my", "the", "our"))
+_LOCAL_CONTEXT_WORDS = frozenset(
+    "localhost intergenos linux terminal shell bash gnome background "
+    "downloads documents pictures music videos desktop public templates".split())
 
 
 def _without_closing_words(words: list[str]) -> list[str]:
@@ -474,6 +477,12 @@ def _phrase_names_this_machine(phrase: list[str]) -> bool:
     if len(phrase) == 1 and phrase[0][:1] in ("/", "~"):
         return True
     head = next((w for w in reversed(phrase) if not w.replace(".", "").isdigit()), "")
+    import socket
+    if (head in _LOCAL_CONTEXT_WORDS
+            or head == socket.gethostname().lower()
+            or re.fullmatch(r"(?:eth|wlan|enp|eno|ens|wlp|wlo)[\d\w.-]+", head)):
+        return len(phrase) == 1 or (len(phrase) == 2
+                                    and phrase[0] in _MACHINE_DETERMINERS)
     if head in _MACHINE_PARTS:
         return True
     return (head in _MACHINES and phrase[0] in _MACHINE_DETERMINERS
@@ -481,9 +490,20 @@ def _phrase_names_this_machine(phrase: list[str]) -> bool:
                                      and phrase[1] in _LOCAL_MACHINE_ADJECTIVES)))
 
 
-def _another_place(text: str) -> tuple[str, int, int] | None:
-    """The closing phrase of `text` that names another place, with where it
-    starts and ends in `text`, or None (another_place_named)."""
+def _place_phrase(text: str) -> tuple[str, int, int] | None:
+    """A leading or closing place phrase and its exact span in the sentence."""
+    leading = re.match(
+        r"^\s*((?:on|in|at|inside|within)\s+[\w'./~+-]+(?:\s+[\w'./~+-]+){0,4}?)"
+        r"\s*,?\s+(?=(?:what|which|how|who|am|do|can|is|are|time|date)\b)",
+        text or "", re.IGNORECASE)
+    if leading:
+        return leading.group(1).lower(), leading.start(), leading.end()
+    inverted = re.fullmatch(r"\s*([\w/+-]+(?:\s+[\w/+-]+){0,3})\s+(time|date)\s*[?.!]*",
+                            text or "", re.IGNORECASE)
+    if (inverted and inverted.group(1).lower() not in ("current", "local", "the", "today's")
+            and not set(inverted.group(1).lower().split())
+            & (_NOT_IN_A_PLACE_PHRASE | {"my", "your", "me", "tell", "show"})):
+        return "in " + inverted.group(1).lower(), inverted.start(1), inverted.end(1)
     # A word keeps the dots inside it ("google.com", "~/.config"), never the
     # ones that close the sentence ("on my disk.", "on the disk...").
     spans = [(m.group().lower().rstrip("."), m.start(), m.end())
@@ -496,6 +516,13 @@ def _another_place(text: str) -> tuple[str, int, int] | None:
                       if words[i] in _PLACE_PREPOSITIONS), None)
         if start is None:
             return None
+        if words[start] == "of":
+            # Keep a place's internal 'of': the isle of man, the united states
+            # of america. A question's own 'of' remains part of its subject.
+            outer = next((i for i in range(start - 1, max(len(words) - 8, -1), -1)
+                          if words[i] in ("in", "at", "on")), None)
+            if outer is not None:
+                start = outer
         phrase = words[start + 1:]
         if not phrase or any(w in _NOT_IN_A_PLACE_PHRASE for w in phrase):
             return None
@@ -503,9 +530,22 @@ def _another_place(text: str) -> tuple[str, int, int] | None:
         if joined in _NO_PLACE_PHRASES or all(w.replace(".", "").isdigit() for w in phrase):
             spans = spans[:start]
             continue
-        if _phrase_names_this_machine(phrase):
-            return None
         return " ".join(words[start:]), spans[start][1], spans[-1][2]
+
+
+def _another_place(text: str) -> tuple[str, int, int] | None:
+    found = _place_phrase(text)
+    if found is None or _phrase_names_this_machine(found[0].split()[1:]):
+        return None
+    return found
+
+
+def without_a_local_place(text: str) -> str:
+    """The question alone when a phrase explicitly names this machine."""
+    found = _place_phrase(text)
+    if found is None or not _phrase_names_this_machine(found[0].split()[1:]):
+        return text
+    return (text[:found[1]].rstrip() + text[found[2]:]).strip(" ,")
 
 
 def another_place_named(text: str) -> str | None:
