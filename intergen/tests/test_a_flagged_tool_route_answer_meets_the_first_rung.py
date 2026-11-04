@@ -63,6 +63,9 @@ class _Registry:
     def get_tool_schemas(self):
         return list(screened._TOOLS)
 
+    def get_all_names(self):
+        return [s.name for s in screened._TOOLS]
+
     def execute(self, call, **_kw):
         self.calls.append(call)
         return ToolResult(call_id=call.call_id, name=call.name,

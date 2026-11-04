@@ -14,6 +14,7 @@ host (no LLM, no real tools, no display).
 from __future__ import annotations
 
 import unittest
+from types import SimpleNamespace
 
 from intergen.router import ConversationRouter
 from intergen.interfaces.types import Message, MessageRole, ToolCall, ToolResult
@@ -34,7 +35,11 @@ class _RecordingTools:
         return object()  # non-None so _execute_tool_for_intent proceeds
 
     def get_tool_schemas(self):
-        return [{"name": "demo"}]
+        # A schema as the registry returns one: the delivery screens read its name.
+        return [SimpleNamespace(name="demo")]
+
+    def get_all_names(self):
+        return ["demo"]
 
     def execute(self, call, *, ingress_tracker=None, trust_state=None,
                 review_callback=None, origin=None, search_ask=None):

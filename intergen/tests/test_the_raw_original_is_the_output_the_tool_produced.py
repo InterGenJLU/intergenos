@@ -27,6 +27,7 @@ from __future__ import annotations
 import io
 import json
 import unittest
+from types import SimpleNamespace
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -78,7 +79,9 @@ def _router_for(call, result):
     r._build_messages = lambda *a, **k: []
     r._synth_renderer = lambda used_llm: "llm_synth"
     tools = mock.Mock()
-    tools.get_tool_schemas.return_value = [{"name": "run_command"}]
+    # A schema as the registry returns one: the delivery screens read its name.
+    tools.get_tool_schemas.return_value = [SimpleNamespace(name="run_command")]
+    tools.get_all_names.return_value = ["run_command"]
     tools.execute.return_value = result
     # The stand-in registry knows no tool object: a refusal's handoff rule then
     # reads the call alone, as it does for a tool the registry does not hold.
