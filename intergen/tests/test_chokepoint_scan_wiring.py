@@ -27,6 +27,7 @@ from __future__ import annotations
 import unittest
 
 from intergen import spotlighting
+from intergen.scan_reason import DEEP_SCAN_REASON
 from intergen.tool_registry import ToolRegistry
 from intergen.interfaces.tool import BaseTool
 from intergen.interfaces.types import SafetyTier, ToolCall, ToolResult, ToolSchema
@@ -133,7 +134,10 @@ class EgressScanTests(_ExternalToolMixin, unittest.TestCase):
         result = reg.execute(self._mcp_call(Provenance.USER_IMPLIED), review_callback=cb)
         self.assertFalse(result.success)
         self.assertIn("denied by user", result.content)
-        self.assertIn("looks like a token", seen["reason"])
+        # The card names the verdict by its closed-set reason: the stub is not
+        # the rules floor, so its own words never reach the card.
+        self.assertIn(DEEP_SCAN_REASON, seen["reason"])
+        self.assertNotIn("looks like a token", seen["reason"])
         self.assertEqual(self._handler_calls, [])
 
     def test_egress_flag_modal_allow_executes(self):
