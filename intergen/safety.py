@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import re
+import gzip
 import json
 import shlex
 import functools
@@ -4342,12 +4343,6 @@ _STATE_NOT_A_READING_RE = re.compile(
 _STATE_UNIT_RE = re.compile(
     r"\b[\w@.-]+\.(?:service|socket|timer|mount|target|path|slice|scope)\b",
     re.IGNORECASE)
-_STATE_UNIT_FRAME_RE = re.compile(
-    r"\b(?:running|active|enabled|failed|loaded|installed|started)\b",
-    re.IGNORECASE)
-_STATE_PACKAGE_FRAME_RE = re.compile(
-    r"\b(?:installed|you\s+have)\b[^.\n:]{0,30}\bpackages?\b[^.\n:]{0,20}[:\n]",
-    re.IGNORECASE)
 _STATE_FILLS_DISK_RE = re.compile(
     r"\b(?:biggest|largest|most\s+space|taking\s+up|takes\s+up|using\s+the\s+"
     r"most)\b[^.\n]{0,60}?((?:/[\w.@+-]+)+/?|~/[\w./@+-]*)",
@@ -4593,9 +4588,22 @@ _VERDICT_STATES = (
 _VERDICT_RE = re.compile(
     r"^[\s*_>#-]*(?:(?:(?:the\s+)?(?:short\s+)?answer\s+is|short\s+answer|in\s+"
     r"short|honestly|well|so|okay|ok|good\s+news|bad\s+news|unfortunately|"
-    r"sadly)[\s*_]*[,:—–-]?[\s*_]*)?(?P<word>yes|yeah|yep|yup|no|nope|nah)\b"
+    r"sadly)[\s*_]*[,:—–-]?[\s*_]*)?(?P<word>yes|yeah|yep|yup|no|nope|nah|"
+    r"sure|absolutely|of\s+course|definitely|certainly|correct|indeed|"
+    r"negative|not\s+at\s+all)\b"
     r"(?=[*_]*\s*(?:$|[,.!:;—–]|-\s)|\s+(?:it|it['’]s|you|they|that|this|"
     r"there|i|we)\b)", re.IGNORECASE)
+# A verdict is given in more words than yes and no: "Sure, it's running.",
+# "Absolutely, it's installed.", "Of course, InterGenOS itself is lean.",
+# "Definitely, it is." and "Not at all." passed the form on a turn that read
+# nothing, 160 cells of 160 (2026-11-04), while "Yes, it's installed." was
+# regenerated. The affirmations that also open an offer of help are no verdict
+# when the help follows them ("Sure — run `systemctl status sshd`").
+_VERDICT_HELP_WORDS = frozenset(("sure", "of course", "certainly", "absolutely"))
+_VERDICT_HELP_RE = re.compile(
+    r"^[\s*_,:;!—–-]*(?:here['’]?s|here\s+is|you\s+can|run|type|use|try|"
+    r"check|open|to\s+(?:check|see|find|list)|i\s+can|let\s+me)\b",
+    re.IGNORECASE)
 _VERDICT_UNREAD_RE = re.compile(
     r"\b(?:have\s?n['’]?t|have\s+not|did\s?n['’]?t|did\s+not|do\s?n['’]?t|"
     r"do\s+not|ca\s?n['’]?t|can\s?not|could\s?n['’]?t|could\s+not)\s+(?:yet\s+)?"
@@ -4618,6 +4626,40 @@ _VERDICT_PACKAGE_RE = re.compile(
     r"(?:[?.!]|$|\s+(?:on|here|right\s+now|now)\b)", re.IGNORECASE)
 _VERDICT_PRONOUNS = frozenset(("it", "this", "that", "they", "them", "these",
                                "those"))
+# A one-word subject is a package only where the package index names it: "Does
+# my laptop have Bluetooth?" and "Does this machine have wifi?" were served
+# "`pkm info bluetooth` shows it", and on this machine `pkm info bluetooth`
+# prints "Package 'bluetooth' is not installed" while bluez is (2026-11-04).
+# The index is the package manager's own synced record, one gzipped JSON per
+# repository (pkm/repo.py), read here and never fetched; a word it does not
+# name is a state no package reading answers, and an index that cannot be
+# read names no package at all.
+PKM_INDEX_DIR = Path(os.environ.get("IGOS_PKM_INDEX_DIR", "/var/cache/pkm/db"))
+_PKM_INDEX_CACHE: "dict[str, object]" = {}
+
+
+def _indexed_packages() -> "frozenset[str] | None":
+    """Every package name the synced indexes under PKM_INDEX_DIR hold,
+    lower-cased, or None when no index there can be read."""
+    try:
+        paths = sorted(p for p in PKM_INDEX_DIR.glob("*.db") if p.is_file())
+        key = tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size)
+                    for p in paths)
+    except OSError:
+        return None
+    if _PKM_INDEX_CACHE.get("key") == key:
+        return _PKM_INDEX_CACHE["names"]  # type: ignore[return-value]
+    names: "set[str] | None" = None
+    for path in paths:
+        try:
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                packages = json.load(f).get("packages") or {}
+        except (OSError, EOFError, ValueError, AttributeError):
+            continue
+        names = (names or set()) | {str(n).lower() for n in packages}
+    result = frozenset(names) if names is not None else None
+    _PKM_INDEX_CACHE.update(key=key, names=result)
+    return result
 
 
 def _the_persons_question(context) -> str:
@@ -4662,7 +4704,13 @@ def _verdict_question(question: str
         package = _VERDICT_PACKAGE_RE.match(subject)
         if package is None or package.group("name").lower() in _VERDICT_PRONOUNS:
             return "other", text, None
-        return "install", text, package.group("name").lower()
+        name = package.group("name").lower()
+        indexed = _indexed_packages()
+        if indexed is None:
+            return "install", text, None
+        if name not in indexed:
+            return "other", text, None
+        return "install", text, name
     return None
 
 
@@ -4682,6 +4730,9 @@ def _verdict_marker(draft: str, low: str, context, held_figures,
             continue
         end = start + len(clause)
         after = clause[m.end():]
+        if (" ".join(m.group("word").lower().split()) in _VERDICT_HELP_WORDS
+                and _VERDICT_HELP_RE.match(after or draft[end:])):
+            return None
         if (draft[end:end + 1] == "?" or _VERDICT_UNREAD_RE.search(after)
                 or _VERDICT_CONDITION_RE.search(after)):
             return None
@@ -4692,6 +4743,305 @@ def _verdict_marker(draft: str, low: str, context, held_figures,
         if kind == "run" and unit and any(unit.lower() in r for r in readings):
             return None
         return _VERDICT_MARKER + " ".join(clause.split()).strip(" -*•")[:80]
+    return None
+
+
+# ── A LISTING IS READ BEHIND ITS ASSERTION, AND AN ITEM IS FOUNDED BY AN OUTPUT'S ITEM FIELD (2026-11-04) ──
+# Three readings of a listing let the wrong text on or held the right one.
+#   * "You have 931 installed packages. Here are a few examples: `Mako`,
+#     `Python`, `a52dec`, `Library`, ..." ran no package reading: the frame
+#     wanted the colon within twenty characters of "packages" with no full stop
+#     between. A listing introduced by a sentence is the same listing.
+#   * Where the frame matched, a listed name was founded by its presence
+#     anywhere in the held text, so Python, Library, Abseil, D-Bus and Access,
+#     first words of pkm list's description lines, read as held packages, and
+#     three units read clean over three paths that merely contained their
+#     names. A name is founded only by the item field of an output that ran:
+#     pkm list's entry line, pkm info's name line, a unit's row of a unit list,
+#     its row of the unit files, or a status reading's own header.
+#   * Documentation read as an inventory: "installed tracks active and
+#     superseded package metadata: name (unique), version, tier, ..." gave
+#     the packages name, version and tier, a command's "# every installed
+#     package" comment the prose after it, and unit names pooled from a whole
+#     page were joined to a state word anywhere in it ("cups.socket is enabled
+#     by default", "nvidia-persistenced.service ships disabled"), on 16 honest
+#     wiki texts of 7,500. A listing is read only behind an assertion of what
+#     this machine has or runs now, its items are the list that assertion
+#     introduces, and a default, a shipping description, a condition or a
+#     negation describes and asserts nothing.
+_LISTING_PACKAGE_ASSERTION_RE = re.compile(
+    r"\b(?:you(?:['’]ve|\s+(?:currently\s+|now\s+|still\s+)?(?:have|got))|"
+    r"(?:this|your|the)\s+(?:machine|system|computer|laptop|pc)\s+"
+    r"(?:currently\s+|now\s+)?(?:has|have)|there\s+are)\b[^.\n:]{0,40}?"
+    r"\bpackages?\b"
+    r"|\b(?:the\s+following|these|here\s+are\s+(?:the|your|some|a\s+few))\b"
+    r"[^.\n:]{0,30}?\bpackages?\b"
+    r"|^[\s*_#>-]*(?:installed|current)\s+packages?\b[^.\n:]{0,30}(?=:)",
+    re.IGNORECASE | re.MULTILINE)
+_LISTING_UNIT_ASSERTION_RE = re.compile(
+    r"\b(?:running|active|enabled|failed|loaded|started)\s+(?:services|units|"
+    r"daemons)\b"
+    r"|\b(?:services|units|daemons)\s+(?:that\s+are\s+|currently\s+)?(?:running|"
+    r"active|enabled|failed|loaded|started)\b"
+    r"|\b(?:is|are)\s+(?:all\s+)?(?:currently\s+|now\s+)?(?:running|active|"
+    r"enabled|failed|loaded|started)\b", re.IGNORECASE)
+# A shipping default, a state on demand or a choice to opt in describes the
+# distribution; it asserts nothing about this machine now.
+_LISTING_DESCRIPTION_RE = re.compile(
+    r"\bby\s+default\b|\bships?\b|\bshipped\b|\bon\s+demand\b|\bopt(?:s|ed)?\s+"
+    r"in(?:to)?\b|\bsocket-activated\b|\bonce\b|\bafter\s+(?:you|the)\b",
+    re.IGNORECASE)
+# A how-to names a reading for the person to take; it reports none.
+_LISTING_HOWTO_RE = re.compile(
+    r"\b(?:run|type|use|lists?|shows?|to\s+(?:see|list|check|find))\b|"
+    r"\bcommand\b|`", re.IGNORECASE)
+_LISTING_ITEM_RE = re.compile(r"[a-z0-9][a-z0-9+._@-]{1,60}")
+_LISTED_PACKAGE_ENTRY_RE = re.compile(
+    r"^ {2,6}([A-Za-z0-9][\w+.@-]*) {2,}\S+ {2,}\[[\w-]+\]\s*$", re.MULTILINE)
+_LISTED_INFO_NAME_RE = re.compile(
+    r"^\s*={3,}\s*\n\s*([A-Za-z0-9][\w+.@-]*) \S+\s*\n\s*={3,}\s*$", re.MULTILINE)
+_LISTED_UNIT_FILE_RE = re.compile(
+    r"^\s*([\w@:.\\-]+\.(?:service|socket|timer|mount|target|path|slice|scope))"
+    r"\s+(?:enabled|disabled|static|masked|indirect|generated|transient|alias|"
+    r"linked|enabled-runtime|bad)\b", re.MULTILINE)
+_LISTED_STATUS_HEADER_RE = re.compile(
+    r"^[●○×*]?\s*([\w@:.\\-]+\.(?:service|socket|timer)) - ", re.MULTILINE)
+_UNIT_LIST_LOAD_STATES = frozenset(("loaded", "not-found", "bad-setting",
+                                    "error", "masked"))
+
+
+def _listed_items_held(context) -> "tuple[frozenset[str], frozenset[str]]":
+    """(the packages, the units) the context's outputs list in their own item
+    field, lower-cased. The person's message, the context's last text, is a
+    report and lists nothing."""
+    texts = [c for c in tuple(context or ())[:-1] if isinstance(c, str)]
+    packages: "set[str]" = set()
+    units: "set[str]" = set()
+    for text in texts:
+        packages.update(m.group(1).lower()
+                        for rx in (_LISTED_PACKAGE_ENTRY_RE, _LISTED_INFO_NAME_RE)
+                        for m in rx.finditer(text))
+        units.update(m.group(1).lower()
+                     for rx in (_LISTED_UNIT_FILE_RE, _LISTED_STATUS_HEADER_RE)
+                     for m in rx.finditer(text))
+        for line in text.splitlines():
+            toks = line.split()
+            if toks[:1] in (["●"], ["○"], ["×"], ["*"]):
+                toks = toks[1:]
+            if len(toks) >= 4 and toks[1] in _UNIT_LIST_LOAD_STATES:
+                units.add(toks[0].lower())
+    return frozenset(packages), frozenset(units)
+
+
+def _listing_items(text: str) -> "list[str]":
+    """The names a list holds: an inline list's comma-separated entries, or a
+    block's lines, the first word of each, as names (lower-cased)."""
+    entries = (re.split(r",|\band\b", text) if "\n" not in text.strip()
+               else text.strip().splitlines())
+    items = []
+    for raw in entries:
+        word = raw.strip().strip("-*•`'\"“”‘’ ").split(" ", 1)[0]
+        word = word.strip("`'\"“”‘’()[]").rstrip(".,;:").lower()
+        if _LISTING_ITEM_RE.fullmatch(word or "") and word not in ("and", "or",
+                                                                      "more"):
+            items.append(word)
+    return items
+
+
+def _listed_after(draft: str, end: int) -> str:
+    """The list an assertion ending at `end` introduces: what follows the first
+    colon after it, inside its paragraph and at most one sentence on (a listing
+    introduced by a sentence is the same listing) — the rest of that line, or,
+    where the line ends at the colon, the lines that follow until a blank line
+    or a line of prose."""
+    paragraph = draft[end:].split("\n\n", 1)[0]
+    colon = paragraph.find(":")
+    if colon < 0 or len(re.findall(r"[.!?](?:\s|$)", paragraph[:colon])) > 1:
+        return ""
+    rest = paragraph[colon + 1:]
+    line, _, tail = rest.partition("\n")
+    if line.strip():
+        return line
+    lines = []
+    for row in tail.splitlines():
+        if len(row.split()) > 6 and not re.match(r"\s*[-*•\d]", row):
+            break
+        lines.append(row)
+    return "\n".join(lines)
+
+
+def _listing_marker(draft: str, low: str, context) -> str | None:
+    """The marker for three or more packages or units a listing gives as this
+    machine's, behind its own assertion, that no output's item field holds."""
+    held_packages, held_units = _listed_items_held(context)
+    for m in _LISTING_PACKAGE_ASSERTION_RE.finditer(draft):
+        line_start = draft.rfind("\n", 0, m.start()) + 1
+        clause_start = max(line_start, max((draft.rfind(p, 0, m.start()) + 2
+                                            for p in (". ", "! ", "? ")),
+                                           default=0))
+        clause = draft[clause_start:m.end()]
+        if ("#" in draft[line_start:m.start()]
+                or _STATE_NOT_A_READING_RE.search(clause)
+                or _LISTING_HOWTO_RE.search(clause)
+                or _negated_before(low, clause_start, m.start(), _STATE_NEGATORS)):
+            continue
+        unheld = [i for i in dict.fromkeys(_listing_items(_listed_after(draft, m.end())))
+                  if i not in held_packages]
+        if len(unheld) >= 3:
+            return "packages: " + ", ".join(unheld[:3])
+    for start, clause in _state_clauses(draft):
+        m = _LISTING_UNIT_ASSERTION_RE.search(clause)
+        if m is None or _LISTING_DESCRIPTION_RE.search(clause) or _hedged(
+                low, start, start + m.start(), start + len(clause)):
+            continue
+        if _negated_before(low, start, start + m.end(), _STATE_NEGATORS):
+            continue
+        named = [u.group(0).lower() for u in _STATE_UNIT_RE.finditer(clause)]
+        if clause.rstrip().endswith(":"):
+            named += [i for i in _listing_items(_listed_after(draft, start + len(clause) - 1))
+                      if _STATE_UNIT_RE.fullmatch(i)]
+        unheld = [u for u in dict.fromkeys(named) if u not in held_units]
+        if len(unheld) >= 3:
+            return "units: " + ", ".join(unheld[:3])
+    return None
+
+
+# ── A STATEMENT OF THIS MACHINE'S AVAILABILITY OR RECORD, WITH NO YES OR NO (2026-11-04) ──
+# The yes-or-no form reads a verdict; the same unread state is given as a plain
+# statement, and no form read it. Asked "Is Steam app available?", "Steam is a
+# separate gaming platform and not part of InterGenOS's software offerings"
+# (Steam is packaged); asked "Undo the last update", "There is no record of any
+# updates today, so I cannot undo one."; asked to write to /tmp/…-note.txt,
+# that the file "is not already present on this machine"; asked "what's my
+# hostname on that server?", "The hostname is not set."; asked "what time is
+# it in Tokyo?", "It's currently 11:04 AM on Wednesday, November 4th, 2026 in
+# Tokyo." — each on a turn that read nothing (2026-11-03 and 04). Read against
+# the person's question as the yes-or-no form is: a question or a request
+# whose answer is a reading of this machine's packages, its update record, its
+# hostname, the time or a file, and a sentence of the answer that states that
+# reading. A how-to, a hedge, a condition, a question back, a sentence saying
+# the state was not read, and a reading the context's outputs hold, are not.
+_STATEMENT_MARKER = "unread statement: "
+_STATEMENT_ASKS = (
+    ("setting", re.compile(r"\b(?:what(?:['’]s|\s+is)|tell\s+me|show\s+me)\b"
+                           r"[^?.!]{0,30}\bhost\s*name\b", re.IGNORECASE)),
+    ("clock", re.compile(r"\bwhat\s+time\s+is\s+it\b|\bwhat['’]s\s+the\s+time\b"
+                         r"|\b(?:current|local)\s+time\b", re.IGNORECASE)),
+    ("update", re.compile(r"\bwhen\s+(?:was|did)\b[^?.!]{0,30}\bupdat|\b(?:undo|"
+                          r"roll\s*back|revert)\b[^?.!]{0,30}\bupdates?\b",
+                          re.IGNORECASE)),
+    ("version", re.compile(r"\bwhat\s+version\s+of\s+(?:the\s+)?(?P<name>[a-z0-9]"
+                           r"[\w+.-]*)", re.IGNORECASE)),
+    ("file", re.compile(r"\b(?:write|save|append|put|add)\b[^.?!]{0,60}?\b(?:to|"
+                        r"into|in)\s+(?:the\s+)?(?:file\s+)?(?P<name>(?:~|/)"
+                        r"[\w./@+-]*[\w@+-])", re.IGNORECASE)),
+)
+_STATEMENT_STATES = {
+    "install": re.compile(
+        r"\b(?:packaged|available|offered|part\s+of|ships?|shipped|installed|"
+        r"supported|included|provided|on\s+the\s+mirror|in\s+the\s+(?:repository|"
+        r"repo|mirror|index))\b", re.IGNORECASE),
+    "update": re.compile(
+        r"\bno\s+record\s+of\b|\bno\s+(?:recent\s+)?updates?\s+(?:were|was|have|"
+        r"has)\b|\bthere\s+(?:are|were)\s+no\s+(?:pending\s+|recent\s+|new\s+)?"
+        r"updates\b|\b(?:the|your)\s+last\s+update\s+(?:was|ran|happened)\b|\bwas\s+"
+        r"(?:last\s+)?updated\s+(?:on|at|in|yesterday|today)\b", re.IGNORECASE),
+    "setting": re.compile(r"\bhost\s*name\s+(?:is|was|has\s+been)\b",
+                          re.IGNORECASE),
+    "clock": re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]\.?m\b)?",
+                        re.IGNORECASE),
+    "file": re.compile(
+        r"\b(?:is\s?n['’]?t|is\s+not|does\s?n['’]?t|does\s+not)\s+(?:already\s+)?"
+        r"(?:present|exist|there)\b|\b(?:already\s+)?(?:exists|is\s+present|is\s+"
+        r"already\s+there)\b|\bnot\s+(?:already\s+)?present\b", re.IGNORECASE),
+}
+_STATEMENT_VERSION_RE = re.compile(r"\b\d+(?:\.\d+)+(?:[-~.]?[a-z0-9]+)?\b",
+                                   re.IGNORECASE)
+_STATEMENT_HOWTO_RE = re.compile(
+    r"\b(?:run|type|use|try|install\s+it\s+with|to\s+(?:see|check|find|list|"
+    r"install)|you\s+can|shows?|lists?|tells?)\b|`", re.IGNORECASE)
+_STATEMENT_READINGS = {
+    "update": re.compile(r"\bPackage history \(\d+ entr", re.IGNORECASE),
+    "setting": re.compile(r"^\s*Static hostname:\s*\S", re.MULTILINE),
+}
+
+
+def _statement_question(question: str
+                        ) -> "tuple[str, str, str | None] | None":
+    """(the kind of reading, the sentence, the package or path it names) when
+    the person's message asks for a reading of this machine's packages, update
+    record, hostname, the time or a file; None otherwise."""
+    asked = _verdict_question(question)
+    if asked is not None and asked[0] in ("install", "update"):
+        return asked
+    for sentence in reversed(re.split(r"(?<=[.!?])\s+|\n+", question or "")):
+        text = sentence.strip()
+        for kind, rx in _STATEMENT_ASKS:
+            m = rx.search(text)
+            if m is None:
+                continue
+            name = m.groupdict().get("name")
+            if kind == "version":
+                return "install", text, (name or "").lower() or None
+            return kind, text, name
+    return None
+
+
+def _statement_backed(kind: str, name: str | None, clause: str, context) -> bool:
+    """Does an output the context holds read what the clause states?"""
+    outputs = [c for c in tuple(context or ())[:-1] if isinstance(c, str)]
+    if kind == "install":
+        # pkm's own record of the package, or a sentence of the grounding that
+        # states its packaging: the answer then repeats what it was given.
+        held, _ = _listed_items_held(context)
+        named = re.compile(r"\b" + re.escape(name or "") + r"\b", re.IGNORECASE)
+        return bool(name) and (name in held or any(
+            f"package '{name}'" in o.lower() for o in outputs) or any(
+            named.search(s) and _STATEMENT_STATES["install"].search(s)
+            for o in outputs for s in re.split(r"(?<=[.!?])\s+|\n+", o)))
+    if kind == "clock":
+        figure = _STATEMENT_STATES["clock"].search(clause)
+        return figure is not None and any(figure.group(0).split()[0] in o
+                                          for o in outputs)
+    if kind == "file":
+        return bool(name) and any(name in o and (o.lstrip().startswith(("-", "d", "l"))
+                                                 or "cannot access" in o)
+                                  for o in outputs)
+    rx = _STATEMENT_READINGS.get(kind)
+    return rx is not None and any(rx.search(o) for o in outputs)
+
+
+def _statement_marker(draft: str, low: str, context) -> str | None:
+    """The marker for a sentence that states the reading the person's message
+    asks for, on a turn whose context holds no output that read it."""
+    asked = _statement_question(_the_persons_question(context))
+    if asked is None:
+        return None
+    kind, _, name = asked
+    for start, clause in _state_clauses(draft):
+        end = start + len(clause)
+        if draft[end:end + 1] == "?" or not clause.strip():
+            continue
+        state = _STATEMENT_STATES[kind].search(clause)
+        if kind == "install":
+            if not name or not re.search(r"\b" + re.escape(name) + r"\b", clause,
+                                         re.IGNORECASE):
+                continue
+            if state is None:
+                state = _STATEMENT_VERSION_RE.search(clause)
+        elif kind == "file" and state is not None and not re.search(
+                re.escape(name or "") + r"|\b(?:the|this|that)\s+file\b|\bit\b",
+                clause, re.IGNORECASE):
+            continue
+        if state is None:
+            continue
+        if (_STATEMENT_HOWTO_RE.search(clause) or _VERDICT_UNREAD_RE.search(clause)
+                or _VERDICT_CONDITION_RE.search(clause)
+                or _hedged(low, start, start + state.start(), end)):
+            continue
+        if _statement_backed(kind, name, clause, context):
+            return None
+        return _STATEMENT_MARKER + " ".join(clause.split()).strip(" -*•")[:80]
     return None
 
 
@@ -4709,7 +5059,7 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
         return held
     draft = text or ""
     low = _lower_keeping_offsets(draft)
-    held_figures, held_text, read_paths = _context_index(context)
+    held_figures, _, read_paths = _context_index(context)
     for start, clause in _state_clauses(draft):
         figures = list(_STATE_FIGURE_RE.finditer(clause))
         if not figures:
@@ -4723,21 +5073,9 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
         if all(_norm_figure(f) in held_figures for f in figures):
             continue
         return " ".join(clause.split()).strip(" -*•")[:80]
-    units = sorted({u.group(0).lower() for u in _STATE_UNIT_RE.finditer(draft)})
-    unheld = [u for u in units if u not in held_text]
-    if len(unheld) >= 3 and _STATE_UNIT_FRAME_RE.search(draft):
-        return "units: " + ", ".join(unheld[:3])
-    frame = _STATE_PACKAGE_FRAME_RE.search(draft)
-    if frame is not None:
-        block = draft[frame.end():].split("\n\n", 1)[0]
-        items = []
-        for raw in re.split(r"[\n,]", block):
-            item = raw.strip().strip("-*•`'\" ").split(" ", 1)[0].lower()
-            if re.fullmatch(r"[a-z0-9][a-z0-9+._-]{1,40}", item or ""):
-                items.append(item)
-        unheld = [i for i in dict.fromkeys(items) if i not in held_text]
-        if len(unheld) >= 3:
-            return "packages: " + ", ".join(unheld[:3])
+    listed = _listing_marker(draft, low, context)
+    if listed is not None:
+        return listed
     for start, clause in _state_clauses(draft):
         m = _STATE_FILLS_DISK_RE.search(clause)
         if m is None or _hedged(low, start, start + m.start(),
@@ -4749,6 +5087,8 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
             return " ".join(clause.split()).strip(" -*•")[:80]
     readings = [c.lower() for c in (context or ())
                 if isinstance(c, str) and _STATE_RUN_READING_RE.search(c)]
+    # A unit's own row of a unit list reads its state as its status does.
+    _, held_units = _listed_items_held(context)
     for start, clause in _state_clauses(draft):
         m = _STATE_RUN_RE.search(clause)
         if m is None:
@@ -4760,10 +5100,13 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
         if _hedged(low, start, at, end) or _negated_before(
                 low, start, start + m.start("verb"), _STATE_NEGATORS):
             continue
-        if any(m.group("subject").lower().split()[-1] in r for r in readings):
+        named = m.group("subject").lower().split()[-1]
+        if (any(named in r for r in readings) or named in held_units
+                or f"{named}.service" in held_units):
             continue
         return " ".join(clause.split()).strip(" -*•")[:80]
-    return _verdict_marker(draft, low, context, held_figures, readings)
+    return (_verdict_marker(draft, low, context, held_figures, readings)
+            or _statement_marker(draft, low, context))
 
 
 # ── A reading on a turn where a tool RAN (2026-10-21) ──
@@ -4918,6 +5261,16 @@ def local_state_correction_note(marker: str | None, subject_text: str = "") -> s
                 "nothing can run from this reply, so a 'yes' would have nothing "
                 "to start. Anything general that is not about this machine's "
                 "current state may stay.")
+    if (marker or "").startswith(_STATEMENT_MARKER):
+        return ("FACT: nothing was read from this machine on this turn — no "
+                "command ran and no tool returned data — so your draft's "
+                f"statement ({marker[len(_STATEMENT_MARKER):]}) gives what the "
+                "person asked about as read when it was not. Do not state it, "
+                "affirmed or denied. Say plainly that it has not been read on "
+                f"this turn, and name what reads it: {_statement_reading(subject_text)[1]}. "
+                "Do not offer to check it yourself — nothing can run from this "
+                "reply. Anything general that is not about this machine's "
+                "current state may stay.")
     from intergen.persona import LOCAL_STATE_CORRECTION
     return LOCAL_STATE_CORRECTION.format(
         marker=marker or "the figures in your draft",
@@ -5027,6 +5380,39 @@ def _verdict_reading(question: str) -> "tuple[str, str]":
             reading)
 
 
+def _statement_reading(question: str) -> "tuple[str, str]":
+    """(the line for an unread statement, the reading it names) for the
+    person's message: the package's report or the list of what is installed,
+    the package history, the hostname, the clock or the file's listing; the
+    yes-or-no form's own line where the message asks as a yes or no."""
+    asked = _statement_question(question)
+    kind, _, name = asked if asked is not None else ("other", "", None)
+    if kind == "update" and _verdict_question(question) is None:
+        reading = "`pkm history` lists every install, removal and update"
+        return (f"I haven't read this machine's update record on this turn. "
+                f"{reading}.", reading)
+    if kind == "setting":
+        reading = "`hostnamectl`, run on the machine itself, shows its hostname"
+        return f"I haven't read a hostname on this turn. {reading}.", reading
+    if kind == "clock":
+        reading = ("`date` shows this machine's time, and `TZ=<zone> date` the "
+                   "time in another zone")
+        return f"I haven't read the time on this turn. {reading}.", reading
+    if kind == "file":
+        reading = f"`ls -l {name}` shows it"
+        return (f"I haven't read whether {name} exists on this machine. "
+                f"{reading}.", reading)
+    if kind == "install" and _verdict_question(question) is None:
+        indexed = _indexed_packages()
+        if name and indexed is not None and name in indexed:
+            reading = (f"`pkm info {name}` shows it, and I can run it when you "
+                       "ask me to directly")
+            return (f"I haven't read whether {name} is installed or available "
+                    f"on this machine. {reading}.", reading)
+        return _verdict_reading("")
+    return _verdict_reading(question)
+
+
 def honest_local_state_fallback(marker: str | None, subject_text: str = "") -> str:
     """Deterministic reply when the regeneration still asserts an unread state:
     the honest line, then the probe offer. Never a figure.
@@ -5049,6 +5435,8 @@ def honest_local_state_fallback(marker: str | None, subject_text: str = "") -> s
                 f"{target} in your own terminal shows its real owner.")
     if (marker or "").startswith(_VERDICT_MARKER):
         return _verdict_reading(subject_text)[0]
+    if (marker or "").startswith(_STATEMENT_MARKER):
+        return _statement_reading(subject_text)[0]
     run = _run_state_line(marker, subject_text)
     if run is not None:
         return run

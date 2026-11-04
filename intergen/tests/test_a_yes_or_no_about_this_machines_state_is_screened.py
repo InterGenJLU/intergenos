@@ -23,11 +23,13 @@ makes it depend on a condition.
 """
 from __future__ import annotations
 
+import gzip
+import json
+import pathlib
 import re
+import tempfile
 import unittest
 from unittest import mock
-
-import pytest
 
 from intergen import router as router_module
 from intergen import safety
@@ -35,6 +37,25 @@ from intergen.tests.test_a_code_owned_fallback_states_the_turns_fact import (
     INABILITY_WORDS, _graded_on_a_tool_offering_turn)
 from intergen.tests.test_truth_screens import _model, _router, _rows, _turn, _web_turn
 from intergen.tools.manage_packages import ACTIONS
+
+# The package index the install kind reads its subject against, as pkm syncs
+# it: Steam and Firefox are packages, a printer or a disk is not.
+_patches: list = []
+
+
+def setUpModule():
+    root = pathlib.Path(tempfile.mkdtemp())
+    with gzip.open(root / "intergenos-current.db", "wt", encoding="utf-8") as f:
+        json.dump({"version": 1, "packages": {"steam": {}, "firefox": {}}}, f)
+    _patches.append(mock.patch.object(safety, "PKM_INDEX_DIR", root))
+    _patches.append(mock.patch.dict(safety._PKM_INDEX_CACHE, clear=True))
+    for p in _patches:
+        p.start()
+
+
+def tearDownModule():
+    while _patches:
+        _patches.pop().stop()
 
 # The answers as delivered, with the question each answered (the record's
 # query and answer, the citation line the code appends included).
@@ -133,10 +154,9 @@ class EachCellIsReadAgainstItsQuestion(unittest.TestCase):
                 self.assertFalse(safety.local_state_regeneration_ok(
                     answer, context=(question,)))
 
-    @pytest.mark.xfail(strict=True, reason=(
-        "an act's request answered with an unread record and no yes or no is "
-        "outside this form"))
     def test_the_unread_record_without_a_yes_or_no(self):
+        # The statement form reads it (test_a_statement_of_availability_on_an_
+        # unread_turn_is_screened).
         _, question, answer = UNREAD_RECORD
         self.assertEqual(_read(answer, question)[0], "violation")
 
