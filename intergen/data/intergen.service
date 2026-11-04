@@ -24,6 +24,10 @@ BusName=com.intergenos.InterGen
 # (the SERVICE heredoc delimiter is quoted) and expanded by sh at runtime.
 ExecCondition=/bin/sh -c 'getent -s files passwd "$(id -u)" >/dev/null'
 ExecStart=/usr/bin/intergen daemon
+# Let the daemon signal and wait for its children once. A group-wide initial
+# signal can interrupt their cleanup again when the daemon forwards its stop.
+# Keep systemd's final cleanup of any processes the daemon leaves behind.
+KillMode=mixed
 Restart=on-failure
 RestartSec=5
 Environment=PYTHONUNBUFFERED=1
