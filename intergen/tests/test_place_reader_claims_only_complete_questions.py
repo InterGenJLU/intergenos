@@ -72,3 +72,27 @@ class PlaceQuestions(_Elsewhere):
         self.assertEqual(result.text.count("This is this machine's clock;"), 1)
         self.assertIn("Tuesday, November 3, 2026", result.text)
         self.assertIn("2:50 PM CST", result.text)
+
+    def test_a_format_or_device_part_is_not_the_plain_reading(self):
+        for question in ("what time is it in military time?",
+                         "what's today's date in ISO 8601?",
+                         "how much free memory do I have in KB?",
+                         "what time is it in french?",
+                         "how much memory in my graphics card?"):
+            with self.subTest(question=question):
+                result = self._asked_once(question)
+                self.assertEqual(self.dispatched, [], result.text)
+                self.assertTrue(self.asked, result.text)
+
+    def test_a_purpose_keeps_the_present_accountless_value(self):
+        for question in ("how many cores do I have for compiling?",
+                         "how much memory do I have for gaming?",
+                         "what's my hostname for ssh?", "what's today's date for the log?",
+                         "what time is it without a password?",
+                         "what's my hostname without sudo?"):
+            with self.subTest(question=question):
+                result = self._asked_once(question)
+                self.assertEqual(self.asked, [], result.text)
+                self.assertTrue(result.text.startswith(("This is this machine's answer;",
+                                                       "This is this machine's clock;")), result.text)
+                self.assertTrue(self.dispatched, result.text)

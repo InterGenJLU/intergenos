@@ -456,6 +456,19 @@ _NO_PLACE_PHRASES = frozenset({
     "me", "us", "it", "them", "day", "the day", "a glance", "long", "so long",
     "a while", "ages", "a long time", "seconds", "minutes", "hours", "days",
 })
+# A requested representation is retained for the reader to decline when its
+# fixed output cannot provide it, including units previously treated as filler.
+VALUE_FORMATS = frozenset({
+    "gb", "gib", "mb", "mib", "tb", "tib", "kb", "kib", "bytes",
+    "megabytes", "gigabytes", "terabytes", "percent", "percentage", "%",
+    "human-readable form", "human-readable format", "human readable form",
+    "human readable format", "human-readable", "short", "detail", "details",
+    "summary", "a word", "a nutshell", "plain english", "english", "french",
+    "words", "numbers", "a list", "a table", "one line", "a sentence",
+    "military time", "iso 8601",
+})
+_NO_PLACE_PHRASES = _NO_PLACE_PHRASES - VALUE_FORMATS
+
 # The parts of a machine: a phrase whose last word is one of these names a
 # part of this machine, whatever determines it.
 _MACHINE_PARTS = frozenset(

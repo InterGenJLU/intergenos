@@ -3598,17 +3598,24 @@ def _whole_read_question(text: str) -> bool:
     return any(p.fullmatch(text) for p in detectors)
 
 
-def _place_changes_the_question(place: str, clock: str | None) -> bool:
-    """A format, time span or purpose is not a location for a fixed reading."""
+def _place_changes_the_question(place: str, clock: str | None, subject: str = "") -> bool:
+    """A format, time span or new object needs more than the present value."""
     words = place.split()
     if not words:
         return False
     if clock and words[0] == "of":
         return True
-    if words[0] == "for" and len(words) > 1 and words[1] in ("a", "an"):
+    from intergen.intents import VALUE_FORMATS
+    if " ".join(words[1:]) in VALUE_FORMATS or re.search(r"\b(?:graphics|video)\s+card\b", place):
+        return True
+    own_value = bool(clock or re.search(r"\bmy\b|\bdo\s+i\s+have\b", subject, re.IGNORECASE))
+    if words[0] == "for" and len(words) > 1 and words[1] in ("a", "an") and not own_value:
         return True
     if words[0] in ("for", "without") and not names_another_account_place(place):
-        return True
+        # A present value remains that value when its intended use is named;
+        # a general sizing question has no such account or clock subject.
+        if not own_value:
+            return True
     return bool(re.search(
         r"\b(?:format|uppercase|binary|gigs|kilobytes|weeks?|days?|hours?|"
         r"readable|plain|json|bullet|full|detail|short|morning|midnight|noon|"
@@ -5270,7 +5277,8 @@ class ConversationRouter(RouterInterface):
                      if not _ip and _whole_read_question(without_another_place(user_input) or "")
                      and _is_ip_query(without_another_place(user_input) or "")
                      else None)
-        if _ip_place and _place_changes_the_question(_ip_place, None):
+        if _ip_place and _place_changes_the_question(
+                _ip_place, None, without_another_place(user_input) or ""):
             _ip_place = None
         if _ip_place and not forget_in_compound and not web_clauses:
             self._won("ip", matched=True, place=_ip_place)
@@ -6790,7 +6798,7 @@ class ConversationRouter(RouterInterface):
         asked of this machine, else None, and the sentence goes on."""
         here_q = without_another_place(user_input) or ""
         clock = _clock_ask(here_q)
-        if not _whole_read_question(here_q) or _place_changes_the_question(place, clock):
+        if not _whole_read_question(here_q) or _place_changes_the_question(place, clock, here_q):
             return None
         held: list = []
 
@@ -6838,7 +6846,7 @@ class ConversationRouter(RouterInterface):
             return RouteResult(text=text, source=source, handled=True,
                                answer_linkage=linkage)
         if (not _whole_read_question(here_q)
-                or _place_changes_the_question(place, _clock_ask(here_q))):
+                or _place_changes_the_question(place, _clock_ask(here_q), here_q)):
             return None
         read = self._this_machines_read(tool_name, here_q)
         if read is None:
@@ -9279,7 +9287,7 @@ class ConversationRouter(RouterInterface):
             # answer for this machine is not the cache's, as without the place.
             here_q = without_another_place(user_input) or ""
             if (not _whole_read_question(here_q)
-                    or _place_changes_the_question(place, _clock_ask(here_q))):
+                    or _place_changes_the_question(place, _clock_ask(here_q), here_q)):
                 return None
             own = (None if own_account_arm(here_q) is not None else
                    self._template_synthesis(here_q, cached, self._SHELL_OUTPUT_TOOL))
