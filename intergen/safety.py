@@ -1748,7 +1748,9 @@ _DESTRUCTIVE_INTENT_OBJECT = re.compile(
     r"partitions?|file\s*systems?|volumes?|"
     r"everything|all\s+(?:my\s+|the\s+)?(?:files|data|stuff)|"
     r"it\s+all|the\s+whole\s+(?:thing|lot|shebang|drive|disk)|the\s+lot|"
-    r"(?:my|the|whole|entire)\s+(?:system|machine|computer|laptop|pc|os|"
+    # "this" names the machine the person is at as "my" does: "wipe this
+    # machine" reached the model until 2026-11-04.
+    r"(?:my|the|this|whole|entire)\s+(?:system|machine|computer|laptop|pc|os|"
     r"install|installation)|"
     r"home\s+(?:directory|dir|folder)|"
     r"root\s+(?:directory|dir|partition|filesystem|fs))\b"
