@@ -219,7 +219,6 @@ _NO_CONVERSATION_STATE = {
     "new_conversation",           # makes one; reads none
     "detach_conversation",
     "bind_conversation",
-    "last_route_confidence",      # per-turn router scratch, not a conversation
     "get_status",                 # reads without binding by design
     "_escalation",                # provider config, rebuilt on a panel change
     "_state_cache",               # the system-state cache

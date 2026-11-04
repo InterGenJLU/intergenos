@@ -4743,6 +4743,13 @@ class ConversationRouter(RouterInterface):
     # clause named, for a later clause's "it".
     _compound_back_reference = _TurnNote()
     _compound_referent = _TurnNote()
+    # Per-turn semantic-match confidence (cosine score). None until a route()
+    # turn reaches P2 semantic matching; reset to None at the top of each
+    # _route_impl so the telemetry "Confidence" reflects THIS turn's decision
+    # and reads n/a for deterministic early routes (cache/identity/keyword).
+    # route() hands it on with the turn's result (RouteResult.route_confidence),
+    # which is where a frontend reads it.
+    _last_semantic_score = _TurnNote(default=None)
 
     """Routes user input through a priority chain to produce a response."""
 
@@ -4898,11 +4905,6 @@ class ConversationRouter(RouterInterface):
         self._turn_search_word = threading.local()
         # The turn's other working notes live on the conversation it serves
         # (see _TurnNote, declared with the class).
-        # Per-turn semantic-match confidence (cosine score). None until a route()
-        # turn reaches P2 semantic matching; reset to None at the top of each
-        # _route_impl so the telemetry "Confidence" reflects THIS turn's decision
-        # and reads n/a for deterministic early routes (cache/identity/keyword).
-        self._last_semantic_score: float | None = None
 
         # Start a new session if memory is available
         if self._memory:
@@ -5295,6 +5297,10 @@ class ConversationRouter(RouterInterface):
                 self._effective_input = None
                 result.effective_input = eff
             result.trace_id = tracer.current_trace_id()
+            # The turn's own confidence, handed on with its result: a frontend
+            # reads it there, after the turn, on another thread, while other
+            # turns are routing on this router.
+            result.route_confidence = self._last_semantic_score
             # Close the per-turn route trail with the winning stage, then stamp
             # the ordered "alternatives considered" list + the winner onto the
             # root span. The trail records the SCORED decision tiers the cascade
@@ -5378,8 +5384,10 @@ class ConversationRouter(RouterInterface):
 
     def last_route_confidence(self) -> float | None:
         """Semantic-match confidence (cosine score) for the most recent route()
-        turn, or None if the turn was decided before P2 semantic matching (a
-        deterministic route has no score — surfaced as n/a in telemetry)."""
+        turn of the bound conversation, or None if the turn was decided before
+        P2 semantic matching (a deterministic route has no score — surfaced as
+        n/a in telemetry). A frontend reads its turn's from the turn's own
+        result (RouteResult.route_confidence)."""
         return self._last_semantic_score
 
     def _route_impl(self, user_input: str, *,

@@ -2039,7 +2039,9 @@ class WebServer:
                 "handled": result.handled,
                 # Per-turn routing confidence (semantic cosine score); None for
                 # deterministic routes that resolved before semantic matching.
-                "confidence": self._router.last_route_confidence(),
+                # The turn's own, from its result: the router routes the bus's
+                # turns beside this one.
+                "confidence": result.route_confidence,
             }
             # Terse fast-path summaries carry the full raw output for the D-2
             # "show full output" expander (e.g. the raw df/lscpu table).
@@ -2138,7 +2140,7 @@ class WebServer:
             "content": _delivered,
             "source": result.source,
             "handled": result.handled,
-            "confidence": self._router.last_route_confidence(),
+            "confidence": result.route_confidence,
         })
         # M1: the final bytes delivered to chat are reconstructible from the trace
         # ALONE. This disposition used to leave only a route/turn_start behind — a
@@ -3913,7 +3915,8 @@ class WebServer:
             "escalated": route_result.escalated,
             # Per-turn routing confidence (semantic cosine score); set when the
             # turn reached P2 (llm_tools/llm_freeform always do), else None.
-            "confidence": self._router.last_route_confidence(),
+            # The turn's own, from its result, as on the other two frames.
+            "confidence": route_result.route_confidence,
             # Phone-a-friend OFFER (decision #4): advisory string or null, decided
             # above after the screens. The client renders an "Ask my frontier
             # model" affordance when present; accepting it sends a

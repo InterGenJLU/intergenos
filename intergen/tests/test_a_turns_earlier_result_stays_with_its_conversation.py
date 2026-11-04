@@ -184,54 +184,59 @@ class EveryWorkingNoteIsHeldByItsConversationTests(unittest.TestCase):
                 setattr(router, name, value)
 
 
+def _wired():
+    """The bus and the panel over one router, its model and tools stubbed: the
+    router, the daemon, the web server, each command's output and each model
+    request's (thread, prompt)."""
+    router = _detached()
+    outputs, prompts = [], []
+
+    def execute(call, **_):
+        out = f"OUT-{call.name}-{len(outputs) + 1}"
+        outputs.append(out)
+        return ToolResult(call_id=call.call_id or "c1", name=call.name,
+                          success=True, executed=True, content=out)
+
+    def record(messages):
+        prompts.append((threading.current_thread().name,
+                        "\n".join(str(getattr(m, "content", "")) for m in messages)))
+
+    def chat(messages, **_):
+        record(messages)
+        return SimpleNamespace(text=f"DRAFT-{len(prompts)}", semantic_flags=[],
+                               quality_passed=True, local=True, model="local",
+                               tokens_prompt=0, tokens_completion=0, code_owned="")
+
+    def stream_with_tools(messages, **_):
+        record(messages)
+        yield f"DRAFT-{len(prompts)}"
+
+    router._tools.execute = execute
+    router._llm.chat = chat
+    router._llm.stream_with_tools = stream_with_tools
+    daemon = InterGenDaemon()
+    daemon._router = router
+    daemon._conversation = router.new_conversation()
+    daemon._review_callback_override = _review
+    server = WebServer(router=router, llm=router._llm, tools=None, governance=None)
+
+    async def _no_persist(ctx):
+        return None
+    server._persist_and_list = _no_persist
+    return router, daemon, server, outputs, prompts
+
+
+def _panel(server, router, ask):
+    """One browser connection's turn through the panel's message handler."""
+    ctx = ConnectionContext(client_id="c1", source_interface="web", ws=_RecordingWS(),
+                            conversation=router.new_conversation())
+    asyncio.run(server._handle_client_message(ctx, {"content": ask}))
+    return ctx
+
+
 class TheEarlierResultStaysWithItsConversationTests(unittest.TestCase):
     """Each way round: a compound's second part holds its earlier result while
     the other surface answers an unrelated question on the same router."""
-
-    def _wired(self):
-        router = _detached()
-        outputs, prompts = [], []
-
-        def execute(call, **_):
-            out = f"OUT-{call.name}-{len(outputs) + 1}"
-            outputs.append(out)
-            return ToolResult(call_id=call.call_id or "c1", name=call.name,
-                              success=True, executed=True, content=out)
-
-        def record(messages):
-            prompts.append((threading.current_thread().name,
-                            "\n".join(str(getattr(m, "content", "")) for m in messages)))
-
-        def chat(messages, **_):
-            record(messages)
-            return SimpleNamespace(text=f"DRAFT-{len(prompts)}", semantic_flags=[],
-                                   quality_passed=True, local=True, model="local",
-                                   tokens_prompt=0, tokens_completion=0, code_owned="")
-
-        def stream_with_tools(messages, **_):
-            record(messages)
-            yield f"DRAFT-{len(prompts)}"
-
-        router._tools.execute = execute
-        router._llm.chat = chat
-        router._llm.stream_with_tools = stream_with_tools
-        daemon = InterGenDaemon()
-        daemon._router = router
-        daemon._conversation = router.new_conversation()
-        daemon._review_callback_override = _review
-        server = WebServer(router=router, llm=router._llm, tools=None, governance=None)
-
-        async def _no_persist(ctx):
-            return None
-        server._persist_and_list = _no_persist
-        return router, daemon, server, outputs, prompts
-
-    @staticmethod
-    def _panel(server, router, ask):
-        ctx = ConnectionContext(client_id="c1", source_interface="web", ws=_RecordingWS(),
-                                conversation=router.new_conversation())
-        asyncio.run(server._handle_client_message(ctx, {"content": ask}))
-        return ctx
 
     @staticmethod
     def _hold_the_second_part(router, held, resume):
@@ -247,11 +252,11 @@ class TheEarlierResultStaysWithItsConversationTests(unittest.TestCase):
         return calls
 
     def _cross(self, compound_on):
-        router, daemon, server, outputs, prompts = self._wired()
+        router, daemon, server, outputs, prompts = _wired()
         held, resume = threading.Event(), threading.Event()
         calls = self._hold_the_second_part(router, held, resume)
         if compound_on == "panel":
-            first = threading.Thread(target=self._panel, args=(server, router, PRINTED),
+            first = threading.Thread(target=_panel, args=(server, router, PRINTED),
                                      name="panel")
         else:
             first = threading.Thread(target=lambda: daemon.ask(PRINTED), name="bus")
@@ -262,7 +267,7 @@ class TheEarlierResultStaysWithItsConversationTests(unittest.TestCase):
             if compound_on == "panel":
                 json.loads(daemon.ask(UNRELATED))
             else:
-                self._panel(server, router, UNRELATED)
+                _panel(server, router, UNRELATED)
             unrelated = prompts[before:]
         finally:
             resume.set()
@@ -283,6 +288,66 @@ class TheEarlierResultStaysWithItsConversationTests(unittest.TestCase):
 
     def test_the_buss_earlier_result_never_reaches_the_panel(self):
         self._cross("bus")
+
+
+class TheConfidenceAPanelTurnIsSentWithIsItsOwnTests(unittest.TestCase):
+    """The panel sends each turn's routing confidence with its frame, after the
+    turn's route() has returned on its worker. A bus turn routed in between
+    matched with a score of its own; the frame carries the panel turn's.
+
+    Each of the panel's three frames: the fast path's response, the response of
+    a route the panel does not stream (the fallback), and the stream's end."""
+
+    # (the panel's question, the frame it ends in, the bus's question): the
+    # router with no embedding backend scores an explanation 1.0, a turn that
+    # reaches the model 0.0, and a deterministic route not at all (None).
+    FRAMES = {
+        "fast path": ("who are you", "response", "how do I install a package"),
+        "fallback": ("how do I install a package", "response", "who are you"),
+        "stream end": (UNRELATED, "stream_end", "how do I install a package"),
+    }
+
+    def _frame_beside_a_bus_turn(self, panel_ask, frame_type, bus_ask):
+        router, daemon, server, _outputs, _prompts = _wired()
+        routed, resume = threading.Event(), threading.Event()
+        scores = {}
+        route = router.route
+
+        def route_then_hold(text, *args, **kwargs):
+            result = route(text, *args, **kwargs)
+            surface = "panel" if kwargs.get("decide_only") else "bus"
+            with router.bind_conversation(kwargs["conversation"]):
+                scores[surface] = getattr(router, "_last_semantic_score")
+            if surface == "panel":
+                routed.set()
+                resume.wait(WAIT)
+            return result
+        router.route = route_then_hold
+        found = {}
+        panel = threading.Thread(
+            target=lambda: found.setdefault("ctx", _panel(server, router, panel_ask)),
+            name="panel")
+        panel.start()
+        try:
+            self.assertTrue(routed.wait(WAIT), "the panel's turn never routed")
+            json.loads(daemon.ask(bus_ask))
+        finally:
+            resume.set()
+            panel.join(WAIT)
+        frames = found["ctx"].ws.of_type(frame_type)
+        self.assertEqual(len(frames), 1, found["ctx"].ws.sent)
+        self.assertNotEqual(scores["bus"], scores["panel"],
+                            "the two turns matched alike: the cell proves nothing")
+        return frames[0], scores
+
+    def test_each_frame_carries_the_panel_turns_own_confidence(self):
+        for frame_name, (panel_ask, frame_type, bus_ask) in self.FRAMES.items():
+            with self.subTest(frame=frame_name):
+                frame, scores = self._frame_beside_a_bus_turn(panel_ask, frame_type, bus_ask)
+                self.assertIn("confidence", frame)
+                self.assertEqual(frame["confidence"], scores["panel"],
+                                 f"the {frame_name} frame carried the bus turn's "
+                                 f"confidence ({scores['bus']!r})")
 
 
 if __name__ == "__main__":

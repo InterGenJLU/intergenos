@@ -413,6 +413,7 @@ class _Result:
         self.full_output = ""
         self.reoffer_reminder = None
         self.answer_linkage = None
+        self.route_confidence = None
 
 
 class _EmittingRouter:

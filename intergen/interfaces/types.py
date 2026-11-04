@@ -358,6 +358,14 @@ class RouteResult:
     # prompt the model with the clean tail (not "Yes, …", which — with the offer
     # now in history — stalls the small model). Empty = use the raw input.
     effective_input: str = ""
+    # The turn's semantic-match confidence (cosine score), stamped by route()
+    # from the turn's own reading as it returns; None when the turn was decided
+    # before semantic matching (a deterministic route has no score). The web
+    # panel sends it with the turn's frames. A frontend reads it here, on the
+    # turn's own result: one router serves the bus and every browser connection
+    # at once, and a score read off the router after the turn had returned was
+    # the score of whichever turn had matched last.
+    route_confidence: float | None = None
     # WHERE THE TEXT CAME FROM (see AnswerLinkage). None means the composing site
     # declared nothing — which is NOT the same as "code-owned", and must never be
     # read as one. The delivery surfaces record the absence on the trace so an
