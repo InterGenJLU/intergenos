@@ -1806,6 +1806,7 @@ def _asks_about_the_own_account(text: str) -> bool:
     intents.OWN_ACCOUNT_PATTERN closes on, or about two or more of the arms'
     facts (intents.names_own_account_facts): the account database answers it."""
     asked = SemanticMatcher._normalize_input(text or "")
+    asked = without_another_place(asked) or asked
     return own_account_arm(asked) is not None or names_own_account_facts(asked)
 
 
@@ -6265,6 +6266,8 @@ class ConversationRouter(RouterInterface):
         composed (_direct_answer_result), and another place's question is
         never read here."""
         text = user_input or ""
+        if own_account_arm(text) is not None:
+            return None
         place = another_place_named(text)
         if place is not None:
             return self._another_place_direct(user_input, place, t0) if deliver else None
@@ -11992,7 +11995,9 @@ class ConversationRouter(RouterInterface):
             others = [g for g in groups if g != main]
             listed = ", ".join(others[:-1]) + (" and " if len(others) > 1 else "") + (
                 others[-1] if others else "")
-            return (f"The account database lists you in {len(groups)} group"
+            every = bool(re.search(r"\bevery\s+groups?\b", user_input, re.IGNORECASE))
+            return (("No. " if every else "")
+                    + f"The account database lists you in {len(groups)} group"
                     f"{'s' if len(groups) != 1 else ''}: {main}, your main group"
                     + (f", and {listed}." if others else "."))
         return None

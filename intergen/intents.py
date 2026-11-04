@@ -163,8 +163,8 @@ OWN_ACCOUNT_ARMS = (
 # courtesy the matcher strips from a request (semantic._TRAILING_FILLER), the
 # words of when, and a phrase that names this machine as another_place_named
 # reads one ("here", "on here", "on this laptop", "on my computer"). Each list
-# is closed: a word not in it ("without typing a password", "in a shell
-# script", "on that server") still closes no arm.
+# is closed: a word not in it ("without typing a password", "on that server")
+# still closes no arm. The listed qualifiers leave the account fact unchanged.
 OWN_ACCOUNT_LEADS = (
     "hey", "hi", "hello", "so", "ok", "okay", "well", "please", "btw",
     "by the way", "also", "and", "intergen", "quick question", "one more thing",
@@ -178,6 +178,12 @@ OWN_ACCOUNT_WHEN = ("right now", "now", "currently", "at the moment", "today")
 _THIS_MACHINE_WORDS = (
     "machine", "computer", "pc", "box", "system", "workstation", "laptop",
     "desktop", "device")
+_LOCAL_MACHINE_ADJECTIVES = ("own", "local", "current", "present")
+_ACCOUNT_QUALIFIERS = ("without a password", "in a shell script", "at home")
+_DEMONSTRATIVE_MACHINE_WORDS = _THIS_MACHINE_WORDS + (
+    "machines", "computers", "pcs", "boxes", "systems", "workstations",
+    "laptops", "desktops", "devices", "server", "servers", "host", "hosts",
+    "vm", "vms", "container", "containers", "phone", "router")
 
 
 def _words_pattern(phrases) -> str:
@@ -191,9 +197,11 @@ def _own_account_lead() -> str:
 
 def _own_account_closing() -> str:
     machine = "|".join(_THIS_MACHINE_WORDS)
-    return (r"(?:" + _words_pattern(_TRAILING_FILLER + OWN_ACCOUNT_WHEN)
-            + r"|(?:on\s+)?here|(?:on|in)\s+(?:this|these)\s+(?:" + machine + r")"
-            r"|(?:on|in)\s+(?:my|the|our)\s+(?:" + machine + r"))")
+    local = _words_pattern(_LOCAL_MACHINE_ADJECTIVES)
+    return (r"(?:" + _words_pattern(_TRAILING_FILLER + OWN_ACCOUNT_WHEN + _ACCOUNT_QUALIFIERS)
+            + r"|(?:on\s+)?here|(?:on|in)\s+(?:this|these)\s+(?:[\w'-]+\s+){0,3}(?:"
+            + "|".join(_DEMONSTRATIVE_MACHINE_WORDS) + r")"
+            r"|(?:on|in)\s+(?:my|the|our)\s+(?:(?:" + local + r")\s+)?(?:" + machine + r"))")
 
 
 def _own_account_pattern() -> str:
@@ -201,7 +209,7 @@ def _own_account_pattern() -> str:
     words after it, the sentence closed on both sides."""
     return (r"^\s*" + _own_account_lead() + r"(?:"
             + "|".join(f"(?P<{arm}>{'|'.join(shapes)})" for arm, shapes in OWN_ACCOUNT_ARMS)
-            + r")(?:\s*,?\s+(?:" + _own_account_closing() + r"))*\s*[?.!]*\s*$")
+            + r")(?:\s*,?\s+(?:" + _own_account_closing() + r"))*\s*,?\s*[?.!]*\s*$")
 
 
 OWN_ACCOUNT_PATTERN = _own_account_pattern()
@@ -329,7 +337,7 @@ def _own_account_compound_pattern(place: str = "") -> str:
             + r"|" + _OWN_ACCOUNT_GROUP_NAMED + r")")
     return (r"^\s*" + _own_account_lead() + r"(?P<first>" + _OWN_ACCOUNT_SHAPES + r")"
             r"(?P<rest>(?:(?:" + _OWN_ACCOUNT_JOIN + r")" + part + r")+)" + place
-            + r"(?:\s*,?\s+(?:" + _own_account_closing() + r"))*\s*[?.!]*\s*$")
+            + r"(?:\s*,?\s+(?:" + _own_account_closing() + r"))*\s*,?\s*[?.!]*\s*$")
 
 
 _OWN_ACCOUNT_COMPOUND_RE = re.compile(_own_account_compound_pattern(), re.IGNORECASE)
@@ -468,8 +476,9 @@ def _phrase_names_this_machine(phrase: list[str]) -> bool:
     head = next((w for w in reversed(phrase) if not w.replace(".", "").isdigit()), "")
     if head in _MACHINE_PARTS:
         return True
-    return (head in _MACHINES and len(phrase) == 2
-            and phrase[0] in _MACHINE_DETERMINERS)
+    return (head in _MACHINES and phrase[0] in _MACHINE_DETERMINERS
+            and (len(phrase) == 2 or (len(phrase) == 3
+                                     and phrase[1] in _LOCAL_MACHINE_ADJECTIVES)))
 
 
 def _another_place(text: str) -> tuple[str, int, int] | None:
