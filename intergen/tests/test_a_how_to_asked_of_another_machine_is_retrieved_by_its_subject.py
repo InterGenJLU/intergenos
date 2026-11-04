@@ -60,5 +60,31 @@ class EverythingElseIsRetrievedAsBefore(unittest.TestCase):
         self.assertTrue(result is None or "I can only read this machine" not in result.text)
 
 
+class AHowToWithAProgramContextKeepsItsSubject(unittest.TestCase):
+    """A closing phrase that names a program or another context, no machine,
+    leaves the how-to its subject when the subject's how-to is at least as
+    close: "how do I use sudo in a shell script?" is taught sudo's, never how
+    to run a script; the phrase's own how-to stays where it is the closer one."""
+
+    def test_each_subject_is_taught_its_own_how_to(self) -> None:
+        for question, subject in (
+                ("how do I use sudo in a shell script?", "how do I use sudo?"),
+                ("how do I use sudo in a script?", "how do I use sudo?"),
+                ("how do I use sudo in bash?", "how do I use sudo?"),
+                ("how do I use sudo from the terminal?", "how do I use sudo?"),
+                ("how do I use pkm in a shell script?", "how do I use pkm?")):
+            with self.subTest(question=question):
+                _, here = _explain(subject)
+                router, there = _explain(question)
+                self.assertIsNotNone(there)
+                self.assertEqual(there.text.split("\n\n")[0], here.text.split("\n\n")[0])
+                self.assertNotIn("chmod +x ./script.sh", there.text)
+                self.assertNotIn("I can only read this machine", there.text)
+
+    def test_the_phrase_s_own_how_to_stays_where_it_is_closer(self) -> None:
+        _, there = _explain("how do I loop in a shell script?")
+        self.assertIn("chmod +x ./script.sh", there.text)
+
+
 if __name__ == "__main__":
     unittest.main()

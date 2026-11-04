@@ -8470,11 +8470,27 @@ class ConversationRouter(RouterInterface):
         # a how-to (the prior) names a place here, and only another machine
         # is one to run it on: "am I in any group?" names neither.
         place = another_place_named(normalized) if prior else None
+        context = None
         if not names_another_machine(place):
-            place = None
+            context, place = place, None
         asked = (without_another_place(normalized) or normalized) if place else normalized
-        entry, score = self._howto.retrieve(
-            asked, strong=not (prior and not orientation))
+        strong = not (prior and not orientation)
+        entry, score = self._howto.retrieve(asked, strong=strong)
+        # A how-to whose closing phrase names no machine but a program or
+        # another context ("in a shell script", "from the terminal") keeps its
+        # subject: "how do I use sudo in a shell script?" was taught how to run
+        # a script, sudo never named, while "how do I use sudo?" retrieves
+        # sudo's own. The question without the phrase is retrieved too, and
+        # taught when its how-to is at least as close; the phrase's own how-to
+        # stays where it is the closer one ("how do I loop in a shell
+        # script?"). The corpus's note is the taught query's.
+        subject = without_another_place(normalized) if context else None
+        if subject:
+            s_entry, s_score = self._howto.retrieve(subject, strong=strong)
+            if s_entry is not None and (entry is None or s_score >= score):
+                entry, score, asked = s_entry, s_score, subject
+            else:
+                entry, score = self._howto.retrieve(asked, strong=strong)
         # What the corpus weighed is the note its retrieve() left for this
         # query; a corpus that left none is said to.
         glass.path_entry("retrieval", **{
