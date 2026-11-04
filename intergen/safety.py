@@ -3693,7 +3693,7 @@ _READING_PROGRAMS = frozenset((
     "lsblk", "df", "du", "free", "lscpu", "lspci", "lsusb", "lpstat", "ps",
     "top", "ip", "mount", "uname", "smartctl", "sensors", "journalctl",
     "iwconfig", "cat", "ls", "grep", "find", "stat", "file", "head", "tail",
-    "less", "wc", "echo", "which", "whoami", "id", "date", "uptime"))
+    "less", "echo", "which", "whoami", "id", "date", "uptime"))
 # The words after a claim's verb that name nothing it acted on.
 _NAMES_NOTHING = _GENERAL_SUBJECTS | frozenset((
     "for", "you", "your", "the", "a", "an", "my", "now", "up", "down", "again",
