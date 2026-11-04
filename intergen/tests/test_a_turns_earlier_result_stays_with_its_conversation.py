@@ -40,9 +40,11 @@ import json
 import threading
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from intergen.dbus_daemon import InterGenDaemon
-from intergen.interfaces.types import ToolResult
+from intergen.interfaces.types import Message, MessageRole, ToolResult, ToolSchema
+from intergen.llm import LLMRouter
 from intergen.tests.test_the_decomposed_answer_says_what_it_does import (
     EARLIER_HEADER,
     PRINTED,
@@ -348,6 +350,243 @@ class TheConfidenceAPanelTurnIsSentWithIsItsOwnTests(unittest.TestCase):
                 self.assertEqual(frame["confidence"], scores["panel"],
                                  f"the {frame_name} frame carried the bus turn's "
                                  f"confidence ({scores['bus']!r})")
+
+
+# ── The shared model client: a call's notes are the call's ─────────────────
+#
+# The same client serves the bus and every browser connection, and a model call
+# runs, start to finish, on the thread that makes it. What the client notes about
+# a call (its token counts, its finish reason, whether its stream reached its
+# end, its reasoning channel, the flags its screen raised) is read after the
+# call by the call's own readers: the client's gate, screens and replies, the
+# router's tool route, and the panel's gate on its event loop.
+
+# Every note the client keeps about the call it is making, the value one
+# thread's call writes into it, and what it reads before any call has set it.
+CALL_NOTES = {
+    "_last_prompt_tokens": 41,
+    "_last_completion_tokens": 9,
+    "_last_finish_reason": "length",
+    "_last_stream_done": False,
+    "_last_semantic_flags": ["charset_sanity"],
+    "_last_reasoning": "The printer queue holds three jobs.",
+}
+OTHER_NOTES = {
+    "_last_prompt_tokens": 7,
+    "_last_completion_tokens": 3,
+    "_last_finish_reason": "stop",
+    "_last_stream_done": True,
+    "_last_semantic_flags": ["short_nonsense"],
+    "_last_reasoning": "Linux was first released in 1991.",
+}
+NOTE_DEFAULTS = {
+    "_last_prompt_tokens": 0,
+    "_last_completion_tokens": 0,
+    "_last_finish_reason": None,
+    "_last_stream_done": True,
+    "_last_semantic_flags": [],
+    "_last_reasoning": "",
+}
+PANEL_ASK = "what is on my printer queue?"
+BUS_ASK = "how is the weather?"
+
+
+class _Stream:
+    """A model server's streamed reply as the client reads it, line by line:
+    each item is an SSE chunk, "[DONE]", or a callable, run when the client
+    asks for the next line (by then it has read the one before)."""
+
+    def __init__(self, *items):
+        self._items = items
+
+    def __iter__(self):
+        for item in self._items:
+            if callable(item):
+                item()
+            elif item == "[DONE]":
+                yield b"data: [DONE]"
+            else:
+                yield b"data: " + json.dumps(item).encode()
+
+    def close(self):
+        pass
+
+
+def _chunk(*, content="", reasoning="", finish=None):
+    delta = {}
+    if content:
+        delta["content"] = content
+    if reasoning:
+        delta["reasoning_content"] = reasoning
+    return {"choices": [{"delta": delta, "finish_reason": finish}]}
+
+
+def _answering(replies, elsewhere):
+    """urlopen for the model client: each request to the refused endpoint is
+    answered by the first reply whose key is in its last user message (a
+    function returning a _Stream), else a short finished answer. A request to
+    anywhere else is recorded in `elsewhere` and refused, as port 9 refuses."""
+    def urlopen(req, *args, **kwargs):
+        if req.full_url != REFUSED:
+            elsewhere.append(req.full_url)
+            raise ConnectionRefusedError(req.full_url)
+        asked = [m.get("content") for m in json.loads(req.data).get("messages", [])
+                 if m.get("role") == "user"]
+        last = str(asked[-1]) if asked else ""
+        for key, reply in replies.items():
+            if key in last:
+                return reply()
+        return _Stream(_chunk(content="OK.", finish="stop"), "[DONE]")
+    return mock.patch("urllib.request.urlopen", urlopen)
+
+
+def _ask(text):
+    return [Message(role=MessageRole.USER, content=text)]
+
+
+class AModelCallsNotesAreTheCallsOwnTests(unittest.TestCase):
+
+    def test_two_calls_made_at_once_each_read_their_own(self):
+        llm = LLMRouter({"endpoint": REFUSED})
+        wrote, read_back = threading.Event(), threading.Event()
+        seen = {}
+
+        def panel():
+            for name, value in CALL_NOTES.items():
+                setattr(llm, name, value)
+            wrote.set()
+            read_back.wait(WAIT)
+            seen.update({name: getattr(llm, name) for name in CALL_NOTES})
+
+        worker = threading.Thread(target=panel, name="panel")
+        worker.start()
+        self.assertTrue(wrote.wait(WAIT))
+        before = {name: getattr(llm, name) for name in CALL_NOTES}
+        for name, value in OTHER_NOTES.items():
+            setattr(llm, name, value)
+        read_back.set()
+        worker.join(WAIT)
+        for name, value in CALL_NOTES.items():
+            with self.subTest(note=name):
+                self.assertNotEqual(before[name], value,
+                                    f"{name}: the bus's call read the panel's note")
+                self.assertEqual(seen[name], value,
+                                 f"{name}: the panel's call read the bus's note")
+
+    def test_a_call_reads_none_of_an_earlier_calls_notes(self):
+        # A worker thread made one conversation's call, and now makes
+        # another's, which fails before its stream: nothing listens on port 9.
+        tools = [ToolSchema(name="run_command", description="Run a shell command",
+                            parameters={"type": "object",
+                                        "properties": {"command": {"type": "string"}},
+                                        "required": ["command"]})]
+        calls = {
+            "stream": lambda llm: list(llm.stream(_ask(UNRELATED))),
+            "stream_with_tools": lambda llm: list(
+                llm.stream_with_tools(_ask(UNRELATED), tools=tools)),
+            "a tool synthesis": lambda llm: llm._synthesis_attempt(
+                {"messages": [], "stream": True}),
+        }
+        for call_name, call in calls.items():
+            llm = LLMRouter({"endpoint": REFUSED})
+            for name, value in CALL_NOTES.items():
+                setattr(llm, name, value)
+            with mock.patch("urllib.request.urlopen",
+                            side_effect=ConnectionRefusedError(REFUSED)) as refused:
+                call(llm)
+            self.assertEqual(refused.call_count, 1, call_name)
+            for name, default in NOTE_DEFAULTS.items():
+                with self.subTest(call=call_name, note=name):
+                    self.assertEqual(getattr(llm, name), default,
+                                     f"{name}: the failed call read the earlier call's")
+
+    def test_a_bus_turn_is_never_answered_with_the_panels_reasoning(self):
+        # The panel's stream is receiving its reasoning channel when the bus's
+        # stream comes back with no content. The client answers a call whose
+        # content came back empty with that call's own reasoning, and with no
+        # other call's.
+        llm = LLMRouter({"endpoint": REFUSED})
+        reasoning = CALL_NOTES["_last_reasoning"]
+        bus_reading, panel_wrote, release = (threading.Event(), threading.Event(),
+                                             threading.Event())
+        bus_requests, elsewhere, replies = [], [], {}
+
+        def bus_reply():
+            bus_requests.append(1)
+            if len(bus_requests) == 1:
+                return _Stream(bus_reading.set, lambda: panel_wrote.wait(WAIT), "[DONE]")
+            return _Stream("[DONE]")
+
+        replies[PANEL_ASK] = lambda: _Stream(
+            lambda: bus_reading.wait(WAIT), _chunk(reasoning=reasoning),
+            panel_wrote.set, lambda: release.wait(WAIT), _chunk(finish="stop"),
+            "[DONE]")
+        replies[BUS_ASK] = bus_reply
+        got = {}
+        with _answering(replies, elsewhere):
+            panel = threading.Thread(
+                target=lambda: got.setdefault("panel", llm.chat(_ask(PANEL_ASK))),
+                name="panel")
+            panel.start()
+            try:
+                got["bus"] = llm.chat(_ask(BUS_ASK))
+            finally:
+                release.set()
+                panel.join(WAIT)
+        self.assertEqual(elsewhere, [])
+        self.assertTrue(panel_wrote.is_set(), "the panel's reasoning never arrived")
+        self.assertNotIn(reasoning, got["bus"].text,
+                         "the bus turn was answered with the panel stream's reasoning")
+        self.assertEqual(got["panel"].text, reasoning,
+                         "the panel's own empty answer lost its own reasoning")
+
+    def _panel_verdict(self, *, bus_call_between: bool):
+        """The gate's verdict on the panel's answer, which the cap cut off,
+        as the panel hands it to the offer: (quality_passed, confidence)."""
+        router = _detached()
+        llm = router._llm
+        del llm.chat, llm.stream_with_tools  # the client's own calls
+        server = WebServer(router=router, llm=llm, tools=None, governance=None)
+
+        async def _no_persist(ctx):
+            return None
+        server._persist_and_list = _no_persist
+        verdicts, elsewhere = [], []
+        router._maybe_offer = (lambda _text, draft, confidence, **_:
+                               verdicts.append((draft.quality_passed, confidence)))
+        if bus_call_between:
+            gate, judged = llm._gate_reason, []
+
+            def gate_after_a_bus_call(*args, **kwargs):
+                # A bus call that ended normally finishes after the panel's
+                # stream has, and before its gate judges the answer (the first
+                # judgement; the bus call's own gate is the client's).
+                if not judged:
+                    judged.append(threading.current_thread().name)
+                    bus = threading.Thread(target=lambda: llm.chat(_ask(BUS_ASK)),
+                                           name="bus")
+                    bus.start()
+                    bus.join(WAIT)
+                    self.assertFalse(bus.is_alive(), "the bus call never finished")
+                return gate(*args, **kwargs)
+            llm._gate_reason = gate_after_a_bus_call
+        replies = {
+            UNRELATED: lambda: _Stream(_chunk(content="Linux was first released in 1991 by"),
+                                       _chunk(finish="length"), "[DONE]"),
+            BUS_ASK: lambda: _Stream(_chunk(content="It is sunny.", finish="stop"), "[DONE]"),
+        }
+        with _answering(replies, elsewhere):
+            ctx = _panel(server, router, UNRELATED)
+        self.assertEqual(elsewhere, [])
+        self.assertEqual(len(ctx.ws.of_type("stream_end")), 1, ctx.ws.sent)
+        return verdicts
+
+    def test_the_panels_gate_judges_its_stream_by_its_own_finish_reason(self):
+        # The control: with nothing between, the cut answer fails the gate.
+        self.assertEqual(self._panel_verdict(bus_call_between=False), [(False, 0.5)])
+        self.assertEqual(self._panel_verdict(bus_call_between=True), [(False, 0.5)],
+                         "the panel's cut answer was judged by the bus call's "
+                         "finish reason")
 
 
 if __name__ == "__main__":

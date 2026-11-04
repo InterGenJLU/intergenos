@@ -170,12 +170,13 @@ def test_the_panel_judges_its_draft_against_the_question(state):
     seen = []
     real = LLMRouter._gate_reason
 
-    def gate(self, text, question):
+    def gate(self, text, question, **kwargs):
+        # The panel hands the gate its stream's finish reason (finish_reason=).
         caller = next((f.function for f in inspect.stack()[1:4]
                        if f.filename.endswith("web_server.py")), None)
         if caller:
             seen.append(question)
-        return real(self, text, question)
+        return real(self, text, question, **kwargs)
 
     with mock.patch.object(LLMRouter, "_gate_reason", gate):
         _panel(QUESTION, state, _script("I run with your account's rights."))

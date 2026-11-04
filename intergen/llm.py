@@ -523,8 +523,94 @@ def transport_failure_kind(exc: BaseException) -> str:
     return "other"
 
 
+def _call_notes(client: Any) -> threading.local:
+    """The client's notes for the calls each thread makes (see _CallNote)."""
+    notes = client.__dict__.get("_call_notes")
+    if notes is None:
+        # A client built with __new__ and no __init__ (the tests' partial
+        # clients) is given its own here; setdefault keeps the first one made.
+        notes = client.__dict__.setdefault("_call_notes", threading.local())
+    return notes
+
+
+class _CallNote:
+    """One of the client's notes about the model call THIS THREAD is making:
+    its token counts, its finish reason, whether its stream reached its end,
+    its reasoning channel and the flags its screen raised.
+
+    One client serves the desktop bus and every browser connection at once,
+    and a call runs, start to finish, on the thread that makes it. Kept on the
+    client itself, one call's notes were read by another's: a bus turn whose
+    stream came back empty was answered with the reasoning the panel's stream
+    was receiving at that moment, and a call was judged, counted and screened
+    by another call's finish reason, counts and flags. Kept per thread, a
+    call's readers (the client's own gate, screens and replies, and the
+    router's tool route after the call) read that call's notes and no other's,
+    and no lock is taken. Each call empties its thread's notes as it begins
+    (LLMRouter._begin_call), so a call that fails before its stream, or a
+    later call on a reused worker thread, reads none of an earlier call's.
+    The one reader on another thread, the browser panel's quality gate on its
+    event loop, is handed its own stream's finish reason
+    (LLMRouter._gate_reason).
+
+    A note this thread's call has not set reads as its default, as it read on
+    a client no call had used.
+    """
+
+    def __init__(self, default: Any = None, *, factory: Any = None):
+        self._default = default
+        self._factory = factory
+
+    def __set_name__(self, owner, name):
+        self._name = name
+
+    def __get__(self, client, owner=None):
+        if client is None:
+            return self
+        notes = vars(_call_notes(client))
+        if self._name in notes:
+            return notes[self._name]
+        return self._factory() if self._factory is not None else self._default
+
+    def __set__(self, client, value) -> None:
+        setattr(_call_notes(client), self._name, value)
+
+    def __delete__(self, client) -> None:
+        vars(_call_notes(client)).pop(self._name, None)
+
+
+# What _gate_reason judges by when its caller hands it no finish reason: the
+# one this thread's last call recorded.
+_THIS_THREADS_CALL = object()
+
+
 class LLMRouter(LLMInterface):
     """Routes LLM requests to local llama-server or cloud providers."""
+
+    # ── The model call's notes (each one a _CallNote, kept per thread) ──────
+    #
+    # Token counts are populated by _parse_sse_stream (and by
+    # stream_with_tools' own reader); they read 0 before a call has set them,
+    # so a failure-first read (llama-server not yet up — the common cold
+    # start) finds 0 rather than raising AttributeError (AI-11).
+    _last_prompt_tokens = _CallNote(0)
+    _last_completion_tokens = _CallNote(0)
+    # The OpenAI finish_reason of the last stream's content channel
+    # ("stop" = natural end, "length" = hit max_tokens mid-output, None =
+    # not reported). Captured so generate() can detect a mid-sentence
+    # length-truncation (PI-218-4) and retry with more room — a checked
+    # signal, not a heuristic guess at whether the reply was cut off.
+    _last_finish_reason = _CallNote(None)
+    # Whether the last stream reached its [DONE] marker (see StreamEndedEarly).
+    _last_stream_done = _CallNote(True)
+    # Runtime semantic-health (G9/G10): the last generation's corruption flags
+    # (chat() attaches them to LLMResponse); empty == clean.
+    _last_semantic_flags = _CallNote(factory=list)
+    # The model's reasoning-channel output for the last stream. Captured so a
+    # turn that finishes with content empty but reasoning_content populated
+    # (a documented reasoning-model failure mode) can recover the model's
+    # words instead of returning an empty response.
+    _last_reasoning = _CallNote("")
 
     def __init__(self, config: dict[str, Any] | None = None):
         config = config or {}
@@ -575,32 +661,15 @@ class LLMRouter(LLMInterface):
 
         self._api_call_count = 0
         self._last_call_info: dict[str, Any] | None = None
-        # Token counts are populated by _parse_sse_stream; initialize here so a
-        # failure-first read (llama-server not yet up — the common cold start)
-        # finds 0 rather than raising AttributeError (AI-11).
-        self._last_prompt_tokens: int = 0
-        self._last_completion_tokens: int = 0
-        # The OpenAI finish_reason of the last stream's content channel
-        # ("stop" = natural end, "length" = hit max_tokens mid-output, None =
-        # not reported). Captured so generate() can detect a mid-sentence
-        # length-truncation (PI-218-4) and retry with more room — a checked
-        # signal, not a heuristic guess at whether the reply was cut off.
-        self._last_finish_reason: str | None = None
-        # Whether the last stream reached its [DONE] marker (see StreamEndedEarly).
-        self._last_stream_done: bool = True
-        # Runtime semantic-health (G9/G10): the last generation's corruption flags
-        # (chat() attaches them to LLMResponse) and an optional sink the daemon
-        # injects so the engine-side reaction ladder (G11) sees every generation's
+        # The notes of the call each thread is making (see _CallNote, declared
+        # with the class).
+        self._call_notes = threading.local()
+        # Runtime semantic-health (G9/G10): an optional sink the daemon injects
+        # so the engine-side reaction ladder (G11) sees every generation's
         # verdict. The sink MUST be cheap — it only updates a counter; the
         # trigger handler (which reports, and changes nothing) runs on its own
         # background thread so it never disrupts an in-flight turn.
-        self._last_semantic_flags: list[str] = []
         self._semantic_sink = None
-        # The model's reasoning-channel output for the last stream. Captured so a
-        # turn that finishes with content empty but reasoning_content populated
-        # (a documented reasoning-model failure mode) can recover the model's
-        # words instead of returning an empty response.
-        self._last_reasoning: str = ""
         # Cumulative authoritative token usage since daemon start, summed from
         # llama.cpp's own tokenizer counts (timings.prompt_n / predicted_n)
         # across EVERY call — stream, synthesis, and sync. Surfaced on the
@@ -616,6 +685,12 @@ class LLMRouter(LLMInterface):
         # Per-call total inference latency (prompt eval + generation), capped,
         # for the Performance model table's p95 column.
         self._call_latencies_ms: list[float] = []
+
+    def _begin_call(self) -> None:
+        """Empty this thread's call notes as a model call begins: what the call
+        is judged, counted and recovered by is its own, never what an earlier
+        call on this thread left (see _CallNote)."""
+        vars(_call_notes(self)).clear()
 
     def _accumulate_tokens(self, prompt_n: int, completion_n: int) -> None:
         """Add one call's llama.cpp-tokenizer counts to the cumulative totals."""
@@ -794,6 +869,8 @@ class LLMRouter(LLMInterface):
         conversation (a synthesis request carries an instruction in the user
         role). None screens against ``messages``, as before.
         """
+        # This call's notes start empty, before any way out below.
+        self._begin_call()
         if image_data and not self._has_vision:
             yield self._vision_unsupported()
             return
@@ -959,11 +1036,11 @@ class LLMRouter(LLMInterface):
         # THE FINISH REASON THE QUALITY GATE READS (_gate_reason) IS THIS
         # CALL'S. It was kept in a local only, so a text answer the cap cut off
         # ("length") passed the gate as complete, and whatever the previous
-        # call had left was read instead. It is cleared here, so a call that
-        # reports none or never reaches the endpoint is not judged by another
-        # call's, and recorded below where the stream reports it, as stream()
-        # records its own.
-        self._last_finish_reason = None
+        # call had left was read instead. It is cleared here with the call's
+        # other notes, so a call that reports none or never reaches the
+        # endpoint is not judged by another call's, and recorded below where
+        # the stream reports it, as stream() records its own.
+        self._begin_call()
         if image_data and not self._has_vision:
             yield self._vision_unsupported()
             return
@@ -1588,7 +1665,8 @@ class LLMRouter(LLMInterface):
         """The reason the model endpoint was unreachable, or None when it is up."""
         return self._transport_error
 
-    def _gate_reason(self, response_text: str, user_msg: str) -> str:
+    def _gate_reason(self, response_text: str, user_msg: str, *,
+                     finish_reason: Any = _THIS_THREADS_CALL) -> str:
         """THE quality gate. Returns the reason a reply must not be served, or "".
 
         Every serving path runs this one function — the conversational path
@@ -1602,9 +1680,16 @@ class LLMRouter(LLMInterface):
         artifacts — yet was cut off mid-output at the token cap. Flagging it off
         the checked finish_reason routes it into the retry-with-more-room path
         instead of serving it to the user as a complete answer.
+
+        ``finish_reason``: the finish reason of the call that wrote
+        ``response_text``, from a caller that judges it on another thread than
+        the one that made the call (the browser panel, on its event loop). By
+        default it is the one this thread's last call recorded (see _CallNote).
         """
         reason = self.check_quality(response_text, user_msg)
-        if not reason and self._last_finish_reason == "length":
+        if finish_reason is _THIS_THREADS_CALL:
+            finish_reason = self._last_finish_reason
+        if not reason and finish_reason == "length":
             reason = "truncated"
         return reason
 
@@ -2140,6 +2225,8 @@ class LLMRouter(LLMInterface):
         A turn that has ended gets None as well, before a request is opened or
         at the next item, with its reply closed: nobody is waiting for it.
         """
+        # This attempt's notes start empty, before any way out below.
+        self._begin_call()
         if turn_ended():
             self._note_stopped(0)
             return None
@@ -2629,7 +2716,8 @@ class LLMRouter(LLMInterface):
 
         Token counts from timings are stored on self._last_prompt_tokens
         and self._last_completion_tokens for the caller to read, and whether
-        the stream reached its ``[DONE]`` marker on self._last_stream_done.
+        the stream reached its ``[DONE]`` marker on self._last_stream_done:
+        the notes of the call this thread is making (see _CallNote).
         """
         self._last_prompt_tokens = 0
         self._last_completion_tokens = 0

@@ -3268,6 +3268,11 @@ class WebServer:
         # thread checks this at every item and then closes the stream, whose
         # own cleanup closes the reply, so the server stops within one item.
         _stream_stop = threading.Event()
+        # The finish reason the stream's call recorded, read on the thread that
+        # made the call: the client keeps a call's notes for that thread (see
+        # llm._CallNote), and the quality gate below judges the answer on this
+        # loop, after the worker has handed the stream over.
+        _stream_finish: list = []
 
         def _run_llm() -> None:
             """Run the synchronous LLM streaming generator in a thread."""
@@ -3285,6 +3290,8 @@ class WebServer:
                     if _stream_stop.is_set():
                         return
                     loop.call_soon_threadsafe(queue.put_nowait, item)
+                _stream_finish.append(
+                    getattr(self._llm, "_last_finish_reason", None))
                 loop.call_soon_threadsafe(queue.put_nowait, _SENTINEL)
             except Exception as exc:
                 loop.call_soon_threadsafe(
@@ -3336,8 +3343,11 @@ class WebServer:
         _gate = getattr(self._llm, "_gate_reason", None)
         if _gate is not None and full_response and not tool_results:
             # Judged against the person's question, not a handed guard
-            # appended after it.
-            _gate_reason = _gate(full_response, question_text(messages))
+            # appended after it, and by this stream's own finish reason (None
+            # when the stream did not finish: nothing reported a cut).
+            _gate_reason = _gate(
+                full_response, question_text(messages),
+                finish_reason=_stream_finish[0] if _stream_finish else None)
         _draft = LLMResponse(
             text=full_response, model="local", local=True,
             quality_passed=not _gate_reason and all(
