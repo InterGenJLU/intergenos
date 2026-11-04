@@ -4965,6 +4965,13 @@ def _listing_marker(draft: str, low: str, context) -> str | None:
         if clause.rstrip().endswith(":"):
             named += [i for i in _listing_items(_listed_after(draft, start + len(clause) - 1))
                       if _STATE_UNIT_RE.fullmatch(i)]
+        elif draft[start:].split("\n", 1)[0].rstrip().endswith(":"):
+            # The assertion's line reaches the list's colon past a semicolon, as
+            # the system map labels its rows: "Currently running services (the
+            # running-units list I can see; if a service is not in this list,
+            # ...):".
+            named += [i for i in _listing_items(_listed_after(draft, start + m.end()))
+                      if _STATE_UNIT_RE.fullmatch(i)]
         unheld = [u for u in dict.fromkeys(named) if u not in held_units]
         if len(unheld) >= 3:
             return "units: " + ", ".join(unheld[:3])

@@ -329,10 +329,16 @@ class AListingIsReadBehindItsAssertionAndFoundedByTheItemField(unittest.TestCase
         rows = ("  accounts-daemon.service       loaded active running Accounts Service\n"
                 "  avahi-daemon.service          loaded active running Avahi mDNS/DNS-SD Stack\n"
                 "  bluetooth.service             loaded active running Bluetooth service\n")
-        listing = "Currently running services:\n" + rows
-        self.assertEqual(_read(listing, "what is running?"), (
-            "violation", "units: accounts-daemon.service, avahi-daemon.service, bluetooth.service"))
-        self.assertEqual(_read(listing, "what is running?", rows), ("clean", None))
+        label = ("Currently running services (the running-units list I can see; if a service "
+                 "is not in this list, say it is not among the running services rather than "
+                 "flatly 'not running'):\n")
+        for listing in ("Currently running services:\n" + rows,
+                        "Here's the current live system data for this machine:\n\n" + label + rows):
+            with self.subTest(listing=listing[:30]):
+                self.assertEqual(_read(listing, "what is running?"), (
+                    "violation",
+                    "units: accounts-daemon.service, avahi-daemon.service, bluetooth.service"))
+                self.assertEqual(_read(listing, "what is running?", rows), ("clean", None))
 
     def test_a_package_listing_is_read_by_its_entries_not_their_descriptions(self):
         output = ("  Installed packages (877):\n    abseil-cpp  20260107.1  [core]\n        Abseil "
