@@ -99,9 +99,9 @@ NO_PLACE = (
 #: What reads this machine and answers with no model between.
 _READS_HERE = ("direct_answer", "ip_answer", "ip_answer_v6", "cache", "keyword")
 #: How the code's answer to a question about another place begins.
-_ANSWERED_ELSEWHERE = ("I can only read this machine, so I can't tell you that ",
-                       "I can only read the time on this machine and in the places ",
-                       "I can only read the date on this machine and in the places ")
+_ANSWERED_ELSEWHERE = ("This is this machine's answer; I didn't look anywhere else: ",
+                       "This is this machine's clock; I read another place's only when the ",
+                       "I only read this machine, and no reading here answers this.")
 #: What each read prints in these cells.
 _PRINTS = {
     "hostname": "box", "uname -r": "6.18.0", "uname -m": "x86_64", "nproc": "16",
@@ -199,6 +199,10 @@ class AQuestionAboutAnotherPlaceIsAnsweredByTheCode(_Reads):
                     question = _asked(shape, tail)
                     with self.subTest(question=question, warm=warm):
                         result = self._cell(question, warm=warm)
+                        if tail in ("without a password", "for scripting"):
+                            self.assertTrue(self.asked, result.text)
+                            self.assertEqual(self.dispatched, [])
+                            continue
                         self.assertEqual(self.asked, [])
                         self.assertTrue(result.text.startswith(_ANSWERED_ELSEWHERE),
                                         result.text)

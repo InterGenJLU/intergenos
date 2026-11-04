@@ -13,7 +13,10 @@ class PlaceQuestions(_Elsewhere):
     def test_local_names_are_not_other_places(self):
         for place in ("on localhost", "on intergenos", "on linux", "in the terminal",
                       "in my downloads", "in my documents", "on wlan0", "on eth0",
-                      "on enp3s0", "in the background", "in bash", "in gnome"):
+                      "on enp3s0", "in the background", "in bash", "in gnome",
+                      "on my sd card", "on my usb stick", "on my external", "on my lan",
+                      "under systemd", "on your end", "on your side", "in your system",
+                      "on my account"):
             with self.subTest(place=place):
                 self.assertIsNone(intents.another_place_named("what's my hostname " + place + "?"))
 
@@ -57,3 +60,8 @@ class PlaceQuestions(_Elsewhere):
                 (root / "zone.tab").write_text("JP\t+3539+13944\tAsia/Tokyo\n")
                 (root / "iso3166.tab").write_text("JP\tJapan\n")
                 self.assertEqual(router_module._zone_named("Tokyo"), ("Asia/Tokyo", "Tokyo", 1))
+
+    def test_an_article_does_not_turn_a_common_noun_into_a_city(self):
+        result = self._asked_once("what time is it at the center?")
+        self.assertFalse(any("TZ=" in a.get("command", "") for _, a in self.dispatched))
+        self.assertTrue(result.text.startswith("This is this machine's clock;"))

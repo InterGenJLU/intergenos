@@ -3526,8 +3526,10 @@ def _zone_places(directory: str
         for form in asked:
             if len(zones) == 1:
                 add(form, next(iter(zones)), said)
+                found.setdefault("the " + _place_key(form), set()).add((next(iter(zones)), said))
             else:
                 several[_place_key(form)] = (said, len(zones))
+                several["the " + _place_key(form)] = (said, len(zones))
     places = {key: next(iter(v)) for key, v in found.items()
               if len({zone for zone, _name in v}) == 1}
     return places, {k: v for k, v in several.items() if k not in found}
@@ -3539,6 +3541,10 @@ def _zone_named(words: str) -> "tuple[str, str, int] | None":
     None. "new york city" is New York."""
     places, several = _zone_places(str(_ZONEINFO_DIR))
     key = _place_key(words)
+    if words.lower().strip().startswith("the "):
+        # An article belongs to a country's alias, not to an arbitrary city
+        # whose name also happens to be a common noun, such as Center.
+        key = "the " + key
     for k in (key, key[:-len(" city")] if key.endswith(" city") else ""):
         if k in places:
             return places[k][0], places[k][1], 1
@@ -3563,7 +3569,7 @@ def _clock_ask(text: str) -> "str | None":
 
 _LOCAL_READING_NOUN = (
     r"(?:hostname|host|kernel(?:\s+version)?|uptime|architecture|os|operating\s+system|"
-    r"disk(?:\s+space|\s+usage)?|space|storage|memory|ram|cpu|gpu|processor|cores|"
+    r"disk(?:\s+space|\s+usage)?|space|room|storage|memory|ram|cpu|gpu|processor|cores|"
     r"usb\s+devices|block\s+devices|ip(?:\s+address)?|battery(?:\s+level)?|processes)")
 _LOCAL_READING_SHAPE = re.compile(
     r"(?:" + _LOCAL_READING_NOUN
@@ -3575,6 +3581,7 @@ _LOCAL_READING_SHAPE = re.compile(
     + r"|what\s+processes\s+are\s+running|what\s+ports\s+are\s+listening"
     + r"|is\s+(?:secure\s+boot|apparmor)\s+enabled|is\s+my\s+disk\s+encrypted"
     + r"|is\s+the\s+firewall\s+on|are\s+there\s+updates\s+available"
+    + r"|is\s+there\s+room\s+left"
     + r"|what\s+services\s+are\s+running|(?:list|show)\s+(?:the\s+)?(?:running\s+)?services"
     + r"|status\s+(?:of\s+)?[\w.-]+|is\s+[\w.-]+\s+(?:running|active|up|enabled))", re.IGNORECASE)
 
@@ -3603,7 +3610,7 @@ def _place_changes_the_question(place: str, clock: str | None) -> bool:
     return bool(re.search(
         r"\b(?:format|uppercase|binary|gigs|kilobytes|weeks?|days?|hours?|"
         r"readable|plain|json|bullet|full|detail|short|morning|midnight|noon|"
-        r"yesterday|friday|monday|last|past|startup|boot)\b", place))
+        r"yesterday|friday|monday|last|past|startup|boot|vpn)\b", place))
 
 
 def _to_the_person(phrase: str) -> str:
@@ -5245,6 +5252,8 @@ class ConversationRouter(RouterInterface):
                      if not _ip and _whole_read_question(without_another_place(user_input) or "")
                      and _is_ip_query(without_another_place(user_input) or "")
                      else None)
+        if _ip_place and _place_changes_the_question(_ip_place, None):
+            _ip_place = None
         if _ip_place and not forget_in_compound and not web_clauses:
             self._won("ip", matched=True, place=_ip_place)
             self._stage("ip", "matched", _s, pattern="_is_ip_query",
@@ -6326,6 +6335,8 @@ class ConversationRouter(RouterInterface):
         from intergen.intents import without_a_local_place
         local = without_a_local_place(text)
         if local != text:
+            if own_account_arm(local) is not None:
+                return None
             if not _whole_read_question(local):
                 return None
             text = local
@@ -12381,12 +12392,12 @@ class ConversationRouter(RouterInterface):
         lower = user_input.lower().strip()
         from intergen.intents import without_a_local_place
         local = without_a_local_place(lower)
-        if local != lower:
-            if not _whole_read_question(local):
-                return None
-            lower = local
+        local_place = local != lower
+        if (local_place and own_account_arm(local) is not None
+                and own_account_arm(lower) is None):
+            return None
         if (re.search(r"\b(?:time|date)\b", lower)
-                and _clock_ask(lower) is None and not _DA_UPTIME_RE.search(lower)):
+                and _clock_ask(local) is None and not _DA_UPTIME_RE.search(lower)):
             return None
 
         # FACE defense-in-depth (a backstop): a shopping/comparison frame never
@@ -12656,6 +12667,9 @@ class ConversationRouter(RouterInterface):
             # dig, IPv4 auto / IPv6 offered), which intercepts before this selector.
         }
 
+        if (local_place and not _whole_read_question(local)
+                and local.strip(" ,?.!") not in _QUERY_MAP):
+            return None
         for phrase, cmd in _QUERY_MAP.items():
             if phrase in lower:
                 if cmd is None:

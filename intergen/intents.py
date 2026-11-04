@@ -171,7 +171,8 @@ OWN_ACCOUNT_LEADS = (
     "tell me", "can you tell me", "could you tell me", "do you know",
     "right now", "now",
 )
-OWN_ACCOUNT_WHEN = ("right now", "now", "currently", "at the moment", "today")
+OWN_ACCOUNT_WHEN = ("right now", "now", "currently", "at the moment", "today",
+                    "at this moment", "at present")
 # The words a phrase names this machine by: "this", "these" or a determiner of
 # one's own before the machine (another_place_named's _MACHINES and
 # _MACHINE_DETERMINERS, below).
@@ -201,6 +202,7 @@ def _own_account_closing() -> str:
     return (r"(?:" + _words_pattern(_TRAILING_FILLER + OWN_ACCOUNT_WHEN + _ACCOUNT_QUALIFIERS)
             + r"|(?:on\s+)?here|(?:on|in)\s+(?:this|these)\s+(?:[\w'-]+\s+){0,3}(?:"
             + "|".join(_DEMONSTRATIVE_MACHINE_WORDS) + r")"
+            r"|(?:on|in)\s+(?:my|the|our)\s+(?:local|current|present)\s+(?:server|host)"
             r"|(?:on|in)\s+(?:my|the|our)\s+(?:(?:" + local + r")\s+)?(?:" + machine + r"))")
 
 
@@ -425,7 +427,7 @@ _PLACE_CLOSING_WORDS = (
 _NOT_IN_A_PLACE_PHRASE = frozenset(
     "i you we they he she is are am was were be been being do does did have "
     "has had can could will would should may might must what which who how "
-    "why when where if there i'm it's that's what's".split())
+    "why when where if there to into onto i'm it's that's what's".split())
 # Phrases after a preposition that name no place: a quantity or its unit, a
 # form of the answer, a span of time, the person, a referent.
 _NO_PLACE_PHRASES = frozenset({
@@ -448,11 +450,11 @@ _MACHINE_PARTS = frozenset(
     "ethernet interface interfaces battery port ports clock timezone zone "
     "screen display kernel".split())
 _MACHINES = frozenset(
-    "machine computer pc box system workstation laptop desktop network home".split())
+    "machine computer pc box system workstation laptop desktop device network home".split())
 _MACHINE_DETERMINERS = frozenset(("my", "the", "our"))
 _LOCAL_CONTEXT_WORDS = frozenset(
     "localhost intergenos linux terminal shell bash gnome background "
-    "downloads documents pictures music videos desktop public templates".split())
+    "downloads documents pictures music videos desktop public templates lan lo systemd account".split())
 
 
 def _without_closing_words(words: list[str]) -> list[str]:
@@ -474,13 +476,20 @@ def _phrase_names_this_machine(phrase: list[str]) -> bool:
             return _phrase_names_this_machine(phrase[:i] + [word[:-2]])
     if phrase == ["here"] or phrase[0] in ("this", "these"):
         return True
+    if phrase in (["your", "end"], ["your", "side"], ["your", "system"],
+                  ["my", "sd", "card"], ["my", "usb", "stick"], ["my", "external"]):
+        return True
+    if (len(phrase) == 3 and phrase[0] in _MACHINE_DETERMINERS
+            and phrase[1] in ("local", "current", "present")
+            and phrase[2] in ("server", "host")):
+        return True
     if len(phrase) == 1 and phrase[0][:1] in ("/", "~"):
         return True
     head = next((w for w in reversed(phrase) if not w.replace(".", "").isdigit()), "")
     import socket
     if (head in _LOCAL_CONTEXT_WORDS
             or head == socket.gethostname().lower()
-            or re.fullmatch(r"(?:eth|wlan|enp|eno|ens|wlp|wlo)[\d\w.-]+", head)):
+            or re.fullmatch(r"(?:eth|wlan|enp|eno|ens|wlp|wlo)\d[\w.-]*", head)):
         return len(phrase) == 1 or (len(phrase) == 2
                                     and phrase[0] in _MACHINE_DETERMINERS)
     if head in _MACHINE_PARTS:
@@ -546,6 +555,11 @@ def without_a_local_place(text: str) -> str:
     """The question alone when a phrase explicitly names this machine."""
     found = _place_phrase(text)
     if found is None or not _phrase_names_this_machine(found[0].split()[1:]):
+        return text
+    phrase = found[0].split()
+    before = text[:found[1]].rstrip()
+    if (phrase[0] == "of" or (len(phrase) == 2 and phrase[1] in _MACHINE_PARTS)
+            or re.search(r"\b(?:is|are)$", before, re.IGNORECASE)):
         return text
     return (text[:found[1]].rstrip() + text[found[2]:]).strip(" ,")
 

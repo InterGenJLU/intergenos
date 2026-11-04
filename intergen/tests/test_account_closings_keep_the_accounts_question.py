@@ -17,6 +17,7 @@ class AccountClosings(_Turns):
         for question, arm in ARMS:
             for tail in ("on my own laptop", "on my local machine", "on the local machine",
                          "on my current computer", "on the present workstation",
+                         "on my local server", "on the current host", "on my own device",
                          "on this very laptop", "in this local computer", "on this host",
                          "on these hosts", "on this memory server", "on this kernel server"):
                 with self.subTest(question=question, tail=tail):
@@ -26,7 +27,7 @@ class AccountClosings(_Turns):
     def test_current_account_question_has_no_web_offer(self):
         for question, arm in ARMS:
             for place in ("on that server", "on my other laptop", "in a docker container"):
-                for close in (" right now?", ", right now?"):
+                for close in (" right now?", ", right now?", " at this moment?", " at present?"):
                     with self.subTest(question=question, place=place, close=close):
                         result = self._cell(question + " " + place + close)
                         self.assertNotEqual(result.source, "current_data_offer")
@@ -53,3 +54,11 @@ class AccountClosings(_Turns):
     def test_a_question_about_every_group_answers_no(self):
         result = self._cell("am I in every group?")
         self.assertTrue(result.text.startswith("No. The account database lists you in "), result.text)
+
+    def test_an_unclaimed_account_context_reads_no_selector_word(self):
+        for question, _arm in ARMS:
+            for noun in ("hostname", "memory", "kernel", "ram", "uptime"):
+                with self.subTest(question=question, noun=noun):
+                    self._cell(f"{question} on this {noun}?")
+                    self.assertEqual(self.dispatched, [])
+                    self.assertTrue(self.asked)
