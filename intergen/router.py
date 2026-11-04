@@ -6736,7 +6736,12 @@ class ConversationRouter(RouterInterface):
         machine — "command" for the command selector, "disk_usage" for where
         the space went, "service" for a service's status or the running list
         — or None for a request no such table reads (an action, an explicit
-        command, anything else)."""
+        command, anything else). The person's own account is not read for
+        another place's question: the account arms claim only a question about
+        the account (intents.own_account_arm), and one asked of another place
+        goes on as before."""
+        if own_account_arm(text) is not None:
+            return None
         matcher = getattr(self, "_semantic", None)
         if tool_name == "run_command" and isinstance(matcher, SemanticMatcher):
             asked = matcher._expand_fragment(matcher.base_form(text, tool_name))
