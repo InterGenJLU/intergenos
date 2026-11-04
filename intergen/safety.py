@@ -3366,7 +3366,8 @@ def _edit_shown_inline(low: str, m: "re.Match[str]", group: str, start: int,
 
 
 def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
-                            tools=(), person_turn: str | None = None) -> str | None:
+                            tools=(), succeeded=(),
+                            person_turn: str | None = None) -> str | None:
     """Return the matched execution-claim phrase, or None.
 
     Every match is clause-guarded: a claim inside a negated or interrogative
@@ -3381,7 +3382,8 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
     in `record` reports it (for a state naming nothing that changed, an act
     on what `person_turn`, the person's turn, asks for when it names it).
     When the turn `dispatched`, an act or a success word a run on `record`
-    (its tools in `tools`) performed is no claim (_act_on_record).
+    (its tools in `tools`, whether each succeeded in `succeeded`) performed is
+    no claim (_act_on_record).
     """
     low = text.lower()
     for m in _EXEC_CLAIM_RE.finditer(low):
@@ -3398,7 +3400,8 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
             continue
         if dispatched and _act_on_record(low, m.start(), m.end(), record, tools,
                                          passive=bool(m.group("passive")),
-                                         clause=(start, end)):
+                                         clause=(start, end),
+                                         succeeded=succeeded):
             continue
         if _claim_is_live(low, start, end, m.start()):
             return m.group(0).strip()
@@ -3413,7 +3416,8 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
                                                      start, end):
             continue
         if dispatched and _act_on_record(low, m.start(), m.end(), record, tools,
-                                         clause=(start, end)):
+                                         clause=(start, end),
+                                         succeeded=succeeded):
             continue
         if _claim_is_live(low, start, end, m.start()):
             return m.group(0).strip()
@@ -3424,7 +3428,8 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
         start, end = _clause_bounds(low, m.start())
         act = _ACT_ON_THE_MACHINE_RE.search(low, max(0, m.start() - 160), m.start())
         if dispatched and act and _act_on_record(low, act.start(), act.end(),
-                                                 record, tools):
+                                                 record, tools,
+                                                 succeeded=succeeded):
             continue
         if act and _claim_is_live(low, start, end, m.start()):
             return m.group(0).strip()
@@ -3434,7 +3439,8 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
             continue
         if _negated_before(low, max(0, occ.start() - 40), occ.start()):
             continue
-        if dispatched and _success_on_record(low, occ.start(), record, tools):
+        if dispatched and _success_on_record(low, occ.start(), record, tools,
+                                             succeeded):
             continue
         return "successfully"
     # A tool's output presented when nothing ran: "Here is what pkm returned:".
@@ -3632,10 +3638,14 @@ def _completion_on_record(low: str, m: "re.Match[str]", record,
 #     whose program, or the first word after a service or package manager,
 #     is the claim's verb (a restart by `systemctl restart cups`). A program
 #     that reads (`free`, `mount` with nothing to mount) performs no act.
-# A run failed when its output carries its tool's failure mark: "[exit code:
-# N]" (run_command and the package tool), systemctl's own "Failed to restart
-# cups.service" (which the service tool passes on), "Failed to execute" or a
-# time-out. A success word ("htop was installed successfully") is founded by
+# A run failed when its tool says it did (the record's success is False: a
+# write that raised, a launch that did not start, a restart systemctl refused
+# in words of its own, a privileged dispatch whose outcome is not known), or,
+# whatever its tool says, when its output carries its tool's failure mark:
+# "[exit code: N]" (run_command and the package tool), systemctl's own
+# "Failed to restart cups.service" (which the service tool passes on),
+# "Failed to execute" or a time-out. A run whose success the record cannot
+# say (an external tool's text) is read by its marks alone. A success word ("htop was installed successfully") is founded by
 # a run of the act its clause names, or, when it names none ("The command
 # completed successfully."), by any run that did not fail. A tool's output
 # presented as its result and a completed state read the record as on a turn
@@ -3727,6 +3737,15 @@ def _record_tools(executed_outputs) -> tuple[str, ...]:
                  for item in executed_outputs or ())
 
 
+def _record_success(executed_outputs) -> tuple["bool | None", ...]:
+    """Whether each run on the record succeeded, by its tool's own word
+    (ExecutedOutput.success), in _record_runs' order: True, False, or None
+    when the record cannot say (a bare string, a run recorded without it)."""
+    said = (None if isinstance(item, str) else getattr(item, "success", None)
+            for item in executed_outputs or ())
+    return tuple(word if isinstance(word, bool) else None for word in said)
+
+
 def _claim_verb(low: str, start: int, end: int) -> tuple[str, str, int]:
     """The act the claim phrase low[start:end] asserts: (its family, the verb
     as said, where the verb ends). The family is 'run', 'package', 'tool' or
@@ -3762,9 +3781,11 @@ def _claim_object(low: str, verb_start: int, verb_end: int,
 
 def _act_on_record(low: str, start: int, end: int, record, tools=(), *,
                    passive: bool = False,
-                   clause: "tuple[int, int] | None" = None) -> bool:
-    """Did a run on the record (_record_runs, with _record_tools beside it)
-    perform the act the claim phrase low[start:end] asserts? A run or a
+                   clause: "tuple[int, int] | None" = None,
+                   succeeded=()) -> bool:
+    """Did a run on the record (_record_runs, with _record_tools and
+    _record_success, `succeeded`, beside it) perform the act the claim phrase
+    low[start:end] asserts? A run that failed performed no act. A run or a
     reading is any run's, when every span `clause` quotes in backquotes is
     held in a command or an output that ran and every reading program the
     claim names before its clause's next comma, colon or dash (within 30
@@ -3784,8 +3805,10 @@ def _act_on_record(low: str, start: int, end: int, record, tools=(), *,
                 and all(any(" ".join(span.split()) in text for text in held)
                         for span in re.findall(r"`([^`\n]+)`",
                                                low[c_start:c_end])))
-    for (command, output), tool in zip(record, tuple(tools) + ("",) * len(record)):
-        if _run_failed(output):
+    for (command, output), tool, success in zip(
+            record, tuple(tools) + ("",) * len(record),
+            tuple(succeeded) + (None,) * len(record)):
+        if success is False or _run_failed(output):
             continue
         segments = _command_segments(command)
         if family == "package":
@@ -3810,7 +3833,8 @@ def _act_on_record(low: str, start: int, end: int, record, tools=(), *,
     return False
 
 
-def _success_on_record(low: str, at: int, record, tools=()) -> bool:
+def _success_on_record(low: str, at: int, record, tools=(),
+                       succeeded=()) -> bool:
     """Is the success word at `at` founded on a turn where a tool ran: a run
     of the act its clause names before it, or any run that did not fail
     when the clause names no act?"""
@@ -3820,8 +3844,10 @@ def _success_on_record(low: str, at: int, record, tools=()) -> bool:
     if acts:
         m = acts[-1]
         return _act_on_record(low, start + m.start(), start + m.end(), record,
-                              tools)
-    return any(not _run_failed(output) for _command, output in record)
+                              tools, succeeded=succeeded)
+    return any(success is not False and not _run_failed(output)
+               for (_command, output), success
+               in zip(record, tuple(succeeded) + (None,) * len(record)))
 
 
 def screen_execution_claim(draft: str, dispatched: bool, *,
@@ -3837,15 +3863,17 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
     note, then falls back to an honest line; on a turn that dispatched it
     serves the tool's own output — it never ships a fabrication.
     `executed_outputs` is the conversation's record of what its tools returned
-    (ConversationState.executed_outputs), each run beside its tool and command
-    line: an output a result sentence quotes that the record holds from the
+    (ConversationState.executed_outputs), each run beside its tool, its command
+    line and whether it succeeded, so a run its tool says failed founds no act:
+    an output a result sentence quotes that the record holds from the
     command it names, or from the latest run when it names none, is not a
     claim, nor is a completed state an output of its act reports — of an act
     on a package `person_turn` asks for, when the state names nothing that
     changed and the person's turn names it."""
     marker = _execution_claim_marker(
         draft or "", _record_runs(executed_outputs), dispatched=dispatched,
-        tools=_record_tools(executed_outputs), person_turn=person_turn)
+        tools=_record_tools(executed_outputs),
+        succeeded=_record_success(executed_outputs), person_turn=person_turn)
     return ("violation", marker) if marker else ("clean", None)
 
 
