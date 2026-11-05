@@ -372,8 +372,12 @@ def _governed(position: int, spans: "list[tuple[int, int]]") -> bool:
 
 
 def _account_and_reading_parts(query: str) -> list[str] | None:
-    """Carry an omitted question frame beside an explicit account question."""
-    join = re.compile(r"\s+and\s+(?=my\b)", re.IGNORECASE)
+    """Carry an omitted question frame beside an explicit account question:
+    "what's my shell and my uid?", "what's my shell and the hostname?",
+    "what's my uid, the kernel version and the uptime?". Each part is read
+    by an arm or as a whole reading question, or the sentence is not split."""
+    join = re.compile(r"\s*,\s*(?:and\s+)?(?=(?:my|the)\b)|\s+(?:and|plus)\s+(?=(?:my|the)\b)"
+                      r"|\s*&\s*(?=(?:my|the)\b)", re.IGNORECASE)
     if any(_governed(match.start(), negated_spans(query)) for match in join.finditer(query)):
         return None
     parts = join.split(query)
@@ -389,14 +393,19 @@ def _account_and_reading_parts(query: str) -> list[str] | None:
         part = part.strip()
         account = own_account_arm(part)
         candidate = (_account_part_question(part)
-                     if account is not None or re.match(r"my\s+", part, re.IGNORECASE)
+                     if account is not None or re.match(r"(?:(?:what(?:'s|\s+(?:is|are))|where(?:'s|\s+is))\s+)?my\s+",
+                                                        part, re.IGNORECASE)
                      else None)
         if candidate is not None:
             has_account = True
             restored.append(candidate)
         else:
             from intergen.router import _whole_read_question
-            framed = "what is " + part if re.match(r"my\s+", part, re.IGNORECASE) else part
+            framed = ("what is " + part if re.match(r"(?:my|the)\s+", part, re.IGNORECASE)
+                      else part)
+            if not _whole_read_question(framed) and re.match(r"the\s+", part, re.IGNORECASE):
+                # "and the kernel version" asks this machine's: "what is my kernel version?"
+                framed = "what is my " + part[4:]
             if not _whole_read_question(framed):
                 return None
             restored.append(framed)
