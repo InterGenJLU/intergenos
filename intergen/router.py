@@ -3565,6 +3565,26 @@ def _zone_named(words: str) -> "tuple[str, str, int] | None":
     return None
 
 
+def _short_clock_place(words: str) -> bool:
+    """A short clock ask names a table place, including its geographic qualifier."""
+    named = _zone_named(words)
+    if named is None:
+        return False
+    zone = named[0]
+    key = _place_key(words)
+    countries = dict((row[0], row[1]) for row in _zone_table(_ZONEINFO_DIR, "iso3166.tab")
+                     if len(row) >= 2)
+    for row in _zone_table(_ZONEINFO_DIR, "zone.tab"):
+        if len(row) < 3 or row[2] != zone:
+            continue
+        for label in [countries.get(row[0], ""), *row[3:]]:
+            # Easter Island and Christmas Island are geographic names; the
+            # holiday alone is not an unambiguous request for their clock.
+            if re.match(re.escape(key) + r" islands?\b", _place_key(label)):
+                return False
+    return True
+
+
 def _clock_ask(text: str) -> "str | None":
     """"time" or "date" when `text` asks the clock, by the direct answer's own
     detectors in its order (an uptime question is not a time question)."""

@@ -570,10 +570,8 @@ def _place_phrase(text: str) -> tuple[str, int, int] | None:
     inverted = re.fullmatch(r"\s*([\w/+-]+(?:\s+[\w/+-]+){0,3})\s+(time|date)\s*[?.!]*",
                             text or "", re.IGNORECASE)
     if inverted:
-        from zoneinfo import available_timezones
-        cities = {zone.rsplit("/", 1)[-1].replace("_", " ").lower()
-                  for zone in available_timezones()}
-        if inverted.group(1).lower() in cities:
+        from intergen.router import _short_clock_place
+        if _short_clock_place(inverted.group(1)):
             return "in " + inverted.group(1).lower(), inverted.start(1), inverted.end(1)
     # A word keeps the dots inside it ("google.com", "~/.config"), never the
     # ones that close the sentence ("on my disk.", "on the disk...").
