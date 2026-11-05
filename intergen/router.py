@@ -5290,12 +5290,14 @@ class ConversationRouter(RouterInterface):
         if _ip_place and _place_changes_the_question(
                 _ip_place, None, without_another_place(user_input) or ""):
             _ip_place = None
-        if _ip_place and not forget_in_compound and not web_clauses:
+        if (_ip_place and not forget_in_compound and not web_clauses
+                and not decomposition.needs_decomposition):
             self._won("ip", matched=True, place=_ip_place)
             self._stage("ip", "matched", _s, pattern="_is_ip_query",
                         answered_by="_answer_ip_elsewhere")
             return self._answer_ip_elsewhere(user_input, _ip_place, t0)
-        if _ip and not forget_in_compound and not web_clauses:
+        if (_ip and not forget_in_compound and not web_clauses
+                and not decomposition.needs_decomposition):
             self._won("ip", matched=True)
             self._stage("ip", "matched", _s, pattern="_is_ip_query",
                         answered_by="_answer_ip_query")
@@ -9079,6 +9081,10 @@ class ConversationRouter(RouterInterface):
             answer = self._try_llm_freeform(user_input)
             _note("llm_freeform", "won", explain_prior=True)
             return answer
+        if _is_ip_query(user_input):
+            result = self._answer_ip_query(user_input, time.monotonic())
+            _note("ip", "won")
+            return result
         result = self._try_keyword_match(user_input)
         if result.handled:
             _note("keyword", "won")

@@ -43,7 +43,8 @@ import re
 from dataclasses import dataclass, field
 
 from intergen import glass
-from intergen.intents import own_account_compound_parts
+from intergen.intents import (
+    _account_part_question, own_account_arm, own_account_compound_parts)
 from intergen.interfaces.types import HardwareTierLevel
 
 logger = logging.getLogger(__name__)
@@ -370,6 +371,35 @@ def _governed(position: int, spans: "list[tuple[int, int]]") -> bool:
     return any(start < position < end for start, end in spans)
 
 
+def _account_and_reading_parts(query: str) -> list[str] | None:
+    """Carry an omitted question frame beside an explicit account question."""
+    join = re.compile(r"\s+and\s+(?=my\b)", re.IGNORECASE)
+    if any(_governed(match.start(), negated_spans(query)) for match in join.finditer(query)):
+        return None
+    parts = join.split(query)
+    if not 2 <= len(parts) <= 8:
+        return None
+    if (own_account_arm(parts[0]) is None and not re.match(
+            r"^(?:(?:what(?:'s|\s+(?:is|are))|where(?:'s|\s+is))\s+)?my\s+",
+            parts[0], re.IGNORECASE)):
+        return None
+    restored = []
+    has_account = False
+    for part in parts:
+        part = part.strip()
+        account = own_account_arm(part)
+        candidate = (_account_part_question(part)
+                     if account is not None or re.match(r"my\s+", part, re.IGNORECASE)
+                     else None)
+        if candidate is not None:
+            has_account = True
+            restored.append(candidate)
+        else:
+            restored.append("what is " + part
+                            if re.match(r"my\s+", part, re.IGNORECASE) else part)
+    return restored if has_account else None
+
+
 def detect_compound(query: str) -> bool:
     """Fast compound detection — regex only, no LLM. Microseconds.
 
@@ -392,7 +422,8 @@ def detect_compound(query: str) -> bool:
     # A question about two or more of the own-account arms' facts, each part
     # an arm's question ("what is my home directory and my shell?"): split
     # into the arms' sentences below, so each part is read by its own arm.
-    return own_account_compound_parts(query) is not None
+    return (own_account_compound_parts(query) is not None
+            or _account_and_reading_parts(query) is not None)
 
 
 def count_actions(query: str) -> int:
@@ -513,6 +544,9 @@ def split_compound(query: str) -> list[str]:
     own = own_account_compound_parts(query)
     if own is not None:
         return own
+    reading = _account_and_reading_parts(query)
+    if reading is not None:
+        return [clause for part in reading for clause in split_compound(part)]
     # Split on the M5 conjunctive signals: sequencing + imperative-joining +
     # interrogative-joining. No "plus" (arithmetic) — that stays one query.
     split_pattern = re.compile(
