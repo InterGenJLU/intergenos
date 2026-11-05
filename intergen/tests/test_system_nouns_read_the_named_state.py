@@ -132,6 +132,18 @@ def reading_cell(noun, form, provenance, surface="console", entry="turn", altern
 
 
 class SystemNounReadingTests(unittest.TestCase):
+    def test_the_cpu_count_names_logical_processors(self):
+        from intergen.router import ConversationRouter
+        output = ("Model name: Example Processor\nCPU(s): 8\n"
+                  "Thread(s) per core: 2\nCore(s) per socket: 4\nSocket(s): 1\n")
+        answer = ConversationRouter._summarize_cpu(output)
+        self.assertIn("8 logical CPUs", answer)
+
+    def test_the_nproc_count_names_logical_processors(self):
+        from intergen.router import ConversationRouter
+        answer = ConversationRouter._template_synthesis("how many cores do I have", "8")
+        self.assertIn("8 logical CPUs", answer)
+
     def test_the_reading_replaces_a_model_preface(self):
         preface = "I checked every service. "
         for surface in ("console", "browser"):
