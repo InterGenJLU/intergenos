@@ -181,6 +181,9 @@ _THIS_MACHINE_WORDS = (
     "machine", "computer", "pc", "box", "system", "workstation", "laptop",
     "desktop", "device")
 _LOCAL_MACHINE_ADJECTIVES = ("own", "local", "current", "present")
+_OTHER_MACHINE_ADJECTIVES = (
+    "other", "remote", "second", "different", "neighbouring", "neighboring",
+    "next", "spare", "backup", "work")
 _ACCOUNT_QUALIFIERS = ("without a password", "in a shell script", "at home")
 _DEMONSTRATIVE_MACHINE_WORDS = _THIS_MACHINE_WORDS + (
     "machines", "computers", "pcs", "boxes", "systems", "workstations",
@@ -200,8 +203,9 @@ def _own_account_lead() -> str:
 def _own_account_closing(qualifiers=_ACCOUNT_QUALIFIERS) -> str:
     machine = "|".join(_THIS_MACHINE_WORDS)
     local = _words_pattern(_LOCAL_MACHINE_ADJECTIVES)
+    adjective = r"(?!(?:" + _words_pattern(_OTHER_MACHINE_ADJECTIVES) + r")\b)[\w'-]+"
     return (r"(?:" + _words_pattern(_TRAILING_FILLER + OWN_ACCOUNT_WHEN + qualifiers)
-            + r"|(?:on\s+)?here|(?:on|in)\s+(?:this|these)\s+(?:[\w'-]+\s+){0,3}(?:"
+            + r"|(?:on\s+)?here|(?:on|in)\s+(?:this|these)\s+(?:" + adjective + r"\s+){0,3}(?:"
             + "|".join(_DEMONSTRATIVE_MACHINE_WORDS) + r")"
             r"|(?:on|in)\s+(?:my|the|our)\s+(?:local|current|present)\s+(?:server|host)"
             r"|(?:on|in)\s+(?:my|the|our)\s+(?:(?:" + local + r")\s+)?(?:" + machine + r"))")
@@ -524,6 +528,8 @@ def _without_closing_words(words: list[str]) -> list[str]:
 
 
 def _phrase_names_this_machine(phrase: list[str]) -> bool:
+    if any(word in _OTHER_MACHINE_ADJECTIVES for word in phrase):
+        return False
     for i, word in enumerate(phrase[:-1]):
         if word.endswith("'s") and word not in ("it's", "that's", "what's"):
             # "my server's disk" is a part of what it belongs to.
