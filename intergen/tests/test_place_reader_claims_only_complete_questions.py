@@ -10,7 +10,9 @@ from intergen.tests.test_a_declined_foreign_object_is_answered_by_the_code impor
 
 
 class PlaceQuestions(_Elsewhere):
-    def test_local_names_are_not_other_places(self):
+    @mock.patch('intergen.intents._is_local_interface',
+                side_effect=lambda name: name in {'wlan0', 'eth0', 'enp3s0'})
+    def test_local_names_are_not_other_places(self, _interface):
         for place in ("on localhost", "on intergenos", "on linux", "in the terminal",
                       "in my downloads", "in my documents", "on wlan0", "on eth0",
                       "on enp3s0", "in the background", "in bash", "in gnome",

@@ -512,7 +512,18 @@ _MACHINES = frozenset(
 _MACHINE_DETERMINERS = frozenset(("my", "the", "our"))
 _LOCAL_CONTEXT_WORDS = frozenset(
     "localhost intergenos linux terminal shell bash gnome background "
-    "downloads documents pictures music videos desktop public templates lan lo systemd account".split())
+    "downloads documents pictures music videos desktop public templates lan systemd account".split())
+
+
+def _is_local_interface(name: str) -> bool:
+    """Read interface names at the turn; the naming convention is a fallback."""
+    from pathlib import Path
+    try:
+        return name.casefold() in {entry.name.casefold() for entry in Path('/sys/class/net').iterdir()}
+    except OSError as exc:
+        import logging
+        logging.getLogger(__name__).warning("Cannot read interface names; using naming fallback: %s", exc)
+        return name == "lo" or re.fullmatch(r"(?:eth|wlan|enp|eno|ens|wlp|wlo)\d[\w.-]*", name) is not None
 
 
 def _without_closing_words(words: list[str]) -> list[str]:
@@ -549,7 +560,7 @@ def _phrase_names_this_machine(phrase: list[str]) -> bool:
     import socket
     if (head in _LOCAL_CONTEXT_WORDS
             or head == socket.gethostname().lower()
-            or re.fullmatch(r"(?:eth|wlan|enp|eno|ens|wlp|wlo)\d[\w.-]*", head)):
+            or _is_local_interface(head)):
         return len(phrase) == 1 or (len(phrase) == 2
                                     and phrase[0] in _MACHINE_DETERMINERS)
     if head in _MACHINE_PARTS:

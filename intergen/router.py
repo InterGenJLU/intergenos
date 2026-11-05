@@ -8562,8 +8562,22 @@ class ConversationRouter(RouterInterface):
         pin a device. Composed in CODE — the external value is third-party display-
         only data, never re-executed. Graceful fail: a missing/timed-out external
         lookup still returns the internal answer, never a hang or opaque error."""
-        internal = _parse_internal_ip(self._run_fixed_command("/usr/sbin/ifconfig") or "",
-                                      v6=False)
+        from intergen.intents import _place_phrase, _is_local_interface
+        place = _place_phrase(user_input)
+        interface = place[0].split()[-1] if place else ""
+        output = self._run_fixed_command("/usr/sbin/ifconfig") or ""
+        if interface and _is_local_interface(interface):
+            blocks = re.split(r"(?m)(?=^\S)", output)
+            scoped = "".join(block for block in blocks if re.match(
+                re.escape(interface) + r"(?::|\s)", block, re.I))
+            internal = _parse_internal_ip(scoped, v6=False)
+            text = (f"IPv4 on {interface} is {internal}." if internal else
+                    f"No IPv4 address was reported for {interface}.")
+            result = RouteResult(text=text, source="ip_answer", handled=True,
+                                 answer_linkage=AnswerLinkage(kind="code", renderer="ip_handler"))
+            self._record(result, t0, "ip_answer")
+            return result
+        internal = _parse_internal_ip(output, v6=False)
         external = _valid_external_ip(_strip_dig_txt(self._run_fixed_command(
             "dig -4 +short txt ch whoami.cloudflare @1.1.1.1 +time=2 +tries=1")), v6=False)
         first = (f"Your internal IPv4 is {internal}" if internal
