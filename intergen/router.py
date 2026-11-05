@@ -8886,6 +8886,14 @@ class ConversationRouter(RouterInterface):
         if context and subject is None:
             from intergen.intents import without_a_local_place
             subject = without_a_local_place(normalized)
+        # A subject that still names the program's own word keeps the phrase as
+        # part of its object, not the program it is asked inside: "how do I
+        # write a script in bash?" was taught creating a file and "how do I
+        # exit the shell from bash?" saving and leaving nano, by the subject
+        # alone.
+        from intergen.intents import _PROGRAM_CONTEXT_WORDS
+        if subject and set(re.findall(r"[\w-]+", subject.lower())) & _PROGRAM_CONTEXT_WORDS:
+            subject = None
         if subject:
             s_entry, s_score = self._howto.retrieve(subject, strong=strong)
             if s_entry is not None and (entry is None or s_score >= score):
