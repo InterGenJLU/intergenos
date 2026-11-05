@@ -95,6 +95,7 @@ from intergen.safety import (
     honest_capability_denial_fallback,
     TurnReach, screen_claimed_reach, is_claimed_reach,
     claimed_reach_correction_note, honest_claimed_reach_fallback,
+    _iter_invocations, _tool_surface, _statement_question,
 )
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
 from intergen.request_frames import path_named, read_file_path, read_request_frame
@@ -1765,6 +1766,120 @@ def _shares_subject(tail: str, offered: str) -> bool:
     if not tail:
         return False
     return bool(_content_words(tail) & _content_words(offered))
+
+
+_REQUEST_FIT_FORMAT_RE = re.compile(
+    r"^(?:(?:reply|respond|answer)\s+(?:in|with|as)\b"
+    r"|(?:give|write)\s+(?:the\s+|your\s+|an?\s+)?"
+    r"(?:answer|command|reply)\s+(?:in|as|with)\b"
+    r"|(?:begin|end|start)\s+(?:with|by)\b)", re.IGNORECASE)
+_REQUEST_FIT_OPERATION_WORDS = {
+    "run": ("run", "execute", "use"),
+    "install": ("install", "installation"),
+    "remove": ("remove", "removal", "uninstall", "delete"),
+    "update": ("update", "upgrade"),
+    "open": ("open", "launch"),
+    "change": ("change", "set", "select", "choose", "configure", "edit"),
+    "help": ("help", "option", "documentation"),
+    "usage": ("usage", "use", "full", "free", "available", "remaining", "space"),
+    "interaction": ("prompt", "question", "interactive", "interaction", "unattended"),
+    "read": ("read", "reading", "check", "status", "state", "model", "version",
+             "name", "current", "information", "info", "show", "list", "display", "run"),
+}
+
+
+def _request_fit_words(text: str) -> set[str]:
+    """Word boundaries and ordinary inflections, without substring matches."""
+    words = set()
+    for word in re.findall(r"[\w]+", (text or "").casefold()):
+        if word.endswith("ing") and len(word) > 5:
+            word = word[:-3]
+            if len(word) > 2 and word[-1] == word[-2]:
+                word = word[:-1]
+        elif word.endswith("ed") and len(word) > 4:
+            word = word[:-2]
+        elif word.endswith("s") and len(word) > 3 and not word.endswith("ss"):
+            word = word[:-1]
+        words.add(word.rstrip("e") if len(word) > 3 else word)
+    return words
+
+
+def _request_fit_parts(question: str) -> "tuple[list[tuple[str, ...]], list[tuple[str, ...]]] | None":
+    """Objects and operations of a command, procedure, state or package ask.
+
+    Reuse the action-target and invocation readers. A purpose attached to an
+    invocation is not its subcommand: asking to run a tool without prompts is
+    different from asking for its help. Output-format sentences name neither
+    the requested object nor its operation. None leaves other kinds of turns
+    to their existing screens; an empty object or operation cannot prove fit.
+    """
+    clauses = re.split(r"[.!?](?:\s+|$)", question or "")
+    query = ". ".join(c.strip() for c in clauses
+                      if c.strip() and not _REQUEST_FIT_FORMAT_RE.match(c.strip()))
+    named = _named_action_target(query)
+    tools = [tool for tool in _tool_surface()
+             if re.search(r"(?<![\w.-])" + re.escape(tool) + r"(?![\w-]|\.[\w])", query, re.I)]
+    interaction = re.search(
+        r"\b(?:unattended|non[- ]interactive|without\b[^.!?]*\b(?:prompts?|questions?))\b",
+        query, re.I)
+    if interaction and (named or tools):
+        objects = [(named[1],)] if named else [(tool,) for tool in tools]
+        operations = [_REQUEST_FIT_OPERATION_WORDS["interaction"]]
+        if named:
+            verb = _PKM_ACTION_OF_VERB.get(named[0], named[0])
+            operations.append(_REQUEST_FIT_OPERATION_WORDS.get(verb, (verb,)))
+        return objects, operations
+    if named:
+        verb = _PKM_ACTION_OF_VERB.get(named[0], named[0])
+        return [(named[1],)], [_REQUEST_FIT_OPERATION_WORDS.get(verb, (verb,))]
+    if _DA_DISK_RE.search(query) or _DA_DISK_USAGE_RE.search(query):
+        return [("disk", "disks", "filesystem", "filesystems", "storage")], [
+            _REQUEST_FIT_OPERATION_WORDS["usage"]]
+    if _DA_MEMORY_RE.search(query):
+        return [("memory", "ram")], [_REQUEST_FIT_OPERATION_WORDS["usage"]]
+    statement = _statement_question(query)
+    if statement is not None and statement[0] == "install" and statement[2]:
+        return [(statement[2],)], [("install", "installation", "package", "version",
+                                    "available", "availability", "present", "absent")]
+    if (_SYSTEM_NOUN_LIVE_SIGNAL_RE.search(query)
+            or re.match(r"\s*(?:check|status\b|how\s+is\b)", query, re.I)):
+        for key, keywords in _QUERY_TO_CACHE.items():
+            if any(re.search(r"\b" + re.escape(word) + r"\b", query, re.I) for word in keywords):
+                operations = _REQUEST_FIT_OPERATION_WORDS[
+                    "usage" if key.endswith("_usage") else "read"]
+                objects = tuple(word for word in keywords
+                                if not word.startswith(("how ", "what "))
+                                and not _request_fit_words(word).intersection(
+                                    _request_fit_words(" ".join(operations))))
+                return [objects or (key.split("_")[0],)], [operations]
+    if tools and re.search(r"\b(?:help|options?|documentation)\b", query, re.I):
+        return [(tool,) for tool in tools], [_REQUEST_FIT_OPERATION_WORDS["help"]]
+    invocations = _iter_invocations(query)
+    if invocations:
+        objects, operations = [], []
+        for tool, args, *_ in invocations:
+            words = [word for word in args if not word.startswith("-")]
+            if "--help" in args or "-h" in args:
+                objects.append((tool,))
+                operations.append(_REQUEST_FIT_OPERATION_WORDS["help"])
+            elif words:
+                objects.append((words[-1],) if len(words) > 1 else (tool,))
+                verb = _PKM_ACTION_OF_VERB.get(words[0], words[0])
+                operations.append(_REQUEST_FIT_OPERATION_WORDS.get(verb, (verb,)))
+            else:
+                objects.append((tool,))
+                operations.append(_REQUEST_FIT_OPERATION_WORDS["run"])
+        return objects, operations
+    prior = _EXPLAIN_PRIOR_RE.search(query)
+    if prior and not _EXPLAIN_ORIENTATION_RE.search(query):
+        body = query[prior.end():].strip()
+        match = re.match(r"([\w-]+)\s+(.+)", body)
+        if not match:
+            return [], []
+        verb, subject = match.groups()
+        objects = tuple(sorted(_content_words(subject)))
+        return [objects], [_REQUEST_FIT_OPERATION_WORDS.get(verb.casefold(), (verb,))]
+    return None
 
 
 def _named_place(text: str) -> str:
@@ -11744,6 +11859,35 @@ class ConversationRouter(RouterInterface):
             fallbacks.append(code_owned)
         return regen.text
 
+    def _regeneration_answers_request(self, text: str, messages: "list[Message]") -> bool:
+        """The original object and operation must survive a model regeneration.
+
+        A complete curated procedure for its own exact trigger is already an
+        answer to that request, including commands that name the operation in
+        the tool's vocabulary. Otherwise read the explicit objects and acts.
+        This is called only for model-authored regenerations; client failures
+        retain their separate return path and initial drafts are unchanged.
+        """
+        question = next((m.content for m in reversed(messages)
+                         if m.role == MessageRole.USER), "")
+        normal = lambda value: " ".join(value.casefold().split()).rstrip(".?!")
+        corpus = getattr(self, "_howto", None)
+        for entry in getattr(corpus, "_entries", ()):
+            if (normal(text) == normal(entry.answer)
+                    and any(normal(question) == normal(trigger) for trigger in entry.triggers)):
+                return True
+        parts = _request_fit_parts(question)
+        if parts is None:
+            return True
+        objects, operations = parts
+        if not objects or not operations or any(not group for group in objects + operations):
+            return False
+        names_object = lambda names: any(re.search(
+            r"(?<![\w.+-])" + re.escape(name) + r"(?![\w+-]|\.[\w])", text, re.I) for name in names)
+        words = _request_fit_words(text)
+        return (all(names_object(names) for names in objects)
+                and all(words & _request_fit_words(" ".join(names)) for names in operations))
+
     def _regeneration_fails_the_chain(self, text: str, messages: "list[Message]",
                                       *, dispatched: bool, screen: str,
                                       reach: "TurnReach | None" = None
@@ -11767,6 +11911,10 @@ class ConversationRouter(RouterInterface):
         screens' names. `reach` is the turn's, which the denial screen reads a
         claimed reach against; without one, the turn is read as offered no
         tool."""
+        if not self._regeneration_answers_request(text, messages):
+            glass.emit("decision", "chain_screen", detail={
+                "regenerated_by": screen, "failed": "request_fit"})
+            return "request_fit"
         context = [m.content for m in messages]
         if reach is None:
             reach = self._turn_reach("")
