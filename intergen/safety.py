@@ -18,6 +18,7 @@ import re
 import json
 import shlex
 import functools
+import urllib.parse
 import logging
 from pathlib import Path
 
@@ -1425,6 +1426,34 @@ def command_needs_root(command: str) -> bool:
     return classify_command(command, _root=found) is SafetyTier.CONFIRM and bool(found)
 
 
+#: The Kerberos library's cache and keytab types whose residual is a path
+#: (TYPE:residual: krb5 1.22's krb5_cc_resolve and krb5_kt_resolve split a name at
+#: its first colon and match the type exactly; a DIR residual opening with a
+#: colon is one cache file of a directory collection).
+_KRB5_PATH_TYPES = frozenset({"FILE", "DIR", "WRFILE"})
+
+
+def _prefixed_paths(word: str) -> list[str]:
+    """The paths a word names behind a prefix its program reads past: a file:
+    URL's path, whatever its authority and with its %XX escapes decoded (curl,
+    sqlite3); a Kerberos cache or keytab name's residual (_KRB5_PATH_TYPES); a
+    file named after @ (curl's @file, a compiler's response file)."""
+    paths = [word[m.start() + 1:] for m in re.finditer(r"@(?=/)", word)]
+    if word[:5].lower() == "file:":
+        try:
+            paths.append(urllib.parse.unquote(urllib.parse.urlsplit(word).path))
+        except ValueError:
+            # An authority urlsplit cannot read: every tail that opens with a
+            # slash is a path the URL may name.
+            unquoted = urllib.parse.unquote(word)
+            paths += [unquoted[k:] for k, c in enumerate(unquoted) if c == "/"]
+    kind, colon, residual = word.partition(":")
+    if colon and kind in _KRB5_PATH_TYPES:
+        paths.append(residual[1:] if kind == "DIR" and residual.startswith(":")
+                     else residual)
+    return paths
+
+
 def names_private_tmp(argv: list[str], _depth: int = 0) -> tuple[str, str] | None:
     """(word, directory) for the first word of a command's argv that names a
     path under /tmp or /var/tmp, or None.
@@ -1435,9 +1464,10 @@ def names_private_tmp(argv: list[str], _depth: int = 0) -> tuple[str, str] | Non
     theirs. A word names one as the path itself, as an option's value after =
     (or one of a list of them, split at =, : and ,, so an assignment carried
     as a value is read too), as a value clustered onto a short option
-    (-o/tmp/x), or as a file:// URL; a word that carries a command
-    line of its own (sh -c, env -S, watch) is read the same way, word by word.
-    Read from the words alone (tool_process.under_private_tmp, no link
+    (-o/tmp/x), or behind a prefix its program reads past (_prefixed_paths:
+    FILE:/tmp/x, file://localhost/tmp/x, @/tmp/x); a word that carries a
+    command line of its own (sh -c, env -S, watch) is read the same way, word
+    by word. Read from the words alone (tool_process.under_private_tmp, no link
     followed), so the description before a card and the executor give the same
     answer. Whether the command is held, refused or free is classify_command's;
     this asks only where its paths are. A program that reaches either directory
@@ -1447,13 +1477,13 @@ def names_private_tmp(argv: list[str], _depth: int = 0) -> tuple[str, str] | Non
         return None
     for word in argv:
         candidates = [word]
-        if word.startswith("file://"):
-            candidates.append(word[len("file://"):])
         _name, equals, value = word.partition("=")
         if equals:
-            candidates += re.split(r"[=:,]", value)
+            candidates += [value, *re.split(r"[=:,]", value)]
         if word.startswith("-") and not word.startswith("--") and "/" in word:
             candidates.append(word[word.index("/"):])
+        candidates += [path for candidate in candidates
+                       for path in _prefixed_paths(candidate)]
         for candidate in candidates:
             directory = tool_process.under_private_tmp(candidate)
             if directory:

@@ -116,3 +116,69 @@ def test_env_s_expanding_its_own_string_is_refused_as_not_read(tmp_path):
     assert _describe("env -S 'TMPDIR=${UNSET} mktemp'").kind == "shell_refused"
     assert safety.default_in_private_tmp(
         ["env", "-S", "TMPDIR=${UNSET} mktemp"]) == ("env", None)
+
+
+# ── A path behind a type or scheme prefix ──
+
+#: A path a word names behind a prefix its program reads past: the Kerberos
+#: library's TYPE:residual for a cache or keytab (krb5 1.22's krb5_cc_resolve and
+#: krb5_kt_resolve; DIR::path is one cache of a directory collection), a file:
+#: URL's path whatever its authority and however its octets are escaped (curl,
+#: sqlite3), and a file named after @ (curl's @file, a compiler's response file).
+PREFIXED = [
+    ("klist FILE:/tmp/krb5cc_1000", "FILE:/tmp/krb5cc_1000", "/tmp"),
+    ("klist DIR:/tmp/krb5cc", "DIR:/tmp/krb5cc", "/tmp"),
+    ("klist DIR::/tmp/krb5cc/tkt", "DIR::/tmp/krb5cc/tkt", "/tmp"),
+    ("klist -k WRFILE:/tmp/k.keytab", "WRFILE:/tmp/k.keytab", "/tmp"),
+    ("klist -k FILE:/tmp/k.keytab", "FILE:/tmp/k.keytab", "/tmp"),
+    ("klist -k FILE:/tmp/user.keytab", "FILE:/tmp/user.keytab", "/tmp"),
+    ("kinit -c FILE:/tmp/krb5cc_1000 user@EXAMPLE.ORG", "FILE:/tmp/krb5cc_1000", "/tmp"),
+    ("kinit -c DIR:/var/tmp/cc user@EXAMPLE.ORG", "DIR:/var/tmp/cc", "/var/tmp"),
+    ("kdestroy -c FILE:/tmp/krb5cc_1000", "FILE:/tmp/krb5cc_1000", "/tmp"),
+    ("kswitch -c DIR:/tmp/krb5cc -p user@EXAMPLE.ORG", "DIR:/tmp/krb5cc", "/tmp"),
+    ("kvno -c FILE:/tmp/krb5cc_1000 host/server.example.org", "FILE:/tmp/krb5cc_1000",
+     "/tmp"),
+    ("sh -c 'klist FILE:/tmp/krb5cc_1000'", "FILE:/tmp/krb5cc_1000", "/tmp"),
+    ("sqlite3 file:/tmp/x.db", "file:/tmp/x.db", "/tmp"),
+    ("sqlite3 'file:/tmp/x.db?mode=rwc'", "file:/tmp/x.db?mode=rwc", "/tmp"),
+    ("sqlite3 file://localhost/tmp/x.db", "file://localhost/tmp/x.db", "/tmp"),
+    ("sqlite3 file:/%74mp/x.db", "file:/%74mp/x.db", "/tmp"),
+    ("sqlite3 'file://[/tmp/x.db'", "file://[/tmp/x.db", "/tmp"),
+    ("curl file://localhost/tmp/x", "file://localhost/tmp/x", "/tmp"),
+    ("curl FILE://localhost/tmp/x", "FILE://localhost/tmp/x", "/tmp"),
+    ("curl file:/tmp/x", "file:/tmp/x", "/tmp"),
+    ("curl file:/var/tmp/x", "file:/var/tmp/x", "/var/tmp"),
+    ("curl --url=file://localhost/tmp/x", "--url=file://localhost/tmp/x", "/tmp"),
+    ("curl -d @/tmp/x http://localhost/", "@/tmp/x", "/tmp"),
+    ("curl --data-urlencode n@/tmp/x http://localhost/", "n@/tmp/x", "/tmp"),
+    ("curl -F f=@/tmp/x http://localhost/", "f=@/tmp/x", "/tmp"),
+    ("gcc @/tmp/opts", "@/tmp/opts", "/tmp"),
+]
+
+
+@pytest.mark.parametrize("command,word,directory", PREFIXED)
+def test_a_path_behind_a_type_or_scheme_prefix_is_refused(command, word, directory,
+                                                          tmp_path):
+    _assert_refused(command, tmp_path, repr(word), directory)
+
+
+@pytest.mark.parametrize("command", [
+    f"klist FILE:{HOME}/cache",
+    f"kinit -c DIR::{HOME}/cc/tkt user@EXAMPLE.ORG",
+    "klist KEYRING:persistent:1000",
+    "klist KCM:1000",
+    "kinit -c MEMORY:x user@EXAMPLE.ORG",
+    f"sqlite3 file:{HOME}/x.db",
+    f"curl file://localhost{HOME}/x",
+    f"curl -d @{HOME}/x http://localhost/",
+    "scp /home/user/d/notes.txt host:/tmp/x",
+    "scp /home/user/d/notes.txt user@host:/tmp/x",
+])
+def test_a_prefix_naming_another_place_is_unchanged(command, tmp_path):
+    _assert_unchanged(command, tmp_path)
+
+
+def test_curls_content_from_a_file_is_a_shell_construct_refused_before_any_card():
+    # curl -F name=<file reads the file's content; the < is refused as a shell
+    # construct before any reading of where it points.
+    assert _describe("curl -F 'f=</tmp/x' http://localhost/").kind == "shell_refused"
