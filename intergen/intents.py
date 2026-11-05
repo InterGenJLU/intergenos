@@ -349,7 +349,7 @@ def _own_account_compound_pattern(place: str = "") -> str:
             + r"|" + _OWN_ACCOUNT_GROUP_NAMED + r")" + when)
     return (r"^\s*" + _own_account_lead() + r"(?P<first>(?:" + _OWN_ACCOUNT_SHAPES
             + r")" + when + r")"
-            r"(?P<rest>(?:(?:" + _OWN_ACCOUNT_JOIN + r")" + part + r")+)" + place
+            r"(?P<rest>(?:(?:" + _OWN_ACCOUNT_JOIN + r")" + part + r"){1,7})" + place
             + r"(?P<closing>(?:\s*,?\s+(?:" + _own_account_closing() + r"))*)\s*,?\s*[?.!]*\s*$")
 
 
