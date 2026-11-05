@@ -374,6 +374,73 @@ _PREFIX_SPECS = {
 # (so `chrt mount /x`, a malformed prio, still reaches BLOCKED, not a soft skip).
 _POSITIONAL_STOP = _BLOCKED_COMMANDS | frozenset(WRONG_PKG_MANAGERS) | _NETLINK_COMMANDS
 
+# Runners that act themselves and start a command they are given (2026-11-05):
+# setarch sets a personality, prlimit limits, aa-exec a profile, dbus-run-session
+# and dbus-launch a bus, systemd-inhibit a lock, systemd-cat a journal stream.
+# The classifier and the private-/tmp reader read the command one runs alike
+# (_runner_command), and the classifier holds it at least for the person's
+# consent. Each spec is the runner's own grammar, from its --help on the
+# reference machine: (short options taking a value, short options taking one
+# only when attached, long options taking a value, long options taking one only
+# after =, long flags, short flags, leading operands before its options). Its
+# options end at its command. A runner whose grammar is not read is None: a
+# command it carries is refused by name, and an option a spec does not name is
+# not read either.
+_SETARCH = ("", "", (), ("show",),
+            ("help", "version", "verbose", "list", "uname-2", "4gb", "3gb", "32bit",
+             "fdpic-funcptrs", "mmap-page-zero", "addr-compat-layout",
+             "read-implies-exec", "addr-no-randomize", "whole-seconds",
+             "sticky-timeouts", "short-inode"), "hVv3BFILRSTXZ")
+_RUNNER_SPECS = {
+    "setarch": (*_SETARCH, 1),
+    **{alias: (*_SETARCH, 0) for alias in ("i386", "linux32", "linux64", "uname26", "x86_64")},
+    "prlimit": ("op", "cdefilmnqrstuvxy", ("output", "pid"),
+                ("as", "core", "cpu", "data", "fsize", "locks", "memlock", "msgqueue",
+                 "nice", "nofile", "nproc", "rss", "rtprio", "rttime", "sigpending",
+                 "stack"), ("help", "noheadings", "raw", "verbose", "version"), "hV", 0),
+    "aa-exec": ("pn", "", ("profile", "namespace"), (),
+                ("immediate", "verbose", "debug", "help"), "idvh", 0),
+    "coresched": ("sdt", "", ("source", "dest", "dest-type"), (),
+                  ("verbose", "help", "version"), "vhV", 1),
+    "dbus-run-session": ("", "", ("config-file", "dbus-daemon"), (),
+                         ("session", "help", "version"), "", 0),
+    "dbus-launch": ("", "", ("autolaunch", "config-file"), (),
+                    ("version", "help", "sh-syntax", "csh-syntax", "auto-syntax",
+                     "binary-syntax", "close-stderr", "exit-with-session",
+                     "exit-with-x11"), "", 0),
+    "enosys": ("si", "d", ("syscall", "ioctl"), ("dump",), ("list", "help", "version"),
+               "lhV", 0),
+    "msgexec": ("iD", "", ("input", "directory"), (),
+                ("newline", "properties-input", "stringtable-input", "help", "version"),
+                "0PhV", 0),
+    "padsp": ("snm", "", (), (), (), "MSDdh", 0),
+    "pasuspender": ("s", "", ("server",), (), ("help", "version"), "h", 0),
+    "pipesz": ("sfn", "", ("set", "file", "fd"), (),
+               ("get", "stdin", "stdout", "stderr", "check", "quiet", "verbose", "help",
+                "version"), "gioecqvhV", 0),
+    "run-with-aspell": ("", "", (), (), (), "", 0),
+    "systemd-cat": ("tp", "", ("identifier", "priority", "stderr-priority", "level-prefix",
+                               "namespace"), (), ("help", "version"), "h", 0),
+    "systemd-inhibit": ("", "", ("what", "who", "why", "mode"), (),
+                        ("list", "no-ask-password", "no-legend", "no-pager", "help",
+                         "version"), "h", 0),
+    "systemd-pty-forward": ("", "", ("background", "title"), (),
+                            ("quiet", "read-only", "help", "version"), "hq", 0),
+    "systemd-socket-activate": ("lE", "", ("listen", "setenv", "fdname"), (),
+                                ("accept", "datagram", "seqpacket", "inetd", "now", "help",
+                                 "version"), "adh", 0),
+    "unbuffer": ("", "", (), (), (), "p", 0),
+    "ssh-agent": ("aEOPt", "", (), (), (), "cDdksTuU", 0),
+    # capsh's own words are --name and --name=value; after -- it runs bash
+    # (_runner_command).
+    "capsh": ("", "", (), (), (), "", 0),
+    # Their grammar is not read: parallel and sem build commands from their
+    # input, niceload and dislocate re-run or detach one, autoexpect records
+    # one into a script, screen runs one in a session it detaches.
+    **dict.fromkeys(("parallel", "sem", "niceload", "dislocate", "autoexpect", "screen")),
+}
+
+
 # Shells (and `script`) invoked with a `-c` command-string RE-ENTER below the
 # classifier: the shell token hides the inner AND the quoted `-c` argument defeats
 # the separator model (one opaque token). Recurse INTO the command-string and take
@@ -665,6 +732,61 @@ def _prefix_wrapped_command(parts: list[str]) -> str | None:
     """
     rest = parts[_prefix_command_start(parts):]
     return _dequote(" ".join(rest)) if rest else None
+
+
+def _runner_command(parts: list[str]):
+    """The words of the command a runner of _RUNNER_SPECS runs ([] when it runs
+    none), or _UNREAD when its own words are not read: a runner whose grammar is
+    not read carrying any word, or an option its spec does not name."""
+    base = os.path.basename(parts[0])
+    spec = _RUNNER_SPECS[base]
+    if spec is None:
+        return _UNREAD if parts[1:] else []
+    if base == "capsh":
+        # --shell= names the shell -- runs; == runs capsh itself again.
+        shell = "/bin/bash"
+        for k, word in enumerate(parts[1:], start=1):
+            if word == "--":
+                return [shell, *parts[k + 1:]]
+            if word == "==" or not word.startswith("--"):
+                return _UNREAD
+            if word.startswith("--shell="):
+                shell = word[len("--shell="):]
+        return []
+    short_values, short_attached, long_values, long_optional, long_flags, short_flags, \
+        leading = spec
+    longs = (*long_values, *long_optional, *long_flags)
+    i, n = 1, len(parts)
+    for _ in range(leading):
+        if i < n and not parts[i].startswith("-"):
+            i += 1
+    while i < n:
+        word = parts[i]
+        if word == "--":
+            return parts[i + 1:]
+        if word.startswith("--"):
+            name, equals, _value = word[2:].partition("=")
+            matches = [o for o in longs if o == name] or [o for o in longs
+                                                          if name and o.startswith(name)]
+            if len(matches) != 1 or (equals and matches[0] in long_flags):
+                return _UNREAD
+            i += 2 if not equals and matches[0] in long_values else 1
+            continue
+        if word.startswith("-") and word != "-":
+            for k, letter in enumerate(word[1:], start=2):
+                if letter in short_values:
+                    i += 1 if word[k:] else 2
+                    break
+                if letter in short_attached:
+                    i += 1
+                    break
+                if letter not in short_flags:
+                    return _UNREAD
+            else:
+                i += 1
+            continue
+        return parts[i:]
+    return []
 
 
 def _prefix_command_start(parts: list[str]) -> int:
@@ -1875,9 +1997,13 @@ def _tmux_default(args: list[str], env: dict[str, str]):
     # TMUX_TMPDIR is passed over and any other is tested when it runs), unless
     # -S names its socket; -V and -h print and exit before any server. Its own
     # options end at its command.
+    # A command run by a server -S names, which the words cannot place, is not
+    # read.
     given = _given(_read_argv(args, "cfLST", permute=False)[0])
-    if given & {"-V", "-h", "-S"}:
+    if given & {"-V", "-h"}:
         return None
+    if "-S" in given:
+        return _UNREAD
     return _tmp_tested(env, ("TMUX_TMPDIR",))
 
 
@@ -2035,6 +2161,16 @@ def default_in_private_tmp(argv: list[str], _env: dict[str, str] | None = None,
         return deeper(_split_words(" ".join(rest)), True)
     if base in _PREFIX_SPECS:
         return deeper(words[_prefix_command_start(words):], False)
+    if base in _RUNNER_SPECS:
+        # ssh-agent's own default comes first; then the command it runs.
+        rule = _TMP_DEFAULT_RULES.get(base)
+        directory = rule(words[1:], env) if rule else None
+        if directory:
+            return base, (None if directory is _UNREAD else directory)
+        wrapped = _runner_command(words)
+        if wrapped is _UNREAD:
+            return base, None
+        return deeper(wrapped, False) if wrapped else None
     if _shell and base == "exec":
         rest = words[1:]
         while rest and rest[0] in ("-c", "-l", "-cl", "-lc"):
@@ -2221,6 +2357,15 @@ def classify_command(command: str, _piped: bool = False,
         if _root is not None and _wrapper_needs_root(base_cmd, parts):
             _root.append(command)
         return _at_least_confirm(tier)
+
+    # A runner that acts itself (_RUNNER_SPECS): the command it runs, as the
+    # private-/tmp reader reads it, held at least for the person's consent. A
+    # runner with nothing read to run keeps the unknown-command CONFIRM below.
+    if base_cmd in _RUNNER_SPECS:
+        wrapped = _runner_command(parts)
+        if wrapped and wrapped is not _UNREAD:
+            return _at_least_confirm(classify_command(
+                _dequote(" ".join(wrapped)), _piped=_piped, _egress=_egress, _root=_root))
 
     # Interactive-pager guard: a bare pager is a shell-escapable interactive
     # program -> CONFIRM; a piped pager is a data-sink -> AUTO.

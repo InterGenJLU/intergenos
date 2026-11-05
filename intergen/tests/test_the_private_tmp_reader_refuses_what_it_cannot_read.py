@@ -20,6 +20,7 @@ import shlex
 import pytest
 
 from intergen import safety
+from intergen.interfaces.types import SafetyTier
 from intergen.tests.test_a_held_programs_own_default_in_the_assistants_tmp_is_refused import (
     GPO, HOME, _describe, _execute)
 from intergen.tests.test_a_path_in_the_assistants_tmp_is_refused_before_any_card import (
@@ -333,7 +334,97 @@ def test_the_order_and_the_bounds_of_each_programs_own_test(command, answer, tmp
     ("env TMUX_TMPDIR=/nonexistent tmux ls", UNREAD),
     ("tmux -V", None),
     ("tmux -h", None),
-    (f"tmux -S {HOME}/s ls", None),
+    (f"tmux -S {HOME}/s ls", UNREAD),
+    (f"tmux -S {HOME}/s new-session -d 'mktemp -d'", UNREAD),
 ])
 def test_a_tmux_server_under_the_assistants_tmp_is_refused(command, answer, tmp_path):
     _assert_answer(command, answer, tmp_path)
+
+
+# ── Runners the reader and the classifier read alike ──
+
+#: Each runner of the shared table (safety._RUNNER_SPECS) as one form of it
+#: before the command it runs, its own options in it; None where its grammar is
+#: not read and a command it carries is refused by name.
+RUNNER_FORMS = {
+    "setarch": "setarch x86_64 -R",
+    "i386": "i386",
+    "linux32": "linux32 --3gb",
+    "linux64": "linux64",
+    "uname26": "uname26",
+    "x86_64": "x86_64 --addr-no-randomize",
+    "prlimit": "prlimit --nofile=64 -n64 -o RESOURCE",
+    "aa-exec": "aa-exec -p unconfined --",
+    "coresched": "coresched new -t pid --",
+    "dbus-run-session": f"dbus-run-session --config-file {HOME}/s.conf --",
+    "dbus-launch": f"dbus-launch --exit-with-session --config-file {HOME}/s.conf",
+    "enosys": "enosys -s read",
+    "msgexec": f"msgexec -i {HOME}/n.po",
+    "padsp": "padsp -n notes",
+    "pasuspender": "pasuspender -s server --",
+    "pipesz": "pipesz -s 4096 -i --",
+    "run-with-aspell": "run-with-aspell",
+    "systemd-cat": "systemd-cat -t notes --priority info",
+    "systemd-inhibit": "systemd-inhibit --what=sleep --why notes",
+    "systemd-pty-forward": "systemd-pty-forward --title notes",
+    "systemd-socket-activate": "systemd-socket-activate -l 4444 --fdname=x",
+    "unbuffer": "unbuffer -p",
+    "ssh-agent": "ssh-agent -t 60",
+    "capsh": "capsh --print --",
+    **dict.fromkeys(("parallel", "sem", "niceload", "dislocate", "autoexpect", "screen")),
+}
+READ_RUNNERS = [r for r, form in RUNNER_FORMS.items() if form]
+UNREAD_RUNNERS = [r for r, form in RUNNER_FORMS.items() if not form]
+
+
+def _run(runner: str, command: str) -> str:
+    form = RUNNER_FORMS[runner]
+    if runner == "capsh":
+        return f"{form} -c {shlex.quote(command)}"
+    return f"{form or runner} {command}"
+
+
+def test_the_runner_table_is_one_for_the_reader_and_the_classifier():
+    assert set(RUNNER_FORMS) == set(safety._RUNNER_SPECS)
+    assert {r for r, spec in safety._RUNNER_SPECS.items() if spec is None} == set(
+        UNREAD_RUNNERS)
+
+
+@pytest.mark.parametrize("runner", READ_RUNNERS)
+def test_the_command_a_runner_runs_is_read_by_the_reader_and_the_classifier(runner, tmp_path):
+    _assert_refused(_run(runner, "mktemp -d"), tmp_path, "mktemp", "/tmp")
+    assert safety.classify_command(_run(runner, "sudo id")) is SafetyTier.BLOCKED
+    assert safety.classify_command(_run(runner, "ls")) is SafetyTier.CONFIRM
+    _assert_unchanged(_run(runner, f"ls {HOME}"), tmp_path)
+
+
+@pytest.mark.parametrize("runner", UNREAD_RUNNERS)
+def test_a_runner_whose_grammar_is_not_read_is_refused_by_name(runner, tmp_path):
+    _assert_refused(_run(runner, "mktemp -d"), tmp_path, runner, UNREAD)
+    assert safety.classify_command(_run(runner, "ls")) is SafetyTier.CONFIRM
+
+
+@pytest.mark.parametrize("command,runner", [
+    ("setarch x86_64 --bogus mktemp -d", "setarch"),
+    ("setarch x86_64 -Q mktemp -d", "setarch"),
+    ("systemd-cat --bogus mktemp -d", "systemd-cat"),
+    ("prlimit -z mktemp -d", "prlimit"),
+    ("systemd-inhibit --list=x mktemp -d", "systemd-inhibit"),
+    ("capsh --print == mktemp -d", "capsh"),
+    ("capsh mktemp -d", "capsh"),
+])
+def test_an_option_a_runner_does_not_name_is_refused_as_not_read(command, runner, tmp_path):
+    _assert_refused(command, tmp_path, runner, UNREAD)
+
+
+@pytest.mark.parametrize("command", [
+    "setarch --list", "setarch x86_64", "systemd-inhibit --list", "capsh --print",
+    "prlimit --nofile=64 -p 1", "ssh-agent -t 60", "parallel", "screen",
+])
+def test_a_runner_running_nothing_is_unchanged(command, tmp_path):
+    _assert_unchanged(command, tmp_path)
+
+
+def test_capsh_runs_the_shell_it_is_given():
+    assert safety.default_in_private_tmp(
+        ["capsh", "--shell=/bin/sh", "--", "-c", "mktemp -d"]) == ("mktemp", "/tmp")
