@@ -191,5 +191,18 @@
     "answer": "```\nls -l <file>            # shows the -rwxr-xr-x string, owner, and group\nstat <file>             # more detail, including the octal mode\n```",
     "doc_source": "tools/intergen-coverage/drafts",
     "requires": []
+  },
+  {
+    "id": "users-open-a-root-shell",
+    "domain": "users",
+    "triggers": [
+      "how do I become root",
+      "how can I become root",
+      "how do I get a root shell",
+      "how do I switch to the root user"
+    ],
+    "answer": "To open a root login shell from your own account, use `sudo -i` if your account is authorized to use sudo. Alternatively, `su -` opens the root account login shell after authenticating as root; it requires the root account to be available and its authentication to succeed. Run `exit` when you have finished to return to your original shell. This explanation has not opened a shell or changed your account.",
+    "doc_source": "packages/core/sudo/package.yml; packages/core/shadow/package.yml",
+    "requires": []
   }
 ]

@@ -2091,7 +2091,17 @@ _PKM_CMD_Q_RE = re.compile(
 _CMD_Q_STOPWORDS = frozenset({
     "to", "the", "a", "an", "my", "your", "this", "that", "it", "for", "with",
     "some", "any", "me", "help", "and", "or", "on", "in", "of", "is", "are",
-    "do", "does", "work", "works", "command", "commands", "package", "packages"})
+    "do", "does", "work", "works", "command", "commands", "package", "packages",
+    "need", "needs", "require", "requires"})
+
+# A program named without arguments in this frame is a question about ability.
+# A command with arguments and a carried referent keep their action paths.
+_BARE_PROGRAM_CAP_Q_RE = re.compile(
+    r"^\s*(?:can|could)\s+you\s+(?:run|execute|exec)\s+"
+    r"(?P<program>[a-z][a-z0-9_.+-]*)\s*[?.!]*\s*$", re.IGNORECASE)
+_BARE_PROGRAM_CAP_GENERIC = frozenset({
+    "it", "that", "this", "them", "those", "these", "apps", "applications",
+    "programs", "software", "commands", "scripts", "things", "stuff"})
 
 
 def _expand_named_list(spec: str) -> list[str] | None:
@@ -7008,6 +7018,12 @@ class ConversationRouter(RouterInterface):
             return None
         reg = getattr(self, "_tools", None)
         names = reg.get_all_names() if reg is not None else []
+        bare_program = _BARE_PROGRAM_CAP_Q_RE.fullmatch(text)
+        if (bare_program and bare_program.group("program").lower()
+                not in _BARE_PROGRAM_CAP_GENERIC):
+            return self._answer_tool_capability(
+                "run_command", capability_registry.phrase("run_command"),
+                names, user_input, t0)
         for tool, rx, human in _TOOL_CAP_Q_SPECS:
             if not rx.search(text):
                 continue

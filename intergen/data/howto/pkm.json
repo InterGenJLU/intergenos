@@ -334,5 +334,18 @@
     "answer": "Check what the upgraded packages need:\n```\npkm restart-services --list\n```\nA kernel upgrade can require a reboot. Packages whose running services carry the login session can also require one: the system bus, logind, journal and display manager are not restarted by the automatic service-restart selection.\n\nFor running services that can be restarted without ending the session, use:\n```\nsudo pkm restart-services --all\n```\nFollow the reported restart or reboot classification. pkm does not restart every upgraded service during the upgrade itself.",
     "doc_source": "docs/users/package-management.md",
     "requires": []
+  },
+  {
+    "id": "pkm-why-administrator-rights",
+    "domain": "pkm",
+    "triggers": [
+      "why does pkm need sudo",
+      "why does pkm require sudo",
+      "why does pkm need root privileges",
+      "why are administrator rights needed for pkm"
+    ],
+    "answer": "Package installation, removal and upgrades change system files and the system package database, so those pkm operations need administrator (root) authorization. In your terminal, use sudo for those operations if your account is authorized. Read-only queries such as `pkm search <term>` and `pkm list installed` do not require sudo. Asking this question has not run a package command.",
+    "doc_source": "docs/users/package-management.md; pkm/cli.py",
+    "requires": []
   }
 ]
