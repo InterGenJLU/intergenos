@@ -11242,6 +11242,12 @@ class ConversationRouter(RouterInterface):
 
     def _action_place(self, tool_name: str, user_input: str) -> str | None:
         """The place of a table-built action, shared by the reply and builder."""
+        if tool_name == "run_command" and re.match(
+                r"^(?:run|execute|shell|\$)\s+", _without_courtesy(user_input).strip(),
+                re.IGNORECASE):
+            # A following question owns its place independently of the command.
+            user_input = re.split(RUN_CLAUSE_BOUNDARY, user_input, maxsplit=1,
+                                  flags=re.IGNORECASE)[0].strip()
         place = another_place_named(user_input)
         if place is None or _place_changes_the_question(place, None):
             return None
