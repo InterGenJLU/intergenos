@@ -6360,6 +6360,11 @@ class ConversationRouter(RouterInterface):
             return None
         from intergen.intents import without_a_local_place
         local = without_a_local_place(text)
+        if local != text and (_DA_DISK_USAGE_RE.search(text)
+                              or _DA_DISK_USAGE_FOLLOWUP_RE.fullmatch(text.strip())):
+            # The disk reader binds the complete scope, including an explicit
+            # machine and a follow-up's antecedent, before taking its reading.
+            local = text
         if local != text:
             if own_account_arm(local) is not None:
                 return None

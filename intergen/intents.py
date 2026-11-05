@@ -587,7 +587,15 @@ def without_a_local_place(text: str) -> str:
         return text
     phrase = found[0].split()
     before = text[:found[1]].rstrip()
-    if (phrase[0] == "of" or (len(phrase) == 2 and phrase[1] in _MACHINE_PARTS)
+    head = next((word for word in reversed(phrase[1:])
+                 if not word.replace(".", "").isdigit()), "")
+    # A local component, directory or network is the reading's scope, not
+    # filler naming the machine. Its consumer needs the original words.
+    scoped = (head in _MACHINE_PARTS
+              or head in {"network", "home", "downloads", "documents", "pictures",
+                          "music", "videos", "public", "templates"}
+              or head[:1] in ("/", "~"))
+    if (phrase[0] == "of" or scoped
             or re.search(r"\b(?:is|are)$", before, re.IGNORECASE)):
         return text
     return (text[:found[1]].rstrip() + text[found[2]:]).strip(" ,")
