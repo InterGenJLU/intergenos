@@ -370,7 +370,7 @@ _RESIDUAL_OFFER = (
     "whats teh wether liek tomrrow", "pollen count today", "is the air quality bad today",
     "whats the current 30 year mortgage rate", "who won best picture this year",
     "when does the new avatar movie come out", "what were last nights powerball numbers",
-    "when is thanksgiving this year", "somewhere good to eat around here",
+    "somewhere good to eat around here",
     "whats going on at the arena this weekend", "is taylor swift touring near me this year",
     "what's the best phone to buy right now", "weather in miami", "is it raining",
     "how's crypto doing", "who won the election", "IS IT GONNA BE HOT TODAY",
@@ -381,7 +381,7 @@ _RESIDUAL_OFFER = (
     "whats trending right now", "can i get a table at that steakhouse downtown tonight",
     "im flying to chicago friday whats the weather look like",
     "any good black friday deals on tvs", "whats the week looking like weather wise",
-    "when do the packers play next", "anything new today", "is target open on christmas",
+    "when do the packers play next", "is target open on christmas",
     "hey do u kno if its supposed to rain this evening cuz i wanna go for a run",
     "cheapest gas near me", "who's the ceo of twitter now", "how much does a tesla cost now",
     "whats the chance of rain today", "who delivers thai food to my area",
@@ -399,6 +399,8 @@ _RESIDUAL_WEBCAP = (
     "whats your ability to pull info from the web", "do u browse the internet",
 )
 _RESIDUAL_FREEFORM = (
+    # A calendar calculation and an unnamed topic do not establish a live datum.
+    "when is thanksgiving this year", "anything new today",
     "how far is the moon from earth", "whats the capital of australia",
     "how fast does light travel", "is the airpods pro worth it vs the regular ones",
     "whats the best noise cancelling headphones under 200", "whats 15 percent of 80",

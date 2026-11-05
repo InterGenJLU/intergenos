@@ -2111,6 +2111,93 @@ _MACHINE_STATE_RE = re.compile(
     r"hard\s+drive|ssd)\b|\bfree\s+up\s+(?:disk\s+|storage\s+)?space\b|"
     r"\b(?:disk|storage)\s+space\b|\bmemory\s+(?:is\s+)?(?:free|used|left)\b|"
     r"\bfree\s+memory\b|\bfull\s+again\b", re.IGNORECASE)
+
+_OFFER_KNOWLEDGE_RE = re.compile(
+    r"\b(?:chemical\s+symbol|meaning\s+of|definition\s+of|who\s+wrote|"
+    r"what\s+year|thanksgiving\s+this\s+year)\b", re.I)
+_OFFER_LOCAL_SUBJECT_RE = re.compile(
+    r"\bpackage\s+index\b|\b(?:driver|app|application)\s+(?:is\s+)?"
+    r"(?:loaded|installed|running|crashing)\b", re.I)
+_OFFER_TASK_RE = re.compile(
+    r"^(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
+    r"(?:write|rewrite|translate|explain|compose|draft|create|"
+    r"come\s+up\s+with)\b"
+    r"|^(?:give|show)\s+me\s+(?:a\s+|an\s+|the\s+)?"
+    r"(?:script|code|parts\s+list|wiring|poem|caption|story|essay|article)\b", re.I)
+_OFFER_TERSE_RE = re.compile(
+    r"(?:(?:the|current|latest|spot|local|live)\s+)*"
+    r"(?:dow(?:\s+jones)?|nasdaq|s\s*&\s*p|s\s+and\s+p|"
+    r"bitcoin|btc|ethereum|dogecoin|crypto|exchange\s+rate|forex|"
+    r"price\s+of|pollen\s+count|air\s+quality|news|headlines?|"
+    r"premier\s+league\s+standings|weather|forecast)\b[^.!?]*"
+    r"|reviews?\s+of\s+[^.!?]+"
+    r"|nearest\s+[^.!?]+"
+    r"|best\s+[^.!?]*\b20\d\d"
+    r"|(?:coffee\s+shops?|restaurants?|stores?|pharmacies)\s+"
+    r"(?:open|near\s+me|around\s+here)\b[^.!?]*"
+    r"|(?:gonna|going\s+to)\s+(?:clear\s+up|rain|snow)\b[^.!?]*",
+    re.I)
+_OFFER_PRICE_QUESTION_RE = re.compile(
+    r"\bhow\s+much\s+(?:does|do|is|are)\s+"
+    r"(?!(?:one|it|that|this|they|those|these)\b)[^?]+"
+    r"\b(?:cost|going\s+for|worth)\b"
+    r"|\bwhat\s+does\s+[^?]+\s+go\s+for\b"
+    r"|\bhow\s+much\s+is\s+(?:a|an|the)\s+[^?]+\s+these\s+days\b"
+    r"|\bwhat\s+is\s+(?:a|an)\s+[^?]+\s+and\s+how\s+much\s+"
+    r"does\s+(?:one|it)\s+(?:usually\s+)?cost\b", re.I)
+_OFFER_CONTEXTUAL_SUBJECT_RE = re.compile(
+    r"\b(?:raining|snowing)\b"
+    r"|\bwhats?\s+going\s+on\s+(?:at|in)\s+\S"
+    r"|\b(?:best|cheapest)\b[^?]*\b(?:to\s+buy|near\s+me|right\s+now)\b", re.I)
+# These matches say when or refer back; they do not identify an external datum.
+_OFFER_UNBOUND_CUES = frozenset({
+    "right now", "these days", "cost", "thanksgiving this year",
+    "whats going on", "what going on", "anything new", "anything going on",
+})
+
+
+def _asks_for_external_data(text: str) -> bool:
+    """Require a lookup question or a named terse lookup before making an offer.
+
+    A topic word in a writing task is not its subject. A time cue on a local
+    question is not an external subject either. Unresolved follow-ups stay on
+    the conversational route, where their earlier subject is available.
+    """
+    text = _STATE_LEAD_IN_RE.sub("", (text or "").strip())
+    text = re.sub(r"^ugh\s+", "", text, flags=re.I)
+    if (_STATE_RELAY_FRAME_RE.match(text) or _OFFER_TASK_RE.match(text)
+            or _OFFER_KNOWLEDGE_RE.search(text)
+            or _OFFER_LOCAL_SUBJECT_RE.search(text)):
+        return False
+    if re.match(r"^(?:how\s+about|what\s+about)\b", text, re.I):
+        return False
+    # Keep a conversational lead-in outside the question it introduces.
+    parts = re.split(
+        r",\s*(?=(?:what|when|where|how|which|who|is|are|will|does|do)\b)",
+        text, flags=re.I)
+    for part in parts:
+        question = _STATE_LEAD_IN_RE.sub("", part).strip()
+        question = re.sub(r"^wats\b", "whats", question, flags=re.I)
+        asks = (_asks_about_state(question)
+                or _OFFER_TERSE_RE.fullmatch(question.rstrip(" .!?"))
+                or _DA_EXTERNAL_SUBJECT_RE.fullmatch(question.rstrip(" .!?"))
+                or _DA_EXTERNAL_REQUEST_RE.match(question)
+                or re.match(r"^(?:convert\s+\d|summari[sz]e\s+)", question, re.I))
+        if not asks:
+            continue
+        if (_EXTERNAL_LIVE_SUBJECT_RE.search(question)
+                or _CURRENCY_CONVERT_RE.search(question)
+                or _OFFER_PRICE_QUESTION_RE.search(question)
+                or _OFFER_CONTEXTUAL_SUBJECT_RE.search(question)):
+            return True
+        if re.search(r"\banything\s+going\s+on\s+locally\b", question, re.I):
+            return True
+        if any(m.group(0).lower() not in _OFFER_UNBOUND_CUES
+               for m in _IMPLICIT_LIVE_RE.finditer(question)):
+            return True
+    return False
+
+
 _DATED_RE = re.compile(
     r"\b(?:in|of|during|back\s+in|the)\s+((?:1[89]|20)\d{2})\b", re.IGNORECASE)
 _YEAR_RE = re.compile(r"\b((?:1[89]|20)\d{2})\b")
@@ -6871,6 +6958,11 @@ class ConversationRouter(RouterInterface):
                            fail_outs_tested=_tested,
                            reason="a definitional market question with no "
                                   "value cue (_MARKET_VALUE_CUE_RE)")
+            return None
+        if not _asks_for_external_data(text):
+            glass.path_why(failed_out="_asks_for_external_data",
+                           fail_outs_tested=_tested,
+                           reason="no question for a named external datum")
             return None
         _subject = _first_named(text, (
             ("_EXTERNAL_LIVE_SUBJECT_RE", _EXTERNAL_LIVE_SUBJECT_RE),
