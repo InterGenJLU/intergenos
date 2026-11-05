@@ -1853,6 +1853,26 @@ def _request_fit_parts(question: str) -> "tuple[list[tuple[str, ...]], list[tupl
                                 and not _request_fit_words(word).intersection(
                                     _request_fit_words(" ".join(operations))))
                 return [objects or (key.split("_")[0],)], [operations]
+    plain = SemanticMatcher._normalize_input(
+        SemanticMatcher.set_aside_urgency_and_tone(query))
+    service = ConversationRouter._status_question_name(plain)
+    if service and not _is_referential_argument(service):
+        bare = service.casefold().removesuffix(".service")
+        # Read only the spelling here. The dispatch reader may ask the service
+        # manager about an ambiguous "check X"; answer acceptance does no I/O.
+        explicit = (ConversationRouter._STATUS_IS_RE.match(plain)
+                    or (plain.casefold().startswith("status")
+                        and ConversationRouter._STATUS_OF_RE.match(plain)))
+        if (explicit or bare in ConversationRouter._KNOWN_SERVICES
+                or service.casefold().endswith(".service")):
+            canonical = _SERVICE_ALIASES.get(bare, bare)
+            names = {bare, canonical}
+            names.update(alias for alias, target in _SERVICE_ALIASES.items()
+                         if target == canonical)
+            names.update(name + ".service" for name in tuple(names))
+            return [tuple(sorted(names))], [
+                ("read", "reading", "check", "status", "state", "running",
+                 "active", "inactive", "enabled", "disabled", "stopped")]
     if tools and re.search(r"\b(?:help|options?|documentation)\b", query, re.I):
         return [(tool,) for tool in tools], [_REQUEST_FIT_OPERATION_WORDS["help"]]
     invocations = _iter_invocations(query)

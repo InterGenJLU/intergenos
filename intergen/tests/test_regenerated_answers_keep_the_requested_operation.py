@@ -202,6 +202,70 @@ class RegeneratedAnswerFitTests(unittest.TestCase):
                     self.assertEqual(out, answer)
                     r._llm.chat.assert_not_called()
 
+    def test_service_status_regenerations_keep_the_service_and_reading(self):
+        for question in ("check nginx immediately", "Is nginx running?",
+                         "status of nginx", "production is DOWN, check nginx immediately"):
+            for function, marker in SITES:
+                for answer, accepted in (
+                        ("Bananas are yellow.", False),
+                        ("Nginx is a service.", False),
+                        ("Nginx is the service name.", False),
+                        ("SSH status needs a reading.", False),
+                        ("Nginx status needs a reading.", True),
+                        ("The nginx.service status needs a reading.", True)):
+                    with self.subTest(question=question, function=function, answer=answer):
+                        self.assertEqual(regenerate(self.router, function, marker,
+                            question, answer) == answer, accepted)
+
+    def test_service_names_keep_aliases_and_unit_suffixes(self):
+        for question, answer in (
+                ("Is SSH running?", "The sshd.service status needs a reading."),
+                ("status of sshd.service", "The SSH status needs a reading."),
+                ("check example-worker.service", "The example-worker status needs a reading."),
+                ("status of example-worker", "The example-worker.service status needs a reading."),
+                ("Is example-worker running?", "The example-worker status needs a reading.")):
+            with self.subTest(question=question, answer=answer):
+                self.assertEqual(regenerate(self.router,
+                    "_regenerate_with_capability_grounding", "forge frobnicate",
+                    question, answer), answer)
+                self.assertIsNone(regenerate(self.router,
+                    "_regenerate_with_capability_grounding", "forge frobnicate",
+                    question, "The nginx status needs a reading."))
+
+    def test_service_fit_does_not_read_the_service_manager(self):
+        from intergen.router import ConversationRouter, _request_fit_parts
+        with mock.patch.object(ConversationRouter, "_read_service_unit",
+                               side_effect=AssertionError("no manager read")):
+            for question in ("check nginx", "status of example-worker",
+                             "check example-worker.service", "is ssh running?"):
+                with self.subTest(question=question):
+                    self.assertIsNotNone(_request_fit_parts(question))
+            for question in ("check email", "check example-worker", "is it running?",
+                             "status of that", "check it"):
+                with self.subTest(question=question):
+                    self.assertIsNone(_request_fit_parts(question))
+
+    def test_service_status_keeps_client_errors_and_clean_drafts(self):
+        question = "check nginx immediately"
+        error = "The model server stopped before it could answer."
+        for function, marker in SITES:
+            with self.subTest(function=function):
+                self.assertEqual(regenerate(self.router, function, marker,
+                    question, error, code_owned="model_server_down"), error)
+        for surface in ("console", "browser"):
+            with self.subTest(surface=surface):
+                r = self.router
+                r._current_query_type = r._classify_query_type(question)
+                r._llm.chat = mock.Mock(side_effect=AssertionError("no regeneration"))
+                answer = "Bananas are yellow."
+                if surface == "console":
+                    out, _ = r._screen_model_answer(answer, _turn(user=question),
+                        source="llm_freeform", fallbacks=[])
+                else:
+                    out = _web_turn(r, answer, user=question)[0]["full_response"]
+                self.assertEqual(out, answer)
+                r._llm.chat.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
