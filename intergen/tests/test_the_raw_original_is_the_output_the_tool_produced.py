@@ -58,7 +58,7 @@ class _LLM:
         yield self._call
 
     def continue_after_tool_call(self, messages, call, output, success=True,
-                                 executed=True):
+                                 executed=True, answer_question=False):
         return _Synthesis(SUMMARY)
 
     def build_system_messages(self, query_type="general", with_tools=True):
