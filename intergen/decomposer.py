@@ -560,7 +560,7 @@ def split_compound(query: str) -> list[str]:
         part = re.sub(r"^(?:and|also|then|first|finally)\s+", "", part,
                       flags=re.IGNORECASE).strip()
         if part:
-            cleaned.append(part)
+            cleaned.extend(own_account_compound_parts(part) or [part])
 
     return cleaned if len(cleaned) > 1 else [query]
 

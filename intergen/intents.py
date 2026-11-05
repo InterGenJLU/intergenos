@@ -331,23 +331,29 @@ def own_account_arm(text: str) -> tuple[str, str | None] | None:
 # is answered by its arm through the decomposer's split. A compound with a
 # part no arm reads ("and my IP address", "and why") is no such compound, and
 # goes on as before.
-_OWN_ACCOUNT_JOIN = r"\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*"
+_OWN_ACCOUNT_JOIN = (r"\s*,\s*(?:and\s+)?|\s+(?:and|or)\s+|\s*&\s*"
+                     r"|\?\s+(?:and\s+)?")
 _OWN_ACCOUNT_SHAPES = "|".join(
     shape for _arm, shapes in OWN_ACCOUNT_ARMS for shape in shapes
 ).replace("(?P<group_name>", "(?:")
 # The words each arm reads after "my", from the arms' own shapes, and a group
 # named as the named_group arm names one.
-_OWN_ACCOUNT_AFTER_MY = "|".join(dict.fromkeys(
-    shape[shape.index(r"my\s+"):]
-    for _arm, shapes in OWN_ACCOUNT_ARMS for shape in shapes if r"my\s+" in shape))
+_OWN_ACCOUNT_OBJECTS = "|".join(dict.fromkeys(
+    shape[shape.index(r"my\s+") + len(r"my\s+"):]
+    for _arm, shapes in OWN_ACCOUNT_ARMS for shape in shapes if r"my\s+" in shape)) + "|name"
+_OWN_ACCOUNT_SHORT_FRAME = (
+    r"(?:what(?:'s|\s+(?:is|are))|where(?:'s|\s+is)|give\s+me|show(?:\s+me)?|tell\s+me)")
+_OWN_ACCOUNT_FIRST = (r"(?:" + _OWN_ACCOUNT_SHAPES + r"|(?:"
+                      + _OWN_ACCOUNT_SHORT_FRAME + r"\s+)?my\s+(?:"
+                      + _OWN_ACCOUNT_OBJECTS + r"))")
 _OWN_ACCOUNT_GROUP_NAMED = r"(?:the\s+)?(?!" + _NOT_A_GROUP_NAME + r")[\w.-]+\s+group"
 
 
 def _own_account_compound_pattern(place: str = "") -> str:
     when = r"(?:\s+(?:" + _words_pattern(OWN_ACCOUNT_WHEN) + r"))*"
-    part = (r"(?:" + _OWN_ACCOUNT_SHAPES + r"|" + _OWN_ACCOUNT_AFTER_MY
+    part = (r"(?:" + _OWN_ACCOUNT_FIRST + r"|(?:my\s+)?(?:" + _OWN_ACCOUNT_OBJECTS + r")"
             + r"|" + _OWN_ACCOUNT_GROUP_NAMED + r")" + when)
-    return (r"^\s*" + _own_account_lead() + r"(?P<first>(?:" + _OWN_ACCOUNT_SHAPES
+    return (r"^\s*" + _own_account_lead() + r"(?P<first>(?:" + _OWN_ACCOUNT_FIRST
             + r")" + when + r")"
             r"(?P<rest>(?:(?:" + _OWN_ACCOUNT_JOIN + r")" + part + r"){1,7})" + place
             + r"(?P<closing>(?:\s*,?\s+(?:" + _own_account_closing() + r"))*)\s*,?\s*[?.!]*\s*$")
@@ -365,6 +371,26 @@ def names_own_account_facts(text: str) -> bool:
     return own_account_compound_parts(text) is not None
 
 
+def _account_part_question(part: str, frame: str = "", group_frame: str = "") -> str | None:
+    """Restore only an account fact the same arm reader can answer."""
+    if own_account_arm(part) is not None:
+        return part
+    if group_frame:
+        candidate = group_frame + re.sub(r"^the\s+", "", part, flags=re.IGNORECASE)
+        if own_account_arm(candidate) is not None:
+            return candidate
+    subject = re.sub(r"^" + _OWN_ACCOUNT_SHORT_FRAME + r"\s+", "", part,
+                     flags=re.IGNORECASE)
+    if not re.match(r"my\s+", subject, re.IGNORECASE):
+        subject = "my " + subject
+    subject = re.sub(r"^my\s+name\b", "my username", subject, flags=re.IGNORECASE)
+    for prefix in dict.fromkeys((frame, "what is ", "what are ", "where is ", "show me ")):
+        candidate = prefix + subject
+        if own_account_arm(candidate) is not None:
+            return candidate
+    return None
+
+
 def own_account_compound_parts(text: str) -> list[str] | None:
     """The arms' own sentences of a question about two or more of the arms'
     facts, in the order asked, or None when a part is one no arm closes on as
@@ -372,19 +398,18 @@ def own_account_compound_parts(text: str) -> list[str] | None:
     m = _OWN_ACCOUNT_COMPOUND_RE.search(text or "")
     if m is None:
         return None
-    first = m.group("first")
+    first = _account_part_question(m.group("first"))
+    if first is None:
+        return None
     frame = re.match(r"(.*?\b)my\s", first, re.IGNORECASE)
     named = own_account_arm(first)
     group_frame = (first[:first.lower().rindex(named[1].lower())]
                    if named is not None and named[0] == "named_group" else None)
     parts = [first]
     for part in re.split(_OWN_ACCOUNT_JOIN, m.group("rest"), flags=re.IGNORECASE)[1:]:
-        if own_account_arm(part) is None:
-            if frame is not None and re.match(r"my\s", part, re.IGNORECASE):
-                part = frame.group(1) + part
-            elif group_frame is not None:
-                part = group_frame + re.sub(r"^the\s+", "", part, flags=re.IGNORECASE)
-        if own_account_arm(part) is None:
+        part = _account_part_question(part, frame.group(1) if frame else "",
+                                      group_frame or "")
+        if part is None:
             return None
         parts.append(part)
     closing = m.group("closing")
