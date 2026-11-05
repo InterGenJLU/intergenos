@@ -620,8 +620,8 @@ def _phrase_names_this_machine(phrase: list[str]) -> bool:
     if (head in _LOCAL_CONTEXT_WORDS
             or head == socket.gethostname().lower()
             or _is_local_interface(head)):
-        return len(phrase) == 1 or (len(phrase) == 2
-                                    and phrase[0] in _MACHINE_DETERMINERS)
+        return len(phrase) == 1 or (len(phrase) == 2 and (phrase[0] in _MACHINE_DETERMINERS
+                                                          or phrase[0] == "interface"))
     return (head in _MACHINES and phrase[0] in _MACHINE_DETERMINERS
             and (len(phrase) == 2 or (len(phrase) == 3
                                      and phrase[1] in _LOCAL_MACHINE_ADJECTIVES)))

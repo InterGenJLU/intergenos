@@ -447,7 +447,7 @@ _SHOPPING_COMPARISON_RE = re.compile(
     re.IGNORECASE)
 
 
-def _parse_internal_ip(ifconfig_output: str, *, v6: bool) -> str | None:
+def _parse_internal_ip(ifconfig_output: str, *, v6: bool, loopback: bool = False) -> str | None:
     """Internal address from ifconfig output. v4: the `inet`/`inet addr:` line,
     EXCLUDING loopback 127.0.0.1. v6: a GLOBAL `inet6` address, EXCLUDING fe80::
     link-local and ::1 loopback (so the auto IPv4 answer never leaks a SLAAC v6).
@@ -459,7 +459,8 @@ def _parse_internal_ip(ifconfig_output: str, *, v6: bool) -> str | None:
                 return a
         return None
     for a in re.findall(r"inet\b\s+(?:addr:)?(\d+\.\d+\.\d+\.\d+)", ifconfig_output):
-        if a != "127.0.0.1":
+        # A question that names the loopback interface asks for its address.
+        if a != "127.0.0.1" or loopback:
             return a
     return None
 
@@ -8708,13 +8709,20 @@ class ConversationRouter(RouterInterface):
         lookup still returns the internal answer, never a hang or opaque error."""
         from intergen.intents import _place_phrase, _is_local_interface
         place = _place_phrase(user_input)
-        interface = place[0].split()[-1] if place else ""
+        # The interface the question names, wherever it stands in its phrase
+        # ("on the wlp11s0 interface", "on interface wlp11s0") or leading the
+        # question ("wlp11s0 ip address"). A public address belongs to no
+        # interface: it is the general answer's to read.
+        words = place[0].split()[1:] if place else user_input.split()[:1]
+        interface = next((w for w in words if _is_local_interface(w)), "")
+        if re.search(r"\b(?:public|external)\b", user_input, re.I):
+            interface = ""
         output = self._run_fixed_command("/usr/sbin/ifconfig") or ""
-        if interface and _is_local_interface(interface):
+        if interface:
             blocks = re.split(r"(?m)(?=^\S)", output)
             scoped = "".join(block for block in blocks if re.match(
                 re.escape(interface) + r"(?::|\s)", block, re.I))
-            internal = _parse_internal_ip(scoped, v6=False)
+            internal = _parse_internal_ip(scoped, v6=False, loopback=True)
             text = (f"IPv4 on {interface} is {internal}." if internal else
                     f"No IPv4 address was reported for {interface}.")
             result = RouteResult(text=text, source="ip_answer", handled=True,
