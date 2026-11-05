@@ -9766,7 +9766,23 @@ class ConversationRouter(RouterInterface):
                 context = phrase[0]
         asked = (without_another_place(normalized) or normalized) if place else normalized
         strong = not (prior and not orientation)
-        entry, score = self._howto.retrieve(asked, strong=strong)
+        parts = (_request_fit_parts(normalized) if prior and not orientation else None)
+        operations = parts[1] if parts is not None else []
+
+        def covers_operation(candidate):
+            words = _request_fit_words(candidate.answer + " " + " ".join(candidate.triggers))
+            for names in operations:
+                # A lone procedure verb may be an ordinary alias of an
+                # existing operation group (use/run, configure/change).
+                if len(names) == 1:
+                    names = next((group for group in _REQUEST_FIT_OPERATION_WORDS.values()
+                                  if names[0] in group), names)
+                if not words.intersection(_request_fit_words(" ".join(names))):
+                    return False
+            return True
+
+        _accept = {"accept": covers_operation} if operations else {}
+        entry, score = self._howto.retrieve(asked, strong=strong, **_accept)
         # A how-to whose closing phrase names no machine but the program it is
         # asked inside ("in a shell script", "from the terminal";
         # intents.names_a_program_context) keeps its subject: "how do I use
@@ -9791,11 +9807,11 @@ class ConversationRouter(RouterInterface):
         if subject and set(re.findall(r"[\w-]+", subject.lower())) & _PROGRAM_CONTEXT_WORDS:
             subject = None
         if subject:
-            s_entry, s_score = self._howto.retrieve(subject, strong=strong)
+            s_entry, s_score = self._howto.retrieve(subject, strong=strong, **_accept)
             if s_entry is not None and (entry is None or s_score >= score):
                 entry, score, asked = s_entry, s_score, subject
             else:
-                entry, score = self._howto.retrieve(asked, strong=strong)
+                entry, score = self._howto.retrieve(asked, strong=strong, **_accept)
         # What the corpus weighed is the note its retrieve() left for this
         # query; a corpus that left none is said to.
         glass.path_entry("retrieval", **{

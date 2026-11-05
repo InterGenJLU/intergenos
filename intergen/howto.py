@@ -466,7 +466,9 @@ class HowtoCorpus:
         return all(self._reference.is_installed(t) for t in entry.requires)
 
     def retrieve(self, query: str, *, threshold: float | None = None,
-                 strong: bool = False) -> "tuple[HowtoEntry | None, float]":
+                 strong: bool = False,
+                 accept: "Callable[[HowtoEntry], bool] | None" = None
+                 ) -> "tuple[HowtoEntry | None, float]":
         """Return the best-matching curated entry + its score, or ``(None, 0.0)``.
 
         Uses embedding cosine when the index is built, else a deterministic
@@ -485,6 +487,9 @@ class HowtoCorpus:
         own floor on a known path (the calibration harness passes 0.0 to read raw
         scores).
 
+        ``accept`` reads whether a candidate covers the requested procedure.
+        It filters candidates before ranking without changing their scores.
+
         While a turn's decision path is collecting, what the retrieval weighed —
         the path that scored, the floor applied, the best candidates with their
         scores, why the winner was or was not admitted — is left as a note for
@@ -492,13 +497,15 @@ class HowtoCorpus:
         read from the same pass that decides the entry and decides nothing.
         """
         explain: "dict | None" = {} if glass.path_active() else None
-        entry, score = self._retrieve(query, threshold, strong, explain)
+        entry, score = self._retrieve(query, threshold, strong, explain, accept=accept)
         if explain is not None:
             glass.path_note("retrieval", store="howto", query=query, **explain)
         return entry, score
 
     def _retrieve(self, query: str, threshold: float | None, strong: bool,
-                  explain: "dict | None") -> "tuple[HowtoEntry | None, float]":
+                  explain: "dict | None", *,
+                  accept: "Callable[[HowtoEntry], bool] | None" = None
+                  ) -> "tuple[HowtoEntry | None, float]":
         query = (query or "").strip()
         if not query or not self._entries:
             if explain is not None:
@@ -506,9 +513,11 @@ class HowtoCorpus:
                                      else "no curated entry is loaded")
             return None, 0.0
         if self._embeddings is not None:
-            entry, score, keyword_path = self._retrieve_embedding(query, explain)
+            entry, score, keyword_path = self._retrieve_embedding(
+                query, explain, **({"accept": accept} if accept is not None else {}))
         else:
-            entry, score = self._retrieve_keyword(query, explain)
+            entry, score = self._retrieve_keyword(
+                query, explain, **({"accept": accept} if accept is not None else {}))
             keyword_path = True
         if threshold is not None:
             thr = threshold
@@ -526,6 +535,10 @@ class HowtoCorpus:
                     "no entry matched" if entry is None
                     else "the best score is below the threshold" if score < thr
                     else "the best entry needs a command that is not installed"))
+            return None, score
+        if accept is not None and not accept(entry):
+            if explain is not None:
+                explain["reason"] = "the entry does not cover the requested operation"
             return None, score
         strong_floor = KEYWORD_STRONG_THRESHOLD if keyword_path else STRONG_THRESHOLD
         if score < strong_floor and not _shares_subject(query, entry):
@@ -562,7 +575,8 @@ class HowtoCorpus:
                 break
         return out
 
-    def _retrieve_embedding(self, query: str, explain: "dict | None" = None
+    def _retrieve_embedding(self, query: str, explain: "dict | None" = None, *,
+                            accept: "Callable[[HowtoEntry], bool] | None" = None
                             ) -> "tuple[HowtoEntry | None, float, bool]":
         """The embedding match, plus whether the score actually came from the
         KEYWORD fallback — the caller needs that to pick a floor on the right
@@ -572,26 +586,37 @@ class HowtoCorpus:
             # Embedding server went away after index build — fall back this turn.
             if explain is not None:
                 explain["backend"] = "keyword (the embedder returned nothing)"
-            return (*self._retrieve_keyword(query, explain), True)
+            return (*self._retrieve_keyword(
+                query, explain, **({"accept": accept} if accept is not None else {})), True)
         try:
             np = _np()
             q = np.asarray(vectors, dtype=np.float32)[0]
         except (ValueError, TypeError):
             if explain is not None:
                 explain["backend"] = "keyword (the embedding was unreadable)"
-            return (*self._retrieve_keyword(query, explain), True)
+            return (*self._retrieve_keyword(
+                query, explain, **({"accept": accept} if accept is not None else {})), True)
         np = _np()
         mat = self._embeddings
         dot = mat @ q
         sims = dot / (np.linalg.norm(mat, axis=1) * np.linalg.norm(q) + 1e-8)
-        best_trig = int(np.argmax(sims))
+        allowed = {i for i, entry in enumerate(self._entries)
+                   if accept is None or accept(entry)}
+        scored = [(float(score), i) for i, score in enumerate(sims)
+                  if self._trigger_owner[i] in allowed]
         if explain is not None:
-            explain["candidates"] = self._candidates(
-                [(float(s), i) for i, s in enumerate(sims)])
+            explain["candidates"] = self._candidates(scored)
+            if accept is not None:
+                explain["request_fit_rejected"] = [entry.id for i, entry in enumerate(self._entries)
+                                                    if i not in allowed]
+        if not scored:
+            return None, 0.0, False
+        _, best_trig = max(scored, key=lambda pair: pair[0])
         return (self._entries[self._trigger_owner[best_trig]],
                 float(sims[best_trig]), False)
 
-    def _retrieve_keyword(self, query: str, explain: "dict | None" = None
+    def _retrieve_keyword(self, query: str, explain: "dict | None" = None, *,
+                          accept: "Callable[[HowtoEntry], bool] | None" = None
                           ) -> "tuple[HowtoEntry | None, float]":
         """Deterministic fallback, two measured conditions (see the floors above).
 
@@ -621,9 +646,14 @@ class HowtoCorpus:
         best_score = 0.0
         best_width = 0
         scored: "list[tuple[float, int]]" = []
+        allowed = {i for i, entry in enumerate(self._entries)
+                   if accept is None or accept(entry)}
+        if explain is not None and accept is not None:
+            explain["request_fit_rejected"] = [entry.id for i, entry in enumerate(self._entries)
+                                                if i not in allowed]
         for i, (t_words, owner) in enumerate(zip(self._trigger_words,
                                                  self._trigger_owner)):
-            if not t_words:
+            if not t_words or owner not in allowed:
                 continue
             overlap = len(q_words & t_words)
             if not overlap:
