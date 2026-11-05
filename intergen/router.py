@@ -2120,10 +2120,10 @@ _OFFER_LOCAL_SUBJECT_RE = re.compile(
     r"(?:loaded|installed|running|crashing)\b", re.I)
 _OFFER_TASK_RE = re.compile(
     r"^(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
-    r"(?:write|rewrite|translate|explain|compose|draft|create|"
+    r"(?:(?:write|rewrite|translate|explain|compose|draft|create|"
     r"come\s+up\s+with)\b"
-    r"|^(?:give|show)\s+me\s+(?:a\s+|an\s+|the\s+)?"
-    r"(?:script|code|parts\s+list|wiring|poem|caption|story|essay|article)\b", re.I)
+    r"|(?:give|show|tell)\s+me\s+(?:a\s+|an\s+|the\s+)?"
+    r"(?:script|code|parts\s+list|wiring|poem|caption|story|essay|article)\b)", re.I)
 _OFFER_TERSE_RE = re.compile(
     r"(?:(?:the|current|latest|spot|local|live)\s+)*"
     r"(?:dow(?:\s+jones)?|nasdaq|s\s*&\s*p|s\s+and\s+p|"

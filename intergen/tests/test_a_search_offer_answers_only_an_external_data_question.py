@@ -184,3 +184,17 @@ def test_an_unresolved_followup_keeps_its_context_for_the_model(prior, text):
     answer = router.route(text)
     assert answer.source != 'current_data_offer'
     assert any(m.content == prior for m in router._conv.history)
+
+
+@pytest.mark.parametrize('locked', (True, False))
+@pytest.mark.parametrize('prefix', ('', 'please ', 'could you ', 'can you ', 'would you please '))
+@pytest.mark.parametrize('task', (
+    'give me a poem about gold prices',
+    'show me a script that summarizes traffic data',
+    'tell me a story about the weather',
+))
+def test_a_polite_authoring_request_keeps_its_task(locked, prefix, task):
+    router, search, model = _router(locked)
+    assert router._try_current_data_offer(prefix + task, 0) is None
+    assert router._conv.pending_search_offer is None
+    assert search.ran == []
