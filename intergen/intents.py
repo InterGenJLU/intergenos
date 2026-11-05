@@ -214,6 +214,12 @@ def _own_account_lead() -> str:
     return r"(?:(?:" + _words_pattern(OWN_ACCOUNT_LEADS) + r")\s*[,:]?\s+){0,2}"
 
 
+# The closing phrases a question carries, at most: a bounded repetition, so a
+# sentence that repeats a closing and then fails to close is refused in time
+# linear in its length, never by trying every way to split the repeats.
+_CLOSINGS_AT_MOST = 4
+
+
 def _own_account_closing(qualifiers=_ACCOUNT_QUALIFIERS) -> str:
     machine = "|".join(_THIS_MACHINE_WORDS)
     local = _words_pattern(_LOCAL_MACHINE_ADJECTIVES)
@@ -239,7 +245,7 @@ def _own_account_pattern(place: str = "") -> str:
             elif arm == "shell" and r"my\s+" not in shape:
                 qualifiers = ("without a password", "at home")
             variants.append(r"(?:" + shape + r")" + place
-                            + r"(?:\s*,?\s+(?:" + _own_account_closing(qualifiers) + r"))*")
+                            + r"(?:\s*,?\s+(?:" + _own_account_closing(qualifiers) + r")){0,%d}" % _CLOSINGS_AT_MOST)
         arms.append(f"(?P<{arm}>" + "|".join(variants) + ")")
     return (r"^\s*" + _own_account_lead() + "(?:" + "|".join(arms)
             + r")\s*,?\s*[?.!]*\s*$")
@@ -370,13 +376,13 @@ _OWN_ACCOUNT_GROUP_NAMED = r"(?:the\s+)?(?!" + _NOT_A_GROUP_NAME + r")[\w.-]+\s+
 
 
 def _own_account_compound_pattern(place: str = "") -> str:
-    when = r"(?:\s+(?:" + _words_pattern(OWN_ACCOUNT_WHEN) + r"))*"
+    when = r"(?:\s+(?:" + _words_pattern(OWN_ACCOUNT_WHEN) + r")){0,%d}" % _CLOSINGS_AT_MOST
     part = (r"(?:" + _OWN_ACCOUNT_FIRST + r"|(?:my\s+)?(?:" + _OWN_ACCOUNT_OBJECTS + r")"
             + r"|" + _OWN_ACCOUNT_GROUP_NAMED + r")" + when)
     return (r"^\s*" + _own_account_lead() + r"(?P<first>(?:" + _OWN_ACCOUNT_FIRST
             + r")" + when + r")"
             r"(?P<rest>(?:(?:" + _OWN_ACCOUNT_JOIN + r")" + part + r"){1,7})" + place
-            + r"(?P<closing>(?:\s*,?\s+(?:" + _own_account_closing() + r"))*)\s*,?\s*[?.!]*\s*$")
+            + r"(?P<closing>(?:\s*,?\s+(?:" + _own_account_closing() + r")){0,%d})\s*,?\s*[?.!]*\s*$" % _CLOSINGS_AT_MOST)
 
 
 _OWN_ACCOUNT_COMPOUND_RE = re.compile(_own_account_compound_pattern(), re.IGNORECASE)

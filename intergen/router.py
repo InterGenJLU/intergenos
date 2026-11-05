@@ -3565,10 +3565,16 @@ def _zone_named(words: str) -> "tuple[str, str, int] | None":
     return None
 
 
+# Zone names that are ordinary English words: the word alone ("reunion date?")
+# is not an unambiguous request for the zone's clock; its full name or its
+# zone name still is.
+_COMMON_WORD_ZONES = frozenset({"reunion", "resolute", "center", "troll"})
+
+
 def _short_clock_place(words: str) -> bool:
     """A short clock ask names a table place, including its geographic qualifier."""
     named = _zone_named(words)
-    if named is None:
+    if named is None or _place_key(words) in _COMMON_WORD_ZONES:
         return False
     zone = named[0]
     key = _place_key(words)
@@ -3639,24 +3645,55 @@ def _general_reading_question(text: str) -> bool:
     """A reading's name inside a definition or another subject is not a value ask."""
     text = SemanticMatcher._normalize_input(text).lower().strip(" ,?.!")
     noun = _LOCAL_READING_NOUN
-    if (re.search(r"\b(?:date|time)\s+(?:of|for)\b", text)
-            and not re.search(r"\b(?:today|current|my)\b|\btime\s+of\s+day\b", text)):
+    from intergen.intents import _phrase_names_this_machine
+    timed = re.search(r"\b(?:date|time)\s+(?:of|for)\s+(.+)$", text)
+    if (timed and not re.search(r"\b(?:today|current|my)\b|\btime\s+of\s+day\b", text)
+            and not _a_clock_place(timed.group(1))):
+        # "the date of the election" asks about an event; "the time for
+        # paris" and "the date for that server" name a clock's place.
         return True
     if not re.search(r"\b" + noun + r"\b", text):
         return False
-    if re.search(r"\b(?:how\s+(?:does|do)\s+.+?\s+work|what\s+does\s+.+?\s+mean)\b", text):
+    # Each gap is a bounded run of words: nested lazy gaps tried every split
+    # of a long sentence ("how much memory does" two hundred times).
+    gap = r"(?:\S+\s+){1,8}?"
+    if re.search(r"\b(?:how\s+(?:does|do)\s+" + gap + r"work|what\s+does\s+" + gap + r"mean)\b", text):
         return True
-    quantity = re.search(r"\bhow\s+(?:much|many)\s+.+?\s+does\s+(.+?)\s+(need|have)\b", text)
+    quantity = re.search(r"\bhow\s+(?:much|many)\s+" + gap + r"does\s+(" + gap + r")(need|have)\b", text)
     if quantity:
-        from intergen.intents import _phrase_names_this_machine
+        subject = quantity.group(1).split()
+        # "how much ram does it have?" asks of the machine the conversation is on.
         return (quantity.group(2) == "need"
-                or not _phrase_names_this_machine(quantity.group(1).split()))
-    if re.match(r"what(?:'s|\s+is)\s+(?:an?\s+)?" + noun + r"(?:$|\s+(?:in|on)\b)", text):
+                or not (subject == ["it"] or _phrase_names_this_machine(subject)))
+    defined = re.match(r"what(?:'s|\s+is)\s+(an?\s+)?" + noun + r"(?:$|\s+(?:in|on)\s+(.+)$)", text)
+    if defined and (defined.group(1) or (defined.group(2) is not None
+                                         and not _names_this_machine_itself(defined.group(2).split()))):
+        # "what is a kernel?" and "what is ip address in linux?" define;
+        # "what's uptime?" and "what is ip address on this machine?" read.
         return True
     if (re.search(r"\b(?:of|for|in)\s+an?\s+", text)
             and not re.search(r"\bmy\b|\bdo\s+i\s+have\b|\bam\s+i\s+running\b", text)):
         return True
     return bool(re.search(r"\bip(?:\s+address)?\s+(?:of|for)\s+localhost\b", text))
+
+
+def _names_this_machine_itself(words: list[str]) -> bool:
+    """"this machine", "my computer", "here": this machine by a machine's own
+    word, never a context on it ("in linux", "in bash")."""
+    from intergen.intents import (_DEMONSTRATIVE_MACHINE_WORDS, _phrase_head,
+                                  _phrase_names_this_machine)
+    return bool(words) and _phrase_names_this_machine(words) and (
+        words == ["here"] or _phrase_head(words) in _DEMONSTRATIVE_MACHINE_WORDS)
+
+
+def _a_clock_place(words: str) -> bool:
+    """Whether the words after "time for" or "date of" name a clock's place: a
+    zone (by the short clock reader, so "easter" stays the holiday), a
+    machine, this machine, the person, or today."""
+    from intergen.intents import _phrase_names_this_machine
+    split = words.split()
+    return (_short_clock_place(words) or "today" in split or split == ["me"]
+            or names_another_machine(words) or _phrase_names_this_machine(split))
 
 
 def _place_changes_the_question(place: str, clock: str | None, subject: str = "") -> bool:

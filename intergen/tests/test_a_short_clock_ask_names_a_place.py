@@ -7,7 +7,8 @@ from intergen.tests.test_a_declined_foreign_object_is_answered_by_the_code impor
 
 
 @pytest.mark.parametrize('question', ('easter date?', 'christmas date?', 'wake time?',
-    'pacific time?', 'eastern time?', 'central time?', 'zulu time?'))
+    'pacific time?', 'eastern time?', 'central time?', 'zulu time?',
+    'reunion date?', 'resolute date?', 'center date?', 'troll date?'))
 def test_a_missing_or_ambiguous_place_goes_to_the_model(question):
     case = _Elsewhere()
     result = case._asked_once(question)
@@ -16,11 +17,16 @@ def test_a_missing_or_ambiguous_place_goes_to_the_model(question):
     assert intents.another_place_named(question) is None
 
 
-@pytest.mark.parametrize('question', ('Tokyo time?', 'Paris date?', 'Japan time?',
-    'Christmas Island time?', 'Pacific/Easter date?', 'UTC time?'))
+# The zone each question names: the grader reads that zone, never any zone.
+NAMED = {'Tokyo time?': 'Asia/Tokyo', 'Paris date?': 'Europe/Paris', 'Japan time?': 'Asia/Tokyo',
+         'Christmas Island time?': 'Indian/Christmas', 'Pacific/Easter date?': 'Pacific/Easter',
+         'UTC time?': 'UTC'}
+
+
+@pytest.mark.parametrize('question', tuple(NAMED))
 def test_a_named_place_keeps_its_zone(question):
     case = _Elsewhere()
     result = case._asked_once(question)
     assert case.dispatched, result.text
     assert not case.asked
-    assert 'TZ=' in case.dispatched[0][1]['command']
+    assert case.dispatched[0][1]['command'].split()[1] == 'TZ=' + NAMED[question], case.dispatched

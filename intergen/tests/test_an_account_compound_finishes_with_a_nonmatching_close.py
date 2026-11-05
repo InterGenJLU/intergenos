@@ -30,7 +30,37 @@ print(json.dumps({"seconds": time.perf_counter() - started}))
         [sys.executable, "-B", "-c", script, str(parts)],
         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=2,
         check=True)
-    assert json.loads(result.stdout)["seconds"] < 0.25
+    # One second: far above the bounded reader's time on any machine, far
+    # below the unbounded reader's.
+    assert json.loads(result.stdout)["seconds"] < 1.0
+
+
+_TIMED = """
+import json, sys, time
+from intergen import intents
+from intergen.router import _general_reading_question
+kind, count = sys.argv[1], int(sys.argv[2])
+if kind == "closing":
+    question = "what is my shell and my uid " + "on this machine " * count + "banana"
+    readers = (intents.own_account_arm, intents.own_account_compound_parts, intents.another_place_named)
+else:
+    question = "how much memory does " * count
+    readers = (_general_reading_question,)
+started = time.perf_counter()
+for reader in readers:
+    reader(question)
+print(json.dumps({"seconds": time.perf_counter() - started}))
+"""
+
+
+@pytest.mark.parametrize("kind,count", (("closing", 28), ("closing", 50),
+                                        ("reading", 200), ("reading", 1000)))
+def test_a_repeated_phrase_is_read_in_bounded_time(kind, count):
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", _TIMED, kind, str(count)],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5,
+        check=True)
+    assert json.loads(result.stdout)["seconds"] < 1.0
 
 
 def test_a_five_part_question_still_closes():
