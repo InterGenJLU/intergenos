@@ -413,6 +413,8 @@ _IP_DEFINITIONAL_LEADIN = re.compile(
 
 
 def _is_ip_query(user_input: str) -> bool:
+    if _general_reading_question(user_input):
+        return False
     if _IP_HOWTO_LEADIN.search(user_input):
         return False
     if _IP_DEFINITIONAL_LEADIN.search(user_input):
@@ -3608,6 +3610,28 @@ def _whole_read_question(text: str) -> bool:
     return any(p.fullmatch(text) for p in detectors)
 
 
+def _general_reading_question(text: str) -> bool:
+    """A reading's name inside a definition or another subject is not a value ask."""
+    text = SemanticMatcher._normalize_input(text).lower().strip(" ,?.!")
+    noun = _LOCAL_READING_NOUN
+    if (re.search(r"\b(?:date|time)\s+(?:of|for)\b", text)
+            and not re.search(r"\b(?:today|current|my)\b|\btime\s+of\s+day\b", text)):
+        return True
+    if not re.search(r"\b" + noun + r"\b", text):
+        return False
+    if (re.search(r"\b(?:how\s+(?:much|many)\s+.+?\s+does\s+.+?\s+(?:need|have)"
+                  r"|how\s+(?:does|do)\s+.+?\s+work|what\s+does\s+.+?\s+mean)\b", text)
+            and not re.search(r"\bdoes\s+(?:my|our|this|the)\s+"
+                              r"(?:machine|computer|system|laptop|desktop|pc)\b", text)):
+        return True
+    if re.match(r"what(?:'s|\s+is)\s+(?:an?\s+)?" + noun + r"(?:$|\s+(?:in|on)\b)", text):
+        return True
+    if (re.search(r"\b(?:of|for|in)\s+an?\s+", text)
+            and not re.search(r"\bmy\b|\bdo\s+i\s+have\b", text)):
+        return True
+    return bool(re.search(r"\bip(?:\s+address)?\s+(?:of|for)\s+localhost\b", text))
+
+
 def _place_changes_the_question(place: str, clock: str | None, subject: str = "") -> bool:
     """A format, time span or new object needs more than the present value."""
     words = place.split()
@@ -6368,6 +6392,8 @@ class ConversationRouter(RouterInterface):
         composed (_direct_answer_result), and another place's question is
         never read here."""
         text = user_input or ""
+        if _general_reading_question(text):
+            return None
         if own_account_arm(text) is not None:
             return None
         from intergen.intents import without_a_local_place
@@ -6847,6 +6873,8 @@ class ConversationRouter(RouterInterface):
         this machine: the code's (_another_place_answer), with this machine's
         reading by the same table named as this machine's. None for any other
         request, which the stage handles as before."""
+        if _general_reading_question(user_input):
+            return None
         place = another_place_named(user_input)
         if place is None or own_account_arm(user_input) is not None:
             return None
@@ -8606,6 +8634,8 @@ class ConversationRouter(RouterInterface):
             return None, False
         normalized = self._semantic._normalize_input(user_input)
         prior = bool(_EXPLAIN_PRIOR_RE.search(normalized))
+        if _general_reading_question(normalized):
+            return None, prior
         # M7 leg 5 (dispatch-over-explain): a read-only STATE question about THIS
         # machine ("what packages are installed", "what's installed") must DISPATCH
         # the read-only tool, not be captured as a teaching answer by a near-
@@ -9289,7 +9319,7 @@ class ConversationRouter(RouterInterface):
             return False
         if "package" in lower_input_raw:
             return False
-        if self._is_system_noun_teach(user_input):
+        if self._is_system_noun_teach(user_input) or _general_reading_question(user_input):
             return False
         return True
 
@@ -12031,6 +12061,8 @@ class ConversationRouter(RouterInterface):
         Failure interpretations additionally require the executed command and
         its failed status; the user's wording does not establish either.
         """
+        if _general_reading_question(user_input):
+            return None
         lower = user_input.lower().strip()
 
         from intergen.intents import without_a_local_place
@@ -12488,6 +12520,8 @@ class ConversationRouter(RouterInterface):
         Returns the command string, or None if the input doesn't map
         to a known query (falls through to LLM for complex cases).
         """
+        if _general_reading_question(user_input):
+            return None
         lower = user_input.lower().strip()
         from intergen.intents import without_a_local_place
         local = without_a_local_place(lower)
