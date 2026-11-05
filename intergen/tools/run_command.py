@@ -73,11 +73,18 @@ def private_tmp_record(word: str, directory: str) -> str:
             f"one, not the one the person sees.")
 
 
-def private_tmp_default_record(program: str, directory: str) -> str:
+def private_tmp_default_record(program: str, directory: str | None) -> str:
     """The record of a command refused because the program it runs would read or
-    write under the assistant's own /tmp or /var/tmp by its own default
-    (default_in_private_tmp): its result's content, given before any card
-    (describe_call) and by execute alike."""
+    write under the assistant's own /tmp or /var/tmp by its own default, or
+    because where it would cannot be read (default_in_private_tmp, directory
+    None): its result's content, given before any card (describe_call) and by
+    execute alike."""
+    if directory is None:
+        return (f"This command was not run: what {program} runs could not be "
+                f"read, so whether it would read or write under /tmp or /var/tmp "
+                f"cannot be told, and the /tmp and /var/tmp a command sees here "
+                f"are the assistant's own private ones, not the ones the person "
+                f"sees.")
     return (f"This command was not run: {program} reads or writes under "
             f"{directory} by its own default when no option names another "
             f"place, and the {directory} a command sees here is the "
@@ -284,7 +291,8 @@ class RunCommandTool(BaseTool):
         default = default_in_private_tmp(argv)
         if default:
             log.warning("Refused a command whose program's own default is the "
-                        "assistant's own %s: %s", default[1], command)
+                        "assistant's own %s: %s",
+                        default[1] or "/tmp or /var/tmp, or cannot be read", command)
             return ToolResult(
                 call_id="",
                 name=self.name,

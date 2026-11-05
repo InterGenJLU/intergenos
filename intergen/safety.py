@@ -1894,21 +1894,30 @@ def _env_assignments(words: list[str], env: dict[str, str]) -> None:
             env[name] = value
 
 
+#: How many commands deep default_in_private_tmp reads one command inside another
+#: (env, a shell's -c, watch, an exec prefix, a command line carried as one word).
+_READ_DEPTH = 4
+
+
 def default_in_private_tmp(argv: list[str], _env: dict[str, str] | None = None,
-                           _shell: bool = False, _depth: int = 0) -> tuple[str, str] | None:
+                           _shell: bool = False, _depth: int = 0
+                           ) -> tuple[str, str | None] | None:
     """(program, directory) when the program a command runs would read or write
     under the assistant's own /tmp or /var/tmp by its own default, no word of the
-    command naming that place (names_private_tmp reads where the words point),
-    or None.
+    command naming that place (names_private_tmp reads where the words point);
+    (program, None) when the reader cannot read where it would, which is refused
+    the same, never answered as no default; or None.
 
     The program is found as the classifier finds it, through env and the
     assignments it makes, a shell's -c and its own assignments, watch and the
     exec prefixes (_PREFIX_SPECS), and read by its own option grammar
-    (_TMP_DEFAULT_RULES); a program in no rule has no such default. Read from the
-    words alone, the Kerberos configuration's default cache aside, so the
-    description before a card and the executor give the same answer."""
+    (_TMP_DEFAULT_RULES); a program in no rule has no such default. A command
+    nested deeper than _READ_DEPTH is not read: the program named is the one
+    the reading stopped at. Read from the words alone, the Kerberos
+    configuration's default cache aside, so the description before a card and
+    the executor give the same answer."""
     from intergen import tool_process
-    if not tool_process.TOOL_TMP_IS_PRIVATE or _depth > 4:
+    if not tool_process.TOOL_TMP_IS_PRIVATE:
         return None
     env = dict(_env or {})
     words = list(argv)
@@ -1917,36 +1926,39 @@ def default_in_private_tmp(argv: list[str], _env: dict[str, str] | None = None,
         env[name] = value
     if not words:
         return None
+    base = os.path.basename(words[0])
+
+    def deeper(rest: list[str], shell: bool) -> tuple[str, str | None] | None:
+        if _depth >= _READ_DEPTH:
+            return base, None
+        return default_in_private_tmp(rest, env, shell, _depth + 1)
+
     if any(c.isspace() for c in words[0]):
         # A command line carried as one word (env -S's, watch's, a quoted one).
-        return default_in_private_tmp(_split_words(words[0]) + words[1:], env,
-                                      _shell, _depth + 1)
-    base = os.path.basename(words[0])
+        return deeper(_split_words(words[0]) + words[1:], _shell)
     if base == "env":
         start, split = _env_command_start(words)
         _env_assignments(words[1:start], env)
         rest = (_split_words(split) if split else []) + words[start:]
-        return default_in_private_tmp(rest, env, False, _depth + 1)
+        return deeper(rest, False)
     if base in _CMDSTRING_WRAPPERS:
         k = _shell_c_index(words)
         if k is None or k + 1 >= len(words):
             return None
-        return default_in_private_tmp(_split_words(words[k + 1]), env, True, _depth + 1)
+        return deeper(_split_words(words[k + 1]), True)
     if base == "watch":
         # watch hands the words after its options to sh -c as one line.
         rest = words[_watch_command_start(words):]
-        return default_in_private_tmp(_split_words(" ".join(rest)), env, True,
-                                      _depth + 1)
+        return deeper(_split_words(" ".join(rest)), True)
     if base in _PREFIX_SPECS:
-        return default_in_private_tmp(words[_prefix_command_start(words):], env,
-                                      False, _depth + 1)
+        return deeper(words[_prefix_command_start(words):], False)
     if _shell and base == "exec":
         rest = words[1:]
         while rest and rest[0] in ("-c", "-l", "-cl", "-lc"):
             rest = rest[1:]
         if rest[:1] == ["-a"]:
             rest = rest[2:]
-        return default_in_private_tmp(rest, env, True, _depth + 1)
+        return deeper(rest, True)
     rule = _TMP_DEFAULT_RULES.get(base)
     directory = rule(words[1:], env) if rule else None
     return (base, directory) if directory else None
