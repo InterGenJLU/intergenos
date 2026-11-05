@@ -88,8 +88,16 @@ def test_words_after_this_machine_or_no_machine_name_no_other_place(text):
     assert intents.another_place_named(text) is None, text
 
 
+@pytest.mark.parametrize('text', ("is the panel answering on 127.0.0.1:8089?",
+                                  "panel unreachable on this machine at 127.0.0.1:8089",
+                                  "what's listening on localhost:8089?"))
+def test_the_loopback_with_a_port_is_this_machine(text):
+    assert intents.another_place_named(text) is None, text
+
+
 @pytest.mark.parametrize('text,place', (
     ("what's my kernel on this other one?", "on this other one"),
+    ("what's my uid on 203.0.113.5:8089?", "on 203.0.113.5 8089"),
     ("what's my kernel on this remote?", "on this remote"),
     ("what's my ip on this third machine yet?", "on this third machine yet"),
     ("what's my kernel on this friend's server today?", "on this friend's server")))

@@ -606,6 +606,11 @@ def _phrase_names_this_machine(phrase: list[str]) -> bool:
             return _phrase_names_this_machine(phrase[:i] + [word[:-2]])
     if phrase == ["here"] or (len(phrase) == 1 and _is_loopback_address(phrase[0])):
         return True
+    # The loopback with a port is still this machine ("127.0.0.1:8089",
+    # "localhost:8089"); another address with a port is another place.
+    if (len(phrase) == 2 and phrase[1].isdigit()
+            and (phrase[0] == "localhost" or _is_loopback_address(phrase[0]))):
+        return True
     if phrase in (["your", "end"], ["your", "side"], ["your", "system"],
                   ["my", "sd", "card"], ["my", "usb", "stick"], ["my", "external"]):
         return True
