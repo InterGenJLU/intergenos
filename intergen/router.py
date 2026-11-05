@@ -4517,7 +4517,8 @@ _SYSTEM_READING_COMMANDS = {
     "network": "/usr/sbin/ifconfig",
     "kernel": "uname -r",
     "uptime": "uptime -p",
-    "temperature": "sensors",
+    "temperature": ("cat /sys/class/thermal/thermal_zone0/type "
+                    "/sys/class/thermal/thermal_zone0/temp"),
 }
 _SYSTEM_READING_ASK_RE = re.compile(
     r"^(?:please\s+)?(?:check|status(?:\s+of)?|how\s+is|how['’]s)\s+"
@@ -4566,11 +4567,13 @@ def _system_reading_sentence(noun: str, output: str) -> str | None:
             return "Network interface flags: " + "; ".join(
                 f"{name}: {flags}" for name, flags in interfaces) + "."
     if noun == "temperature":
-        readings = re.findall(r"^([^:\n]+):\s*([+-]?\d+(?:\.\d+)?)\s*°?C\b",
-                              output, re.MULTILINE)
-        if readings:
-            return "Temperature readings: " + "; ".join(
-                f"{name.strip()}: {value}°C" for name, value in readings) + "."
+        lines = output.strip().splitlines()
+        if (len(lines) == 2 and re.fullmatch(r"[\w .:+-]+", lines[0])
+                and re.fullmatch(r"[+-]?\d+", lines[1])):
+            # The thermal ABI reports millidegrees Celsius. Name the zone
+            # and its type, rather than imply it represents every sensor.
+            value = int(lines[1]) / 1000
+            return f"Thermal zone 0 ({lines[0]}): {value:g}°C."
     return None
 
 

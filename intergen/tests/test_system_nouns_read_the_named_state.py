@@ -25,8 +25,9 @@ READINGS = {
                 "        inet 192.0.2.10  netmask 255.255.255.0\n", "eth0"),
     "kernel": ("uname -r", "6.0-example\n", "6.0-example"),
     "uptime": ("uptime -p", "up 2 days, 3 hours\n", "2 days"),
-    "temperature": ("sensors", "coretemp-isa-0000\nAdapter: ISA adapter\n"
-                    "Package id 0: +42.0°C  (high = +100.0°C)\n", "42.0"),
+    "temperature": ("cat /sys/class/thermal/thermal_zone0/type "
+                    "/sys/class/thermal/thermal_zone0/temp",
+                    "example_sensor\n42000\n", "42°C"),
 }
 FORMS = ("check {}", "status of {}", "how is {}")
 ALTERNATES = {
@@ -132,6 +133,13 @@ def reading_cell(noun, form, provenance, surface="console", entry="turn", altern
 
 
 class SystemNounReadingTests(unittest.TestCase):
+    def test_each_reading_has_an_automatic_carrier(self):
+        from intergen.router import _SYSTEM_READING_COMMANDS
+        from intergen.safety import classify_command
+        for noun, command in _SYSTEM_READING_COMMANDS.items():
+            with self.subTest(noun=noun):
+                self.assertEqual(classify_command(command), SafetyTier.AUTO)
+
     def test_the_cpu_count_names_logical_processors(self):
         from intergen.router import ConversationRouter
         output = ("Model name: Example Processor\nCPU(s): 8\n"
