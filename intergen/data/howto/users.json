@@ -204,5 +204,18 @@
     "answer": "To open a root login shell from your own account, use `sudo -i` if your account is authorized to use sudo. Alternatively, `su -` opens the root account login shell after authenticating as root; it requires the root account to be available and its authentication to succeed. Run `exit` when you have finished to return to your original shell. This explanation has not opened a shell or changed your account.",
     "doc_source": "packages/core/sudo/package.yml; packages/core/shadow/package.yml",
     "requires": []
+  },
+  {
+    "id": "users-run-a-command-as-root",
+    "domain": "users",
+    "triggers": [
+      "how do I run a command as root",
+      "how can I run a command as root",
+      "how do I execute a command as root",
+      "how do I run a command with administrator privileges"
+    ],
+    "answer": "To run an individual command as root from your terminal, use `sudo <command>` if your account is authorized. A shell script does not give its commands root privileges: they run with the account that started the script. The same `sudo <command>` form can appear inside a script, but authentication may require an interactive terminal. For an unattended job, arrange authorized execution before starting it; do not put a password in the script. This explanation has not run a command.",
+    "doc_source": "packages/core/sudo/package.yml; packages/core/bash/package.yml",
+    "requires": []
   }
 ]
