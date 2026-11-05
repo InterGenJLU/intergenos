@@ -2619,7 +2619,7 @@ _DA_TIME_RE = re.compile(
     r"(?:\bwhat\s+time(?:\s+of\s+day)?\s+is\s+it\b|\bwhat(?:'?s|\s+is)\s+the\s+(?:(?:current|local)\s+)?time(?:\s+of\s+day)?\b"
     r"|\b(?:current|local)\s+time\b|\bthe\s+time\s+(?:right\s+)?now\b"
     r"|\btime\s+right\s+now\b|\b(?:got|have)\s+the\s+time\b"
-    r"|\btell\s+me\s+the\s+time\b|^time)"
+    r"|\btell\s+me\s+the\s+time\b|^time(?:\s+(?:is\s+it|of\s+day))?|^the\s+time)"
     r"(?:\s+(?:here|right\s+now|now|currently|please|today))*\s*[?.!]*$",
     re.IGNORECASE)
 _DA_DATE_RE = re.compile(
