@@ -136,7 +136,10 @@ class _Selector(unittest.TestCase):
     def assertBuilds(self, phrases, command) -> None:
         for phrase in phrases:
             with self.subTest(phrase=phrase):
-                self.assertEqual(R._natural_language_to_command("what is " + phrase), command)
+                # A bare CPU/GPU definition is knowledge; the device reading
+                # needs the person's own subject.
+                lead = "what is my " if phrase in ("cpu", "gpu") else "what is "
+                self.assertEqual(R._natural_language_to_command(lead + phrase), command)
 
 
 # ── the cells: red before the correction ────────────────────────────────────

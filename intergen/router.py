@@ -3644,11 +3644,13 @@ def _general_reading_question(text: str) -> bool:
         return True
     if not re.search(r"\b" + noun + r"\b", text):
         return False
-    if (re.search(r"\b(?:how\s+(?:much|many)\s+.+?\s+does\s+.+?\s+(?:need|have)"
-                  r"|how\s+(?:does|do)\s+.+?\s+work|what\s+does\s+.+?\s+mean)\b", text)
-            and not re.search(r"\bdoes\s+(?:my|our|this|the)\s+"
-                              r"(?:machine|computer|system|laptop|desktop|pc)\b", text)):
+    if re.search(r"\b(?:how\s+(?:does|do)\s+.+?\s+work|what\s+does\s+.+?\s+mean)\b", text):
         return True
+    quantity = re.search(r"\bhow\s+(?:much|many)\s+.+?\s+does\s+(.+?)\s+(need|have)\b", text)
+    if quantity:
+        from intergen.intents import _phrase_names_this_machine
+        return (quantity.group(2) == "need"
+                or not _phrase_names_this_machine(quantity.group(1).split()))
     if re.match(r"what(?:'s|\s+is)\s+(?:an?\s+)?" + noun + r"(?:$|\s+(?:in|on)\b)", text):
         return True
     if (re.search(r"\b(?:of|for|in)\s+an?\s+", text)
@@ -12139,7 +12141,12 @@ class ConversationRouter(RouterInterface):
         lower = user_input.lower().strip()
 
         from intergen.intents import without_a_local_place
-        local = without_a_local_place(lower, preserve_scope=True)
+        local = without_a_local_place(lower)
+        if (local != lower and own_account_arm(local) is not None
+                and own_account_arm(lower) is None):
+            return None
+        if local != lower and _whole_read_question(lower):
+            local = lower
         if local != lower:
             if not _whole_read_question(local):
                 return None
@@ -12600,7 +12607,12 @@ class ConversationRouter(RouterInterface):
             return None
         lower = user_input.lower().strip()
         from intergen.intents import without_a_local_place
-        local = without_a_local_place(lower, preserve_scope=True)
+        local = without_a_local_place(lower)
+        if (local != lower and own_account_arm(local) is not None
+                and own_account_arm(lower) is None):
+            return None
+        if local != lower and _whole_read_question(lower):
+            local = lower
         local_place = local != lower
         if (local_place and own_account_arm(local) is not None
                 and own_account_arm(lower) is None):
