@@ -82,3 +82,37 @@ def test_four_deep_is_still_read_to_its_program(command, tmp_path):
 
 def test_four_deep_around_a_program_with_no_default_is_unchanged(tmp_path):
     _assert_unchanged("nice nice nice nice ls", tmp_path)
+
+
+# ── env -S: the split string is env's own words ──
+
+@pytest.mark.parametrize("command", [
+    "env -S 'FOO=1 mktemp -d'",
+    "env -S'FOO=1 mktemp'",
+    "env -S 'TMPDIR= mktemp'",
+    "env -S 'TMPDIR= mktemp -d'",
+    "env -S '-i mktemp -d'",
+    "env -S 'FOO=1 env mktemp -d'",
+    "env -S'-u TMPDIR mktemp -d'",
+    "env --split-string='FOO=1 mktemp -d'",
+    "env --split-string 'FOO=1 mktemp -d'",
+    "env --split 'FOO=1 mktemp -d'",
+    "env -vS 'FOO=1 mktemp -d'",
+    "sh -c \"env -S 'FOO=1 mktemp -d'\"",
+])
+def test_env_s_reads_its_string_as_envs_own_words(command, tmp_path):
+    _assert_refused(command, tmp_path, "mktemp", "/tmp")
+
+
+def test_env_s_naming_another_place_is_unchanged(tmp_path):
+    _assert_unchanged(f"env -S 'TMPDIR={HOME} mktemp'", tmp_path)
+    _assert_unchanged(f"env -S 'FOO=1 mktemp -p {HOME}'", tmp_path)
+
+
+def test_env_s_expanding_its_own_string_is_refused_as_not_read(tmp_path):
+    _assert_refused("env -S 'TMPDIR=\\_ mktemp'", tmp_path, UNREAD, "env")
+    # A ${NAME} is a shell construct the tool refuses before any card; the
+    # reader answers it as not read all the same.
+    assert _describe("env -S 'TMPDIR=${UNSET} mktemp'").kind == "shell_refused"
+    assert safety.default_in_private_tmp(
+        ["env", "-S", "TMPDIR=${UNSET} mktemp"]) == ("env", None)

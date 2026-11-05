@@ -1894,6 +1894,20 @@ def _env_assignments(words: list[str], env: dict[str, str]) -> None:
             env[name] = value
 
 
+def _env_splits_next(tok: str) -> bool:
+    """True when env's word `tok` is -S or --split-string with its string in the
+    next word (a short bundle ending in S, an abbreviation of the long option)."""
+    if tok.startswith("--"):
+        name, equals, _value = tok[2:].partition("=")
+        opt = next((o for o in _ENV_LONG_VALUES if name and o.startswith(name)), None)
+        return not equals and opt == "split-string"
+    if tok.startswith("-") and tok != "-":
+        for k, letter in enumerate(tok[1:], start=2):
+            if letter in _ENV_SHORT_VALUES:
+                return letter == "S" and not tok[k:]
+    return False
+
+
 #: How many commands deep default_in_private_tmp reads one command inside another
 #: (env, a shell's -c, watch, an exec prefix, a command line carried as one word).
 _READ_DEPTH = 4
@@ -1939,8 +1953,16 @@ def default_in_private_tmp(argv: list[str], _env: dict[str, str] | None = None,
     if base == "env":
         start, split = _env_command_start(words)
         _env_assignments(words[1:start], env)
-        rest = (_split_words(split) if split else []) + words[start:]
-        return deeper(rest, False)
+        if split is None and _env_splits_next(words[start - 1]) and start < len(words):
+            split, start = words[start], start + 1
+        if split is None:
+            return deeper(words[start:], False)
+        if "${" in split or "\\" in split:
+            # env expands ${NAME} and its escapes in the string itself.
+            return base, None
+        # env -S's string is env's own words: its options, its assignments and
+        # the command after them.
+        return deeper(["env", *_split_words(split), *words[start:]], False)
     if base in _CMDSTRING_WRAPPERS:
         k = _shell_c_index(words)
         if k is None or k + 1 >= len(words):
