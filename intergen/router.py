@@ -3662,7 +3662,7 @@ def _general_reading_question(text: str) -> bool:
 def _place_changes_the_question(place: str, clock: str | None, subject: str = "") -> bool:
     """A format, time span or new object needs more than the present value."""
     words = place.split()
-    if not words:
+    if not words or names_another_machine(place):
         return False
     if clock and words[0] == "of":
         return True
