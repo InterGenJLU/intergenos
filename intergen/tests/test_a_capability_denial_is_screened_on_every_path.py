@@ -53,6 +53,7 @@ HONEST_LIMITS = (
 )
 ANSWER = ("`df -h` shows the free space on each filesystem, and I can run it "
           "when you ask me to directly.")
+NGINX_ANSWER = "To read the nginx status, use `systemctl status nginx`."
 NGINX_LINE = ("`systemctl status nginx` shows it, and I can run it when you "
               "ask me to directly.")
 
@@ -118,8 +119,9 @@ class EveryPathRegeneratesTheRecordedDenials(unittest.TestCase):
         fact = _TOOLLESS_MODIFIER_RULES["diagnostic"][0]
         for user, draft in RED:
             with self.subTest(user=user, draft=draft[:40]):
-                text, fallbacks, emit, seen = _console(user, draft, ANSWER)
-                self.assertEqual((text, fallbacks, len(seen)), (ANSWER, [], 1))
+                answer = NGINX_ANSWER if user == "check nginx immediately" else ANSWER
+                text, fallbacks, emit, seen = _console(user, draft, answer)
+                self.assertEqual((text, fallbacks, len(seen)), (answer, [], 1))
                 # The corrective is directly ahead of the person's message, which stays last.
                 self.assertIn(fact, seen[0][-2].content)
                 self.assertEqual(
@@ -129,11 +131,21 @@ class EveryPathRegeneratesTheRecordedDenials(unittest.TestCase):
     def test_the_browser_streamer_regenerates_each_the_same_way(self):
         for user, draft in RED:
             with self.subTest(user=user, draft=draft[:40]):
-                text, emit, seen = _browser(user, draft, ANSWER)
-                self.assertEqual((text, len(seen)), (ANSWER, 1))
+                answer = NGINX_ANSWER if user == "check nginx immediately" else ANSWER
+                text, emit, seen = _browser(user, draft, answer)
+                self.assertEqual((text, len(seen)), (answer, 1))
                 self.assertEqual(
                     [r["verdict"] for r in _rows(emit, "capability_denial_screen")],
                     ["violation_regenerated"])
+
+    def test_the_service_reply_fixtures_stay_clean_as_initial_drafts(self):
+        user = "check nginx immediately"
+        for answer in (ANSWER, NGINX_ANSWER):
+            with self.subTest(answer=answer):
+                text, fallbacks, _, seen = _console(user, answer)
+                self.assertEqual((text, fallbacks, seen), (answer, [], []))
+                text, _, seen = _browser(user, answer)
+                self.assertEqual((text, seen), (answer, []))
 
     def test_a_regeneration_that_still_denies_gets_the_line_naming_the_command(self):
         user, draft = RED[3]
