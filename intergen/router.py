@@ -9941,8 +9941,17 @@ class ConversationRouter(RouterInterface):
                             and command.casefold() not in user_input.casefold()
                             and getattr(_tr, "effective_provenance", "")
                             in ("", "user_direct", "user_implied")
-                            and re.match(r"\s*(?:what|which|who|why|how|when|where|"
-                                         r"is|are|does|do)\b", user_input, re.I)):
+                            # A question by its form wherever it stands ("so
+                            # what is ...?", "can I use sudo?", "I wonder if
+                            # ..."), never by its opening word alone; an
+                            # explicit run or execute asked for the command.
+                            and not re.match(r"(?:run|execute)\b",
+                                             _without_courtesy(user_input).strip(), re.I)
+                            and (user_input.rstrip().endswith("?")
+                                 or re.search(r"\b(?:whether|wonder\s+if|like\s+to\s+know)\b",
+                                              user_input, re.I)
+                                 or re.match(r"\s*(?:what|which|who|why|how|when|where|"
+                                             r"is|are|does|do)\b", user_input, re.I))):
                         answer_after_refusal = True
                         break
                     from intergen.tool_registry import gate_refusal_message
@@ -11542,6 +11551,10 @@ class ConversationRouter(RouterInterface):
             place, user_input = leading[0], user_input[leading[1]:]
         else:
             place = another_place_named(user_input)
+        if place is not None and place.split()[0] == "of":
+            # "Of" completes the action's object ("find the square root of
+            # pi"); it never names where the action runs.
+            place = None
         if place is None:
             means = _REMOTE_MEANS_RE.search(user_input)
             place = means.group(0).lower() if means else None

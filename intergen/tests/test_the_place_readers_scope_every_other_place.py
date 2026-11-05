@@ -119,7 +119,7 @@ def test_an_action_with_another_place_is_not_done_here(form, action):
                                       "restart remote", "run git remote", "execute git remote",
                                       "install nginx on 127.0.0.1", "install nginx on ::1",
                                       "restart nginx on 127.0.0.1", "run uptime on 127.0.0.1",
-                                      "on second thought, install nginx"))
+                                      "on second thought, install nginx", "find the square root of pi"))
 def test_words_that_stay_inside_a_local_request_name_no_other_place(request_):
     case = _Elsewhere()
     result = case._asked_once(request_)
