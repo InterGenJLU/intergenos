@@ -572,9 +572,15 @@ def _demonstrative_names_this_machine(phrase: list[str]) -> bool:
     """"this" or "these" names this machine through the local-machine
     adjectives and the here words alone ("this machine", "this very laptop",
     "this box right here"), and a part of it whatever qualifies the part ("this
-    second disk"). Any other adjective or a possessive names another machine
-    ("this third machine", "this friend's server"), unless the possessive is
-    the machine's own ("this machine's disk")."""
+    second disk"). Any other adjective or a possessive before the machine word
+    names another machine ("this third machine", "this friend's server"),
+    unless the possessive is the machine's own ("this machine's disk").
+
+    The machine word is the first one the phrase names; what follows it says
+    when or how, never which machine ("this machine yet", "this computer
+    yourself"). A phrase that names no machine and no part names no other
+    machine either ("in this turn", "in this list"), unless an adjective of
+    another machine is among its words ("this other one", "this remote")."""
     words = list(phrase)
     if len(words) > 1 and words[-1] == "here":
         words = words[:-2] if words[-2] in ("right", "over") and len(words) > 2 else words[:-1]
@@ -584,11 +590,11 @@ def _demonstrative_names_this_machine(phrase: list[str]) -> bool:
     for i, word in enumerate(words[1:], 1):
         if _is_possessive(word):
             return word[:-2] in _DEMONSTRATIVE_MACHINE_WORDS and keeps(words[1:i])
-    if _phrase_head(words) in _MACHINE_PARTS:
-        return True
-    if words[-1] in _OTHER_MACHINE_ADJECTIVES:
-        return False
-    return keeps(words[1:-1])
+        if word in _MACHINE_PARTS:
+            return True
+        if word in _DEMONSTRATIVE_MACHINE_WORDS:
+            return keeps(words[1:i])
+    return not any(word in _OTHER_MACHINE_ADJECTIVES for word in words[1:])
 
 
 def _phrase_names_this_machine(phrase: list[str]) -> bool:

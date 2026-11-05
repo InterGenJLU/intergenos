@@ -73,6 +73,39 @@ def test_this_machine_and_its_loopback_are_here(text):
     assert intents.another_place_named(text) is None
 
 
+# What follows the machine word says when or how, never which machine; a
+# demonstrative that names no machine names no other place.
+@pytest.mark.parametrize('text', ("is nginx running on this machine yet?",
+                                  "what's my hostname on this machine directly?",
+                                  "can you install packages on this computer yourself?",
+                                  "No printer is set up on this machine yet.",
+                                  "did not answer on this machine (127.0.0.1:8089)",
+                                  "exec is blocked in this hermetic case",
+                                  "if a service is not in this list, say",
+                                  "what's my kernel in this turn?",
+                                  "how much is one of these worth these days"))
+def test_words_after_this_machine_or_no_machine_name_no_other_place(text):
+    assert intents.another_place_named(text) is None, text
+
+
+@pytest.mark.parametrize('text,place', (
+    ("what's my kernel on this other one?", "on this other one"),
+    ("what's my kernel on this remote?", "on this remote"),
+    ("what's my ip on this third machine yet?", "on this third machine yet"),
+    ("what's my kernel on this friend's server today?", "on this friend's server")))
+def test_another_machine_stays_another_with_words_after_it(text, place):
+    assert intents.another_place_named(text) == place, text
+
+
+@pytest.mark.parametrize('text', ("is nginx running on this machine yet?",
+                                  "what's my hostname on this machine directly?"))
+def test_a_question_about_this_machine_with_a_word_after_it_is_answered_here(text):
+    case = _Elsewhere()
+    result = case._turn(case._router(), text)
+    assert "I only read this machine" not in result.text, (text, result.text)
+    assert "I didn't look anywhere else" not in result.text, (text, result.text)
+
+
 @pytest.mark.parametrize('adjective', ("other", "remote", "second", "different", "neighbouring",
                                        "neighboring", "next", "spare", "backup", "work"))
 @pytest.mark.parametrize('part', ('disk', 'drive', 'partition', 'folder', 'gpu', 'screen', 'monitor'))
