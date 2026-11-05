@@ -162,6 +162,7 @@ class SystemNounReadingTests(unittest.TestCase):
         from intergen.router import ConversationRouter
         answer = ConversationRouter._template_synthesis("how many cores do I have", "8")
         self.assertIn("8 logical CPUs", answer)
+        self.assertIn("available", answer)
 
     def test_the_reading_replaces_a_model_preface(self):
         preface = "I checked every service. "

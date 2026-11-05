@@ -120,10 +120,10 @@ class Formatters(unittest.TestCase):
     def test_cores_plural_and_singular(self):
         self.assertEqual(
             R._template_synthesis("how many cores do I have", "8"),
-            "This machine has 8 logical CPUs.")
+            "There are 8 logical CPUs available to this process.")
         self.assertEqual(
             R._template_synthesis("how many cores do I have", "1"),
-            "This machine has 1 logical CPU.")
+            "There is 1 logical CPU available to this process.")
 
     def test_version_routes_to_os_summary(self):
         # A deliberately synthetic release string: this asserts the formatter

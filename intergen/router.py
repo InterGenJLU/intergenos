@@ -14440,8 +14440,9 @@ class ConversationRouter(RouterInterface):
             # threads per core, so its figure is never stated as cores.
             # (FACE Bucket A.)
             if ConversationRouter._asks_about(lower, "core", "cores"):
-                return (f"This machine has {out} logical CPU"
-                        f"{'s' if out.strip() != '1' else ''}.")
+                plural = out.strip() != "1"
+                return (f"There {'are' if plural else 'is'} {out} logical CPU"
+                        f"{'s' if plural else ''} available to this process.")
 
         # Multi-line output — return a TERSE, human-readable summary. The raw
         # output is NEVER stapled into the reply; it travels alongside as
