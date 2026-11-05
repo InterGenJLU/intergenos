@@ -70,8 +70,36 @@ The held-out rule is mechanised outside this directory: nothing here reads the
 seed set, and a check run after generation asserts that no generated phrasing
 equals a seed-set line (it prints counts and template ids only).
 
+## harness.py — the whole ladder and the per-stage walk (leg 2.3)
+
+`harness.py` routes every phrasing of a corpus in process, with no network (every
+socket connect refused and counted), no dispatch (the tool registry's `execute`
+captured), no model (the model client's entry points answer a fixed string) and
+no embedder (the semantic stage never clears a threshold), and no memory store
+and no state cache. `STUBS` names every stub, and every summary
+carries it. Each phrasing gives one JSON row per floor (`lock_dispatch` True, the
+locked 2B floor, and False, the native floors) with two runs:
+
+* `whole`: `route()` with `decide_only` (the streaming surface's decision), its
+  source, the trail, the tools it dispatched, the intents its matches returned,
+  and the ladder's own stage records (`glass.path_stage`, observed and passed on);
+* `walk`: the tree's own `_route_impl`, rewritten in memory so that every
+  `return` is a recorded claim and the ladder walks on. Every stage is reached
+  with its own arguments and decided by the ladder's own gate. A stage's verdict
+  is CLAIMED, DECLINED, SKIPPED (its gate false, named by the ladder's reason)
+  or ERROR (its method raised; the walk goes on past it).
+
+A follow-up's prior turn is routed whole first. The rows carry no reply text, no
+timing and no per-call identifier, and `random` is seeded before every route, so
+two runs are byte-equal. A tree without this file (a tag, the base) is driven as
+a script — `python3 -I <lane>/intergen/tests/routing_suite/harness.py --tree <tree>
+--state <empty dir> --corpus <tsv> --out <jsonl> [--jobs N]` — with nothing of
+intergen imported before the tree is first on the path; HOME and the XDG
+directories are set into the private `--state` root and asserted first, so no
+run writes the account's own state.
+`test_routing_suite_harness.py` holds the harness to this on a fixed phrasing set.
+
 ## What follows
 
-The whole-ladder and per-stage harness (leg 2.3), the properties and the first
-run at three trees (leg 2.4), and the mutation gate (leg 2.5) are added beside
-this file as they land.
+The properties and the first run at three trees (leg 2.4) and the mutation gate
+(leg 2.5) are added beside this file as they land.
