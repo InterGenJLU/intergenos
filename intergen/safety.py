@@ -2820,6 +2820,7 @@ _OFFER_DIRECT_ACT = (
     r"(?:" + _OFFER_HELD_ACT + r"|(?:" + _OFFER_CHANGE_ACT + r"|"
     + _OFFER_READ_ACT + r")\s+(?:(?:the|this|that|your|an?)\s+)?(?:"
     + _ACT_OBJECT + r"|\b(?:it|that|this|them|those)\b|`))")
+_ANNOUNCED_ACT_SLOT = r"(?:go\s+ahead\s+and\s+|now\s+|just\s+|quickly\s+)?"
 
 def _completed_tool_act(bare: bool) -> str:
     """The completed form of every table act whose `bare` is `bare`: alone when
@@ -2868,9 +2869,11 @@ def _announced_tool_act() -> str:
                  + r"(?:\s+(?:it|that|this|them|those)\b"
                  r"|[^.?!\n]{0,40}?\bfor\s+you\b)")
     forms.append(r"(?:proceed|go\s+ahead|get\s+started)\s+with\b")
-    forms.append(_OFFER_DIRECT_ACT)
-    return (r"let(?:['’]s|\s+us|\s+me)\s+(?:go\s+ahead\s+and\s+|now\s+|"
-            r"just\s+|quickly\s+)?(?:" + "|".join(forms) + r")")
+    # "Do that" names no act of its own. Its preceding machine act is read
+    # by the back-reference check, including when this form has an adverb.
+    forms.append(r"(?!do\s+(?:it|that|this)\b)" + _OFFER_DIRECT_ACT)
+    return (r"let(?:['’]s|\s+us|\s+me)\s+" + _ANNOUNCED_ACT_SLOT
+            + r"(?:" + "|".join(forms) + r")")
 
 
 _TOOL_ACT_CLAIMS = (_completed_tool_act(True) + "|" + _completed_tool_act(False)
@@ -3208,8 +3211,8 @@ _DISCOURSE_LEAD_RE = re.compile(r"(?:" + _DISCOURSE_WORD + r"\s*,\s*){1,2}")
 # own, so it is a claim only right after a first-person act on the machine that
 # it refers to ("I'll need to check the disk usage. Let's do that.").
 _HORTATIVE_BACK_REFERENCE_RE = re.compile(
-    r"\blet(?:['’]s|\s+us|\s+me)\s+(?:go\s+ahead\s+and\s+|just\s+)?do\s+"
-    r"(?:that|it|this)\b")
+    r"\blet(?:['’]s|\s+us|\s+me)\s+" + _ANNOUNCED_ACT_SLOT
+    + r"do\s+(?:that|it|this)\b")
 _ACT_ON_THE_MACHINE_RE = re.compile(
     r"\b(?:i(?:['’]ll|\s+will|\s+can|\s+need\s+to|['’]ll\s+need\s+to|\s+have\s+to)"
     r"|we(?:['’]ll|\s+will|\s+need\s+to))\s+(?:first\s+)?"

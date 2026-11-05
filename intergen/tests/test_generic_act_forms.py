@@ -31,10 +31,26 @@ class GenericActForms(unittest.TestCase):
     def test_the_announced_forms_read_the_shared_acts(self):
         for frame in ("Let me {}.", "Let's {}.", "Let us {}."):
             for act in ACTS:
-                text = frame.format(act)
+                # A bare "do this" needs the machine act it refers to.
+                context = "I'll need to check the disk usage. " if act == "do this" else ""
+                text = context + frame.format(act)
                 with self.subTest(text=text):
                     self.assertEqual(safety.screen_execution_claim(
                         text, dispatched=False)[0], "violation")
+
+    def test_do_with_a_pronoun_reads_its_preceding_act(self):
+        for lead in ("Let's", "Let us", "Let me"):
+            for slot in ("", "go ahead and ", "just ", "now ", "quickly "):
+                for pronoun in ("that", "it", "this"):
+                    for context, expected in (
+                            ("", "clean"),
+                            ("I'll explain the options first. ", "clean"),
+                            ("I will not check the disk usage. ", "clean"),
+                            ("I'll need to check the disk usage. ", "violation")):
+                        text = f"{context}{lead} {slot}do {pronoun}."
+                        with self.subTest(text=text):
+                            self.assertEqual(safety.screen_execution_claim(
+                                text, dispatched=False)[0], expected)
 
     def test_the_recorded_forms_are_read(self):
         self.assertEqual(safety.screen_model_text_offer(
