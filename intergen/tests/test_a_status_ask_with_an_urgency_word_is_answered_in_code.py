@@ -422,8 +422,8 @@ class WhatIsNotAStatusQuestionAboutAUnitIsLeftAsItWas(_Case):
         self.assertEqual(self.asked, [("chat", REMARK)])
         self.assertEqual(result.source, "llm_freeform")
 
-    def test_check_keeps_the_route_it_had(self) -> None:
-        for request, tools in (("check disk", []),
+    def test_non_unit_checks_use_their_own_readers(self) -> None:
+        for request, tools in (("check disk", ["run_command"]),
                                ("check if docker is installed", ["manage_packages"]),
                                ("check /etc/hostname", ["run_command"])):
             with self.subTest(request=request):
