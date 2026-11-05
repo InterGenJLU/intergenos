@@ -2138,7 +2138,7 @@ _OFFER_TERSE_RE = re.compile(
     r"|(?:gonna|going\s+to)\s+(?:clear\s+up|rain|snow)\b[^.!?]*",
     re.I)
 _OFFER_PRICE_QUESTION_RE = re.compile(
-    r"\bhow\s+much\s+(?:does|do|is|are)\s+"
+    r"\b(?:how\s+much|what)\s+(?:does|do|is|are|can|could|would|will|might|should)\s+"
     r"(?!(?:one|it|that|this|they|those|these)\b)[^?]+"
     r"\b(?:cost|going\s+for|worth)\b"
     r"|\bwhat\s+does\s+[^?]+\s+go\s+for\b"

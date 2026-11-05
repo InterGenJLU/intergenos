@@ -22,7 +22,7 @@ What test finds each B-2 finding's CLASS (the success criterion is that each
 failure is explainable from this record alone; the class is found elsewhere):
   F-A, a machine-state ask offered a web search: the generated suite's property
       "no class-2 phrasing is ever offered a web search" over the route (B-2
-      leg 2); this record names the pattern that does it (_IMPLICIT_LIVE_RE).
+      leg 2); this record shows the offer declining and the local reader reached.
   F-B, a what-takes-the-space ask answered with free space: generated class-3
       phrasings asserting a usage reading answers them; the ladder has no such
       stage, which this record shows by listing every stage it has.
@@ -146,16 +146,25 @@ def test_the_stages_after_the_deciding_one_are_written_not_reached(state):
 
 # ── (b) the three B-2 findings, explainable from the record alone ──────────
 
-def test_fa_whats_running_right_now_names_the_live_data_pattern(state):
-    _router().route("what's running right now")
+def test_fa_whats_running_right_now_reaches_the_local_reader(state):
+    from types import SimpleNamespace
+    router = _router()
+    reading = "Running processes: example-process"
+    router._state_cache = SimpleNamespace(
+        matches_state_keyword=lambda text: False,
+        lookup_for_query=lambda text: None,
+        get_system_map_data=lambda text: reading,
+    )
+    result = router.route("what's running right now", decide_only=True)
+    assert result.source == "system_map"
+    assert result.handed_on.grounding == reading
     walk = _walk(_paths(state)[0])
     offer = walk["current_data_offer"]
-    assert offer["outcome"] == "matched"
-    assert offer["pattern"] == "_IMPLICIT_LIVE_RE"
-    assert offer["matched_text"] == "right now"
+    assert offer["outcome"] == "declined"
+    assert offer["failed_out"] == "_asks_for_external_data"
     assert "_SYSTEM_SCOPE_RE" in offer["fail_outs_tested"]
     assert "_MACHINE_STATE_RE" in offer["fail_outs_tested"]
-    assert walk["system_map"]["outcome"] == "not_reached"
+    assert walk["system_map"]["outcome"] == "matched"
 
 
 def test_fb_the_usage_question_is_answered_by_the_probe_and_no_tool_runs(state):

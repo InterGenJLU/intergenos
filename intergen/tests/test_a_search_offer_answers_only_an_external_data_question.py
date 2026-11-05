@@ -198,3 +198,15 @@ def test_a_polite_authoring_request_keeps_its_task(locked, prefix, task):
     assert router._try_current_data_offer(prefix + task, 0) is None
     assert router._conv.pending_search_offer is None
     assert search.ran == []
+
+
+@pytest.mark.parametrize('locked', (True, False))
+@pytest.mark.parametrize('head', ('how much', 'what'))
+@pytest.mark.parametrize('modal', ('does', 'can', 'could', 'would', 'will', 'might', 'should'))
+def test_a_named_price_question_keeps_its_offer(locked, head, modal):
+    text = f'{head} {modal} a whole house generator cost?'
+    router, search, model = _router(locked)
+    answer = router._try_current_data_offer(text, 0)
+    assert answer is not None and answer.source == 'current_data_offer'
+    assert router._conv.pending_search_offer == text
+    assert search.ran == []
