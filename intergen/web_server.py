@@ -57,7 +57,9 @@ from intergen import glass, image_ingress, safety, turn_work
 from intergen.governance import GovernanceEngine
 from intergen.llm import (
     LLMRouter, bind_turn_stop, question_text, unbind_turn_stop)
-from intergen.router import correct_identity_collision, web_search_route_notice
+from intergen.router import (
+    correct_identity_collision, render_system_reading, web_search_route_notice,
+)
 from intergen.session_manager import SessionManager
 from intergen.conversation_state import (
     ConversationState, new_conversation_state,
@@ -3319,7 +3321,7 @@ class WebServer:
                 ctx, turn_id, queue, _SENTINEL,
                 collected_tokens, tool_calls_made, tool_results,
                 messages, tool_schemas, syntheses=syntheses,
-                search_ask=search_ask, turn_text=_gen_input,
+                search_ask=search_ask, turn_text=_gen_input, code_owned=_code_owned,
                 refusals_told=refusals_told,
             )
         finally:
@@ -3900,7 +3902,8 @@ class WebServer:
             if _code_owned else
             AnswerLinkage(kind="dispatch", tool=tool_results[0].name,
                           call_id=tool_results[0].call_id,
-                          renderer="llm_synth_streamed")
+                          renderer=("system_reading" if "system_reading" in _code_owned
+                                    else "llm_synth_streamed"))
             if tool_results else
             AnswerLinkage(kind="model", renderer="llm_stream"))
         # The result-delivery check reads the text a screen served as the bus
@@ -4062,6 +4065,7 @@ class WebServer:
         search_ask: "Any" = None,
         turn_text: str = "",
         refusals_told: list | None = None,
+        code_owned: list[str] | None = None,
     ) -> str:
         """Process items from the LLM generator queue.
 
@@ -4293,6 +4297,16 @@ class WebServer:
                     })
                     break
 
+                reading = render_system_reading(turn_text, item, tr)
+                if reading is not None:
+                    collected_tokens.clear()
+                    collected_tokens.append(reading)
+                    if code_owned is not None:
+                        code_owned.append("system_reading")
+                    await ctx.ws.send_json({
+                        "type": "stream_token", "turn_id": turn_id, "token": reading,
+                    })
+                    break
                 # A CALL THAT CHANGED SOMETHING AND SUCCEEDED is told in the
                 # code's words from the tool's own result, the router's one
                 # renderer (tool_registry.success_line), never the model's

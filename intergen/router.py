@@ -4508,6 +4508,108 @@ def _to_the_person(phrase: str) -> str:
     your other laptop"."""
     return " ".join(_FIRST_PERSON.get(w, w) for w in phrase.split())
 
+
+_SYSTEM_READING_COMMANDS = {
+    "disk": "df -h --output=size,avail /",
+    "memory": "free -h",
+    "cpu": "lscpu",
+    "load": "cat /proc/loadavg",
+    "network": "/usr/sbin/ifconfig",
+    "kernel": "uname -r",
+    "uptime": "uptime -p",
+    "temperature": "sensors",
+}
+_SYSTEM_READING_ASK_RE = re.compile(
+    r"^(?:please\s+)?(?:check|status(?:\s+of)?|how\s+is|how['’]s)\s+"
+    r"(?:(?:my|the)\s+)?(?P<noun>disk|memory|cpu|load|network|kernel|uptime|temperature)"
+    r"\s*[?!.]*$", re.IGNORECASE)
+
+
+def _system_reading_query(text: str) -> tuple[str, str] | None:
+    """An entire request for one system reading, with no teaching or extra act."""
+    match = _SYSTEM_READING_ASK_RE.fullmatch(text.strip())
+    if match is None:
+        return None
+    noun = match.group("noun").lower()
+    return noun, _SYSTEM_READING_COMMANDS[noun]
+
+
+def _system_reading_sentence(noun: str, output: str) -> str | None:
+    """Render only the format produced by the noun's fixed read-only command."""
+    if noun == "disk":
+        lines = [line.split() for line in output.splitlines() if line.strip()]
+        if (len(lines) < 2 or len(lines[-1]) != 2 or
+                not all(re.fullmatch(r"\d+(?:\.\d+)?(?:[KMGTPEZY]i?)?B?", value,
+                                     re.IGNORECASE) for value in lines[-1])):
+            return None
+        return _da_render_disk_free(output)
+    if noun == "memory":
+        return _da_render_memory_free(output)
+    if noun == "cpu":
+        return ConversationRouter._summarize_cpu(output)
+    if noun == "uptime":
+        return _da_render_uptime(output) if output.strip().startswith("up ") else None
+    if noun == "kernel":
+        value = output.strip()
+        return f"Kernel version: {value}." if re.fullmatch(r"[\w.+-]+", value) else None
+    if noun == "load":
+        values = re.match(r"^(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+"
+                          r"(\d+(?:\.\d+)?)\s", output.strip())
+        if values:
+            one, five, fifteen = values.groups()
+            return (f"Load averages: {one} over 1 minute, {five} over 5 minutes, "
+                    f"and {fifteen} over 15 minutes.")
+    if noun == "network":
+        interfaces = re.findall(r"^([^\s:]+):?\s+flags=\d+<([^>]+)>",
+                                output, re.MULTILINE)
+        if interfaces:
+            return "Network interface flags: " + "; ".join(
+                f"{name}: {flags}" for name, flags in interfaces) + "."
+    if noun == "temperature":
+        readings = re.findall(r"^([^:\n]+):\s*([+-]?\d+(?:\.\d+)?)\s*°?C\b",
+                              output, re.MULTILINE)
+        if readings:
+            return "Temperature readings: " + "; ".join(
+                f"{name.strip()}: {value}°C" for name, value in readings) + "."
+    return None
+
+
+def render_system_reading(user_input: str, call: ToolCall,
+                          result: ToolResult) -> str | None:
+    """The same reading sentence for a code-selected or model-selected call.
+
+    The request chooses the noun; the executed command establishes the format.
+    A different tool, command, refusal or failed read cannot supply that value.
+    """
+    reading = _system_reading_query(user_input)
+    if (reading is None or call.name != "run_command" or result.name != call.name
+            or not result.success or not result.executed or result.blocked
+            or getattr(result, "refusal", "") or not isinstance(result.content, str)):
+        return None
+    noun, command = reading
+    try:
+        words = shlex.split(call.arguments.get("command", ""))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if words == shlex.split(command):
+        return _system_reading_sentence(noun, result.content)
+    # The existing system-info selector uses these spellings too. Read the
+    # root mount's columns from df's full table; never mistake another output
+    # shape for the fixed two-column reading.
+    if noun == "disk" and words == ["df", "-h"]:
+        for line in result.content.splitlines():
+            fields = line.split()
+            if len(fields) == 6 and fields[-1] == "/":
+                return _system_reading_sentence("disk", f"Size Avail\n{fields[1]} {fields[3]}")
+    if noun == "uptime" and words == ["uptime"]:
+        if re.search(r"\bup\s+.+\bload averages?:", result.content):
+            return f"System uptime: {result.content.strip()}"
+    if noun == "network" and words in (["ifconfig"], ["ifconfig", "-a"],
+                                       ["/usr/sbin/ifconfig", "-a"]):
+        return _system_reading_sentence(noun, result.content)
+    return None
+
+
 # D2 — EXTERNAL basics (weather / daylight / a nearby place's hours). These are
 # LOCATION-DEPENDENT. The capability surface today: web_search SHIPS (AUTO), but
 # NO location source exists in the tree — so the location-known ack-fetch-report
@@ -7496,6 +7598,9 @@ class ConversationRouter(RouterInterface):
                     "date_time", "local", t0, deliver=deliver,
                     linkage=AnswerLinkage(kind="code", renderer="clock"))
             return None if deliver else _NO_READING
+        reading = self._try_system_reading(text, t0)
+        if reading is not None:
+            return reading
         if _DA_BATTERY_RE.search(_state_question(text, _DA_BATTERY_RE)):
             state = self._read_battery_state()
             if state == "no-battery":
@@ -7585,6 +7690,32 @@ class ConversationRouter(RouterInterface):
             # A question about where the space went that the probe could not read.
             return _NO_READING
         return None
+
+    def _try_system_reading(self, user_input: str, t0: float, *,
+                            record: bool = True) -> "RouteResult | None":
+        reading = _system_reading_query(user_input)
+        if reading is None or getattr(self, "_turn_forbids_tools", False):
+            return None
+        noun, command = reading
+        available = _readonly_command_available(command)
+        output = self._run_fixed_command(command) if available else None
+        sentence = _system_reading_sentence(noun, output) if output else None
+        if sentence is None:
+            sentence = (f"I couldn't obtain a usable {noun} reading from this "
+                        f"machine. The read-only check is `{command}`.")
+            linkage = AnswerLinkage(kind="code", renderer="system_reading_unavailable")
+        else:
+            linkage = AnswerLinkage(kind="dispatch", tool="run_command",
+                                    renderer="system_reading")
+        result = RouteResult(text=sentence, source="direct_answer", handled=True,
+                             full_output=output or "", answer_linkage=linkage)
+        glass.emit("decision", "system_reading", detail={
+            "noun": noun, "command": command,
+            "verdict": "answered" if linkage.kind == "dispatch" else "unavailable"})
+        if record:
+            self._append_history(user_input, sentence)
+            self._record(result, t0, "direct_answer")
+        return result
 
     # The probe's wall-clock budget for one answer (the whole answer: the known
     # places, the root walk and the home walk). A test lowers it on the instance.
@@ -10430,6 +10561,10 @@ class ConversationRouter(RouterInterface):
             result = self._answer_ip_query(user_input, time.monotonic())
             _note("ip", "won")
             return result
+        reading = self._try_system_reading(user_input, time.monotonic(), record=False)
+        if reading is not None:
+            _note("direct_answer", "won", reading=True)
+            return reading
         result = self._try_keyword_match(user_input)
         if result.handled:
             _note("keyword", "won")
@@ -11183,6 +11318,16 @@ class ConversationRouter(RouterInterface):
                             renderer="gate_refusal"),
                     )
 
+            if len(tool_calls) == len(tool_results) == 1:
+                reading = render_system_reading(user_input, tool_calls[0], tool_results[0])
+                if reading is not None:
+                    self._append_history(user_input, reading)
+                    return RouteResult(
+                        text=reading, source="llm_tools", handled=True,
+                        tool_calls=tool_calls, tool_results=tool_results, used_llm=True,
+                        answer_linkage=AnswerLinkage(
+                            kind="dispatch", tool=tool_results[0].name,
+                            call_id=tool_results[0].call_id, renderer="system_reading"))
             # A CALL THAT CHANGED SOMETHING AND SUCCEEDED is told in the code's
             # words from the tool's own result (tool_registry.success_line), as
             # the template step tells it on the other routes: asked to say what
