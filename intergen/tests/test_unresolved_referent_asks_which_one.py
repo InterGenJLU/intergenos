@@ -68,7 +68,7 @@ class TheGapIsRecordedWhenItHappens(unittest.TestCase):
         from intergen.router import ConversationRouter
 
         src = textwrap.dedent(
-            inspect.getsource(ConversationRouter._extract_arguments))
+            inspect.getsource(ConversationRouter._build_arguments))
         tree = ast.parse(src)
 
         # A referent-gap site is precisely: `if not X:` returning None, where
@@ -93,7 +93,7 @@ class TheGapIsRecordedWhenItHappens(unittest.TestCase):
 
         self.assertTrue(
             resolved_names,
-            "no variable in _extract_arguments is assigned from a referent "
+            "no variable in _build_arguments is assigned from a referent "
             "resolution; re-point this test")
 
         gap_sites = []

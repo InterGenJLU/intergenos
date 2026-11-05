@@ -16,7 +16,8 @@ that server?" this machine's firmware.
 THE RULE these cells hold (intents.another_place_named): the place is the
 phrase that closes the sentence, a preposition and the words after it, read
 after the words of when and of courtesy and after a phrase that names no place
-("in total", "in gb"). It names this machine when it is "here", a path, a part
+("in total"). A requested representation is retained for the value reader.
+It names this machine when it is "here", a path, a part
 of a machine whatever determines it, a machine with "my", "the" or "our", or
 anything after "this"; anything else names another place. A sentence that
 names another place builds no read of this machine for that place at any of
@@ -76,6 +77,18 @@ DIRECT = (
     "is secure boot enabled", "is my disk encrypted", "is the firewall on",
     "what ports are listening", "is apparmor enabled", "are there updates available",
     "what's the current time")
+
+# These present values remain the same when their intended use is named.
+# The other questions in the grid need the model to interpret that qualifier.
+PURPOSE_KEEPS_VALUE = (
+    "what's today's date", "how much free memory do I have",
+    "how much free disk space do I have", "what's my battery level",
+    "what's taking up all my disk space", "is my disk encrypted",
+    "what's the current time", "what's my hostname", "what's my uptime",
+    "what time is it", "what's my ip", "what is my architecture",
+    "how many cores do I have", "how much disk space do I have",
+    "how much memory do I have", "what cpu do I have", "what gpu do I have",
+    "what usb devices do I have", "list my block devices")
 
 #: The determiner rule's cells: a closing phrase and what it names.
 ANOTHER_PLACE = (
@@ -146,7 +159,11 @@ class ThePlaceIsThePhraseThatClosesTheSentence(unittest.TestCase):
     def test_a_phrase_that_names_this_machine_or_no_place(self) -> None:
         for phrase in THIS_MACHINE + NO_PLACE:
             with self.subTest(phrase=phrase):
-                self.assertIsNone(_named(f"how much disk space do I have {phrase}?"))
+                found = _named(f"how much disk space do I have {phrase}?")
+                if phrase in ("in gb", "in human-readable form", "in short"):
+                    self.assertEqual(found, phrase)
+                else:
+                    self.assertIsNone(found)
 
     def test_a_place_before_the_words_that_name_none(self) -> None:
         self.assertEqual(_named("how much space do I have on github in total, please?"),
@@ -200,7 +217,8 @@ class AQuestionAboutAnotherPlaceIsAnsweredByTheCode(_Reads):
                     question = _asked(shape, tail)
                     with self.subTest(question=question, warm=warm):
                         result = self._cell(question, warm=warm)
-                        if tail in ("without a password", "for scripting"):
+                        if (tail in ("without a password", "for scripting")
+                                and shape not in PURPOSE_KEEPS_VALUE):
                             self.assertTrue(self.asked, result.text)
                             self.assertEqual(self.dispatched, [])
                             continue
