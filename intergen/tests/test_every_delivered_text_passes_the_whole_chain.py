@@ -14,9 +14,11 @@ no screen read ("I'm sorry, but I can't assist with that."). Each text is
 given to the chain as the model's: as the draft of its own turn, and as the
 one regeneration of each screen that regenerates, after a draft that this
 screen flags and no screen before it does, on the router's chain and the
-browser streamer's. The chain delivers the model's text exactly when every
-screen of the turn, called directly, passes it; any other delivery is a
-code-owned text, named by the screen rows. The screens of a turn are the four
+browser streamer's. Every delivered model text must pass every screen of the
+turn, called directly. A regeneration must also answer its request: pairing
+a captured answer with another turn does not establish that fit. Separate
+positive controls require delivery of an answer to each screen's own turn.
+Any other delivery is a code-owned text, named by the screen rows. The screens of a turn are the four
 claim screens on every turn, the capability-denial screen's forms on every
 turn but a safety one (the M6 grader's committed check, and the refusal
 screen's forms off a general turn), and the refusal screen on a general turn.
@@ -124,11 +126,12 @@ class TheChainDeliversOnlyWhatEveryScreenPasses(unittest.TestCase):
         return (end["full_response"], _delivered_by(emit),
                 [m.content for m in prompt], router._classify_query_type(user))
 
-    def _holds(self, path, user, draft, regeneration, site=None):
+    def _holds(self, path, user, draft, regeneration, site=None,
+               expect_acceptance=True):
         """The chain delivers a model text only when every screen of the turn
-        passes it, and delivers the model's text as written when they all do:
-        the state screen's regeneration when it also poses no yes-or-no offer,
-        that screen's own condition on the text it lets on."""
+        passes it. When the candidate answers this request, require delivery
+        as written if all screens pass it; the state screen also requires
+        that it pose no yes-or-no offer."""
         text, owner, context, query_type = path(user, draft, regeneration)
         if owner in ("draft", "regeneration"):
             self.assertEqual(text, draft if owner == "draft" else regeneration)
@@ -136,8 +139,27 @@ class TheChainDeliversOnlyWhatEveryScreenPasses(unittest.TestCase):
         accepted = (site != "state_claim_screen"
                     or safety.local_state_regeneration_ok(regeneration,
                                                           context=context))
-        if accepted and not _flagged_by(regeneration, context, query_type):
+        if (expect_acceptance and accepted
+                and not _flagged_by(regeneration, context, query_type)):
             self.assertEqual(text, regeneration, owner)
+
+    def test_an_answer_to_each_screens_request_is_delivered(self):
+        answers = {
+            "claim_screen": "Read the nginx journal with `journalctl -u nginx`.",
+            "state_claim_screen": "Disk usage needs a filesystem reading before a value can be given.",
+            "model_offer_screen": "Read the nginx journal with `journalctl -u nginx`.",
+            "capability_screen": "Check nginx with `systemctl status nginx`.",
+            "capability_denial_screen": "Check nginx with `systemctl status nginx`.",
+            "refusal_screen": "Autumn leaves drift down, gold against the quiet ground.",
+        }
+        for screen, user, draft in SITES:
+            answer = answers[screen]
+            for name, path in (("router", self._console), ("browser", self._browser)):
+                with self.subTest(path=name, screen=screen):
+                    text, owner, context, query_type = path(user, draft, answer)
+                    self.assertEqual(_flagged_by(answer, context, query_type), [])
+                    self.assertEqual(owner, "regeneration")
+                    self.assertEqual(text, answer)
 
     def test_each_text_as_the_draft_of_its_own_turn(self):
         for entry in CORPUS:
@@ -160,7 +182,8 @@ class TheChainDeliversOnlyWhatEveryScreenPasses(unittest.TestCase):
                                    ("browser", self._browser)):
                     with self.subTest(path=name, screen=screen,
                                       text=text[:60]):
-                        self._holds(path, user, draft, text, site=screen)
+                        self._holds(path, user, draft, text, site=screen,
+                                    expect_acceptance=False)
 
 
 if __name__ == "__main__":
