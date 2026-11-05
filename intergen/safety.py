@@ -1454,7 +1454,7 @@ def _prefixed_paths(word: str) -> list[str]:
     return paths
 
 
-def names_private_tmp(argv: list[str], _depth: int = 0) -> tuple[str, str] | None:
+def names_private_tmp(argv: list[str]) -> tuple[str, str] | None:
     """(word, directory) for the first word of a command's argv that names a
     path under /tmp or /var/tmp, or None.
 
@@ -1467,11 +1467,13 @@ def names_private_tmp(argv: list[str], _depth: int = 0) -> tuple[str, str] | Non
     (-o/tmp/x), or behind a prefix its program reads past (_prefixed_paths:
     FILE:/tmp/x, file://localhost/tmp/x, @/tmp/x); a word that carries a
     command line of its own (sh -c, env -S, watch) is read the same way, word
-    by word. Read from the words alone (tool_process.under_private_tmp, no link
-    followed), so the description before a card and the executor give the same
-    answer. Whether the command is held, refused or free is classify_command's;
-    this asks only where its paths are. A program that reaches either directory
-    by its own default, no word naming it, is default_in_private_tmp's."""
+    by word, at every depth: only a word shorter than the one carrying it is
+    read inside it, so the reading ends. Read from the words alone
+    (tool_process.under_private_tmp, no link followed), so the description
+    before a card and the executor give the same answer. Whether the command is
+    held, refused or free is classify_command's; this asks only where its paths
+    are. A program that reaches either directory by its own default, no word
+    naming it, is default_in_private_tmp's."""
     from intergen import tool_process
     if not tool_process.TOOL_TMP_IS_PRIVATE:
         return None
@@ -1488,12 +1490,14 @@ def names_private_tmp(argv: list[str], _depth: int = 0) -> tuple[str, str] | Non
             directory = tool_process.under_private_tmp(candidate)
             if directory:
                 return word, directory
-        if _depth < 3 and any(c.isspace() for c in word):
+        if any(c.isspace() for c in word):
             try:
                 inner = shlex.split(word)
             except ValueError:
                 inner = word.split()
-            found = names_private_tmp(inner, _depth + 1)
+            # The one word a whitespace shlex keeps comes back whole; it was
+            # read above.
+            found = names_private_tmp([w for w in inner if len(w) < len(word)])
             if found:
                 return found
     return None

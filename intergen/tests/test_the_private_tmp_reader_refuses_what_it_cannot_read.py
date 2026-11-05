@@ -15,6 +15,8 @@ is faked at subprocess.run.
 
 from __future__ import annotations
 
+import shlex
+
 import pytest
 
 from intergen import safety
@@ -182,3 +184,26 @@ def test_curls_content_from_a_file_is_a_shell_construct_refused_before_any_card(
     # curl -F name=<file reads the file's content; the < is refused as a shell
     # construct before any reading of where it points.
     assert _describe("curl -F 'f=</tmp/x' http://localhost/").kind == "shell_refused"
+
+
+# ── A path in a command line carried at any depth ──
+
+def _nested(command: str, times: int) -> str:
+    for _ in range(times):
+        command = "sh -c " + shlex.quote(command)
+    return command
+
+
+@pytest.mark.parametrize("times", [1, 3, 4, 6])
+def test_a_path_in_a_command_line_carried_at_any_depth_is_named(times, tmp_path):
+    _assert_refused(_nested("cat /tmp/x", times), tmp_path, "'/tmp/x' names /tmp")
+
+
+def test_a_command_line_carried_four_deep_naming_no_such_path_is_unchanged(tmp_path):
+    _assert_unchanged(_nested(f"cat {HOME}/x", 4), tmp_path)
+
+
+def test_a_whitespace_shlex_keeps_ends_the_reading():
+    # str.isspace is true of a no-break space and a vertical tab; shlex splits at
+    # neither, so the word comes back whole, read once.
+    assert safety.names_private_tmp(["sh", "-c", "cat\u00a0x", "y\x0bz"]) is None
