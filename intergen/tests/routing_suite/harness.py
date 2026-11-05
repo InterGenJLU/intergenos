@@ -341,6 +341,8 @@ class Harness:
             "readings": list(_READINGS),
             "intents": {k: list(v) for k, v in self.intents.items()},
         }
+        if os.environ.get("INTERGEN_TRACE") == "1":   # the join to route()'s own span, in a traced run only
+            row["trace_id"] = r.trace_id
         return row, wall_ms
 
     def walk(self, text: str, prior: str = "") -> tuple[dict, float]:

@@ -116,6 +116,19 @@ the phrasings the stage CLAIMED in the walk and WON in the whole ladder). A tree
 that records no ladder stages is judged without its stage clauses and its
 matrix is keyed by source. `test_routing_suite_report.py` pins the judge.
 
-## What follows
+## mutate.py — the mutation gate (leg 2.5)
 
-The mutation gate (leg 2.5) is added beside this file as it lands.
+`python3 -m intergen.tests.routing_suite.mutate --corpus <tsv> --scratch <empty
+dir> --out-dir <dir> [--jobs N]` applies each named mutant (`MUTANTS`: a stage
+removed, two stages swapped, a stage's gate inverted, a contract clause
+loosened) exactly once to a scratch copy of the package or of the contract
+table, never to the tree, routes the corpus through the copy with the harness
+and judges it with the failure table. A row is RED under a mutant when its
+verdict or the clause it broke differs from the unmutated copy's; a mutant is
+CAUGHT when a row is RED and MISSED otherwise, with the classes whose routes it
+moved without moving a verdict. The unmutated copy is GREEN when a second run
+reproduces it and its rows equal the tree's own. `mutation-report.json` holds
+the result; the exit status is 0 only when every mutant is CAUGHT and the copy
+is GREEN. A later ladder change lands through the same gate with its own
+mutants. `test_routing_suite_mutation.py` keeps the fixed mutant set applying
+exactly once to the tree and fires one mutant end to end.
