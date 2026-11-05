@@ -129,6 +129,12 @@ def test_the_frame_preserves_literal_arguments(stage, text, tool, arguments):
 
 
 @pytest.mark.parametrize("text,tool,arguments", [
+    ("what does /tmp/notes.txt say?", "read_file", {"path": "/tmp/notes.txt"}),
+    ('what does the report in "/tmp/annual report.pdf" say?', "analyze_file",
+     {"path": "/tmp/annual report.pdf"}),
+    ('what do the notes at "/tmp/meeting notes.txt" say?', "read_file",
+     {"path": "/tmp/meeting notes.txt"}),
+    ("what does /tmp/notes/.. say?", "read_file", {"path": "/tmp/notes/.."}),
     ("what are the contents of /tmp/notes.txt?", "read_file",
      {"path": "/tmp/notes.txt"}),
     ("what's wrong with /tmp/settings.conf?", "analyze_file",

@@ -90,7 +90,7 @@ from intergen.safety import (
     screen_general_refusal, scope_grounding_note, honest_scope_steer,
 )
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
-from intergen.request_frames import read_file_path, read_request_frame
+from intergen.request_frames import path_named, read_file_path, read_request_frame
 from intergen.tool_registry import (
     CallOrigin, SearchAsk, ToolRegistry, is_search_hold,
 )
@@ -737,21 +737,12 @@ def _without_courtesy(text: str) -> str:
 # An absolute path where it starts a word, or a quoted or bracketed one: the
 # object of the read and the analyze grammars ("read /etc/hostname",
 # "analyze the file /etc/fstab").
-_PATH_WORD_RE = re.compile(r"(?:^|(?<=[\s\"'(\[]))(/\S*)")
-
-
 def _path_named(text: str) -> str:
     """The first absolute path a request names, without the mark that ends
     the sentence after it: "what is in /etc/hostname?" → /etc/hostname,
     "read /etc/hostname for me" → /etc/hostname. A path that ends in a dot
     entry keeps it ("/etc/.."); "" when the request names no path."""
-    m = _PATH_WORD_RE.search(text or "")
-    if m is None:
-        return ""
-    path = m.group(1).rstrip(",;:!?\"')]")
-    while path.endswith(".") and not re.search(r"(?:^|/)\.+$", path):
-        path = path[:-1].rstrip(",;:!?\"')]")
-    return path
+    return path_named(text or "")
 
 
 # The write-to-path ask, read by the keyword stage's own grammar

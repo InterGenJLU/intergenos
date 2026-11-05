@@ -19,6 +19,7 @@ READ_FILE_REQUEST = (
     r"(?:the\s+)?(?:file\s+|contents?\s+(?:of\s+)?)?"
     r"|what(?:'s| is) in\s+)(?P<path>" + _PATH + r")" + _CLOSING)
 _READ_FILE = re.compile(READ_FILE_REQUEST, re.IGNORECASE)
+_PATH_WORD = re.compile(r"(?:^|(?<=[\s(\[]))(?P<path>" + _PATH + r")")
 _LEAD = re.compile(
     r"^(?:(?:i(?:['’]d| would) like|i want|i need) you to\s+"
     r"|(?:can|could|would|will) you\s+|please[,\s]+|kindly[,\s]+)",
@@ -41,10 +42,16 @@ def read_file_path(text: str) -> str | None:
     path = match['path']
     if path[0] in "\"'" and path[-1] == path[0]:
         return path[1:-1]
-    path = path.rstrip(',;:!?')
+    path = path.rstrip(",;:!?\"')]")
     while path.endswith('.') and not re.search(r'(?:^|/)\.+$', path):
         path = path[:-1]
     return path
+
+
+def path_named(text: str) -> str:
+    """Read a quoted or unquoted path using the file grammar's own tokens."""
+    match = _PATH_WORD.search(text)
+    return (read_file_path('read ' + match['path']) or '') if match else ''
 
 
 def _outer_frame(text: str) -> tuple[str, bool]:
@@ -75,7 +82,7 @@ def read_request_frame(text: str) -> RequestFrame:
     # An object question names the path after its description. The path is
     # handed back to the same file grammar used by the argument builder.
     file_question = re.fullmatch(
-        r"what (?:does|do) (?:the |my )?[^\n/]+? (?:at|in) (" + _PATH
+        r"what (?:does|do) (?:(?:the |my )?[^\n/]+? (?:at|in) )?(" + _PATH
         + r") say" + _CLOSING, body, re.IGNORECASE)
     file_summary = re.fullmatch(
         r"(?:summarize|interpret) (?:the |my )?[^\n/]+? (?:at|in) ("
@@ -85,8 +92,8 @@ def read_request_frame(text: str) -> RequestFrame:
         r"read or show|show or read)\s+("
         + _PATH + r")" + _CLOSING, body, re.IGNORECASE)
     if found := file_question or file_summary or file_contents:
-        path = found[1].rstrip('.!?')
-        verb = 'analyze' if path.rstrip("\"'").lower().endswith('.pdf') else 'read'
+        path = found[1]
+        verb = 'analyze' if path_named(path).lower().endswith('.pdf') else 'read'
         return RequestFrame(verb + ' ' + path)
 
     file_open = re.fullmatch(
@@ -98,7 +105,7 @@ def read_request_frame(text: str) -> RequestFrame:
         r"what(?:'s| is) wrong with (" + _PATH + r")" + _CLOSING,
         body, re.IGNORECASE)
     if file_diagnosis:
-        return RequestFrame('analyze ' + file_diagnosis[1].rstrip('.!?'))
+        return RequestFrame('analyze ' + file_diagnosis[1])
 
     output = re.fullmatch(
         r"(?:what does (.+?) print|(?:summarize|interpret) the output of (.+?))"

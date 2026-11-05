@@ -1775,7 +1775,7 @@ def _register_analyze_file(matcher: SemanticMatcher) -> None:
     matcher.register_keyword_pattern(
         "analyze_file",
         [
-            r"^(?:explain|analyze|diagnose|summarize|describe)\s+(?:this\s+|the\s+)?(?:file\s+|config\s+|log\s+)?/",
+            r"^(?:explain|analyze|diagnose|summarize|describe)\s+(?:this\s+|the\s+)?(?:file\s+|config\s+|log\s+)?[\"']?/",
             r"^what does\s+/\S+\s+do",
             r"^(?:is there (?:anything|something) wrong with|check)\s+/",
         ],
