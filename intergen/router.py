@@ -6418,7 +6418,9 @@ class ConversationRouter(RouterInterface):
         never read here."""
         text = user_input or ""
         action_place = self._action_place("run_command", text)
-        if action_place is not None:
+        if (action_place is not None
+                and re.match(r"^(?:run|execute)\b", _without_courtesy(text), re.I)
+                and any(pattern.search(text) for _, pattern, _, _ in _DA_LOCAL_PROBES)):
             answer, linkage = self._another_place_answer(text, action_place, None, lambda: None)
             return self._direct_answer_result(text, answer, "another_place", "local", t0,
                                               linkage=linkage, deliver=deliver)
@@ -8204,8 +8206,6 @@ class ConversationRouter(RouterInterface):
         """M8-4: a create/save ask stages a gated write_file / mkdir OFFER — never a
         narrated completion. Returns a handled offer RouteResult, or None to fall
         through to the model (itself gated under M8-1)."""
-        if self._action_place("write_file", user_input) is not None:
-            return self._another_place_read(user_input, "write_file", "file_lifecycle")
         prior_draft = None
         hist = self._conv.history
         if hist:
@@ -8217,6 +8217,8 @@ class ConversationRouter(RouterInterface):
         spec = detect_file_lifecycle_intent(user_input, prior_draft=prior_draft)
         if spec is None:
             return None
+        if self._action_place("write_file", user_input) is not None:
+            return self._another_place_read(user_input, "write_file", "file_lifecycle")
         if spec.get("refusal"):
             # A create at a path that cannot be the new file is told in the
             # code's own words and nothing is staged, so no yes can empty what
@@ -11397,7 +11399,8 @@ class ConversationRouter(RouterInterface):
                     pass
                 else:
                     place = address.group(0).rstrip('?!')
-        if place is None or _place_changes_the_question(place, None):
+        if place is None or (not names_another_machine(place)
+                             and _place_changes_the_question(place, None)):
             return None
         asked = without_another_place(user_input) or user_input
         matcher = getattr(self, "_semantic", None)
