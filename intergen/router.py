@@ -5326,7 +5326,8 @@ class ConversationRouter(RouterInterface):
                 self._record(account_reply, t0, "keyword")
                 return account_reply
 
-        decomposition = analyze_query(user_input, self._hardware_tier)
+        decomposition = analyze_query(
+            read_request_frame(user_input).text, self._hardware_tier)
         web_clauses = _web_request_clauses(original_input)
         if web_clauses:
             decomposition = dataclasses.replace(

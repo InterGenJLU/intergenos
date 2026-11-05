@@ -126,3 +126,36 @@ def test_the_frame_preserves_literal_arguments(stage, text, tool, arguments):
     router, calls, _launcher = stage
     router._try_keyword_match(text)
     assert calls == [(tool, arguments)]
+
+
+@pytest.mark.parametrize("text,tool,arguments", [
+    ("what are the contents of /tmp/notes.txt?", "read_file",
+     {"path": "/tmp/notes.txt"}),
+    ("what's wrong with /tmp/settings.conf?", "analyze_file",
+     {"path": "/tmp/settings.conf"}),
+    ("open /tmp/notes.txt and show me what it says", "read_file",
+     {"path": "/tmp/notes.txt"}),
+    ("what does uname -r print?", "run_command", {"command": "uname -r"}),
+    ("read /tmp/notes.txt and tell me the title", "read_file",
+     {"path": "/tmp/notes.txt"}),
+])
+def test_the_file_and_output_question_forms_keep_their_carrier(stage, text, tool,
+                                                              arguments):
+    router, calls, _launcher = stage
+    router._try_keyword_match(text)
+    assert calls == [(tool, arguments)]
+
+
+def test_the_summary_request_keeps_its_task_for_synthesis(stage):
+    from intergen.interfaces.types import ToolResult
+    router, calls, _launcher = stage
+    received = []
+    text = "Can you summarize the install notes in /tmp/install-notes.txt for me?"
+    router._tools.execute = lambda call, **kw: ToolResult(
+        call_id=call.call_id, name=call.name, success=True, content="The notes.")
+    router._template_synthesis = lambda *a, **kw: None
+    router._synthesize_tool_result = lambda question, *a, **kw: (
+        received.append(question) or "A summary.")
+    router._try_keyword_match(router._semantic._normalize_input(text))
+    assert len(received) == 1
+    assert "summarize the install notes" in received[0]

@@ -17,7 +17,7 @@ _CLOSING = r"(?:[\s,]+(?:for me|please|thanks|thank you))*\s*[.!?]*"
 READ_FILE_REQUEST = (
     r"^(?:(?:show|read|cat|display|print|view)\s+(?:me\s+)?"
     r"(?:the\s+)?(?:file\s+|contents?\s+(?:of\s+)?)?"
-    r"|what(?:'s| is) in\s+)(?P<path>" + _PATH + r")" + _CLOSING + r"$")
+    r"|what(?:'s| is) in\s+)(?P<path>" + _PATH + r")" + _CLOSING)
 _READ_FILE = re.compile(READ_FILE_REQUEST, re.IGNORECASE)
 _LEAD = re.compile(
     r"^(?:(?:i(?:['’]d| would) like|i want|i need) you to\s+"
@@ -35,7 +35,7 @@ class RequestFrame:
 
 def read_file_path(text: str) -> str | None:
     """Read exactly the path claimed by the file keyword grammar."""
-    match = _READ_FILE.fullmatch(text.strip())
+    match = _READ_FILE.match(text.strip())
     if match is None:
         return None
     path = match['path']
@@ -47,10 +47,8 @@ def read_file_path(text: str) -> str | None:
     return path
 
 
-def read_request_frame(text: str) -> RequestFrame:
-    """Return a bounded request in the grammar its carrier already reads."""
-    original = text.strip()
-    body = original
+def _outer_frame(text: str) -> tuple[str, bool]:
+    body = text.strip()
     wrapped = False
     while lead := _LEAD.match(body):
         body = body[lead.end():].lstrip()
@@ -62,6 +60,17 @@ def read_request_frame(text: str) -> RequestFrame:
         if not re.match(r'^(?:write|save|create|overwrite|append|put|store)\b',
                         body, re.IGNORECASE):
             body = body.rstrip('.!?').rstrip()
+    return body, wrapped
+
+
+def request_phrase(text: str) -> str:
+    """Remove courtesy while retaining the task given to the summarizer."""
+    return _outer_frame(text)[0]
+
+
+def read_request_frame(text: str) -> RequestFrame:
+    """Return a bounded request in the grammar its carrier already reads."""
+    body, wrapped = _outer_frame(text)
 
     # An object question names the path after its description. The path is
     # handed back to the same file grammar used by the argument builder.
@@ -72,16 +81,28 @@ def read_request_frame(text: str) -> RequestFrame:
         r"(?:summarize|interpret) (?:the |my )?[^\n/]+? (?:at|in) ("
         + _PATH + r")" + _CLOSING, body, re.IGNORECASE)
     file_contents = re.fullmatch(
-        r"(?:tell me what (?:is|'s) in|read or show|show or read)\s+("
+        r"(?:tell me what (?:is|'s) in|what are the contents of|"
+        r"read or show|show or read)\s+("
         + _PATH + r")" + _CLOSING, body, re.IGNORECASE)
     if found := file_question or file_summary or file_contents:
         path = found[1].rstrip('.!?')
         verb = 'analyze' if path.rstrip("\"'").lower().endswith('.pdf') else 'read'
         return RequestFrame(verb + ' ' + path)
 
+    file_open = re.fullmatch(
+        r"open (" + _PATH + r") and show me what it says" + _CLOSING,
+        body, re.IGNORECASE)
+    if file_open:
+        return RequestFrame('read ' + file_open[1])
+    file_diagnosis = re.fullmatch(
+        r"what(?:'s| is) wrong with (" + _PATH + r")" + _CLOSING,
+        body, re.IGNORECASE)
+    if file_diagnosis:
+        return RequestFrame('analyze ' + file_diagnosis[1].rstrip('.!?'))
+
     output = re.fullmatch(
         r"(?:what does (.+?) print|(?:summarize|interpret) the output of (.+?))"
-        r" on (?:this|my) (?:machine|computer|system)" + _CLOSING,
+        r"(?: on (?:this|my) (?:machine|computer|system))?" + _CLOSING,
         body, re.IGNORECASE)
     if output:
         return RequestFrame('run ' + (output[1] or output[2]))

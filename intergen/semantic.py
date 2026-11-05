@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable
 
 from intergen.interfaces.semantic import MatchResult, SemanticMatcherInterface
-from intergen.request_frames import read_request_frame
+from intergen.request_frames import read_request_frame, request_phrase
 
 if TYPE_CHECKING:  # numpy is a Layer-2-only dep — keep it out of the runtime import
     import numpy as np
@@ -306,7 +306,7 @@ class SemanticMatcher(SemanticMatcherInterface):
         case normalization. Real users type 'whats my hostnam?' not
         'What is my hostname?'
         """
-        q = read_request_frame(query).text
+        q = request_phrase(query)
         if not q:
             return q
 
