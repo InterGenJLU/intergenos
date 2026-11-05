@@ -133,6 +133,17 @@ def reading_cell(noun, form, provenance, surface="console", entry="turn", altern
 
 
 class SystemNounReadingTests(unittest.TestCase):
+    def test_the_installed_interface_format_is_read(self):
+        from intergen.router import render_system_reading
+        call = ToolCall(name="run_command", arguments={"command": "/usr/sbin/ifconfig"},
+                        source_of_request=Provenance.USER_DIRECT)
+        output = ("eth0      Link encap:Ethernet\n"
+                  "          inet addr:192.0.2.10  Mask:255.255.255.0\n"
+                  "          UP BROADCAST RUNNING MULTICAST  MTU:1500  Metric:1\n")
+        result = ToolResult(call_id="", name="run_command", content=output)
+        answer = render_system_reading("check network", call, result)
+        self.assertEqual(answer, "Network interface flags: eth0: UP,BROADCAST,RUNNING,MULTICAST.")
+
     def test_each_reading_has_an_automatic_carrier(self):
         from intergen.router import _SYSTEM_READING_COMMANDS
         from intergen.safety import classify_command

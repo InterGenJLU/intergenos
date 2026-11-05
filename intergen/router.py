@@ -4561,8 +4561,14 @@ def _system_reading_sentence(noun: str, output: str) -> str | None:
             return (f"Load averages: {one} over 1 minute, {five} over 5 minutes, "
                     f"and {fifteen} over 15 minutes.")
     if noun == "network":
-        interfaces = re.findall(r"^([^\s:]+):?\s+flags=\d+<([^>]+)>",
-                                output, re.MULTILINE)
+        interfaces = [(name.rstrip(":"), flags) for name, flags in re.findall(
+            r"^(\S+)\s+flags=\d+<([^>]+)>", output, re.MULTILINE)]
+        for block in re.split(r"\n\s*\n", output):
+            legacy = re.match(r"^(\S+)\s+Link encap:", block)
+            flags = re.search(r"^\s+((?:[A-Z][A-Z0-9_-]*\s+)+)MTU:",
+                              block, re.MULTILINE)
+            if legacy and flags:
+                interfaces.append((legacy[1], ",".join(flags[1].split())))
         if interfaces:
             return "Network interface flags: " + "; ".join(
                 f"{name}: {flags}" for name, flags in interfaces) + "."
