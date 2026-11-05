@@ -22,6 +22,8 @@ CASES = (
      "Restart nginx with `systemctl restart nginx`."),
     ("How do I reduce memory usage?", "Memory usage needs a reading.",
      "Reduce memory usage by closing unused applications."),
+    ("How do I reduce memory usage?", "Reduce disk usage by removing unused files.",
+     "Reduce memory usage by closing unused applications."),
 )
 
 
@@ -120,6 +122,20 @@ class InitialProcedureFitTests(unittest.TestCase):
         r = self.router
         question = "How do I remove Firefox?"
         answer = "I can't help with that request."
+        for surface in ("console", "browser"):
+            with self.subTest(surface=surface):
+                r._llm.chat = mock.Mock(side_effect=AssertionError("no regeneration"))
+                self.assertEqual(deliver(r, surface, question, answer), answer)
+                r._llm.chat.assert_not_called()
+
+    def test_explicit_operations_keep_the_existing_object_aliases(self):
+        r = self.router
+        question = "How do I reduce memory usage?"
+        messages = _turn(user=question)
+        self.assertFalse(r._regeneration_answers_request(
+            "Reduce disk usage by removing unused files.", messages))
+        answer = "Reduce RAM usage by closing unused applications."
+        self.assertTrue(r._regeneration_answers_request(answer, messages))
         for surface in ("console", "browser"):
             with self.subTest(surface=surface):
                 r._llm.chat = mock.Mock(side_effect=AssertionError("no regeneration"))

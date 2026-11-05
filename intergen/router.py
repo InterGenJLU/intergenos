@@ -1806,6 +1806,32 @@ def _request_fit_words(text: str) -> set[str]:
 
 
 def _request_fit_parts(question: str) -> "tuple[list[tuple[str, ...]], list[tuple[str, ...]]] | None":
+    """Keep the existing object reading while honoring an explicit procedure."""
+    parts = _request_fit_parts_from_readers(question)
+    if parts is None:
+        return None
+    clauses = re.split(r"[.!?](?:\s+|$)", question or "")
+    query = ". ".join(c.strip() for c in clauses
+                      if c.strip() and not _REQUEST_FIT_FORMAT_RE.match(c.strip()))
+    prior = _EXPLAIN_PRIOR_RE.search(query)
+    if prior and not _EXPLAIN_ORIENTATION_RE.search(query):
+        procedure = re.match(r"([\w-]+)\s+(.+)", query[prior.end():].strip())
+        if procedure:
+            verb = procedure.group(1).casefold()
+            verb = _PKM_ACTION_OF_VERB.get(verb, verb)
+            # Reducing memory is not reading its usage. Preserve the original
+            # object and its aliases; a state noun must not replace the act.
+            # Invocation and read wrappers keep their existing operation.
+            if verb not in {"use", "run", "execute", "get", "make", "check",
+                            "see", "show", "find"}:
+                operations = [_REQUEST_FIT_OPERATION_WORDS.get(verb, (verb,))]
+                operations.extend(group for group in parts[1]
+                                  if group == _REQUEST_FIT_OPERATION_WORDS["interaction"])
+                return parts[0], operations
+    return parts
+
+
+def _request_fit_parts_from_readers(question: str) -> "tuple[list[tuple[str, ...]], list[tuple[str, ...]]] | None":
     """Objects and operations of a command, procedure, state or package ask.
 
     Reuse the action-target and invocation readers. A purpose attached to an
@@ -1830,20 +1856,6 @@ def _request_fit_parts(question: str) -> "tuple[list[tuple[str, ...]], list[tupl
             verb = _PKM_ACTION_OF_VERB.get(named[0], named[0])
             operations.append(_REQUEST_FIT_OPERATION_WORDS.get(verb, (verb,)))
         return objects, operations
-    prior = _EXPLAIN_PRIOR_RE.search(query)
-    if prior and not _EXPLAIN_ORIENTATION_RE.search(query):
-        procedure = re.match(r"([\w-]+)\s+(.+)", query[prior.end():].strip())
-        if procedure:
-            verb, subject = procedure.groups()
-            verb = _PKM_ACTION_OF_VERB.get(verb.casefold(), verb.casefold())
-            # An explicit procedure precedes a noun's state-reading meaning:
-            # reducing memory is not reading its usage. Conversational wrappers
-            # and invocation/read verbs still use their existing readers below.
-            if verb not in {"use", "run", "execute", "get", "make", "check",
-                            "see", "show", "find"}:
-                same_action = (named and _PKM_ACTION_OF_VERB.get(named[0], named[0]) == verb)
-                objects = (named[1],) if same_action else tuple(sorted(_content_words(subject)))
-                return [objects], [_REQUEST_FIT_OPERATION_WORDS.get(verb, (verb,))]
     if named:
         verb = _PKM_ACTION_OF_VERB.get(named[0], named[0])
         return [(named[1],)], [_REQUEST_FIT_OPERATION_WORDS.get(verb, (verb,))]
