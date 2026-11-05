@@ -6875,13 +6875,14 @@ class ConversationRouter(RouterInterface):
         request, which the stage handles as before."""
         if _general_reading_question(user_input):
             return None
-        place = another_place_named(user_input)
-        if place is None or own_account_arm(user_input) is not None:
-            return None
-        if self._action_place(tool_name, user_input) is not None:
+        action_place = self._action_place(tool_name, user_input)
+        place = action_place or another_place_named(user_input)
+        if action_place is not None:
             text, linkage = self._another_place_answer(user_input, place, None, lambda: None)
             self._append_history(user_input, text)
             return RouteResult(text=text, source=source, handled=True, answer_linkage=linkage)
+        if place is None or own_account_arm(user_input) is not None:
+            return None
         here_q = without_another_place(user_input) or ""
         if own_account_arm(here_q) is not None or names_own_account_facts(here_q):
             # The person's own account asked of another machine, or of a
@@ -8173,6 +8174,8 @@ class ConversationRouter(RouterInterface):
         """M8-4: a create/save ask stages a gated write_file / mkdir OFFER — never a
         narrated completion. Returns a handled offer RouteResult, or None to fall
         through to the model (itself gated under M8-1)."""
+        if self._action_place("write_file", user_input) is not None:
+            return self._another_place_read(user_input, "write_file", "file_lifecycle")
         prior_draft = None
         hist = self._conv.history
         if hist:
@@ -11327,9 +11330,32 @@ class ConversationRouter(RouterInterface):
             user_input = re.split(RUN_CLAUSE_BOUNDARY, user_input, maxsplit=1,
                                   flags=re.IGNORECASE)[0].strip()
         place = another_place_named(user_input)
+        if place is None:
+            # Destination words belong to actions even when they are not a
+            # reading's prepositional phrase ("onto that server", "there").
+            from intergen.intents import OTHER_MACHINE_WORDS, _phrase_names_this_machine
+            ending = re.search(
+                r"\b((?:to|onto|into)\s+(?:[\w'-]+\s+){0,4}(?:"
+                + "|".join(OTHER_MACHINE_WORDS) + r")|over\s+there|somewhere\s+else|"
+                r"there|remotely|remote|elsewhere|on\s+(?:it|both|all\s+of\s+them))"
+                r"\s*[?.!]*$", user_input, re.I)
+            if ending:
+                candidate = ending.group(1).lower()
+                words = candidate.split()
+                if words[0] not in ("to", "onto", "into") or not _phrase_names_this_machine(words[1:]):
+                    place = candidate
+            address = re.search(r"\b(?:on|at)\s+([\dA-Fa-f:.]+)\s*[?!]*$", user_input)
+            if address:
+                import ipaddress
+                try:
+                    ipaddress.ip_address(address.group(1).rstrip('.'))
+                except ValueError:
+                    pass
+                else:
+                    place = address.group(0).rstrip('?!')
         if place is None or _place_changes_the_question(place, None):
             return None
-        asked = without_another_place(user_input) or ""
+        asked = without_another_place(user_input) or user_input
         matcher = getattr(self, "_semantic", None)
         if isinstance(matcher, SemanticMatcher):
             asked = matcher.base_form(asked, tool_name)
