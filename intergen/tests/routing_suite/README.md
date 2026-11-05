@@ -99,7 +99,23 @@ directories are set into the private `--state` root and asserted first, so no
 run writes the account's own state.
 `test_routing_suite_harness.py` holds the harness to this on a fixed phrasing set.
 
+## report.py — the failure table and the capture matrix (leg 2.4)
+
+`python3 -m intergen.tests.routing_suite.report --rows <tree>=<rows.jsonl> ...
+--out-dir <dir>` judges every row's whole-ladder winner against the contract row
+of the class the phrasing belongs to (a negative's label, not its grammar's):
+FAIL on the first forbidden facet (source, stage, intent, tool) or a route
+error; PASS when every facet is allowed and the required argument is carried by
+a dispatched call (a tool route decided without a call yet is PASS with the
+clause `unread:required_argument`); NEAR-MISS when the winner is allowed for one
+of the class's near-miss classes instead; otherwise FAIL as not allowed. It
+writes `failure-rows-<tree>.tsv` (one verdict per row), `failure-table.tsv`
+(the counts per tree, floor and class, with the clauses and the shortest failing
+phrasing of each) and `capture-matrix.tsv` (per tree, floor, class and stage,
+the phrasings the stage CLAIMED in the walk and WON in the whole ladder). A tree
+that records no ladder stages is judged without its stage clauses and its
+matrix is keyed by source. `test_routing_suite_report.py` pins the judge.
+
 ## What follows
 
-The properties and the first run at three trees (leg 2.4) and the mutation gate
-(leg 2.5) are added beside this file as they land.
+The mutation gate (leg 2.5) is added beside this file as it lands.

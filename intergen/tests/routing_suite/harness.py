@@ -37,8 +37,9 @@ semantic matcher without an embedder, no memory store and no state cache, and th
 probe's budget lowered on the router instance (the router's own seam). Nothing here changes router.py.
 
 Determinism: ``random.seed(348)`` before every route and every walk; the rows carry no wall times
-(the summary does), no reply text (only whether one was given) and no per-call identifiers, so two runs of one corpus
-at one tree are byte-equal.
+(the summary does), no reply text (only whether one was given), no per-call identifiers, and the private root and the
+tree's own path are written as <STATE> and <TREE>, so two runs of one corpus at one tree are byte-equal, and so are
+the runs of two copies of one tree.
 """
 from __future__ import annotations
 
@@ -161,10 +162,19 @@ _RECORDS: list[dict] = []        # every glass.path_stage call, in order
 _READINGS: list[list[str]] = []  # every direct-answer decision the ladder emitted: [intent, verdict]
 _CONNECTS: list[str] = []
 _OBSERVED = {"installed": False, "path_stage": False}
+_SCRUB: list[tuple[str, str]] = []  # (path, placeholder): the private root and the tree never enter a row
+
+
+def _scrub(text: str) -> str:
+    for path, placeholder in _SCRUB:
+        text = text.replace(path, placeholder)
+    return text
 
 
 def _jsonable(value):
-    if value is None or isinstance(value, (bool, int, float, str)):
+    if isinstance(value, str):
+        return _scrub(value)
+    if value is None or isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, dict):
         return {str(k): ("set" if k == "call_id" and v else _jsonable(v))
@@ -244,6 +254,7 @@ class Harness:
         from intergen.tool_registry import ToolRegistry
 
         _install_observers(glass)
+        _SCRUB[:] = [(str(Path(os.environ["HOME"]).resolve().parent), "<STATE>"), (str(tree.resolve()), "<TREE>")]
         self.tree, self.floor = tree, floor
         self.router_module, self.RouteResult = router_module, RouteResult
         self.calls: list[list] = []
@@ -308,7 +319,7 @@ class Harness:
         try:
             r = self.router.route(text, decide_only=True)
         except Exception as exc:  # a turn the ladder itself cannot route is a row, never a stop
-            return {"error": f"{type(exc).__name__}: {exc}"}, (time.perf_counter() - t0) * 1000.0
+            return {"error": _scrub(f"{type(exc).__name__}: {exc}")}, (time.perf_counter() - t0) * 1000.0
         wall_ms = (time.perf_counter() - t0) * 1000.0
         top = [e for e in _RECORDS if "scope" not in e]
         matched = [e["stage"] for e in top if e.get("outcome") == "matched"]
@@ -355,7 +366,7 @@ class Harness:
             try:
                 return thunk()
             except Exception as exc:
-                errors.append({"method": name, "error": f"{type(exc).__name__}: {exc}", "at": len(_RECORDS)})
+                errors.append({"method": name, "error": _scrub(f"{type(exc).__name__}: {exc}"), "at": len(_RECORDS)})
                 if name == "_try_explain":
                     return (None, False)
                 if name in _RESULT_METHODS:
@@ -368,7 +379,7 @@ class Harness:
         try:
             self._walk(self.router, text, claim, guard)
         except Exception as exc:
-            walk_error = {"error": f"{type(exc).__name__}: {exc}", "at": len(_RECORDS)}
+            walk_error = {"error": _scrub(f"{type(exc).__name__}: {exc}"), "at": len(_RECORDS)}
         wall_ms = (time.perf_counter() - t0) * 1000.0
         return _verdicts(self.stages, _RECORDS, claims, errors, walk_error), wall_ms
 
@@ -542,7 +553,7 @@ def _run_jobs(args, tree: Path) -> int:  # noqa: ANN001
     state, out = Path(args.state).resolve(), Path(args.out).resolve()
     children = []
     for k in range(args.jobs):
-        cmd = [sys.executable, "-I", str(Path(__file__).resolve()), "--tree", str(tree), "--state",
+        cmd = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--tree", str(tree), "--state",
                str(state / f"shard-{k}"), "--corpus", str(Path(args.corpus).resolve()), "--floor", args.floor,
                "--shard", f"{k}/{args.jobs}", "--out", f"{out}.shard-{k}"]
         children.append((k, cmd, subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)))
