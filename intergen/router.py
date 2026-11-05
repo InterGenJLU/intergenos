@@ -12081,6 +12081,7 @@ class ConversationRouter(RouterInterface):
         the caller and is cleared here so it can never describe a previous call.
         """
         self._referent_gap = ""
+        request_text = user_input
         # A leading -ing form that the tool's own keyword table lists is read
         # as its verb, as the keyword stage read it to claim the request:
         # "executing uname -r" is handed uname -r, as "execute uname -r" is.
@@ -12182,10 +12183,11 @@ class ConversationRouter(RouterInterface):
             if keyed and keyed.group(1).strip():
                 return {"query": keyed.group(1).strip()}
             try:
-                return {"query": _distilled_web_query(user_input)}
+                query = _distilled_web_query(user_input)
+                return {"query": request_text if query == user_input else query}
             except Exception:  # noqa: BLE001 — never fail a turn over argument shaping
                 logger.debug("web-search target extraction failed", exc_info=True)
-            return {"query": user_input}
+            return {"query": request_text}
         if tool_name == "manage_packages":
             low = user_input.lower()
             parts = low.split()
