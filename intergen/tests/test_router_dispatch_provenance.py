@@ -203,7 +203,7 @@ class PluralRecallTests(unittest.TestCase):
     def test_plural_forms_reach_the_same_template(self):
         for query, out, marker in (
             ("what disks do I have", DF_OUTPUT, "Disk"),
-            ("how many cores do I have", "8", "logical CPU"),
+            ("how many cores do I have", "8", "logical CPUs available"),
             ("show me processors", LSCPU_OUTPUT, "CPU"),
         ):
             with self.subTest(query=query):
