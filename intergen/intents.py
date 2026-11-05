@@ -566,7 +566,12 @@ def _place_phrase(text: str) -> tuple[str, int, int] | None:
         r"\s*,?\s+(?=(?:what|which|how|who|am|do|can|is|are|time|date)\b)",
         text or "", re.IGNORECASE)
     if leading:
-        return leading.group(1).lower(), leading.start(), leading.end()
+        place = leading.group(1).lower()
+        from intergen.router import _zone_named
+        words = place.split()[1:]
+        if (_phrase_names_this_machine(words) or names_another_account_place(place)
+                or _zone_named(" ".join(words)) is not None):
+            return place, leading.start(), leading.end()
     inverted = re.fullmatch(r"\s*([\w/+-]+(?:\s+[\w/+-]+){0,3})\s+(time|date)\s*[?.!]*",
                             text or "", re.IGNORECASE)
     if inverted:
