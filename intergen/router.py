@@ -1781,7 +1781,7 @@ _REQUEST_FIT_OPERATION_WORDS = {
     "open": ("open", "launch"),
     "change": ("change", "set", "select", "choose", "configure", "edit"),
     "help": ("help", "option", "documentation"),
-    "usage": ("usage", "use", "full", "free", "available", "remaining",
+    "usage": ("usage", "use", "full", "free", "available", "remaining", "check",
               "divided", "division", "breakdown", "distribution"),
     "interaction": ("prompt", "question", "interactive", "interaction", "unattended"),
     "read": ("read", "reading", "check", "status", "state", "model", "version",

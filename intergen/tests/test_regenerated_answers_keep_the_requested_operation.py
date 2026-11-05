@@ -169,6 +169,13 @@ class RegeneratedAnswerFitTests(unittest.TestCase):
                 self.assertIsNone(regenerate(self.router,
                     "_regenerate_without_state_claim", "87%", question, answer))
 
+    def test_checking_space_names_the_requested_availability_operation(self):
+        question = "Do I have enough space to download a big game?"
+        answer = "To check the space, run `df -h`."
+        self.assertEqual(regenerate(self.router,
+            "_regenerate_with_capability_grounding", "pkm disk-usage",
+            question, answer), answer)
+
     def test_the_caller_fixtures_as_initial_drafts_stay_accepted(self):
         cases = (
             ("Can you show me what's taking up the most space?",
