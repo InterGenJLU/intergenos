@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable
 
 from intergen.interfaces.semantic import MatchResult, SemanticMatcherInterface
+from intergen.request_frames import read_request_frame
 
 if TYPE_CHECKING:  # numpy is a Layer-2-only dep — keep it out of the runtime import
     import numpy as np
@@ -305,7 +306,7 @@ class SemanticMatcher(SemanticMatcherInterface):
         case normalization. Real users type 'whats my hostnam?' not
         'What is my hostname?'
         """
-        q = query.strip()
+        q = read_request_frame(query).text
         if not q:
             return q
 
@@ -420,6 +421,7 @@ class SemanticMatcher(SemanticMatcherInterface):
         matched INTENT is returned; tool execution still runs on the raw query,
         whose fragment word (disk/storage/ram/...) is itself a command selector.
         """
+        query = read_request_frame(query).text
         for q in (query, self._expand_fragment(query)):
             for intent in self._keyword_intents:
                 for pattern in intent.patterns:
@@ -453,6 +455,7 @@ class SemanticMatcher(SemanticMatcherInterface):
         """``query`` as the builder of ``tool_name`` reads it: a leading -ing
         form that a keyword table of that tool lists, as its verb; any other
         request as written."""
+        query = read_request_frame(query).text
         lead, sep, rest = query.partition(" ")
         form = lead.lower()
         for intent in self._keyword_intents:

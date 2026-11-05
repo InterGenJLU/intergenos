@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
+from intergen.request_frames import READ_FILE_REQUEST
 
 
 # WD-1 (2026-07-09): an optional leading courtesy / show-me / imperative prefix so a
@@ -923,9 +924,7 @@ def _register_read_file(matcher: SemanticMatcher) -> None:
     matcher.register_keyword_pattern(
         "read_file",
         [
-            r"^(?:show|read|cat|display|print|view)\s+(?:me\s+)?(?:the\s+)?(?:file\s+|contents?\s+(?:of\s+)?)?/",
-            r"^what(?:'s| is) in\s+/",
-            r"^cat\s+/",
+            READ_FILE_REQUEST,
         ],
         tool_name="read_file",
         leading_forms={"showing": "show", "reading": "read",
@@ -1168,6 +1167,7 @@ def _register_manage_packages(matcher: SemanticMatcher) -> None:
             # different command: the package manager asks for the
             # authorization itself through its privileged dispatcher.
             r"^(?:sudo\s+)?pkm\s+",
+            r"^package\s+info\s+[\w.+-]+\s*[.!?]*$",
             r"^(?:install|remove|uninstall|update)\s+(?:package\s+)?",
             # "search" is split out with a negative lookahead so a WEB search
             # ("search the web/online/internet for ...") is NOT stolen by the

@@ -90,6 +90,7 @@ from intergen.safety import (
     screen_general_refusal, scope_grounding_note, honest_scope_steer,
 )
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
+from intergen.request_frames import read_file_path, read_request_frame
 from intergen.tool_registry import (
     CallOrigin, SearchAsk, ToolRegistry, is_search_hold,
 )
@@ -9255,6 +9256,7 @@ class ConversationRouter(RouterInterface):
         object is an installed application's name is a launch: "run gimp" was
         handed to run_command as a command (measured 2026-10-29), while "run
         uptime" names no application and stays a command."""
+        user_input = read_request_frame(user_input).text
         match = self._semantic._match_keywords(user_input)
         if match.intent_id is None and another_place_named(user_input) is not None:
             question = without_another_place(user_input) or ""
@@ -12149,7 +12151,7 @@ class ConversationRouter(RouterInterface):
             # me" read a file called "me" and "show me /etc/os-release please"
             # one called "please" (measured 2026-10-29). A request that names
             # no path keeps its last word, as the semantic stage's always did.
-            path = _path_named(user_input)
+            path = read_file_path(user_input) or _path_named(user_input)
             if path:
                 return {"path": path}
             words = _without_courtesy(user_input).split()
