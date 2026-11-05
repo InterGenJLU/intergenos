@@ -3437,6 +3437,7 @@ class WebServer:
         # output replaces the answer, as on the route
         # (router._screen_and_correct_claim).
         _dispatched = any(getattr(tr, "executed", False) for tr in tool_results)
+        _initial_model_draft = full_response
         # Each screen below records the text it read and the text it let on,
         # and each one's own text is chosen by the router's one chooser
         # (_screen_fallback), as on the route. A text the model client wrote
@@ -3446,7 +3447,6 @@ class WebServer:
         def _client_text() -> bool:
             return self._bound(ctx, self._router._client_text_in_hand,
                                _code_owned)
-
         _before = full_response
         if not _client_text():
             _verdict, _marker = safety.screen_execution_claim(
@@ -3821,6 +3821,19 @@ class WebServer:
             self._bound(ctx, self._router._record_code_owned_delivery,
                         _code_owned, route_result.source)
         _screens_rewrote = full_response != _screens_read
+
+        if full_response == _initial_model_draft and not _code_owned:
+            _fit_ctx = glass.bind_context()
+            _fit_draft = full_response
+            full_response = await loop.run_in_executor(
+                None, lambda: _fit_ctx.run(
+                    self._bound, ctx, self._router._screen_and_correct_request_fit,
+                    _fit_draft, messages, source=route_result.source,
+                    dispatched=_dispatched, fallbacks=_code_owned, reach=_reach))
+            if full_response != _fit_draft:
+                kept_answer_reasons.append(
+                    "the answer did not address the question's requested "
+                    "object and operation, so it was replaced")
 
         # Cite the verified wiki page the answer was grounded in, as the route
         # cites it (RC001): last, after the screens, and only when the answer

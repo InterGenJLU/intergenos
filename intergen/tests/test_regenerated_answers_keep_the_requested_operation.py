@@ -118,14 +118,18 @@ class RegeneratedAnswerFitTests(unittest.TestCase):
             "_regenerate_with_capability_grounding", "forge frobnicate",
             "How do I get help with forge?", answer), answer)
 
-    def test_an_initial_draft_is_not_subject_to_the_new_acceptance(self):
-        for question, _, _ in CASES:
+    def test_initial_howto_drafts_use_fit_without_changing_other_question_kinds(self):
+        for question, correct, _ in CASES:
             r = self.router
             r._current_query_type = r._classify_query_type(question)
-            r._llm.chat = mock.Mock(side_effect=AssertionError("no regeneration"))
+            r._llm.chat = mock.Mock(return_value=SimpleNamespace(
+                text=correct, code_owned="", semantic_flags=[], quality_passed=True,
+                local=True, tokens_prompt=0, tokens_completion=0))
             answer, _ = r._screen_model_answer("Bananas are yellow.",
                 _turn(user=question), source="llm_freeform", fallbacks=[])
-            self.assertEqual(answer, "Bananas are yellow.")
+            procedural = question in (HOWTO, "How do I install Firefox?")
+            self.assertEqual(answer, correct if procedural else "Bananas are yellow.")
+            self.assertEqual(r._llm.chat.call_count, int(procedural))
 
     def test_other_named_state_readings_keep_their_subject(self):
         for question, answer in (

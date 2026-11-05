@@ -11768,6 +11768,10 @@ class ConversationRouter(RouterInterface):
                 dispatched=dispatched, reach=reach)
         if self._client_text_in_hand(fallbacks):
             self._record_code_owned_delivery(fallbacks, source)
+        if text == draft and not fallbacks:
+            text = self._screen_and_correct_request_fit(
+                text, messages, source=source, dispatched=dispatched,
+                fallbacks=fallbacks, reach=reach)
         return text, refused
 
     @staticmethod
@@ -11786,7 +11790,8 @@ class ConversationRouter(RouterInterface):
     # code_owned field of a reply it served.
     _SCREEN_FALLBACK_NAMES = frozenset({
         "claim_screen", "state_claim_screen", "model_offer_screen",
-        "capability_screen", "capability_denial_screen", "refusal_screen"})
+        "capability_screen", "capability_denial_screen", "refusal_screen",
+        "request_fit"})
 
     def _screen_fallback(self, screen: str, messages: "list[Message]",
                          marker: str | None = None, *,
@@ -11886,8 +11891,8 @@ class ConversationRouter(RouterInterface):
         A complete curated procedure for its own exact trigger is already an
         answer to that request, including commands that name the operation in
         the tool's vocabulary. Otherwise read the explicit objects and acts.
-        This is called only for model-authored regenerations; client failures
-        retain their separate return path and initial drafts are unchanged.
+        Model-authored regenerations and initial procedural drafts use this
+        predicate; client failures retain their separate return path.
         """
         question = next((m.content for m in reversed(messages)
                          if m.role == MessageRole.USER), "")
@@ -11908,6 +11913,63 @@ class ConversationRouter(RouterInterface):
         words = _request_fit_words(text)
         return (all(names_object(names) for names in objects)
                 and all(words & _request_fit_words(" ".join(names)) for names in operations))
+
+    def _screen_and_correct_request_fit(self, draft: str, messages: "list[Message]", *,
+                                        source: str, dispatched: bool = False,
+                                        fallbacks: "list[str] | None" = None,
+                                        reach: "TurnReach | None" = None) -> str:
+        """Read an unchanged initial how-to and try its requested procedure once.
+
+        Existing screens have already read the draft. A replacement must pass
+        their whole acceptance chain before it becomes the delivered answer.
+        Other question kinds, dispatched turns and code-owned replies keep
+        their existing boundaries.
+        """
+        question = next((m.content for m in reversed(messages)
+                         if m.role == MessageRole.USER), "")
+        if (source != "llm_freeform" or dispatched or fallbacks
+                or not _EXPLAIN_PRIOR_RE.search(question)
+                or _EXPLAIN_ORIENTATION_RE.search(question)):
+            return draft
+        # A refusal retained by the existing screens is not an instruction to
+        # repair. Procedural package removal can also carry the safety query
+        # type, so the type alone does not identify a refused answer.
+        if screen_general_refusal(draft)[0] != "clean":
+            return draft
+        if self._regeneration_answers_request(draft, messages):
+            glass.emit("decision", "request_fit", detail={
+                "verdict": "clean", "source": source})
+            return draft
+        corrective = Message(role=MessageRole.USER, content=(
+            "The draft did not address the object and operation in the user's "
+            "how-to question. Answer that original question, keeping its "
+            "object, requested operation and any unattended-use requirement. "
+            "Do not substitute another operation. If the documentation does "
+            "not cover it, state what part of that question remains unanswered. "
+            "No command was dispatched on this turn."))
+        regen = None
+        try:
+            with glass.calling("request_fit_regeneration"):
+                regen = self._llm.chat(self._ahead_of_the_question(messages, corrective))
+        except Exception as exc:  # noqa: BLE001 — retain an explicit failed-answer result
+            logger.error("request-fit regeneration failed: %s", exc)
+        accepted = (regen is not None and (
+            self._code_owned_name(regen) or (
+                not self._regeneration_fails_the_chain(
+                    regen.text, messages, dispatched=False, screen="request_fit", reach=reach)
+                and screen_general_refusal(regen.text)[0] == "clean")))
+        if accepted:
+            text = self._accepted_regeneration(regen, fallbacks)
+            outcome = "mismatch_regenerated"
+        else:
+            text = "I couldn't answer the requested how-to: " + question
+            if fallbacks is not None:
+                fallbacks.append("request_fit")
+            outcome = "mismatch_regen_failed_fallback"
+        glass.path_note("screens", screen="request_fit", before=draft, after=text)
+        glass.emit("decision", "request_fit", detail={
+            "verdict": outcome, "source": source})
+        return text
 
     def _regeneration_fails_the_chain(self, text: str, messages: "list[Message]",
                                       *, dispatched: bool, screen: str,
