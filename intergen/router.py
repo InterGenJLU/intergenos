@@ -3684,6 +3684,96 @@ def _place_changes_the_question(place: str, clock: str | None, subject: str = ""
         r"saturday|sunday|months?|years?|next|last|past|startup|boot|vpn)\b", place))
 
 
+# The means of reaching another machine an action names ("install nginx using
+# ssh", "run uptime with ansible").
+_REMOTE_MEANS_RE = re.compile(
+    r"\b(?:using|with|over|by|via|through)\s+(?:an?\s+)?(?:ssh|mosh|ansible)\b", re.IGNORECASE)
+# A clause that moves the person onto another machine before the action ("ssh
+# into that server and install nginx").
+_REMOTE_CLAUSE_RE = re.compile(
+    r"^\s*(ssh|connect|log\s*in|login|log|sign\s+in)\s+(?:in)?to\s+"
+    r"([\w'./~+@:\[\]-]+(?:\s+[\w'./~+@:\[\]-]+){0,4}?)\s*,?\s+(?:and\s+(?:then\s+)?|then\s+)",
+    re.IGNORECASE)
+_ANY_ACTION_VERB = (r"(?:install|remove|uninstall|update|upgrade|start|stop|restart|enable|"
+                    r"disable|open|launch|run|take|capture|grab|screenshot|snap|write|create|"
+                    r"save|kill|execute|copy|move|delete|find)")
+_LEADING_ACTION_PLACE = (
+    r"^\s*(?:(over\s+there|there|remotely|elsewhere|somewhere\s+else)"
+    r"|((?:on|at|onto|into|in)\s+[\w'./~+@:\[\]-]+(?:\s+[\w'./~+@:\[\]-]+){0,4}?))\s*,?\s+")
+
+
+def _place_words(phrase: str) -> list[str]:
+    return [w.strip("[],") for w in phrase.lower().split()]
+
+
+def _names_an_address(words: list[str]) -> bool:
+    """An address with a user or a port, or an IP address that is not this
+    machine's loopback: root@web1, 192.0.2.5:22, 2001:db8::1."""
+    import ipaddress
+    for word in words:
+        host = word.rsplit("@", 1)[-1]
+        if "@" in word:
+            return True
+        for candidate in (host, host.rsplit(":", 1)[0]):
+            try:
+                return not ipaddress.ip_address(candidate).is_loopback
+            except ValueError:
+                continue
+    return False
+
+
+def _leading_action_place(text: str, verb: str) -> "tuple[str, int] | None":
+    """The place an action's leading words name and where the action begins:
+    "on that server, install nginx", "there, run uptime", "remotely run
+    uptime", "ssh into web1 and restart nginx". None for a lead-in that names
+    this machine or none ("on second thought, install nginx", "in my home
+    folder, create a file called a.txt")."""
+    from intergen.intents import _DISCOURSE_LEADS, _phrase_names_this_machine
+    clause = _REMOTE_CLAUSE_RE.match(text)
+    if clause and re.match(verb + r"\b", text[clause.end():], re.IGNORECASE):
+        words = _place_words(clause.group(2))
+        if words and not _phrase_names_this_machine(words) and (
+                clause.group(1).lower() == "ssh" or _names_an_address(words)
+                or names_another_machine(" ".join(words))):
+            return clause.group(0).strip(" ,"), clause.end()
+        return None
+    lead = re.match(_LEADING_ACTION_PLACE + r"(?=" + verb + r"\b)", text, re.IGNORECASE)
+    if not lead:
+        return None
+    if lead.group(1):
+        return lead.group(1).lower(), lead.end()
+    phrase = " ".join(lead.group(2).lower().split())
+    words = _place_words(phrase)[1:]
+    if phrase in _DISCOURSE_LEADS or not words or _phrase_names_this_machine(words):
+        return None
+    return phrase, lead.end()
+
+
+# A closing word a program's own grammar names as the next word of its command
+# line, one pair a row with its source: "run git remote" lists git's remotes.
+_PROGRAM_GRAMMAR_WORDS = frozenset({
+    ("git", "remote"),  # git-remote(1): git's remote subcommand
+})
+
+
+def _closing_words_stay_here(text: str, start: int) -> bool:
+    """Closing words that stay inside the request ("install nginx if it's not
+    there", "find notes.txt in there", "install remote", "install
+    gnome-remote", "run git remote"): a clause of its own, a container, the
+    verb's object, or the next word of a program's own grammar."""
+    before = text[:start]
+    previous = before.split()[-1:] or [""]
+    closing = text[start:].split()[:1] or [""]
+    if (previous[0].lower(), closing[0].lower().rstrip("?.!")) in _PROGRAM_GRAMMAR_WORDS:
+        return True
+    return bool(re.search(r"\b(?:if|unless|whether|once|until)\s+(?:it|they|that|this)"
+                          r"(?:'s|'re|\s+is|\s+are|\s+isn't|\s+aren't|\s+was|\s+were)"
+                          r"(?:\s+(?:not|still|already|even))*\s+$", before, re.IGNORECASE)
+                or re.search(r"\b(?:in|inside|within|from|under)\s+$", before, re.IGNORECASE)
+                or before.endswith("-")
+                or len(_without_courtesy(before).split()) <= 1)
+
+
 def _to_the_person(phrase: str) -> str:
     """The person's own words said back to them: "on my other laptop" -> "on
     your other laptop"."""
@@ -5379,12 +5469,17 @@ class ConversationRouter(RouterInterface):
         # gate; reused here.) A compound that carries a forget reaches this point
         # only when there is no memory store to hand it to (the forget hand-off
         # above): it is held whole here too, never split.
+        # A first clause that only names where the action after it happens
+        # ("on that server, install nginx", "ssh into web1 and restart nginx")
+        # is one request: split, the action would reach its gate without its
+        # place and run here.
         route_compound_whole = (
             decomposition.needs_decomposition
             and not explain_prior
             and not instructional_compound
             and (forget_in_compound
-                 or not self._compound_has_fastpath_clause(decomposition.sub_queries))
+                 or not self._compound_has_fastpath_clause(decomposition.sub_queries)
+                 or _leading_action_place(user_input, _ANY_ACTION_VERB) is not None)
         )
         _span.set_attribute("needs_decomposition", decomposition.needs_decomposition)
         _span.set_attribute("route_compound_whole", route_compound_whole)
@@ -6421,7 +6516,8 @@ class ConversationRouter(RouterInterface):
         text = user_input or ""
         action_place = self._action_place("run_command", text)
         if (action_place is not None
-                and re.match(r"^(?:run|execute)\b", _without_courtesy(text), re.I)
+                and (re.match(r"^(?:run|execute)\b", _without_courtesy(text), re.I)
+                     or _leading_action_place(text, r"(?:run|execute)") is not None)
                 and any(pattern.search(text) for _, pattern, _, _ in _DA_LOCAL_PROBES)):
             answer, linkage = self._another_place_answer(text, action_place, None, lambda: None)
             return self._direct_answer_result(text, answer, "another_place", "local", t0,
@@ -6444,6 +6540,13 @@ class ConversationRouter(RouterInterface):
                 return None
             text = local
         place = another_place_named(text)
+        if place is None:
+            # The means of reaching another machine is its place too ("create
+            # a file called a.txt using ssh"), and so is an action's leading
+            # place ("log into that server and take a screenshot").
+            means = _REMOTE_MEANS_RE.search(text)
+            lead = _leading_action_place(text, _ANY_ACTION_VERB)
+            place = means.group(0).lower() if means else lead[0] if lead else None
         if place is not None:
             return self._another_place_direct(user_input, place, t0) if deliver else None
         if _DA_DATETIME_RE.fullmatch(text.strip()):
@@ -11371,43 +11474,6 @@ class ConversationRouter(RouterInterface):
 
     def _action_place(self, tool_name: str, user_input: str) -> str | None:
         """The place of a table-built action, shared by the reply and builder."""
-        if tool_name == "run_command" and re.match(
-                r"^(?:run|execute|shell|\$)\s+", _without_courtesy(user_input).strip(),
-                re.IGNORECASE):
-            # A following question owns its place independently of the command.
-            user_input = re.split(RUN_CLAUSE_BOUNDARY, user_input, maxsplit=1,
-                                  flags=re.IGNORECASE)[0].strip()
-        place = another_place_named(user_input)
-        if place is None:
-            # Destination words belong to actions even when they are not a
-            # reading's prepositional phrase ("onto that server", "there").
-            from intergen.intents import OTHER_MACHINE_WORDS, _phrase_names_this_machine
-            ending = re.search(
-                r"\b((?:to|onto|into)\s+(?:[\w'-]+\s+){0,4}(?:"
-                + "|".join(OTHER_MACHINE_WORDS) + r")|over\s+there|somewhere\s+else|"
-                r"there|remotely|remote|elsewhere|on\s+(?:it|both|all\s+of\s+them))"
-                r"\s*[?.!]*$", user_input, re.I)
-            if ending:
-                candidate = ending.group(1).lower()
-                words = candidate.split()
-                if words[0] not in ("to", "onto", "into") or not _phrase_names_this_machine(words[1:]):
-                    place = candidate
-            address = re.search(r"\b(?:on|at)\s+([\dA-Fa-f:.]+)\s*[?!]*$", user_input)
-            if address:
-                import ipaddress
-                try:
-                    ipaddress.ip_address(address.group(1).rstrip('.'))
-                except ValueError:
-                    pass
-                else:
-                    place = address.group(0).rstrip('?!')
-        if place is None or (not names_another_machine(place)
-                             and _place_changes_the_question(place, None)):
-            return None
-        asked = without_another_place(user_input) or user_input
-        matcher = getattr(self, "_semantic", None)
-        if isinstance(matcher, SemanticMatcher):
-            asked = matcher.base_form(asked, tool_name)
         verbs = {
             "manage_packages": r"(?:install|remove|uninstall|update|upgrade)",
             "manage_services": r"(?:start|stop|restart|enable|disable)",
@@ -11417,7 +11483,57 @@ class ConversationRouter(RouterInterface):
             "run_command": r"(?:kill|run|execute|copy|move|delete|remove|find)",
         }
         verb = verbs.get(tool_name)
-        return place if verb and re.match(r"^\s*" + verb + r"\b", asked, re.IGNORECASE) else None
+        if verb is None:
+            return None
+        if tool_name == "run_command" and re.match(
+                r"^(?:run|execute|shell|\$)\s+", _without_courtesy(user_input).strip(),
+                re.IGNORECASE):
+            # A following question owns its place independently of the command.
+            user_input = re.split(RUN_CLAUSE_BOUNDARY, user_input, maxsplit=1,
+                                  flags=re.IGNORECASE)[0].strip()
+        leading = _leading_action_place(user_input, verb)
+        if leading is not None:
+            # The action after its leading place: "on web1, install nginx".
+            place, user_input = leading[0], user_input[leading[1]:]
+        else:
+            place = another_place_named(user_input)
+        if place is None:
+            means = _REMOTE_MEANS_RE.search(user_input)
+            place = means.group(0).lower() if means else None
+        if place is None:
+            # Destination words belong to actions even when they are not a
+            # reading's prepositional phrase ("onto that server", "there"),
+            # never when they stay inside the request ("install nginx if it's
+            # not there", "install remote").
+            from intergen.intents import OTHER_MACHINE_WORDS, _phrase_names_this_machine
+            ending = re.search(
+                r"\b((?:to|onto|into)\s+(?:[\w'-]+\s+){0,4}(?:"
+                + "|".join(OTHER_MACHINE_WORDS) + r")|over\s+there|somewhere\s+else|"
+                r"there|remotely|remote|elsewhere|on\s+(?:it|both|all\s+of\s+them))"
+                r"\s*[?.!]*$", user_input, re.I)
+            if ending and not _closing_words_stay_here(user_input, ending.start(1)):
+                candidate = ending.group(1).lower()
+                words = candidate.split()
+                if words[0] not in ("to", "onto", "into") or not _phrase_names_this_machine(words[1:]):
+                    place = candidate
+            address = re.search(r"\b(?:on|at)\s+([\dA-Fa-f:.]+)\s*[?!]*$", user_input)
+            if address:
+                import ipaddress
+                try:
+                    loopback = ipaddress.ip_address(address.group(1).rstrip('.')).is_loopback
+                except ValueError:
+                    pass
+                else:
+                    if not loopback:
+                        place = address.group(0).rstrip('?!')
+        if place is None or (not names_another_machine(place)
+                             and _place_changes_the_question(place, None)):
+            return None
+        asked = without_another_place(user_input) or user_input
+        matcher = getattr(self, "_semantic", None)
+        if isinstance(matcher, SemanticMatcher):
+            asked = matcher.base_form(asked, tool_name)
+        return place if re.match(r"^\s*" + verb + r"\b", asked, re.IGNORECASE) else None
 
     def _extract_arguments(self, tool_name: str,
                            user_input: str) -> dict[str, Any] | None:

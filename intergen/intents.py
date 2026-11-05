@@ -180,10 +180,24 @@ OWN_ACCOUNT_WHEN = ("right now", "now", "currently", "at the moment", "today",
 _THIS_MACHINE_WORDS = (
     "machine", "computer", "pc", "box", "system", "workstation", "laptop",
     "desktop", "device")
-_LOCAL_MACHINE_ADJECTIVES = ("own", "local", "current", "present")
+# The adjectives that keep "this machine" this machine: they say where it is
+# or which one is meant, never that it is another. Between "this" or "these"
+# and the machine word, any other adjective or a possessive ("this third
+# machine", "this friend's server") names a machine that is not this one.
+_LOCAL_MACHINE_ADJECTIVES = ("own", "local", "current", "present", "very", "same",
+                             "exact", "particular", "specific")
 _OTHER_MACHINE_ADJECTIVES = (
     "other", "remote", "second", "different", "neighbouring", "neighboring",
     "next", "spare", "backup", "work")
+# The parts of a machine: a phrase whose last word is one of these names a
+# part of this machine, whatever determines it.
+_MACHINE_PARTS = frozenset(
+    "disk disks drive drives ssd ssds hdd hdds nvme partition partitions "
+    "filesystem filesystems fs root volume volumes mount mounts mountpoint "
+    "folder folders directory directories dir dirs memory ram swap space "
+    "storage cpu cpus processor processors core cores gpu gpus wifi wi-fi "
+    "ethernet interface interfaces battery port ports clock timezone zone "
+    "screen display monitor monitors kernel".split())
 _ACCOUNT_QUALIFIERS = ("without a password", "in a shell script", "at home")
 _DEMONSTRATIVE_MACHINE_WORDS = _THIS_MACHINE_WORDS + (
     "machines", "computers", "pcs", "boxes", "systems", "workstations",
@@ -203,9 +217,11 @@ def _own_account_lead() -> str:
 def _own_account_closing(qualifiers=_ACCOUNT_QUALIFIERS) -> str:
     machine = "|".join(_THIS_MACHINE_WORDS)
     local = _words_pattern(_LOCAL_MACHINE_ADJECTIVES)
-    adjective = r"(?!(?:" + _words_pattern(_OTHER_MACHINE_ADJECTIVES) + r")\b)[\w'-]+"
+    # "this" or "these" keeps this machine through the local adjectives and a
+    # part of it named as the machine's role ("this memory server") alone.
+    keeps = _words_pattern(_LOCAL_MACHINE_ADJECTIVES + tuple(_MACHINE_PARTS))
     return (r"(?:" + _words_pattern(_TRAILING_FILLER + OWN_ACCOUNT_WHEN + qualifiers)
-            + r"|(?:on\s+)?here|(?:on|in)\s+(?:this|these)\s+(?:" + adjective + r"\s+){0,3}(?:"
+            + r"|(?:on\s+)?here|(?:on|in)\s+(?:this|these)\s+(?:(?:" + keeps + r")\s+){0,3}(?:"
             + "|".join(_DEMONSTRATIVE_MACHINE_WORDS) + r")"
             r"|(?:on|in)\s+(?:my|the|our)\s+(?:local|current|present)\s+(?:server|host)"
             r"|(?:on|in)\s+(?:my|the|our)\s+(?:(?:" + local + r")\s+)?(?:" + machine + r"))")
@@ -456,7 +472,8 @@ def own_account_compound_parts(text: str) -> list[str] | None:
 # is a question about this machine, and the reading answers it.
 _PLACE_PREPOSITIONS = frozenset(
     "on in at from for of without inside within across over via through under".split())
-_PLACE_WORD_RE = re.compile(r"[\w'./~%+-]+")
+# An address with a user ("root@web1") is one word.
+_PLACE_WORD_RE = re.compile(r"[\w'./~%+@-]+")
 # Closing words that say when, say here, or ask politely: none names another
 # place.
 _PLACE_CLOSING_WORDS = (
@@ -498,15 +515,6 @@ VALUE_FORMATS = frozenset({
 })
 _NO_PLACE_PHRASES = _NO_PLACE_PHRASES - VALUE_FORMATS
 
-# The parts of a machine: a phrase whose last word is one of these names a
-# part of this machine, whatever determines it.
-_MACHINE_PARTS = frozenset(
-    "disk disks drive drives ssd ssds hdd hdds nvme partition partitions "
-    "filesystem filesystems fs root volume volumes mount mounts mountpoint "
-    "folder folders directory directories dir dirs memory ram swap space "
-    "storage cpu cpus processor processors core cores gpu gpus wifi wi-fi "
-    "ethernet interface interfaces battery port ports clock timezone zone "
-    "screen display kernel".split())
 _MACHINES = frozenset(
     "machine computer pc box system workstation laptop desktop device network home".split())
 _MACHINE_DETERMINERS = frozenset(("my", "the", "our"))
@@ -538,14 +546,53 @@ def _without_closing_words(words: list[str]) -> list[str]:
     return words
 
 
-def _phrase_names_this_machine(phrase: list[str]) -> bool:
-    if any(word in _OTHER_MACHINE_ADJECTIVES for word in phrase):
+def _is_possessive(word: str) -> bool:
+    return word.endswith("'s") and word not in ("it's", "that's", "what's")
+
+
+def _phrase_head(phrase: list[str]) -> str:
+    return next((w for w in reversed(phrase) if not w.replace(".", "").isdigit()), "")
+
+
+def _is_loopback_address(word: str) -> bool:
+    import ipaddress
+    try:
+        return ipaddress.ip_address(word.strip("[]")).is_loopback
+    except ValueError:
         return False
+
+
+def _demonstrative_names_this_machine(phrase: list[str]) -> bool:
+    """"this" or "these" names this machine through the local-machine
+    adjectives and the here words alone ("this machine", "this very laptop",
+    "this box right here"), and a part of it whatever qualifies the part ("this
+    second disk"). Any other adjective or a possessive names another machine
+    ("this third machine", "this friend's server"), unless the possessive is
+    the machine's own ("this machine's disk")."""
+    words = list(phrase)
+    if len(words) > 1 and words[-1] == "here":
+        words = words[:-2] if words[-2] in ("right", "over") and len(words) > 2 else words[:-1]
+    def keeps(modifiers: list[str]) -> bool:
+        # A part named as the machine's role keeps it too: "this memory server".
+        return all(w in _LOCAL_MACHINE_ADJECTIVES or w in _MACHINE_PARTS for w in modifiers)
+    for i, word in enumerate(words[1:], 1):
+        if _is_possessive(word):
+            return word[:-2] in _DEMONSTRATIVE_MACHINE_WORDS and keeps(words[1:i])
+    if _phrase_head(words) in _MACHINE_PARTS:
+        return True
+    if words[-1] in _OTHER_MACHINE_ADJECTIVES:
+        return False
+    return keeps(words[1:-1])
+
+
+def _phrase_names_this_machine(phrase: list[str]) -> bool:
+    if phrase[0] in ("this", "these"):
+        return _demonstrative_names_this_machine(phrase)
     for i, word in enumerate(phrase[:-1]):
-        if word.endswith("'s") and word not in ("it's", "that's", "what's"):
+        if _is_possessive(word):
             # "my server's disk" is a part of what it belongs to.
             return _phrase_names_this_machine(phrase[:i] + [word[:-2]])
-    if phrase == ["here"] or phrase[0] in ("this", "these"):
+    if phrase == ["here"] or (len(phrase) == 1 and _is_loopback_address(phrase[0])):
         return True
     if phrase in (["your", "end"], ["your", "side"], ["your", "system"],
                   ["my", "sd", "card"], ["my", "usb", "stick"], ["my", "external"]):
@@ -556,33 +603,88 @@ def _phrase_names_this_machine(phrase: list[str]) -> bool:
         return True
     if len(phrase) == 1 and phrase[0][:1] in ("/", "~"):
         return True
-    head = next((w for w in reversed(phrase) if not w.replace(".", "").isdigit()), "")
+    head = _phrase_head(phrase)
+    # A part is this machine's whatever qualifies it: "my second disk", "my
+    # work folder", "my backup drive".
+    if head in _MACHINE_PARTS:
+        return True
+    if any(word in _OTHER_MACHINE_ADJECTIVES for word in phrase):
+        return False
     import socket
     if (head in _LOCAL_CONTEXT_WORDS
             or head == socket.gethostname().lower()
             or _is_local_interface(head)):
         return len(phrase) == 1 or (len(phrase) == 2
                                     and phrase[0] in _MACHINE_DETERMINERS)
-    if head in _MACHINE_PARTS:
-        return True
     return (head in _MACHINES and phrase[0] in _MACHINE_DETERMINERS
             and (len(phrase) == 2 or (len(phrase) == 3
                                      and phrase[1] in _LOCAL_MACHINE_ADJECTIVES)))
 
 
+# The lead-ins that open a question with a preposition and name no place: they
+# say how the question follows from what came before, when it is asked, or
+# whose view it is. Every other leading phrase is the question's place ("on
+# web1, what's my kernel?", "at my mom's, what's my ip?").
+_DISCOURSE_LEADS = frozenset((
+    "on second thought", "on second thoughts", "on further thought", "on reflection",
+    "on the other hand", "on the one hand", "on the whole", "on balance", "on average",
+    "on the contrary", "on top of that", "on top of this", "on that note", "on this note",
+    "on a side note", "on a related note", "on another note", "on a different note",
+    "on a separate note", "on a lighter note", "on a serious note", "on a positive note",
+    "on the plus side", "on the minus side", "on the bright side", "on the downside",
+    "on the upside", "on the flip side", "on the face of it", "on closer inspection",
+    "on purpose", "on occasion", "on the way", "on my way", "on the fly", "on a whim",
+    "on that subject", "on this subject", "on that topic", "on this topic", "on the topic",
+    "in fact", "in short", "in brief", "in sum", "in summary", "in conclusion", "in general",
+    "in particular", "in addition", "in any case", "in either case", "in that case",
+    "in this case", "in which case", "in any event", "in that event", "in other words",
+    "in the end", "in the meantime", "in the meanwhile", "in the interim", "in the first place",
+    "in the second place", "in the long run", "in the short run", "in the long term",
+    "in the short term", "in the past", "in the future", "in the beginning", "in my opinion",
+    "in my humble opinion", "in my view", "in my experience", "in your opinion", "in your view",
+    "in our opinion", "in theory", "in practice", "in principle", "in reality", "in truth",
+    "in effect", "in essence", "in turn", "in return", "in contrast", "in comparison",
+    "in hindsight", "in retrospect", "in a word", "in a nutshell", "in a sense", "in some sense",
+    "in a way", "in some ways", "in many ways", "in passing", "in all", "in total",
+    "in all honesty", "in all fairness", "in fairness", "in the same way", "in the same vein",
+    "in that regard", "in this regard", "in that respect", "in this respect", "in that sense",
+    "in this sense", "in simple terms", "in plain terms", "in plain english", "in layman's terms",
+    "in the final analysis", "in due course", "in time", "in advance", "in a moment",
+    "in a minute", "in a second", "in the morning", "in the afternoon", "in the evening",
+    "in other news", "in case",
+    "at last", "at least", "at first", "at any rate", "at this point", "at that point",
+    "at the moment", "at this moment", "at present", "at the same time", "at once", "at most",
+    "at best", "at worst", "at times", "at all", "at the very least", "at the very most",
+    "at first glance", "at first sight", "at a glance", "at heart", "at bottom", "at any time",
+    "at this time", "at that time", "at the time", "at the outset", "at the start", "at the end",
+    "at the beginning", "at this stage", "at that stage", "at a minimum", "at a guess",
+    "at random", "at length", "at the latest", "at the earliest", "at the end of the day",
+    "at this rate", "at that rate", "at night", "at noon", "at midnight",
+    "within reason",
+))
+
+
+def _is_dotted_address(word: str) -> bool:
+    """An IPv4 address: a place, never a number that closes the sentence."""
+    import ipaddress
+    try:
+        return ipaddress.ip_address(word).version == 4
+    except ValueError:
+        return False
+
+
 def _place_phrase(text: str) -> tuple[str, int, int] | None:
     """A leading or closing place phrase and its exact span in the sentence."""
     leading = re.match(
-        r"^\s*((?:on|in|at|inside|within)\s+[\w'./~+-]+(?:\s+[\w'./~+-]+){0,4}?)"
+        r"^\s*((?:on|in|at|inside|within)\s+[\w'./~+@-]+(?:\s+[\w'./~+@-]+){0,4}?)"
         r"\s*,?\s+(?=(?:what|which|how|who|am|do|can|is|are|time|date)\b)",
         text or "", re.IGNORECASE)
     if leading:
-        place = leading.group(1).lower()
-        from intergen.router import _zone_named
-        words = place.split()[1:]
-        if (_phrase_names_this_machine(words) or names_another_account_place(place)
-                or _zone_named(" ".join(words)) is not None):
-            return place, leading.start(), leading.end()
+        # The whole lead, not the shortest match: "at any time, what's my
+        # kernel?" opens on "at any time", never on "at any".
+        opening = " ".join(text.lower().replace(",", " , ").split())
+        if not any(opening.startswith(lead + " ") for lead in _DISCOURSE_LEADS):
+            return leading.group(1).lower(), leading.start(), leading.end()
     inverted = re.fullmatch(r"\s*([\w/+-]+(?:\s+[\w/+-]+){0,3})\s+(time|date)\s*[?.!]*",
                             text or "", re.IGNORECASE)
     if inverted:
@@ -612,7 +714,8 @@ def _place_phrase(text: str) -> tuple[str, int, int] | None:
         if not phrase or any(w in _NOT_IN_A_PLACE_PHRASE for w in phrase):
             return None
         joined = " ".join(phrase)
-        if joined in _NO_PLACE_PHRASES or all(w.replace(".", "").isdigit() for w in phrase):
+        if joined in _NO_PLACE_PHRASES or (all(w.replace(".", "").isdigit() for w in phrase)
+                                           and not any(map(_is_dotted_address, phrase))):
             spans = spans[:start]
             continue
         return " ".join(words[start:]), spans[start][1], spans[-1][2]
