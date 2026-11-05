@@ -7430,6 +7430,10 @@ class ConversationRouter(RouterInterface):
                      or _TOOL_CAP_CHALLENGE_RE.search(text))
         if not frame or _CAP_Q_TARGET_RE.search(text):
             return None
+        request = read_request_frame(text)
+        if (request.concrete_action
+                and self._keyword_stage_carries(request.text)):
+            return None
         # A NAMED target is a request, not a capability question: "can YOU
         # install the steam package FOR me?" names steam, and "Yes — I can
         # install… Just ask." is the quiz the 2026-10-19 session was given at
