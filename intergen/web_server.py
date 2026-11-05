@@ -57,7 +57,7 @@ from intergen import glass, image_ingress, safety, turn_work
 from intergen.governance import GovernanceEngine
 from intergen.llm import (
     LLMRouter, bind_turn_stop, question_text, unbind_turn_stop)
-from intergen.router import correct_identity_collision
+from intergen.router import correct_identity_collision, web_search_route_notice
 from intergen.session_manager import SessionManager
 from intergen.conversation_state import (
     ConversationState, new_conversation_state,
@@ -4248,11 +4248,16 @@ class WebServer:
                 # runs it through the offer resolver; then the turn ends.
                 from intergen.tool_registry import is_search_hold
                 if is_search_hold(tr):
-                    offer = (self._bound(ctx, self._router._offer_a_held_search,
-                                         turn_text)
-                             if self._router is not None else
-                             "I can search the web for that — nothing has been "
-                             "searched yet.")
+                    if self._router is not None:
+                        offer = self._bound(ctx, self._router._offer_a_held_search,
+                                            turn_text)
+                    else:
+                        notice = web_search_route_notice()
+                        if notice:
+                            ctx.conversation.pending_search_offer = None
+                        offer = notice or (
+                            "I can search the web for that — nothing has been "
+                            "searched yet.")
                     collected_tokens.append(offer)
                     await ctx.ws.send_json({
                         "type": "stream_token",

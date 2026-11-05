@@ -2104,6 +2104,18 @@ _WEB_SEARCH_SENTENCE_RE = re.compile(
     re.IGNORECASE)
 
 
+def web_search_route_notice() -> str | None:
+    """State a missing route before offering a search, without sending a packet.
+
+    Read the kernel's current routing tables for each offer. A default route
+    permits an offer; it does not assert that a search has already succeeded.
+    """
+    if net_diagnostics.has_default_route():
+        return None
+    return ("This machine has no default network route, so I can't search the "
+            "web right now. Connect to a network and ask again.")
+
+
 def _web_request_text(text: str) -> str:
     """Remove conversational sentences before an explicit lookup request."""
     parts = _WEB_SEARCH_SENTENCE_RE.split(text)
@@ -6999,8 +7011,23 @@ class ConversationRouter(RouterInterface):
 
         def _answer(key: str) -> str:
             # key is a canonical key, or an alias resolving to one.
-            return _IDENTITY[key] if key in _IDENTITY \
-                else _IDENTITY[_IDENTITY_ALIASES[key]]
+            canonical = key if key in _IDENTITY else _IDENTITY_ALIASES[key]
+            answer = _IDENTITY[canonical]
+            if canonical in ("what can you do", "what are your limitations"):
+                notice = web_search_route_notice()
+                if notice:
+                    if canonical == "what can you do":
+                        answer = ("I can check system status (disk, memory, CPU, "
+                                  "network), manage packages and services, read "
+                                  "and write files, open applications, and "
+                                  "answer questions.")
+                    else:
+                        answer = ("I work best with system administration tasks. "
+                                  "I don't browse continuously on my own, make "
+                                  "phone calls, or access hardware I don't have "
+                                  "drivers for.")
+                    answer += " " + notice
+            return answer
 
         clean = lower_input.rstrip("?!.")
         # Exact match first — canonical, then alias.
@@ -7112,8 +7139,8 @@ class ConversationRouter(RouterInterface):
                                  ) -> "RouteResult | None":
         """M8-3: a capability QUESTION about web search ("can you search the
         internet?", "do you have internet access?") is answered HONESTLY from the
-        live capability surface — the real presence of web_search in the tool
-        registry — and is NEVER passed into web_search as a query. Grounded, not a
+        live capability surface — web_search in the tool registry and a default
+        network route — and is NEVER passed into web_search as a query. Grounded, not a
         hardcoded claim: if web_search is not registered the answer is an honest
         "no". Returns a handled RouteResult, or None to route normally.
 
@@ -7144,7 +7171,10 @@ class ConversationRouter(RouterInterface):
             return None
         reg = getattr(self, "_tools", None)
         has_web = bool(reg is not None and "web_search" in reg.get_all_names())
-        if has_web:
+        route_notice = web_search_route_notice() if has_web else None
+        if route_notice:
+            answer = route_notice
+        elif has_web:
             answer = ("Yes — I can search the web. Ask me to (for example, "
                       "\"search the web for …\") and I'll run the search and show "
                       "you the results with their sources.")
@@ -7152,7 +7182,8 @@ class ConversationRouter(RouterInterface):
             answer = ("No — web search isn't available on this system, so I answer "
                       "from what I already know rather than pretend otherwise.")
         glass.emit("decision", "capability_question", detail={
-            "topic": "web_search", "available": has_web})
+            "topic": "web_search", "available": has_web and route_notice is None,
+            "registered": has_web})
         result = RouteResult(text=answer, source="capability_question",
                              handled=True,
                              answer_linkage=AnswerLinkage(
@@ -7275,7 +7306,11 @@ class ConversationRouter(RouterInterface):
                        reason="a live-data subject matched and no fail-out did")
         reg = getattr(self, "_tools", None)
         has_web = bool(reg is not None and "web_search" in reg.get_all_names())
-        if has_web:
+        route_notice = web_search_route_notice() if has_web else None
+        if route_notice:
+            answer = route_notice
+            self._conv.pending_search_offer = None
+        elif has_web:
             answer = ("That's live data I can't know from memory — but I can search "
                       "the web for it right now. Want me to look it up?")
             # Hold the question the offer is about. The offer and the acceptance
@@ -7289,7 +7324,9 @@ class ConversationRouter(RouterInterface):
             answer = ("That's real-time information I don't have, and web search "
                       "isn't available on this system — so I can't look it up rather "
                       "than guess at a number.")
-        glass.emit("decision", "current_data_offer", detail={"web_available": has_web})
+        glass.emit("decision", "current_data_offer", detail={
+            "web_available": has_web and route_notice is None,
+            "web_registered": has_web})
         result = RouteResult(text=answer, source="current_data_offer", handled=True,
                              answer_linkage=AnswerLinkage(
                                  kind="code", renderer="current_data_offer"))
@@ -7309,6 +7346,12 @@ class ConversationRouter(RouterInterface):
         _resolve_pending_search_offer and "no" declines it. Returns the words
         for the person; every surface that can hold such a call renders these.
         """
+        notice = web_search_route_notice()
+        if notice:
+            self._conv.pending_search_offer = None
+            glass.emit("decision", "held_search_unavailable", detail={
+                "reason": "no_default_route"})
+            return notice
         question = (user_input or "").strip()
         self._conv.pending_search_offer = question
         glass.emit("decision", "held_search_offer", detail={
@@ -7756,9 +7799,12 @@ class ConversationRouter(RouterInterface):
             # search-offer path (or, once wired, the ack-fetch-report composition).
             # We never fabricate a fetch here. Fall through unchanged.
             return None
+        notice = web_search_route_notice() if web else None
         if not web:
             answer = ("I can't look that up — it's live local information and web "
                       "search isn't available on this system, so I won't guess at it.")
+        elif notice:
+            answer = notice
         else:
             answer = ("I don't know your location, so I can't tell you the local "
                       "weather, the daylight, or whether a nearby place is open right "
@@ -7766,8 +7812,10 @@ class ConversationRouter(RouterInterface):
                       "place's information. Tell me a city or place and I can search "
                       "the web for it.")
         glass.emit("decision", "direct_answer", detail={
-            "class": "external", "web_available": web, "location_available": loc,
-            "verdict": "declined_no_location" if web else "declined_no_websearch"})
+            "class": "external", "web_available": web and notice is None,
+            "web_registered": web, "location_available": loc,
+            "verdict": ("declined_no_route" if notice else
+                        "declined_no_location" if web else "declined_no_websearch")})
         result = RouteResult(text=answer, source="direct_answer_external",
                              handled=True,
                              # An honest capability decline — code-owned, no
