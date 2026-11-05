@@ -9699,9 +9699,23 @@ class ConversationRouter(RouterInterface):
             # person to run it themselves. A result carrying a boundary's own
             # words (`refusal`) is told in them on the same condition, the image
             # gate's after its capture ran.
+            answer_after_refusal = False
             for _tc, _tr in zip(tool_calls, tool_results):
                 if ((not _tr.executed or getattr(_tr, "refusal", ""))
                         and not _tr.success):
+                    command = (_tc.arguments or {}).get("command", "")
+                    # A question did not ask for the model's invented command.
+                    # Its refusal is feedback for one tool-less answer, while
+                    # an explicit action keeps the code-owned refusal above.
+                    if (len(tool_results) == 1 and not _tr.executed
+                            and _tc.name == "run_command" and command
+                            and command.casefold() not in user_input.casefold()
+                            and getattr(_tr, "effective_provenance", "")
+                            in ("", "user_direct", "user_implied")
+                            and re.match(r"\s*(?:what|which|who|why|how|when|where|"
+                                         r"is|are|does|do)\b", user_input, re.I)):
+                        answer_after_refusal = True
+                        break
                     from intergen.tool_registry import gate_refusal_message
                     response_text = gate_refusal_message(
                         _tc, _tr, self._tools.get_tool(_tc.name))
@@ -9739,6 +9753,11 @@ class ConversationRouter(RouterInterface):
                 _synth_kw = (
                     {"image_data": tool_results[0].image_data}
                     if getattr(tool_results[0], "image_data", None) else {})
+                if answer_after_refusal:
+                    _synth_kw["answer_question"] = True
+                    messages = self._llm.build_system_messages(
+                        query_type=getattr(self, "_current_query_type", "general"),
+                        with_tools=False) + messages[1:]
                 synthesis = self._llm.continue_after_tool_call(
                     messages,
                     tool_calls[0],
@@ -9751,6 +9770,13 @@ class ConversationRouter(RouterInterface):
                 if synthesis:
                     _synth_span.set_attribute("prompt_tok_count", synthesis.tokens_prompt)
                     _synth_span.set_attribute("completion_tok_count", synthesis.tokens_completion)
+            if answer_after_refusal and synthesis is None:
+                response_text = self._llm._EMPTY_RESPONSE_FALLBACK
+                self._append_history(user_input, response_text)
+                return RouteResult(
+                    text=response_text, source="llm_tools", handled=True,
+                    tool_calls=tool_calls, tool_results=tool_results, used_llm=True,
+                    answer_linkage=AnswerLinkage(kind="code", renderer="empty_response"))
             if synthesis:
                 response_text = synthesis.text
                 tok_p = synthesis.tokens_prompt

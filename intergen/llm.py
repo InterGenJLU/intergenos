@@ -1886,6 +1886,7 @@ class LLMRouter(LLMInterface):
         max_tokens: int = 400,
         temperature: float = 0.3,
         image_data: str | None = None,
+        answer_question: bool = False,
     ) -> LLMResponse | None:
         """Send tool result back to LLM for human-readable synthesis.
 
@@ -1942,6 +1943,16 @@ class LLMRouter(LLMInterface):
         })
 
         synthesis_prompt = self._synthesis_prompt(success=success, executed=executed)
+        if answer_question and not executed and not success:
+            synthesis_prompt = (
+                "The command you selected was refused and did not run. The "
+                "person did not write that command. Answer their original "
+                "question without tools, using your knowledge. Do not present "
+                "the executor's refusal as the answer, claim anything ran, "
+                "or invent a reading of this machine. If a live reading is "
+                "needed, say what you cannot determine from the information "
+                "available. Do not offer to retry the refused command."
+            )
 
         msg_dicts.append({
             "role": "user",
