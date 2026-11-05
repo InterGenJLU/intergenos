@@ -1781,7 +1781,8 @@ _REQUEST_FIT_OPERATION_WORDS = {
     "open": ("open", "launch"),
     "change": ("change", "set", "select", "choose", "configure", "edit"),
     "help": ("help", "option", "documentation"),
-    "usage": ("usage", "use", "full", "free", "available", "remaining", "space"),
+    "usage": ("usage", "use", "full", "free", "available", "remaining",
+              "divided", "division", "breakdown", "distribution"),
     "interaction": ("prompt", "question", "interactive", "interaction", "unattended"),
     "read": ("read", "reading", "check", "status", "state", "model", "version",
              "name", "current", "information", "info", "show", "list", "display", "run"),
@@ -1833,7 +1834,7 @@ def _request_fit_parts(question: str) -> "tuple[list[tuple[str, ...]], list[tupl
         verb = _PKM_ACTION_OF_VERB.get(named[0], named[0])
         return [(named[1],)], [_REQUEST_FIT_OPERATION_WORDS.get(verb, (verb,))]
     if _DA_DISK_RE.search(query) or _DA_DISK_USAGE_RE.search(query):
-        return [("disk", "disks", "filesystem", "filesystems", "storage")], [
+        return [("disk", "disks", "filesystem", "filesystems", "storage", "space")], [
             _REQUEST_FIT_OPERATION_WORDS["usage"]]
     if _DA_MEMORY_RE.search(query):
         return [("memory", "ram")], [_REQUEST_FIT_OPERATION_WORDS["usage"]]

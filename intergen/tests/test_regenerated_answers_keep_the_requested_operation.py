@@ -152,6 +152,49 @@ class RegeneratedAnswerFitTests(unittest.TestCase):
                     question, answer)
                 self.assertEqual(result == answer, expected)
 
+    def test_space_names_the_subject_of_a_disk_usage_request(self):
+        question = "Can you show me what's taking up the most space?"
+        for answer in (
+                "I haven't read how the space is divided on this machine.",
+                "I haven't read how the space is divided on this machine. "
+                "Ask me how much free space is left and I'll read it."):
+            with self.subTest(answer=answer):
+                self.assertEqual(regenerate(self.router,
+                    "_regenerate_without_state_claim", "87%", question, answer), answer)
+
+    def test_space_alone_does_not_name_the_requested_usage(self):
+        for question, answer in (("How full is my disk?", "Disk space."),
+                                 ("How much memory is available?", "Memory space.")):
+            with self.subTest(question=question):
+                self.assertIsNone(regenerate(self.router,
+                    "_regenerate_without_state_claim", "87%", question, answer))
+
+    def test_the_caller_fixtures_as_initial_drafts_stay_accepted(self):
+        cases = (
+            ("Can you show me what's taking up the most space?",
+             "I haven't read how the space is divided on this machine. "
+             "Ask me how much free space is left and I'll read it."),
+            ("Install Steam", "I haven't installed anything on this turn."),
+            ("Install Steam", "I haven't installed Steam or anything else on this turn."),
+            ("Install Steam", "Run `pkm install htop` to get it."),
+            ("Install Steam", "Run `pkm install steam` to install Steam."),
+            ("How full is my disk?", "Disk space."),
+            ("How much memory is available?", "Memory space."),
+        )
+        for question, answer in cases:
+            for surface in ("console", "browser"):
+                with self.subTest(question=question, answer=answer, surface=surface):
+                    r = self.router
+                    r._current_query_type = r._classify_query_type(question)
+                    r._llm.chat = mock.Mock(side_effect=AssertionError("no regeneration"))
+                    if surface == "console":
+                        out, _ = r._screen_model_answer(answer, _turn(user=question),
+                            source="llm_freeform", fallbacks=[])
+                    else:
+                        out = _web_turn(r, answer, user=question)[0]["full_response"]
+                    self.assertEqual(out, answer)
+                    r._llm.chat.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

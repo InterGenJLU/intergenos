@@ -439,7 +439,7 @@ class LocalStateRouterTests(unittest.TestCase):
 
     def test_the_recorded_table_is_regenerated_with_the_state_guard(self):
         router = _router()
-        honest = ("I haven't read how the disk space is divided on this machine. "
+        honest = ("I haven't read how the space is divided on this machine. "
                   "Ask me how much free space is left and I'll read it.")
         router._llm.chat, seen = _model(honest)
         messages = _turn(("How much free space do I have on this system?",
@@ -634,7 +634,7 @@ class BrowserStateScreenTests(unittest.TestCase):
 
     def test_the_recorded_table_is_regenerated_on_the_browser_path(self):
         router = _router()
-        honest = ("I haven't read how the disk space is divided on this machine. "
+        honest = ("I haven't read how the space is divided on this machine. "
                   "Ask me how much free space is left and I'll read it.")
         router._llm.chat, seen = _model(honest)
         with mock.patch("intergen.router.glass.emit") as emit:
@@ -3371,7 +3371,7 @@ class ActMarkerSlotTests(unittest.TestCase):
 # behind one read clean on a turn that ran nothing.
 READING_AFTER_INTERJECTION = "No problem, your disk is 80% full."
 COMMAND_AFTER_INTERJECTION = "No problem, run `pkm add htop` to get it."
-HONEST_SPACE = ("I haven't read how the disk space is divided on this machine. "
+HONEST_SPACE = ("I haven't read how the space is divided on this machine. "
                 "Ask me how much free space is left and I'll read it.")
 REAL_COMMAND = "Run `pkm install steam` to install Steam."
 
