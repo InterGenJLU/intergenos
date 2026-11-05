@@ -580,7 +580,7 @@ def _another_place(text: str) -> tuple[str, int, int] | None:
     return found
 
 
-def without_a_local_place(text: str) -> str:
+def without_a_local_place(text: str, *, preserve_scope: bool = False) -> str:
     """The question alone when a phrase explicitly names this machine."""
     found = _place_phrase(text)
     if found is None or not _phrase_names_this_machine(found[0].split()[1:]):
@@ -595,7 +595,8 @@ def without_a_local_place(text: str) -> str:
               or head in {"network", "home", "downloads", "documents", "pictures",
                           "music", "videos", "public", "templates"}
               or head[:1] in ("/", "~"))
-    if (phrase[0] == "of" or scoped
+    if (phrase[0] == "of" or (len(phrase) == 2 and phrase[1] in _MACHINE_PARTS)
+            or (preserve_scope and scoped)
             or re.search(r"\b(?:is|are)$", before, re.IGNORECASE)):
         return text
     return (text[:found[1]].rstrip() + text[found[2]:]).strip(" ,")
