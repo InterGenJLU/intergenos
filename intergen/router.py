@@ -6392,6 +6392,11 @@ class ConversationRouter(RouterInterface):
         composed (_direct_answer_result), and another place's question is
         never read here."""
         text = user_input or ""
+        action_place = self._action_place("run_command", text)
+        if action_place is not None:
+            answer, linkage = self._another_place_answer(text, action_place, None, lambda: None)
+            return self._direct_answer_result(text, answer, "another_place", "local", t0,
+                                              linkage=linkage, deliver=deliver)
         if _general_reading_question(text):
             return None
         if own_account_arm(text) is not None:

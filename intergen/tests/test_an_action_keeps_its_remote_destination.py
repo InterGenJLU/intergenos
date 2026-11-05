@@ -8,10 +8,11 @@ from intergen.tests.test_a_declined_foreign_object_is_answered_by_the_code impor
 @pytest.mark.parametrize('closing', ('onto that server', 'to that server',
     'into that server', 'over there', 'there', 'remotely', 'remote',
     'elsewhere', 'somewhere else', 'on it', 'on 192.0.2.5', 'at 192.0.2.5'))
-def test_the_named_destination_prevents_a_local_install(closing):
+@pytest.mark.parametrize('action', ('install nginx', 'run uptime'))
+def test_the_named_destination_prevents_a_local_install(closing, action):
     case = _Elsewhere()
     router = case._router()
-    result = case._turn(router, 'install nginx ' + closing)
+    result = case._turn(router, action + ' ' + closing)
     assert not case.dispatched, (closing, case.dispatched, result.text)
     assert router._pending_action_offer is None
 
