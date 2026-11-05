@@ -245,10 +245,10 @@ def test_the_findings_own_turn_names_the_record(turn):
 def test_an_installed_download_helper_names_the_build_it_installed(turn):
     record = _Record(installed={"steam": {
         "name": "steam", "version": "1.0", "release": 11,
-        "payload_version": "1.0.0.85"}})
+        "payload_version": "2026.11.4.85"}})
     told = _answered_in_code(*turn("is steam available?", record))
     assert told == ("steam 1.0-11 is installed on this machine. The "
-                    "application build it installed is 1.0.0.85.")
+                    "application build it installed is 2026.11.4.85.")
 
 
 @pytest.mark.parametrize("record,said", [

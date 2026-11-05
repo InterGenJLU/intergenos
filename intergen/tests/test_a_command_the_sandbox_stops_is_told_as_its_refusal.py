@@ -194,7 +194,7 @@ LEAD_IN = "Let me check your network interfaces."
 #: under /tmp names the assistant's own private /tmp.
 REFUSED_BEFORE_THE_RUN = [
     ("ip link show", "/sys/class/net"),
-    ("touch /tmp/igosc-x", "its sandbox gives it a private /tmp"),
+    ("touch /tmp/example-command", "its sandbox gives it a private /tmp"),
 ]
 
 

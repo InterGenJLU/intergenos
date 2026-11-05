@@ -234,7 +234,7 @@ class AnApplicationIsALaunchOnlyWhileItRuns(_Desktop):
 
 class AProgramItsEntryNamesMustBeInstalled(_Desktop):
 
-    exec_line = "/nonexistent/igosc-no-such-program %U"
+    exec_line = "/nonexistent/example-no-such-program %U"
 
     def test_a_program_that_is_not_installed_is_not_started(self) -> None:
         launcher = _Launcher(_RUNNING)
@@ -242,7 +242,7 @@ class AProgramItsEntryNamesMustBeInstalled(_Desktop):
         self.assertFalse(result.success)
         self.assertFalse(result.executed)
         self.assertEqual(result.outcome, "not_started")
-        self.assertIn("/nonexistent/igosc-no-such-program", result.refusal)
+        self.assertIn("/nonexistent/example-no-such-program", result.refusal)
         self.assertEqual(launcher.commands, [])
 
 
