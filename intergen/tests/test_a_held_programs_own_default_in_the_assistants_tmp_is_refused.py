@@ -212,12 +212,21 @@ ROWS = [
     ("foomatic-rip", "foomatic-rip -v", "/tmp"),
     ("foomatic-rip", f"foomatic-rip -v -p {HOME}/printer.ppd notes.ps", "/tmp"),
     ("foomatic-rip", f"foomatic-rip -p {HOME}/printer.ppd notes.ps", None),
+    # tmux's server listens in tmux-UID under $TMUX_TMPDIR when it resolves,
+    # else under /tmp, unless -S names its socket; -V prints and exits.
+    ("tmux", "tmux", "/tmp"),
+    ("tmux", "tmux ls", "/tmp"),
+    ("tmux", "tmux new-session -d", "/tmp"),
+    ("tmux", "tmux -L work ls", "/tmp"),
+    ("tmux", "tmux -V", None),
+    ("tmux", f"tmux -S {HOME}/s ls", None),
 ]
 
 PROGRAMS = {
     "mktemp", "scan-build", "kinit", "klist", "kdestroy", "kswitch", "kvno",
     "dbus-cleanup-sockets", "xfs_copy", "xfs_fsr", "alsa-info.sh", "glilypond",
     "samba-tool", "ssh-agent", "ldapsearch", "xmlto", "autoupdate", "foomatic-rip",
+    "tmux",
 }
 REFUSED = [r for r in ROWS if r[2]]
 UNCHANGED = [r for r in ROWS if not r[2]]
@@ -259,7 +268,7 @@ def _execute(command: str, tmp_path):
 def test_every_program_the_reader_reads_has_its_rows():
     assert {r[0] for r in ROWS} == PROGRAMS
     assert set(getattr(safety, "_TMP_DEFAULT_RULES", {})) == PROGRAMS
-    assert len(ROWS) == 139 and len(REFUSED) == 77 and len(UNCHANGED) == 62
+    assert len(ROWS) == 145 and len(REFUSED) == 81 and len(UNCHANGED) == 64
 
 
 @pytest.mark.parametrize("program,command,directory", ROWS, ids=_ids(ROWS))

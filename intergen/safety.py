@@ -1869,6 +1869,18 @@ def _autoupdate_default(args: list[str], env: dict[str, str]) -> str | None:
     return None
 
 
+def _tmux_default(args: list[str], env: dict[str, str]):
+    # tmux's server listens in tmux-UID under the first of $TMUX_TMPDIR and /tmp
+    # that resolves (tmux.c make_label, 3.6b: realpath, so an empty or missing
+    # TMUX_TMPDIR is passed over and any other is tested when it runs), unless
+    # -S names its socket; -V and -h print and exit before any server. Its own
+    # options end at its command.
+    given = _given(_read_argv(args, "cfLST", permute=False)[0])
+    if given & {"-V", "-h", "-S"}:
+        return None
+    return _tmp_tested(env, ("TMUX_TMPDIR",))
+
+
 #: The class: each held program whose own default reads or writes under the
 #: assistant's /tmp or /var/tmp, its rule given the argv after the program and
 #: the assignments the command line makes, answering the directory or None.
@@ -1895,6 +1907,7 @@ _TMP_DEFAULT_RULES = {
     # foomatic-rip -v writes its debugging log as /tmp/foomatic-rip-XXXXXX.log
     # (its binary's own path), whatever the environment says.
     "foomatic-rip": lambda a, e: "/tmp" if "-v" in a else None,
+    "tmux": _tmux_default,
 }
 
 

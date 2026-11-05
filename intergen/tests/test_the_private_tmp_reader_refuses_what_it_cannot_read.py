@@ -282,8 +282,10 @@ def _assert_answer(command, answer, tmp_path):
     if answer is None:
         _assert_unchanged(command, tmp_path)
     else:
-        program = next(w for w in command.split()[1:] if "=" not in w)
-        _assert_refused(command, tmp_path, program, answer)
+        words = command.split()
+        if words[0] == "env":
+            words = [w for w in words[1:] if "=" not in w]
+        _assert_refused(command, tmp_path, words[0], answer)
 
 
 @pytest.mark.parametrize("command,answer", TMPDIR_CELLS)
@@ -308,4 +310,30 @@ _FITS = HOME + "/" + "a" * (4078 - len(HOME) - 1)
     (f"env TMPDIR={_FITS}a ssh-agent -T", "/tmp"),
 ])
 def test_the_order_and_the_bounds_of_each_programs_own_test(command, answer, tmp_path):
+    _assert_answer(command, answer, tmp_path)
+
+
+# ── tmux: a server under the assistant's own /tmp ──
+
+#: tmux 3.6b's server listens in tmux-UID under the first of $TMUX_TMPDIR and
+#: /tmp that resolves (tmux.c make_label: realpath, so an empty or missing
+#: TMUX_TMPDIR is passed over and any other is tested when it runs), unless -S
+#: names its socket; -V and -h print and exit before any server. A server under
+#: the assistant's /tmp is one the person can never reach.
+@pytest.mark.parametrize("command,answer", [
+    ("tmux", "/tmp"),
+    ("tmux ls", "/tmp"),
+    ("tmux new-session -d", "/tmp"),
+    ("tmux kill-server", "/tmp"),
+    ("tmux -L work ls", "/tmp"),
+    ("tmux -N ls", "/tmp"),
+    ("tmux -c 'echo x'", "/tmp"),
+    ("env TMUX_TMPDIR= tmux ls", "/tmp"),
+    (f"env TMUX_TMPDIR={HOME} tmux ls", UNREAD),
+    ("env TMUX_TMPDIR=/nonexistent tmux ls", UNREAD),
+    ("tmux -V", None),
+    ("tmux -h", None),
+    (f"tmux -S {HOME}/s ls", None),
+])
+def test_a_tmux_server_under_the_assistants_tmp_is_refused(command, answer, tmp_path):
     _assert_answer(command, answer, tmp_path)
