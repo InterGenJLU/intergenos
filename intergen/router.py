@@ -11912,10 +11912,6 @@ class ConversationRouter(RouterInterface):
         screens' names. `reach` is the turn's, which the denial screen reads a
         claimed reach against; without one, the turn is read as offered no
         tool."""
-        if not self._regeneration_answers_request(text, messages):
-            glass.emit("decision", "chain_screen", detail={
-                "regenerated_by": screen, "failed": "request_fit"})
-            return "request_fit"
         context = [m.content for m in messages]
         if reach is None:
             reach = self._turn_reach("")
@@ -11942,11 +11938,15 @@ class ConversationRouter(RouterInterface):
         )
         for name, passes in checks:
             if name == screen:
-                return None
+                break
             if not passes():
                 glass.emit("decision", "chain_screen", detail={
                     "regenerated_by": screen, "failed": name})
                 return name
+        if not self._regeneration_answers_request(text, messages):
+            glass.emit("decision", "chain_screen", detail={
+                "regenerated_by": screen, "failed": "request_fit"})
+            return "request_fit"
         return None
 
     def _regenerate_without_claim(self, messages: "list[Message]",
