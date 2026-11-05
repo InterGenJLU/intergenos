@@ -642,42 +642,44 @@ def _shard(rows: list[dict], spec: str | None) -> list[dict]:
     return [r for i, r in enumerate(rows) if i % n == k]
 
 
-def _run_jobs(args, tree: Path, replay: dict) -> int:  # noqa: ANN001
-    """Split the corpus over N child processes (each its own router and private root, each asserting the one
-    inventory's sha256), merge in corpus order."""
-    state, out = Path(args.state).resolve(), Path(args.out).resolve()
-    children = []
-    for k in range(args.jobs):
-        cmd = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--tree", str(tree), "--state",
-               str(state / f"shard-{k}"), "--corpus", str(Path(args.corpus).resolve()), "--floor", args.floor,
-               "--service-inventory", replay["service_inventory"],
-               "--service-inventory-sha256", replay["service_inventory_sha256"],
-               "--shard", f"{k}/{args.jobs}", "--out", f"{out}.shard-{k}"]
-        children.append((k, cmd, subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)))
-    failed = 0
-    for k, cmd, proc in children:
-        _, err = proc.communicate()
-        if proc.returncode != 0:
-            failed += 1
-            print(f"shard {k} exited {proc.returncode}: {' '.join(cmd)}\n{err}", file=sys.stderr)
-    if failed:
-        return 2
+def run_options(args, tree: Path, replay: dict) -> dict:  # noqa: ANN001
+    """The run options a parent gives every shard, keyed as each shard's summary names them."""
+    return {"tree": str(tree), "corpus": str(Path(args.corpus).resolve()),
+            "floors": list(FLOORS) if args.floor == "both" else [args.floor], "trace": args.trace,
+            "limit": args.limit, "service_inventory_sha256": replay["service_inventory_sha256"]}
+
+
+def shard_command(args, tree: Path, replay: dict, k: int) -> list[str]:  # noqa: ANN001
+    """Shard k's command: every run option of its parent, its own private root and its slice of the corpus."""
+    return [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--tree", str(tree),
+            "--state", str(Path(args.state).resolve() / f"shard-{k}"), "--corpus", str(Path(args.corpus).resolve()),
+            "--floor", args.floor, "--trace", args.trace, "--limit", str(args.limit),
+            "--service-inventory", replay["service_inventory"],
+            "--service-inventory-sha256", replay["service_inventory_sha256"],
+            "--shard", f"{k}/{args.jobs}", "--out", f"{Path(args.out).resolve()}.shard-{k}"]
+
+
+def merge_shards(args, replay: dict, given: dict) -> int:  # noqa: ANN001
+    """Merge the shards' rows in corpus order. Refused (2, nothing written) unless every shard's summary names the run
+    options its parent was given (``run_options``)."""
+    out = Path(args.out).resolve()
     merged, summaries = [], []
     for k in range(args.jobs):
         with open(f"{out}.shard-{k}", encoding="utf-8") as handle:
             merged.extend(json.loads(line) for line in handle)
         with open(f"{out}.shard-{k}.summary.json", encoding="utf-8") as handle:
             summaries.append(json.load(handle))
-    replayed = sorted({str(s.get("service_inventory_sha256")) for s in summaries})
-    if replayed != [replay["service_inventory_sha256"]]:
-        print(f"the shards replayed the inventories {replayed}, not the one asserted "
-              f"{replay['service_inventory_sha256']}", file=sys.stderr)
-        return 2
+    for key, want in given.items():
+        ran = sorted({json.dumps(s.get(key)) for s in summaries})
+        if ran != [json.dumps(want)]:
+            print(f"REFUSED: the shards ran with {key} {', '.join(ran)}, not {json.dumps(want)}, which their parent "
+                  "was given", file=sys.stderr)
+            return 2
     merged.sort(key=lambda r: (list(FLOORS).index(r["floor"]), r["index"]))
     with out.open("w", encoding="utf-8") as handle:
         for row in merged:
             handle.write(dumps(row) + "\n")
-    summary = summarize(merged, None, {"jobs": args.jobs, "shards": summaries, **replay})
+    summary = summarize(merged, None, {"jobs": args.jobs, "shards": summaries, **given, **replay})
     summary["connect_attempts"] = sum(s["connect_attempts"] for s in summaries)
     summary["tree_records_ladder_stages"] = sorted({s["tree_records_ladder_stages"] for s in summaries}, key=str)
     summary["tree_has_disk_budget_seam"] = sorted({s["tree_has_disk_budget_seam"] for s in summaries}, key=str)
@@ -688,7 +690,25 @@ def _run_jobs(args, tree: Path, replay: dict) -> int:  # noqa: ANN001
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def _run_jobs(args, tree: Path, replay: dict) -> int:  # noqa: ANN001
+    """Split the corpus over N child processes (each its own router and private root, each given every run option of
+    its parent and asserting the one inventory's sha256), then merge them (``merge_shards``)."""
+    children = []
+    for k in range(args.jobs):
+        cmd = shard_command(args, tree, replay, k)
+        children.append((k, cmd, subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)))
+    failed = 0
+    for k, cmd, proc in children:
+        _, err = proc.communicate()
+        if proc.returncode != 0:
+            failed += 1
+            print(f"shard {k} exited {proc.returncode}: {' '.join(cmd)}\n{err}", file=sys.stderr)
+    if failed:
+        return 2
+    return merge_shards(args, replay, run_options(args, tree, replay))
+
+
+def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--tree", help="the tree to drive (script mode: required; module mode: its own tree only)")
     ap.add_argument("--record-service-inventory", help="record this machine's unit names to this file, then exit")
@@ -704,7 +724,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--limit", type=int, default=0, help="only the first N corpus rows (0 = all)")
     ap.add_argument("--trace", choices=("yes", "no"), default="no",
                     help="INTERGEN_TRACE on, for the far-side comparison of route()'s own fields")
-    args = ap.parse_args(argv)
+    return ap
+
+
+def inventory_replay(path: Path, sha256: str) -> tuple[frozenset[str], dict]:
+    """The inventory's unit names, and the record of its replay every summary carries (path, sha256, header, count)."""
+    path = path.resolve()
+    names, header, sha = read_service_inventory(path, sha256)
+    return names, {"service_inventory": str(path), "service_inventory_sha256": sha,
+                   "service_inventory_header": header, "service_units": len(names)}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
     if args.record_service_inventory:
         n, sha = record_service_inventory(Path(args.record_service_inventory))
         print(json.dumps({"service_inventory": args.record_service_inventory, "units": n, "sha256": sha}),
@@ -713,10 +745,7 @@ def main(argv: list[str] | None = None) -> int:
     if not (args.state and args.corpus and args.out and args.service_inventory and args.service_inventory_sha256):
         raise HarnessError("--state, --corpus, --out, --service-inventory and --service-inventory-sha256 are required "
                            "for a run")
-    inventory_path = Path(args.service_inventory).resolve()
-    inventory, inventory_header, inventory_sha = read_service_inventory(inventory_path, args.service_inventory_sha256)
-    replay = {"service_inventory": str(inventory_path), "service_inventory_sha256": inventory_sha,
-              "service_inventory_header": inventory_header, "service_units": len(inventory)}
+    inventory, replay = inventory_replay(Path(args.service_inventory), args.service_inventory_sha256)
     print(json.dumps({k: replay[k] for k in ("service_inventory", "service_inventory_sha256", "service_units")}),
           file=sys.stderr)
     script = not __package__
@@ -754,7 +783,7 @@ def main(argv: list[str] | None = None) -> int:
         for row in all_rows:
             handle.write(dumps(row) + "\n")
     summary = summarize(all_rows, h, {"tree": str(tree), "intergen": imported_from, "floors": floors,
-                                      "timings_ms": timings, "trace": args.trace, "seed": SEED,
+                                      "timings_ms": timings, "trace": args.trace, "limit": args.limit, "seed": SEED,
                                       "corpus": str(Path(args.corpus).resolve()), "shard": args.shard, **replay})
     Path(f"{args.out}.summary.json").write_text(json.dumps(summary, sort_keys=True, indent=1) + "\n", encoding="utf-8")
     print(json.dumps({k: summary[k] for k in ("rows", "whole_errors", "walk_errors", "connect_attempts",

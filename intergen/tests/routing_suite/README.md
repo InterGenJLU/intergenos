@@ -104,7 +104,9 @@ a script — `python3 -I <lane>/intergen/tests/routing_suite/harness.py --tree <
 --service-inventory-sha256 <its sha256> [--jobs N]` — with nothing of
 intergen imported before the tree is first on the path; HOME and the XDG
 directories are set into the private `--state` root and asserted first, so no
-run writes the account's own state.
+run writes the account's own state. A run split over `--jobs N` gives every shard
+its tree, corpus, floor, trace, limit and inventory, and refuses to merge shards
+whose summaries name any other.
 `test_routing_suite_harness.py` holds the harness to this on a fixed phrasing set.
 
 ## report.py — the failure table and the capture matrix (leg 2.4)

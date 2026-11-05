@@ -282,3 +282,57 @@ def test_every_shard_replays_the_one_inventory_the_run_asserted(tmp_path, fixed)
     assert summary["service_inventory_sha256"] == sha
     assert [s["service_inventory_sha256"] for s in summary["shards"]] == [sha, sha]
     assert sha in done.stderr
+
+
+def _spans(state: Path) -> set[str]:
+    """The trace ids of route()'s own root spans in every decisions.jsonl under a run's private state."""
+    ids = set()
+    for log in state.glob("**/decisions.jsonl"):
+        for line in log.read_text(encoding="utf-8").splitlines():
+            rec = json.loads(line)
+            if rec.get("name") == "router.route" and not rec.get("parent_span_id"):
+                ids.add(rec["trace_id"])
+    return ids
+
+
+def test_every_shard_runs_the_trace_and_the_limit_its_parent_was_given(tmp_path, fixed):
+    corpus = _corpus(tmp_path, fixed[:3])
+    inventory, sha = _inventory(tmp_path)
+    for limit, indexes in ((0, [1, 2, 3]), (1, [1])):
+        run = tmp_path / f"limit-{limit}"
+        cmd = [sys.executable, "-I", str(Path(harness.__file__)), "--tree", str(harness.OWN_TREE),
+               "--state", str(run / "state"), "--corpus", str(corpus), "--out", str(run / "rows.jsonl"),
+               "--floor", "locked", "--service-inventory", str(inventory), "--service-inventory-sha256", sha,
+               "--jobs", "2", "--trace", "yes", "--limit", str(limit)]
+        run.mkdir()
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=dict(os.environ))
+        assert done.returncode == 0, done.stderr[-2000:]
+        rows = [json.loads(line) for line in (run / "rows.jsonl").read_text(encoding="utf-8").splitlines()]
+        assert [r["index"] for r in rows] == indexes
+        summary = json.loads((run / "rows.jsonl.summary.json").read_text(encoding="utf-8"))
+        assert (summary["trace"], summary["limit"]) == ("yes", limit)
+        assert [(s["trace"], s["limit"]) for s in summary["shards"]] == [("yes", limit), ("yes", limit)]
+        traced = [r["whole"].get("trace_id") for r in rows]
+        assert all(traced) and set(traced) <= _spans(run / "state"), (traced, sorted(_spans(run / "state")))
+
+
+def test_the_merge_refuses_a_shard_that_ran_without_its_parents_trace(tmp_path, fixed, capsys):
+    corpus = _corpus(tmp_path, fixed[:2])
+    inventory, sha = _inventory(tmp_path)
+    out = tmp_path / "rows.jsonl"
+    args = harness.parser().parse_args(["--tree", str(harness.OWN_TREE), "--state", str(tmp_path / "state"),
+                                        "--corpus", str(corpus), "--out", str(out), "--floor", "locked",
+                                        "--trace", "yes", "--jobs", "2", "--service-inventory", str(inventory),
+                                        "--service-inventory-sha256", sha])
+    _names, replay = harness.inventory_replay(inventory, sha)
+    for k in range(args.jobs):
+        cmd = harness.shard_command(args, harness.OWN_TREE, replay, k)
+        if k == 1:   # the fault planted: shard 1 runs without its parent's trace
+            cmd[cmd.index("--trace") + 1] = "no"
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=dict(os.environ))
+        assert done.returncode == 0, done.stderr[-2000:]
+    capsys.readouterr()
+    assert harness.merge_shards(args, replay, harness.run_options(args, harness.OWN_TREE, replay)) == 2
+    err = capsys.readouterr().err
+    assert 'REFUSED: the shards ran with trace "no", "yes", not "yes", which their parent was given' in err, err
+    assert not out.exists() and not Path(f"{out}.summary.json").exists()
