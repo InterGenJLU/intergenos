@@ -3627,7 +3627,7 @@ def _general_reading_question(text: str) -> bool:
     if re.match(r"what(?:'s|\s+is)\s+(?:an?\s+)?" + noun + r"(?:$|\s+(?:in|on)\b)", text):
         return True
     if (re.search(r"\b(?:of|for|in)\s+an?\s+", text)
-            and not re.search(r"\bmy\b|\bdo\s+i\s+have\b", text)):
+            and not re.search(r"\bmy\b|\bdo\s+i\s+have\b|\bam\s+i\s+running\b", text)):
         return True
     return bool(re.search(r"\bip(?:\s+address)?\s+(?:of|for)\s+localhost\b", text))
 
