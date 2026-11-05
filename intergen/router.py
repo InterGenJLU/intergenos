@@ -2631,14 +2631,14 @@ _DA_TIME_RE = re.compile(
     r"(?:\bwhat\s+time(?:\s+of\s+day)?\s+is\s+it\b|\bwhat(?:'?s|\s+is)\s+the\s+(?:(?:current|local)\s+)?time(?:\s+of\s+day)?\b"
     r"|\b(?:current|local)\s+time\b|\bthe\s+time\s+(?:right\s+)?now\b"
     r"|\btime\s+right\s+now\b|\b(?:got|have)\s+the\s+time\b"
-    r"|\btell\s+me\s+the\s+time\b|^time(?:\s+(?:is\s+it|of\s+day))?|^the\s+time)"
-    r"(?:\s+(?:here|right\s+now|now|currently|please|today))*\s*[?.!]*$",
+    r"|\b(?:tell|show)\s+me\s+the\s+time\b|^time(?:\s+(?:is\s+it|of\s+day))?|^the\s+time)"
+    r"(?:\s*,?\s+(?:here|right\s+now|now|currently|please|today|thanks|exactly|anyway|then))*\s*[,?.!]*$",
     re.IGNORECASE)
 _DA_DATE_RE = re.compile(
     r"(?:\bwhat(?:'?s|\s+is)\s+(?:the|today'?s?)\s+date\b|\btoday'?s?\s+date\b"
     r"|\bthe\s+date\s+today\b|\bwhat\s+day(?:\s+of\s+the\s+week)?\s+is\s+(?:it|today)\b"
     r"|\bwhat(?:'?s|\s+is)\s+today'?s?\s+date\b|\bwhat\s+is\s+today\b|^date)"
-    r"(?:\s+(?:here|right\s+now|now|currently|please|today))*\s*[?.!]*$",
+    r"(?:\s*,?\s+(?:here|right\s+now|now|currently|please|today|thanks|exactly|anyway|then))*\s*[,?.!]*$",
     re.IGNORECASE)
 _DA_DATETIME_RE = re.compile(
     r"(?:what(?:'s|\s+is)\s+(?:the\s+)?|tell\s+me\s+the\s+)?"
@@ -3614,6 +3614,11 @@ _LOCAL_READING_SHAPE = re.compile(
     + r"|is\s+(?:secure\s+boot|apparmor)\s+enabled|is\s+my\s+disk\s+encrypted"
     + r"|is\s+the\s+firewall\s+on|are\s+there\s+updates\s+available"
     + r"|is\s+there\s+room\s+left"
+    + r"|(?:current\s+)?(?:memory|ram|disk)\s+usage"
+    + r"|am\s+i\s+(?:running\s+)?(?:low\s+on|out\s+of)\s+(?:disk\s+space|space|memory|ram)"
+    + r"|(?:is\s+there\s+)?room\s+left(?:\s+on\s+(?:my|the)\s+disk)?"
+    + r"|(?:are\s+there\s+)?any\s+updates(?:\s+available)?"
+    + r"|list\s+(?:the\s+)?printers(?:\s+configured)?"
     + r"|what\s+services\s+are\s+running|(?:list|show)\s+(?:the\s+)?(?:running\s+)?services"
     + r"|status\s+(?:of\s+)?[\w.-]+|is\s+[\w.-]+\s+(?:running|active|up|enabled))", re.IGNORECASE)
 
@@ -12117,13 +12122,14 @@ class ConversationRouter(RouterInterface):
         lower = user_input.lower().strip()
 
         from intergen.intents import without_a_local_place
-        local = without_a_local_place(lower)
+        local = without_a_local_place(lower, preserve_scope=True)
         if local != lower:
             if not _whole_read_question(local):
                 return None
             lower = local
         if (re.search(r"\b(?:time|date)\b", lower)
-                and _clock_ask(lower) is None and not _DA_UPTIME_RE.search(lower)):
+                and _clock_ask(lower) is None and not _DA_UPTIME_RE.search(lower)
+                and not re.search(BOOT_PERF_COMPLAINT_PATTERN, lower)):
             return None
         out = output.strip()
 
@@ -12192,6 +12198,8 @@ class ConversationRouter(RouterInterface):
             # time path is deterministic (llm False, ~ms) for both a single query
             # and a decomposed sub. MUST stay after the uptime branch: "uptime"
             # contains "time", so an uptime ask is claimed above before here.
+            if re.search(BOOT_PERF_COMPLAINT_PATTERN, lower):
+                return f"Boot timing: {out}"
             if ConversationRouter._asks_about(lower, "time"):
                 return f"It's currently {out}."
             if ConversationRouter._asks_about(lower, "ip") and "addr" not in out:
@@ -12575,13 +12583,14 @@ class ConversationRouter(RouterInterface):
             return None
         lower = user_input.lower().strip()
         from intergen.intents import without_a_local_place
-        local = without_a_local_place(lower)
+        local = without_a_local_place(lower, preserve_scope=True)
         local_place = local != lower
         if (local_place and own_account_arm(local) is not None
                 and own_account_arm(lower) is None):
             return None
         if (re.search(r"\b(?:time|date)\b", lower)
-                and _clock_ask(local) is None and not _DA_UPTIME_RE.search(lower)):
+                and _clock_ask(local) is None and not _DA_UPTIME_RE.search(lower)
+                and not re.search(BOOT_PERF_COMPLAINT_PATTERN, lower)):
             return None
 
         # FACE defense-in-depth (a backstop): a shopping/comparison frame never
