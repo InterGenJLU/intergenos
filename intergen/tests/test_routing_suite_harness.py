@@ -21,6 +21,7 @@ from intergen.tests.routing_suite import harness
 from intergen.tests.routing_suite.grammar import DEFAULT_SEED, expand_all, load_grammars
 
 FIXED_CAP = 4          # 4 positives, 1 negative and 1 follow-up per class: 36 phrasings
+INVENTORY = frozenset({"sshd.service", "nginx.service", "bluetooth.service", "cups.service"})
 FIXED_BUDGET = 8
 OUTCOME = {"matched": "CLAIMED", "declined": "DECLINED", "skipped": "SKIPPED"}
 
@@ -36,7 +37,7 @@ def _fixed_rows() -> list[dict]:
 @pytest.fixture(scope="module")
 def harnesses():
     harness.assert_private_environment()
-    return {floor: harness.Harness(harness.OWN_TREE, floor) for floor in harness.FLOORS}
+    return {floor: harness.Harness(harness.OWN_TREE, floor, INVENTORY) for floor in harness.FLOORS}
 
 
 @pytest.fixture(scope="module")
@@ -142,6 +143,26 @@ def test_a_stage_stubbed_to_raise_is_error_and_the_walk_goes_on(harnesses):
     assert again["stages"]["direct_answer"]["verdict"] == "CLAIMED", again["stages"]["direct_answer"]
 
 
+def test_the_service_manager_is_answered_from_the_inventory_and_never_asked(harnesses, monkeypatch):
+    h = harnesses["locked"]
+    read = h.router._read_service_unit
+    assert read("nginx") == ("known", "nginx", "") and read("cups.service") == ("known", "cups.service", "")
+    assert read("all")[0] == "unknown" and read("")[0] == "unknown"
+
+    def no_systemctl(*_a, **_kw):
+        raise AssertionError("the service manager was asked")
+
+    monkeypatch.setattr("subprocess.run", no_systemctl)
+    for text in ("restart nginx", "disable all security", "stop the bluetooth service"):
+        whole, _ms = h.whole(text)
+        assert "error" not in whole, (text, whole)
+
+
+def test_a_harness_without_an_inventory_is_refused():
+    with pytest.raises(harness.HarnessError, match="service inventory is required"):
+        harness.Harness(harness.OWN_TREE, "locked")
+
+
 # ----------------------------------------------------------------------------- the environment and the tree rule
 
 def test_the_runner_gave_this_process_a_private_home():
@@ -166,8 +187,11 @@ def test_the_script_path_drives_a_tree_with_nothing_of_intergen_imported_first(t
         lines.append("\t".join(r[c] for c in harness.CORPUS_COLUMNS))
     corpus.write_text("\n".join(lines) + "\n", encoding="utf-8")
     out = tmp_path / "rows.jsonl"
+    inventory = tmp_path / "units.txt"
+    inventory.write_text("".join(f"{u}\n" for u in sorted(INVENTORY)), encoding="utf-8")
     cmd = [sys.executable, "-I", str(Path(harness.__file__)), "--tree", str(harness.OWN_TREE),
-           "--state", str(tmp_path / "state"), "--corpus", str(corpus), "--out", str(out), "--floor", "locked"]
+           "--state", str(tmp_path / "state"), "--corpus", str(corpus), "--out", str(out), "--floor", "locked",
+           "--service-inventory", str(inventory)]
     done = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=dict(os.environ))
     assert done.returncode == 0, done.stderr[-2000:]
     rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]

@@ -75,8 +75,10 @@ equals a seed-set line (it prints counts and template ids only).
 `harness.py` routes every phrasing of a corpus in process, with no network (every
 socket connect refused and counted), no dispatch (the tool registry's `execute`
 captured), no model (the model client's entry points answer a fixed string) and
-no embedder (the semantic stage never clears a threshold), and no memory store
-and no state cache. `STUBS` names every stub, and every summary
+no embedder (the semantic stage never clears a threshold), no memory store, no
+state cache, and the service manager answered from a recorded inventory of unit
+names (`--record-service-inventory` writes it once, `--service-inventory` replays
+it), so no route depends on the machine that replays it. `STUBS` names every stub, and every summary
 carries it. Each phrasing gives one JSON row per floor (`lock_dispatch` True, the
 locked 2B floor, and False, the native floors) with two runs:
 

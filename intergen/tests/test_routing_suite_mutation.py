@@ -76,8 +76,10 @@ def test_the_gate_catches_an_inverted_gate_and_the_unmutated_copy_is_green(tmp_p
     lines += ["\t".join(("2", "positive", "2", "t", "0 0", t, "", "")) for t in texts]
     corpus.write_text("\n".join(lines) + "\n", encoding="utf-8")
     out = tmp_path / "out"
+    inventory = tmp_path / "units.txt"
+    inventory.write_text("sshd.service\n", encoding="utf-8")
     rc = main(["--corpus", str(corpus), "--scratch", str(tmp_path / "scratch"), "--out-dir", str(out),
-               "--only", "direct_answer_gate_inverted"])
+               "--only", "direct_answer_gate_inverted", "--service-inventory", str(inventory)])
     report = json.loads((out / "mutation-report.json").read_text(encoding="utf-8"))
     assert report["unmutated"]["GREEN"] is True, report["unmutated"]
     assert report["unmutated"]["equals_the_tree"] is True

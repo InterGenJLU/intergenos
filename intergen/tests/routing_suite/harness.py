@@ -33,8 +33,9 @@ environment must already be private, and ``build()`` refuses it otherwise.
 
 The stubs, named in every summary (``STUBS``): no network (every socket connect refused and counted), no dispatch (the
 tool registry's ``execute`` captured), no model (the model client's three entry points answer a fixed string), the
-semantic matcher without an embedder, no memory store and no state cache, and the disk-usage
-probe's budget lowered on the router instance (the router's own seam). Nothing here changes router.py.
+semantic matcher without an embedder, no memory store and no state cache, the disk-usage
+probe's budget lowered on the router instance and the service manager answered from a recorded inventory of unit
+names (both through the router's own seams). Nothing here changes router.py.
 
 Determinism: ``random.seed(348)`` before every route and every walk; the rows carry no wall times
 (the summary does), no reply text (only whether one was given), no per-call identifiers, and the private root and the
@@ -79,7 +80,11 @@ STUBS = {
     "disk_usage": f"the router instance's _DISK_USAGE_BUDGET_S lowered to {DISK_USAGE_BUDGET_S} s: the probe still "
                   "runs read-only; the route reads only whether it raised",
     "random": f"random.seed({SEED}) before every route and every walk",
+    "service_manager": "the router instance's _read_service_unit (the router's own seam) answers from a recorded "
+                       "inventory of unit names (--service-inventory, recorded once by --record-service-inventory): "
+                       "no systemctl runs, so no answer depends on the machine replaying it or on a timeout",
 }
+SYSTEMCTL = "/usr/bin/systemctl"
 # The stage methods the walk calls under a guard, and what each answers when it declines (the ladder reads .handled
 # on the first set, a pair from _try_explain, None from the rest).
 _RESULT_METHODS = frozenset({"_try_memory", "_handle_compound", "_try_keyword_match", "_try_deterministic_fallback",
@@ -231,10 +236,45 @@ def _clear_observers() -> None:
 
 # ----------------------------------------------------------------------------- the router
 
+def record_service_inventory(path: Path) -> int:
+    """Record this machine's unit names once (unit files and loaded units, every type), one per line, sorted."""
+    names: set[str] = set()
+    for args in (["list-unit-files", "--no-legend", "--no-pager"],
+                 ["list-units", "--all", "--no-legend", "--no-pager", "--plain"]):
+        done = subprocess.run([SYSTEMCTL, *args], capture_output=True, text=True, timeout=60, check=True)
+        names.update(line.split()[0] for line in done.stdout.splitlines() if line.split())
+    if not names:
+        raise HarnessError("the service manager listed no unit")
+    path.write_text("".join(f"{n}\n" for n in sorted(names)), encoding="utf-8")
+    return len(names)
+
+
+def read_service_inventory(path: Path) -> frozenset[str]:
+    names = frozenset(line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
+    if not names:
+        raise HarnessError(f"{path}: an empty service inventory")
+    return names
+
+
+def inventory_service_reader(inventory: frozenset[str]):  # noqa: ANN201
+    """read_service_unit's contract answered from the recorded inventory: (state, unit, words)."""
+    def _harness_service_unit(name: str, *, user_mode: bool = False) -> tuple[str, str, str]:
+        name = (name or "").strip()
+        if not name:
+            return "unknown", "", "no service was named"
+        for candidate in (name, f"{name}.service"):
+            if candidate in inventory:
+                return "known", name, ""
+        return "unknown", "", f"the recorded service inventory holds no unit named {name!r}"
+    return _harness_service_unit
+
+
 class Harness:
     """One router at one floor, with its captured dispatch and model calls and the walk built from its own ladder."""
 
-    def __init__(self, tree: Path, floor: str):
+    def __init__(self, tree: Path, floor: str, service_inventory: frozenset[str] | None = None):
+        if service_inventory is None:
+            raise HarnessError("a service inventory is required: no answer may depend on this machine's units")
         if floor not in FLOORS:
             raise HarnessError(f"floor {floor!r} is not one of {sorted(FLOORS)}")
         assert_private_environment()
@@ -295,6 +335,8 @@ class Harness:
                                          hardware_tier=HardwareTierLevel.TIER_2, lock_dispatch=FLOORS[floor])
         self.disk_budget_seam = hasattr(self.router, "_DISK_USAGE_BUDGET_S")
         self.router._DISK_USAGE_BUDGET_S = DISK_USAGE_BUDGET_S
+        self.service_seam = hasattr(ConversationRouter, "_read_service_unit")
+        self.router._read_service_unit = inventory_service_reader(service_inventory)
         self.stages = tuple(getattr(router_module, "LADDER_STAGES", ()))
         self.records_stages = _OBSERVED["path_stage"] and bool(self.stages)
         self._walk = _build_walk(router_module, ConversationRouter, RouteResult)
@@ -538,7 +580,8 @@ def summarize(rows: list[dict], h: Harness | None, extra: dict) -> dict:
             "walk_errors": walk_errors, "walk_verdicts": verdicts, "connect_attempts": len(_CONNECTS),
             "connects": _CONNECTS[:5], "stubs": STUBS,
             "tree_records_ladder_stages": h.records_stages if h else None,
-            "tree_has_disk_budget_seam": h.disk_budget_seam if h else None, **extra}
+            "tree_has_disk_budget_seam": h.disk_budget_seam if h else None,
+            "tree_has_service_seam": h.service_seam if h else None, **extra}
 
 
 def _shard(rows: list[dict], spec: str | None) -> list[dict]:
@@ -557,6 +600,7 @@ def _run_jobs(args, tree: Path) -> int:  # noqa: ANN001
     for k in range(args.jobs):
         cmd = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--tree", str(tree), "--state",
                str(state / f"shard-{k}"), "--corpus", str(Path(args.corpus).resolve()), "--floor", args.floor,
+               "--service-inventory", str(Path(args.service_inventory).resolve()),
                "--shard", f"{k}/{args.jobs}", "--out", f"{out}.shard-{k}"]
         children.append((k, cmd, subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)))
     failed = 0
@@ -581,6 +625,7 @@ def _run_jobs(args, tree: Path) -> int:  # noqa: ANN001
     summary["connect_attempts"] = sum(s["connect_attempts"] for s in summaries)
     summary["tree_records_ladder_stages"] = sorted({s["tree_records_ladder_stages"] for s in summaries}, key=str)
     summary["tree_has_disk_budget_seam"] = sorted({s["tree_has_disk_budget_seam"] for s in summaries}, key=str)
+    summary["tree_has_service_seam"] = sorted({s["tree_has_service_seam"] for s in summaries}, key=str)
     Path(f"{out}.summary.json").write_text(json.dumps(summary, sort_keys=True, indent=1) + "\n", encoding="utf-8")
     print(json.dumps({k: summary[k] for k in ("rows", "whole_errors", "walk_errors", "connect_attempts")}),
           file=sys.stderr)
@@ -590,9 +635,11 @@ def _run_jobs(args, tree: Path) -> int:  # noqa: ANN001
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--tree", help="the tree to drive (script mode: required; module mode: its own tree only)")
-    ap.add_argument("--state", required=True, help="an empty directory: the private root of HOME and XDG")
-    ap.add_argument("--corpus", required=True, help="the corpus TSV (grammar.py's columns)")
-    ap.add_argument("--out", required=True, help="the JSONL to write (one row per phrasing and floor)")
+    ap.add_argument("--record-service-inventory", help="record this machine's unit names to this file, then exit")
+    ap.add_argument("--service-inventory", help="the recorded unit names the service-manager stub answers from")
+    ap.add_argument("--state", help="an empty directory: the private root of HOME and XDG")
+    ap.add_argument("--corpus", help="the corpus TSV (grammar.py's columns)")
+    ap.add_argument("--out", help="the JSONL to write (one row per phrasing and floor)")
     ap.add_argument("--floor", choices=("locked", "native", "both"), default="both")
     ap.add_argument("--jobs", type=int, default=1, help="child processes, each a shard of the corpus")
     ap.add_argument("--shard", help="k/n: only every n-th row from row k (a child of --jobs)")
@@ -600,6 +647,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--trace", choices=("yes", "no"), default="no",
                     help="INTERGEN_TRACE on, for the far-side comparison of route()'s own fields")
     args = ap.parse_args(argv)
+    if args.record_service_inventory:
+        n = record_service_inventory(Path(args.record_service_inventory))
+        print(json.dumps({"service_inventory": args.record_service_inventory, "units": n}), file=sys.stderr)
+        return 0
+    if not (args.state and args.corpus and args.out and args.service_inventory):
+        raise HarnessError("--state, --corpus, --out and --service-inventory are required for a run")
+    inventory = read_service_inventory(Path(args.service_inventory))
     script = not __package__
     if script and not args.tree:
         raise HarnessError("--tree is required when this file runs as a script")
@@ -628,7 +682,7 @@ def main(argv: list[str] | None = None) -> int:
     floors = list(FLOORS) if args.floor == "both" else [args.floor]
     all_rows, timings, h = [], {}, None
     for floor in floors:
-        h = Harness(tree, floor)
+        h = Harness(tree, floor, inventory)
         out_rows, timings[floor] = run_rows(h, rows)
         all_rows.extend(out_rows)
     with open(args.out, "w", encoding="utf-8") as handle:
@@ -636,7 +690,9 @@ def main(argv: list[str] | None = None) -> int:
             handle.write(dumps(row) + "\n")
     summary = summarize(all_rows, h, {"tree": str(tree), "intergen": imported_from, "floors": floors,
                                       "timings_ms": timings, "trace": args.trace, "seed": SEED,
-                                      "corpus": str(Path(args.corpus).resolve()), "shard": args.shard})
+                                      "corpus": str(Path(args.corpus).resolve()), "shard": args.shard,
+                                      "service_inventory": str(Path(args.service_inventory).resolve()),
+                                      "service_units": len(inventory)})
     Path(f"{args.out}.summary.json").write_text(json.dumps(summary, sort_keys=True, indent=1) + "\n", encoding="utf-8")
     print(json.dumps({k: summary[k] for k in ("rows", "whole_errors", "walk_errors", "connect_attempts")}),
           file=sys.stderr)

@@ -105,9 +105,10 @@ def scratch_copy(tree: Path, dest: Path) -> Path:
     return dest
 
 
-def run_harness(tree: Path, corpus: Path, state: Path, out: Path, jobs: int) -> None:
+def run_harness(tree: Path, corpus: Path, state: Path, out: Path, jobs: int, inventory: Path) -> None:
     cmd = [sys.executable, "-I", "-B", str(HARNESS), "--tree", str(tree), "--state", str(state), "--corpus",
-           str(corpus), "--out", str(out), "--floor", "both", "--jobs", str(jobs)]
+           str(corpus), "--out", str(out), "--floor", "both", "--jobs", str(jobs),
+           "--service-inventory", str(inventory)]
     done = subprocess.run(cmd, capture_output=True, text=True)
     if done.returncode != 0:
         raise RuntimeError(f"the harness exited {done.returncode} for {tree}: {done.stderr[-2000:]}")
@@ -139,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--scratch", type=Path, required=True, help="an empty directory for the copies and their state")
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--jobs", type=int, default=1)
+    ap.add_argument("--service-inventory", type=Path, required=True, help="the harness's recorded unit names")
     ap.add_argument("--only", action="append", help="run only the named mutant (repeatable)")
     args = ap.parse_args(argv)
     if args.scratch.exists() and any(args.scratch.iterdir()):
@@ -153,13 +155,13 @@ def main(argv: list[str] | None = None) -> int:
         (copy / "intergen" / "router.py").write_text(r_text, encoding="utf-8")
         (copy / "contract.tsv").write_text(c_text, encoding="utf-8")
         rows = args.out_dir / f"rows-{name}.jsonl"
-        run_harness(copy, args.corpus, args.scratch / f"{name}-state", rows, args.jobs)
+        run_harness(copy, args.corpus, args.scratch / f"{name}-state", rows, args.jobs, args.service_inventory)
         return rows, copy / "contract.tsv"
 
     ref_rows, ref_contract = leg("unmutated", router_text, contract_text)
     again_rows, _ = leg("unmutated-again", router_text, contract_text)
     tree_rows = args.out_dir / "rows-tree.jsonl"
-    run_harness(TREE, args.corpus, args.scratch / "tree-state", tree_rows, args.jobs)
+    run_harness(TREE, args.corpus, args.scratch / "tree-state", tree_rows, args.jobs, args.service_inventory)
     reference = verdicts(ref_rows, ref_contract)
     green = compare(reference, verdicts(again_rows, ref_contract))
     report["unmutated"] = {"rows": len(reference), "PASS": sum(v[0] == "PASS" for v in reference.values()),
