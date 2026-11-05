@@ -395,8 +395,11 @@ def _account_and_reading_parts(query: str) -> list[str] | None:
             has_account = True
             restored.append(candidate)
         else:
-            restored.append("what is " + part
-                            if re.match(r"my\s+", part, re.IGNORECASE) else part)
+            from intergen.router import _whole_read_question
+            framed = "what is " + part if re.match(r"my\s+", part, re.IGNORECASE) else part
+            if not _whole_read_question(framed):
+                return None
+            restored.append(framed)
     return restored if has_account else None
 
 
