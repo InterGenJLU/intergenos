@@ -207,3 +207,34 @@ def test_a_whitespace_shlex_keeps_ends_the_reading():
     # str.isspace is true of a no-break space and a vertical tab; shlex splits at
     # neither, so the word comes back whole, read once.
     assert safety.names_private_tmp(["sh", "-c", "cat\u00a0x", "y\x0bz"]) is None
+
+
+# ── Work files: of the autoconf family only autoupdate --debug keeps one ──
+
+#: The autoconf family's rows moved from the class table: autom4te, autoheader
+#: and autoreconf make their temporary directory before they read --debug, so it
+#: is removed as always, and autoconf and autoscan make none of their own
+#: (autoconf 2.72, measured with TMPDIR a fresh directory: nothing left by any of
+#: the five, one directory left by autoupdate -d).
+WORK_FILES = [
+    "autoconf -d", "autoconf --debug", "autoconf --deb", "autoconf -vd", "autoconf",
+    "autoconf -Id", "autoconf -d --help", f"env TMPDIR={HOME} autoconf -d",
+    "autoheader -d", "autoheader", "autom4te -d -l autoconf configure.ac",
+    "autom4te -l autoconf configure.ac", "autoreconf -d -i", "autoreconf -fid",
+    "autoreconf -fi", "autoscan -d", "autoscan",
+]
+
+
+@pytest.mark.parametrize("command", WORK_FILES)
+def test_a_run_that_keeps_nothing_in_the_assistants_tmp_is_unchanged(command, tmp_path):
+    _assert_unchanged(command, tmp_path)
+
+
+def test_the_class_table_no_longer_holds_the_five():
+    assert not {"autoconf", "autoheader", "autom4te", "autoreconf",
+                "autoscan"} & set(safety._TMP_DEFAULT_RULES)
+
+
+@pytest.mark.parametrize("command", ["autoupdate -d", "autoupdate --debug"])
+def test_autoupdates_debug_run_keeps_its_directory_and_is_refused(command, tmp_path):
+    _assert_refused(command, tmp_path, "autoupdate", "/tmp")

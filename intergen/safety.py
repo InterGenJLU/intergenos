@@ -1509,7 +1509,7 @@ def names_private_tmp(argv: list[str]) -> tuple[str, str] | None:
 # /tmp or /var/tmp with no word naming either. mktemp with no directory creates
 # its file under /tmp and prints a path the person cannot find, scan-build
 # writes its reports there, the Kerberos tools keep the person's tickets in
-# FILE:/tmp/krb5cc_<uid>, and xmlto --noclean or autoconf --debug keep their
+# FILE:/tmp/krb5cc_<uid>, and xmlto --noclean or autoupdate --debug keep their
 # temporary files there. A tool's service starts with no TMPDIR, TMP, TEMP or
 # KRB5CCNAME (tool_process.tool_environment writes none, and the service unsets
 # TMPDIR for env itself), so each program takes its own default unless the
@@ -1822,37 +1822,18 @@ def _xmlto_default(args: list[str], env: dict[str, str]) -> str | None:
     return None
 
 
-#: The autoconf family's own options (Getopt::Long, bundled): the short ones
-#: that take a value, the long ones that take one, the long flags.
-_AUTOCONF_FAMILY = {
-    "autoconf": ("oWBIt", ("output", "warnings", "prepend-include", "include", "trace"),
-                 ("help", "version", "verbose", "debug", "force", "initialization")),
-    "autoheader": ("WBI", ("warnings", "prepend-include", "include"),
-                   ("help", "version", "verbose", "debug", "force")),
-    "autom4te": ("oWlCmBItp", ("output", "warnings", "language", "cache", "mode",
-                               "prepend-include", "include", "trace", "preselect"),
-                 ("help", "version", "verbose", "debug", "force", "no-cache", "melt",
-                  "freeze")),
-    "autoreconf": ("WBI", ("warnings", "prepend-include", "include"),
-                   ("help", "version", "verbose", "debug", "force", "install",
-                    "no-recursive", "symlink", "make")),
-    "autoscan": ("BI", ("prepend-include", "include"), ("help", "version", "verbose", "debug")),
-    "autoupdate": ("BI", ("prepend-include", "include"),
-                   ("help", "version", "verbose", "debug", "force")),
-}
-
-
-def _autoconf_debug(program: str):
-    # --debug keeps the temporary directory each makes (Autom4te::General
-    # mktmpdir, under File::Spec->tmpdir: $TMPDIR, else /tmp).
-    short, values, flags = _AUTOCONF_FAMILY[program]
-
-    def rule(args: list[str], env: dict[str, str]) -> str | None:
-        given = _given(_read_argv(args, short, values, flags)[0])
-        if given & {"-d", "--debug"} and not given & {"-h", "--help", "-V", "--version"}:
-            return _tmp_from(env)
-        return None
-    return rule
+def _autoupdate_default(args: list[str], env: dict[str, str]) -> str | None:
+    # autoupdate --debug keeps the temporary directory it makes (Autom4te::General
+    # mktmpdir, under File::Spec->tmpdir: $TMPDIR, else /tmp); its options are
+    # Getopt::Long's, bundled. The rest of the autoconf family keeps nothing with
+    # --debug: autom4te, autoheader and autoreconf make their directory before
+    # they read --debug, so it is removed as always, and autoconf and autoscan
+    # make none of their own (autoconf 2.72, measured).
+    given = _given(_read_argv(args, "BI", ("prepend-include", "include"),
+                              ("help", "version", "verbose", "debug", "force"))[0])
+    if given & {"-d", "--debug"} and not given & {"-h", "--help", "-V", "--version"}:
+        return _tmp_from(env)
+    return None
 
 
 #: The class: each held program whose own default reads or writes under the
@@ -1877,7 +1858,7 @@ _TMP_DEFAULT_RULES = {
     "ssh-agent": _ssh_agent_default,
     "ldapsearch": _ldapsearch_default,
     "xmlto": _xmlto_default,
-    **{program: _autoconf_debug(program) for program in _AUTOCONF_FAMILY},
+    "autoupdate": _autoupdate_default,
     # foomatic-rip -v writes its debugging log as /tmp/foomatic-rip-XXXXXX.log
     # (its binary's own path), whatever the environment says.
     "foomatic-rip": lambda a, e: "/tmp" if "-v" in a else None,

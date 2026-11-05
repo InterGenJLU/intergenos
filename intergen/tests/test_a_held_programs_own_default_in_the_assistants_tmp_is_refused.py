@@ -8,7 +8,7 @@ before any card. A program can reach either directory with no word naming it:
 mktemp with no directory creates its file under /tmp and prints a path the person
 cannot find, scan-build writes its reports there, the Kerberos tools keep the
 person's tickets in FILE:/tmp/krb5cc_<uid>, and an option such as xmlto --noclean
-or autoconf --debug keeps a program's temporary files there. A tool's service
+or autoupdate --debug keeps a program's temporary files there. A tool's service
 starts with no TMPDIR, TMP, TEMP or KRB5CCNAME, so each program's own default is
 the one it takes.
 
@@ -204,25 +204,8 @@ ROWS = [
     ("xmlto", "xmlto man notes.xml", None),
     ("xmlto", f"xmlto -o {HOME} man notes.xml", None),
     ("xmlto", f"env TMPDIR={HOME} xmlto --noclean man notes.xml", None),
-    # The autoconf family: --debug keeps the temporary directory each makes
-    # under $TMPDIR, else /tmp.
-    ("autoconf", "autoconf -d", "/tmp"),
-    ("autoconf", "autoconf --debug", "/tmp"),
-    ("autoconf", "autoconf --deb", "/tmp"),
-    ("autoconf", "autoconf -vd", "/tmp"),
-    ("autoconf", "autoconf", None),
-    ("autoconf", "autoconf -Id", None),
-    ("autoconf", "autoconf -d --help", None),
-    ("autoconf", f"env TMPDIR={HOME} autoconf -d", None),
-    ("autoheader", "autoheader -d", "/tmp"),
-    ("autoheader", "autoheader", None),
-    ("autom4te", "autom4te -d -l autoconf configure.ac", "/tmp"),
-    ("autom4te", "autom4te -l autoconf configure.ac", None),
-    ("autoreconf", "autoreconf -d -i", "/tmp"),
-    ("autoreconf", "autoreconf -fid", "/tmp"),
-    ("autoreconf", "autoreconf -fi", None),
-    ("autoscan", "autoscan -d", "/tmp"),
-    ("autoscan", "autoscan", None),
+    # autoupdate: --debug keeps the temporary directory it makes under $TMPDIR,
+    # else /tmp.
     ("autoupdate", "autoupdate -d", "/tmp"),
     ("autoupdate", "autoupdate", None),
     # foomatic-rip -v writes its debugging log as /tmp/foomatic-rip-XXXXXX.log.
@@ -234,8 +217,7 @@ ROWS = [
 PROGRAMS = {
     "mktemp", "scan-build", "kinit", "klist", "kdestroy", "kswitch", "kvno",
     "dbus-cleanup-sockets", "xfs_copy", "xfs_fsr", "alsa-info.sh", "glilypond",
-    "samba-tool", "ssh-agent", "ldapsearch", "xmlto", "autoconf", "autoheader",
-    "autom4te", "autoreconf", "autoscan", "autoupdate", "foomatic-rip",
+    "samba-tool", "ssh-agent", "ldapsearch", "xmlto", "autoupdate", "foomatic-rip",
 }
 REFUSED = [r for r in ROWS if r[2]]
 UNCHANGED = [r for r in ROWS if not r[2]]
@@ -277,7 +259,7 @@ def _execute(command: str, tmp_path):
 def test_every_program_the_reader_reads_has_its_rows():
     assert {r[0] for r in ROWS} == PROGRAMS
     assert set(getattr(safety, "_TMP_DEFAULT_RULES", {})) == PROGRAMS
-    assert len(ROWS) == 156 and len(REFUSED) == 86 and len(UNCHANGED) == 70
+    assert len(ROWS) == 139 and len(REFUSED) == 77 and len(UNCHANGED) == 62
 
 
 @pytest.mark.parametrize("program,command,directory", ROWS, ids=_ids(ROWS))
