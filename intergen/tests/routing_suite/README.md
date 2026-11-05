@@ -77,8 +77,13 @@ socket connect refused and counted), no dispatch (the tool registry's `execute`
 captured), no model (the model client's entry points answer a fixed string) and
 no embedder (the semantic stage never clears a threshold), no memory store, no
 state cache, and the service manager answered from a recorded inventory of unit
-names (`--record-service-inventory` writes it once, `--service-inventory` replays
-it), so no route depends on the machine that replays it. `STUBS` names every stub, and every summary
+names (`--record-service-inventory` writes it once, under a header naming the
+machine, the time, the tree and the command that recorded it; `--service-inventory`
+replays it, and its sha256, `--service-inventory-sha256`, is asserted before every
+run and by every shard and named in every summary), so no route depends on the
+machine that replays it, and every run of a corpus replays one file. The inventory
+answers at one router seam (`_read_service_unit`): the live service-manager read
+and its timeout path are outside what the suite measures. `STUBS` names every stub, and every summary
 carries it. Each phrasing gives one JSON row per floor (`lock_dispatch` True, the
 locked 2B floor, and False, the native floors) with two runs:
 
@@ -95,7 +100,8 @@ A follow-up's prior turn is routed whole first. The rows carry no reply text, no
 timing and no per-call identifier, and `random` is seeded before every route, so
 two runs are byte-equal. A tree without this file (a tag, the base) is driven as
 a script — `python3 -I <lane>/intergen/tests/routing_suite/harness.py --tree <tree>
---state <empty dir> --corpus <tsv> --out <jsonl> [--jobs N]` — with nothing of
+--state <empty dir> --corpus <tsv> --out <jsonl> --service-inventory <units.txt>
+--service-inventory-sha256 <its sha256> [--jobs N]` — with nothing of
 intergen imported before the tree is first on the path; HOME and the XDG
 directories are set into the private `--state` root and asserted first, so no
 run writes the account's own state.
@@ -121,7 +127,9 @@ matrix is keyed by source. `test_routing_suite_report.py` pins the judge.
 ## mutate.py — the mutation gate (leg 2.5)
 
 `python3 -m intergen.tests.routing_suite.mutate --corpus <tsv> --scratch <empty
-dir> --out-dir <dir> [--jobs N]` applies each named mutant (`MUTANTS`: a stage
+dir> --out-dir <dir> --service-inventory <units.txt> --service-inventory-sha256
+<its sha256> [--jobs N]` (every leg replays that one inventory, and the report
+names its sha256) applies each named mutant (`MUTANTS`: a stage
 removed, two stages swapped, a stage's gate inverted, a contract clause
 loosened) exactly once to a scratch copy of the package or of the contract
 table, never to the tree, routes the corpus through the copy with the harness

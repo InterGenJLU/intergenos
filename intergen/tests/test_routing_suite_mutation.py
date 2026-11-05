@@ -5,11 +5,12 @@ applies exactly once to router.py or the contract table fails here, so the gate 
 mutated router.py still compiles, the swap exchanges its two blocks whole, the loosened contract still loads and keeps
 the contract's own invariants, and the comparison counts a changed verdict as RED. One mutant is fired end to end on
 four phrasings the direct answer serves: the unmutated copy reproduces itself and the tree (GREEN) and the mutant is
-CAUGHT.
+CAUGHT, every leg replaying the one service inventory at its asserted sha256.
 """
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 
 import pytest
@@ -77,10 +78,14 @@ def test_the_gate_catches_an_inverted_gate_and_the_unmutated_copy_is_green(tmp_p
     corpus.write_text("\n".join(lines) + "\n", encoding="utf-8")
     out = tmp_path / "out"
     inventory = tmp_path / "units.txt"
-    inventory.write_text("sshd.service\n", encoding="utf-8")
+    head = "".join(f"# {key}: the named test's fixture\n" for key in ("machine", "recorded", "tree", "command"))
+    inventory.write_text(head + "sshd.service\n", encoding="utf-8")
+    sha = hashlib.sha256(inventory.read_bytes()).hexdigest()
     rc = main(["--corpus", str(corpus), "--scratch", str(tmp_path / "scratch"), "--out-dir", str(out),
-               "--only", "direct_answer_gate_inverted", "--service-inventory", str(inventory)])
+               "--only", "direct_answer_gate_inverted", "--service-inventory", str(inventory),
+               "--service-inventory-sha256", sha])
     report = json.loads((out / "mutation-report.json").read_text(encoding="utf-8"))
+    assert report["service_inventory_sha256"] == sha
     assert report["unmutated"]["GREEN"] is True, report["unmutated"]
     assert report["unmutated"]["equals_the_tree"] is True
     m = report["mutants"]["direct_answer_gate_inverted"]

@@ -1,7 +1,8 @@
 """The routing suite's mutation gate: named mutants of the ladder and of the contract, each of which the suite must
 notice (the generated routing suite, leg 2.5).
 
-    python3 -m intergen.tests.routing_suite.mutate --corpus <corpus.tsv> --scratch <empty dir> --out-dir <dir> [--jobs N]
+    python3 -m intergen.tests.routing_suite.mutate --corpus <corpus.tsv> --scratch <empty dir> --out-dir <dir> \
+        --service-inventory <units.txt> --service-inventory-sha256 <its sha256> [--jobs N]
 
 Each mutant is an exact edit, applied exactly once, to a SCRATCH COPY of the tree's ``intergen`` package (or of the
 contract table) — never to the tree itself. The gate routes the corpus through the unmutated copy and through every
@@ -105,13 +106,17 @@ def scratch_copy(tree: Path, dest: Path) -> Path:
     return dest
 
 
-def run_harness(tree: Path, corpus: Path, state: Path, out: Path, jobs: int, inventory: Path) -> None:
+def run_harness(tree: Path, corpus: Path, state: Path, out: Path, jobs: int, inventory: Path,
+                inventory_sha256: str) -> None:
     cmd = [sys.executable, "-I", "-B", str(HARNESS), "--tree", str(tree), "--state", str(state), "--corpus",
            str(corpus), "--out", str(out), "--floor", "both", "--jobs", str(jobs),
-           "--service-inventory", str(inventory)]
+           "--service-inventory", str(inventory), "--service-inventory-sha256", inventory_sha256]
     done = subprocess.run(cmd, capture_output=True, text=True)
     if done.returncode != 0:
         raise RuntimeError(f"the harness exited {done.returncode} for {tree}: {done.stderr[-2000:]}")
+    replayed = json.loads(Path(f"{out}.summary.json").read_text(encoding="utf-8")).get("service_inventory_sha256")
+    if replayed != inventory_sha256:
+        raise RuntimeError(f"the harness run for {tree} names the inventory {replayed}, not {inventory_sha256}")
 
 
 def verdicts(rows_path: Path, contract_path: Path) -> dict[tuple, tuple]:
@@ -141,6 +146,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--service-inventory", type=Path, required=True, help="the harness's recorded unit names")
+    ap.add_argument("--service-inventory-sha256", required=True,
+                    help="the inventory's sha256: every harness run asserts it and names it in its summary")
     ap.add_argument("--only", action="append", help="run only the named mutant (repeatable)")
     args = ap.parse_args(argv)
     if args.scratch.exists() and any(args.scratch.iterdir()):
@@ -148,20 +155,22 @@ def main(argv: list[str] | None = None) -> int:
     args.out_dir.mkdir(parents=True, exist_ok=True)
     router_text = (TREE / "intergen" / "router.py").read_text(encoding="utf-8")
     contract_text = CONTRACT_TSV.read_text(encoding="utf-8")
-    report: dict = {"corpus": str(args.corpus.resolve()), "tree": str(TREE), "mutants": {}}
+    inventory, inventory_sha = args.service_inventory.resolve(), args.service_inventory_sha256.strip().lower()
+    report: dict = {"corpus": str(args.corpus.resolve()), "tree": str(TREE), "mutants": {},
+                    "service_inventory": str(inventory), "service_inventory_sha256": inventory_sha}
 
     def leg(name: str, r_text: str, c_text: str) -> tuple[Path, Path]:
         copy = scratch_copy(TREE, args.scratch / name)
         (copy / "intergen" / "router.py").write_text(r_text, encoding="utf-8")
         (copy / "contract.tsv").write_text(c_text, encoding="utf-8")
         rows = args.out_dir / f"rows-{name}.jsonl"
-        run_harness(copy, args.corpus, args.scratch / f"{name}-state", rows, args.jobs, args.service_inventory)
+        run_harness(copy, args.corpus, args.scratch / f"{name}-state", rows, args.jobs, inventory, inventory_sha)
         return rows, copy / "contract.tsv"
 
     ref_rows, ref_contract = leg("unmutated", router_text, contract_text)
     again_rows, _ = leg("unmutated-again", router_text, contract_text)
     tree_rows = args.out_dir / "rows-tree.jsonl"
-    run_harness(TREE, args.corpus, args.scratch / "tree-state", tree_rows, args.jobs, args.service_inventory)
+    run_harness(TREE, args.corpus, args.scratch / "tree-state", tree_rows, args.jobs, inventory, inventory_sha)
     reference = verdicts(ref_rows, ref_contract)
     green = compare(reference, verdicts(again_rows, ref_contract))
     report["unmutated"] = {"rows": len(reference), "PASS": sum(v[0] == "PASS" for v in reference.values()),
@@ -188,6 +197,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{r['verdict']} {name} ({r['kind']}): {r['red']} rows RED {r['turns']}; routes moved {r['routes_moved']}")
     print(f"unmutated GREEN={report['unmutated']['GREEN']} (again RED {green['red']}, "
           f"equals the tree {report['unmutated']['equals_the_tree']})")
+    print(f"every leg replayed the service inventory {inventory} at sha256 {inventory_sha}")
     caught = all(r["verdict"] == "CAUGHT" for r in report["mutants"].values())
     return 0 if caught and report["unmutated"]["GREEN"] else 1
 

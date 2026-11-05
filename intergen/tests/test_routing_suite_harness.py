@@ -5,12 +5,18 @@ the per-stage walk agree on every stage the ladder reached, the walk's first cla
 winner is among the stages that claimed), every ladder stage is reached, the walk's verdicts are of the closed
 vocabulary, two passes are byte-equal, and the rows hold no reply text and no timing. The control cell stubs one stage
 to raise and requires ERROR for that stage while the walk goes on past it. The environment is the private one the
-runner set (the private home), refused otherwise; the script path (the tree rule) is fired once on two phrasings.
+runner set (the private home), refused otherwise; the script path (the tree rule) is fired once on two phrasings. The
+service manager is answered from a recorded inventory whose header names the machine, the time, the tree and the
+command that recorded it, replayed only at its asserted sha256, by the run and by every shard.
 """
 from __future__ import annotations
 
+import datetime
+import hashlib
 import json
 import os
+import shlex
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -24,6 +30,22 @@ FIXED_CAP = 4          # 4 positives, 1 negative and 1 follow-up per class: 36 p
 INVENTORY = frozenset({"sshd.service", "nginx.service", "bluetooth.service", "cups.service"})
 FIXED_BUDGET = 8
 OUTCOME = {"matched": "CLAIMED", "declined": "DECLINED", "skipped": "SKIPPED"}
+
+
+def _inventory(tmp_path: Path) -> tuple[Path, str]:
+    """An inventory in the recorder's shape, written here by hand: the four header lines, then the unit names."""
+    path = tmp_path / "units.txt"
+    head = "".join(f"# {key}: the named test's fixture\n" for key in ("machine", "recorded", "tree", "command"))
+    path.write_text(head + "".join(f"{u}\n" for u in sorted(INVENTORY)), encoding="utf-8")
+    return path, hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _corpus(tmp_path: Path, rows: list[dict]) -> Path:
+    corpus = tmp_path / "corpus.tsv"
+    lines = ["\t".join(harness.CORPUS_COLUMNS)]
+    lines += ["\t".join(r[c] for c in harness.CORPUS_COLUMNS) for r in rows]
+    corpus.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return corpus
 
 
 def _fixed_rows() -> list[dict]:
@@ -163,6 +185,52 @@ def test_a_harness_without_an_inventory_is_refused():
         harness.Harness(harness.OWN_TREE, "locked")
 
 
+def test_the_recorded_inventory_names_what_recorded_it_and_is_read_only_at_its_hash(tmp_path, monkeypatch):
+    real_run = subprocess.run
+    listed = {"list-unit-files": "sshd.service enabled enabled\ncups.socket enabled enabled\n",
+              "list-units": "nginx.service loaded active running web server\nsshd.service loaded active running ssh\n"}
+
+    def service_manager(cmd, *a, **kw):  # noqa: ANN001
+        if cmd[0] == harness.SYSTEMCTL:
+            return subprocess.CompletedProcess(cmd, 0, stdout=listed[cmd[1]], stderr="")
+        return real_run(cmd, *a, **kw)
+
+    monkeypatch.setattr(harness.subprocess, "run", service_manager)
+    path = tmp_path / "units.txt"
+    count, sha = harness.record_service_inventory(path)
+    assert count == 3 and sha == hashlib.sha256(path.read_bytes()).hexdigest()
+    lines = path.read_text(encoding="utf-8").splitlines()
+    head = real_run(["git", "-C", str(harness.OWN_TREE), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
+    header = {k: v for k, v in (line[2:].split(": ", 1) for line in lines[:4])}
+    assert [line.split(":")[0] for line in lines[:4]] == [f"# {k}" for k in harness.INVENTORY_HEADER_KEYS]
+    assert header["machine"] == socket.gethostname()
+    assert datetime.datetime.fromisoformat(header["recorded"]).tzinfo is not None
+    assert header["tree"] == f"{harness.OWN_TREE} HEAD {head.strip()}"
+    assert header["command"] == shlex.join(sys.orig_argv)
+    assert lines[4:] == ["cups.socket", "nginx.service", "sshd.service"]
+    names, read_header, read_sha = harness.read_service_inventory(path, sha)
+    assert names == {"cups.socket", "nginx.service", "sshd.service"} and read_header == header and read_sha == sha
+    with pytest.raises(harness.HarnessError, match="hashes to"):
+        harness.read_service_inventory(path, "0" * 64)
+    for name, text in (("headerless", "sshd.service\n"), ("no-command", "\n".join(lines[:3] + lines[4:]) + "\n")):
+        bad = tmp_path / f"{name}.txt"
+        bad.write_text(text, encoding="utf-8")
+        with pytest.raises(harness.HarnessError, match="header names no .*command"):
+            harness.read_service_inventory(bad, hashlib.sha256(bad.read_bytes()).hexdigest())
+
+
+def test_a_run_is_refused_without_the_inventory_hash_or_at_another(tmp_path):
+    inventory, _sha = _inventory(tmp_path)
+    out = tmp_path / "rows.jsonl"
+    base = ["--state", str(tmp_path / "state"), "--corpus", str(tmp_path / "corpus.tsv"), "--out", str(out),
+            "--service-inventory", str(inventory)]
+    with pytest.raises(harness.HarnessError, match="--service-inventory-sha256 are required"):
+        harness.main(base)
+    with pytest.raises(harness.HarnessError, match="hashes to"):
+        harness.main([*base, "--service-inventory-sha256", "0" * 64])
+    assert not out.exists() and not (tmp_path / "state").exists()
+
+
 # ----------------------------------------------------------------------------- the environment and the tree rule
 
 def test_the_runner_gave_this_process_a_private_home():
@@ -181,17 +249,12 @@ def test_a_tree_is_not_put_on_the_path_once_intergen_is_imported():
 
 
 def test_the_script_path_drives_a_tree_with_nothing_of_intergen_imported_first(tmp_path, fixed):
-    corpus = tmp_path / "corpus.tsv"
-    lines = ["\t".join(harness.CORPUS_COLUMNS)]
-    for r in fixed[:2]:
-        lines.append("\t".join(r[c] for c in harness.CORPUS_COLUMNS))
-    corpus.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    corpus = _corpus(tmp_path, fixed[:2])
     out = tmp_path / "rows.jsonl"
-    inventory = tmp_path / "units.txt"
-    inventory.write_text("".join(f"{u}\n" for u in sorted(INVENTORY)), encoding="utf-8")
+    inventory, sha = _inventory(tmp_path)
     cmd = [sys.executable, "-I", str(Path(harness.__file__)), "--tree", str(harness.OWN_TREE),
            "--state", str(tmp_path / "state"), "--corpus", str(corpus), "--out", str(out), "--floor", "locked",
-           "--service-inventory", str(inventory)]
+           "--service-inventory", str(inventory), "--service-inventory-sha256", sha]
     done = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=dict(os.environ))
     assert done.returncode == 0, done.stderr[-2000:]
     rows = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
@@ -200,3 +263,22 @@ def test_the_script_path_drives_a_tree_with_nothing_of_intergen_imported_first(t
     assert Path(summary["intergen"]).is_relative_to(harness.OWN_TREE)
     assert summary["connect_attempts"] == 0
     assert summary["stubs"] == harness.STUBS
+    assert summary["service_inventory_sha256"] == sha and summary["service_units"] == len(INVENTORY)
+    assert summary["service_inventory_header"] == dict.fromkeys(harness.INVENTORY_HEADER_KEYS,
+                                                                "the named test's fixture")
+
+
+def test_every_shard_replays_the_one_inventory_the_run_asserted(tmp_path, fixed):
+    corpus = _corpus(tmp_path, fixed[:2])
+    out = tmp_path / "rows.jsonl"
+    inventory, sha = _inventory(tmp_path)
+    cmd = [sys.executable, "-I", str(Path(harness.__file__)), "--tree", str(harness.OWN_TREE),
+           "--state", str(tmp_path / "state"), "--corpus", str(corpus), "--out", str(out), "--floor", "locked",
+           "--service-inventory", str(inventory), "--service-inventory-sha256", sha, "--jobs", "2"]
+    done = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=dict(os.environ))
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert [json.loads(line)["index"] for line in out.read_text(encoding="utf-8").splitlines()] == [1, 2]
+    summary = json.loads(Path(f"{out}.summary.json").read_text(encoding="utf-8"))
+    assert summary["service_inventory_sha256"] == sha
+    assert [s["service_inventory_sha256"] for s in summary["shards"]] == [sha, sha]
+    assert sha in done.stderr

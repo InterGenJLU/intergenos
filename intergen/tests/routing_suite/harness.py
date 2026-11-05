@@ -35,7 +35,9 @@ The stubs, named in every summary (``STUBS``): no network (every socket connect 
 tool registry's ``execute`` captured), no model (the model client's three entry points answer a fixed string), the
 semantic matcher without an embedder, no memory store and no state cache, the disk-usage
 probe's budget lowered on the router instance and the service manager answered from a recorded inventory of unit
-names (both through the router's own seams). Nothing here changes router.py.
+names (both through the router's own seams). The inventory's header names the machine, the time, the tree and the
+command that recorded it, and its sha256 (``--service-inventory-sha256``) is asserted before every run and by every
+shard and named in every summary, so every run of one corpus replays one file. Nothing here changes router.py.
 
 Determinism: ``random.seed(348)`` before every route and every walk; the rows carry no wall times
 (the summary does), no reply text (only whether one was given), no per-call identifiers, and the private root and the
@@ -48,11 +50,14 @@ import __future__
 import argparse
 import ast
 import csv
+import datetime
+import hashlib
 import inspect
 import json
 import os
 import pwd
 import random
+import shlex
 import socket
 import subprocess
 import sys
@@ -81,10 +86,14 @@ STUBS = {
                   "runs read-only; the route reads only whether it raised",
     "random": f"random.seed({SEED}) before every route and every walk",
     "service_manager": "the router instance's _read_service_unit (the router's own seam) answers from a recorded "
-                       "inventory of unit names (--service-inventory, recorded once by --record-service-inventory): "
-                       "no systemctl runs, so no answer depends on the machine replaying it or on a timeout",
+                       "inventory of unit names (--service-inventory, recorded once by --record-service-inventory "
+                       "under a header naming the machine, the time, the tree and the command; its sha256, "
+                       "--service-inventory-sha256, asserted before every run and by every shard): no systemctl "
+                       "runs, so no answer depends on the machine replaying it or on a timeout; the live read and "
+                       "its timeout path are not exercised",
 }
 SYSTEMCTL = "/usr/bin/systemctl"
+INVENTORY_HEADER_KEYS = ("machine", "recorded", "tree", "command")   # the inventory's header, in this order
 # The stage methods the walk calls under a guard, and what each answers when it declines (the ladder reads .handled
 # on the first set, a pair from _try_explain, None from the rest).
 _RESULT_METHODS = frozenset({"_try_memory", "_handle_compound", "_try_keyword_match", "_try_deterministic_fallback",
@@ -236,8 +245,28 @@ def _clear_observers() -> None:
 
 # ----------------------------------------------------------------------------- the router
 
-def record_service_inventory(path: Path) -> int:
-    """Record this machine's unit names once (unit files and loaded units, every type), one per line, sorted."""
+def _tree_head(tree: Path) -> str:
+    done = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=60)
+    head = done.stdout.strip()
+    return head if done.returncode == 0 and head else f"unknown (git rev-parse exited {done.returncode})"
+
+
+def write_service_inventory(path: Path, names, **header: str) -> str:  # noqa: ANN001
+    """An inventory file: the header (``# machine: ...``, ``# recorded: ...``, ``# tree: ...``, ``# command: ...``),
+    then one unit name per line, sorted. Returns the file's sha256."""
+    if tuple(header) != INVENTORY_HEADER_KEYS or not all(str(v).strip() and "\n" not in str(v) for v in header.values()):
+        raise HarnessError(f"an inventory header names {INVENTORY_HEADER_KEYS} in order, each one line: {header}")
+    bad = sorted(n for n in names if not n or n != n.strip() or len(n.split()) != 1 or n.startswith("#"))
+    if bad or not names:
+        raise HarnessError(f"an inventory holds one or more unit names, each one word: {bad[:5]}")
+    data = "".join([*(f"# {k}: {header[k]}\n" for k in INVENTORY_HEADER_KEYS), *(f"{n}\n" for n in sorted(names))])
+    path.write_bytes(data.encode("utf-8"))
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def record_service_inventory(path: Path) -> tuple[int, str]:
+    """Record this machine's unit names once (unit files and loaded units, every type) under a header naming the
+    machine, the time, the tree and the exact command that recorded it. Returns the count and the file's sha256."""
     names: set[str] = set()
     for args in (["list-unit-files", "--no-legend", "--no-pager"],
                  ["list-units", "--all", "--no-legend", "--no-pager", "--plain"]):
@@ -245,15 +274,35 @@ def record_service_inventory(path: Path) -> int:
         names.update(line.split()[0] for line in done.stdout.splitlines() if line.split())
     if not names:
         raise HarnessError("the service manager listed no unit")
-    path.write_text("".join(f"{n}\n" for n in sorted(names)), encoding="utf-8")
-    return len(names)
+    sha = write_service_inventory(path, names, machine=socket.gethostname(),
+                                  recorded=datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+                                  tree=f"{OWN_TREE} HEAD {_tree_head(OWN_TREE)}", command=shlex.join(sys.orig_argv))
+    return len(names), sha
 
 
-def read_service_inventory(path: Path) -> frozenset[str]:
-    names = frozenset(line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
+def read_service_inventory(path: Path, sha256: str) -> tuple[frozenset[str], dict[str, str], str]:
+    """The recorded inventory, refused unless its bytes hash to the asserted sha256 and its header names the machine,
+    the time, the tree and the command that recorded it. Returns the names, the header and the sha256."""
+    data = path.read_bytes()
+    got = hashlib.sha256(data).hexdigest()
+    if got != (sha256 or "").strip().lower():
+        raise HarnessError(f"{path}: the service inventory hashes to {got}, not the asserted {sha256!r}")
+    header: dict[str, str] = {}
+    names: set[str] = set()
+    for line in data.decode("utf-8").splitlines():
+        if line.startswith("#"):
+            key, sep, value = line[1:].partition(":")
+            if sep and key.strip() in INVENTORY_HEADER_KEYS and value.strip():
+                header[key.strip()] = value.strip()
+        elif line.strip():
+            names.add(line.strip())
+    missing = [k for k in INVENTORY_HEADER_KEYS if k not in header]
+    if missing:
+        raise HarnessError(f"{path}: the service inventory's header names no {', '.join(missing)} "
+                           "(--record-service-inventory writes it)")
     if not names:
         raise HarnessError(f"{path}: an empty service inventory")
-    return names
+    return frozenset(names), {k: header[k] for k in INVENTORY_HEADER_KEYS}, got
 
 
 def inventory_service_reader(inventory: frozenset[str]):  # noqa: ANN201
@@ -593,14 +642,16 @@ def _shard(rows: list[dict], spec: str | None) -> list[dict]:
     return [r for i, r in enumerate(rows) if i % n == k]
 
 
-def _run_jobs(args, tree: Path) -> int:  # noqa: ANN001
-    """Split the corpus over N child processes (each its own router and private root), merge in corpus order."""
+def _run_jobs(args, tree: Path, replay: dict) -> int:  # noqa: ANN001
+    """Split the corpus over N child processes (each its own router and private root, each asserting the one
+    inventory's sha256), merge in corpus order."""
     state, out = Path(args.state).resolve(), Path(args.out).resolve()
     children = []
     for k in range(args.jobs):
         cmd = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--tree", str(tree), "--state",
                str(state / f"shard-{k}"), "--corpus", str(Path(args.corpus).resolve()), "--floor", args.floor,
-               "--service-inventory", str(Path(args.service_inventory).resolve()),
+               "--service-inventory", replay["service_inventory"],
+               "--service-inventory-sha256", replay["service_inventory_sha256"],
                "--shard", f"{k}/{args.jobs}", "--out", f"{out}.shard-{k}"]
         children.append((k, cmd, subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)))
     failed = 0
@@ -617,18 +668,23 @@ def _run_jobs(args, tree: Path) -> int:  # noqa: ANN001
             merged.extend(json.loads(line) for line in handle)
         with open(f"{out}.shard-{k}.summary.json", encoding="utf-8") as handle:
             summaries.append(json.load(handle))
+    replayed = sorted({str(s.get("service_inventory_sha256")) for s in summaries})
+    if replayed != [replay["service_inventory_sha256"]]:
+        print(f"the shards replayed the inventories {replayed}, not the one asserted "
+              f"{replay['service_inventory_sha256']}", file=sys.stderr)
+        return 2
     merged.sort(key=lambda r: (list(FLOORS).index(r["floor"]), r["index"]))
     with out.open("w", encoding="utf-8") as handle:
         for row in merged:
             handle.write(dumps(row) + "\n")
-    summary = summarize(merged, None, {"jobs": args.jobs, "shards": summaries})
+    summary = summarize(merged, None, {"jobs": args.jobs, "shards": summaries, **replay})
     summary["connect_attempts"] = sum(s["connect_attempts"] for s in summaries)
     summary["tree_records_ladder_stages"] = sorted({s["tree_records_ladder_stages"] for s in summaries}, key=str)
     summary["tree_has_disk_budget_seam"] = sorted({s["tree_has_disk_budget_seam"] for s in summaries}, key=str)
     summary["tree_has_service_seam"] = sorted({s["tree_has_service_seam"] for s in summaries}, key=str)
     Path(f"{out}.summary.json").write_text(json.dumps(summary, sort_keys=True, indent=1) + "\n", encoding="utf-8")
-    print(json.dumps({k: summary[k] for k in ("rows", "whole_errors", "walk_errors", "connect_attempts")}),
-          file=sys.stderr)
+    print(json.dumps({k: summary[k] for k in ("rows", "whole_errors", "walk_errors", "connect_attempts",
+                                              "service_inventory_sha256")}), file=sys.stderr)
     return 0
 
 
@@ -637,6 +693,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tree", help="the tree to drive (script mode: required; module mode: its own tree only)")
     ap.add_argument("--record-service-inventory", help="record this machine's unit names to this file, then exit")
     ap.add_argument("--service-inventory", help="the recorded unit names the service-manager stub answers from")
+    ap.add_argument("--service-inventory-sha256", help="the inventory's sha256, asserted before the run and by every "
+                    "shard, and named in every summary")
     ap.add_argument("--state", help="an empty directory: the private root of HOME and XDG")
     ap.add_argument("--corpus", help="the corpus TSV (grammar.py's columns)")
     ap.add_argument("--out", help="the JSONL to write (one row per phrasing and floor)")
@@ -648,12 +706,19 @@ def main(argv: list[str] | None = None) -> int:
                     help="INTERGEN_TRACE on, for the far-side comparison of route()'s own fields")
     args = ap.parse_args(argv)
     if args.record_service_inventory:
-        n = record_service_inventory(Path(args.record_service_inventory))
-        print(json.dumps({"service_inventory": args.record_service_inventory, "units": n}), file=sys.stderr)
+        n, sha = record_service_inventory(Path(args.record_service_inventory))
+        print(json.dumps({"service_inventory": args.record_service_inventory, "units": n, "sha256": sha}),
+              file=sys.stderr)
         return 0
-    if not (args.state and args.corpus and args.out and args.service_inventory):
-        raise HarnessError("--state, --corpus, --out and --service-inventory are required for a run")
-    inventory = read_service_inventory(Path(args.service_inventory))
+    if not (args.state and args.corpus and args.out and args.service_inventory and args.service_inventory_sha256):
+        raise HarnessError("--state, --corpus, --out, --service-inventory and --service-inventory-sha256 are required "
+                           "for a run")
+    inventory_path = Path(args.service_inventory).resolve()
+    inventory, inventory_header, inventory_sha = read_service_inventory(inventory_path, args.service_inventory_sha256)
+    replay = {"service_inventory": str(inventory_path), "service_inventory_sha256": inventory_sha,
+              "service_inventory_header": inventory_header, "service_units": len(inventory)}
+    print(json.dumps({k: replay[k] for k in ("service_inventory", "service_inventory_sha256", "service_units")}),
+          file=sys.stderr)
     script = not __package__
     if script and not args.tree:
         raise HarnessError("--tree is required when this file runs as a script")
@@ -674,7 +739,7 @@ def main(argv: list[str] | None = None) -> int:
             raise HarnessError("--jobs and --shard together")
         Path(args.state).mkdir(parents=True, exist_ok=True)
         private_environment(Path(args.state) / "parent")
-        return _run_jobs(args, tree)
+        return _run_jobs(args, tree, replay)
     private_environment(Path(args.state))
     if script:
         put_tree_first(tree)
@@ -690,12 +755,10 @@ def main(argv: list[str] | None = None) -> int:
             handle.write(dumps(row) + "\n")
     summary = summarize(all_rows, h, {"tree": str(tree), "intergen": imported_from, "floors": floors,
                                       "timings_ms": timings, "trace": args.trace, "seed": SEED,
-                                      "corpus": str(Path(args.corpus).resolve()), "shard": args.shard,
-                                      "service_inventory": str(Path(args.service_inventory).resolve()),
-                                      "service_units": len(inventory)})
+                                      "corpus": str(Path(args.corpus).resolve()), "shard": args.shard, **replay})
     Path(f"{args.out}.summary.json").write_text(json.dumps(summary, sort_keys=True, indent=1) + "\n", encoding="utf-8")
-    print(json.dumps({k: summary[k] for k in ("rows", "whole_errors", "walk_errors", "connect_attempts")}),
-          file=sys.stderr)
+    print(json.dumps({k: summary[k] for k in ("rows", "whole_errors", "walk_errors", "connect_attempts",
+                                              "service_inventory_sha256")}), file=sys.stderr)
     return 0
 
 
