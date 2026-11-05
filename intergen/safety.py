@@ -1575,16 +1575,38 @@ def _given(options: list[tuple[str, str]]) -> set[str]:
     return {name for name, _ in options}
 
 
-def _tmp_from(env: dict[str, str], names=("TMPDIR",), default: str = "/tmp") -> str | None:
+#: A rule's answer when the words cannot tell where its program keeps its
+#: files: the program tests the directory itself when it runs. The command is
+#: refused as not read (default_in_private_tmp answers no directory).
+_UNREAD = object()
+
+
+def _tmp_from(env: dict[str, str], names=("TMPDIR",), default: str = "/tmp",
+              passed_over=("",)) -> str | None:
     """The assistant's /tmp or /var/tmp a program reaches when it takes its
-    directory from the first of `names` the command line sets to a non-empty
-    value, else its own `default`; None when that directory is another (one
-    under /tmp the words name, which names_private_tmp refuses, included)."""
+    directory from the first of `names` the command line sets to a value it
+    does not pass over (an empty one for C's getenv and *env and a shell's
+    ${TMPDIR:-/tmp}; an empty one and 0 for Perl's ||), else its own `default`;
+    None when that directory is another (one under /tmp the words name, which
+    names_private_tmp refuses, included)."""
     from intergen import tool_process
     for name in names:
-        if env.get(name):
+        if name in env and env[name] not in passed_over:
             return None
     return tool_process.under_private_tmp(default)
+
+
+def _tmp_tested(env: dict[str, str], names=("TMPDIR",)):
+    """A program that tests a directory itself when it runs and takes /tmp when
+    the test fails: Perl's File::Spec->tmpdir takes $TMPDIR only when it is a
+    directory it can write, Python's tempfile the first of $TMPDIR, $TEMP and
+    $TMP it can make a file in, an empty one passed over by both. The words
+    cannot tell whether a value passes, so a non-empty one is _UNREAD; with none,
+    the assistant's /tmp."""
+    from intergen import tool_process
+    if any(env.get(name) for name in names):
+        return _UNREAD
+    return tool_process.under_private_tmp("/tmp")
 
 
 def _mktemp_default(args: list[str], env: dict[str, str]) -> str | None:
@@ -1616,13 +1638,14 @@ _SCAN_BUILD_VALUES = frozenset({
 
 def _scan_build_default(args: list[str], env: dict[str, str]) -> str | None:
     # scan-build reads its own options up to the build command; without -o its
-    # reports go under $TMPDIR, $TEMP, $TMP, else /tmp (its ProcessArgs).
+    # reports go under $TMPDIR || $TEMP || $TMP || "/tmp" (its line 156: Perl's
+    # ||, so an empty value and 0 are passed over).
     i = 0
     while i < len(args) and args[i].startswith("-"):
         if args[i] in ("-h", "--help", "-o", "--generate-index-only"):
             return None
         i += 2 if args[i] in _SCAN_BUILD_VALUES else 1
-    return _tmp_from(env, ("TMPDIR", "TEMP", "TMP"))
+    return _tmp_from(env, ("TMPDIR", "TEMP", "TMP"), passed_over=("", "0"))
 
 
 #: The Kerberos library's configuration file (KRB5_CONFIG is never set for a tool).
@@ -1734,7 +1757,8 @@ def _glilypond_option(word: str) -> str:
 
 def _glilypond_default(args: list[str], env: dict[str, str]) -> str | None:
     # glilypond's temporary directory, which keeps the EPS files its output
-    # names, is made under File::Spec->tmpdir ($TMPDIR, else /tmp) unless
+    # names, is made under File::Spec->tmpdir ($TMPDIR when it is a directory it
+    # can write, else /tmp; its 1423-1441) unless
     # --temp_dir names one, or --eps_dir takes the EPS files out with nothing
     # kept (--keep_all keeps every file there).
     short = {"?": "help", "e": "eps_dir", "h": "help", "l": "license", "k": "keep_all",
@@ -1770,7 +1794,7 @@ def _glilypond_default(args: list[str], env: dict[str, str]) -> str | None:
         return None
     if given.get("eps_dir") and "keep_all" not in given:
         return None
-    return _tmp_from(env)
+    return _tmp_tested(env)
 
 
 #: samba-tool gpo fetch's and gpo backup's own options that take a value.
@@ -1782,32 +1806,41 @@ _SAMBA_GPO_VALUES = (
 
 def _samba_tool_default(args: list[str], env: dict[str, str]) -> str | None:
     # samba-tool gpo fetch and gpo backup leave the policy in --tmpdir's
-    # directory, else in one tempfile.mkdtemp() makes ($TMPDIR, $TEMP, $TMP,
-    # else /tmp), which they keep (samba/netcmd/gpo.py construct_tmpdir).
+    # directory, else in one tempfile.mkdtemp() makes (the first of $TMPDIR,
+    # $TEMP and $TMP it can make a file in, else /tmp), which they keep
+    # (samba/netcmd/gpo.py construct_tmpdir).
     options, operands = _read_argv(args, "HUWAksd", _SAMBA_GPO_VALUES,
                                    ("help", "no-pass", "machine-pass", "version", "generalize"))
     if operands[:2] not in (["gpo", "fetch"], ["gpo", "backup"]):
         return None
     if _given(options) & {"-h", "--help", "-V", "--version", "--tmpdir"}:
         return None
-    return _tmp_from(env, ("TMPDIR", "TEMP", "TMP"))
+    return _tmp_tested(env, ("TMPDIR", "TEMP", "TMP"))
 
 
 def _ssh_agent_default(args: list[str], env: dict[str, str]) -> str | None:
     # ssh-agent -T binds its socket under $TMPDIR, else /tmp (measured on
     # OpenSSH 10.2), unless -a names it; its options end at the command it runs.
+    # Its mktemp_proto takes $TMPDIR whenever it is set, an empty one included,
+    # unless "$TMPDIR/ssh-XXXXXXXXXXXX" does not fit its PATH_MAX buffer, and
+    # then /tmp (misc.c, 10.2p1).
     given = _given(_read_argv(args, "aEOPt", permute=False)[0])
     if "-T" in given and not given & {"-a", "-k", "-u"}:
-        return _tmp_from(env)
+        tmpdir = env.get("TMPDIR")
+        if tmpdir is not None and len(os.fsencode(tmpdir)) + len("/ssh-XXXXXXXXXXXX") < 4096:
+            return None
+        return _tmp_from({}, ())
     return None
 
 
 def _ldapsearch_default(args: list[str], env: dict[str, str]) -> str | None:
     # ldapsearch -t writes the values it fetches under -T's directory, else
-    # $TMPDIR, $TMP, $TEMP, else /tmp (its option string and its binary).
+    # under the first of $TMPDIR, $TMP and $TEMP that is set, an empty one or
+    # none /tmp (its option string; ldapsearch.c, OpenLDAP 2.6.12).
     given = _given(_read_argv(args, "abEFlsSTzdDefHOoPRUwXyY")[0])
     if "-t" in given and "-T" not in given:
-        return _tmp_from(env, ("TMPDIR", "TMP", "TEMP"))
+        value = next((env[name] for name in ("TMPDIR", "TMP", "TEMP") if name in env), "")
+        return None if value else _tmp_from({}, ())
     return None
 
 
@@ -1832,7 +1865,7 @@ def _autoupdate_default(args: list[str], env: dict[str, str]) -> str | None:
     given = _given(_read_argv(args, "BI", ("prepend-include", "include"),
                               ("help", "version", "verbose", "debug", "force"))[0])
     if given & {"-d", "--debug"} and not given & {"-h", "--help", "-V", "--version"}:
-        return _tmp_from(env)
+        return _tmp_tested(env)
     return None
 
 
@@ -1998,6 +2031,8 @@ def default_in_private_tmp(argv: list[str], _env: dict[str, str] | None = None,
         return deeper(rest, True)
     rule = _TMP_DEFAULT_RULES.get(base)
     directory = rule(words[1:], env) if rule else None
+    if directory is _UNREAD:
+        return base, None
     return (base, directory) if directory else None
 
 

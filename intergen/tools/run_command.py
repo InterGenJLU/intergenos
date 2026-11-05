@@ -80,11 +80,11 @@ def private_tmp_default_record(program: str, directory: str | None) -> str:
     None): its result's content, given before any card (describe_call) and by
     execute alike."""
     if directory is None:
-        return (f"This command was not run: what {program} runs could not be "
-                f"read, so whether it would read or write under /tmp or /var/tmp "
-                f"cannot be told, and the /tmp and /var/tmp a command sees here "
-                f"are the assistant's own private ones, not the ones the person "
-                f"sees.")
+        return (f"This command was not run: whether {program}, or a command it "
+                f"runs, would read or write under /tmp or /var/tmp could not be "
+                f"read from its words, and the /tmp and /var/tmp a command sees "
+                f"here are the assistant's own private ones, not the ones the "
+                f"person sees.")
     return (f"This command was not run: {program} reads or writes under "
             f"{directory} by its own default when no option names another "
             f"place, and the {directory} a command sees here is the "

@@ -21,7 +21,7 @@ import pytest
 
 from intergen import safety
 from intergen.tests.test_a_held_programs_own_default_in_the_assistants_tmp_is_refused import (
-    HOME, _describe, _execute)
+    GPO, HOME, _describe, _execute)
 from intergen.tests.test_a_path_in_the_assistants_tmp_is_refused_before_any_card import (
     PRIVATE_TMP_WORDS)
 
@@ -238,3 +238,74 @@ def test_the_class_table_no_longer_holds_the_five():
 @pytest.mark.parametrize("command", ["autoupdate -d", "autoupdate --debug"])
 def test_autoupdates_debug_run_keeps_its_directory_and_is_refused(command, tmp_path):
     _assert_refused(command, tmp_path, "autoupdate", "/tmp")
+
+
+# ── A TMPDIR read by each program's own test ──
+
+#: Each program of the class table that takes its directory from the
+#: environment, a form of it that keeps its files there, and how it tests a
+#: value: C's getenv and *env and a shell's ${TMPDIR:-/tmp} pass over an empty
+#: one (mktemp, alsa-info.sh, xmlto); Perl's || an empty one and 0 (scan-build
+#: 156); Perl's File::Spec->tmpdir and Python's tempfile test the directory
+#: itself when they run (glilypond, autoupdate, samba-tool); OpenSSH's
+#: mktemp_proto takes any value that fits its buffer (ssh-agent, misc.c);
+#: ldapsearch the first that is set, an empty one /tmp (ldapsearch.c).
+TMPDIR_FORMS = [
+    ("mktemp", "taken"),
+    ("alsa-info.sh", "taken"),
+    ("xmlto --noclean man notes.xml", "taken"),
+    ("scan-build make", "perl-or"),
+    ("glilypond notes.groff", "tested"),
+    ("autoupdate -d", "tested"),
+    (f"samba-tool gpo fetch {GPO}", "tested"),
+    ("ssh-agent -T", "set"),
+    ("ldapsearch -t uid=x", "first-set"),
+]
+
+#: Empty, 0, missing, unwritable and relative, and what each test makes of each:
+#: "/tmp" (refused, naming it), UNREAD (refused as not read) or None (another
+#: place: unchanged).
+TMPDIR_VALUES = ["", "0", "/nonexistent", "/proc", "rel"]
+TMPDIR_ANSWERS = {
+    "taken": ["/tmp", None, None, None, None],
+    "perl-or": ["/tmp", "/tmp", None, None, None],
+    "tested": ["/tmp", UNREAD, UNREAD, UNREAD, UNREAD],
+    "set": [None, None, None, None, None],
+    "first-set": ["/tmp", None, None, None, None],
+}
+TMPDIR_CELLS = [(f"env TMPDIR={value} {form}", answer)
+                for form, test in TMPDIR_FORMS
+                for value, answer in zip(TMPDIR_VALUES, TMPDIR_ANSWERS[test])]
+
+
+def _assert_answer(command, answer, tmp_path):
+    if answer is None:
+        _assert_unchanged(command, tmp_path)
+    else:
+        program = next(w for w in command.split()[1:] if "=" not in w)
+        _assert_refused(command, tmp_path, program, answer)
+
+
+@pytest.mark.parametrize("command,answer", TMPDIR_CELLS)
+def test_a_tmpdir_is_read_by_the_programs_own_test(command, answer, tmp_path):
+    _assert_answer(command, answer, tmp_path)
+
+
+#: ssh-agent's socket directory is "$TMPDIR/ssh-XXXXXXXXXXXX" in a PATH_MAX
+#: buffer: a TMPDIR of 4079 bytes or more does not fit, and it takes /tmp.
+_FITS = HOME + "/" + "a" * (4078 - len(HOME) - 1)
+
+
+@pytest.mark.parametrize("command,answer", [
+    (f"env TMPDIR= TMP={HOME} ldapsearch -t uid=x", "/tmp"),
+    (f"env TMP= TEMP={HOME} ldapsearch -t uid=x", "/tmp"),
+    (f"env TEMP={HOME} ldapsearch -t uid=x", None),
+    (f"env TMPDIR=0 TEMP={HOME} scan-build make", None),
+    ("env TMPDIR=0 TEMP=0 TMP=0 scan-build make", "/tmp"),
+    (f"env TEMP={HOME} samba-tool gpo fetch {GPO}", UNREAD),
+    (f"env TMPDIR= TEMP= TMP= samba-tool gpo fetch {GPO}", "/tmp"),
+    (f"env TMPDIR={_FITS} ssh-agent -T", None),
+    (f"env TMPDIR={_FITS}a ssh-agent -T", "/tmp"),
+])
+def test_the_order_and_the_bounds_of_each_programs_own_test(command, answer, tmp_path):
+    _assert_answer(command, answer, tmp_path)
