@@ -74,6 +74,15 @@ class HowtoOperationFitTests(unittest.TestCase):
                     self.assertIsNotNone(result)
                     self.assertIn(existing, result.text)
 
+    def test_a_state_noun_does_not_replace_an_explicit_procedure_operation(self):
+        r = self.router
+        for subject in ("memory usage", "my disk", "the kernel version", "large files",
+                        "a service to start at boot"):
+            question = "How do I frobnicate " + subject + "?"
+            with self.subTest(question=question), mock.patch.object(r, "_cite_source", return_value=""):
+                result, _ = r._try_explain(question, offer_action=False)
+                self.assertIsNone(result)
+
 
 if __name__ == "__main__":
     unittest.main()

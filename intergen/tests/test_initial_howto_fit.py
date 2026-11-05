@@ -20,6 +20,8 @@ CASES = (
      "Update Firefox with the package manager."),
     ("How do I restart nginx?", "Nginx is a web server.",
      "Restart nginx with `systemctl restart nginx`."),
+    ("How do I reduce memory usage?", "Memory usage needs a reading.",
+     "Reduce memory usage by closing unused applications."),
 )
 
 

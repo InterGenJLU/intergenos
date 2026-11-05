@@ -1830,6 +1830,20 @@ def _request_fit_parts(question: str) -> "tuple[list[tuple[str, ...]], list[tupl
             verb = _PKM_ACTION_OF_VERB.get(named[0], named[0])
             operations.append(_REQUEST_FIT_OPERATION_WORDS.get(verb, (verb,)))
         return objects, operations
+    prior = _EXPLAIN_PRIOR_RE.search(query)
+    if prior and not _EXPLAIN_ORIENTATION_RE.search(query):
+        procedure = re.match(r"([\w-]+)\s+(.+)", query[prior.end():].strip())
+        if procedure:
+            verb, subject = procedure.groups()
+            verb = _PKM_ACTION_OF_VERB.get(verb.casefold(), verb.casefold())
+            # An explicit procedure precedes a noun's state-reading meaning:
+            # reducing memory is not reading its usage. Conversational wrappers
+            # and invocation/read verbs still use their existing readers below.
+            if verb not in {"use", "run", "execute", "get", "make", "check",
+                            "see", "show", "find"}:
+                same_action = (named and _PKM_ACTION_OF_VERB.get(named[0], named[0]) == verb)
+                objects = (named[1],) if same_action else tuple(sorted(_content_words(subject)))
+                return [objects], [_REQUEST_FIT_OPERATION_WORDS.get(verb, (verb,))]
     if named:
         verb = _PKM_ACTION_OF_VERB.get(named[0], named[0])
         return [(named[1],)], [_REQUEST_FIT_OPERATION_WORDS.get(verb, (verb,))]
