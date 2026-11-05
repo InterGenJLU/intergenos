@@ -1970,6 +1970,20 @@ _SEPARATE_ASK_OBJECT_RE = re.compile(
     r"programs?|printers?|uptime|hostname|firewall)\b", re.IGNORECASE)
 
 
+# "do you run as root?" asks what this assistant's own process is, not how the
+# person runs a command as root: the how-to on running a command as root was
+# its answer. It is answered from the account the process runs as, read when
+# asked (_try_own_privilege_question), never from the model's wording.
+_OWN_PRIVILEGE_Q_RE = re.compile(
+    r"^\s*(?:(?:so|and|but|well|ok(?:ay)?|hey|also)[\s,]+)*(?:"
+    r"(?:do|are)\s+you\s+(?:(?:currently|actually|really|always)\s+)?"
+    r"(?:run|running)\s+(?:as|with|under)\s+(?:the\s+)?"
+    r"(?:root|superuser|administrator|admin|sudo)"
+    r"(?:\s+(?:user|account|privileges?|rights|permissions?))?"
+    r"|are\s+you\s+(?:the\s+)?(?:root|superuser)(?:\s+(?:user|account))?)"
+    r"\s*[?.!]*\s*$", re.IGNORECASE)
+
+
 # M8 wave 6 — a capability QUESTION about a live SYSTEM TOOL ("can you start and stop
 # services?", "can you open an app?", "can you read a file?") answered from the real
 # tool registry BEFORE any dispatch. Without this, the question entered the gate/
@@ -5144,6 +5158,11 @@ class ConversationRouter(RouterInterface):
         _whole_ask = (not web_clauses
                       and self._capability_is_whole_ask(decomposition))
         if _whole_ask:
+            _own = self._try_own_privilege_question(original_input, t0)
+            if _own is not None:
+                self._stage("capability_question", "matched", _s, _own,
+                            which="own_privilege")
+                return _own
             for _which, _cap in (
                     ("web", self._try_capability_question(original_input, t0)),
                     ("command",
@@ -7244,6 +7263,39 @@ class ConversationRouter(RouterInterface):
                 return self._answer_tool_capability(
                     tool, human, names, user_input, t0)
         return None
+
+    def _try_own_privilege_question(self, user_input: str, t0: float
+                                    ) -> "RouteResult | None":
+        """"do you run as root?" answered with the account this process runs
+        as, read now: the installed service (the intergen.service user unit in
+        packages/ai/intergen/build.sh) runs it as the signed-in account, with
+        no capabilities and no way to gain privileges, but the reading is what
+        is reported, so a copy started as root says so."""
+        if not _OWN_PRIVILEGE_Q_RE.match(user_input or ""):
+            return None
+        import pwd
+        uid = os.geteuid()
+        try:
+            account = pwd.getpwuid(uid).pw_name
+        except KeyError:
+            account = f"uid {uid}"
+        if uid == 0:
+            answer = ("Yes — this process is running as root (uid 0). Its "
+                      "installed service runs it as your own account, never "
+                      "as root.")
+        else:
+            answer = (f"No — I run as the account {account} (uid {uid}), not "
+                      "as root. " + (capability_registry.reach_answer(
+                          "run_command", "as root") or ""))
+        glass.emit("decision", "capability_question", detail={
+            "topic": "own_privilege", "uid": uid})
+        result = RouteResult(text=answer.strip(), source="capability_question",
+                             handled=True,
+                             answer_linkage=AnswerLinkage(
+                                 kind="code", renderer="capability_surface"))
+        self._append_history(user_input, result.text)
+        self._record(result, t0, "capability_question")
+        return result
 
     def _answer_tool_capability(self, tool: str, human: str, names: "list[str]",
                                 user_input: str, t0: float) -> "RouteResult":

@@ -342,6 +342,7 @@
       "why does pkm need sudo",
       "why does pkm require sudo",
       "why does pkm need root privileges",
+      "why does pkm need administrator rights",
       "why are administrator rights needed for pkm"
     ],
     "answer": "Package installation, removal and upgrades change system files and the system package database, so those pkm operations need administrator (root) authorization. In your terminal, use sudo for those operations if your account is authorized. Read-only queries such as `pkm search <term>` and `pkm list installed` do not require sudo. Asking this question has not run a package command.",

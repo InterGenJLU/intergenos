@@ -265,6 +265,32 @@ def _shares_subject(query: str, entry: "HowtoEntry") -> bool:
     return bool(question.intersection(subject))
 
 
+# A question why something needs administrator rights asks about that thing.
+# "why does systemctl need sudo?" and "why does nginx need root?" shared every
+# word but the program's with the lesson on why pkm needs them, so both were
+# served pkm's answer, and so was "why do I need sudo?", which names no program
+# at all. Such a question is eligible for an entry only when the entry's
+# triggers name what the question asks about; the words that only say the
+# question is about privilege are not a subject.
+_PRIVILEGE_QUESTION_RE = re.compile(
+    r"^\W*(?:(?:so|and|but|then|ok(?:ay)?)[\s,]+)*why\b"
+    r"(?=.*\b(?:needs?|needed|requires?|required|asks?\s+for|wants?)\b)"
+    r"(?=.*\b(?:sudo|root|superuser|administrator|admin)\b)", re.IGNORECASE)
+_PRIVILEGE_WORDS = frozenset((
+    "need", "needed", "require", "required", "ask", "want", "sudo", "root",
+    "superuser", "administrator", "admin", "right", "privilege", "permission",
+    "access", "elevated",
+))
+
+
+def _privilege_subject(query: str) -> "set[str] | None":
+    """What a privilege question asks about (possibly nothing), or None when
+    the query is not a question why something needs administrator rights."""
+    if not _PRIVILEGE_QUESTION_RE.search(query):
+        return None
+    return _subject_words(query, question=True) - _PRIVILEGE_WORDS
+
+
 @dataclass(frozen=True)
 class HowtoAction:
     """The action a how-to answer can OFFER to perform (explain-first, then offer).
@@ -506,6 +532,14 @@ class HowtoCorpus:
             if explain is not None:
                 explain["reason"] = ("below the strong floor and the best entry "
                                      "shares no subject with the question")
+            return None, score
+        asked_about = _privilege_subject(query)
+        if asked_about is not None and not asked_about.intersection(
+                _subject_words(" ".join(entry.triggers)) - _PRIVILEGE_WORDS):
+            if explain is not None:
+                explain["reason"] = ("a question why something needs "
+                                     "administrator rights, and the best "
+                                     "entry's triggers do not name it")
             return None, score
         if explain is not None:
             explain["reason"] = "the best score reached the threshold"
