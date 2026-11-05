@@ -24,6 +24,8 @@ CASES = (
      "Reduce memory usage by closing unused applications."),
     ("How do I reduce memory usage?", "Reduce disk usage by removing unused files.",
      "Reduce memory usage by closing unused applications."),
+    ("Free up RAM", "Memory usage needs a reading.",
+     "Free memory by closing unused applications."),
 )
 
 
@@ -141,6 +143,22 @@ class InitialProcedureFitTests(unittest.TestCase):
                 r._llm.chat = mock.Mock(side_effect=AssertionError("no regeneration"))
                 self.assertEqual(deliver(r, surface, question, answer), answer)
                 r._llm.chat.assert_not_called()
+
+    def test_instruction_frames_do_not_turn_a_subject_into_an_operation(self):
+        r = self.router
+        cases = (
+            ("What's the command for RAM usage?", "Read memory usage with `free -h`."),
+            ("What's the command for kernel version?", "Read the version with `uname -r`."),
+            ("Free up my RAM", "Free memory by closing unused applications."),
+            ("How would I go about checking memory usage?", "Read memory usage with `free -h`."),
+            ("How would I go about reducing memory usage?", "Reduce RAM usage by closing unused applications."),
+        )
+        for question, answer in cases:
+            for surface in ("console", "browser"):
+                with self.subTest(question=question, surface=surface):
+                    r._llm.chat = mock.Mock(side_effect=AssertionError("no regeneration"))
+                    self.assertEqual(deliver(r, surface, question, answer), answer)
+                    r._llm.chat.assert_not_called()
 
 
 if __name__ == "__main__":

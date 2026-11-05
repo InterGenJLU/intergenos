@@ -1815,15 +1815,22 @@ def _request_fit_parts(question: str) -> "tuple[list[tuple[str, ...]], list[tupl
                       if c.strip() and not _REQUEST_FIT_FORMAT_RE.match(c.strip()))
     prior = _EXPLAIN_PRIOR_RE.search(query)
     if prior and not _EXPLAIN_ORIENTATION_RE.search(query):
-        procedure = re.match(r"([\w-]+)\s+(.+)", query[prior.end():].strip())
-        if procedure:
-            verb = procedure.group(1).casefold()
+        frame = " ".join(prior.group().casefold().split())
+        # "The command for RAM usage" introduces a subject, not a verb.
+        if frame.endswith("command for"):
+            return parts
+        body = query[prior.end():].strip()
+        procedure = re.match(r"(?:go\s+about\s+)?([\w-]+)\s+(.+)", body, re.I)
+        if procedure or (frame == "free up" and body):
+            verb = "free" if frame == "free up" else procedure.group(1).casefold()
             verb = _PKM_ACTION_OF_VERB.get(verb, verb)
             # Reducing memory is not reading its usage. Preserve the original
             # object and its aliases; a state noun must not replace the act.
             # Invocation and read wrappers keep their existing operation.
-            if verb not in {"use", "run", "execute", "get", "make", "check",
-                            "see", "show", "find"}:
+            wrappers = _request_fit_words(" ".join(
+                ("use", "run", "execute", "get", "make", "check", "see",
+                 "show", "find", "print", *_REQUEST_FIT_OPERATION_WORDS["read"])))
+            if verb not in _SUBJECT_STOPWORDS and not _request_fit_words(verb) & wrappers:
                 operations = [_REQUEST_FIT_OPERATION_WORDS.get(verb, (verb,))]
                 operations.extend(group for group in parts[1]
                                   if group == _REQUEST_FIT_OPERATION_WORDS["interaction"])
