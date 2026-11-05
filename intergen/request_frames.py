@@ -66,7 +66,9 @@ def _outer_frame(text: str) -> tuple[str, bool]:
         body = _COURTESY.sub('', body)
         if not re.match(r'^(?:write|save|create|overwrite|append|put|store)\b',
                         body, re.IGNORECASE):
-            body = body.rstrip('.!?').rstrip()
+            body = body.rstrip('!?').rstrip()
+            if not re.search(r'(?:^|/)\.+$', body):
+                body = body.rstrip('.').rstrip()
     return body, wrapped
 
 

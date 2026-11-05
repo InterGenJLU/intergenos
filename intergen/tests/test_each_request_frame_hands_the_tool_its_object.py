@@ -135,6 +135,8 @@ def test_the_frame_preserves_literal_arguments(stage, text, tool, arguments):
     ('what do the notes at "/tmp/meeting notes.txt" say?', "read_file",
      {"path": "/tmp/meeting notes.txt"}),
     ("what does /tmp/notes/.. say?", "read_file", {"path": "/tmp/notes/.."}),
+    ("can you read /tmp/notes/..?", "read_file", {"path": "/tmp/notes/.."}),
+    ("can you read /tmp/notes/.?", "read_file", {"path": "/tmp/notes/."}),
     ("what are the contents of /tmp/notes.txt?", "read_file",
      {"path": "/tmp/notes.txt"}),
     ("what's wrong with /tmp/settings.conf?", "analyze_file",
