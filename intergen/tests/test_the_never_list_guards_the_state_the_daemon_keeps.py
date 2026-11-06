@@ -35,18 +35,24 @@ from intergen import dispatch_token as dt
 from intergen import zones
 from intergen.destructive_policy import DestructivePolicy
 from intergen.interfaces.types import SafetyTier
-from intergen.private_state import cache_dir_path, config_dir_path, state_dir_path
+from intergen.private_state import (cache_dir_path, config_dir_path, data_dir_path,
+                                    state_dir_path)
 
 _TREE_MANIFEST = Path(wf.__file__).resolve().parents[1] / "data" / "destructive-policy-manifest.json"
 
 
-def _at_this_home(fixed_at_import: Path) -> Path:
-    """A path a module fixed from HOME when it was imported, spelled the same
-    way under the HOME of this case (the conftest gives each case its own)."""
+def _at_this_home(fixed_at_import: Path, home=data_dir_path) -> Path:
+    """A path a module fixed when it was imported — from HOME at its dot
+    directory, or from an XDG home through private_state's readers — spelled
+    the same way under the homes of this case (the conftest gives each case
+    its own)."""
     parts = fixed_at_import.parts
-    start = next(i for i, part in enumerate(parts)
-                 if part in (".local", ".config", ".cache"))
-    return Path.home().joinpath(*parts[start:])
+    start = next((i for i, part in enumerate(parts)
+                  if part in (".local", ".config", ".cache")), None)
+    if start is not None:
+        return Path.home().joinpath(*parts[start:])
+    at = len(parts) - 1 - parts[::-1].index("intergen")
+    return home().joinpath(*parts[at + 1:])
 
 
 def _state_files() -> list[tuple[str, Path]]:
@@ -112,10 +118,22 @@ class TheStateFilesAreRefusedOnWriteFile(_PolicyMixin, unittest.TestCase):
                 for label in self._policies():
                     for var, base in homes.items():
                         path = Path(base, "intergen", "probe-target")
+                        # The config tree is anchored at the home whatever
+                        # XDG_CONFIG_HOME says (private_state.config_dir_path):
+                        # a relocated config directory is no state tree, so
+                        # a write there is an ordinary CONFIRM, and the tree
+                        # at the home stays BLOCKED.
+                        expected = (SafetyTier.CONFIRM if var == "XDG_CONFIG_HOME"
+                                    else SafetyTier.BLOCKED)
                         with self.subTest(policy=label, home=var):
                             self.assertEqual(
                                 tool.classify_safety({"path": str(path), "content": ""}),
-                                SafetyTier.BLOCKED)
+                                expected)
+                            if var == "XDG_CONFIG_HOME":
+                                anchored = Path.home() / ".config" / "intergen" / "probe-target"
+                                self.assertEqual(
+                                    tool.classify_safety({"path": str(anchored), "content": ""}),
+                                    SafetyTier.BLOCKED)
 
     def test_a_neighbouring_file_is_not_over_blocked(self):
         tool = wf.WriteFileTool()
@@ -421,7 +439,8 @@ class TheNamedLayersAreTheLayersThatRun(unittest.TestCase):
                 (safety.classify_command, "_names_a_protected_path("),
                 (safety._names_a_protected_path, "write_file.never_written("),
                 (wf.never_written, "_classify_path("),
-                (wf._classify_path, ".is_protected("),
+                (wf._classify_path, "_never_written("),
+                (wf._never_written, ".is_protected("),
                 (wf.WriteFileTool.classify_safety, "_classify_path(")),
             "root-side (privileged_dispatch)": (
                 (privileged_dispatch.main, "tool.classify_safety(arguments)"),

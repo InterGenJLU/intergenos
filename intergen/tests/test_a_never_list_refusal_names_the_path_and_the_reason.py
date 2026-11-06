@@ -173,7 +173,7 @@ class TheReasonsAreCodeOwnedAndPlain(_Policy):
         reasons = _reasons()
         categories = list(_manifest()["categories"])
         self.assertEqual(len(categories), 8)
-        self.assertEqual(sum(1 for _ in _entries()), 57)
+        self.assertEqual(sum(1 for _ in _entries()), 60)
         for category in categories:
             with self.subTest(category):
                 reason = reasons.get(category, "")
@@ -185,7 +185,7 @@ class TheReasonsAreCodeOwnedAndPlain(_Policy):
 
 
 class EveryEntryIsToldItsPathAndReason(_Policy):
-    """The 57 entries: the panel's renderer and the record, both readings."""
+    """The 60 entries: the panel's renderer and the record, both readings."""
 
     def test_the_persons_own_ask(self):
         for category, rule, entry, probe in _entries():

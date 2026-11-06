@@ -82,6 +82,7 @@ surfaces is tests/installed.
 
 from __future__ import annotations
 
+import functools
 import inspect
 import os
 import subprocess
@@ -417,6 +418,7 @@ def home_is_under_the_scratch_root(home: str | None) -> bool:
 
 
 def _recorded_launch_argv(shipped):
+    @functools.wraps(shipped)
     def launch_argv(argv, *args, **kwargs):
         command = shipped(argv, *args, **kwargs)
         if _RUNNING["item"] is not None:

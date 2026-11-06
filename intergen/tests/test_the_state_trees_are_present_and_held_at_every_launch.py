@@ -39,6 +39,7 @@ from intergen.interfaces.types import SafetyTier
 from intergen.tests.tool_process_fixture import (
     NO_USER_MANAGER,
     install_lives_in,
+    systemd_run_answer,
     unit_search_path_is,
     user_manager_answers,
     visible_directory,
@@ -108,9 +109,9 @@ class TheTreesAreMadeBeforeTheBinds(_AFreshAccount):
         self.addCleanup(patcher.stop)
 
     def test_a_fresh_accounts_trees_are_made_owner_only_and_named_held(self):
-        self.assertEqual(len(self.trees), 8)
+        self.assertEqual(len(self.trees), 7)
         absent = [tree for tree in self.trees if not os.path.lexists(tree)]
-        self.assertEqual(len(absent), 7, "only the config tree holds the credential files")
+        self.assertEqual(len(absent), 6, "only the config tree holds the credential files")
         launch = tool_process.launch_argv(["/usr/bin/true"], unit="intergen-tool-case.service")
         named = _read_only_paths(launch)
         for tree in self.trees:
@@ -127,6 +128,7 @@ class TheTreesAreMadeBeforeTheBinds(_AFreshAccount):
         def manager(argv, *args, **kwargs):
             if argv[0] == tool_process.SYSTEMD_RUN:
                 launches.append(list(argv))
+                return systemd_run_answer(argv)
             return subprocess.CompletedProcess(argv, 0, "", "")
 
         tool = RunCommandTool()
@@ -213,7 +215,7 @@ class TheServiceHoldsThem(_AFreshAccount):
 
     def test_the_services_own_mountinfo_holds_each_tree(self):
         absent = [tree for tree in self.trees if not os.path.lexists(tree)]
-        self.assertEqual(len(absent), 7, "only the config tree holds the credential files")
+        self.assertEqual(len(absent), 6, "only the config tree holds the credential files")
         launch = tool_process.launch_argv(
             ["/usr/bin/cat", "/proc/self/mountinfo"], unit=tool_process.new_unit_name(),
             runtime_max_sec=20, write_environment=True)

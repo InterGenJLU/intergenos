@@ -33,6 +33,7 @@ from intergen.interfaces.provenance import (
     ConversationTrustState, IngressTracker, Provenance, ToolRiskTier)
 from intergen.interfaces.types import ToolCall, ToolResult
 from intergen.scanner.policy import ScannerPolicy
+from intergen.tests.tool_process_fixture import systemd_run_answer
 from intergen.tool_registry import (
     ToolRegistry, _classify_risk_tier, describe_call, gate_refusal_message)
 from intergen.tools import run_command as run_command_module
@@ -62,7 +63,8 @@ PARAMETERS = {
     "run_command": {"command": "command", "timeout": None},
     "take_screenshot": {"source": None},
     "web_search": {"num_results": None, "query": None},
-    "write_file": {"content": None, "create_dirs": None, "create_only": None, "path": "path"},
+    "write_file": {"append": None, "content": None, "create_dirs": None,
+                   "create_only": None, "path": "path"},
 }
 
 #: A file the person means, under each of the two directories, and one elsewhere.
@@ -237,21 +239,26 @@ def test_the_tool_itself_refuses_a_path_in_the_assistants_tmp(tool, target, monk
 
 
 class _Launches:
-    """subprocess.run as run_command's launch path meets it, and nothing started:
-    the manager's unit search path (one empty directory) and every other process
-    recorded, answered 0."""
+    """subprocess.run as run_command's launch path meets it, and nothing started
+    by the manager: its unit search path (one empty directory) is answered, a
+    launch through systemd-run is recorded and answered as the manager answers
+    a start (the start line the launch report reads), and a read the executor
+    makes beside the launch (the never-list's signature check) runs as it is."""
 
     def __init__(self, units: str):
         self.units = units
         self.launched: list[list[str]] = []
+        self._run = subprocess.run
 
     def __call__(self, args, *a, **kw):
         argv = [str(x) for x in args]
         if os.path.basename(argv[0]) == "busctl":
             reply = json.dumps({"type": "as", "data": [self.units]})
             return subprocess.CompletedProcess(argv, 0, reply + "\n", "")
-        self.launched.append(argv)
-        return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[0] == tool_process.SYSTEMD_RUN:
+            self.launched.append(argv)
+            return systemd_run_answer(argv)
+        return self._run(args, *a, **kw)
 
 
 def test_a_command_naming_the_assistants_tmp_starts_no_process(tmp_path):
