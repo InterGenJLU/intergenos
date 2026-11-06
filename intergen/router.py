@@ -1175,7 +1175,8 @@ _STATE_TERSE_FILLER = frozenset(
     "my the this your our current version info information status details "
     "level usage name architecture model card cards device devices drive "
     "drives stuff thing things please now right rn again and i'm im in a "
-    "hurry quick quickly real".split())
+    "hurry quick quickly real on of left available remaining room exactly "
+    "anyway then".split())
 # The state cache's subject words, as its lookup finds them (a substring).
 _STATE_CACHE_SUBJECT_RE = re.compile("|".join(
     re.escape(kw) for kw in sorted(
@@ -1228,25 +1229,45 @@ def _terse_ask(sentence: str, subject: "re.Pattern") -> bool:
     return all(w in _STATE_TERSE_FILLER for w in rest)
 
 
+def _without_discourse_lead(sentence: str) -> str:
+    """The sentence without a discourse lead that opens it ("on second
+    thought, what time is it?", "in that case what's my ip?"): the leads the
+    place readers name (intents._DISCOURSE_LEADS) say how a question follows
+    from what came before and are no part of what it asks."""
+    from intergen.intents import _DISCOURSE_LEADS
+    low = (sentence or "").lower()
+    for lead in sorted(_DISCOURSE_LEADS, key=len, reverse=True):
+        if low.startswith(lead) and (len(low) == len(lead)
+                                     or low[len(lead)] in " ,"):
+            return sentence[len(lead):].lstrip(" ,")
+    return sentence
+
+
 def _state_question(text: str, subject: "re.Pattern | None" = None, *,
                     request_prefix: "re.Pattern | None" = None) -> str:
     """The sentences of a turn that ask about the machine's state, joined, or
     "" when none does. A reading stage looks for its subject in these alone;
     given the stage's subject pattern, a sentence that is the subject alone
     asks too."""
+    from intergen.intents import without_a_local_place
     t = (text or "").strip()
     if not t or _STATE_RELAY_FRAME_RE.match(t):
         return ""
     asks = []
     for sentence in _STATE_SENTENCE_END_RE.split(t):
         s = sentence.strip()
-        bare = _STATE_LEAD_IN_RE.sub("", s).strip()
+        bare = _without_discourse_lead(_STATE_LEAD_IN_RE.sub("", s).strip())
         if request_prefix is not None:
             prefix = request_prefix.match(bare)
             if prefix is not None:
                 bare = bare[prefix.end():].strip()
+        # A sentence that is the subject alone is read with the local place
+        # the person named set aside ("room left on my disk on this machine"),
+        # as the place readers read it (intents.without_a_local_place).
         if bare and (_asks_about_state(bare)
-                     or (subject is not None and _terse_ask(bare, subject))):
+                     or (subject is not None
+                         and (_terse_ask(bare, subject) or _terse_ask(
+                             without_a_local_place(bare) or bare, subject)))):
             asks.append(s)
     return " ".join(asks)
 
@@ -14745,12 +14766,23 @@ class ConversationRouter(RouterInterface):
         recognises (_KNOWN_SERVICES, or a name ending in ".service") or a unit
         this machine's service manager knows; anything else is not built.
         """
+        from intergen.intents import without_a_local_place
         t = (text or "").strip()
+        # The question is claimed whole, as the word-gated tables claim theirs:
+        # one asked of another place (intents.another_place_named) is not this
+        # reader's, and a qualifier after the unit that the local-place reader
+        # does not set aside ("is apparmor enabled without a password?") leaves
+        # the question to the stages below, as the tables leave it.
+        if another_place_named(t) is not None:
+            return None
+        t = (without_a_local_place(t) or t).strip()
         check = self._STATUS_CHECK_RE.match(t)
         of = None if check else self._STATUS_OF_RE.match(t)
         is_ = None if (check or of) else self._STATUS_IS_RE.match(t)
         m = check or of or is_
         if m is None:
+            return None
+        if t[m.end():].strip(" ?.!,"):
             return None
         name = m.group("unit").strip(".,;:!?'\"")
         if not name or _is_referential_argument(name):
