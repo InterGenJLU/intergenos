@@ -10494,11 +10494,13 @@ class ConversationRouter(RouterInterface):
             if _whole_read_question(question):
                 match = self._semantic._match_keywords(question)
                 matched_text = question
-        if match.intent_id == "system_info":
+        if (match.intent_id == "system_info"
+                and not _asks_about_the_own_account(matched_text)):
             # An unanchored subject word can claim a statement or words the
             # person handed us to repeat. Match the question's sentences, as
             # the cache and direct probes do, and select its command from the
-            # same sentences below.
+            # same sentences below. An own-account arm closes on the whole
+            # sentence, so its claim stands as the arms make it.
             asked = _reading_stage_question(matched_text)
             match = (self._semantic._match_keywords(asked) if asked
                      else MatchResult(intent_id=None, score=0.0, layer=1))
@@ -10547,8 +10549,13 @@ class ConversationRouter(RouterInterface):
         tools = getattr(self, "_tools", None)
         if tools is None or tools.get_tool(match.tool_name) is None:
             return False
+        # An own-account arm closes on the whole sentence (an account question,
+        # never a statement naming a subject), so the reading-stage question
+        # gate below is for a system_info subject word alone.
         asked_text = (_reading_stage_question(user_input)
-                      if match.intent_id == "system_info" else user_input)
+                      if match.intent_id == "system_info"
+                      and not _asks_about_the_own_account(user_input)
+                      else user_input)
         if self._extract_arguments(match.tool_name, asked_text) is not None:
             return True
         # A question about another place that the table reads for this
@@ -10991,7 +10998,9 @@ class ConversationRouter(RouterInterface):
         if match.intent_id is None:
             return RouteResult(handled=False, decline_reason="no_intent")
         asked = (_reading_stage_question(read)
-                 if match.intent_id == "system_info" else read)
+                 if match.intent_id == "system_info"
+                 and not _asks_about_the_own_account(read)
+                 else read)
 
         # Bound on EVERY path, so the decline below can carry the attempt it made
         # without depending on which branch got there. An intent that names no
