@@ -1205,8 +1205,10 @@ def stop_unit(unit: str) -> None:
 
 
 def service_end(unit: str) -> ServiceEnd | None:
-    """How the tool's service `unit` ended, read from the user manager after
-    its waiting client returned non-zero; the failed unit is then cleared.
+    """How the tool's service `unit` ended, read from the manager that started
+    it after its waiting client returned non-zero; the failed unit is then
+    cleared there. Under the privileged runner that is the system manager, as
+    for stop_unit; everywhere else the user manager.
 
     systemd-run's own exit status cannot tell a program the sandbox stopped
     from one that exited 1: a main process ended by a signal that dumps core
@@ -1220,10 +1222,11 @@ def service_end(unit: str) -> ServiceEnd | None:
     None when the manager does not answer or holds no failed unit by that name:
     nothing is assumed then, and a unit left failed is logged.
     """
+    manager = "--system" if under_the_privileged_runner() else "--user"
     env = {"PATH": TOOL_PATH, "LANG": "C", "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
     try:
         shown = subprocess.run(
-            [SYSTEMCTL, "--user", "show", unit,
+            [SYSTEMCTL, manager, "show", unit,
              "--property=LoadState,ActiveState,Result,ExecMainCode,ExecMainStatus"],
             capture_output=True, text=True, timeout=CLIENT_GRACE_SECONDS,
             check=False, stdin=subprocess.DEVNULL, env=env)
@@ -1244,7 +1247,7 @@ def service_end(unit: str) -> ServiceEnd | None:
         ended = None
     try:
         cleared = subprocess.run(
-            [SYSTEMCTL, "--user", "reset-failed", unit],
+            [SYSTEMCTL, manager, "reset-failed", unit],
             capture_output=True, text=True, timeout=CLIENT_GRACE_SECONDS,
             check=False, stdin=subprocess.DEVNULL, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:

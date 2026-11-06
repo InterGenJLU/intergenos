@@ -33,6 +33,7 @@ import pytest
 from intergen import tool_process
 from intergen.interfaces.provenance import Provenance
 from intergen.interfaces.types import ToolCall
+from intergen.tests.tool_process_fixture import systemd_run_answer
 from intergen.tool_registry import gate_refusal_message
 from intergen.tools import run_command as run_command_module
 from intergen.tools.run_command import RunCommandTool
@@ -47,7 +48,9 @@ STOPPED = ["chgrp users /home/user/d/x", "strace -p 4242", "ionice -c 3 -p 4242"
 class _Manager:
     """subprocess.run as run_command's launch path meets it, and nothing started:
     busctl's read of the manager's unit search path (one empty directory),
-    systemd-run's client (its exit status), and the manager's record of the unit
+    systemd-run's client answering as it does for a service the manager started
+    (its start line, then the summary; tool_process_fixture), and the manager's
+    record of the unit
     (systemctl show) and its clearing (reset-failed)."""
 
     def __init__(self, returncode: int, record: str | None, *, show_fails: bool = False):
@@ -66,7 +69,7 @@ class _Manager:
             return subprocess.CompletedProcess(argv, 0, reply + "\n", "")
         if program == "systemd-run":
             self.launched.append(argv)
-            return subprocess.CompletedProcess(argv, self.returncode, "", "")
+            return systemd_run_answer(argv, self.returncode)
         if program == "systemctl" and "show" in argv:
             self.shown.append(argv)
             self.environments.append(kw.get("env"))
@@ -166,6 +169,25 @@ def test_the_record_is_read_from_the_accounts_own_runtime_directory(tmp_path):
     written = {"PATH": tool_process.TOOL_PATH, "LANG": "C",
                "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
     assert manager.environments == [written, written]
+
+
+def test_under_the_privileged_runner_the_record_is_read_from_the_system_manager(tmp_path):
+    # Under the privileged runner the command's service is the system manager's
+    # (launch_argv), so how it ended is read there and the failed unit cleared
+    # there, as stop_unit stops it on the manager that started it.
+    manager = _Manager(1, _record("core-dump", 3, 31))
+    runner = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8",
+              "HOME": "/root", "PKEXEC_UID": str(os.getuid())}
+    with _launch_path(tmp_path, manager), \
+            mock.patch.dict(os.environ, runner, clear=True), \
+            mock.patch.object(os, "getuid", return_value=0), \
+            mock.patch.object(os, "geteuid", return_value=0):
+        result = RunCommandTool().execute({"command": "chgrp users /home/user/d/x"})
+    (launch,) = manager.launched
+    assert launch[1] == "--system", launch
+    assert [a[1] for a in manager.shown] == ["--system"], manager.shown
+    assert [a[1] for a in manager.cleared] == ["--system"], manager.cleared
+    assert (result.executed, result.outcome) == (True, "sandbox_refused"), result.content
 
 
 def test_a_service_started_for_another_caller_is_still_collected():
