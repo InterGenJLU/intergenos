@@ -266,10 +266,14 @@ SCREEN_TEXTS = frozenset({
     "honest_action_fallback", "capability_facts_for_the_person",
     "honest_local_state_fallback", "honest_no_selfoffer_fallback",
     "capability_unverified_fallback", "capability_unintrospectable_fallback",
-    "honest_capability_fallback", "honest_scope_steer"})
+    "honest_capability_fallback", "honest_scope_steer",
+    "honest_instruction_echo_fallback", "honest_capability_denial_fallback",
+    "honest_claimed_reach_fallback", "honest_sudo_fallback"})
 SCREENS = ("_screen_and_correct_claim", "_screen_and_correct_local_state",
            "_screen_and_correct_model_offer", "_screen_and_correct_capability",
-           "_screen_and_correct_refusal")
+           "_screen_and_correct_refusal", "_screen_instruction_echo",
+           "_screen_and_correct_denial", "_screen_sudo_absence",
+           "_screen_and_correct_request_fit")
 
 
 def _calls(node) -> set[str]:
@@ -285,12 +289,31 @@ def _functions(path: Path) -> dict[str, ast.AST]:
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
 
 
+def _delivery(functions: dict[str, ast.AST], name: str) -> ast.AST:
+    """`name` with every method of its module it awaits, transitively, as one
+    node: the panel's streamed delivery runs after the stream in a method of
+    its own, and the screens are read wherever the path put them."""
+    nodes, todo, seen = [], [name], set()
+    while todo:
+        current = todo.pop()
+        if current in seen or current not in functions:
+            continue
+        seen.add(current)
+        nodes.append(functions[current])
+        todo.extend(sorted(
+            n.value.func.attr for n in ast.walk(functions[current])
+            if isinstance(n, ast.Await) and isinstance(n.value, ast.Call)
+            and isinstance(n.value.func, ast.Attribute)))
+    return ast.Module(body=nodes, type_ignores=[])
+
+
 def test_every_screen_text_comes_from_the_one_chooser():
     router = _functions(INTERGEN / "router.py")
     for name in SCREENS:
         assert "_screen_fallback" in _calls(router[name]), name
         assert not _calls(router[name]) & SCREEN_TEXTS, name
-    panel = _functions(INTERGEN / "web_server.py")["_stream_llm_response"]
+    panel = _delivery(_functions(INTERGEN / "web_server.py"),
+                      "_stream_llm_response")
     assert "_screen_fallback" in _calls(panel)
     assert not _calls(panel) & SCREEN_TEXTS, sorted(_calls(panel) & SCREEN_TEXTS)
     assert not _calls(ast.parse(
@@ -310,7 +333,8 @@ def test_both_paths_gate_every_screen_and_record_one_row_alike():
     for name in ("_screen_model_answer", "_screen_and_correct_claim"):
         assert "_client_text_in_hand" in _calls(router[name]), name
     assert "_record_code_owned_delivery" in _calls(router["_screen_model_answer"])
-    panel = _functions(INTERGEN / "web_server.py")["_stream_llm_response"]
+    panel = _delivery(_functions(INTERGEN / "web_server.py"),
+                      "_stream_llm_response")
     assert {"_client_text_in_hand", "_record_code_owned_delivery"} <= _calls(panel)
     parents = {child: node for node in ast.walk(panel)
                for child in ast.iter_child_nodes(node)}
