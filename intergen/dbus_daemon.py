@@ -368,8 +368,13 @@ class InterGenDaemon(InterGenDBusInterface):
             return verdict
         return _callback
 
-    def _serve_ask_off_the_loop(self, message: str, invocation, sender: str = "") -> None:
+    def _serve_ask_off_the_loop(self, message: str, invocation, sender: str = "",
+                                operation=None) -> None:
         """Serve one bus Ask on a worker thread; its reply returns on the loop.
+
+        `operation` is what serves the message (self.ask when none is given):
+        the progress method wraps the same ask in its reporting, and runs it
+        here the same way, so its turn is stoppable and the loop stays free.
 
         The whole turn - the routing, the model's call, the tools it runs under
         consent, the record - ran on the GLib main loop's thread, so every
@@ -391,10 +396,12 @@ class InterGenDaemon(InterGenDBusInterface):
             invocation.return_value(GLib.Variant("(s)", (response,)))
             return GLib.SOURCE_REMOVE
 
+        serve_message = operation if operation is not None else self.ask
+
         def _serve() -> None:
             token = bind_turn_stop(stop)
             try:
-                response = self.ask(message)
+                response = serve_message(message)
             except Exception as exc:  # noqa: BLE001 - the caller must get a reply
                 log.error("Ask worker failed: %s", exc, exc_info=True)
                 response = json.dumps({
@@ -3330,8 +3337,22 @@ class InterGenDaemon(InterGenDBusInterface):
                                 "Message or request identifier exceeds its limit.")
                             return
                         from intergen.bus_progress import serve
-                        operation = self.ask if method_name == "AskWithProgress" else self.escalate
-                        response = serve(lambda: operation(message), connection,
+                        if method_name == "AskWithProgress":
+                            # The progress method's turn is served as the
+                            # plain Ask's is: off this loop, with its stop
+                            # registered under the sender, so Stop finds and
+                            # ends it and the bus is never held by the turn;
+                            # the progress reporting wraps the ask inside
+                            # that worker.
+                            def ask_with_progress(text: str) -> str:
+                                return serve(lambda: self.ask(text), connection,
+                                             sender, request_id)
+
+                            self._serve_ask_off_the_loop(
+                                message, invocation, sender,
+                                operation=ask_with_progress)
+                            return
+                        response = serve(lambda: self.escalate(message), connection,
                                          sender, request_id)
                         invocation.return_value(GLib.Variant("(s)", (response,)))
                     elif method_name == "Status":
