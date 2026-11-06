@@ -897,10 +897,9 @@ def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
     write with no content would be an empty, truncating write to a file the
     person named: when the path or the content is indeterminate, None, the
     keyword stage dispatches nothing and the turn asks what to write. A
-    create and an append carry create_only: a create never replaces a file,
-    and write_file has no append, so an append onto a file already there is
-    refused by the tool before any card instead of being proposed as a
-    replace of the file's content. An ask either destructive barrier
+    create carries create_only: a create never replaces a file. An append
+    carries append: its words land after what the file holds, and a file
+    not there is created with them. An ask either destructive barrier
     declines (is_destructive_execution, is_destructive_intent) is not built
     here: the barrier, later in the ladder, keeps every ask it declines."""
     text = _without_courtesy(user_input).strip()
@@ -916,8 +915,11 @@ def _write_to_path_arguments(user_input: str) -> "dict[str, Any] | None":
     if path is None or content is None:
         return None
     arguments: "dict[str, Any]" = {"path": path, "content": content}
-    if match.group("verb").lower() in ("create", "append"):
+    verb = match.group("verb").lower()
+    if verb == "create":
         arguments["create_only"] = True
+    elif verb == "append":
+        arguments["append"] = True
     return arguments
 
 

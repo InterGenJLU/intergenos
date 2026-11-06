@@ -20,13 +20,13 @@ router as the daemon builds it on the locked floor (no embedder, a stub model,
 a registry that records each call it is asked to make and runs none) and read
 from the turn's own decision path. A row that gives content reaches write_file
 at the keyword stage with that content and its target, resolved as write_file
-resolves a path (a create and an append as create_only); a row that gives
+resolves a path (a create as create_only, an append as append); a row that gives
 none writes nothing; an overwrite naming /home stays the destructive
 barrier's; the controls keep their stages. Then the calls the builder makes
 are put to the real registry: a path under the assistant's own /tmp and a path
 on the never-list are refused before any card, an append onto a file already
-there is refused before any card (write_file has no append), and a write to
-the home is carded with its target whole.
+there is carded as an append to it, and a write to the home is carded with its
+target whole.
 """
 from __future__ import annotations
 
@@ -205,8 +205,9 @@ def test_a_write_to_path_ask_reaches_the_write_tool(state, verb, content, path,
     assert built["content"] == text, (request_, built)
     assert (Path(built["path"]).expanduser()
             == Path(target).expanduser()), (request_, built)
-    assert built.get("create_only", False) is (verb in ("create", "append")), (
+    assert built.get("create_only", False) is (verb == "create"), (
         request_, built)
+    assert built.get("append", False) is (verb == "append"), (request_, built)
 
 
 @pytest.mark.parametrize("request_,decided_by,tool", CONTROLS,
@@ -292,19 +293,21 @@ def test_a_path_on_the_never_list_is_refused_before_any_card(state, monkeypatch)
     assert rec.cards == [] and rec.ran == [] and rec.privileged == []
 
 
-def test_an_append_onto_a_file_already_there_is_refused_before_any_card(
+def test_an_append_onto_a_file_already_there_is_carded_as_an_append(
         state, monkeypatch):
     notes = Path.home() / "notes.txt"
     notes.write_text("milk\n")
     arguments = _built("append eggs to ~/notes.txt")
     assert arguments == {"path": "~/notes.txt", "content": "eggs",
-                         "create_only": True}
+                         "append": True}
     rec = _Registry(monkeypatch)
-    call, result = rec.run(arguments)
-    assert result.executed is False, result
-    assert rec.cards == [] and rec.ran == [] and rec.privileged == []
-    assert f"{notes} already exists" in gate_refusal_message(call, result)
+    call, _result = rec.run(arguments)
+    # One card, denied here: nothing ran, nothing was written.
+    assert len(rec.cards) == 1 and rec.ran == [] and rec.privileged == []
     assert notes.read_text() == "milk\n"
+    act = describe_call(call, rec.registry.get_tool("write_file"))
+    assert act.what == (f"Append 4 characters to the end of {notes}, after "
+                        f"what it holds now."), act
 
 
 def test_a_write_to_the_home_is_carded_with_its_target_whole(state, monkeypatch):

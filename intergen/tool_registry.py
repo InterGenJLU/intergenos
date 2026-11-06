@@ -901,8 +901,15 @@ def describe_call(tool_call: "ToolCall",
             sentence = (f"Create the new file {target} with {chars}; a file "
                         f"already there is refused, never replaced")
         elif args.get("append"):
-            sentence = (f"Append {chars} to the end of {target}, after what it "
-                        f"holds now; a file not there is created with them")
+            if there is None:
+                sentence = f"Append {chars} to {target}, a new file"
+            elif there == "unknown":
+                sentence = (f"Append {chars} to the end of {target}; whether a "
+                            f"file is already there could not be checked, and "
+                            f"one that is keeps what it holds")
+            else:
+                sentence = (f"Append {chars} to the end of {target}, after what "
+                            f"it holds now")
         elif there is None:
             sentence = f"Write {chars} to {target}, a new file"
         elif there == "unknown":

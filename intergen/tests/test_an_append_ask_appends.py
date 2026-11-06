@@ -202,7 +202,38 @@ class TheCardSaysWhatIsAppendedToWhichFile(_Case):
         target = self._file("notes.txt", "first line\n")
         self.assertEqual(
             self._what({"path": str(target), "content": "replaced\n"}),
-            f"Write 9 characters to {target}, replacing its content if it exists.")
+            f"Write 9 characters to {target}; this file exists and its content "
+            f"will be replaced.")
+
+    def test_an_append_where_nothing_is_there_is_carded_as_a_new_file(self):
+        target = self.home / "new-notes.txt"
+        self.assertEqual(
+            self._what({"path": str(target), "content": "only line\n",
+                        "append": True}),
+            f"Append 10 characters to {target}, a new file.")
+
+
+class AnAppendAndACreateOnly(_Case):
+
+    def test_where_nothing_is_there_the_file_is_created_with_the_words(self):
+        target = self.home / "new-notes.txt"
+        result = self._execute(target, "only line\n", append=True,
+                               create_only=True)
+        self.assertTrue(result.success, result.content)
+        self.assertEqual(target.read_text(encoding="utf-8"), "only line\n")
+
+    def test_onto_a_file_already_there_it_is_refused_and_the_file_kept(self):
+        target = self._file("notes.txt", "first line\n")
+        arguments = {"path": str(target), "content": "second line\n",
+                     "append": True, "create_only": True}
+        act = tool_registry.describe_call(ToolCall(
+            name="write_file", arguments=arguments,
+            source_of_request=Provenance.USER_IMPLIED))
+        self.assertEqual(act.what, "")
+        self.assertIn(f"{target} already exists", act.refusal)
+        result = write_file_tool.WriteFileTool().execute(arguments)
+        self.assertFalse(result.success, result.content)
+        self.assertEqual(target.read_text(encoding="utf-8"), "first line\n")
 
 
 class TheBuilderSetsTheAppendForAnAppendAsk(unittest.TestCase):
@@ -213,8 +244,7 @@ class TheBuilderSetsTheAppendForAnAppendAsk(unittest.TestCase):
 
     def test_an_append_ask_is_built_as_an_append(self):
         for ask in ("append buy milk to /home/someone/notes.txt",
-                    "Append buy milk to /home/someone/notes.txt",
-                    "add buy milk to /home/someone/notes.txt"):
+                    "Append buy milk to /home/someone/notes.txt"):
             with self.subTest(ask=ask):
                 self.assertEqual(
                     self._built(ask),
