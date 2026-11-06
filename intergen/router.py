@@ -3380,13 +3380,15 @@ _DA_TIME_RE = re.compile(
     r"|\b(?:current|local)\s+time\b|\bthe\s+time\s+(?:right\s+)?now\b"
     r"|\btime\s+right\s+now\b|\b(?:got|have)\s+the\s+time\b"
     r"|\b(?:tell|show)\s+me\s+the\s+time\b|^time(?:\s+(?:is\s+it|of\s+day))?|^the\s+time)"
-    r"(?:\s*,?\s+(?:here|right\s+now|now|currently|please|today|thanks|exactly|anyway|then))*\s*[,?.!]*$",
+    r"(?:\s*,?\s+(?:here|right\s+now|now|currently|please|today|thanks|exactly|anyway|then"
+    r"|okay|ok|right|correct|fine|accurate))*\s*[,?.!]*$",
     re.IGNORECASE)
 _DA_DATE_RE = re.compile(
     r"(?:\bwhat(?:'?s|\s+is)\s+(?:the|today'?s?)\s+date\b|\btoday'?s?\s+date\b"
     r"|\bthe\s+date\s+today\b|\bwhat\s+day(?:\s+of\s+the\s+week)?\s+is\s+(?:it|today)\b"
     r"|\bwhat(?:'?s|\s+is)\s+today'?s?\s+date\b|\bwhat\s+is\s+today\b|^date)"
-    r"(?:\s*,?\s+(?:here|right\s+now|now|currently|please|today|thanks|exactly|anyway|then))*\s*[,?.!]*$",
+    r"(?:\s*,?\s+(?:here|right\s+now|now|currently|please|today|thanks|exactly|anyway|then"
+    r"|okay|ok|right|correct|fine|accurate))*\s*[,?.!]*$",
     re.IGNORECASE)
 _DA_DATETIME_RE = re.compile(
     r"(?:what(?:'s|\s+is)\s+(?:the\s+)?|tell\s+me\s+the\s+)?"
