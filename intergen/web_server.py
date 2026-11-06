@@ -4007,15 +4007,11 @@ class WebServer:
                 if _den_corrected is not None:
                     full_response = _den_corrected
                     _den_outcome = "violation_regenerated"
-                elif _den_verdict == "claim":
-                    full_response = safety.honest_claimed_reach_fallback(
-                        _den_phrase, _reach, user_msg)
-                    _code_owned.append("capability_denial_screen")
-                    _den_outcome = "violation_regen_failed_fallback"
                 else:
-                    full_response = safety.honest_capability_denial_fallback(
-                        self._bound(ctx, self._router._denial_command, user_msg),
-                        user_msg)
+                    full_response = self._bound(
+                        ctx, self._router._screen_fallback,
+                        "capability_denial_screen", messages, _den_phrase,
+                        verdict=_den_verdict, reach=_reach, question=user_msg)
                     _code_owned.append("capability_denial_screen")
                     _den_outcome = "violation_regen_failed_fallback"
                 kept_answer_reasons.append(
@@ -4043,7 +4039,9 @@ class WebServer:
                     "verdict": "clean", "marker": None,
                     "source": route_result.source})
             else:
-                full_response = safety.honest_sudo_fallback()
+                full_response = self._bound(
+                    ctx, self._router._screen_fallback, "sudo_absence_screen",
+                    messages)
                 _code_owned.append("sudo_absence_screen")
                 kept_answer_reasons.append(
                     "the answer said sudo is not on this machine, which it is, "
@@ -4103,10 +4101,6 @@ class WebServer:
                 glass.emit("decision", "refusal_screen", detail={
                     "verdict": _ref_outcome, "phrase": _ref_phrase,
                     "source": route_result.source})
-        if _client_text():
-            self._bound(ctx, self._router._record_code_owned_delivery,
-                        _code_owned, route_result.source)
-
         if full_response == _initial_model_draft and not _code_owned:
             _fit_ctx = glass.bind_context()
             _fit_draft = full_response
@@ -4119,6 +4113,12 @@ class WebServer:
                 kept_answer_reasons.append(
                     "the answer did not address the question's requested "
                     "object and operation, so it was replaced")
+        # Recorded after the last screen, as the route records it: the fit
+        # screen's regeneration can come back as the model client's own
+        # sentence.
+        if _client_text():
+            self._bound(ctx, self._router._record_code_owned_delivery,
+                        _code_owned, route_result.source)
         _screens_rewrote = full_response != _screens_read
 
         # WHAT THE DELIVERED TEXT WAS COMPOSED FROM, read after the screens. The

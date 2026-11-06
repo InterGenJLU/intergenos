@@ -12525,7 +12525,8 @@ class ConversationRouter(RouterInterface):
             draft, self._instruction_texts(messages))
         served = None
         if verdict != "clean":
-            served = tool_output or honest_instruction_echo_fallback()
+            served = tool_output or self._screen_fallback(
+                "instruction_echo_screen", messages)
         glass.emit("decision", "instruction_echo_screen", detail={
             "verdict": "clean" if served is None else "echo_refused",
             "marker": sentence,
@@ -12593,12 +12594,15 @@ class ConversationRouter(RouterInterface):
             text, refused = self._screen_and_correct_refusal(
                 text, messages, source=source, fallbacks=fallbacks,
                 dispatched=dispatched, reach=reach)
-        if self._client_text_in_hand(fallbacks):
-            self._record_code_owned_delivery(fallbacks, source)
         if text == draft and not fallbacks:
             text = self._screen_and_correct_request_fit(
                 text, messages, source=source, dispatched=dispatched,
                 fallbacks=fallbacks, reach=reach)
+        # Recorded after the last screen: the fit screen's regeneration can
+        # come back as the model client's own sentence, and that delivery is
+        # the client's text in hand like any other.
+        if self._client_text_in_hand(fallbacks):
+            self._record_code_owned_delivery(fallbacks, source)
         return text, refused
 
     @staticmethod
@@ -12624,7 +12628,9 @@ class ConversationRouter(RouterInterface):
     def _screen_fallback(self, screen: str, messages: "list[Message]",
                          marker: str | None = None, *,
                          verdict: str = "violation_regen_failed_fallback",
-                         refusal: str = "", tool_results=()) -> str:
+                         refusal: str = "", tool_results=(),
+                         reach: "TurnReach | None" = None,
+                         question: str | None = None) -> str:
         """The code-owned text the delivery screen `screen` serves in place of
         a draft it could not let on, chosen here for both paths that run the
         screens: the route's and the web panel's streamed copy of them
@@ -12642,7 +12648,10 @@ class ConversationRouter(RouterInterface):
         dispatch: when a tool ran, the claim and state screens serve what it
         returned (_tool_output_answer), the one text that is true about the
         turn — "nothing was dispatched" is not, and the answer they could not
-        let on claimed an act or a reading beside it that nothing performed."""
+        let on claimed an act or a reading beside it that nothing performed.
+        `reach` and `question` serve the denial screen's two lines (the turn's
+        reach and the person's question) and the fit screen's line (the
+        question); the question is the last user message when none is given."""
         if screen == "claim_screen" and refusal:
             return refusal
         ran = self._dispatch_output_served(screen, tool_results)
@@ -12673,6 +12682,23 @@ class ConversationRouter(RouterInterface):
             return honest_capability_fallback(marker)
         if screen == "refusal_screen":
             return honest_scope_steer()
+        if question is None:
+            question = next((m.content for m in reversed(messages or ())
+                             if m.role == MessageRole.USER), "")
+        if screen == "instruction_echo_screen":
+            return honest_instruction_echo_fallback()
+        if screen == "sudo_absence_screen":
+            return honest_sudo_fallback()
+        if screen == "capability_denial_screen":
+            if verdict == "claim":
+                return honest_claimed_reach_fallback(marker, reach, question)
+            return honest_capability_denial_fallback(
+                self._denial_command(question) if question else None, question)
+        if screen == "request_fit":
+            # The draft and its regeneration answered another operation on
+            # the asked object: the line names the how-to that was asked and
+            # not answered, the one fact of the turn.
+            return "I couldn't answer the requested how-to: " + question
         raise ValueError(f"no delivery screen is named {screen!r}")
 
     @staticmethod
@@ -12832,7 +12858,7 @@ class ConversationRouter(RouterInterface):
             text = self._accepted_regeneration(regen, fallbacks)
             outcome = "mismatch_regenerated"
         else:
-            text = "I couldn't answer the requested how-to: " + question
+            text = self._screen_fallback("request_fit", messages)
             if fallbacks is not None:
                 fallbacks.append("request_fit")
             outcome = "mismatch_regen_failed_fallback"
@@ -13121,7 +13147,7 @@ class ConversationRouter(RouterInterface):
             glass.emit("decision", "sudo_absence_screen", detail={
                 "verdict": "clean", "marker": None, "source": source})
             return draft
-        text = honest_sudo_fallback()
+        text = self._screen_fallback("sudo_absence_screen", [])
         if fallbacks is not None:
             fallbacks.append("sudo_absence_screen")
         glass.path_note("screens", screen="sudo_absence_screen",
@@ -13520,9 +13546,9 @@ class ConversationRouter(RouterInterface):
             question = next((m.content for m in reversed(messages)
                              if m.role == MessageRole.USER), "")
             outcome = "violation_regen_failed_fallback"
-            text = (honest_claimed_reach_fallback(phrase, reach, question)
-                    if verdict == "claim" else honest_capability_denial_fallback(
-                        self._denial_command(question), question))
+            text = self._screen_fallback(
+                "capability_denial_screen", messages, phrase, verdict=verdict,
+                reach=reach, question=question)
             if fallbacks is not None:
                 fallbacks.append("capability_denial_screen")
         glass.path_note("screens", screen="capability_denial_screen",
