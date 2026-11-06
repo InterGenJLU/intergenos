@@ -5980,7 +5980,12 @@ def screen_local_state_claim(draft: str, *, dispatched: bool, context=(),
     turn that dispatched too: the tool's own output is that artefact."""
     held = list(context or ())
     if dispatched:
-        held += _record_texts(executed_outputs)
+        # The record of what ran joins the held texts BEFORE the person's own
+        # message, which stays the last text: the readers of the person's
+        # question (_the_persons_question) take it from there, and a run's
+        # output in its place would leave every verdict unread — and clean.
+        record = _record_texts(executed_outputs)
+        held = (held[:-1] + record + held[-1:]) if held else record
         owner = _namespace_owner_marker(draft or "")
         if owner:
             return ("violation", owner)
