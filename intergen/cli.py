@@ -30,6 +30,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 from intergen.local_budget import DEFAULT_RESPONSE_WINDOW_S, REPLY_MARGIN_S
