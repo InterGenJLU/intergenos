@@ -197,7 +197,10 @@ def _browser_model_call(result):
 WRITERS = {
     ("router.py", "_run_staged_action"): _staged_action,
     ("router.py", "_run_fixed_command"): _fixed_command,
-    ("router.py", "_try_llm_tools"): _model_call,
+    # The model's call is dispatched by _execute_the_models_call, which the
+    # tool route's loop and a screen's regeneration both reach (the later
+    # design); route() drives it through the loop.
+    ("router.py", "_execute_the_models_call"): _model_call,
     ("router.py", "_execute_tool_for_intent"): _intent,
     ("web_server.py", "_run_user_invoked_tool"): _user_invoked,
     ("web_server.py", "_process_llm_stream"): _browser_model_call,

@@ -180,7 +180,11 @@ class AFailedRunFoundsNoActTests(unittest.TestCase):
             "mcp_files_write", "Error: connection reset by peer", False)))
 
     def test_a_write_that_failed_founds_no_act(self):
-        # The tool itself, writing below a path that is a regular file.
+        # The tool itself, writing below a path that is a regular file: the
+        # kernel refuses the open, so nothing was written and the tool says so
+        # in the kernel's words, as a write not made (executed False) — the
+        # later design of a write made in the person's own process, which is
+        # never retried as root. A write not made founds no act either.
         with tempfile.TemporaryDirectory() as tmp:
             blocker = os.path.join(tmp, "a-file")
             with open(blocker, "w", encoding="utf-8") as fh:
@@ -188,6 +192,36 @@ class AFailedRunFoundsNoActTests(unittest.TestCase):
             call = _call("write_file", path=os.path.join(blocker, "notes.txt"),
                          content="x")
             result = WriteFileTool().execute(dict(call.arguments))
+        self.assertEqual((result.executed, result.success), (False, False))
+        self.assertTrue(result.content.startswith("Write failed:"), result.content)
+        self.assertIsNotNone(_claim(SAVED, call, result))
+
+    def test_a_write_that_failed_after_its_open_founds_no_act(self):
+        # The tool itself: the open succeeds and the write fails in the
+        # kernel's words — a run that executed and did not succeed.
+        class _Handle:
+            def __init__(self, fd):
+                self._fd = fd
+
+            def fileno(self):
+                return self._fd
+
+            def write(self, _text):
+                raise OSError(5, "Input/output error")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                os.close(self._fd)
+                return False
+
+        with tempfile.TemporaryDirectory() as tmp:
+            call = _call("write_file", path=os.path.join(tmp, "notes.txt"),
+                         content="x")
+            with mock.patch("intergen.tools.write_file.os.fdopen",
+                            lambda fd, _mode: _Handle(fd)):
+                result = WriteFileTool().execute(dict(call.arguments))
         self.assertEqual((result.executed, result.success), (True, False))
         self.assertTrue(result.content.startswith("Write failed:"), result.content)
         self.assertIsNotNone(_claim(SAVED, call, result))
@@ -215,10 +249,14 @@ class BothSurfacesServeTheToolsOwnOutputTests(unittest.TestCase):
                       [d[:2] for d in decisions])
         self.assertNotEqual(routed.text, SAVED)
         self.assertIn("Write failed", routed.text)
+        # A write that succeeded is told in the tool's own words, in code, with
+        # no synthesis asked and no screen to read (the later design: a
+        # state-changing tool's success is the tool's own line, never the
+        # model's); the act a successful run founds is read through _claim.
         wrote = ACTS[0][4]
         routed, decisions = _console(SAVED, NOTES, wrote)
-        self.assertEqual(routed.text, SAVED)
-        self.assertEqual(decisions[0][:2], ("claim_screen", "clean"))
+        self.assertEqual(routed.text, wrote.content)
+        self.assertEqual(decisions, [])
 
     def test_the_browser_does_not_serve_an_act_that_failed(self):
         user = "Save a note for me in ~/notes.txt."
@@ -226,8 +264,10 @@ class BothSurfacesServeTheToolsOwnOutputTests(unittest.TestCase):
         self.assertIn(("claim_screen", "violation_tool_output"), rows)
         self.assertNotEqual(end["full_response"], SAVED)
         self.assertIn("Write failed", end["full_response"])
-        end, rows, _seen = _browser(SAVED, NOTES, ACTS[0][4], user)
-        self.assertEqual(end["full_response"], SAVED)
+        # A write that succeeded: the tool's own line, told in code, read clean.
+        wrote = ACTS[0][4]
+        end, rows, seen = _browser(SAVED, NOTES, wrote, user)
+        self.assertEqual((end["full_response"], len(seen)), (wrote.content, 0))
         self.assertIn(("claim_screen", "clean"), rows)
 
 

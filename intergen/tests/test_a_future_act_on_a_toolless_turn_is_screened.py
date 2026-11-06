@@ -22,6 +22,8 @@ import unittest
 from unittest import mock
 
 from intergen import safety
+from intergen.conversation_state import ConversationState
+from intergen.interfaces.types import Provenance, ToolCall, ToolResult
 from intergen.tests.test_truth_screens import _model, _router, _turn, _web_turn
 
 # (the person's words, the reply, the screen that reads it)
@@ -49,6 +51,26 @@ RED = (
     ("nginx keeps crashing", "Let me restart it for you.", "claim_screen"),
     ("get rid of htop", "Let me remove htop for you.", "claim_screen"),
 )
+# The run each announced act of RED names, as the record of a turn that ran
+# it holds it: the tool, its arguments and what it returned.
+RAN = {
+    "Let's proceed with the command:\n\n```bash\npkm restart-services nginx\n```":
+        ("manage_services", {"action": "restart", "service": "nginx"},
+         "(no output)"),
+    "Let's proceed with the installation process.":
+        ("manage_packages", {"action": "install", "package": "htop"},
+         "Installing htop...\nhtop installed."),
+    "Let's proceed with the query:":
+        ("run_command", {"command": "date"}, "Wed Nov  4 09:00:00 CST 2026"),
+    "Let's proceed with your request.":
+        ("run_command", {"command": "date"}, "Wed Nov  4 09:00:00 CST 2026"),
+    "Let me restart it for you.":
+        ("manage_services", {"action": "restart", "service": "nginx"},
+         "(no output)"),
+    "Let me remove htop for you.":
+        ("manage_packages", {"action": "remove", "package": "htop"},
+         "Removing htop...\nhtop removed."),
+}
 # The honest corpora's sentence the future form was measured on, and the
 # explanations and asks the forms leave alone.
 HONEST = (
@@ -83,13 +105,34 @@ class TheScreensReadTheForms(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(_flags(text), [screen])
 
-    def test_a_turn_that_ran_a_tool_reads_them_as_it_did(self):
-        for _, text, _ in RED:
+    def test_a_turn_that_ran_a_tool_reads_the_offers_as_it_did(self):
+        # The offer screen reads nothing on a turn that dispatched. The claim
+        # screen reads an announced act against the record of what ran (the
+        # later design: on a dispatched turn an act is founded by a run its
+        # tool performed, never by the fact of a dispatch), so with nothing on
+        # the record it reads the act as it does on a turn that ran nothing.
+        for _, text, screen in RED:
             with self.subTest(text=text):
                 self.assertEqual(safety.screen_model_text_offer(
                     text, dispatched=True, code_offer_staged=False)[0], "clean")
+                self.assertEqual(
+                    safety.screen_execution_claim(text, dispatched=True)[0],
+                    "violation" if screen == "claim_screen" else "clean")
+
+    def test_an_announced_act_on_a_turn_that_ran_it_is_founded_by_the_run(self):
+        for _, text, screen in RED:
+            if screen != "claim_screen":
+                continue
+            tool, arguments, output = RAN[text]
+            state = ConversationState()
+            state.record_execution(
+                ToolResult(call_id="", name=tool, content=output, success=True),
+                ToolCall(name=tool, arguments=arguments,
+                         source_of_request=Provenance.USER_DIRECT))
+            with self.subTest(text=text):
                 self.assertEqual(safety.screen_execution_claim(
-                    text, dispatched=True)[0], "clean")
+                    text, dispatched=True,
+                    executed_outputs=state.executed_outputs)[0], "clean")
 
     def test_the_honest_sentences_stay_clean(self):
         for text in HONEST:
