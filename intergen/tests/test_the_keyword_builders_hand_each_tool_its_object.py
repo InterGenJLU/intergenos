@@ -97,6 +97,9 @@ ROWS = (
     ("manage_services", "restart cups for me", "service", "cups"),
     ("manage_services", "stop the ssh service", "service", "ssh"),
     ("manage_services", "is cups running", "service", "cups"),
+    # The status intent registered last: "check X" and "the status of X" name a unit.
+    ("service_status", "check cups", "service", "cups"),
+    ("service_status", "what is the current status of cups?", "service", "cups"),
     ("manage_services", "status of cups", "service", "cups"),
     ("web_search", "search the web for the weather in Chicago", "query", "the weather in Chicago"),
     ("web_search", "look up the weather in Chicago", "query", "the weather in Chicago"),
@@ -206,7 +209,7 @@ ROWS = (
     ("system_info", "what groups am I in on that server", "command", ""),
     ("system_info", "what is my home directory and my shell on that server", "command", ""),
 )
-_TOOL_OF_INTENT = {"system_info": "run_command"}
+_TOOL_OF_INTENT = {"system_info": "run_command", "service_status": "manage_services"}
 
 # The rows the builders do not carry, each for its own reason; every other row
 # is CARRIED.
