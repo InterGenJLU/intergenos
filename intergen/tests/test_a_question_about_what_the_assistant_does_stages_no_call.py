@@ -154,7 +154,7 @@ def _prepare(router, intent, corpus, calls):
                           success=False, executed=False)
     router._tools.execute = mock.Mock(side_effect=record)
     if corpus == "curated":
-        router._howto = mock.Mock()
+        router._howto = mock.Mock(_entries=[_CURATED])
         router._howto.retrieve.return_value = (_CURATED, 0.99)
 
 

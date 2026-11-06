@@ -155,7 +155,7 @@ def _routed_with_a_curated_howto(question, root, lane, locked):
     try:
         router, _registry, _cache, _assemblies = _router(
             case, root / "assistant_actor", capture, lane)
-        router._howto = mock.Mock()
+        router._howto = mock.Mock(_entries=[_CURATED])
         router._howto.retrieve.return_value = (_CURATED, 0.99)
         result = router.route(question)
     finally:
