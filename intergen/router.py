@@ -51,7 +51,8 @@ from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN,
                               WRITE_CONTENT_FIRST, WRITE_TARGET_FIRST,
                               WRITE_THE_FOLLOWING,
-                              another_place_named, names_a_program_context,
+                              another_place_named, names_a_path_object,
+                              names_a_program_context,
                               names_another_account_place,
                               names_another_machine, names_own_account_facts,
                               own_account_arm, without_another_place)
@@ -4509,6 +4510,11 @@ def _names_an_address(words: list[str]) -> bool:
             except ValueError:
                 continue
     return False
+
+
+#: The table-built actions whose tool takes a path: a path-shaped word after
+#: at, in or on is their object (intents.names_a_path_object).
+_TOOLS_TAKING_A_PATH = frozenset({"write_file", "run_command"})
 
 
 def _leading_action_place(text: str, verb: str) -> "tuple[str, int] | None":
@@ -14065,6 +14071,12 @@ class ConversationRouter(RouterInterface):
         if place is not None and place.split()[0] == "of":
             # "Of" completes the action's object ("find the square root of
             # pi"); it never names where the action runs.
+            place = None
+        if (place is not None and tool_name in _TOOLS_TAKING_A_PATH
+                and names_a_path_object(place)):
+            # A path-shaped word after at, in or on is the object of an action
+            # whose tool takes a path ("write hello to a file at notes.txt"),
+            # never where the action runs.
             place = None
         if place is None:
             means = _REMOTE_MEANS_RE.search(user_input)

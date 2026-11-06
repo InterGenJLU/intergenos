@@ -769,6 +769,31 @@ def without_a_local_place(text: str, *, preserve_scope: bool = False) -> str:
     return (text[:found[1]].rstrip() + text[found[2]:]).strip(" ,")
 
 
+_PATH_SHAPED_WORD = re.compile(
+    r"^(?:\"[^\"]+\"|\'[^\']+\'|(?:~|\$HOME|\$\{HOME\})(?:/\S*)?|/\S+|[\w.-]+/\S+"
+    r"|[\w-][\w.-]*\.\w+)[.,!?]*$")
+
+
+def names_a_path_object(phrase: str) -> bool:
+    """True when a closing phrase's first word after its preposition is
+    path-shaped — a relative or absolute path, ~ or $HOME after any of the
+    place prepositions, or a bare file name with an extension after at, in,
+    to or into — so an action whose tool takes a path has its object there,
+    never a place ("write hello to a file at notes.txt" writes notes.txt
+    here; "install nginx at home" and "run uptime on web1.example.com" name
+    a place). A dotted address is never a file name."""
+    words = phrase.split()
+    if len(words) < 2 or words[0].lower() not in ("at", "in", "on", "to", "into"):
+        return False
+    word = words[1]
+    if _is_dotted_address(word.rstrip(".,!?")):
+        return False
+    if _PATH_SHAPED_WORD.match(word) is None:
+        return False
+    bare_name = not word.startswith(("/", "~", "$", "'", '"')) and "/" not in word
+    return not (bare_name and words[0].lower() == "on")
+
+
 def another_place_named(text: str) -> str | None:
     """The closing phrase of `text` when it names a place that is not this
     machine ("on github", "at home", "in a shell script"), or None for a
