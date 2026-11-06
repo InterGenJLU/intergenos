@@ -60,6 +60,8 @@ ANSWER = "Your interface eth0 is up with the address 192.0.2.5."
 INVENTED = ("Your interface eth0 is up. You can also run `pkm frobnicate --all` "
             "to see more.")
 FIXED = "Your interface eth0 is up."
+RETURNED = ("Your network interfaces are what `ip addr` lists; that read did "
+            "not happen this turn.")
 TOOLS_NOTE = "Your tools are available on this reply"
 
 
@@ -195,13 +197,23 @@ class OnTheBusTheRegenerationIsAskedWithTheTurnsTools(_Case):
                          "the answer's own regeneration was offered a tool")
         self.assertEqual(res.text, FIXED)
 
-    def test_a_call_the_gate_refuses_is_told_in_the_codes_words(self):
+    def test_a_call_the_gate_refuses_returns_to_the_question_without_tools(self):
+        # A call the model chose that the gate refuses is not the person's
+        # answer: the refusal goes back to the model as that call's result in
+        # a third request with no tools, and the model's reply to the question
+        # is the answer (the later design; the lane's cell read the refusal
+        # told in the code's words after two requests).
         self.registry.refuse = True
-        res = self.ask(*_reply(OFFER), _call())
+        res = self.ask(*_reply(OFFER), _call(), *_reply(RETURNED))
         self.assertEqual(len(self.registry.calls), 1)
-        self.assertEqual(len(self.requests), 2, "a refused call was synthesized")
-        self.assertEqual(res.answer_linkage.kind, "code")
-        self.assertEqual(res.answer_linkage.renderer, "gate_refusal")
+        self.assertEqual(len(self.requests), 3, "the refusal returned to the model")
+        third = self.requests[2]
+        self.assertNotIn("tools", third)
+        tool, = [m for m in third["messages"] if m["role"] == "tool"]
+        self.assertTrue(tool["content"], tool)
+        self.assertIn("without tools", third["messages"][-1]["content"])
+        self.assertEqual(res.text, RETURNED)
+        self.assertNotEqual(res.answer_linkage.renderer, "gate_refusal")
 
 
 class ARegenerationWithNoToolsOfferedIsAskedAsBefore(_Case):

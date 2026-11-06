@@ -2,6 +2,7 @@
 """A local retry is admitted only when its observed rate fits the response window."""
 from __future__ import annotations
 
+import contextlib
 import json
 from unittest import mock
 
@@ -46,6 +47,9 @@ def exercise(path, *, first_seconds, count=768, routing_seconds=0):
     messages = [Message(role=MessageRole.USER, content='Describe the service configuration.')]
     openings, replies, events = [], [], []
 
+    # The model is faked at the one boundary every request passes, the
+    # interruptible open (a bound turn stop takes its own connection past
+    # urlopen), never at urlopen alone.
     def open_request(request, **kwargs):
         openings.append(json.loads(request.data))
         reply = ModelReply(clock, first_seconds if len(openings) == 1 else 1.0,
@@ -55,7 +59,7 @@ def exercise(path, *, first_seconds, count=768, routing_seconds=0):
         return reply
 
     with mock.patch('intergen.llm.time.monotonic', side_effect=lambda: clock.now), \
-            mock.patch('intergen.llm.urllib.request.urlopen', side_effect=open_request), \
+            mock.patch('intergen.llm._open_model_request', side_effect=open_request), \
             mock.patch('intergen.llm.glass.model_request', return_value='call'), \
             mock.patch('intergen.llm.glass.emit', side_effect=lambda phase, event, **kw: events.append((phase, event, kw))):
         if path == 'chat':
@@ -70,6 +74,7 @@ def exercise(path, *, first_seconds, count=768, routing_seconds=0):
             router._llm = llm
             daemon = InterGenDaemon()
             daemon._router = mock.Mock()
+            daemon._router.serving_turn = contextlib.nullcontext
 
             def route(*args, **kwargs):
                 clock.advance(routing_seconds)
