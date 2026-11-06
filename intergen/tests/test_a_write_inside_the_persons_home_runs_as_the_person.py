@@ -48,6 +48,7 @@ from unittest import mock
 import pytest
 
 from intergen import consent_dialog
+from intergen import dispatch_token
 from intergen import consent_dialog_proto as proto
 from intergen import tool_process
 from intergen import tool_registry as reg_mod
@@ -108,6 +109,14 @@ ROWS = (
      "/usr/local/share/a-note.txt", None, False, ROOT, ADMIN),
     ("the never-list inside the home", "H/.config/intergen/a-note.yml", None,
      False, NONE, NO_CARD),
+    ("InterGen's state tree in the home", "H/.local/state/intergen/a-note.txt",
+     None, False, NONE, NO_CARD),
+    ("InterGen's data tree in the home", "H/.local/share/intergen/a-note.txt",
+     None, False, NONE, NO_CARD),
+    ("InterGen's cache tree in the home", "H/.cache/intergen/a-note.txt", None,
+     False, NONE, NO_CARD),
+    ("InterGen's state tree where XDG_STATE_HOME puts it",
+     "H/xdg/state/intergen/a-note.txt", None, False, NONE, NO_CARD),
     ("the never-list outside the home", "/etc/sudoers.d/a-note", None, False,
      NONE, NO_CARD),
     ("a zone the assistant never writes", "/etc/pam.d/a-rule", None, False,
@@ -185,15 +194,22 @@ def _no_model_and_no_root(registry, cell, *, manager_refuses=False):
 
 class _Home(unittest.TestCase):
     """A scratch home holding the install's two credential files (the launcher
-    masks them and refuses a start without them), the tree's signed manifest
-    loaded as the never-list."""
+    masks them and refuses a start without them), its XDG data, state and cache
+    homes inside it, the tree's signed manifest loaded as the never-list."""
 
     def setUp(self):
-        self._dir = tempfile.TemporaryDirectory(prefix="h-")
+        # A directory the tool's service can see: a home below /tmp would be the
+        # service's own private /tmp, where a per-user tree is made but not held
+        # (tool_process.held_state_trees).
+        self._dir = fixture.visible_directory("h-")
         self.addCleanup(self._dir.cleanup)
         self.home = Path(self._dir.name).resolve()
         fixture.write_fake_credentials(self.home)
-        for patcher in (mock.patch.dict(os.environ, {"HOME": str(self.home)}),
+        bases = {"HOME": str(self.home)}
+        bases.update({variable: str(self.home / "xdg" / name) for variable, name
+                      in (("XDG_DATA_HOME", "data"), ("XDG_STATE_HOME", "state"),
+                          ("XDG_CACHE_HOME", "cache"))})
+        for patcher in (mock.patch.dict(os.environ, bases),
                         fixture.install_lives_in(self.home),
                         fixture.unit_search_path_is(self.home / "no-units")):
             patcher.start()
@@ -236,16 +252,20 @@ class _Home(unittest.TestCase):
             path.symlink_to(self.home / "an-old-note.txt")
         elif how == "link-out":
             path.symlink_to("/etc/a-tool.conf")
+        elif how == "link-tmp":
+            path.symlink_to("/tmp/a-note-of-the-table.txt")
 
     def run_cell(self, target, *, create_dirs=False, page_read=False,
-                 surface=SURFACES[0], manager_refuses=False, at_the_card=None):
+                 surface=SURFACES[0], manager_refuses=False, at_the_card=None,
+                 arguments=None):
         router = _fresh()
         registry = router._tools
         cell = _Cell()
         tracker = IngressTracker()
         if page_read:
             tracker.record_tool_call("web_search")
-        arguments = {"path": target, "content": CONTENT}
+        arguments = (dict(arguments) if arguments is not None
+                     else {"path": target, "content": CONTENT})
         if create_dirs:
             arguments["create_dirs"] = True
         call = ToolCall(name="write_file", arguments=arguments,
@@ -405,6 +425,83 @@ class ThePersonsFileIsTheirsWithTodaysModes(_Home):
         self.assertNotIn(CONTENT.strip(), launched,
                          "the content is on the service's command line")
         self.assertIn("--property=UMask=0077", cell.services[0])
+
+
+class ThePersonsServiceHoldsInterGensOwnTrees(_Home):
+
+    def test_every_state_tree_is_held_read_only_in_the_service(self):
+        target = self.target("H/a-note.txt")
+        process, _card, cell, result = self.run_cell(target)
+        self.assertEqual(process, PERSON)
+        self.assertTrue(result.success, result.content)
+        named = {argument[len("--property=ReadOnlyPaths="):].strip('"')
+                 for argument in cell.services[0]
+                 if argument.startswith("--property=ReadOnlyPaths=")}
+        trees = dispatch_token.install_owner_state_roots()
+        self.assertIn(self.home / ".local" / "state" / "intergen", trees)
+        self.assertIn(self.home / "xdg" / "state" / "intergen", trees)
+        for tree in trees:
+            with self.subTest(tree=str(tree)):
+                self.assertTrue(tree.is_dir(), "the tree is present")
+                self.assertIn(str(tree), named,
+                              "the tree is held without the leading '-'")
+
+
+class InTheAssistantsOwnTmp(_Home):
+    """Under the daemon's unit /tmp and /var/tmp are the assistant's own
+    (PrivateTmp=yes): a write naming either, or a link in the home that leads
+    into one, is refused before any card in the private /tmp's own words, and
+    made neither as the person nor as root."""
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(tool_process, "private_tmp_directories",
+                                    lambda mountinfo=None: ("/tmp", "/var/tmp"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_every_tmp_target_is_refused_before_any_card(self):
+        for spelled, how in (("/tmp/a-note-of-the-table.txt", None),
+                             ("/var/tmp/a-note-of-the-table.txt", None),
+                             ("H/d-link", "link-tmp")):
+            for provenance, page_read in PROVENANCES:
+                for surface in SURFACES:
+                    with self.subTest(target=spelled, provenance=provenance,
+                                      surface=surface):
+                        target = self.target(spelled)
+                        self.prepare(target, how)
+                        try:
+                            process, card, _cell, result = self.run_cell(
+                                target, page_read=page_read, surface=surface)
+                        finally:
+                            if os.path.islink(target):
+                                os.unlink(target)
+                        self.assertEqual((process, card), (NONE, NO_CARD))
+                        self.assertFalse(result.executed)
+                        self.assertEqual(result.outcome, "private_tmp")
+                        self.assertEqual(result.refusal,
+                                         tool_process.PRIVATE_TMP_WORDS)
+
+
+class TheWriteToPathAskInTheHomeRunsAsThePerson(_Home):
+
+    def test_the_builders_home_write_is_made_in_the_persons_process(self):
+        from intergen.tests.test_a_write_to_path_ask_reaches_the_write_tool \
+            import _built
+        arguments = _built("write the word hello to the file notes.txt")
+        self.assertEqual(arguments, {"path": "~/notes.txt", "content": "hello"})
+        target = self.home / "notes.txt"
+        for surface in SURFACES:
+            with self.subTest(surface=surface):
+                process, card, _cell, result = self.run_cell(
+                    str(target), surface=surface, arguments=arguments)
+                self.assertEqual((process, card), (PERSON, PLAIN))
+                self.assertTrue(result.success, result.content)
+                st = os.lstat(target)
+                self.assertEqual((st.st_uid, stat.S_IMODE(st.st_mode)),
+                                 (os.getuid(), 0o600))
+                self.assertEqual(target.read_text(), "hello")
+                target.unlink()
 
 
 class ARefusalInThePersonsProcessIsNeverRetriedAsRoot(_Home):

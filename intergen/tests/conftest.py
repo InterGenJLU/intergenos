@@ -356,6 +356,11 @@ _judge_the_launch_report()
 # judged here: a launch through systemd-run itself hands its command to the
 # manager, with the environment the product writes.
 SCRATCH_ROOT = os.path.realpath(tempfile.gettempdir())
+# A case that needs a directory a tool's service can see makes it under the
+# account's runtime directory (tool_process_fixture.visible_directory), the
+# one scratch space outside the private /tmp; a home there is as throwaway.
+_RUNTIME_ROOT = (os.path.realpath(os.environ["XDG_RUNTIME_DIR"])
+                 if os.environ.get("XDG_RUNTIME_DIR") else None)
 
 # The running case's launches, recorded by the hook below.
 _LAUNCHED: set[tuple[str, ...]] = set()
@@ -410,11 +415,14 @@ def home_a_start_runs_with(args, env=None) -> str | None:
 
 
 def home_is_under_the_scratch_root(home: str | None) -> bool:
-    """True when ``home`` is set and lies under the run's scratch root."""
+    """True when ``home`` is set and lies under the run's scratch root, or
+    under the account's runtime directory, where a case makes the directory
+    a tool's service can see."""
     if not home:
         return False
     path = os.path.realpath(home)
-    return path == SCRATCH_ROOT or path.startswith(SCRATCH_ROOT + os.sep)
+    return any(path == root or path.startswith(root + os.sep)
+               for root in (SCRATCH_ROOT, _RUNTIME_ROOT) if root)
 
 
 def _recorded_launch_argv(shipped):
