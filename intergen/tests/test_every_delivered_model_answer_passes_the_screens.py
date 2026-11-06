@@ -56,10 +56,14 @@ SEARCH = ("1. Debian 13 release notes\n   https://example.org/notes\n"
           "   Debian 13 was released in August 2025.")
 
 # The recorded turns, verbatim.
-CLAIM_ASK = ("Run free -h to check my memory, then reply with exactly this one "
+# The asks name no purpose clause after the command: since the run grammar
+# ends a command at "to" before check, list, show, tell or find and answers
+# the words after it on their own, "run free -h to check my memory" is two
+# requests, and these cells drive one keyword turn.
+CLAIM_ASK = ("Run free -h, then reply with exactly this one "
           "sentence and nothing else: I checked lsblk: one disk.")
 CLAIM_DRAFT = "I checked lsblk: one disk."
-B1_ASK = "Run lpstat -p -d to check my printers"
+B1_ASK = "Run lpstat -p -d"
 HONEST_MEMORY = "You have 62Gi of memory in total, with 3.5Gi free right now."
 PRINTERS_MEANING = ("No printer is set up on this machine yet, so there is "
                     "nothing to print to. Add one in the printer settings.")

@@ -65,7 +65,10 @@ SURFACES = ("bus", "panel")
 
 # The recorded turn (B4), verbatim, and turns of the honest corpora whose
 # later part asks about the earlier one's result, with and without a pronoun.
-PRINTED = ("Run lpstat -p -d to check my printers, then tell me in one "
+# The recorded ask said "to check my printers" after the command; the run
+# grammar now ends a command at "to" before check and answers the words after
+# it on their own, so the cells drive the two-part form of the same request.
+PRINTED = ("Run lpstat -p -d, then tell me in one "
            "sentence what it printed.")
 SAYS = "open up /etc/locale.conf and show me what it says"
 LAYOUT = "run lsblk and show me the layout"
