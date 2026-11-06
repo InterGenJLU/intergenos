@@ -254,6 +254,81 @@ class EverySurfaceTellsTheSameSentence(_Policy):
         self._check(page_read=True)
 
 
+def _command_call(command: str, provenance=D) -> ToolCall:
+    return ToolCall(name="run_command", arguments={"command": command},
+                    source_of_request=provenance)
+
+
+def _streamed_call(call: ToolCall, *, page_read=False) -> str:
+    router = _fresh()
+    server = WebServer(router=router, llm=_OneCallLLM(call),
+                       tools=router._tools, governance=None)
+    ctx = ConnectionContext(client_id="c1", source_interface="web",
+                            ws=_RecordingWS(),
+                            conversation=router.new_conversation())
+    if page_read:
+        ctx.conversation.ingress_tracker.record_tool_call("web_search")
+    with _nothing_runs(router):
+        asyncio.run(server._stream_llm_response(
+            ctx, "turn1", ASK,
+            RouteResult(text="", source="llm_tools", handled=False)))
+    return "".join(m.get("token", "") for m in ctx.ws.sent
+                   if m.get("type") == "stream_token")
+
+
+class RunCommandsClassifierTellsTheSameSentence(_Policy):
+    """run_command's classifier asks the never-list of every path a command
+    changes: the first such path it finds is told in write_file's sentence."""
+    FORMS = ("rm {}", "truncate -s 0 {}", "chmod 0777 {}", "cp /dev/null {}")
+
+    def _check(self, page_read):
+        for category, rule, entry, probe in ROWS:
+            where = (_where_for_a_page(rule, entry) if page_read
+                     else _resolved(probe))
+            expected = _sentence(where, category,
+                                 "" if page_read else _resolved(probe))
+            for form in self.FORMS:
+                command = form.format(probe)
+                with self.subTest(command=command, surface="the tool route"):
+                    result, _d = _route([_command_call(command)], "allow_once",
+                                        page_read=page_read)
+                    self.assertTold(result.text, expected)
+                with self.subTest(command=command, surface="the keyword path"):
+                    told, record = _recorded(_keyword, "run_command",
+                                             {"command": command}, D,
+                                             page_read=page_read)
+                    self.assertTold(told, expected, record)
+                with self.subTest(command=command, surface="the panel"):
+                    told, record = _recorded(_panel, "run_command",
+                                             {"command": command}, D,
+                                             page_read=page_read)
+                    self.assertTold(told, expected, record)
+                with self.subTest(command=command, surface="the panel's stream"):
+                    self.assertTold(_streamed_call(_command_call(command),
+                                                   page_read=page_read),
+                                    expected)
+
+    def test_the_persons_own_ask(self):
+        self._check(page_read=False)
+
+    def test_after_a_page_was_read(self):
+        self._check(page_read=True)
+
+    def test_a_tree_is_told_the_location_it_holds(self):
+        # The entry itself, from a page: the list's entry, as for a file.
+        told, record = _recorded(_panel, "run_command",
+                                 {"command": "rm -r /etc/sudoers.d"}, D,
+                                 page_read=True)
+        self.assertTold(told, _sentence("anything in /etc/sudoers.d/",
+                                        "identity_auth_privilege"), record)
+        # A tree that holds entries: the first location it holds, the list's
+        # own words whoever asked.
+        told, record = _recorded(_panel, "run_command",
+                                 {"command": "rm -r /etc"}, D, page_read=True)
+        self.assertTold(told, _sentence("/etc/group",
+                                        "identity_auth_privilege"), record)
+
+
 class TheFloorIsToldTheSameWithTheManifestAbsent(_Policy):
     manifest_loaded = False
     FLOOR = (

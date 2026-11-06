@@ -132,15 +132,6 @@ _REFUSAL = (
 
 # The same refusal for InterGen's own files in the person's home, which are
 # theirs to change without administrator rights.
-_OWN_STATE_REFUSAL = (
-    "I won't change my own files — my settings, what I remember, my record of "
-    "what I did and the guards I run under — so I can't be talked into "
-    "weakening myself or rewriting my own record. They're your files, so you "
-    "can change or remove them yourself if you mean to; I just won't be the "
-    "one to touch them."
-)
-
-
 # A Z3 location by the never-list category whose reason a refusal of it gives.
 _Z3_CATEGORY: dict[str, str] = {
     **{entry: "identity_auth_privilege" for entry in (
@@ -171,11 +162,12 @@ def _z3_write_refusal(path: str, own_ask: bool) -> str:
     if words:
         return words
     p = _resolve(path)
-    entry = next(pref for pref in _Z3_PREFIXES
-                 if p == pref or p.startswith(pref.rstrip("/") + "/"))
-    where = p if own_ask or p == entry else f"anything in {entry}/"
+    entry = next((pref for pref in _Z3_PREFIXES
+                  if p == pref or p.startswith(pref.rstrip("/") + "/")), None)
+    where = (p if own_ask or p == entry else
+             f"anything in {entry}/" if entry else "that file")
     sentence = (f"I won't change {where}: "
-                f"{write_file.NEVER_LIST_REASONS[_Z3_CATEGORY[entry]]}.")
+                f"{write_file.NEVER_LIST_REASONS[_Z3_CATEGORY.get(entry, 'system_ai')]}.")
     return f"{sentence} {write_file._remedy(p)}" if own_ask else sentence
 
 
@@ -199,9 +191,7 @@ def forbidden_reason(tool_name: str, arguments: dict,
         return _REFUSAL
     if tool_name == "write_file":
         target = args.get("path", "")
-        if is_own_state_target(target):
-            return _OWN_STATE_REFUSAL
-        if is_z3_write_target(target):
+        if is_own_state_target(target) or is_z3_write_target(target):
             return _z3_write_refusal(target, own_ask)
         return None
     if tool_name == "manage_services":

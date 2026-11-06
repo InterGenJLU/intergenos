@@ -1363,8 +1363,17 @@ def _names_a_protected_path(base_cmd: str, command: str) -> bool:
     own trees) or a Z3 target, named directly, through a redirection, or as a
     tree that holds one. A path that cannot be resolved counts as one (fail
     closed, the never-list's default on ambiguity)."""
+    return _first_protected_path(base_cmd, command) is not None
+
+
+def _first_protected_path(base_cmd: str,
+                          command: str) -> tuple[str | None, str | None] | None:
+    """(the path as the command names it, resolved or None) for the first path
+    _names_a_protected_path finds; for a tree, (None, the protected location
+    it holds: the list's own words, never the command's); None when there is
+    none."""
     if base_cmd not in _PATH_WRITERS and ">" not in command:
-        return False
+        return None
     from intergen import dispatch_token, zones
     from intergen.tools import write_file
     try:
@@ -1388,14 +1397,50 @@ def _names_a_protected_path(base_cmd: str, command: str) -> bool:
         path = resolved(target)
         if (path is None or write_file.never_written(Path(path))
                 or zones.is_z3_write_target(path)):
-            return True
+            return target, path
     if trees:
         locations = write_file.refused_locations() + zones.z3_prefixes()
         for tree in filter(None, trees):
             path = resolved(tree)
-            if path is None or any(_tree_holds(path, loc) for loc in locations):
-                return True
-    return False
+            if path is None:
+                return tree, None
+            held = next((loc for loc in locations if _tree_holds(path, loc)), None)
+            if held is not None:
+                return None, held
+    return None
+
+
+def protected_path_refusal(command: str, *, own_ask: bool) -> str | None:
+    """The one sentence a command refused for a path InterGen never changes is
+    told in, as write_file's never-list words it: the first such path the
+    classifier finds (the path for the person's own ask, the list's entry for
+    any other call; a location a tree holds is the list's own) and the list's
+    reason. None when no segment names one, or when the classifier blocks the
+    command for its pattern or its name first."""
+    from intergen import zones
+    from intergen.tools import write_file
+    # A block the classifier makes by a pattern or by a command's own name is
+    # told in the classifier's line (get_blocked_response), as before.
+    if any(pattern.search(command.strip()) for pattern in _BLOCKED_PATTERNS):
+        return None
+    for segment, _piped in _split_shell(command):
+        parts = segment.split()
+        if not parts:
+            continue
+        if os.path.basename(parts[0]) in _BLOCKED_COMMANDS:
+            return None
+        found = _first_protected_path(os.path.basename(parts[0]), segment)
+        if found is None:
+            continue
+        text, path = found
+        if path is None:
+            where = text if own_ask else "that path"
+            return f"I won't change {where}: {write_file._UNRESOLVABLE_REASON}."
+        return (write_file.never_list_refusal(Path(path.rstrip("/") or path),
+                                              own_ask=own_ask,
+                                              name_the_path=text is None)
+                or zones._z3_write_refusal(path, own_ask))
+    return None
 
 
 def _split_shell(command: str) -> list[tuple[str, bool]]:

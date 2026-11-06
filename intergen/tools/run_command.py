@@ -28,7 +28,7 @@ from typing import Any
 from intergen import tool_process
 from intergen.interfaces.tool import BaseTool
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
-from intergen.safety import classify_command, default_in_private_tmp, names_private_tmp
+from intergen.safety import classify_command, default_in_private_tmp, names_private_tmp, protected_path_refusal
 
 log = logging.getLogger(__name__)
 
@@ -158,6 +158,13 @@ class RunCommandTool(BaseTool):
             safety_tier=SafetyTier.CONFIRM,  # default; overridden by classify_safety
         )
 
+    def blocked_refusal(self, arguments: dict[str, Any],
+                        provenance: str = "") -> str | None:
+        """The never-list's sentence for a command its classifier refuses for a
+        path InterGen never changes: the first such path, and why."""
+        return protected_path_refusal(str(arguments.get("command", "")),
+                                      own_ask=provenance == "user_direct")
+
     def classify_safety(self, arguments: dict[str, Any]) -> SafetyTier:
         """Classify command safety tier.
 
@@ -211,6 +218,7 @@ class RunCommandTool(BaseTool):
                 blocked=True,
                 # Nothing ran: the classifier refused it before any process.
                 executed=False,
+                refusal=protected_path_refusal(command, own_ask=True) or "",
             )
 
         # M8-1 leg 0 — the executor no longer speaks shell. Decline any input

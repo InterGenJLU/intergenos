@@ -260,14 +260,19 @@ _YOUR_MACHINE = ("It's your machine, so you can do this yourself with "
 
 
 def _remedy(path: Path) -> str:
-    """_YOUR_FILES for a path in the install owner's home, else _YOUR_MACHINE."""
+    """_YOUR_FILES for a path in the install owner's home or in the per-user
+    trees InterGen keeps its state in, else _YOUR_MACHINE."""
     try:
         home = dispatch_token.expanduser_for_install_owner("~").resolve()
     except (dispatch_token.InstallOwnerUnresolved, OSError, RuntimeError,
             ValueError):
         return _YOUR_MACHINE
     path = Path(path)
-    return _YOUR_FILES if path == home or home in path.parents else _YOUR_MACHINE
+    if path == home or home in path.parents or any(
+            str(path) == prefix.rstrip("/") or str(path).startswith(prefix)
+            for prefix in _state_root_prefixes()):
+        return _YOUR_FILES
+    return _YOUR_MACHINE
 
 # The floor's entries by the manifest category that holds them.
 _FLOOR_CATEGORY = {
@@ -320,7 +325,8 @@ def _never_written(path: Path) -> tuple[str, str, str] | None:
     return None
 
 
-def never_list_refusal(path: Path, *, own_ask: bool) -> str | None:
+def never_list_refusal(path: Path, *, own_ask: bool,
+                       name_the_path: bool = False) -> str | None:
     """The one sentence a refused write is told in, or None when write_file
     would write `path` (RESOLVED): where, and the list's reason for it. The
     path is named for the person's own ask, with what they can still do; for
@@ -331,10 +337,10 @@ def never_list_refusal(path: Path, *, own_ask: bool) -> str | None:
         return None
     category, rule, entry = found
     if category == "(unresolvable)":
-        where = str(path) if own_ask else "that path"
+        where = str(path) if own_ask or name_the_path else "that path"
         reason = _UNRESOLVABLE_REASON
     else:
-        where = (str(path) if own_ask or rule == "exact" else
+        where = (str(path) if own_ask or name_the_path or rule == "exact" else
                  f"anything in {entry}" if rule == "prefix" else
                  f"a file matching {entry}")
         reason = NEVER_LIST_REASONS.get(category, _LIST_CLASS_REASON)
