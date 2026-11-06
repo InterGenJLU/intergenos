@@ -118,7 +118,7 @@ class RegeneratedAnswerFitTests(unittest.TestCase):
             "_regenerate_with_capability_grounding", "forge frobnicate",
             "How do I get help with forge?", answer), answer)
 
-    def test_initial_howto_drafts_use_fit_without_changing_other_question_kinds(self):
+    def test_an_initial_unrelated_draft_does_not_prove_an_operation_mismatch(self):
         for question, correct, _ in CASES:
             r = self.router
             r._current_query_type = r._classify_query_type(question)
@@ -127,9 +127,8 @@ class RegeneratedAnswerFitTests(unittest.TestCase):
                 local=True, tokens_prompt=0, tokens_completion=0))
             answer, _ = r._screen_model_answer("Bananas are yellow.",
                 _turn(user=question), source="llm_freeform", fallbacks=[])
-            procedural = question in (HOWTO, "How do I install Firefox?")
-            self.assertEqual(answer, correct if procedural else "Bananas are yellow.")
-            self.assertEqual(r._llm.chat.call_count, int(procedural))
+            self.assertEqual(answer, "Bananas are yellow.")
+            r._llm.chat.assert_not_called()
 
     def test_other_named_state_readings_keep_their_subject(self):
         for question, answer in (

@@ -1810,6 +1810,23 @@ def _request_fit_parts(question: str) -> "tuple[list[tuple[str, ...]], list[tupl
     parts = _request_fit_parts_from_readers(question)
     if parts is None:
         return None
+    if not parts[1]:
+        return None
+    if any(not group or set(group) <= _SUBJECT_STOPWORDS for group in parts[0]):
+        parts = ([], parts[1])
+
+    def operation_names(verb):
+        if verb in {"find", "inspect", "see", "check"}:
+            return (*_REQUEST_FIT_OPERATION_WORDS["read"], "find", "inspect", "see")
+        if verb in _REQUEST_FIT_OPERATION_WORDS:
+            return _REQUEST_FIT_OPERATION_WORDS[verb]
+        return next((_REQUEST_FIT_OPERATION_WORDS[key]
+                     for key in ("run", "install", "remove", "update", "open",
+                                 "change", "help", "read")
+                     if verb in _REQUEST_FIT_OPERATION_WORDS[key]), (verb,))
+
+    parts = (parts[0], [operation_names(group[0]) if len(group) == 1 else group
+                       for group in parts[1]])
     clauses = re.split(r"[.!?](?:\s+|$)", question or "")
     query = ". ".join(c.strip() for c in clauses
                       if c.strip() and not _REQUEST_FIT_FORMAT_RE.match(c.strip()))
@@ -1824,6 +1841,10 @@ def _request_fit_parts(question: str) -> "tuple[list[tuple[str, ...]], list[tupl
         if procedure or (frame == "free up" and body):
             verb = "free" if frame == "free up" else procedure.group(1).casefold()
             verb = _PKM_ACTION_OF_VERB.get(verb, verb)
+            # A state adjective after "stay" does not name a procedure or
+            # an object. Its semantic paraphrase keeps the retrieval decision.
+            if verb == "stay":
+                return None
             # Reducing memory is not reading its usage. Preserve the original
             # object and its aliases; a state noun must not replace the act.
             # Invocation and read wrappers keep their existing operation.
@@ -1831,7 +1852,7 @@ def _request_fit_parts(question: str) -> "tuple[list[tuple[str, ...]], list[tupl
                 ("use", "run", "execute", "get", "make", "check", "see",
                  "show", "find", "print", *_REQUEST_FIT_OPERATION_WORDS["read"])))
             if verb not in _SUBJECT_STOPWORDS and not _request_fit_words(verb) & wrappers:
-                operations = [_REQUEST_FIT_OPERATION_WORDS.get(verb, (verb,))]
+                operations = [operation_names(verb)]
                 operations.extend(group for group in parts[1]
                                   if group == _REQUEST_FIT_OPERATION_WORDS["interaction"])
                 return parts[0], operations
@@ -11988,6 +12009,44 @@ class ConversationRouter(RouterInterface):
         if self._regeneration_answers_request(draft, messages):
             glass.emit("decision", "request_fit", detail={
                 "verdict": "clean", "source": source})
+            return draft
+        # Absence of a literal word is not evidence of a different procedure.
+        # Ask for a correction only when both readings name the same object
+        # and the draft supplies an operation outside the requested groups.
+        # This leaves an unresolved referent, a subject-only description and
+        # an unrecognized paraphrase with the existing delivery path.
+        asked = _request_fit_parts(question)
+        answered = _request_fit_parts(draft)
+        same_object = (asked is not None and answered is not None
+                       and bool(asked[0]) and bool(answered[0])
+                       and all(any(set(names) & set(other) for other in answered[0])
+                               for names in asked[0]))
+
+        def operation_kind(names):
+            for kind, group in _REQUEST_FIT_OPERATION_WORDS.items():
+                if tuple(names) == group:
+                    return kind
+            if tuple(names) == (*_REQUEST_FIT_OPERATION_WORDS["read"], "find", "inspect", "see"):
+                return "read"
+            return tuple(sorted(_request_fit_words(" ".join(names))))
+
+        draft_words = _request_fit_words(draft)
+
+        def names_an_operation(names):
+            words = ("read reading check measure show list display"
+                     if operation_kind(names) in {"usage", "read"}
+                     else " ".join(names))
+            return bool(draft_words & _request_fit_words(words))
+
+        different_operation = (same_object and any(
+            names_an_operation(names)
+            and operation_kind(names) not in {operation_kind(wanted) for wanted in asked[1]}
+            and not (operation_kind(names) == "run"
+                     and any(operation_kind(wanted) in {"read", "usage"} for wanted in asked[1]))
+            for names in answered[1]))
+        if not different_operation:
+            glass.emit("decision", "request_fit", detail={
+                "verdict": "abstained", "source": source})
             return draft
         corrective = Message(role=MessageRole.USER, content=(
             "The draft did not address the object and operation in the user's "

@@ -14,15 +14,13 @@ CASES = (
      "I couldn't verify a command for running Forge without questions."),
     ("How do I remove Firefox?", "Install Firefox with `pkm install firefox`.",
      "Remove Firefox with `pkm remove firefox`."),
-    ("How do I configure nginx?", "Nginx is a web server.",
+    ("How do I configure nginx?", "Restart nginx with `systemctl restart nginx`.",
      "Configure nginx through its configuration file."),
-    ("How do I update Firefox?", "Firefox is a browser.",
+    ("How do I update Firefox?", "Remove Firefox with `pkm remove firefox`.",
      "Update Firefox with the package manager."),
-    ("How do I restart nginx?", "Nginx is a web server.",
+    ("How do I restart nginx?", "Stop nginx with `systemctl stop nginx`.",
      "Restart nginx with `systemctl restart nginx`."),
     ("How do I reduce memory usage?", "Memory usage needs a reading.",
-     "Reduce memory usage by closing unused applications."),
-    ("How do I reduce memory usage?", "Reduce disk usage by removing unused files.",
      "Reduce memory usage by closing unused applications."),
     ("Free up RAM", "Memory usage needs a reading.",
      "Free memory by closing unused applications."),
@@ -110,6 +108,22 @@ class InitialProcedureFitTests(unittest.TestCase):
                     r._llm.chat = mock.Mock(side_effect=AssertionError("no regeneration"))
                     self.assertEqual(deliver(r, surface, question, "Bananas are yellow."),
                                      "Bananas are yellow.")
+
+    def test_an_unread_pair_does_not_assert_an_operation_mismatch(self):
+        cases = (
+            ("How do I configure nginx?", "Nginx is a web server."),
+            ("How do I update Firefox?", "Firefox is a browser."),
+            ("How do I reduce memory usage?", "Reduce disk usage by removing unused files."),
+            ("How do you work?", "I route questions through several stages."),
+            ("How do I fix that?", "That error means no printer is set up yet."),
+            ("How do I update my system?", "I don't have documentation for that."),
+        )
+        for question, answer in cases:
+            for surface in ("console", "browser"):
+                with self.subTest(question=question, surface=surface):
+                    self.router._llm.chat = mock.Mock(side_effect=AssertionError("no regeneration"))
+                    self.assertEqual(deliver(self.router, surface, question, answer), answer)
+                    self.router._llm.chat.assert_not_called()
 
     def test_the_browser_records_why_the_kept_answer_changed(self):
         r = self.router
