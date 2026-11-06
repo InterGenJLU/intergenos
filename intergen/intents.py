@@ -724,11 +724,15 @@ def _place_phrase(text: str) -> tuple[str, int, int] | None:
             return None
         if words[start] == "of":
             # Keep a place's internal 'of': the isle of man, the united states
-            # of america. A question's own 'of' remains part of its subject.
+            # of america. A question's own 'of' remains part of its subject
+            # ("the status of nginx", "the uptime of sshd.service") unless the
+            # words after it name another machine, service or site.
             outer = next((i for i in range(start - 1, max(len(words) - 8, -1), -1)
                           if words[i] in ("in", "at", "on")), None)
             if outer is not None:
                 start = outer
+            elif not names_another_account_place(" ".join(words[start:])):
+                return None
         phrase = words[start + 1:]
         if not phrase or any(w in _NOT_IN_A_PLACE_PHRASE for w in phrase):
             return None

@@ -424,8 +424,11 @@ class WhatIsNotAStatusQuestionAboutAUnitIsLeftAsItWas(_Case):
 
     def test_non_unit_checks_use_their_own_readers(self) -> None:
         for request, tools in (("check disk", ["run_command"]),
-                               ("check if docker is installed", ["manage_packages"]),
-                               ("check /etc/hostname", ["run_command"])):
+                               # An installed check is answered in code from
+                               # pkm's own record, with no dispatch; a check
+                               # of a file is the file reader's.
+                               ("check if docker is installed", []),
+                               ("check /etc/hostname", ["analyze_file"])):
             with self.subTest(request=request):
                 self._turn(request)
                 self.assertEqual([name for name, _a in self.dispatched], tools)
