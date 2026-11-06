@@ -1262,7 +1262,7 @@ _REDIRECTION_TARGET = re.compile(r"(?:\d+|&)?(?:>>?\|?|<>)\s*(?!&)([^\s<>|&;]+)"
 _FIND_GLOBAL_OPTIONS = frozenset({"-H", "-L", "-P"})
 
 
-def _options_and_operands(args: list[str], short_values: str,
+def _gnu_operands_and_options(args: list[str], short_values: str,
                           long_values: frozenset[str]):
     """Split GNU-style arguments into operands and options (each option's values).
 
@@ -1304,7 +1304,7 @@ def _write_targets(base_cmd: str, args: list[str]) -> tuple[list[str], list[str]
     """The paths a state-changing command changes, and the trees it acts on whole
     (removed, moved or re-permissioned with everything inside them)."""
     short, long_ = _VALUE_OPTIONS.get(base_cmd, ("", frozenset()))
-    operands, options = _options_and_operands(args, short, long_)
+    operands, options = _gnu_operands_and_options(args, short, long_)
     recursive = bool({"-r", "-R", "--recursive"} & options.keys())
     if base_cmd in _OPERAND_WRITERS:
         return operands, (operands if base_cmd == "rm" and recursive else [])
@@ -1345,7 +1345,7 @@ def _write_targets(base_cmd: str, args: list[str]) -> tuple[list[str], list[str]
     return targets, []
 
 
-def _holds(tree: str, location: str) -> bool:
+def _tree_holds(tree: str, location: str) -> bool:
     """Whether the resolved `tree` is a protected location or a directory above
     one (a glob counts from the directory its pattern starts in)."""
     for at, character in enumerate(location):
@@ -1393,7 +1393,7 @@ def _names_a_protected_path(base_cmd: str, command: str) -> bool:
         locations = write_file.refused_locations() + zones.z3_prefixes()
         for tree in filter(None, trees):
             path = resolved(tree)
-            if path is None or any(_holds(path, loc) for loc in locations):
+            if path is None or any(_tree_holds(path, loc) for loc in locations):
                 return True
     return False
 
