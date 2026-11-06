@@ -28,6 +28,7 @@ def test_the_question_teaches_the_commands_privilege(question):
 
 def test_the_script_itself_still_has_its_own_how_to():
     router = _router(locked=True)
-    result = router.route("how do I loop in a shell script?")
+    # An operation the how-to names (running the script), so it is served.
+    result = router.route("how do I run a shell script?")
     assert result.source == "explain", result
     assert "chmod +x ./script.sh" in result.text

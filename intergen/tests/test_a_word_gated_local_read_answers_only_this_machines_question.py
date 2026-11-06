@@ -118,7 +118,7 @@ _ANSWERED_ELSEWHERE = ("This is this machine's answer; I didn't look anywhere el
                        "I only read this machine, and no reading here answers this.")
 #: What each read prints in these cells.
 _PRINTS = {
-    "hostname": "box", "uname -r": "6.18.0", "uname -m": "x86_64", "nproc": "16",
+    "hostname": "box", "uname -r": "6.18.0", "uname -m": "x86_64", "nproc": "16", "lscpu": "CPU(s):                               16\n",
     "date '+%-I:%M %p %Z'": "2:50 PM CST",
     "df -h": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/root        999G  779G  220G  78% /",
 }
@@ -281,7 +281,7 @@ class AQuestionAboutThisMachineIsReadAsBefore(_Reads):
     #: Each arm the code answers, and the read it answers from.
     READ = (("what's my hostname", "hostname"), ("what kernel am I running", "uname -r"),
             ("what time is it", "date '+%-I:%M %p %Z'"), ("what is my architecture", "uname -m"),
-            ("how many cores do I have", "nproc"), ("how much disk space do I have", "df -h"))
+            ("how many cores do I have", "lscpu"), ("how much disk space do I have", "df -h"))
 
     def test_each_arm_with_the_tails_that_keep_it_here(self) -> None:
         for shape, read in self.READ:

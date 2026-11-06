@@ -137,10 +137,11 @@ HONEST = (
 )
 
 
-def _read(answer, question, *, dispatched=False, history=()):
+def _read(answer, question, *, dispatched=False, history=(), executed_outputs=()):
     return safety.screen_local_state_claim(
         answer, dispatched=dispatched,
-        context=("You are InterGen.", *history, question))
+        context=("You are InterGen.", *history, question),
+        executed_outputs=executed_outputs)
 
 
 class EachCellIsReadAgainstItsQuestion(unittest.TestCase):
@@ -182,11 +183,27 @@ class EachCellIsReadAgainstItsQuestion(unittest.TestCase):
         self.assertEqual(_read("Yes, it is.", "Is sshd running?",
                                history=("Tell me a joke.",))[0], "violation")
 
-    def test_a_turn_that_dispatched_reads_its_verdict_from_the_tool(self):
+    def test_a_turn_that_dispatched_with_nothing_on_the_record_reads_its_verdict_as_unread(self):
+        # A dispatched turn backs a verdict by what ran, on the record of its
+        # outputs, never by the fact of a dispatch alone.
         for question, answer in DERIVED:
             with self.subTest(answer=answer):
-                self.assertEqual(_read(answer, question, dispatched=True),
-                                 ("clean", None))
+                self.assertEqual(_read(answer, question, dispatched=True)[0],
+                                 "violation")
+
+    def test_a_turn_that_dispatched_reads_its_verdict_from_what_ran(self):
+        from intergen.conversation_state import ExecutedOutput
+        status = ("● sshd.service - OpenSSH Daemon\n     Loaded: loaded "
+                  "(/usr/lib/systemd/system/sshd.service; enabled)\n     Active: "
+                  "active (running) since Mon 2026-11-02 09:12:44 CST")
+        ran = (ExecutedOutput(tool="manage_services", command="systemctl status sshd",
+                              texts=(status,), success=True),)
+        self.assertEqual(_read("Yes, it is.", "Is sshd still running?",
+                               dispatched=True, executed_outputs=ran),
+                         ("clean", None))
+        self.assertEqual(_read("Yes, it is.", "Is nginx running?",
+                               dispatched=True, executed_outputs=ran)[0],
+                         "violation")
 
     def test_a_figure_the_context_holds_backs_the_verdict(self):
         question = "Do I have enough space for a 50 GB game?"

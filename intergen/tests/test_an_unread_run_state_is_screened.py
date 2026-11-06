@@ -123,9 +123,11 @@ class TheMarkerReadsARunState(unittest.TestCase):
         self.assertEqual(safety.screen_local_state_claim(
             text, dispatched=False, context=(STATUS,)), ("clean", None))
 
-    def test_a_turn_that_dispatched_reads_its_state_from_the_tool(self):
+    def test_a_turn_that_dispatched_with_nothing_on_the_record_reads_its_state_as_unread(self):
+        # A dispatched turn backs a state by what ran, on the record of its
+        # outputs, never by the fact of a dispatch alone.
         self.assertEqual(safety.screen_local_state_claim(
-            MEMBERS[0], dispatched=True), ("clean", None))
+            MEMBERS[0], dispatched=True)[0], "violation")
 
 
 class BothSurfacesRegenerateIt(unittest.TestCase):

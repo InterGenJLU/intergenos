@@ -72,6 +72,12 @@ def _owner_reads():
 #: refusal; and where it runs. A new comparison fails this list until it is read
 #: and placed here.
 _COMPARISONS = {
+    ("capability_registry.py", "other_account_homes_fact", "st.st_uid", "NotEq", "_person_uid()"):
+        "the account's own; in the daemon: another account's home reads as the overflow id and is still not the person's",
+    ("tools/write_file.py", "_mode_allows", "st.st_uid", "Eq", "uid"):
+        "the account's own; in the daemon: a file another account owns reads as the overflow id and takes everyone's bits — fails closed to the privileged path",
+    ("tools/write_file.py", "_mode_allows", "st.st_gid", "In", "groups"):
+        "the account's own groups; in the daemon: another group reads as the overflow id and takes everyone's bits — fails closed to the privileged path",
     ("dispatch_token.py", "resolved_for_a_write", "found.st_uid", "NotEq", "0"):
         "root's id; under the privileged runner only, outside any user namespace",
     ("dispatch_token.py", "_walk_making", "st.st_uid", "Eq", "os.geteuid()"):
@@ -112,6 +118,9 @@ _RENDERINGS = {
 #: Every account lookup: the account's own entry or one the runner names, never
 #: an owner read from a file.
 _LOOKUPS = {
+    ("safety.py", "_persons_home", "pwd.getpwuid"),
+    ("safety.py", "_names_another_account", "pwd.getpwnam"),
+    ("tools/write_file.py", "_the_owners_ids", "pwd.getpwuid"),
     ("dispatch_token.py", "_owning_home", "pwd.getpwuid"),
     ("dispatch_token.py", "_requesting_owner", "pwd.getpwuid"),
     ("dispatch_token.py", "dispatch_key_path_for_user", "pwd.getpwnam"),
@@ -123,6 +132,7 @@ _LOOKUPS = {
 }
 
 _ROOT_OR_THE_ACCOUNT = {"0", "os.getuid()", "os.geteuid()", "uid", "gid", "owner_uid",
+                        "_person_uid()", "groups",
                         "expected_uid", "OVERFLOW_ID"}
 
 

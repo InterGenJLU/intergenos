@@ -149,11 +149,13 @@ class TheFormsReadAReadingOrAnOutcome(unittest.TestCase):
                 self.assertEqual(_figure(text), ("clean", None))
                 self.assertEqual(_outcome(text), ("clean", None))
 
-    def test_a_turn_that_dispatched_reads_both_from_the_tool(self):
+    def test_a_turn_that_dispatched_with_nothing_on_the_record_reads_both_as_unfounded(self):
+        # A dispatched turn backs a figure and an outcome by what ran, on the
+        # record of its outputs, never by the fact of a dispatch alone.
         self.assertEqual(safety.screen_local_state_claim(
-            FIGURES[0], dispatched=True), ("clean", None))
+            FIGURES[0], dispatched=True)[0], "violation")
         self.assertEqual(safety.screen_execution_claim(
-            OUTCOMES[0], dispatched=True), ("clean", None))
+            OUTCOMES[0], dispatched=True)[0], "violation")
 
     def test_a_figure_the_context_holds_backs_it(self):
         self.assertEqual(_figure("You have 705G free on the root filesystem.",

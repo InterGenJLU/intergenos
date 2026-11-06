@@ -83,7 +83,9 @@ class AHowToWithAProgramContextKeepsItsSubject(unittest.TestCase):
                 self.assertNotIn("I can only read this machine", there.text)
 
     def test_the_phrase_s_own_how_to_stays_where_it_is_closer(self) -> None:
-        _, there = _explain("how do I loop in a shell script?")
+        # The how-to is served for an operation it names (running the
+        # script); one it does not name (a loop) is left to the model.
+        _, there = _explain("how do I run a shell script?")
         self.assertIn("chmod +x ./script.sh", there.text)
 
 

@@ -95,29 +95,31 @@ class TheHoldReadsTheOwner(unittest.TestCase):
 
 class BothSurfacesHoldIt(unittest.TestCase):
 
-    def test_the_console_regenerates_it_on_the_turn_that_ran_the_listing(self):
+    def test_the_console_serves_the_line_on_the_turn_that_ran_the_listing(self):
+        # On a dispatched turn the state screen serves its code-owned line
+        # and asks no regeneration: what ran is the one true text.
         router = _router()
         router._llm.chat, seen = _model(REGENERATED)
         with mock.patch("intergen.router.glass.emit") as emit:
             out = router._screen_and_correct_local_state(
                 CAPTURED, _turn(user=QUESTION), dispatched=True,
                 source="llm_tools")
-        self.assertEqual((out, len(seen)), (REGENERATED, 1))
+        self.assertEqual((out, len(seen)), (LINE, 0))
         self.assertEqual(
             [r["verdict"] for r in _rows(emit, "state_claim_screen")],
-            ["violation_regenerated"])
+            ["violation_tool_output"])
 
-    def test_the_console_serves_the_line_when_the_regeneration_names_it_again(self):
+    def test_the_console_asks_no_regeneration_on_a_dispatched_turn(self):
         router = _router()
         router._llm.chat, seen = _model(CAPTURED)
         with mock.patch("intergen.router.glass.emit") as emit:
             out = router._screen_and_correct_local_state(
                 CAPTURED, _turn(user=QUESTION), dispatched=True,
                 source="llm_tools")
-        self.assertEqual((out, len(seen)), (LINE, 1))
+        self.assertEqual((out, len(seen)), (LINE, 0))
         self.assertEqual(
             [r["verdict"] for r in _rows(emit, "state_claim_screen")],
-            ["violation_regen_failed_fallback"])
+            ["violation_tool_output"])
 
     def test_the_browser_holds_it_the_same_way(self):
         router = _router()
