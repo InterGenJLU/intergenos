@@ -19,17 +19,68 @@ from intergen.tests.test_wiki_citation_provenance import (
 UNCOVERED = "How do I enable a hypothetical frobnicator in InterGenOS?"
 NORMAL_ANSWER = "A normal answer to the question."
 
+# Each generated procedure answers its question; routing remains the subject
+# of these tests, including the exact number of model requests.
+HOWTO_ANSWERS = {
+    'How do I train a service dog?':
+        'Train a service dog with a qualified trainer using reward-based exercises.',
+    'How do I import packages in Python?':
+        'Import Python packages with an import statement.',
+    'How do I bake bread?':
+        'Bake bread in a preheated oven after the dough has risen.',
+    'How do I train my service dog?':
+        'Train your service dog with a qualified trainer using reward-based exercises.',
+    'How do I roast a corn kernel?':
+        'Roast corn kernels in a hot pan, stirring to prevent burning.',
+    'How do I import packages in Python on my computer?':
+        'Import Python packages with an import statement in your script.',
+    'How do I draw the Linux penguin?':
+        'Draw the Linux penguin with an oval body, flippers and a beak.',
+    'How do I parse Linux logs in Rust?':
+        'Parse Linux log lines in Rust by splitting each line into fields.',
+    'How do I draw the InterGenOS logo on my computer?':
+        'Draw the InterGenOS logo in a graphics editor using a reference image.',
+    'How do I parse Linux logs in Go?':
+        'Parse Linux log lines in Go by scanning the file one line at a time.',
+    'How do I change the colors of the Linux penguin in a drawing?':
+        'Change the colors of the Linux penguin by selecting the fill in your drawing editor.',
+    'How do I adjust a drawing on my computer?':
+        'Adjust the drawing by selecting its shapes in your graphics editor.',
+    'How do I change the colors of a drawing on Linux?':
+        'Change the colors of the drawing by selecting a new fill in your graphics editor.',
+    'How do I turn on smoothing for a Linux penguin drawing?':
+        'Turn on smoothing for the Linux penguin drawing in the brush settings.',
+    'How do I temporarily disable shading in a Linux penguin drawing?':
+        'Temporarily disable the shading layer in the Linux penguin drawing.',
+    'How do I draw a penguin?':
+        'Draw a penguin with an oval body, flippers and a beak.',
+    'How do I import packages in R on my computer?':
+        'Import R packages with the library function.',
+    'How do I import packages in Julia on my computer?':
+        'Import Julia packages with a using statement.',
+    'How do I write a Python script to list packages?':
+        'Write a Python script using importlib.metadata to list installed packages.',
+    'How do I code a package manager?':
+        'Code a package manager by defining package metadata and dependency resolution first.',
+    'How do I enable a hypothetical frobnicator in InterGenOS?':
+        "I couldn't verify how to enable a hypothetical frobnicator in InterGenOS.",
+}
 
-def router_without_documentation():
-    router = _router_with_hit(NORMAL_ANSWER)
+
+def normal_answer(query):
+    return HOWTO_ANSWERS.get(query, NORMAL_ANSWER)
+
+
+def router_without_documentation(query=""):
+    router = _router_with_hit(normal_answer(query))
     router._wiki_retrieval = Mock()
     router._wiki_retrieval.retrieve.return_value = None
-    router._llm.chat = Mock(return_value=_Resp(NORMAL_ANSWER))
+    router._llm.chat = Mock(return_value=_Resp(normal_answer(query)))
     return router
 
 
-def router_with_source_corpus(locked):
-    router = router_without_documentation()
+def router_with_source_corpus(locked, query):
+    router = router_without_documentation(query)
     router._howto = HowtoCorpus(data_dir=DATA, embedder=None)
     router._lock_dispatch = locked
     router._grounding_context = Mock(return_value=None)
@@ -45,13 +96,13 @@ def router_with_source_corpus(locked):
 @pytest.mark.parametrize("locked", [False, True])
 @pytest.mark.parametrize("decide_only", [False, True])
 def test_non_system_howto_retains_existing_generation(query, locked, decide_only):
-    router = router_with_source_corpus(locked)
+    router = router_with_source_corpus(locked, query)
     assert router._howto.retrieve(query)[0] is None
     with router.bind_conversation(router.new_conversation()):
         result = router.route(query, decide_only=decide_only)
     assert result.source == "llm_freeform", (query, result.source, result.text)
     assert result.handled is not decide_only
-    assert result.text == ("" if decide_only else NORMAL_ANSWER)
+    assert result.text == ("" if decide_only else normal_answer(query))
     assert router._llm.chat.call_count == (0 if decide_only else 1)
     router._tools.execute.assert_not_called()
 
@@ -64,12 +115,12 @@ def test_non_system_howto_retains_existing_generation(query, locked, decide_only
 @pytest.mark.parametrize("locked", [False, True])
 @pytest.mark.parametrize("decide_only", [False, True])
 def test_ambiguous_words_do_not_establish_a_system_subject(query, locked, decide_only):
-    router = router_with_source_corpus(locked)
+    router = router_with_source_corpus(locked, query)
     assert router._howto.retrieve(query)[0] is None
     with router.bind_conversation(router.new_conversation()):
         result = router.route(query, decide_only=decide_only)
     assert result.source == "llm_freeform", (query, result.source, result.text)
-    assert result.text == ("" if decide_only else NORMAL_ANSWER)
+    assert result.text == ("" if decide_only else normal_answer(query))
     assert router._llm.chat.call_count == (0 if decide_only else 1)
     router._tools.execute.assert_not_called()
 
@@ -83,13 +134,13 @@ def test_ambiguous_words_do_not_establish_a_system_subject(query, locked, decide
 @pytest.mark.parametrize("locked", [False, True])
 @pytest.mark.parametrize("decide_only", [False, True])
 def test_platform_mentions_in_art_and_code_keep_generation(query, locked, decide_only):
-    router = router_with_source_corpus(locked)
+    router = router_with_source_corpus(locked, query)
     assert router._howto.retrieve(query)[0] is None
     with router.bind_conversation(router.new_conversation()):
         result = router.route(query, decide_only=decide_only)
     assert result.source == "llm_freeform", (query, result.source, result.text)
     assert result.handled is not decide_only
-    assert result.text == ("" if decide_only else NORMAL_ANSWER)
+    assert result.text == ("" if decide_only else normal_answer(query))
     assert router._llm.chat.call_count == (0 if decide_only else 1)
     router._tools.execute.assert_not_called()
 
@@ -102,13 +153,13 @@ def test_platform_mentions_in_art_and_code_keep_generation(query, locked, decide
 @pytest.mark.parametrize("locked", [False, True])
 @pytest.mark.parametrize("decide_only", [False, True])
 def test_an_administrative_verb_does_not_replace_the_requested_object(query, locked, decide_only):
-    router = router_with_source_corpus(locked)
+    router = router_with_source_corpus(locked, query)
     assert router._howto.retrieve(query)[0] is None
     with router.bind_conversation(router.new_conversation()):
         result = router.route(query, decide_only=decide_only)
     assert result.source == "llm_freeform", (query, result.source, result.text)
     assert result.handled is not decide_only
-    assert result.text == ("" if decide_only else NORMAL_ANSWER)
+    assert result.text == ("" if decide_only else normal_answer(query))
     assert router._llm.chat.call_count == int(not decide_only)
     router._tools.execute.assert_not_called()
 
@@ -144,7 +195,7 @@ def test_general_actions_with_system_objects_keep_the_pointer(query):
 @pytest.mark.parametrize("locked", [False, True])
 @pytest.mark.parametrize("decide_only", [False, True])
 def test_administration_modifiers_inflections_and_phrasal_verbs_keep_documentation(query, locked, decide_only):
-    router = router_with_source_corpus(locked)
+    router = router_with_source_corpus(locked, query)
     assert router._howto.retrieve(query)[0] is None
     with router.bind_conversation(router.new_conversation()):
         result = router.route(query, decide_only=decide_only)
@@ -174,7 +225,7 @@ def test_instruction_variants_keep_the_same_object_boundary(query):
 @pytest.mark.parametrize("locked", [False, True])
 @pytest.mark.parametrize("decide_only", [False, True])
 def test_instruction_and_object_combinations_keep_the_requested_subject(query, expected, locked, decide_only):
-    router = router_with_source_corpus(locked)
+    router = router_with_source_corpus(locked, query)
     assert router._howto.retrieve(query)[0] is None
     router._llm.stream_with_tools = Mock(side_effect=AssertionError("unexpected tool generation"))
     router._system_documentation_pointer = Mock(wraps=router._system_documentation_pointer)
@@ -196,13 +247,13 @@ def test_instruction_and_object_combinations_keep_the_requested_subject(query, e
 @pytest.mark.parametrize("locked", [False, True])
 @pytest.mark.parametrize("decide_only", [False, True])
 def test_language_imports_with_computer_context_keep_generation(query, locked, decide_only):
-    router = router_with_source_corpus(locked)
+    router = router_with_source_corpus(locked, query)
     assert router._howto.retrieve(query)[0] is None
     with router.bind_conversation(router.new_conversation()):
         result = router.route(query, decide_only=decide_only)
     assert result.source == "llm_freeform", (query, result.source, result.text)
     assert result.handled is not decide_only
-    assert result.text == ("" if decide_only else NORMAL_ANSWER)
+    assert result.text == ("" if decide_only else normal_answer(query))
     assert router._llm.chat.call_count == (0 if decide_only else 1)
     router._tools.execute.assert_not_called()
 
@@ -229,7 +280,7 @@ def test_system_administration_instruction_forms_keep_the_pointer(query):
 @pytest.mark.parametrize("locked", [False, True])
 @pytest.mark.parametrize("decide_only", [False, True])
 def test_system_subjects_keep_their_documentation_route(query, source, locked, decide_only):
-    router = router_with_source_corpus(locked)
+    router = router_with_source_corpus(locked, query)
     assert (router._howto.retrieve(query)[0] is None) is (source == "wiki_uncovered")
     with router.bind_conversation(router.new_conversation()):
         result = router.route(query, decide_only=decide_only)
@@ -269,7 +320,7 @@ def test_uncovered_system_howto_gets_a_pointer_without_a_model_guess():
     "Write me a script that renames my photos by date.",
 ])
 def test_other_turns_keep_the_existing_freeform_path(query, decide_only):
-    router = router_without_documentation()
+    router = router_without_documentation(query)
     result = router._try_llm_freeform(query, decide_only=decide_only)
     if decide_only:
         assert result.text == ""
@@ -277,7 +328,7 @@ def test_other_turns_keep_the_existing_freeform_path(query, decide_only):
         assert result.source == "llm_freeform"
         router._llm.chat.assert_not_called()
     else:
-        assert result.text == NORMAL_ANSWER
+        assert result.text == normal_answer(query)
         assert result.used_llm is True
         router._llm.chat.assert_called_once()
 
@@ -292,10 +343,10 @@ def test_a_verified_passage_still_reaches_the_model():
 
 
 def test_installed_tool_grounding_is_not_replaced_with_a_pointer():
-    router = router_without_documentation()
+    router = router_without_documentation(UNCOVERED)
     router._grounding_context = Mock(return_value="Verified installed-tool facts.")
     result = router._try_llm_freeform(UNCOVERED)
-    assert result.text == NORMAL_ANSWER
+    assert result.text == normal_answer(UNCOVERED)
     router._wiki_retrieval.retrieve.assert_not_called()
     router._llm.chat.assert_called_once()
 

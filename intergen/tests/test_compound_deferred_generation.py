@@ -16,7 +16,7 @@ def test_decide_only_never_generates(router,query):
  assert generation.call_count+tools.call_count==0
  router._tools.execute.assert_not_called()
 def test_generation_instrument_detects_normal_generation(router):
- with mock.patch.object(router._llm,'chat',return_value=LLMResponse(text='Generated explanation.',model='test',local=True)) as generation, mock.patch.object(router,'_try_llm_tools',return_value=RouteResult(text='Generated explanation.',source='llm_tools',handled=True,used_llm=True)) as tools:
+ with mock.patch.object(router._llm,'chat',return_value=LLMResponse(text='Calibrate the frobnicator using its calibration controls.',model='test',local=True)) as generation, mock.patch.object(router,'_try_llm_tools',return_value=RouteResult(text='Calibrate the frobnicator using its calibration controls.',source='llm_tools',handled=True,used_llm=True)) as tools:
   result=router.route('how do I calibrate the frobnicator',decide_only=False)
  assert generation.call_count+tools.call_count==1
  assert result.used_llm
