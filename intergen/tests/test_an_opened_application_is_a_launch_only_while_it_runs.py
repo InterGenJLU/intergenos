@@ -144,7 +144,7 @@ class _Desktop(unittest.TestCase):
         self.entry.write_text(
             "[Desktop Entry]\nName=Calculator\nType=Application\n"
             f"Exec={self.exec_line or self.program}\nIcon=org.gnome.Calculator\n{self.extra}")
-        patcher = mock.patch.object(open_application, "APP_DIRS", [apps])
+        patcher = mock.patch.object(open_application, "application_dirs", lambda: [apps])
         patcher.start()
         self.addCleanup(patcher.stop)
 

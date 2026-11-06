@@ -291,7 +291,7 @@ def stage(tmp_path):
         (tmp_path / filename).write_text(
             f"[Desktop Entry]\nType=Application\nName={display}\n"
             f"Exec={filename.removesuffix('.desktop')}\n")
-    with mock.patch.object(open_application, "APP_DIRS", [tmp_path]):
+    with mock.patch.object(open_application, "application_dirs", lambda: [tmp_path]):
         matcher = SemanticMatcher(embedder=None)
         register_all_intents(matcher)
         registry = ToolRegistry()

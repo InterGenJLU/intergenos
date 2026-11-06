@@ -343,7 +343,7 @@ class AListingIsReadBehindItsAssertionAndFoundedByTheItemField(unittest.TestCase
     def test_a_package_listing_is_read_by_its_entries_not_their_descriptions(self):
         output = ("  Installed packages (877):\n    abseil-cpp  20260107.1  [core]\n        Abseil "
                   "C++ common libraries\n    acl  2.3.2  [core]\n        Access Control Lists "
-                  "utilities\n    alsa-lib  1.2.15.3  [desktop]\n        ALSA sound library\n")
+                  "utilities\n    alsa-lib  1.2.15  [desktop]\n        ALSA sound library\n")
         echoed = "Installed packages:\n" + output.split("\n", 1)[1]
         self.assertEqual(_read(echoed, "what packages do I have?", output), ("clean", None))
         self.assertEqual(_read(echoed, "what packages do I have?")[0], "violation")
