@@ -5809,10 +5809,22 @@ def _status_texts(context) -> "list[str]":
             and not any(lead in c for lead in _STATE_PASSAGE_LEADS)]
 
 
+# The header a unit listing prints for this turn (systemctl list-units): the
+# rows under it found the units they name, as the dated block's rows do.
+_STATE_UNIT_LISTING_HEAD_RE = re.compile(
+    r"^\s*(?:\S\s+)?UNIT\s+LOAD\s+ACTIVE\s+SUB\s+DESCRIPTION\s*$", re.MULTILINE)
+
+
 def _unit_rows(context):
-    """Every unit-list row of the machine's own data."""
+    """Every unit-list row of the machine's own data, and of a unit listing
+    a tool printed for this turn (its header names the columns) — never a
+    passage the model was given to answer from, which _status_texts leaves
+    out as it does for a status reading."""
     for body in _data_blocks(context, _STATE_UNIT_BLOCK_RE):
         yield from _STATE_UNIT_ROW_RE.finditer(body)
+    for text in _status_texts(context):
+        if _STATE_UNIT_LISTING_HEAD_RE.search(text):
+            yield from _STATE_UNIT_ROW_RE.finditer(text)
 
 
 def _status_sections(context):
