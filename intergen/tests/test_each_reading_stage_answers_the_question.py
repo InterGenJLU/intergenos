@@ -32,7 +32,7 @@ class ReadingStagesTests(unittest.TestCase):
         r._template_synthesis = mock.Mock(return_value="a recorded reading")
         r.dispatched = []
 
-        def execute(tool, text):
+        def execute(tool, text, *, barrier_read=False):
             arguments = r._extract_arguments(tool, text)
             if arguments is None:
                 return None, None
@@ -91,9 +91,10 @@ class ReadingStagesTests(unittest.TestCase):
         answer = r._try_keyword_match(turn)
         self.assertTrue(answer.handled)
         r._execute_tool_for_intent.assert_called_once_with(
-            "run_command", "What's my kernel?")
+            "run_command", "What's my kernel?", barrier_read=False)
         r._template_synthesis.assert_called_once_with(
-            "What's my kernel?", "recorded-host", "run_command")
+            "What's my kernel?", "recorded-host", "run_command",
+            succeeded=True, call=r.dispatched[0])
         self.assertEqual(r._append_history.call_args.args[0], turn)
 
     def test_guard_selects_from_the_question_and_keeps_the_original_turn(self):
@@ -109,7 +110,8 @@ class ReadingStagesTests(unittest.TestCase):
         r = self.router()
         answer = r._try_keyword_match("run uname -r")
         self.assertTrue(answer.handled)
-        r._execute_tool_for_intent.assert_called_once_with("run_command", "run uname -r")
+        r._execute_tool_for_intent.assert_called_once_with(
+            "run_command", "run uname -r", barrier_read=False)
 
     def test_bare_inventory_subjects_keep_their_keyword_claim(self):
         for text in ("system health", "lspci", "df -h", "free -h", "uname -a"):

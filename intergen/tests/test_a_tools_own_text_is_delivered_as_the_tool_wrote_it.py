@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 import json
 import unittest
 from pathlib import Path
@@ -72,6 +73,8 @@ class TheDBusReplyCarriesTheToolsText(unittest.TestCase):
         from intergen.dbus_daemon import InterGenDaemon
         daemon = InterGenDaemon()
         daemon._router = mock.Mock()
+        # The daemon enters the router's turn lock around every served turn.
+        daemon._router.serving_turn = contextlib.nullcontext
         daemon._router.route.return_value = result
         with mock.patch("intergen.review_modal.make_review_callback",
                         return_value=None):
