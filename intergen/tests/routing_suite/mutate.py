@@ -45,8 +45,10 @@ class Mutant:
 _DA_GATE = ("        _s = time.monotonic()\n        if not decomposition.needs_decomposition:\n"
             "            _da = self._try_direct_answer(user_input, original_input, t0)\n")
 _KW_START = "        # P1: Keyword/regex match. Not asked for a request held whole: the\n"
-_KW_END = ("                                if result.handled and system_noun_teach\n"
-           "                                else \"no keyword rule answered\"))\n")
+# The keyword block ends where its declined stage row names the run's reason
+# (_declined_run_reason): the block's last two lines, found once.
+_KW_END = ("                        reason=_declined_run_reason(\n"
+           "                            result, \"no keyword rule answered\"))\n")
 _GUARD_START = "        # ROUTE-TO-TOOLS GUARD (pre-P3): a DIRECT system-state question that P1/P2\n"
 _GUARD_END = ("                            else \"held whole for the model \"\n"
               "                                 \"(route_compound_whole)\"))\n")
@@ -71,8 +73,14 @@ MUTANTS = (
 
 
 def _block(text: str, start: str, end: str) -> tuple[int, int]:
-    if text.count(start) != 1 or text.count(end) != 1:
-        raise ValueError("a block is not where the mutant expects it, once")
+    """The span of the block that opens with `start` and closes with `end`, each
+    found EXACTLY once; an anchor found 0 or 2 or more times fails by its first
+    line and its count."""
+    for anchor in (start, end):
+        found = text.count(anchor)
+        if found != 1:
+            raise ValueError(f"a block is not where the mutant expects it, once: "
+                             f"{anchor.strip().splitlines()[0]!r} found {found} times")
     a = text.index(start)
     b = text.index(end, a) + len(end)
     return a, b
