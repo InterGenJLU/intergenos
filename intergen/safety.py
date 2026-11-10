@@ -3973,6 +3973,10 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
                     _completion_on_record(low, s, record)
                     for s in _COMPLETION_STATE_RE.finditer(low)))):
             continue
+        if (dispatched and m.lastgroup == "act"
+                and _completion_leads_an_act_on_record(
+                    low, m, record, tools, succeeded)):
+            continue
         if _claim_is_live(low, start, end, m.start()):
             return m.group(0).strip()
     return None
@@ -4063,7 +4067,9 @@ _COMPLETION_STATE_RE = re.compile(
 # most ("Okay, all set!"), so "nearly done", "when you're done" and the
 # installed wiki's "Step 10 — You are all set" are not. A "Done!" before a
 # state an output on the record reports ("Done! htop is now installed.") is
-# that state's lead, and reads its record.
+# that state's lead, and reads its record; before an act a run on the record
+# performed ("Done — I restarted nginx.") it is that act's lead, and reads the
+# act's record (_completion_leads_an_act_on_record).
 _BARE_COMPLETION_RE = re.compile(
     r"(?:(?P<act>(?:all\s+)?done|all\s+set)|(?P<outcome>(?:all\s+)?(?:fixed|"
     r"sorted(?:\s+out)?)))(?:\s+now)?(?=\s*(?:$|[!.:—–]|-\s))")
@@ -4123,6 +4129,30 @@ def _packages_asked(person_turn: str | None) -> frozenset[str]:
         for _act, operands in _acts_of("pkm" + m.group(1)):
             names.update(operands)
     return frozenset(names)
+
+
+# What stands between a completion word and the sentence it leads.
+_COMPLETION_LEAD_GAP_RE = re.compile(r"\s*(?:[!.:—–]|-\s)\s*")
+
+
+def _completion_leads_an_act_on_record(low: str, m: "re.Match[str]", record,
+                                       tools, succeeded) -> bool:
+    """Is this completion word the lead of an act a run on the record
+    performed: after the word and its stop or dash, in the clause that
+    follows, a first-person act (_EXEC_CLAIM_RE) that _act_on_record founds?
+    "Done — I restarted nginx." after the restart reads the restart's
+    record, as "Done! htop is now installed." reads its state's. A word that
+    leads anything else ("Done — your sound works again.") reads its own."""
+    gap = _COMPLETION_LEAD_GAP_RE.match(low, m.end())
+    if gap is None:
+        return False
+    start, end = _clause_bounds(low, gap.end())
+    act = _EXEC_CLAIM_RE.search(low, gap.end(), end)
+    if act is None:
+        return False
+    return _act_on_record(low, act.start(), act.end(), record, tools,
+                          passive=bool(act.group("passive")),
+                          clause=(start, end), succeeded=succeeded)
 
 
 def _completion_on_record(low: str, m: "re.Match[str]", record,
