@@ -1279,8 +1279,15 @@ def _reading_stage_question(text: str) -> str:
     "Find out how much disk space I have" asks for the same reading as the
     question after its prefix. The reader still checks that question, so
     "find out how to update the kernel" remains a how-to.
+
+    The sentences are read from the request's frame, as the keyword stage's
+    claim reads them (read_request_frame): "I'd like you to check disk space."
+    and "summarize the disk usage on this machine" were claimed by their
+    frame's text and then, read here as typed, asked for no reading, so the
+    claim stood and no command was built. A text no frame wraps is read as it
+    is.
     """
-    return _state_question(text, _READING_STAGE_SUBJECT_RE,
+    return _state_question(read_request_frame(text).text, _READING_STAGE_SUBJECT_RE,
                            request_prefix=_READING_REQUEST_PREFIX_RE)
 
 
