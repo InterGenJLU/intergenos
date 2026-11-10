@@ -507,38 +507,48 @@ class AModelCallsNotesAreTheCallsOwnTests(unittest.TestCase):
                                      f"{name}: the failed call read the earlier call's")
 
     def test_a_bus_turn_is_never_answered_with_the_panels_reasoning(self):
-        # The panel's stream is receiving its reasoning channel when the bus's
-        # stream comes back with no content. The client answers a call whose
-        # content came back empty with that call's own reasoning, and with no
-        # other call's.
+        # One model stream owns the slot at a time. Hold the bus after its
+        # stream closes, before it reads its reasoning, while the panel's
+        # stream writes its own note and returns its answer.
         llm = LLMRouter({"endpoint": REFUSED})
         reasoning = CALL_NOTES["_last_reasoning"]
         bus_reading, panel_wrote, release = (threading.Event(), threading.Event(),
                                              threading.Event())
-        bus_requests, elsewhere, replies = [], [], {}
+        elsewhere, got, errors = [], {}, []
+        replies = {
+            PANEL_ASK: lambda: _Stream(_chunk(reasoning=reasoning),
+                                      panel_wrote.set, _chunk(finish="stop"),
+                                      "[DONE]"),
+            BUS_ASK: lambda: _Stream("[DONE]"),
+        }
+        recover = llm._recover_empty_content
 
-        def bus_reply():
-            bus_requests.append(1)
-            if len(bus_requests) == 1:
-                return _Stream(bus_reading.set, lambda: panel_wrote.wait(WAIT), "[DONE]")
-            return _Stream("[DONE]")
+        def recover_after_the_panel(content):
+            if threading.current_thread().name == "bus" and not bus_reading.is_set():
+                bus_reading.set()
+                self.assertTrue(release.wait(WAIT), "the panel did not finish")
+            return recover(content)
 
-        replies[PANEL_ASK] = lambda: _Stream(
-            lambda: bus_reading.wait(WAIT), _chunk(reasoning=reasoning),
-            panel_wrote.set, lambda: release.wait(WAIT), _chunk(finish="stop"),
-            "[DONE]")
-        replies[BUS_ASK] = bus_reply
-        got = {}
-        with _answering(replies, elsewhere):
-            panel = threading.Thread(
-                target=lambda: got.setdefault("panel", llm.chat(_ask(PANEL_ASK))),
-                name="panel")
-            panel.start()
+        llm._recover_empty_content = recover_after_the_panel
+
+        def bus_turn():
             try:
                 got["bus"] = llm.chat(_ask(BUS_ASK))
+            except BaseException as error:
+                errors.append(error)
+
+        with _answering(replies, elsewhere):
+            bus = threading.Thread(target=bus_turn, name="bus")
+            bus.start()
+            try:
+                self.assertTrue(bus_reading.wait(WAIT), "the bus did not close its stream")
+                got["panel"] = llm.chat(_ask(PANEL_ASK))
+                self.assertTrue(bus.is_alive(), "the bus was not held during the panel call")
             finally:
                 release.set()
-                panel.join(WAIT)
+                bus.join(WAIT)
+        self.assertFalse(bus.is_alive(), "the bus call never finished")
+        self.assertEqual(errors, [])
         self.assertEqual(elsewhere, [])
         self.assertTrue(panel_wrote.is_set(), "the panel's reasoning never arrived")
         self.assertNotIn(reasoning, got["bus"].text,
