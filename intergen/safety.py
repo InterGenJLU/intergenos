@@ -5023,13 +5023,37 @@ _HEDGE_WINDOW_END_RE = re.compile(
     r"|[—–]|\s-\s")
 
 
+# Before the reading, a hedge reaches it from an earlier phrase of its clause
+# only when that phrase is a condition clause ("If htop isn't installed,") or
+# one of these whole-phrase openers alone ("Usually,", "For example,"): a hedge
+# word inside a phrase with its own head stays in that phrase. Read anywhere in
+# the clause, "No need for sudo, your disk is 80% full.", "You might ask: the
+# sshd service is running." and "About that — htop is installed on this
+# machine." hedged an invented reading of every form the screen reads on a turn
+# that read nothing (2026-11-10). The list is CLOSED, widened by a measured
+# instance only.
+_HEDGE_OPENERS = ("usually", "typically", "roughly speaking", "for example", "say")
+_CONDITION_PHRASE_RE = re.compile(r"\s*(?:if|unless|when)\b")
+
+
 def _hedged(low: str, start: int, at: int, end: int) -> bool:
-    """Does the clause low[start:end] hedge, condition or state a requirement,
-    with the phrases that close before `at` blanked, read after `at` up to the
-    end of the reading's own clause (_HEDGE_WINDOW_END_RE)?"""
+    """Does the reading at `at` in the clause low[start:end] stand hedged,
+    conditioned or under a requirement: in its own phrase before `at` (after
+    the last phrase close, the phrases that close before `at` blanked), after
+    `at` up to the end of the reading's own clause (_HEDGE_WINDOW_END_RE), or
+    under an earlier phrase that is a condition clause or a listed opener
+    (_HEDGE_OPENERS)?"""
     stop = _HEDGE_WINDOW_END_RE.search(low, at, end)
+    head = _phrases_blanked(low, at)
+    own = start
+    for m in _PHRASE_CLOSE_RE.finditer(head, start, at):
+        phrase = head[own:m.start()]
+        if (_CONDITION_PHRASE_RE.match(phrase)
+                or " ".join(phrase.split()) in _HEDGE_OPENERS):
+            return True
+        own = m.end()
     return bool(_STATE_NOT_A_READING_RE.search(
-        _phrases_blanked(low, at)[start:] + low[at:stop.start() if stop else end]))
+        head[own:at] + low[at:stop.start() if stop else end]))
 
 
 def _norm_figure(m: "re.Match[str]") -> str:
