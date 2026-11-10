@@ -6301,6 +6301,18 @@ _DELIVERY_DEFLECTION_RE = re.compile(
     r"without\s+(?:running|a\s+tool|current\s+data)\b|"
     r"i\s+have\s+not\s+(?:run|started|executed)\b",
     re.IGNORECASE)
+# The capability screen's two "not checked" lines (capability_unverified_fallback,
+# capability_unintrospectable_fallback) answer for a command the model's draft
+# named. Served over a successful dispatch they carry nothing of what the dispatch
+# returned: the person is told about a command they never typed in place of the
+# reading they asked for. Both lines opened "I can't verify ..." and were read by
+# the marker above until they were re-worded to state the fact, never an
+# inability; they are read here by the words that state it, so the result is
+# still carried into the answer (find_unconsumed_dispatches).
+_COMMAND_NOT_CHECKED_RE = re.compile(
+    r"\bha(?:s|ve)\s+not\s+been\s+checked:\s+"
+    r"(?:the\s+record\s+of|there\s+is\s+no\s+record\s+of)\b",
+    re.IGNORECASE)
 # M7 leg 4: a THIRD dispatched-but-discarded shape the deflection regex missed — a
 # successful dispatch whose delivered answer TEACHES the user to run the command
 # ("here's how you'd check: `lpstat -p`") instead of REPORTING the result the
@@ -6420,7 +6432,9 @@ def find_unconsumed_dispatches(delivered_text, tool_results, linkage=None):
 
     reason is "empty_delivery" (successful dispatch but a blank answer),
     "deflection_despite_result" (the answer deflects/denies data while a successful
-    dispatch carrying content is in hand), "explain_instead_of_result" (M7 leg 4:
+    dispatch carrying content is in hand, or it is the capability screen's line
+    that a command has not been checked, with nothing of the result beside it),
+    "explain_instead_of_result" (M7 leg 4:
     the answer teaches the user to run the command instead of reporting its result),
     "contradicted_despite_result" (the answer STATES the result and then denies
     having the data — the value reached the answer, so this one is not a drop and
@@ -6468,6 +6482,12 @@ def find_unconsumed_dispatches(delivered_text, tool_results, linkage=None):
             # drop, and no repair can carry in what is already there.
             problems.append((r, "contradicted_despite_result" if evidenced
                              else "deflection_despite_result"))
+        elif not evidenced and _COMMAND_NOT_CHECKED_RE.search(text):
+            # The capability screen's line about a command the draft named,
+            # and nothing of what the dispatch returned: the same drop as a
+            # denial, repaired the same way. Beside a result that IS reported
+            # the line denies nothing, so it is read no further here.
+            problems.append((r, "deflection_despite_result"))
         elif _DELIVERY_EXPLAIN_INSTEAD_RE.search(text):
             # Evidenced: the result is reported and the answer then teaches the
             # command as well (the do-for-me-06 shape). Nothing was discarded,
