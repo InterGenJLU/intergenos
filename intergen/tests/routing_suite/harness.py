@@ -176,6 +176,11 @@ _RECORDS: list[dict] = []        # every glass.path_stage call, in order
 _READINGS: list[list[str]] = []  # every direct-answer decision the ladder emitted: [intent, verdict]
 _CONNECTS: list[str] = []
 _OBSERVED = {"installed": False, "path_stage": False}
+# What _install_observers replaced, put back by _remove_observers when the last open harness closes, and the count of
+# open harnesses. The refusal of the network is a harness's own run's: left in place, every case that ran after a
+# harness in the same process had its own loopback server refused.
+_REAL: dict = {}
+_OPEN = {"harnesses": 0}
 _SCRUB: list[tuple[str, str]] = []  # (path, placeholder): the private root and the tree never enter a row
 
 
@@ -202,6 +207,8 @@ def _jsonable(value):
 def _install_observers(glass) -> None:
     if _OBSERVED["installed"]:
         return
+    _REAL.update(connect=socket.socket.connect, connect_ex=socket.socket.connect_ex, glass=glass,
+                 path_stage=getattr(glass, "path_stage", None), emit=glass.emit)
     real_connect = socket.socket.connect
 
     def refuse(self, address):  # noqa: ANN001
@@ -241,6 +248,22 @@ def _install_observers(glass) -> None:
 def _clear_observers() -> None:
     del _RECORDS[:]
     del _READINGS[:]
+
+
+def _remove_observers() -> None:
+    """Put back what _install_observers replaced: the process's socket connect and connect_ex, and glass's path_stage
+    and emit. The connects the harness refused stay on record (_CONNECTS) for the run's summary."""
+    if not _OBSERVED["installed"]:
+        return
+    socket.socket.connect = _REAL["connect"]  # type: ignore[method-assign]
+    socket.socket.connect_ex = _REAL["connect_ex"]  # type: ignore[method-assign]
+    glass = _REAL["glass"]
+    if _REAL["path_stage"] is not None:
+        glass.path_stage = _REAL["path_stage"]
+    glass.emit = _REAL["emit"]
+    _REAL.clear()
+    _OBSERVED.update(installed=False, path_stage=False)
+    _clear_observers()
 
 
 # ----------------------------------------------------------------------------- the router
@@ -343,56 +366,82 @@ class Harness:
         from intergen.tool_registry import ToolRegistry
 
         _install_observers(glass)
-        _SCRUB[:] = [(str(Path(os.environ["HOME"]).resolve().parent), "<STATE>"), (str(tree.resolve()), "<TREE>")]
-        self.tree, self.floor = tree, floor
-        self.router_module, self.RouteResult = router_module, RouteResult
-        self.calls: list[list] = []
-        self.model_calls = {"n": 0}
-        registry = ToolRegistry()
-        registry.discover_tools()
+        _OPEN["harnesses"] += 1
+        self._closed = False
+        try:
+            _SCRUB[:] = [(str(Path(os.environ["HOME"]).resolve().parent), "<STATE>"), (str(tree.resolve()), "<TREE>")]
+            self.tree, self.floor = tree, floor
+            self.router_module, self.RouteResult = router_module, RouteResult
+            self.calls: list[list] = []
+            self.model_calls = {"n": 0}
+            registry = ToolRegistry()
+            registry.discover_tools()
 
-        def execute(call, **_kw):  # noqa: ANN001
-            self.calls.append([call.name, _jsonable(dict(call.arguments))])
-            return ToolResult(call_id=call.call_id, name=call.name, content="ok", success=True)
+            def execute(call, **_kw):  # noqa: ANN001
+                self.calls.append([call.name, _jsonable(dict(call.arguments))])
+                return ToolResult(call_id=call.call_id, name=call.name, content="ok", success=True)
 
-        registry.execute = mock.Mock(side_effect=execute)
-        matcher = SemanticMatcher(embedder=None)
-        register_all_intents(matcher)
-        self.intents: dict[str, list] = {"keyword": [], "semantic": []}
-        for kind, name in (("keyword", "_match_keywords"), ("semantic", "_match_embeddings")):
-            real = getattr(matcher, name, None)
-            if real is not None:   # observed, passed on: the intent each match call returned, in order
-                def observe(*a, _real=real, _kind=kind, **kw):  # noqa: ANN001
-                    m = _real(*a, **kw)
-                    self.intents[_kind].append(getattr(m, "intent_id", None))
-                    return m
-                setattr(matcher, name, observe)
-        llm = LLMRouter(config=None)
+            registry.execute = mock.Mock(side_effect=execute)
+            matcher = SemanticMatcher(embedder=None)
+            register_all_intents(matcher)
+            self.intents: dict[str, list] = {"keyword": [], "semantic": []}
+            for kind, name in (("keyword", "_match_keywords"), ("semantic", "_match_embeddings")):
+                real = getattr(matcher, name, None)
+                if real is not None:   # observed, passed on: the intent each match call returned, in order
+                    def observe(*a, _real=real, _kind=kind, **kw):  # noqa: ANN001
+                        m = _real(*a, **kw)
+                        self.intents[_kind].append(getattr(m, "intent_id", None))
+                        return m
+                    setattr(matcher, name, observe)
+            llm = LLMRouter(config=None)
 
-        def chat(messages, **_kw):  # noqa: ANN001
-            self.model_calls["n"] += 1
-            return LLMResponse(text="stub answer", model="stub")
+            def chat(messages, **_kw):  # noqa: ANN001
+                self.model_calls["n"] += 1
+                return LLMResponse(text="stub answer", model="stub")
 
-        def stream(messages, **_kw):  # noqa: ANN001
-            self.model_calls["n"] += 1
-            yield "stub answer"
+            def stream(messages, **_kw):  # noqa: ANN001
+                self.model_calls["n"] += 1
+                yield "stub answer"
 
-        llm.chat = mock.Mock(side_effect=chat)
-        llm.stream = mock.Mock(side_effect=stream)
-        llm.stream_with_tools = mock.Mock(side_effect=stream)
-        self.router = ConversationRouter(tool_registry=registry, semantic_matcher=matcher, llm=llm,
-                                         hardware_tier=HardwareTierLevel.TIER_2, lock_dispatch=FLOORS[floor])
-        self.disk_budget_seam = hasattr(self.router, "_DISK_USAGE_BUDGET_S")
-        self.router._DISK_USAGE_BUDGET_S = DISK_USAGE_BUDGET_S
-        self.service_seam = hasattr(ConversationRouter, "_read_service_unit")
-        self.router._read_service_unit = inventory_service_reader(service_inventory)
-        self.stages = tuple(getattr(router_module, "LADDER_STAGES", ()))
-        self.records_stages = _OBSERVED["path_stage"] and bool(self.stages)
-        self._walk = _build_walk(router_module, ConversationRouter, RouteResult)
+            llm.chat = mock.Mock(side_effect=chat)
+            llm.stream = mock.Mock(side_effect=stream)
+            llm.stream_with_tools = mock.Mock(side_effect=stream)
+            self.router = ConversationRouter(tool_registry=registry, semantic_matcher=matcher, llm=llm,
+                                             hardware_tier=HardwareTierLevel.TIER_2, lock_dispatch=FLOORS[floor])
+            self.disk_budget_seam = hasattr(self.router, "_DISK_USAGE_BUDGET_S")
+            self.router._DISK_USAGE_BUDGET_S = DISK_USAGE_BUDGET_S
+            self.service_seam = hasattr(ConversationRouter, "_read_service_unit")
+            self.router._read_service_unit = inventory_service_reader(service_inventory)
+            self.stages = tuple(getattr(router_module, "LADDER_STAGES", ()))
+            self.records_stages = _OBSERVED["path_stage"] and bool(self.stages)
+            self._walk = _build_walk(router_module, ConversationRouter, RouteResult)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        """End this harness's run: when no other harness is open, the process's network and glass are put back as
+        _install_observers found them, so a case after the run reaches its own loopback server. Idempotent; a closed
+        harness routes nothing (_fresh refuses it)."""
+        if self._closed:
+            return
+        self._closed = True
+        _OPEN["harnesses"] -= 1
+        if _OPEN["harnesses"] == 0:
+            _remove_observers()
+
+    def __enter__(self) -> "Harness":
+        return self
+
+    def __exit__(self, *_exc) -> None:  # noqa: ANN002
+        self.close()
 
     # -- one phrasing
 
     def _fresh(self, prior: str) -> None:
+        if self._closed:
+            raise HarnessError("this harness is closed: its run has ended, and nothing it routes now is kept from "
+                               "the network")
         self.router.reset_conversation_state()
         if prior:
             random.seed(SEED)
@@ -776,8 +825,8 @@ def main(argv: list[str] | None = None) -> int:
     floors = list(FLOORS) if args.floor == "both" else [args.floor]
     all_rows, timings, h = [], {}, None
     for floor in floors:
-        h = Harness(tree, floor, inventory)
-        out_rows, timings[floor] = run_rows(h, rows)
+        with Harness(tree, floor, inventory) as h:
+            out_rows, timings[floor] = run_rows(h, rows)
         all_rows.extend(out_rows)
     with open(args.out, "w", encoding="utf-8") as handle:
         for row in all_rows:

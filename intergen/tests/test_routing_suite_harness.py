@@ -59,7 +59,14 @@ def _fixed_rows() -> list[dict]:
 @pytest.fixture(scope="module")
 def harnesses():
     harness.assert_private_environment()
-    return {floor: harness.Harness(harness.OWN_TREE, floor, INVENTORY) for floor in harness.FLOORS}
+    made = {}
+    try:
+        for floor in harness.FLOORS:
+            made[floor] = harness.Harness(harness.OWN_TREE, floor, INVENTORY)
+        yield made
+    finally:
+        for h in made.values():
+            h.close()
 
 
 @pytest.fixture(scope="module")
@@ -140,6 +147,59 @@ def test_a_row_holds_no_reply_text_and_no_timing(passes):
 
 def test_nothing_reached_the_network(passes):
     assert harness._CONNECTS == []
+
+
+# THE TEST THAT FINDS THIS CLASS: the harness's refusal of the network is its own run's, never the process's. Left in
+# place after the run, every case after it in the same process had its own loopback model server refused, and was
+# answered as if no model were up. Read in a fresh process (nothing of this one's harnesses in it): inside a run a
+# connect to a listener the process started is refused; after the run closes, and after a run that raised, the same
+# connect reaches it; a closed harness routes nothing.
+_ONLY_INSIDE_THE_RUN = r"""
+import socket, sys
+sys.path.insert(0, sys.argv[1])
+from intergen.tests.routing_suite import harness
+units = frozenset({"sshd.service"})
+server = socket.create_server(("127.0.0.1", 0))
+address = server.getsockname()
+
+def reach(when):
+    try:
+        socket.create_connection(address, timeout=5).close()
+        print(f"{when}: reached")
+    except ConnectionRefusedError as exc:
+        print(f"{when}: refused: {exc}")
+
+h = harness.Harness(harness.OWN_TREE, "locked", units)
+try:
+    h.whole("what time is it")
+    reach("inside the run")
+finally:
+    h.close()
+reach("after the run")
+try:
+    with harness.Harness(harness.OWN_TREE, "locked", units) as failed:
+        failed.whole("what time is it")
+        raise RuntimeError("an error inside the run")
+except RuntimeError as exc:
+    print(f"the run raised: {exc}")
+reach("after the run that raised")
+try:
+    h.whole("what time is it")
+except harness.HarnessError as exc:
+    print(f"a closed harness: {exc}")
+"""
+
+
+def test_the_network_is_refused_only_inside_the_harnesss_run():
+    done = subprocess.run([sys.executable, "-I", "-c", _ONLY_INSIDE_THE_RUN, str(harness.OWN_TREE)],
+                          capture_output=True, text=True, timeout=600, env=dict(os.environ))
+    assert done.returncode == 0, done.stderr[-2000:]
+    lines = done.stdout.splitlines()
+    assert len(lines) == 5, lines
+    assert lines[0].startswith("inside the run: refused: routing-suite harness: no network"), lines
+    assert lines[1:4] == ["after the run: reached", "the run raised: an error inside the run",
+                          "after the run that raised: reached"], lines
+    assert lines[4].startswith("a closed harness: this harness is closed"), lines
 
 
 # ----------------------------------------------------------------------------- the control cell
