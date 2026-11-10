@@ -126,6 +126,23 @@ class ACommandIsItsOwnSubject(unittest.TestCase):
                     with self.subTest(text=text):
                         self.assertIn((tool, words), router_module._request_fit_commands(text))
 
+    def test_the_request_fit_frames_read_every_served_system_command(self):
+        # Programs outside the first-party surface are read by the request-fit
+        # reader's own frames alone (the capability reader holds first-party
+        # tools only).
+        surface = set(safety._tool_surface())
+        commands = [(leader, []) for leader in sorted(router_module._SHOWN_COMMAND_LEADERS)
+                    if leader not in surface and leader != "sudo"]
+        commands += [("systemctl", ["status", "sshd"]), ("df", ["-h"]),
+                     ("du", ["-sh", "/var"]), ("journalctl", ["-u", "sshd"])]
+        for tool, words in commands:
+            cmd = " ".join([tool, *words])
+            for close in CLOSES:
+                for phrase in SOME_PHRASES:
+                    text = f"{phrase}{close}`{cmd}`."
+                    with self.subTest(text=text):
+                        self.assertIn((tool, words), router_module._request_fit_commands(text))
+
     def test_the_grader_reads_a_success_after_a_line_end(self):
         for phrase in NEGATOR_PHRASES:
             for claim in ("the update completed successfully.", "completed successfully."):
