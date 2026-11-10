@@ -76,6 +76,14 @@ FORMS = (
          "Do I have enough space to download a big game?")),
     ("safety.honest_no_selfoffer_fallback", "the one form",
      lambda: safety.honest_no_selfoffer_fallback()),
+    ("safety.honest_instruction_echo_fallback", "the one form",
+     lambda: safety.honest_instruction_echo_fallback()),
+    ("safety.honest_sudo_fallback", "the one form",
+     lambda: safety.honest_sudo_fallback()),
+    ("router._screen_fallback/request_fit", "the requested how-to",
+     lambda: router_module.ConversationRouter.__new__(
+         router_module.ConversationRouter)._screen_fallback(
+             "request_fit", [], question="how do I install firefox?")),
     ("safety.capability_unverified_fallback", "no marker",
      lambda: safety.capability_unverified_fallback(None)),
     ("safety.capability_unverified_fallback", "a pkm command",
@@ -130,23 +138,16 @@ FORMS = (
                                                   True)),
 )
 NOT_SERVED_BY_A_SCREEN = frozenset({"tool_registry.honest_handoff_message"})
-# Called by the chain with no return type named, and writing no words of
-# their own.
-NOT_CODE_OWNED_WORDS = {
-    "safety.find_unconsumed_dispatches":
-        "the dispatches whose value did not reach the answer, a list",
-    "safety.carry_result_into_answer":
-        "the tool's own output, the model's instructions below it",
-}
 # The modules whose functions write the chain's code-owned texts.
 TEXT_MODULES = {"safety": safety, "capability_registry": capability_registry,
                 "tool_registry": tool_registry}
 # The chain's methods: the router's screens and its incoherence fallback, and
-# the browser streamer.
+# the shared fallback chooser and the browser streamer.
 CHAIN = (
     (router_module.__file__,
      lambda name: (name.startswith("_screen_and_correct_")
-                   or name in ("_screen_model_answer", "_semantic_flag_fallback"))),
+                   or name in ("_screen_model_answer", "_screen_fallback",
+                               "_semantic_flag_fallback"))),
     (web_server.__file__, lambda name: name == "_stream_llm_response"),
 )
 INABILITY_WORDS = ("can't", "cannot", "can not", "unable", "not able")
@@ -167,11 +168,43 @@ def _served_by(sources) -> set[str]:
     names: set[str] = set()
     for source, wanted in sources:
         tree = ast.parse(source)
+        parents = {child: node for node in ast.walk(tree)
+                   for child in ast.iter_child_nodes(node)}
         for fn in ast.walk(tree):
             if not (isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
                     and wanted(fn.name)):
                 continue
             for node in ast.walk(fn):
+                owner = parents.get(node)
+                while owner is not None and not isinstance(
+                        owner, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    owner = parents.get(owner)
+                # A nested classifier's label is not its caller's answer.
+                if owner is not fn:
+                    continue
+                # The chooser also writes a line directly for request_fit.
+                # Name a literal return by its screen arm, so another arm
+                # needs its own table row just as a new writer function does.
+                if isinstance(node, ast.Return) and isinstance(
+                        node.value, (ast.Constant, ast.BinOp, ast.JoinedStr)):
+                    literals = [part.value for part in ast.walk(node.value)
+                                if isinstance(part, ast.Constant)
+                                and isinstance(part.value, str) and part.value]
+                    if literals:
+                        arm, parent = "unconditional", parents.get(node)
+                        while parent is not None and parent is not fn:
+                            if (isinstance(parent, ast.If)
+                                    and isinstance(parent.test, ast.Compare)
+                                    and isinstance(parent.test.left, ast.Name)
+                                    and parent.test.left.id == "screen"
+                                    and len(parent.test.ops) == 1
+                                    and isinstance(parent.test.ops[0], ast.Eq)
+                                    and isinstance(parent.test.comparators[0], ast.Constant)
+                                    and isinstance(parent.test.comparators[0].value, str)):
+                                arm = parent.test.comparators[0].value
+                                break
+                            parent = parents.get(parent)
+                        names.add(f"router.{fn.name}/{arm}")
                 if isinstance(node, ast.Name) and node.id.endswith("_FALLBACK") \
                         and isinstance(getattr(router_module, node.id, None), str):
                     names.add(f"router.{node.id}")
@@ -205,7 +238,7 @@ class TheTableHoldsEveryCodeOwnedText(unittest.TestCase):
         served = _served_by_the_chain()
         self.assertIn("safety.honest_no_selfoffer_fallback", served)
         self.assertEqual(served - {name for name, _, _ in FORMS},
-                         set(NOT_CODE_OWNED_WORDS))
+                         set())
 
     def test_every_row_is_a_text_the_chain_serves(self):
         self.assertEqual({name for name, _, _ in FORMS} - _served_by_the_chain(),
@@ -222,6 +255,15 @@ class TheTableHoldsEveryCodeOwnedText(unittest.TestCase):
                                honest_new_fallback, create=True):
             self.assertEqual(_served_by(((source, CHAIN[0][1]),)),
                              {"safety.honest_new_fallback"})
+
+
+    def test_a_new_inline_text_the_chooser_serves_is_found(self):
+        source = ("class Router:\n"
+                  "    def _screen_fallback(self, screen):\n"
+                  "        if screen == 'new_screen':\n"
+                  "            return 'a new line'\n")
+        self.assertEqual(_served_by(((source, CHAIN[0][1]),)),
+                         {"router._screen_fallback/new_screen"})
 
 
 class EveryCodeOwnedTextStatesTheTurnsFact(unittest.TestCase):
