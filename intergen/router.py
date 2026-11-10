@@ -1904,7 +1904,7 @@ def _request_fit_commands(text: str) -> "list[tuple[str, list[str]]]":
     """
     from . import safety
 
-    found = [(tool, args) for tool, args, _ in _iter_invocations(text)]
+    found = [(tool, args) for tool, args, *_ in _iter_invocations(text)]
     spans = list(safety._COMMAND_SPAN_RE.finditer(text))
     frames = [(m.start(), m.group(1), False, False) for m in spans]
     leads = re.compile(safety._COMMAND_LEAD + r"|\bwith[ \t]+", re.I)
@@ -1987,7 +1987,7 @@ def _request_fit_commands_agree(question: str, text: str,
                                 objects: "list[tuple[str, ...]]",
                                 operations: "list[tuple[str, ...]]") -> bool:
     """A readable counter-operation cannot be repaired by surrounding words."""
-    requested = {tool for tool, _, _ in _iter_invocations(question)}
+    requested = {tool for tool, *_ in _iter_invocations(question)}
     if not requested and all(set(group) <= _SUBJECT_STOPWORDS for group in operations):
         # A request wrapper alone does not identify a counter-operation.
         return True
