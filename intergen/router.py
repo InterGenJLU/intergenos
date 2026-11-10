@@ -1855,6 +1855,14 @@ _REQUEST_FIT_FORMAT_RE = re.compile(
     r"|(?:give|write)\s+(?:the\s+|your\s+|an?\s+)?"
     r"(?:answer|command|reply)\s+(?:in|as|with)\b"
     r"|(?:begin|end|start)\s+(?:with|by)\b)", re.IGNORECASE)
+_REQUEST_FIT_SERVICE_STATES = (
+    "active", "reloading", "inactive", "failed", "activating", "deactivating",
+    "maintenance", "refreshing", "dead", "exited", "running", "stopped",
+    "enabled", "disabled", "on", "off", "up", "down", "operational", "online",
+    "offline", "working", "responding", "unresponsive", "unavailable",
+    "crashing", "exposed", "reachable", "unreachable", "accessible",
+    "inaccessible", "listening", "reached", "accessed",
+)
 _REQUEST_FIT_OPERATION_WORDS = {
     "run": ("run", "execute", "use"),
     "install": ("install", "installation"),
@@ -2007,8 +2015,8 @@ def _request_fit_parts_from_readers(question: str) -> "tuple[list[tuple[str, ...
                          if target == canonical)
             names.update(name + ".service" for name in tuple(names))
             return [tuple(sorted(names))], [
-                ("read", "reading", "check", "status", "state", "running",
-                 "active", "inactive", "enabled", "disabled", "stopped")]
+                ("read", "reading", "check", "status", "state",
+                 *_REQUEST_FIT_SERVICE_STATES)]
     if tools and re.search(r"\b(?:help|options?|documentation)\b", query, re.I):
         return [(tool,) for tool in tools], [_REQUEST_FIT_OPERATION_WORDS["help"]]
     invocations = _iter_invocations(query)
