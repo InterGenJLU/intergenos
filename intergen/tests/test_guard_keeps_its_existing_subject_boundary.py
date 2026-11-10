@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 
-from intergen.interfaces.types import ToolResult
+from intergen.interfaces.types import RouteResult, ToolResult
 from intergen.tests.test_glass_decision_path import _router
 
 
@@ -82,7 +82,7 @@ def test_previously_unclaimed_questions_keep_their_fallback_boundary(method, tex
 def test_existing_reading_questions_still_reach_the_guard(method, text):
     router, calls = _recording_router(text)
     with mock.patch.object(router, "_try_keyword_match",
-                           return_value=mock.Mock(handled=False)):
+                           return_value=RouteResult(handled=False)):
         result = getattr(router, method)(text)
     assert result.handled
     assert calls
