@@ -78,15 +78,17 @@ class TrailingProse(unittest.TestCase):
                 self.assertEqual(safety.screen_capability_claim(text)[0],
                                  "violation")
 
+    # An invocation is (tool, argument tokens, phrase, whether it stands in
+    # prose): the lead's reading is prose, the code span's is not.
     def test_a_trailing_word_that_is_an_option_value_is_preserved(self):
         for word in ("now", "please", "first"):
             text = f"Run pkm --root {word}."
             with self.subTest(text=text):
-                self.assertIn(("pkm", ["--root", word], f"pkm --root {word}"),
+                self.assertIn(("pkm", ["--root", word], f"pkm --root {word}", True),
                               safety._iter_invocations(text))
 
     def test_a_code_span_keeps_its_literal_words(self):
-        self.assertIn(("pkm", ["install", "now"], "pkm install now"),
+        self.assertIn(("pkm", ["install", "now"], "pkm install now", False),
                       safety._iter_invocations("Run `pkm install now`."))
 
 
