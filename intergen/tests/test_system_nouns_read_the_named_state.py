@@ -151,12 +151,12 @@ class SystemNounReadingTests(unittest.TestCase):
             with self.subTest(noun=noun):
                 self.assertEqual(classify_command(command), SafetyTier.AUTO)
 
-    def test_the_cpu_count_names_logical_processors(self):
+    def test_the_cpu_count_names_physical_cores_and_logical_threads(self):
         from intergen.router import ConversationRouter
         output = ("Model name: Example Processor\nCPU(s): 8\n"
                   "Thread(s) per core: 2\nCore(s) per socket: 4\nSocket(s): 1\n")
         answer = ConversationRouter._summarize_cpu(output)
-        self.assertIn("8 logical CPUs", answer)
+        self.assertIn("4 cores, 8 threads", answer)
 
     def test_the_nproc_count_names_logical_processors(self):
         from intergen.router import ConversationRouter
