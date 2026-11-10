@@ -45,7 +45,8 @@ from intergen.conversation_state import (
 from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analyze_query,
                                  DecomposedQuery, decomposition_preface,
-                                 refers_back, turn_forbids_tools)
+                                 refers_back, turn_forbids_tools,
+                                 typed_run_command)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               BRING_UP_TO_DATE_REQUEST,
                               SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN,
@@ -14407,6 +14408,14 @@ class ConversationRouter(RouterInterface):
             cp = self._extract_copy_command(user_input)
             if cp:
                 return {"command": cp}
+            # A command typed with the purpose it serves is run as it was
+            # typed: "run lpstat -p -d to check my printers" stays one request
+            # (decomposer.run_purpose_is_own_reading), and the selector below
+            # would run the table's "lpstat -p" for its purpose clause, the
+            # typed "-d" dropped.
+            typed = typed_run_command(_without_courtesy(user_input).strip())
+            if typed:
+                return {"command": typed}
             # Expand bare fragments first so the command selector sees the same
             # form the intent layer matched on. "disk"/"os" reach run_command via
             # _match_keywords' fragment expansion, but _QUERY_MAP keys on phrases
@@ -15798,12 +15807,21 @@ class ConversationRouter(RouterInterface):
         return None
 
     @staticmethod
-    def _natural_language_to_command(user_input: str) -> str | None:
+    def _natural_language_to_command(user_input: str, *,
+                                     installed_only: bool = True) -> str | None:
         """Map common natural language system queries to shell commands.
 
         Returns the command string, or None if the input doesn't map
         to a known query (falls through to LLM for complex cases).
+
+        ``installed_only=False`` reads the table alone, whether or not the
+        command's program is installed here: the decomposer asks which
+        command a purpose clause names (run_purpose_is_own_reading), and its
+        reading of a sentence is the same on every machine. Nothing is
+        dispatched on that answer.
         """
+        available = (_readonly_command_available if installed_only
+                     else (lambda _cmd: True))
         if _general_reading_question(user_input):
             return None
         lower = user_input.lower().strip()
@@ -15840,7 +15858,7 @@ class ConversationRouter(RouterInterface):
             # breakdown and is on the AUTO allowlist (bare 'systemd-analyze' and
             # the writing subcommands are not). M4(i) requires[] on-PATH gate below.
             cmd = "systemd-analyze time"
-            return cmd if _readonly_command_available(cmd) else None
+            return cmd if available(cmd) else None
 
         # "find the hidden files [in <somewhere>]" -> a bounded, read-only find.
         # Checked before the phrase map because the command depends on WHICH
@@ -15854,7 +15872,7 @@ class ConversationRouter(RouterInterface):
             cmd = _hidden_file_search_command(user_input)
             if cmd is None:
                 return None
-            return cmd if _readonly_command_available(cmd) else None
+            return cmd if available(cmd) else None
 
         # A question about the person's own account -> the account database,
         # read by their name, for the arm that claims the question
@@ -15866,7 +15884,7 @@ class ConversationRouter(RouterInterface):
             cmd = _own_account_command(account[0])
             if cmd is None:
                 return None
-            return cmd if _readonly_command_available(cmd) else None
+            return cmd if available(cmd) else None
 
         # A question that names another place ("how much disk space do I have
         # on github?") builds no read of this machine (intents.
@@ -16100,7 +16118,7 @@ class ConversationRouter(RouterInterface):
                 # M4(i) requires[] on-PATH gate: only direct-exec when the command's
                 # tool is installed; else fall through to the freeform path rather
                 # than dispatch a guaranteed failure / imply an absent capability.
-                return cmd if _readonly_command_available(cmd) else None
+                return cmd if available(cmd) else None
 
         return None
 

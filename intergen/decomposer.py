@@ -162,13 +162,108 @@ _CONDITIONAL_JOIN = r"(?:if\s+not,?\s+)?"
 # words after the boundary as their own sub-query, and by the router's run
 # grammar (router._extract_arguments), which hands the command only the words
 # before it, so the two cannot drift apart.
+#
+# A PURPOSE THAT NAMES THE COMMAND'S OWN READING ENDS NOTHING. "run free -h to
+# check my memory" asks for one thing: the purpose clause names the reading
+# the command itself prints. Cut at its "to", the sentence was answered twice,
+# the command's output and the same reading once more, under a preface that
+# counted two things. So the boundary before a request to be told something
+# yields when the keyword table's command for that clause is the command that
+# was typed (run_purpose_is_own_reading), and the clause stays with its
+# command; a purpose that names any other reading ("run free -h to check my
+# disk space") is still a request of its own.
 RUN_CLAUSE_BOUNDARY = (
     rf"\s*[,;]\s*(?=(?:{_INTERROGATIVES}|am)\b)(?!do\s+not\b)"
     r"|\s+to\s+(?=(?:list|show|display|check|tell|find)\b)"
 )
 _RUN_CLAUSE_RE = re.compile(
-    rf"^(?P<run>\s*(?:please\s+)?(?:run|execute)\s+\S.*?)(?:{RUN_CLAUSE_BOUNDARY})",
+    rf"^(?P<run>\s*(?:please\s+)?(?:run|execute)\s+(?P<command>\S.*?))"
+    rf"(?:{RUN_CLAUSE_BOUNDARY})",
     re.IGNORECASE)
+_RUN_BOUNDARY_RE = re.compile(RUN_CLAUSE_BOUNDARY, re.IGNORECASE)
+
+
+def run_purpose_is_own_reading(command: str, clause: str) -> bool:
+    """Whether a purpose clause after a command to run names the reading that
+    command itself gives.
+
+    The keyword table is asked what it would run for the clause alone (the
+    router's selector, whether or not the program is installed here), and the
+    typed command must carry that command: the same program, and every
+    argument of the table's command among the typed ones. "free -h" carries
+    the table's "free -h" for "check my memory", and "lpstat -p -d" the
+    table's "lpstat -p" for "check my printers". "id" does not carry the
+    account database's read by name for "list my groups", and "uname -m" does
+    not carry "uname -r" for "check my kernel version": each of those clauses
+    names a reading its command does not print, so it stays a request of its
+    own. A clause the table reads no command for is never the command's own.
+    """
+    # Imported here: the router imports this module.
+    from intergen.router import ConversationRouter
+    table = ConversationRouter._natural_language_to_command(
+        clause, installed_only=False)
+    if not table:
+        return False
+    typed, wanted = command.split(), table.split()
+    return (bool(typed) and typed[0].rsplit("/", 1)[-1] == wanted[0]
+            and all(word in typed[1:] for word in wanted[1:]))
+
+
+def _run_clause(query: str) -> "tuple[str, re.Match[str] | None] | None":
+    """A command to run, read to the boundary that ends it.
+
+    None when ``query`` is not a command to run with a boundary in it.
+    Otherwise the command's own words (to its first boundary, the words the
+    run grammar hands it) and the boundary that ends the command, or None for
+    that boundary when every one in the sentence is a purpose clause that
+    names the command's own reading.
+    """
+    first = _RUN_CLAUSE_RE.match(query)
+    if first is None:
+        return None
+    command = first.group("command")
+    # The command is one line, as the pattern above reads it.
+    line_end = query.find("\n", first.start("command"))
+    limit = len(query) if line_end < 0 else line_end
+    candidates = [m for m in _RUN_BOUNDARY_RE.finditer(query, first.end("run"))
+                  if m.start() < limit]
+    for index, boundary in enumerate(candidates):
+        if boundary.group(0).strip().lower() != "to":
+            return command, boundary
+        # The purpose clause: the words after "to", to the next boundary or
+        # to the first point the splitter would cut them at.
+        clause_end = (candidates[index + 1].start()
+                      if index + 1 < len(candidates) else limit)
+        clause = split_compound(query[boundary.end():clause_end])[0]
+        if not run_purpose_is_own_reading(command, clause):
+            return command, boundary
+    return command, None
+
+
+def typed_run_command(query: str) -> str | None:
+    """The command a request to run names in its own words, when a purpose
+    clause that names the command's own reading follows it: "run lpstat -p -d
+    to check my printers" is "lpstat -p -d". None for any other sentence.
+
+    Read by the router's run grammar, so the command that runs is the one the
+    person typed and never the keyword table's command for the purpose clause
+    beside it (the table's "lpstat -p" would drop the "-d").
+    """
+    first = _RUN_CLAUSE_RE.match(query)
+    run = _run_clause(query)
+    if first is None or run is None:
+        return None
+    command, boundary = run
+    if boundary is not None and boundary.start() == first.end("run"):
+        # The first boundary ends the command: no purpose clause is its own.
+        return None
+    return command.strip() or None
+
+
+def _run_clause_ends(query: str) -> bool:
+    """Whether ``query`` is a command to run that a boundary ends."""
+    run = _run_clause(query)
+    return run is not None and run[1] is not None
 # NEGATION SCOPE. A clause introduced by "do not" / "don't" / "never" is a
 # prohibition, and the list that follows it — "do not use tools, run commands,
 # access files, or contact external services" — names what NOT to do. The
@@ -429,8 +524,13 @@ def detect_compound(query: str) -> bool:
     spans = negated_spans(query)
     for pattern in _COMPOUND_PATTERNS:
         for match in pattern.finditer(query):
-            if not _governed(match.start(), spans):
-                return True
+            if _governed(match.start(), spans):
+                continue
+            if pattern.pattern == _RUN_CLAUSE_RE.pattern and not _run_clause_ends(query):
+                # Every boundary in the command is a purpose clause that
+                # names the command's own reading: one request, no signal.
+                continue
+            return True
     # A question about two or more of the own-account arms' facts, each part
     # an arm's question ("what is my home directory and my shell?"): split
     # into the arms' sentences below, so each part is read by its own arm.
@@ -499,7 +599,8 @@ def analyze_query(query: str, tier: HardwareTierLevel) -> DecomposedQuery:
         len(sub_queries) >= 2
         and all(_clause_has_content(s) for s in sub_queries)
     )
-    matched = [p.pattern for p in _COMPOUND_PATTERNS if p.search(query)]
+    matched = [p.pattern for p in _COMPOUND_PATTERNS if p.search(query)
+               and (p.pattern != _RUN_CLAUSE_RE.pattern or _run_clause_ends(query))]
 
     result = DecomposedQuery(
         is_compound=is_compound,
@@ -544,11 +645,14 @@ def split_compound(query: str) -> list[str]:
     Uses conjunctive phrases as split points. Falls back to
     sentence splitting if no conjunctions found. A command to run ends at its
     clause boundary (RUN_CLAUSE_BOUNDARY), and the words after it are split as
-    a query of their own.
+    a query of their own. A purpose clause that names the command's own
+    reading stays with its command (run_purpose_is_own_reading).
     """
-    run = _RUN_CLAUSE_RE.match(query)
-    if run is not None and query[run.end():].strip():
-        return [run.group("run").strip()] + split_compound(query[run.end():])
+    run = _run_clause(query)
+    if run is not None and run[1] is not None and query[run[1].end():].strip():
+        boundary = run[1]
+        return ([query[:boundary.start()].strip()]
+                + split_compound(query[boundary.end():]))
     # The own-account arms' sentences, the elided words restored from the
     # first part (intents.own_account_compound_parts).
     own = own_account_compound_parts(query)
