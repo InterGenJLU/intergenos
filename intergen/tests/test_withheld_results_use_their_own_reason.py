@@ -11,6 +11,7 @@ from intergen.interfaces.types import ToolCall, ToolResult, ToolSchema, SafetyTi
 from intergen.interfaces.provenance import Provenance, INGRESS_TOOLS_V1
 from intergen.tools.web_search import WebSearchTool
 from intergen.router import ConversationRouter
+from intergen.semantic import SemanticMatcher
 from intergen.conversation_state import new_conversation_state
 QUERY = 'search the web for the weather in Paris'
 REASON = 'the content check requested review of the returned material'
@@ -38,7 +39,7 @@ class Scanner:
         disposition = reg.ScanDisposition.ALLOW
         if context.direction is reg.ScanDirection.INGRESS:
             disposition = reg.ScanDisposition.BLOCK if self.shape in ('block', 'external', 'external_failure') else reg.ScanDisposition.FLAG if self.shape in ('denied', 'unapproved', 'undecided', 'review_error') else reg.ScanDisposition.ALLOW
-        return SimpleNamespace(disposition=disposition, reason=REASON)
+        return SimpleNamespace(disposition=disposition, reason=REASON, scanner="fixture")
 
 def producer(shape):
     registry = reg.ToolRegistry(scanner_policy=Scanner(shape))
@@ -104,21 +105,24 @@ class Replay:
     def execute(self, *a, **kw):
         return self.result
 
+    def get_all_names(self):
+        return [self.call.name]
+
     def get_tool_schemas(self):
         return [Page(page()).schema]
 
     def get_tool(self, name):
         return Page(page())
 
-def consumer(path, call, result):
+def consumer(path, call, result, request=QUERY):
     tool_name = result.name
-    arguments = {'query': QUERY} if tool_name == 'web_search' else {'command': 'printf status'}
+    arguments = {'query': request} if tool_name == 'web_search' else {'command': 'printf status'}
     r = ConversationRouter.__new__(ConversationRouter)
     r._bound_conversation = new_conversation_state()
     r._conversation_binding = threading.local()
     r._turn_prohibition = threading.local()
     r._turn_search_word = threading.local()
-    r._turn_search_ask = reg.SearchAsk(how='explicit_ask', target=QUERY)
+    r._turn_search_ask = reg.SearchAsk(how='explicit_ask', target=request)
     r._lock_dispatch = False
     r._review_callback = None
     r._tools = Replay(call, result)
@@ -129,22 +133,22 @@ def consumer(path, call, result):
     r._escalation = None
     r._memory = None
     r._last_synthesis_rejection = None
-    r._semantic = SimpleNamespace(_match_keywords=lambda _: SimpleNamespace(intent_id='fixture', tool_name=tool_name, score=1.0), _match_embeddings=lambda _: SimpleNamespace(intent_id='fixture', tool_name=tool_name, score=1.0))
+    r._semantic = SimpleNamespace(set_aside_urgency_and_tone=SemanticMatcher.set_aside_urgency_and_tone, _match_keywords=lambda _: SimpleNamespace(intent_id='fixture', tool_name=tool_name, score=1.0), _match_embeddings=lambda _: SimpleNamespace(intent_id='fixture', tool_name=tool_name, score=1.0))
     r._execute_tool_for_intent = lambda *a, **kw: (call, result)
     r._tool_route_grounding = lambda *a, **kw: (None, None, None, None)
     r._build_messages = lambda *a, **kw: []
     r._append_history = lambda *a, **kw: None
     r._maybe_offer_escalation = lambda *a, **kw: None
     if path == 'staged':
-        answer = r._run_staged_action(QUERY, tool=tool_name, args=arguments)
+        answer = r._run_staged_action(request, tool=tool_name, args=arguments)
     elif path == 'keyword':
-        answer = r._try_keyword_match(QUERY)
+        answer = r._try_keyword_match(request)
     elif path == 'semantic':
-        answer = r._try_semantic_match(QUERY)
+        answer = r._try_semantic_match(request)
     elif path == 'deterministic':
-        answer = r._try_deterministic_fallback(QUERY)
+        answer = r._try_deterministic_fallback(request)
     elif path == 'agentic':
-        answer = r._try_llm_tools(QUERY)
+        answer = r._try_llm_tools(request)
     return {'path': path, 'handled': answer.handled, 'text': answer.text, 'synthesis_calls': r._llm.synth_calls, 'answer_linkage': dataclasses.asdict(answer.answer_linkage) if answer.answer_linkage else None,
             'delivery_issues': [reason for _, reason in
                                safety.find_unconsumed_dispatches(
@@ -242,7 +246,7 @@ def test_the_deterministic_consumer_also_reads_an_explicit_marker():
     result.withheld_reason = "The result content was withheld by its provider."
     call = ToolCall(name="run_command", arguments={"command": "printf status"},
                     source_of_request=Provenance.USER_DIRECT)
-    row = consumer("deterministic", call, result)
+    row = consumer("deterministic", call, result, request="what's my kernel?")
     assert not row["synthesis_calls"]
     assert result.withheld_reason in row["text"]
 
