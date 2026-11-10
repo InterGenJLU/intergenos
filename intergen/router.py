@@ -1906,18 +1906,19 @@ def _request_fit_commands(text: str) -> "list[tuple[str, list[str]]]":
 
     found = [(tool, args) for tool, args, _ in _iter_invocations(text)]
     spans = list(safety._COMMAND_SPAN_RE.finditer(text))
-    frames = [(m.start(), m.group(1), False) for m in spans]
+    frames = [(m.start(), m.group(1), False, False) for m in spans]
     leads = re.compile(safety._COMMAND_LEAD + r"|\bwith[ \t]+", re.I)
     for match in leads.finditer(text):
         if not any(span.start() <= match.start() < span.end() for span in spans):
-            frames.append((match.start(), text[match.end():], True))
+            frames.append((match.start(), text[match.end():], True, False))
     offset = 0
     for line in text.splitlines(keepends=True):
-        frames.append((offset, line.strip(), True))
+        frames.append((offset, line.strip(), True, True))
         offset += len(line)
     known = set(_tool_surface()) | _SHOWN_COMMAND_LEADERS
-    for start, body, prose in frames:
-        if safety._negated_before(text.casefold(), max(0, start - 48), start,
+    for start, body, prose, standalone in frames:
+        clause_start = max(0, start - 48, text.rfind(";", 0, start) + 1)
+        if safety._negated_before(text.casefold(), clause_start, start,
                                   safety._CAP_NEGATORS):
             continue
         if prose:
@@ -1928,6 +1929,9 @@ def _request_fit_commands(text: str) -> "list[tuple[str, list[str]]]":
             if tool != tool.casefold():
                 continue
             if tool not in known:
+                continue
+            if standalone and (tool in _tool_surface()
+                               or not all(safety._COMMAND_TOKEN_RE.match(a) for a in args)):
                 continue
             if prose:
                 args = safety._lead_command_args(tool, " ".join(args))
