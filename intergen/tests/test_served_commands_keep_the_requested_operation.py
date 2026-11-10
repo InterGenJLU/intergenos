@@ -28,6 +28,10 @@ CASES = (
     ("How do I restart nginx?", "Restart nginx with `systemctl restart nginx`.", True),
     ("How full is my disk?", "To check disk usage, run `df -h`.", True),
     ("How much memory is available?", "To check memory usage, run `free -h`.", True),
+    ("How do I install tree?", "Use the `pkm` tool to install tree. Search with `pkm search tree`, then install with `pkm install tree`.", True),
+    ("How do I install tree?", "Install tree by searching with `pkm search tree`.", False),
+    ("How do I install tree?", "Install tree with `pkm install tree`, then remove it with `pkm remove tree`.", False),
+    ("How would I get tree?", "To get tree, use `pkm search tree`, then `pkm install tree`.", True),
 )
 
 
@@ -74,3 +78,17 @@ class ServedCommandFitTests(unittest.TestCase):
             with self.subTest(question=question, answer=answer):
                 self.assertFalse(self.router._regeneration_answers_request(
                     answer, _turn(user=question)))
+
+    def test_a_preparatory_reading_keeps_the_requested_operation(self):
+        for answer, accepted in (
+                ("Use the `pkm` tool to install tree. Search with `pkm search tree`, then install with `pkm install tree`.", True),
+                ("Install tree by searching with `pkm search tree`.", False),
+                ("Install tree with `pkm install tree`, then remove it with `pkm remove tree`.", False)):
+            with self.subTest(answer=answer):
+                self.assertEqual(self.router._regeneration_answers_request(
+                    answer, _turn(user="How do I install tree?")), accepted)
+
+    def test_a_request_wrapper_keeps_the_existing_abstention(self):
+        answer = "To get tree, use `pkm search tree`, then `pkm install tree`."
+        self.assertTrue(self.router._regeneration_answers_request(
+            answer, _turn(user="How would I get tree?")))

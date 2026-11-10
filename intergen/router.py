@@ -1967,7 +1967,7 @@ def _request_fit_command_parts(tool: str, args: list[str]) -> "tuple[str | None,
         else:
             words.append(token.casefold())
     if not words:
-        return ("run" if spec else None), []
+        return None, []
     operation = words[0]
     if tool == "systemctl":
         if operation in {"status", "show", "is-active", "is-failed", "is-enabled",
@@ -1984,7 +1984,16 @@ def _request_fit_commands_agree(question: str, text: str,
                                 operations: "list[tuple[str, ...]]") -> bool:
     """A readable counter-operation cannot be repaired by surrounding words."""
     requested = {tool for tool, _, _ in _iter_invocations(question)}
-    for tool, args in _request_fit_commands(text):
+    if not requested and all(set(group) <= _SUBJECT_STOPWORDS for group in operations):
+        # A request wrapper alone does not identify a counter-operation.
+        return True
+    commands = _request_fit_commands(text)
+    has_requested_operation = any(
+        operation is not None and any(operation in group for group in operations)
+        and (not targets or all(set(group) & set(targets) or tool in group for group in objects))
+        for tool, args in commands
+        for operation, targets in [_request_fit_command_parts(tool, args)])
+    for tool, args in commands:
         operation, targets = _request_fit_command_parts(tool, args)
         if operation is None:
             continue
@@ -1992,7 +2001,11 @@ def _request_fit_commands_agree(question: str, text: str,
             return False
         package_reading = (tool == "pkm" and operation in {"info", "list", "search"}
                            and any("availability" in group for group in operations))
-        if not package_reading and not any(operation in group for group in operations):
+        preparatory_reading = (has_requested_operation and (
+            operation in {"read", "usage"}
+            or tool == "pkm" and operation in {"info", "list", "search"}))
+        if not (package_reading or preparatory_reading
+                or any(operation in group for group in operations)):
             return False
         if (targets and tool in {"pkm", "systemctl"}
                 and not all(set(names) & set(targets) or tool in names for names in objects)):
