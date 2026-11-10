@@ -1895,6 +1895,109 @@ def _request_fit_words(text: str) -> set[str]:
     return words
 
 
+def _request_fit_commands(text: str) -> "list[tuple[str, list[str]]]":
+    """Read served commands with the existing shell and negation grammar.
+
+    The capability reader covers first-party tools. Request fit also reads
+    system tools and a command introduced by "with", without changing the
+    capability reader's surface or its verdicts.
+    """
+    from . import safety
+
+    found = [(tool, args) for tool, args, _ in _iter_invocations(text)]
+    spans = list(safety._COMMAND_SPAN_RE.finditer(text))
+    frames = [(m.start(), m.group(1), False) for m in spans]
+    leads = re.compile(safety._COMMAND_LEAD + r"|\bwith[ \t]+", re.I)
+    for match in leads.finditer(text):
+        if not any(span.start() <= match.start() < span.end() for span in spans):
+            frames.append((match.start(), text[match.end():], True))
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        frames.append((offset, line.strip(), True))
+        offset += len(line)
+    known = set(_tool_surface()) | _SHOWN_COMMAND_LEADERS
+    for start, body, prose in frames:
+        if safety._negated_before(text.casefold(), max(0, start - 48), start,
+                                  safety._CAP_NEGATORS):
+            continue
+        if prose:
+            end = safety._CMD_END_RE.search(body)
+            body = body[:end.start()] if end else body
+        for words in safety._command_segments(body):
+            tool, *args = words
+            if tool != tool.casefold():
+                continue
+            if tool not in known:
+                continue
+            if prose:
+                args = safety._lead_command_args(tool, " ".join(args))
+            if (args and args[0].casefold() in safety._PROSE_OPENERS
+                    or safety._BARE_COMMAND_FRAME_RE.match(" ".join(args))):
+                continue
+            pair = tool, args
+            if pair not in found:
+                found.append(pair)
+    return found
+
+
+def _request_fit_command_parts(tool: str, args: list[str]) -> "tuple[str | None, list[str]]":
+    """The bounded operation and targets of the served program itself."""
+    from . import safety
+
+    if tool in {"df", "du", "lsblk", "free"}:
+        return "usage", []
+    if tool in {"uname", "hostname", "uptime", "lscpu", "lspci", "lsusb",
+                "ps", "top", "ss", "journalctl", "dmesg", "sensors"}:
+        return "read", []
+    spec = _tool_surface().get(tool, {})
+    flags = safety._flag_table(spec.get("global_flags"))
+    if tool == "systemctl":
+        flags.update({name: True for name in (
+            "-t", "--type", "--state", "-p", "--property", "-H", "--host",
+            "-M", "--machine", "--root", "--image", "--job-mode")})
+    words, skip = [], False
+    for token in args:
+        if skip:
+            skip = False
+        elif token in {"--help", "-h"}:
+            return "help", []
+        elif token.startswith("-"):
+            name, equals, _ = token.partition("=")
+            skip = flags.get(name, False) and not equals
+        else:
+            words.append(token.casefold())
+    if not words:
+        return ("run" if spec else None), []
+    operation = words[0]
+    if tool == "systemctl":
+        if operation in {"status", "show", "is-active", "is-failed", "is-enabled",
+                         "list-units", "list-unit-files"}:
+            return "read", words[1:]
+        return operation, words[1:]
+    if not spec:
+        return None, []
+    return _PKM_ACTION_OF_VERB.get(operation, operation), words[1:]
+
+
+def _request_fit_commands_agree(question: str, text: str,
+                                objects: "list[tuple[str, ...]]",
+                                operations: "list[tuple[str, ...]]") -> bool:
+    """A readable counter-operation cannot be repaired by surrounding words."""
+    requested = {tool for tool, _, _ in _iter_invocations(question)}
+    for tool, args in _request_fit_commands(text):
+        operation, targets = _request_fit_command_parts(tool, args)
+        if operation is None:
+            continue
+        if requested and tool not in requested:
+            return False
+        if not any(operation in group for group in operations):
+            return False
+        if (targets and tool in {"pkm", "systemctl"}
+                and not all(set(names) & set(targets) or tool in names for names in objects)):
+            return False
+    return True
+
+
 def _request_fit_parts(question: str) -> "tuple[list[tuple[str, ...]], list[tuple[str, ...]]] | None":
     """Keep the existing object reading while honoring an explicit procedure."""
     parts = _request_fit_parts_from_readers(question)
@@ -12777,7 +12880,8 @@ class ConversationRouter(RouterInterface):
             r"(?<![\w.+-])" + re.escape(name) + r"(?![\w+-]|\.[\w])", text, re.I) for name in names)
         words = _request_fit_words(text)
         return (all(names_object(names) for names in objects)
-                and all(words & _request_fit_words(" ".join(names)) for names in operations))
+                and all(words & _request_fit_words(" ".join(names)) for names in operations)
+                and _request_fit_commands_agree(question, text, objects, operations))
 
     def _screen_and_correct_request_fit(self, draft: str, messages: "list[Message]", *,
                                         source: str, dispatched: bool = False,
