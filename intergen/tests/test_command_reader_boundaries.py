@@ -172,7 +172,7 @@ class ClosingDelimiters(unittest.TestCase):
                     with self.subTest(text=text):
                         self.assertEqual(safety.screen_capability_claim(text),
                                          ("clean", None))
-                        self.assertIn(command, [p for _, _, p in
+                        self.assertIn(command, [p for _, _, p, _prose in
                                                safety._iter_invocations(text)])
 
     def test_the_same_boundary_keeps_invented_commands_visible(self):
@@ -195,7 +195,7 @@ class ClosingDelimiters(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(safety.screen_capability_claim(text),
                                  ("clean", None))
-                self.assertIn(command, [p for _, _, p in
+                self.assertIn(command, [p for _, _, p, _prose in
                                        safety._iter_invocations(text)])
 
     def test_the_documentation_sentence_ends_at_its_parenthesis(self):
