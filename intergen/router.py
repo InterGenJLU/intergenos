@@ -1912,9 +1912,12 @@ def _request_fit_commands(text: str) -> "list[tuple[str, list[str]]]":
     """
     from . import safety
 
-    found = [(tool, args) for tool, args, *_ in _iter_invocations(text)]
+    # A span denied by its own predicate after it is no served command
+    # ("`pkm add htop` does not exist."), as the capability screen reads it.
+    found = [(tool, args) for tool, args, *_ in _iter_invocations(text, read_denials=True)]
     spans = list(safety._COMMAND_SPAN_RE.finditer(text))
-    frames = [(m.start(), m.group(1), False, False) for m in spans]
+    frames = [(m.start(), m.group(1), False, False) for m in spans
+              if not safety._denied_by_its_own_predicate(text, m.group(1), m.end())]
     leads = re.compile(safety._COMMAND_LEAD + r"|\bwith[ \t]+", re.I)
     for match in leads.finditer(text):
         if not any(span.start() <= match.start() < span.end() for span in spans):
@@ -1927,7 +1930,7 @@ def _request_fit_commands(text: str) -> "list[tuple[str, list[str]]]":
     for start, body, prose, standalone in frames:
         clause_start = max(0, start - 48, text.rfind(";", 0, start) + 1)
         if safety._negated_before(text.casefold(), clause_start, start,
-                                  safety._CAP_NEGATORS):
+                                  safety._CAP_NEGATORS, command=True):
             continue
         if prose:
             end = safety._CMD_END_RE.search(body)

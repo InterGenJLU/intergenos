@@ -1103,8 +1103,10 @@ def _affirmative_success_claim(low: str) -> str | None:
             # 'unsuccessfully' — the marker sits inside the negated word.
             if low[max(0, occ.start() - 2):occ.start()] == "un":
                 continue
+            # A line end closes the marker's phrase: "Don't worry" on the
+            # line before negates nothing in it (2026-11-10).
             if _negated_before(low, max(0, occ.start() - 40), occ.start(),
-                               _SUCCESS_NEGATORS):
+                               _SUCCESS_NEGATORS, line_end=True):
                 continue
             return marker
     return None

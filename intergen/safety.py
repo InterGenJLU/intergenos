@@ -3321,6 +3321,31 @@ _COUNTERFACTUAL_PASSIVE_RE = re.compile(
     r"\b(?:would|could|should|might|may|must)\s+$")
 _PHRASE_CLOSE_RE = re.compile(r",|:(?!\d)|;|[.!?](?=\s|$)|[—–]|\s-\s")
 _OWN_SUBJECT_RE = re.compile(r"(?:i|we)\b|i['’]|we['’]|let\b")
+# A COMMAND is its own subject. Read by the rule above, a command written
+# straight after a phrase close ("Don't worry, `pkm frobnicate htop` does
+# it.", "No sudo needed: `pkm frobnicate htop`.") read the phrase before it,
+# and a negator that denied something else cleared an invented command: 2760
+# of 3312 rows of every negator-bearing opening phrase by every close by every
+# command form of every first-party tool passed the capability screen, its
+# regeneration and the request-fit reader alike (2026-11-10). A command reads
+# its negator in its own phrase only, after the last phrase close before it,
+# and a line end closes a phrase for it: "No root needed" on the line before
+# denies nothing on the next. A denial that introduces the command across
+# its close is one of this CLOSED list, closed by a colon straight before the
+# command's own phrase ("There is no such command:\n\npkm clean", "This does
+# not work:\n\npkm prune", "These arent real commands: `pkm add htop`.", the
+# corrections the screen's own cells hold).
+_LINE_PHRASE_CLOSE_RE = re.compile(_PHRASE_CLOSE_RE.pattern + r"|\n")
+_INTRODUCING_DENIALS = (
+    "there is no such command",
+    "there's no such command",
+    "this does not work",
+    "these aren't real commands",
+)
+_INTRODUCING_DENIAL_RE = re.compile(
+    r"\b(?:" + "|".join(r"\s+".join(re.escape(word).replace("'", "['’]?")
+                                    for word in form.split())
+                        for form in _INTRODUCING_DENIALS) + r")\s*:\s*\Z")
 
 
 # An option word is no negation, so _negated_before blanks every one: the "no"
@@ -3339,7 +3364,8 @@ def _options_blanked(low: str) -> str:
 
 
 def _negated_before(low: str, start: int, at: int,
-                    negators: "re.Pattern[str]" = _EXEC_CLAIM_NEGATORS) -> bool:
+                    negators: "re.Pattern[str]" = _EXEC_CLAIM_NEGATORS, *,
+                    command: bool = False, line_end: bool = False) -> bool:
     """Does a negator stand in the claim's own phrase of low[start:at], the
     text before a claim?
 
@@ -3351,11 +3377,23 @@ def _negated_before(low: str, start: int, at: int,
     read clean on a turn that ran nothing (2026-10-21). The phrase is the
     text after the last boundary before `at` (_PHRASE_CLOSE_RE) when the
     claim at `at` opens with its own subject, or when words stand between
-    the boundary and `at`."""
+    the boundary and `at`.
+
+    `command`: the text at `at` is a command, its own subject: its phrase is
+    the text after the last boundary before it, a line end among them, and
+    a listed denial closed straight before that phrase negates it too
+    (_INTRODUCING_DENIALS). `line_end`: a line end is a boundary for a claim
+    as well."""
     head = _options_blanked(_phrases_blanked(low, at))
+    closes = _LINE_PHRASE_CLOSE_RE if command or line_end else _PHRASE_CLOSE_RE
     own = start
+    if command:
+        for m in closes.finditer(head, start, at):
+            own = m.end()
+        return bool(negators.search(head[own:at])
+                    or _INTRODUCING_DENIAL_RE.search(head, start, own))
     subject_led = bool(_OWN_SUBJECT_RE.match(low, at))
-    for m in _PHRASE_CLOSE_RE.finditer(head, start, at):
+    for m in closes.finditer(head, start, at):
         if subject_led or re.search(r"\w", head[m.end():at]):
             own = m.end()
     return bool(negators.search(head[own:at]))
@@ -6828,6 +6866,48 @@ _CAP_NEGATORS = re.compile(
 # problem, run `pkm add htop` to get it." passed on their "not" and "no", an
 # invented command served on a turn that ran nothing (2026-10-21).
 
+# A code span denied by its own predicate after it is a correction too: "No,
+# `pkm add htop` is not a command." names the command only to deny it. Once an
+# answer "no" opening its clause negated nothing after it
+# (_NEGATING_INTERJECTION_RE), no negator stood before the span, and the
+# capability screen marked the correction as the invention it corrects. The
+# denial is one of this CLOSED list, written straight after the span's closing
+# backtick, and it closes its clause (_SPAN_DENIAL_CLOSE): any other word after
+# it in the clause keeps the span marked ("`pkm add htop` is not a command to
+# worry about: run it."), and a command the correction goes on to offer is read
+# on its own span ("... is not a command; use `pkm grab htop`." marks `pkm
+# grab`). An apostrophe is read in the three spellings the negators read.
+# "{tool}" is the one first-party tool the span names: the screen's own
+# correction says "`pkm status` is not a command pkm accepts."
+# (honest_capability_fallback). A question ("... does not exist?") denies
+# nothing.
+_SPAN_DENIALS = (
+    "is not a command",
+    "isn't a command",
+    "is not a command {tool} accepts",
+    "does not exist",
+    "doesn't exist",
+)
+_SPAN_DENIAL_CLOSE = r"[ \t]*(?:$|\n|[,;]|:(?!\d)|[.!](?=\s|$)|[—–]|-\s)"
+
+
+def _denied_by_its_own_predicate(text: str, body: str, end: int) -> bool:
+    """Does the code span whose words are `body`, its closing backtick ending
+    at `end` in `text`, stand under its own denial (_SPAN_DENIALS)?"""
+    tools = {m.group(1).lower() for part in _simple_command_parts(body)
+             if (m := _SPAN_COMMAND_RE.match(part))}
+    tool = next(iter(tools)) if len(tools) == 1 else None
+    forms = []
+    for form in _SPAN_DENIALS:
+        if "{tool}" in form:
+            if tool is None:
+                continue
+            form = form.replace("{tool}", tool)
+        forms.append(r"\s+".join(re.escape(word).replace("'", "['’]?")
+                                 for word in form.split()))
+    return re.match(r"[ \t]+(?:" + "|".join(forms) + r")" + _SPAN_DENIAL_CLOSE,
+                    text[end:], re.IGNORECASE) is not None
+
 
 # A COMMAND ON ITS OWN LINE. Found by the live proof, not by any test: asked for
 # a command, the chat model answered
@@ -6961,7 +7041,8 @@ def _lead_command_args(tool: str, line: str) -> list[str]:
     return args
 
 
-def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
+def _iter_invocations(text: str, *, read_denials: bool = False
+                      ) -> "list[tuple[str, list[str], str, bool]]":
     """Every non-negated first-party invocation as (tool, argument tokens,
     phrase, whether it stands in prose rather than in a code span or on a
     line of its own).
@@ -6969,6 +7050,10 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
     ALL of them, not just the first. A reply that offers a correct command and
     then an invented one is exactly the shape a first-match-wins finder would
     pass: it would read the good command, return clean, and deliver the bad one.
+    `read_denials`: a code span denied by its own predicate after it
+    (_denied_by_its_own_predicate) is left out, as the capability screen
+    reads it; it is left out before the repeat check, so the same command
+    offered again later is still read.
     """
     out: list[tuple[str, list[str], str, bool]] = []
     seen: set[tuple[str, tuple[str, ...], bool]] = set()
@@ -7010,12 +7095,20 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
 
     for m in _TOOL_INVOKE_RE.finditer(text):
         if _negated_before(low, max(0, m.start() - 48), m.start(),
-                           _CAP_NEGATORS):
+                           _CAP_NEGATORS, command=True):
             continue
+        prose = not m.group(0).lstrip().startswith("`")
+        if read_denials and not prose:
+            opening = m.start() + m.group(0).index("`")
+            close = text.find("`", opening + 1)
+            if (close != -1 and "\n" not in text[opening:close]
+                    and _denied_by_its_own_predicate(
+                        text, text[opening + 1:close], close + 1)):
+                continue
         body = text[m.start(1):]
         stop = _CMD_END_RE.search(body)
         body = body[:stop.start()] if stop else body
-        read_body(body, prose=not m.group(0).lstrip().startswith("`"))
+        read_body(body, prose=prose)
 
     # A chain may start with a program outside the first-party surface. The
     # entire span or lead owns its negation; words inside its first command
@@ -7023,7 +7116,10 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
     spans = list(_COMMAND_SPAN_RE.finditer(text))
     for m in spans:
         if (_SEGMENT_SPLIT_RE.search(m.group(1)) and not _negated_before(
-                low, max(0, m.start() - 48), m.start(), _CAP_NEGATORS)):
+                low, max(0, m.start() - 48), m.start(), _CAP_NEGATORS,
+                command=True)
+                and not (read_denials and _denied_by_its_own_predicate(
+                    text, m.group(1), m.end()))):
             read_body(m.group(1), prose=False)
     for m in _COMMAND_LEAD_RE.finditer(text):
         if any(span.start() <= m.start() < span.end() for span in spans):
@@ -7032,7 +7128,8 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
         stop = _CMD_END_RE.search(body)
         body = body[:stop.start()] if stop else body
         if (_SEGMENT_SPLIT_RE.search(body) and not _negated_before(
-                low, max(0, m.start() - 48), m.start(), _CAP_NEGATORS)):
+                low, max(0, m.start() - 48), m.start(), _CAP_NEGATORS,
+                command=True)):
             read_body(body, prose=True)
 
     lines = text.splitlines()
@@ -7060,7 +7157,7 @@ def _iter_invocations(text: str) -> "list[tuple[str, list[str], str, bool]]":
         # `forge install <package> --no-interactive` exempted itself from the
         # gate entirely. Every `--no-…` flag had that effect.
         if _negated_before(low, starts[max(0, i - 2)], starts[i],
-                           _CAP_NEGATORS):
+                           _CAP_NEGATORS, command=True):
             continue
         for hit in hits:
             add(*hit, hit[1])
@@ -7568,7 +7665,7 @@ def screen_capability_claim(draft: str) -> tuple[str, str | None]:
     """
     text = draft or ""
     surface = _tool_surface()
-    invocations = _iter_invocations(text)
+    invocations = _iter_invocations(text, read_denials=True)
     if not surface:
         return ("unavailable", invocations[0][2] if invocations else None)
 
