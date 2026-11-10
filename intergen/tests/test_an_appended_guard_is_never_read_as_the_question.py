@@ -70,7 +70,12 @@ def test_the_state_claim_regeneration_names_the_question(state):
     router._llm = _Llm()
     assert router._regenerate_without_state_claim(
         _request(STATE_QUESTION), None) is None
-    assert sent[0][-1].content == router_module.local_state_correction_note(
+    # The note goes directly ahead of the person's message, which stays the
+    # last message the model reads of everything the code adds; it names the
+    # question, never the guard appended after it.
+    request = sent[0]
+    at = [m.content for m in request].index(STATE_QUESTION)
+    assert request[at - 1].content == router_module.local_state_correction_note(
         None, STATE_QUESTION)
 
 
