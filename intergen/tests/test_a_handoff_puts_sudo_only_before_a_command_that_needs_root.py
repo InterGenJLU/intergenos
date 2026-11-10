@@ -11,9 +11,13 @@ at a terminal. It now puts sudo only before a command whose own program
 classifies it as needing root: a pkm subcommand pkm's root gate refuses
 without root, and a systemctl action the service tool classifies as a change.
 
-Each read below is outside the AUTO allowlist, so the card still holds it and
-it still runs through the authorization prompt when approved; only the line
-handed to the person changes. Each command that needs root keeps its sudo.
+Each read below is outside the AUTO allowlist, so the card still holds it; only
+the line handed to the person changes. Each command that needs root keeps its
+sudo. Being held is only a reason to ask: a held command runs as root only when
+its act needs root, so the reads of the service manager, the journal, the loaded
+modules and a repository run in the person's own process, and the package reads,
+whose act is the system's packages, keep the privileged runner and its prompt, as
+each command that needs root does.
 """
 
 from __future__ import annotations
@@ -51,6 +55,9 @@ NEEDS_ROOT = (
     "pkm remove htop",
     "pkm sync",
 )
+# The reads whose act is the system's packages, and the reads of the person's own.
+PACKAGE_READS = tuple(command for command in READS if command.startswith("pkm "))
+ACCOUNT_READS = tuple(command for command in READS if command not in PACKAGE_READS)
 
 
 def _call(command: str) -> ToolCall:
@@ -59,10 +66,23 @@ def _call(command: str) -> ToolCall:
 
 
 class TheCellsPremise(unittest.TestCase):
-    def test_every_command_is_held_and_runs_through_the_prompt(self):
+    # Being held is only a reason to ask: a held command runs as root only when
+    # its act needs root.
+    def test_every_command_is_held_at_its_confirm_tier(self):
         for command in READS + NEEDS_ROOT:
             with self.subTest(command):
-                self.assertNotEqual(classify_command(command), SafetyTier.AUTO)
+                self.assertEqual(classify_command(command), SafetyTier.CONFIRM)
+
+    def test_a_read_of_the_persons_own_runs_in_their_own_process(self):
+        self.assertEqual(len(ACCOUNT_READS), 9)
+        for command in ACCOUNT_READS:
+            with self.subTest(command):
+                self.assertFalse(reg_mod.describe_call(_call(command)).root)
+
+    def test_a_package_read_and_a_command_that_needs_root_keep_the_prompt(self):
+        self.assertEqual(len(PACKAGE_READS), 5)
+        for command in PACKAGE_READS + NEEDS_ROOT:
+            with self.subTest(command):
                 self.assertTrue(reg_mod.describe_call(_call(command)).root)
 
 
