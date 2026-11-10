@@ -90,9 +90,9 @@ def test_the_gates_judge_the_reply_against_the_persons_words(surface, state,
     asked: list[str] = []
     original = LLMRouter._gate_reason
 
-    def recording(self, response_text, user_msg):
+    def recording(self, response_text, user_msg, *, finish_reason=None):
         asked.append(user_msg)
-        return original(self, response_text, user_msg)
+        return original(self, response_text, user_msg, finish_reason=finish_reason)
     monkeypatch.setattr(LLMRouter, "_gate_reason", recording)
     case = next(c for c in GUARDED if c.name == "freeform_system_category_guard")
     (console if surface == "console" else panel)(case, state)
