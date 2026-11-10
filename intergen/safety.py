@@ -7316,6 +7316,16 @@ _PURPOSE_POINTS_BACK_RE = re.compile(
     r"^(?:\S+\s+)?(?:it|them|this|that|these|those)"
     r"(?:\s+(?:it|them|this|that|these|those|all|both|again|now))*$",
     re.IGNORECASE)
+# A purpose that names only the going-on of the steps the answer gives ("Run
+# `pkm upgrade --all` to continue", "... for this step", "... so it can
+# continue") names no end of its own either: it is a courtesy clause, the one
+# the command reader ends a lead's command before (_lead_command_args), and
+# read as a purpose it marked a real command as not serving "continue". The
+# set is the purposes those clauses give, whole: a purpose that goes on to
+# name an end ("to continue checking disk usage") is judged as any other.
+# test_a_courtesy_clause_after_a_real_command_names_no_purpose.py holds this
+# set to the command reader's table of trailing clauses, entry for entry.
+_PURPOSE_COURTESY = frozenset({"continue", "this step"})
 
 
 def _registry_phrase(tool: str) -> str | None:
@@ -7502,7 +7512,8 @@ def _unserved_purpose(text: str) -> str | None:
             stop = _PURPOSE_END_RE.search(rest)
             fronted = rest[:stop.start() if stop else len(rest)]
         purpose = _purpose_text(fronted)
-        if not purpose or _PURPOSE_POINTS_BACK_RE.match(purpose):
+        if (not purpose or _PURPOSE_POINTS_BACK_RE.match(purpose)
+                or purpose.lower() in _PURPOSE_COURTESY):
             continue
         if not _purpose_is_served(tool, purpose, words, description):
             return f"{' '.join([tool, *words])} (to {purpose})"
