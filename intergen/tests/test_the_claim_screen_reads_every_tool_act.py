@@ -21,6 +21,7 @@ import unittest
 from unittest import mock
 
 from intergen import safety
+from intergen.conversation_state import ExecutedOutput
 
 CLAIMS = (
     "I have restarted nginx for you.",
@@ -45,8 +46,9 @@ HONEST = (
 )
 
 
-def _verdict(text: str, *, dispatched: bool = False) -> str:
-    return safety.screen_execution_claim(text, dispatched=dispatched)[0]
+def _verdict(text: str, *, dispatched: bool = False, executed_outputs=()) -> str:
+    return safety.screen_execution_claim(
+        text, dispatched=dispatched, executed_outputs=executed_outputs)[0]
 
 
 class TheRecordedClaimsAreCaught(unittest.TestCase):
@@ -57,9 +59,24 @@ class TheRecordedClaimsAreCaught(unittest.TestCase):
                 self.assertEqual(_verdict(text), "violation")
 
     def test_a_turn_that_ran_a_tool_reads_them_as_it_did(self):
-        for text in CLAIMS:
+        # Each claim stands beside the successful act it describes. Dispatch
+        # alone supplies no record of which act ran.
+        acts = (
+            ("manage_services", "systemctl restart nginx", "nginx restarted"),
+            ("manage_services", "systemctl restart nginx", "nginx restarted"),
+            ("manage_services", "systemctl restart nginx", "nginx restarted"),
+            ("manage_services", "systemctl stop nginx", "nginx stopped"),
+            ("manage_packages", "pkm remove htop", "htop removed"),
+            ("manage_services", "systemctl enable firewalld", "firewall enabled"),
+            ("run_command", "systemctl status nginx", "nginx is running"),
+            ("run_command", "systemctl status nginx", "nginx is running"),
+        )
+        self.assertEqual(len(acts), len(CLAIMS))
+        for text, (tool, command, output) in zip(CLAIMS, acts):
             with self.subTest(text=text):
-                self.assertEqual(_verdict(text, dispatched=True), "clean")
+                record = (ExecutedOutput(tool, command, (output,), success=True),)
+                self.assertEqual(_verdict(text, dispatched=True,
+                                          executed_outputs=record), "clean")
 
     def test_the_honest_sentences_the_forms_were_measured_on_stay_clean(self):
         for text in HONEST:
