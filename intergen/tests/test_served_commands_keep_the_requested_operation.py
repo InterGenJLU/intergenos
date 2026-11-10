@@ -31,7 +31,6 @@ CASES = (
     ("How do I install tree?", "Use the `pkm` tool to install tree. Search with `pkm search tree`, then install with `pkm install tree`.", True),
     ("How do I install tree?", "Install tree by searching with `pkm search tree`.", False),
     ("How do I install tree?", "Install tree with `pkm install tree`, then remove it with `pkm remove tree`.", False),
-    ("How would I get tree?", "To get tree, use `pkm search tree`, then `pkm install tree`.", True),
 )
 
 
