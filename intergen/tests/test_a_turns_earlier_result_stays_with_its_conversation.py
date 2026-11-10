@@ -247,8 +247,14 @@ class TheEarlierResultStaysWithItsConversationTests(unittest.TestCase):
         def route_single(sub_query, *args, **kwargs):
             if kwargs.get("trail_scope") == "sub_query:2":
                 calls["n"] += 1
-                held.set()
-                resume.wait(WAIT)
+                # The router routes one turn at a time outside the model's
+                # own call (serving_turn), so the other surface's turn is
+                # served only while this one is in a model phase: the
+                # second part is held as a model's call holds it, with the
+                # turn lock released.
+                with router._model_phase():
+                    held.set()
+                    resume.wait(WAIT)
             return single(sub_query, *args, **kwargs)
         router._route_single = route_single
         return calls
