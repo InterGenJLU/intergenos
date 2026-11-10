@@ -54,7 +54,9 @@ class OnlyARecordOfTheDatabaseCarriesItsLine(unittest.TestCase):
                         "grep -r nogroup /etc"):
             with self.subTest(command=command):
                 self.assertFalse(tool_process.reads_the_account_database(command))
-                content = _ran(command, status).content
+                result = _ran(command, status)
+                self.assertTrue(result.executed, result.content)
+                content = result.content
                 self.assertTrue(content.endswith(tool_process.NAMESPACE_FACT), content)
                 self.assertNotIn(tool_process.ACCOUNT_DATABASE_FACT, content)
 
@@ -66,7 +68,9 @@ class OnlyARecordOfTheDatabaseCarriesItsLine(unittest.TestCase):
                         "id person", "groups person", "getent group wheel"):
             with self.subTest(command=command):
                 self.assertTrue(tool_process.reads_the_account_database(command))
-                content = _ran(command, "nogroup:x:65534:\n").content
+                result = _ran(command, "nogroup:x:65534:\n")
+                self.assertTrue(result.executed, result.content)
+                content = result.content
                 self.assertTrue(content.endswith(tool_process.ACCOUNT_DATABASE_FACT), content)
                 self.assertNotIn(tool_process.NAMESPACE_FACT, content)
 
@@ -108,12 +112,16 @@ class WhatIsNotTheDatabasesStaysAsItWas(unittest.TestCase):
 
     def test_a_status_read_keeps_the_namespace_line(self) -> None:
         status = "Name:\tcat\nGid:\t65534\t65534\t65534\t65534\n"
-        content = _ran("cat /proc/self/status", status).content
+        result = _ran("cat /proc/self/status", status)
+        self.assertTrue(result.executed, result.content)
+        content = result.content
         self.assertTrue(content.endswith(tool_process.NAMESPACE_FACT), content)
 
     def test_a_bare_id_keeps_the_namespace_line(self) -> None:
         self.assertFalse(tool_process.reads_the_account_database("id -Gn"))
-        content = _ran("id -Gn", "person nogroup\n").content
+        result = _ran("id -Gn", "person nogroup\n")
+        self.assertTrue(result.executed, result.content)
+        content = result.content
         self.assertTrue(content.endswith(tool_process.NAMESPACE_FACT), content)
 
 
