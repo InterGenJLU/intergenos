@@ -22,6 +22,22 @@ THE ARMS' TAIL. A whole-sentence arm closes on where it is asked: here, or on or
 this machine by the words intents.another_place_named reads as one. A sentence that
 names another place is no arm's and is never answered from this machine's record;
 it goes where any other sentence goes, as that reader sends it.
+
+THE TAILS AS LATER READ. Four tails this file once held as another place are read
+by later designs, and their cells say what each design answers, never a Yes or a
+No for a group the record does not hold:
+- "at home": an account record answers only a qualifier that preserves its fact,
+  and the scope is one sentence with the reading: "On this machine, ...; I can only
+  read this machine.", for every arm.
+- "in a shell script": the same reading, which keeps the fact of the groups, the
+  named group, the home directory and the user id (the record answers them), and
+  changes it for the administrator and the shell (a script's own privileges and
+  interpreter), which no arm claims.
+- "on this server", "on these servers": "this" or "these" before a system's role
+  keeps this machine, as "on this host" does.
+- "am I in any group?" and "am I in some group?": whether the person is in any
+  group is the groups arm's, which lists the groups it reads; the named-group arm
+  still never reads such a word as a group's name.
 """
 from __future__ import annotations
 
@@ -54,6 +70,10 @@ OUTSIDE_WHEEL = "uid=1001(guest) gid=1001(guest) groups=1001(guest),11(audio)"
 #: Words that pick out no group, from intents._NOT_A_GROUP_NAME: still not claimed.
 PICKING_WORDS = ("any", "some", "that", "this", "which", "my", "right", "wrong", "correct",
                  "proper", "same", "other")
+#: Of those, the shapes that ask whether the person is in any group at all: the
+#: groups arm's.
+ANY_OR_SOME_GROUP = tuple(shape.format(word) for word in ("any", "some") for shape in SHAPES
+                          if "the {}" not in shape)
 
 
 def _synth(question: str, record: str) -> str | None:
@@ -111,8 +131,23 @@ class TheRouterAnswersIt(_Turns):
         for word in PICKING_WORDS:
             for shape in SHAPES:
                 question = shape.format(word)
+                if question in ANY_OR_SOME_GROUP:
+                    continue
                 with self.subTest(question=question):
                     self.assertNotClaimed(question)
+
+    def test_whether_the_person_is_in_any_or_some_group_is_the_groups_arms(self) -> None:
+        # Whether the person is in any group is the groups arm's, which lists the
+        # groups it reads; the named-group arm never reads "any" or "some" as a
+        # group's name, so no Yes or No is said of a group by that name.
+        for question in ANY_OR_SOME_GROUP:
+            with self.subTest(question=question):
+                self.assertEqual(intents.own_account_arm(question), ("groups", None))
+                self.assertAnswers(question, "groups")
+                text = self._cell(question).text
+                for word in ("any", "some"):
+                    self.assertNotIn(f"the {word} group", text)
+                    self.assertNotIn(f"a group named {word}", text)
 
 
 #: An ask of each arm, with the arm that asks it.
@@ -124,13 +159,18 @@ THIS_MACHINE = tuple(f"{prep} {det} {word}" for prep in ("on", "in")
                      for det in ("this", "my", "the", "our")
                      for word in ("machine", "computer", "pc", "box", "system",
                                   "workstation", "laptop", "desktop"))
-#: The tails that name another place, or a thing that is not this machine.
+#: The tails that name another place, or a thing that is not this machine. "at home",
+#: "in a shell script", "on this server" and "on these servers" are read by later
+#: designs (TheTailsAsLaterRead below).
 ELSEWHERE = ("on that server", "on my server", "on the server", "on github",
-             "at home", "on my home network", "on my network", "on my home",
-             "in a shell script", "in a container", "on the router", "on 192.0.2.5",
+             "on my home network", "on my network", "on my home",
+             "in a container", "on the router", "on 192.0.2.5",
              "on example.com", "in docker", "on this website", "in this shell",
-             "in this script", "on this server", "in this terminal",
-             "in this directory", "on these servers")
+             "in this script", "in this terminal",
+             "in this directory")
+#: The arms whose fact a shell script keeps, and those it changes.
+KEPT_IN_A_SCRIPT = ("named_group", "groups", "home", "uid")
+CHANGED_IN_A_SCRIPT = ("admin", "shell")
 
 
 class TheTailIsAWholeMachine(_Turns):
@@ -163,6 +203,79 @@ class TheTailIsAWholeMachine(_Turns):
                 with self.subTest(question=question):
                     self.assertIsNone(intents.own_account_arm(question))
                     self.assertNotClaimed(question)
+
+
+class TheTailsAsLaterRead(_Turns):
+    """The four tails later designs read, each as its design answers it."""
+
+    def _scoped(self, question: str) -> str:
+        result = self._cell(question)
+        self.assertEqual(self.asked, [], "the model was asked")
+        text = result.text or ""
+        self.assertTrue(text.startswith("On this machine, "), text)
+        self.assertTrue(text.endswith("; I can only read this machine."), text)
+        self.assertNotIn("Yes.", text)
+        self.assertNotIn("No.", text)
+        return text
+
+    def test_at_home_every_arm_tells_this_machines_record_with_the_scope_line(self) -> None:
+        # An account record answers only a qualifier that preserves its fact; asked
+        # at home, the scope is one sentence with the reading.
+        for ask, arm in ARMS:
+            question = f"{ask} at home?"
+            with self.subTest(question=question):
+                self.assertEqual(intents.own_account_arm(question)[0], arm)
+                self.assertAnswers(question, arm, "wheel" if arm == "named_group" else None)
+                self._scoped(question)
+
+    def test_at_home_a_group_the_record_does_not_hold_is_told_as_the_record_says(self) -> None:
+        for word in NO_SUCH_GROUP + NOT_IN_EITHER_RECORD:
+            question = f"am I in the {word} group at home?"
+            with self.subTest(question=question):
+                self.assertEqual(
+                    self._scoped(question),
+                    f"On this machine, the account database does not list you in a group "
+                    f"named {word}; I can only read this machine.")
+                self.assertEqual(self._reads(), [ID_READ])
+
+    def test_in_a_shell_script_a_fact_it_keeps_is_read_and_one_it_changes_is_not(self) -> None:
+        # The qualifier keeps the fact of the groups, the named group, the home
+        # directory and the user id, which the record answers; it changes the
+        # administrator's and the shell's (a script's own privileges and
+        # interpreter), which no arm claims.
+        for ask, arm in ARMS:
+            question = f"{ask} in a shell script?"
+            with self.subTest(question=question):
+                if arm in CHANGED_IN_A_SCRIPT:
+                    self.assertIsNone(intents.own_account_arm(question))
+                    self.assertNotClaimed(question)
+                    continue
+                self.assertIn(arm, KEPT_IN_A_SCRIPT)
+                self.assertEqual(intents.own_account_arm(question)[0], arm)
+                self.assertAnswers(question, arm, "wheel" if arm == "named_group" else None)
+        for word in NOT_IN_EITHER_RECORD:
+            question = f"am I in the {word} group in a shell script?"
+            with self.subTest(question=question):
+                self.assertEqual(
+                    self._cell(question).text,
+                    f"The account database does not list you in a group named {word}.")
+
+    def test_this_server_and_these_servers_are_this_machine(self) -> None:
+        # "this" or "these" before a system's role keeps this machine, as
+        # "on this host" does.
+        for tail in ("on this server", "on these servers"):
+            for ask, arm in ARMS:
+                question = f"{ask} {tail}?"
+                with self.subTest(question=question):
+                    self.assertIsNone(intents.another_place_named(question))
+                    self.assertEqual(intents.own_account_arm(question)[0], arm)
+                    self.assertAnswers(question, arm, "wheel" if arm == "named_group" else None)
+            for word in NOT_IN_EITHER_RECORD:
+                question = f"am I in the {word} group {tail}?"
+                with self.subTest(question=question):
+                    self.assertEqual(
+                        self._cell(question).text,
+                        f"The account database does not list you in a group named {word}.")
 
 
 if __name__ == "__main__":
