@@ -23,6 +23,10 @@ CASES = (
     ("Is nginx running?", "Run `systemctl status sshd`.", False),
     ("What is my hostname?", "Check the hostname.", False),
     ("What is my hostname?", "The hostname needs a reading.", True),
+    ("Is Steam available?", "I haven't checked that on this turn; `pkm info steam` shows whether Steam is available.", True),
+    ("Is Steam available?", "Check Steam availability with `pkm search steam`.", True),
+    ("Is Steam available?", "Check Steam availability with `pkm list steam`.", True),
+    ("Is Steam available?", "Check Steam availability with `pkm remove steam`.", False),
 )
 
 

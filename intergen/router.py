@@ -1990,7 +1990,9 @@ def _request_fit_commands_agree(question: str, text: str,
             continue
         if requested and tool not in requested:
             return False
-        if not any(operation in group for group in operations):
+        package_reading = (tool == "pkm" and operation in {"info", "list", "search"}
+                           and any("availability" in group for group in operations))
+        if not package_reading and not any(operation in group for group in operations):
             return False
         if (targets and tool in {"pkm", "systemctl"}
                 and not all(set(names) & set(targets) or tool in names for names in objects)):
@@ -2012,10 +2014,11 @@ def _request_fit_reading_command(text: str, objects: "list[tuple[str, ...]]") ->
     }
     for tool, args in _request_fit_commands(text):
         operation, targets = _request_fit_command_parts(tool, args)
-        if operation not in {"read", "usage"}:
+        if operation not in {"read", "usage"} and not (
+                tool == "pkm" and operation in {"info", "list", "search"}):
             continue
         names = subjects.get(tool, set())
-        if tool == "systemctl":
+        if tool in {"systemctl", "pkm"}:
             names = set(targets)
         if names and all(set(group) & names for group in objects):
             return True
@@ -2030,7 +2033,8 @@ def _request_fit_state_answer(text: str, operations: "list[tuple[str, ...]]",
     if re.search(
             r"\b(?:needs?|requires?|awaits?)\b[^.!?\n]*\b(?:reading|measurement|check)\b"
             r"|\b(?:haven['’]?t|have\s+not|has\s+not|not\s+yet|couldn['’]?t|could\s+not"
-            r"|cannot|can['’]?t)\b[^.!?\n]*\b(?:read|check|measure|verify|determine)\b",
+            r"|cannot|can['’]?t)\b[^.!?\n]*\b(?:read|check(?:ed)?|measure(?:d)?"
+            r"|verif(?:y|ied)|determine(?:d)?)\b",
             text, re.I):
         return True
     states = "|".join(re.escape(state) for state in _REQUEST_FIT_SERVICE_STATES)
