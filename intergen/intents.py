@@ -188,6 +188,11 @@ _THIS_MACHINE_WORDS = (
 # machine", "this friend's server") names a machine that is not this one.
 _LOCAL_MACHINE_ADJECTIVES = ("own", "local", "current", "present", "very", "same",
                              "exact", "particular", "specific")
+# All of one machine is still that machine: "the whole system", "my entire
+# computer", "this whole laptop". They are read before a word that names a
+# single machine and after "this" or "these" alone: a network or a home holds
+# other machines as well, so all of it is not this one.
+_WHOLE_MACHINE_ADJECTIVES = ("whole", "entire")
 _OTHER_MACHINE_ADJECTIVES = (
     "other", "remote", "second", "different", "neighbouring", "neighboring",
     "next", "spare", "backup", "work")
@@ -588,7 +593,8 @@ def _demonstrative_names_this_machine(phrase: list[str]) -> bool:
         words = words[:-2] if words[-2] in ("right", "over") and len(words) > 2 else words[:-1]
     def keeps(modifiers: list[str]) -> bool:
         # A part named as the machine's role keeps it too: "this memory server".
-        return all(w in _LOCAL_MACHINE_ADJECTIVES or w in _MACHINE_PARTS for w in modifiers)
+        return all(w in _LOCAL_MACHINE_ADJECTIVES or w in _WHOLE_MACHINE_ADJECTIVES
+                   or w in _MACHINE_PARTS for w in modifiers)
     for i, word in enumerate(words[1:], 1):
         if _is_possessive(word):
             return word[:-2] in _DEMONSTRATIVE_MACHINE_WORDS and keeps(words[1:i])
@@ -635,9 +641,13 @@ def _phrase_names_this_machine(phrase: list[str]) -> bool:
             or _is_local_interface(head)):
         return len(phrase) == 1 or (len(phrase) == 2 and (phrase[0] in _MACHINE_DETERMINERS
                                                           or phrase[0] == "interface"))
-    return (head in _MACHINES and phrase[0] in _MACHINE_DETERMINERS
-            and (len(phrase) == 2 or (len(phrase) == 3
-                                     and phrase[1] in _LOCAL_MACHINE_ADJECTIVES)))
+    if not (head in _MACHINES and phrase[0] in _MACHINE_DETERMINERS):
+        return False
+    if len(phrase) == 2:
+        return True
+    return len(phrase) == 3 and (
+        phrase[1] in _LOCAL_MACHINE_ADJECTIVES
+        or (phrase[1] in _WHOLE_MACHINE_ADJECTIVES and head in _THIS_MACHINE_WORDS))
 
 
 # The lead-ins that open a question with a preposition and name no place: they
