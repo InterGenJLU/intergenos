@@ -12,7 +12,7 @@ in the reply. The two phrasings read on the real path with its embedder were
 not claimed by it; no other phrasing had been read.
 
 THE TEST THAT FINDS THIS CLASS: each request whole through the router the
-daemon builds (no embedder, no model, the locked floor), the package index a
+daemon builds (no embedder, a local model stand-in, the locked floor), the package index a
 fixed set, a registry that records each call and runs none, and the semantic
 stage's match stood in so that it claims the request for the package tool, as
 an embedder near the request would. A request the barrier fires on must come
@@ -25,7 +25,8 @@ from __future__ import annotations
 import pytest
 
 from intergen.interfaces.semantic import MatchResult
-from intergen.interfaces.types import ToolResult
+from intergen.interfaces.types import LLMResponse, ToolResult
+from intergen.llm import LLMRouter
 from intergen.tests.test_a_package_removal_from_the_system_reaches_its_card import (  # noqa: F401
     _no_wiki_index, stage)
 
@@ -37,6 +38,12 @@ def _semantic_claims_packages(router, calls, keyword_claims=True):
     verb. Each call is recorded, runs nothing, and answers as a call that
     ran, so a stage that dispatched answers the turn and the route stops
     there."""
+    # A successful stand-in result reaches the same synthesis client as a
+    # completed dispatch. Both model entry points answer locally.
+    router._llm = LLMRouter(config=None)
+    router._llm.chat = lambda *args, **kwargs: LLMResponse(
+        text="recorded, not run", model="fixture")
+    router._llm.stream_with_tools = lambda *args, **kwargs: iter(())
     router._semantic._match_embeddings = lambda _query: MatchResult(
         intent_id="manage_packages", score=0.95, layer="semantic",
         tool_name="manage_packages")
