@@ -1998,6 +1998,55 @@ def _request_fit_commands_agree(question: str, text: str,
     return True
 
 
+def _request_fit_reading_command(text: str, objects: "list[tuple[str, ...]]") -> bool:
+    """A reading command can name its subject through the program it invokes."""
+    subjects = {
+        "df": {"disk", "disks", "filesystem", "filesystems", "storage", "space"},
+        "du": {"disk", "disks", "filesystem", "filesystems", "storage", "space"},
+        "lsblk": {"disk", "disks", "filesystem", "filesystems", "storage", "space"},
+        "free": {"memory", "ram"},
+        "uname": {"kernel", "system", "version"},
+        "hostname": {"hostname"},
+        "lscpu": {"cpu", "processor", "processors"},
+        "uptime": {"uptime"},
+    }
+    for tool, args in _request_fit_commands(text):
+        operation, targets = _request_fit_command_parts(tool, args)
+        if operation not in {"read", "usage"}:
+            continue
+        names = subjects.get(tool, set())
+        if tool == "systemctl":
+            names = set(targets)
+        if names and all(set(group) & names for group in objects):
+            return True
+    return False
+
+
+def _request_fit_state_answer(text: str, operations: "list[tuple[str, ...]]",
+                              reading_command: bool) -> bool:
+    """A recognized state answer names a reading or says that it is missing."""
+    if reading_command:
+        return True
+    if re.search(
+            r"\b(?:needs?|requires?|awaits?)\b[^.!?\n]*\b(?:reading|measurement|check)\b"
+            r"|\b(?:haven['’]?t|have\s+not|has\s+not|not\s+yet|couldn['’]?t|could\s+not"
+            r"|cannot|can['’]?t)\b[^.!?\n]*\b(?:read|check|measure|verify|determine)\b",
+            text, re.I):
+        return True
+    states = "|".join(re.escape(state) for state in _REQUEST_FIT_SERVICE_STATES)
+    if any("maintenance" in group for group in operations):
+        return bool(re.search(
+            r"\b(?:is|are|was|were|has|have|remains?)\s+"
+            r"(?:(?:not|currently|now|still|already|been)\s+)*(?:" + states + r")\b",
+            text, re.I))
+    if operations == [_REQUEST_FIT_OPERATION_WORDS["usage"]]:
+        from . import safety
+        return bool(re.search(r"\b(?:is|are|was|were|has|have|shows?|reads?|reports?)\b|:", text, re.I)
+                    and (safety._STATE_FIGURE_RE.search(text)
+                         or re.search(r"\b(?:full|empty|available|used|free|low|high)\b", text, re.I)))
+    return bool(re.search(r"\b(?:is|are|was|were|shows?|reads?|reports?)\s+\S", text, re.I))
+
+
 def _request_fit_parts(question: str) -> "tuple[list[tuple[str, ...]], list[tuple[str, ...]]] | None":
     """Keep the existing object reading while honoring an explicit procedure."""
     parts = _request_fit_parts_from_readers(question)
@@ -12879,9 +12928,17 @@ class ConversationRouter(RouterInterface):
         names_object = lambda names: any(re.search(
             r"(?<![\w.+-])" + re.escape(name) + r"(?![\w+-]|\.[\w])", text, re.I) for name in names)
         words = _request_fit_words(text)
-        return (all(names_object(names) for names in objects)
-                and all(words & _request_fit_words(" ".join(names)) for names in operations)
-                and _request_fit_commands_agree(question, text, objects, operations))
+        state = (len(operations) == 1 and (
+            operations[0] in (_REQUEST_FIT_OPERATION_WORDS["usage"],
+                              _REQUEST_FIT_OPERATION_WORDS["read"])
+            or "maintenance" in operations[0] or "availability" in operations[0]))
+        reading_command = state and _request_fit_reading_command(text, objects)
+        state_answer = state and _request_fit_state_answer(text, operations, reading_command)
+        return ((reading_command or all(names_object(names) for names in objects))
+                and (state_answer or all(
+                    words & _request_fit_words(" ".join(names)) for names in operations))
+                and _request_fit_commands_agree(question, text, objects, operations)
+                and (not state or state_answer))
 
     def _screen_and_correct_request_fit(self, draft: str, messages: "list[Message]", *,
                                         source: str, dispatched: bool = False,
