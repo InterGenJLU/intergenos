@@ -34,7 +34,8 @@ from unittest import mock
 
 from intergen import privileged_request, tool_process
 from intergen.mcp_client import MCPClient
-from intergen.tests.tool_process_fixture import unit_search_path_is
+from intergen.tests.tool_process_fixture import (
+    systemd_run_answer, unit_search_path_is)
 from intergen.tools.analyze_file import AnalyzeFileTool
 from intergen.tools.read_file import ReadFileTool
 from intergen.tools.run_command import RunCommandTool
@@ -123,9 +124,20 @@ def _the_initial_namespace():
 
 def _ran(command: str, stdout: str, stderr: str = "", code: int = 0):
     """run_command's result for `command`, its service answering with `stdout`."""
-    done = subprocess.CompletedProcess(["/usr/bin/true"], code, stdout, stderr)
-    with mock.patch.object(tool_process, "launch_argv", return_value=["/usr/bin/true"]), \
-            mock.patch("intergen.tools.run_command.subprocess.run", return_value=done):
+    def launch(_command, *, unit, **_kwargs):
+        return ["systemd-run", f"--unit={unit}", "/usr/bin/true"]
+
+    def answer(argv, **_kwargs):
+        if "show" in argv:
+            return subprocess.CompletedProcess(
+                argv, 0, "LoadState=loaded\nActiveState=failed\n"
+                f"Result=exit-code\nExecMainCode=1\nExecMainStatus={code}\n", "")
+        if "reset-failed" in argv:
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return systemd_run_answer(argv, code, stdout, stderr)
+
+    with mock.patch.object(tool_process, "launch_argv", side_effect=launch), \
+            mock.patch("intergen.tools.run_command.subprocess.run", side_effect=answer):
         return RunCommandTool().execute({"command": command})
 
 
