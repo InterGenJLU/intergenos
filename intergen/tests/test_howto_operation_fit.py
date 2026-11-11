@@ -59,20 +59,60 @@ class HowtoOperationFitTests(unittest.TestCase):
                 self.assertIsNotNone(result)
 
     def test_preexisting_subject_control_outcomes_are_unchanged(self):
+        # A subject that still names the program's own word keeps the phrase as
+        # part of its object, and neither is taught a page that does not fit it.
+        # The three controls this cell once held are the cells below, each to the
+        # page its later design teaches.
         r = self.router
-        cases = (("how do I check the kernel on that server?", "systemctl"),
-                 ("how do I use sudo in a shell script?", "./script.sh"),
-                 ("how do I run a command as root in a script?", "./script.sh"),
-                 ("how do I write a script in bash?", None),
-                 ("how do I exit the shell from bash?", None))
-        for question, existing in cases:
+        for question in ("how do I write a script in bash?", "how do I exit the shell from bash?"):
             with self.subTest(question=question), mock.patch.object(r, "_cite_source", return_value=""):
                 result, _ = r._try_explain(question, offer_action=False)
-                if existing is None:
-                    self.assertIsNone(result)
-                else:
-                    self.assertIsNotNone(result)
-                    self.assertIn(existing, result.text)
+                self.assertIsNone(result)
+
+    # Each control below asserts the right page for its question, by the corpus
+    # entry that holds it, and the page the old record held for it (the subject's
+    # wrong page) is that control's true positive: the same check refuses it.
+
+    def _page(self, entry_id):
+        return next(e for e in self.router._howto._entries if e.id == entry_id).answer
+
+    def _taught(self, question):
+        with mock.patch.object(self.router, "_cite_source", return_value=""):
+            result, _ = self.router._try_explain(question, offer_action=False)
+        self.assertIsNotNone(result, question)
+        return result.text
+
+    def _is_the_page(self, text, right, wrong):
+        return self._page(right) in text and self._page(wrong) not in text
+
+    def test_a_how_to_asked_of_another_machine_is_retrieved_by_its_subject(self):
+        # A how-to asked of another machine is retrieved by its subject, the place
+        # taken out: the kernel's own check, as it is done here, with the scope that
+        # only this machine is read.
+        text = self._taught("how do I check the kernel on that server?")
+        self.assertTrue(self._is_the_page(text, "system-kernel-version", "svc-status"), text)
+        self.assertIn("I can only read this machine, so I can't check it on that server.", text)
+        self.assertFalse(self._is_the_page(self._page("svc-status"),
+                                           "system-kernel-version", "svc-status"))
+
+    def test_a_how_to_asked_inside_a_program_keeps_its_subject(self):
+        # A how-to whose closing phrase names the program it is asked inside keeps
+        # its subject: sudo's own page, not how to run a script.
+        text = self._taught("how do I use sudo in a shell script?")
+        self.assertTrue(self._is_the_page(text, "user-what-is-sudo",
+                                          "user-how-do-i-run-a-shell-script"), text)
+        self.assertFalse(self._is_the_page(self._page("user-how-do-i-run-a-shell-script"),
+                                           "user-what-is-sudo", "user-how-do-i-run-a-shell-script"))
+
+    def test_a_root_command_inside_a_script_is_taught_as_a_root_command(self):
+        # A command's privilege stays its subject inside a script: how to run a
+        # command as root, and that a script gives its commands no root of its own.
+        text = self._taught("how do I run a command as root in a script?")
+        self.assertTrue(self._is_the_page(text, "users-run-a-command-as-root",
+                                          "user-how-do-i-run-a-shell-script"), text)
+        self.assertFalse(self._is_the_page(self._page("user-how-do-i-run-a-shell-script"),
+                                           "users-run-a-command-as-root",
+                                           "user-how-do-i-run-a-shell-script"))
 
     def test_a_state_noun_does_not_replace_an_explicit_procedure_operation(self):
         r = self.router
