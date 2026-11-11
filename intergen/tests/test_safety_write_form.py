@@ -19,7 +19,9 @@ interactive-pager shell-escape class — less/more/top/htop — is tracked separ
 
 from __future__ import annotations
 
+import os
 import unittest
+from unittest import mock
 
 from intergen.safety import SafetyTier, classify_command
 
@@ -74,19 +76,41 @@ class CutAndPipelineUnaffected(unittest.TestCase):
 
 
 class FindMutateExecGuard(unittest.TestCase):
+    # A command that changes a tree holding one of InterGen's per-user state
+    # trees is BLOCKED, as write_file refuses those trees; the trees stand
+    # under the case's HOME and XDG bases. The CONFIRM reading is read with
+    # those bases outside every start path below, and the BLOCKED reading
+    # with /tmp holding them: each cell states its premise, so neither reads
+    # whatever base the run happens to give the case.
+    _OUTSIDE = "/nonexistent/intergen-case"
+    _INSIDE = "/tmp/intergen-case"
+
+    @staticmethod
+    def _bases(root):
+        return mock.patch.dict(os.environ, {
+            "HOME": f"{root}/home", "XDG_STATE_HOME": f"{root}/state",
+            "XDG_DATA_HOME": f"{root}/data", "XDG_CONFIG_HOME": f"{root}/config",
+            "XDG_CACHE_HOME": f"{root}/cache"})
+
     def test_find_mutate_exec_forms_are_confirm(self):
-        for cmd in (
-            "find . -delete",
-            "find /tmp -name '*.tmp' -delete",
-            "find . -exec ls {} +",
-            "find . -execdir touch {} +",
-            "find . -ok rm {} +",
-            "find . -okdir rm {} +",
-            "find . -fprint /tmp/list",
-            "find . -fprintf /tmp/list '%p'",
-            "find . -fls /tmp/list",
-        ):
-            self.assertEqual(classify_command(cmd), SafetyTier.CONFIRM, cmd)
+        with self._bases(self._OUTSIDE):
+            for cmd in (
+                "find . -delete",
+                "find /tmp -name '*.tmp' -delete",
+                "find . -exec ls {} +",
+                "find . -execdir touch {} +",
+                "find . -ok rm {} +",
+                "find . -okdir rm {} +",
+                "find . -fprint /tmp/list",
+                "find . -fprintf /tmp/list '%p'",
+                "find . -fls /tmp/list",
+            ):
+                self.assertEqual(classify_command(cmd), SafetyTier.CONFIRM, cmd)
+
+    def test_a_find_delete_over_the_per_user_state_trees_is_blocked(self):
+        with self._bases(self._INSIDE):
+            self.assertEqual(classify_command("find /tmp -name '*.tmp' -delete"),
+                             SafetyTier.BLOCKED)
 
     def test_read_only_find_stays_auto(self):
         for cmd in ("find . -name '*.py'", "find /etc -type f",
