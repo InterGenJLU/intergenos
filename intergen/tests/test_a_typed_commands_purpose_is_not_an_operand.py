@@ -2,6 +2,8 @@
 # Copyright (C) 2026 InterGenJLU
 """A purpose ends the typed command without becoming another command operand."""
 from intergen import decomposer
+from intergen.tests.test_a_quoted_operand_stays_in_the_typed_command import (
+    quoted_operand_cases)
 from intergen.tests.test_a_typed_command_keeps_its_operands import (
     QUOTED, commands_with_operands)
 from intergen.tests.test_a_typed_command_reaches_the_run_grammar import TypedCommandCase
@@ -51,6 +53,14 @@ class ThePurposeIsNotAnOperand(TypedCommandCase):
                 self.assertEqual(reader(command), command)
                 self.assertEqual(instance._extract_arguments("run_command", "run " + command),
                                  {"command": command})
+        for _sentence, command, closed in quoted_operand_cases():
+            purposes = ("", *PURPOSES.values()) if closed else ("",)
+            for purpose in purposes:
+                body = f"{command} {purpose}".rstrip()
+                with self.subTest(body=body, closed=closed):
+                    self.assertEqual(reader(body), command)
+                    self.assertEqual(instance._extract_arguments("run_command", "run " + body),
+                                     {"command": reader(body)})
 
     def test_the_told_and_non_told_twins_end_at_the_same_command(self):
         reader = getattr(decomposer, "command_before_purpose", None)

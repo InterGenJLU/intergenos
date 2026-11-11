@@ -45,8 +45,7 @@ from intergen.conversation_state import (
 from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analyze_query, command_before_purpose,
                                  DecomposedQuery, decomposition_preface,
-                                 refers_back, turn_forbids_tools,
-                                 typed_run_command)
+                                 refers_back, turn_forbids_tools)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               BRING_UP_TO_DATE_REQUEST,
                               SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN,
@@ -14418,15 +14417,7 @@ class ConversationRouter(RouterInterface):
             cp = self._extract_copy_command(user_input)
             if cp:
                 return {"command": cp}
-            # A command typed with the purpose it serves is run as it was
-            # typed: "run lpstat -p -d to check my printers" stays one request
-            # (decomposer.run_purpose_is_own_reading), and the selector below
-            # would run the table's "lpstat -p" for its purpose clause, the
-            # typed "-d" dropped.
             text = _without_courtesy(user_input).strip()
-            typed = typed_run_command(text)
-            if typed:
-                return {"command": typed}
             # The command is what the verb is followed by, without the courtesy
             # that closes the sentence: "run ls -la for me" handed ls "for" and
             # "me" as two more arguments (measured 2026-10-29). A shell prompt's
@@ -14435,8 +14426,9 @@ class ConversationRouter(RouterInterface):
                 r"^(?:run|execute|shell|\$)\s+(.+)", text, re.IGNORECASE
             )
             if raw_match:
-                # The decomposer owns the command's extent. Its sentence
-                # splitting decision is independent of these arguments.
+                # This reader owns every typed command's extent, including
+                # quoted operands whose words describe its own reading.
+                # The sentence's splitting decision stays independent.
                 rest = command_before_purpose(raw_match.group(1))
                 # Only dispatch the remainder when it actually looks like a command.
                 # "run the disk check" / "run my backup" are natural-language
