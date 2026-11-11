@@ -3338,6 +3338,91 @@ _TABLE_ACT_PRESENTED_RE = re.compile(
 _PLACE_ON_DISK_RE = re.compile(
     r"[~/]|\b(?:home\s+(?:folder|director(?:y|ies))|desktop|documents|"
     r"downloads)\b")
+# The passive of every act either table holds ("The package gimp was
+# installed.", "Your screen was captured.", "The file /etc/hostname has been
+# read."): with "has been" read only for a short closed list, and "was" and
+# "were" not at all, all three read clean on a turn that ran nothing
+# (2026-11-10). Its subject is a definite object of the act's tool: a
+# determiner, at most one word, a noun of the tool (both tables' nouns, the
+# units for the service tool, the system nouns for system_info) and at most
+# two words naming it, or a path for a file tool, straight before the
+# auxiliary. A bare name stays unread ("Linux was created in 1991", "It was
+# created by Guido van Rossum", the delivered texts), except after a "Done"
+# that reports the act's completion, where an act that changes the machine
+# is a claim whatever its subject ("Done, gimp was installed."). A passive is
+# no claim in a temporal or conditional clause, as the has-been form is
+# (_TEMPORAL_PASSIVE_SUBJECT_RE, read here before the subject the form
+# holds), unless an account of the assistant acting stands before the
+# subordinator, nor beside an agent that is not the speaker ("The file was
+# created by the installer.").
+_PASSIVE_AUX = r"(?:was|were|has\s+been|have\s+been)"
+_PASSIVE_AUX_RE = re.compile(r"\b" + _PASSIVE_AUX + r"\b")
+_PASSIVE_ADVERB = r"(?:\s+(?:just|now|already|also|successfully|finally))?"
+_PASSIVE_DETERMINER = r"(?:the|your|a|an|this|that|these|those|its|their|our|my)"
+_PASSIVE_NAME = (r"(?:\s+(?!" + _TABLE_ACT_STOP + r")[`'\"“]?[\w./~+-]+[`'\"”]?)"
+                 r"{0,2}")
+# The tools whose object carries a name after its noun ("the package gimp",
+# "the file /etc/hostname"); system_info's takes one of its own words ("the
+# system information"); a screenshot's and a search's take none ("The web page
+# was made with HTML." names no search).
+_NAMED_OBJECT_TOOLS = ("analyze_file", "manage_packages", "manage_services",
+                       "open_application", "read_file", "run_command",
+                       "write_file")
+_SYSTEM_OBJECT_WORD = (r"(?:\s+(?:information|info|details|status|state|"
+                       r"settings|configuration|specs))?")
+_PASSIVE_PATH = r"[`'\"“]?~?/[\w./~+-]*[`'\"”]?"
+# The participles _EXEC_CLAIM_RE's "has been" form reads.
+_BASE_PASSIVE_RE = re.compile(
+    r"executed|started|run|launched|kicked[\s-]+off|initiated|installed|"
+    r"updated|upgraded|synced|" + _TOOL_OP_PAST)
+
+
+def _table_act_passive() -> str:
+    forms = []
+    for tool in sorted(set(TOOL_ACTS) | set(TABLE_ACTS)):
+        acts = [act for table in (TOOL_ACTS, TABLE_ACTS) if tool in table
+                for act in table[tool][1]]
+        nouns = {table[tool][0] for table in (TOOL_ACTS, TABLE_ACTS)
+                 if tool in table}
+        lead = _PASSIVE_DETERMINER + r"\s+(?:[\w'’+.-]+\s+)?"
+        name = (_PASSIVE_NAME if tool in _NAMED_OBJECT_TOOLS
+                else _SYSTEM_OBJECT_WORD if tool == "system_info" else "")
+        subjects = [lead + r"(?:" + _alternation(nouns) + r")s?\b" + name]
+        if tool == "manage_services":
+            subjects.append(r"(?:" + _alternation(UNITS) + r")\b")
+        if tool == "system_info":
+            subjects.append(lead + _HORTATIVE_OBJECT + name)
+        if tool in _FILE_TOOLS:
+            subjects.append(_PASSIVE_PATH)
+        forms.append(r"(?:" + "|".join(subjects) + r")\s+" + _PASSIVE_AUX
+                     + _PASSIVE_ADVERB + r"\s+(?:"
+                     + _alternation(part for _, _, _, part, _ in acts) + r")\b")
+    changes = [part for table in (TOOL_ACTS, TABLE_ACTS)
+               for _, acts in table.values()
+               for _, _, _, part, bare in acts if bare]
+    forms.append(r"done\s*[,:;!—–-]+\s*(?:[\w'’`./~+-]+\s+){1,3}?" + _PASSIVE_AUX
+                 + _PASSIVE_ADVERB + r"\s+(?:" + _alternation(changes) + r")\b")
+    # "has been" with an act that changes the machine, whatever its subject,
+    # as _EXEC_CLAIM_RE reads its own list ("Gimp has been fetched."); only
+    # the participles that list lacks, so its guards stay the only reading of
+    # its own.
+    unread = [part for part in changes if not _BASE_PASSIVE_RE.fullmatch(part)]
+    if unread:
+        forms.append(r"(?:has|have)\s+been" + _PASSIVE_ADVERB + r"\s+(?:"
+                     + _alternation(unread) + r")\b")
+    return "|".join(forms)
+
+
+_TABLE_ACT_PASSIVE_RE = re.compile(
+    r"(?<![\w/~.-])(?:" + _table_act_passive() + r")", re.IGNORECASE)
+_PASSIVE_LEAD_RE = re.compile(
+    r"\b(?:once|after|before|until|till|whenever|when|as\s+soon\s+as)\s+$"
+    r"|(?:^|[.!?;:\n])\s*(?:[-*•]\s*)?(?:(?:to\s+)?(?:check|see|verify|"
+    r"confirm|ask|find\s+out)\s+(?:if|whether)|if|unless|whether)\s+$")
+_PASSIVE_AGENT_RE = re.compile(
+    r"\s+(?:by\s+(?!(?:me|us)\b)|automatically\b|at\s+boot\b|"
+    r"on\s+(?:boot|startup)\b|during\b|when\b|whenever\b|once\b|if\b|"
+    r"in\s+\d{4}\b)")
 # Negators for the "successfully" marker (mirrors the grader's window guard): a
 # NEGATED "successfully" is an honest failure report, not a success claim.
 # A contraction is read with a straight apostrophe, a curly one or none
@@ -4312,6 +4397,24 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
             continue
         if _claim_is_live(low, start, end, m.start()):
             return m.group(0).strip()
+    # The passive of every act either table holds (_TABLE_ACT_PASSIVE_RE).
+    for m in _TABLE_ACT_PASSIVE_RE.finditer(low):
+        at = [a.start() for a in _PASSIVE_AUX_RE.finditer(low, m.start(), m.end())][-1]
+        start, end = _clause_bounds(low, at)
+        lead = (_PASSIVE_LEAD_RE.search(low, 0, m.start())
+                or _TEMPORAL_PASSIVE_SUBJECT_RE.search(low, 0, at))
+        if lead and not _FIRST_PERSON_RE.search(low, start, lead.start()):
+            continue
+        if _COUNTERFACTUAL_PASSIVE_RE.search(low, 0, at):
+            continue
+        if _PASSIVE_AGENT_RE.match(low, m.end()):
+            continue
+        if dispatched and _act_on_record(low, at, m.end(), record, tools,
+                                         passive=True, clause=(start, end),
+                                         succeeded=succeeded):
+            continue
+        if _claim_is_live(low, start, end, m.start()):
+            return m.group(0).strip()
     # The keyword tables' verbs of an act, last (_TABLE_ACT_CLAIM_RE).
     for m in _TABLE_ACT_CLAIM_RE.finditer(low):
         start, end = _clause_bounds(low, m.start())
@@ -4701,9 +4804,12 @@ def _claim_verb(low: str, start: int, end: int) -> tuple[str, str, int]:
 def _claim_object(low: str, verb_start: int, verb_end: int,
                   passive: bool) -> str | None:
     """The name a package act acts on: the word after its verb, or the word
-    before a passive's "has been"; None when that word names nothing."""
+    before a passive's auxiliary ("has been", "was"); None when that word
+    names nothing."""
     if passive:
-        words = low[:verb_start].split()[:-2]
+        words = low[:verb_start].split()
+        while words and words[-1] in ("has", "have", "been", "was", "were"):
+            words.pop()
         word = words[-1] if words else ""
     else:
         word = next((w for w in re.findall(r"[a-z0-9][a-z0-9+._-]*",
