@@ -68,4 +68,3 @@ class TheTypedCommandReachesTheRunGrammar(TypedCommandCase):
                 self.assertEqual(self.dispatched, [("run_command", {"command": command})])
                 self.assertNotEqual(result.source, "direct_answer")
         self.assertEqual(covered, set(READING_WORD))
-
