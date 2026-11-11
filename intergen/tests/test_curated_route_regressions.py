@@ -8,9 +8,10 @@ only the system probes are replaced. Row 97 replays the networking entry present
 in its recorded answer because keyword retrieval differs at that boundary.
 BASE_ROUTE records the result of this same fixture at the input revision.
 Row 97 is the named correction: its weak local-address candidate is refused
-and generation is deferred. The current-state questions in rows 33, 36 and
-148 now use the identity and live-reading paths; their probe and rendering
-boundaries are checked explicitly. Other rows retain the recorded route.
+and generation is deferred. The current-state questions in rows 33, 36, 39
+and 148 now use the identity, live-reading and direct-answer paths; their
+probe and rendering boundaries are checked explicitly. Other rows retain the
+recorded route.
 Live embedding selection and the correctness of the recorded answer are not
 measured by this route regression.
 """
@@ -35,7 +36,11 @@ def test_regression_table_population():
 
 
 CURATED = {"explain", "keyword", "cache", "direct_answer", "ip_answer", "identity"}
-CURRENT_STATE_ROUTES = {"33": "identity", "36": "keyword", "148": "keyword"}
+# Row 39, "check my memory": a check, status or how-is request about this
+# machine's state is answered by a fixed read-only command rendered in code,
+# here free -h's available and total memory.
+CURRENT_STATE_ROUTES = {"33": "identity", "36": "keyword", "39": "direct_answer",
+                        "148": "keyword"}
 CPU_COMMAND = "ps -eo pcpu,pmem,comm --sort=-pcpu --no-headers"
 CPU_READING = "90.0 1.0 example-worker\n"
 
@@ -97,6 +102,11 @@ def test_recorded_curated_route(router, row, request):
     elif row["IDX"] == "36":
         assert [c.arguments["command"] for c in result.tool_calls] == ["uname -m"]
         assert "x86_64" in result.text
+    elif row["IDX"] == "39":
+        assert [c.args[0].arguments["command"]
+                for c in router._tools.execute.call_args_list] == ["free -h"]
+        router._llm.chat.assert_not_called()
+        assert result.text == "You have 12Gi of memory available (of 16Gi total)."
     elif row["IDX"] == "148":
         assert [c.arguments["command"] for c in result.tool_calls] == [CPU_COMMAND]
         router._llm.chat.assert_not_called()
