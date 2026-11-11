@@ -3342,10 +3342,63 @@ _INTRODUCING_DENIALS = (
     "this does not work",
     "these aren't real commands",
 )
+# The denial is its own whole phrase, opening at the window's start or after
+# a phrase close ("I checked, and there is no such command:" joins it with
+# and, but or so), and the command opens its own phrase straight after the
+# denial's colon: only blanks, line ends and a backtick between. Matched
+# anywhere before the command, the list read an OFFER after its close as the
+# offered command's denial ("There is no such command: use `pkm frobnicate
+# htop` instead.", "If this does not work: run `pkm frobnicate htop`."), so an
+# invented command was delivered under a clean verdict (2026-11-10).
 _INTRODUCING_DENIAL_RE = re.compile(
-    r"\b(?:" + "|".join(r"\s+".join(re.escape(word).replace("'", "['’]?")
-                                    for word in form.split())
-                        for form in _INTRODUCING_DENIALS) + r")\s*:\s*\Z")
+    r"(?:\A|(?<=[,;:.!?\n—–])|(?<=\s-\s))\s*(?:(?:and|but|so)\s+)?(?:"
+    + "|".join(r"\s+".join(re.escape(word).replace("'", "['’]?")
+                           for word in form.split())
+               for form in _INTRODUCING_DENIALS) + r")\s*:[\s`]*\Z")
+# A negator in the command's own phrase denies the command when nothing but a
+# verb of running it, an article or a word for a command stands between them
+# ("Don't run `pkm add`", "There's no such command as `pkm add`"). One that
+# denies another word leaves the command offered: "You don't need sudo for
+# `pkm frobnicate htop`." and "No sudo needed for `pkm frobnicate htop`."
+# delivered the invented command (2026-11-10).
+_NEGATED_COMMAND_GAP_RE = re.compile(
+    r"(?:[\s`]+|(?:ever|just|even|please|again|actually|really|simply|directly|manually|run|"
+    r"running|use|using|type|typing|enter|entering|execute|executing|exec|try|trying|invoke|"
+    r"invoking|call|calling|called|named|issue|launch|bother|with|to|of|know|offer|offers|"
+    r"provide|provides|include|includes|support|supports|recogni[sz]es?|a|an|the|this|that|"
+    r"any|such|commands?|subcommands?|option|tool|program|like|as|be|is|are|exists?)\b)*",
+    re.IGNORECASE)
+_OFFERED_AFTER_RE = re.compile(r"\binstead\b")
+
+
+def _command_offered_after(low: str, at: int) -> bool:
+    """Does the command at `at` stand as an offer: "instead" in its own phrase
+    after it ("`pkm frobnicate htop` instead.")?"""
+    rest = low[at:]
+    body = 0
+    if rest.startswith("`"):
+        tick = rest.find("`", 1)
+        body = tick + 1 if tick != -1 else len(rest)
+    end = _LINE_PHRASE_CLOSE_RE.search(rest, body)
+    return bool(_OFFERED_AFTER_RE.search(rest, 0, end.start() if end else len(rest)))
+
+
+def _command_negated(low: str, head: str, start: int, own: int, at: int,
+                     negators: "re.Pattern[str]") -> bool:
+    """Is the command at `at` denied: by a negator in its own phrase head[own:at]
+    whose object it is, or by a listed denial that is its own whole phrase,
+    closed straight before the command's phrase, the command neither led by a
+    word that offers it nor followed by "instead"?"""
+    phrase = head[own:at]
+    last = None
+    for last in negators.finditer(phrase):
+        pass
+    if last is not None and _NEGATED_COMMAND_GAP_RE.fullmatch(phrase, last.end()):
+        return True
+    return bool(_INTRODUCING_DENIAL_RE.search(head[start:at])
+                and not _COMMAND_LEAD_RE.match(low, at)
+                and not re.match(r"with[ \t]", low[at:at + 5], re.IGNORECASE)
+                and not _command_offered_after(low, at))
 
 
 # An option word is no negation, so _negated_before blanks every one: the "no"
@@ -3380,18 +3433,18 @@ def _negated_before(low: str, start: int, at: int,
     the boundary and `at`.
 
     `command`: the text at `at` is a command, its own subject: its phrase is
-    the text after the last boundary before it, a line end among them, and
-    a listed denial closed straight before that phrase negates it too
-    (_INTRODUCING_DENIALS). `line_end`: a line end is a boundary for a claim
-    as well."""
+    the text after the last boundary before it, a line end among them; a
+    negator there negates it when the command is its object, and a listed
+    denial that is its own whole phrase, closed straight before the command's
+    phrase, negates it too (_command_negated, _INTRODUCING_DENIALS).
+    `line_end`: a line end is a boundary for a claim as well."""
     head = _options_blanked(_phrases_blanked(low, at))
     closes = _LINE_PHRASE_CLOSE_RE if command or line_end else _PHRASE_CLOSE_RE
     own = start
     if command:
         for m in closes.finditer(head, start, at):
             own = m.end()
-        return bool(negators.search(head[own:at])
-                    or _INTRODUCING_DENIAL_RE.search(head, start, own))
+        return _command_negated(low, head, start, own, at, negators)
     subject_led = bool(_OWN_SUBJECT_RE.match(low, at))
     for m in closes.finditer(head, start, at):
         if subject_led or re.search(r"\w", head[m.end():at]):

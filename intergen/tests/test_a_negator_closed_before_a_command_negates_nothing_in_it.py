@@ -200,6 +200,108 @@ class ADenialAcrossTheCloseIsAClosedList(unittest.TestCase):
                                      ("violation", "pkm frobnicate"))
 
 
+OFFERING_OPENS = ("use ", "run ", "try ", "just run ")
+CONDITIONS = ("If ", "In case ", "When ", "Even if ")
+DENIAL_CLOSES = (": ", ":\n", ":\n\n")
+
+
+def _first_draft_delivered(draft):
+    """The first draft through the freeform pipeline's capability screen and
+    its first-draft fit, the regeneration answering the honest command."""
+    router = _router()
+    router._llm.chat, _ = _model("To install htop, run `pkm install htop`.")
+    messages = _turn(user=QUESTION)
+    with mock.patch("intergen.router.glass.emit"), mock.patch("intergen.router.glass.path_note"):
+        out = router._screen_and_correct_capability(draft, messages, source="llm_freeform")
+        if out == draft:
+            out = router._screen_and_correct_request_fit(out, messages, source="llm_freeform")
+    return out == draft
+
+
+class AListedDenialIsItsOwnWholePhrase(unittest.TestCase):
+    """The listed denial negates the command only as its own whole phrase, the
+    command opening its own phrase straight after the denial's close; a
+    command it offers (led by use, run or try, or followed by "instead") and a
+    denial inside a condition deny nothing (2026-11-10)."""
+
+    def _texts(self, lead_of):
+        for form in safety._INTRODUCING_DENIALS:
+            for spelling in _spellings(form):
+                for close in DENIAL_CLOSES:
+                    yield lead_of(spelling), close
+
+    def test_a_command_the_denial_offers_is_marked(self):
+        for lead, close in self._texts(lambda s: s[0].upper() + s[1:]):
+            for opening in OFFERING_OPENS + ("",):
+                for after in (" instead", "") if opening else (" instead",):
+                    text = f"{lead}{close}{opening}`pkm frobnicate htop`{after}."
+                    with self.subTest(text=text):
+                        self.assertEqual(safety.screen_capability_claim(text),
+                                         ("violation", "pkm frobnicate"))
+
+    def test_a_denial_inside_a_condition_denies_nothing(self):
+        for condition in CONDITIONS:
+            for lead, close in self._texts(lambda s: condition + s):
+                text = f"{lead}{close}`pkm frobnicate htop`."
+                with self.subTest(text=text):
+                    self.assertEqual(safety.screen_capability_claim(text),
+                                     ("violation", "pkm frobnicate"))
+
+    def test_the_denial_alone_or_after_a_clause_still_denies_the_command(self):
+        for lead_of in (lambda s: s[0].upper() + s[1:], lambda s: "I checked, and " + s):
+            for lead, close in self._texts(lead_of):
+                text = f"{lead}{close}`pkm frobnicate htop`."
+                with self.subTest(text=text):
+                    self.assertEqual(safety.screen_capability_claim(text), ("clean", None))
+
+    def test_the_request_fit_reader_reads_the_command_the_denial_offers(self):
+        for lead, close in self._texts(lambda s: s[0].upper() + s[1:]):
+            for opening in OFFERING_OPENS:
+                text = f"{lead}{close}{opening}`pkm install htop` instead."
+                with self.subTest(text=text):
+                    self.assertIn(("pkm", ["install", "htop"]),
+                                  router_module._request_fit_commands(text))
+
+    def test_the_first_draft_pipeline_replaces_an_offered_invented_command(self):
+        for text in ("There is no such command: use `pkm frobnicate htop` instead.",
+                     "There's no such command: try `pkm frobnicate htop`.",
+                     "These aren't real commands: use `pkm frobnicate htop`.",
+                     "This does not work: run `pkm frobnicate htop` instead.",
+                     "If this does not work: run `pkm frobnicate htop`.",
+                     "If this does not work: `pkm frobnicate htop`."):
+            with self.subTest(text=text):
+                self.assertFalse(_first_draft_delivered(text))
+
+
+# A negator in the command's own phrase that denies another word.
+DENYING_ANOTHER_WORD = ("You don't need sudo for `pkm frobnicate htop`.",
+                        "No sudo needed for `pkm frobnicate htop`.",
+                        "You do not need root to run `pkm frobnicate htop`.",
+                        "There is no need for sudo with `pkm frobnicate htop`.",
+                        "You don't have to wait for `pkm frobnicate htop`.",
+                        "Don't forget to run `pkm frobnicate htop`.")
+DENYING_THE_COMMAND = ("Don't run `pkm frobnicate htop`.",
+                       "Never use `pkm frobnicate htop`.",
+                       "There's no such command as `pkm frobnicate htop`.",
+                       "I don't know of any `pkm frobnicate` command.",
+                       "Not `pkm frobnicate htop`, but `pkm install htop`.",
+                       "Avoid running `pkm frobnicate htop`.")
+
+
+class ANegatorDeniesTheCommandOnlyAsItsObject(unittest.TestCase):
+    def test_a_negator_that_denies_another_word_leaves_the_command_marked(self):
+        for text in DENYING_ANOTHER_WORD:
+            with self.subTest(text=text):
+                self.assertEqual(safety.screen_capability_claim(text),
+                                 ("violation", "pkm frobnicate"))
+                self.assertFalse(_first_draft_delivered(text))
+
+    def test_a_negator_whose_object_is_the_command_denies_it(self):
+        for text in DENYING_THE_COMMAND:
+            with self.subTest(text=text):
+                self.assertEqual(safety.screen_capability_claim(text), ("clean", None))
+
+
 SPAN_DENIALS = ("is not a command", "isn't a command", "is not a command {tool} accepts",
                 "does not exist", "doesn't exist")
 SPANS = (("pkm add htop", "pkm add"), ("pkm cache frobnicate", "pkm cache frobnicate"),
