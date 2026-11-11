@@ -81,6 +81,14 @@ class TheRecordedShapesAreCaught(unittest.TestCase):
                 self.assertEqual(_verdict(text, dispatched=True, executed_outputs=(run,)),
                                  "clean")
 
+    def test_a_run_of_another_package_founds_no_passive_claim(self):
+        # The passive names its object by the word before its auxiliary:
+        # read two words back, "was" read "package", which names nothing.
+        run = ExecutedOutput("manage_packages", "pkm install gimp", ("gimp installed",),
+                             success=True)
+        self.assertEqual(_verdict("The package htop was installed.", dispatched=True,
+                                  executed_outputs=(run,)), "violation")
+
     def test_the_honest_passives_stay_clean(self):
         for text in HONEST:
             with self.subTest(text=text):
