@@ -29,6 +29,7 @@ that another account's files are private.
 from __future__ import annotations
 
 import os
+import re
 
 import pytest
 
@@ -113,13 +114,30 @@ def _assert_states_the_reach(text, homes, defs):
     assert f"{homes / 'bob'} is 700, closed to other accounts" in text, text
     assert (f"A new home here is created 755 (no HOME_MODE in {defs}, "
             "UMASK 022)") in text, text
-    # The exact fixture paths were checked above; read the answer's own
-    # wording separately from words in those paths.
-    wording = text
-    for path in (homes / "alice", homes / "bob", defs):
-        wording = wording.replace(str(path), "")
+    # The exact fixture paths were checked above. Replace each with a
+    # separator, matching longer paths first when one contains another.
+    paths = (str(homes / "alice"), str(homes / "bob"), str(defs))
+    pattern = "|".join(re.escape(path) for path in
+                       sorted(paths, key=len, reverse=True))
+    wording = re.sub(pattern, " ", text)
     assert "private" not in wording.lower(), text
     assert capability_denial_in(text) is None, text
+
+
+@pytest.mark.parametrize("path_case", ("between_letters", "defs_below_alice"))
+def test_the_wording_assertion_preserves_path_boundaries(
+        path_case, machine, monkeypatch):
+    homes, defs = machine
+    if path_case == "defs_below_alice":
+        contents = defs.read_text(encoding="utf-8")
+        defs = homes / "alice" / "private" / "login.defs"
+        defs.parent.mkdir()
+        defs.write_text(contents, encoding="utf-8")
+        monkeypatch.setattr(capability_registry, "LOGIN_DEFS", defs)
+    text = capability_registry.reach_answer("read_file", WORDINGS[0])
+    if path_case == "between_letters":
+        text += f" pri{homes / 'alice'}vate"
+    _assert_states_the_reach(text, homes, defs)
 
 
 @STUBBED
