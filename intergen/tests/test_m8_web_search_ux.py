@@ -282,17 +282,29 @@ class SearchPageEvidenceTests(unittest.TestCase):
         self.assertNotIn("is available at", result.text)
 
     def test_unavailable_page_and_navigation_snippets_do_not_supply_a_headline(self):
+        # A page that returned no readable text is answered in code before any
+        # synthesis: its reason and the search snippets, labeled as snippets, with
+        # the source. No model is asked, so nothing states a headline the page did
+        # not give.
         from intergen.tests.test_router_executes_recognised_search import _build_router
 
         router, registry, _executed = _build_router()
         registry.execute = lambda call, **_kwargs: WebSearchTool().execute(call.arguments)
-        answer = "The retrieved snippets do not state the latest headline."
-        router._llm.stream = lambda *_args, **_kwargs: iter([answer])
+        asked = []
+
+        def stream(*args, **_kwargs):
+            asked.append(args)
+            yield "The latest headline is: Visit for the latest headlines."
+        router._llm.stream = stream
         with self._network(b"<html><head><title>News</title></head>"
                            b"<body><script>loadHeadlines()</script></body></html>"):
             result = router.route("search the web for the latest headline")
-        self.assertIn(answer, result.text)
-        self.assertIn("https://example.com/news", result.text)
+        self.assertEqual(asked, [], "the model was asked")
+        self.assertEqual(result.text,
+                         "The page returned no readable text. From the search snippets:\n"
+                         "Visit for the latest headlines.\n\nSource: https://example.com/news")
+        self.assertNotIn("headline is", result.text)
+        self.assertNotIn("loadHeadlines", result.text)
 
     def test_a_short_factual_answer_keeps_its_words_and_adds_the_source_line(self):
         from intergen.tests.test_router_executes_recognised_search import _build_router
@@ -448,15 +460,16 @@ class LocalPageBoundaryTests(unittest.TestCase):
                 self.assertLess(elapsed, 2.25)
 
     def test_an_unavailable_page_keeps_an_answering_snippet(self):
+        # A page that returned no readable text is answered in code before any
+        # synthesis: its reason and the retrieved snippet, labeled as a snippet,
+        # with the source; no model is asked. An answering snippet is kept as the
+        # search gave it, and one that does not answer is labeled the same way,
+        # never told as the answer.
         from intergen.tests.test_router_executes_recognised_search import _build_router
 
         fact = "The observatory opens at 09:00."
         with self._server(status=404) as url:
-            for snippet, answer in (
-                (fact, fact),
-                ("The observatory has a gift shop.",
-                 "The retrieved snippets do not state the opening time."),
-            ):
+            for snippet in (fact, "The observatory has a gift shop."):
                 with self.subTest(snippet=snippet):
                     router, registry, _ = _build_router()
                     del registry.execute
@@ -464,7 +477,7 @@ class LocalPageBoundaryTests(unittest.TestCase):
 
                     def synthesize(messages, **_kwargs):
                         prompts.append(messages[-1].content)
-                        yield answer
+                        yield "The observatory opens at 10:00."
 
                     router._llm.stream = synthesize
                     search = (f'<a class="result__a" href="{url}">Opening hours</a>'
@@ -472,10 +485,10 @@ class LocalPageBoundaryTests(unittest.TestCase):
                     with mock.patch.dict("os.environ", {"SERPER_API_KEY": ""}), \
                             mock.patch("urllib.request.urlopen", return_value=io.BytesIO(search)):
                         result = router.route("search the web for observatory opening hours")
-                    self.assertEqual(len(prompts), 1)
-                    self.assertIn(snippet, prompts[0])
-                    self.assertIn("If they do not contain the fact, say so.", prompts[0])
-                    self.assertEqual(result.text, answer + "\n\nSource: " + url)
+                    self.assertEqual(prompts, [], "the model was asked")
+                    self.assertEqual(result.text,
+                                     "The page returned no readable text. From the search "
+                                     "snippets:\n" + snippet + "\n\nSource: " + url)
                     self.assertIn(snippet, result.tool_results[0].content)
 
     def test_page_markers_do_not_move_the_search_listing_boundary(self):
@@ -625,21 +638,30 @@ class LocalPageBoundaryTests(unittest.TestCase):
             self.assertEqual(router._llm.synthesis_calls, 0)
 
     def test_a_link_only_summary_falls_back_to_the_retrieved_snippet(self):
+        # No model is asked for a page that returned no readable text, so no
+        # link-only summary can stand for the snippet: the reply is the code's
+        # reason with the retrieved snippet, labeled, and its source.
         from intergen.tests.test_router_executes_recognised_search import _build_router
 
         fact = "The observatory opens at 09:00."
         with self._server(status=404) as url:
             router, registry, _ = _build_router()
             del registry.execute
-            router._llm.stream = lambda *_args, **_kwargs: iter([
-                "The opening time is available at " + url + "."])
+            asked = []
+
+            def stream(*args, **_kwargs):
+                asked.append(args)
+                yield "The opening time is available at " + url + "."
+            router._llm.stream = stream
             search = (f'<a class="result__a" href="{url}">Opening hours</a>'
                       f'<a class="result__snippet">{fact}</a>').encode()
             with mock.patch.dict("os.environ", {"SERPER_API_KEY": ""}), \
                     mock.patch("urllib.request.urlopen", return_value=io.BytesIO(search)):
                 result = router.route("search the web for observatory opening hours")
-            self.assertEqual(result.text, "From the search snippets:\n" + fact
-                             + "\n\nSource: " + url)
+            self.assertEqual(asked, [], "the model was asked")
+            self.assertEqual(result.text, "The page returned no readable text. From the search "
+                             "snippets:\n" + fact + "\n\nSource: " + url)
+            self.assertNotIn("is available at", result.text)
 
 
 if __name__ == "__main__":
