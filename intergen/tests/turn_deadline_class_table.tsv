@@ -1,0 +1,85 @@
+case	tool_or_part	own_bound_s	deadline	surface	placement
+1	take_screenshot	300.0	daemon whole turn	daemon Ask	after prior bounded work
+1	take_screenshot	300.0	daemon whole turn	command line	after prior bounded work
+1	take_screenshot	300.0	panel whole turn	panel	after prior bounded work
+2	take_screenshot	10.0	daemon whole turn	daemon Ask	after prior bounded work
+2	take_screenshot	10.0	daemon whole turn	command line	after prior bounded work
+2	take_screenshot	10.0	panel whole turn	panel	after prior bounded work
+3	run_command	40.0	daemon whole turn	daemon Ask	after prior bounded work
+3	run_command	40.0	daemon whole turn	command line	after prior bounded work
+3	run_command	40.0	panel whole turn	panel	after prior bounded work
+4	manage_services	120.0	daemon whole turn	daemon Ask	after prior bounded work
+4	manage_services	120.0	daemon whole turn	command line	after prior bounded work
+4	manage_services	120.0	panel whole turn	panel	after prior bounded work
+5	manage_packages	840.0	daemon whole turn	daemon Ask	at turn start
+5	manage_packages	840.0	daemon whole turn	daemon Ask	after prior bounded work
+5	manage_packages	840.0	daemon whole turn	command line	at turn start
+5	manage_packages	840.0	daemon whole turn	command line	after prior bounded work
+5	manage_packages	840.0	panel whole turn	panel	at turn start
+5	manage_packages	840.0	panel whole turn	panel	after prior bounded work
+6	web_search	28.0	daemon whole turn	daemon Ask	after prior bounded work
+6	web_search	28.0	daemon whole turn	command line	after prior bounded work
+6	web_search	28.0	panel whole turn	panel	after prior bounded work
+7	analyze_file	120.0	daemon whole turn	daemon Ask	after prior bounded work
+7	analyze_file	120.0	daemon whole turn	command line	after prior bounded work
+7	analyze_file	120.0	panel whole turn	panel	after prior bounded work
+11	run_command	310.0	daemon whole turn	daemon Ask	at turn start
+11	run_command	310.0	daemon whole turn	daemon Ask	after prior bounded work
+11	run_command	310.0	daemon whole turn	command line	at turn start
+11	run_command	310.0	daemon whole turn	command line	after prior bounded work
+11	run_command	310.0	panel whole turn	panel	at turn start
+11	run_command	310.0	panel whole turn	panel	after prior bounded work
+12	manage_services	30.0	daemon whole turn	daemon Ask	after prior bounded work
+12	manage_services	30.0	daemon whole turn	command line	after prior bounded work
+12	manage_services	30.0	panel whole turn	panel	after prior bounded work
+13	manage_services	120.0	daemon whole turn	daemon Ask	after prior bounded work
+13	manage_services	120.0	daemon whole turn	command line	after prior bounded work
+13	manage_services	120.0	panel whole turn	panel	after prior bounded work
+14	manage_packages	120.0	daemon whole turn	daemon Ask	after prior bounded work
+14	manage_packages	120.0	daemon whole turn	command line	after prior bounded work
+14	manage_packages	120.0	panel whole turn	panel	after prior bounded work
+15	manage_packages	120.0	daemon whole turn	daemon Ask	after prior bounded work
+15	manage_packages	120.0	daemon whole turn	command line	after prior bounded work
+15	manage_packages	120.0	panel whole turn	panel	after prior bounded work
+16	manage_packages	120.0	daemon whole turn	daemon Ask	after prior bounded work
+16	manage_packages	120.0	daemon whole turn	command line	after prior bounded work
+16	manage_packages	120.0	panel whole turn	panel	after prior bounded work
+17	manage_packages	120.0	daemon whole turn	daemon Ask	after prior bounded work
+17	manage_packages	120.0	daemon whole turn	command line	after prior bounded work
+17	manage_packages	120.0	panel whole turn	panel	after prior bounded work
+18	manage_packages	120.0	daemon whole turn	daemon Ask	after prior bounded work
+18	manage_packages	120.0	daemon whole turn	command line	after prior bounded work
+18	manage_packages	120.0	panel whole turn	panel	after prior bounded work
+19	manage_packages	120.0	daemon whole turn	daemon Ask	after prior bounded work
+19	manage_packages	120.0	daemon whole turn	command line	after prior bounded work
+19	manage_packages	120.0	panel whole turn	panel	after prior bounded work
+20	manage_packages	840.0	daemon whole turn	daemon Ask	at turn start
+20	manage_packages	840.0	daemon whole turn	daemon Ask	after prior bounded work
+20	manage_packages	840.0	daemon whole turn	command line	at turn start
+20	manage_packages	840.0	daemon whole turn	command line	after prior bounded work
+20	manage_packages	840.0	panel whole turn	panel	at turn start
+20	manage_packages	840.0	panel whole turn	panel	after prior bounded work
+21	picture	300.0	daemon whole turn	daemon Ask	after prior bounded work
+21	picture	300.0	daemon whole turn	command line	after prior bounded work
+21	picture	300.0	panel whole turn	panel	after prior bounded work
+22	synthesis	300.0	daemon whole turn	daemon Ask	after prior bounded work
+22	synthesis	300.0	daemon whole turn	command line	after prior bounded work
+22	synthesis	300.0	panel whole turn	panel	after prior bounded work
+23	privileged dispatch	960.0	daemon whole turn	daemon Ask	at turn start
+23	privileged dispatch	960.0	daemon whole turn	daemon Ask	after prior bounded work
+23	privileged dispatch	960.0	daemon whole turn	command line	at turn start
+23	privileged dispatch	960.0	daemon whole turn	command line	after prior bounded work
+23	privileged dispatch	960.0	panel whole turn	panel	at turn start
+23	privileged dispatch	960.0	panel whole turn	panel	after prior bounded work
+24	screenshot then picture	600	daemon whole turn	daemon Ask	at turn start
+24	screenshot then picture	600	daemon whole turn	daemon Ask	after prior bounded work
+24	screenshot then picture	600	daemon whole turn	command line	at turn start
+24	screenshot then picture	600	daemon whole turn	command line	after prior bounded work
+24	screenshot then picture	600	panel whole turn	panel	at turn start
+24	screenshot then picture	600	panel whole turn	panel	after prior bounded work
+25	webcam then picture	310	daemon whole turn	daemon Ask	at turn start
+25	webcam then picture	310	daemon whole turn	daemon Ask	after prior bounded work
+25	webcam then picture	310	daemon whole turn	command line	at turn start
+25	webcam then picture	310	daemon whole turn	command line	after prior bounded work
+25	webcam then picture	310	panel whole turn	panel	at turn start
+25	webcam then picture	310	panel whole turn	panel	after prior bounded work

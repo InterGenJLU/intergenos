@@ -442,22 +442,43 @@ class InterGenDaemon(InterGenDBusInterface):
 
     def ask(self, message: str) -> str:
         """Serve a turn under one budget and one cancellation flag."""
+        from intergen import turn_work
+
         bound = bound_turn_stop()
         stop = bound if isinstance(bound, TurnStop) else TurnStop()
         token = bind_turn_stop(stop)
+        work = turn_work.current()
+        work_token = None
+        if work is None:
+            work = turn_work.TurnWork()
+            work_token = turn_work.bind(work)
         budget = getattr(getattr(self, "_llm", None), "_turn_budget_seconds", 300)
         if not isinstance(budget, (int, float)):
             budget = 300
-        timer = threading.Timer(budget, stop.cancel, args=("timeout",))
-        timer.daemon = True
-        timer.start()
+        clock = turn_work.TurnBudget(work, budget)
+        finished = threading.Event()
+
+        def await_budget() -> None:
+            remaining, delay = clock.read()
+            while not finished.wait(delay):
+                remaining, delay = clock.read()
+                if remaining <= 0:
+                    stop.cancel("timeout")
+                    return
+
+        timer = threading.Thread(target=await_budget, name="turn-budget", daemon=True)
         try:
+            timer.start()
             return self._ask_turn(message, stop)
         finally:
             stop.finish()
-            timer.cancel()
+            finished.set()
+            if timer.ident is not None:
+                timer.join()
             stop.set()
             unbind_turn_stop(token)
+            if work_token is not None:
+                turn_work.unbind(work_token)
 
     def _ask_turn(self, message: str, stop: TurnStop) -> str:
         """Process a user message and return the response."""

@@ -147,6 +147,42 @@ def unbind(token: contextvars.Token) -> None:
     _TURN_WORK.reset(token)
 
 
+def current() -> TurnWork | None:
+    """The marks already bound by the surface serving this turn."""
+    return _TURN_WORK.get()
+
+
+class TurnBudget:
+    """A turn's working time, excluding only its recorded bounded work.
+
+    A caller may inherit marks from a progress-reporting surface. Take a
+    baseline so earlier work is never credited to a new budget. TurnWork
+    accounts for nested and completed parts and caps each at its own bound.
+    """
+
+    def __init__(self, work: TurnWork, seconds: float) -> None:
+        self.work = work
+        self.seconds = seconds
+        _, self._bounded_at_start, self._started = work.snapshot()
+
+    def read(self) -> tuple[float, float]:
+        """Return time left and when the deadline should check it again.
+
+        While bounded work runs, a short check notices its completion without
+        replacing a progress callback. Outside that work the remaining time
+        is the next deadline. The caller owns scheduling and cancellation.
+        """
+        mark, bounded, now = self.work.snapshot()
+        charged = now - self._started - (bounded - self._bounded_at_start)
+        remaining = max(0.0, self.seconds - charged)
+        if remaining == 0:
+            return 0.0, 0.0
+        inside_bound = (mark is not None and mark.bound_s is not None
+                        and math.isfinite(mark.bound_s) and mark.bound_s >= 0
+                        and now < mark.started + mark.bound_s)
+        return remaining, 0.05 if inside_bound else remaining
+
+
 @contextlib.contextmanager
 def under_way(tool: str | None, bound_s: float | None,
               part: str = RUN) -> Iterator[WorkUnderWay | None]:

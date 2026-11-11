@@ -1632,7 +1632,18 @@ class WebServer:
         budget = getattr(self._llm, "_turn_budget_seconds", 300)
         if not isinstance(budget, (int, float)):
             budget = 300
-        deadline = loop.call_later(budget, self._request_turn_stop, ctx, "timeout")
+        budget_clock = turn_work.TurnBudget(ctx.turn_work, budget)
+
+        def check_budget() -> None:
+            nonlocal deadline
+            remaining, delay = budget_clock.read()
+            if remaining <= 0:
+                self._request_turn_stop(ctx, "timeout")
+            else:
+                deadline = loop.call_later(delay, check_budget)
+
+        _, delay = budget_clock.read()
+        deadline = loop.call_later(delay, check_budget)
         try:
             # M1 Glass Pipeline: mint ONE turn id for the whole web turn and
             # bind it for the task's duration. Everything downstream — router
