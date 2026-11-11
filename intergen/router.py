@@ -43,7 +43,7 @@ from intergen.conversation_state import (
     ConversationState, new_conversation_state,
 )
 from intergen.dispatch_policy import is_system_category_conversation
-from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analyze_query,
+from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analyze_query, command_before_purpose,
                                  DecomposedQuery, decomposition_preface,
                                  refers_back, turn_forbids_tools,
                                  typed_run_command)
@@ -14425,11 +14425,9 @@ class ConversationRouter(RouterInterface):
                 r"^(?:run|execute|shell|\$)\s+(.+)", text, re.IGNORECASE
             )
             if raw_match:
-                # The command ends at its clause boundary: "run id, what groups
-                # am I in?" runs id, and the question after the comma is a
-                # clause of its own (decomposer.RUN_CLAUSE_BOUNDARY).
-                rest = re.split(RUN_CLAUSE_BOUNDARY, raw_match.group(1), maxsplit=1,
-                                flags=re.IGNORECASE)[0].strip()
+                # The decomposer owns the command's extent. Its sentence
+                # splitting decision is independent of these arguments.
+                rest = command_before_purpose(raw_match.group(1))
                 # Only dispatch the remainder when it actually looks like a command.
                 # "run the disk check" / "run my backup" are natural-language
                 # DESCRIPTIONS — dispatching the literal text yields a nonsense

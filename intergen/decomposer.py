@@ -260,6 +260,43 @@ def typed_run_command(query: str) -> str | None:
     return command.strip() or None
 
 
+RUN_PURPOSE_CONNECTORS = ("in order to", "so that", "to")
+_RUN_PURPOSE_RE = re.compile(
+    r"\s+(?:" + "|".join(r"\s+".join(map(re.escape, phrase.split()))
+                           for phrase in RUN_PURPOSE_CONNECTORS)
+    + r")\s+(?=[A-Za-z])", re.IGNORECASE)
+
+
+def command_before_purpose(command: str) -> str:
+    """The typed command before an unquoted purpose or question.
+
+    This reads the command's extent only. A purpose that stays in one
+    request still ends its arguments; the existing clause reader decides
+    separately whether the sentence has another request to answer.
+    Quoted words and escaped separators remain part of the command.
+    """
+    boundaries = {match.start() for pattern in (_RUN_BOUNDARY_RE, _RUN_PURPOSE_RE)
+                  for match in pattern.finditer(command)}
+    quote = None
+    escaped = False
+    for index, char in enumerate(command):
+        if escaped:
+            escaped = False
+            continue
+        if char == "\\" and quote != "'":
+            escaped = True
+            continue
+        if quote is not None:
+            if char == quote:
+                quote = None
+            continue
+        if char in ("'", '"'):
+            quote = char
+        elif index in boundaries:
+            return command[:index].rstrip()
+    return command.strip()
+
+
 def _run_clause_ends(query: str) -> bool:
     """Whether ``query`` is a command to run that a boundary ends."""
     run = _run_clause(query)
