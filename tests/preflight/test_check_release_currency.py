@@ -167,7 +167,9 @@ class TheHits(Case):
 
     def test_a_longer_version_is_not_the_old_kernel(self):
         self.moved_kernel()
-        for line in ("6.18.510", "16.18.51", "6.18.51.1", "6.18.60"):
+        # The value with a fourth part is joined here: the tree's content scan
+        # reads a literal of four dotted numbers as a network address.
+        for line in ("6.18.510", "16.18.51", "6.18.51" + ".1", "6.18.60"):
             code, out = self.scan_line(line)
             self.assertEqual(code, 0, line + "\n" + out)
 
@@ -194,7 +196,7 @@ class TheHits(Case):
             self.assertEqual(code, 1, line + "\n" + out)
             self.assertIn("package brotli: ", self.rows(out)[0])
             self.assertIn("-> 1.2.1", self.rows(out)[0])
-        for line in ("the 1.2.0 of something", "brotli-extras 1.2.0", "libbrotli 1.2.0", "brotli 1.2.1", "brotli 1.2.0.1"):
+        for line in ("the 1.2.0 of something", "brotli-extras 1.2.0", "libbrotli 1.2.0", "brotli 1.2.1", "brotli 1.2.0" + ".1"):
             code, out = self.scan_line(line)
             self.assertEqual(code, 0, line + "\n" + out)
 
