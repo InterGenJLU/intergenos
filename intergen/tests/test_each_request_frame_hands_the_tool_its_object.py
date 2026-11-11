@@ -155,15 +155,38 @@ def test_the_file_and_output_question_forms_keep_their_carrier(stage, text, tool
 
 
 def test_the_summary_request_keeps_its_task_for_synthesis(stage):
-    from intergen.interfaces.types import ToolResult
+    # Every delivered model answer passes the screens: the keyword route's
+    # synthesis over a tool's output meets the one screen sequence, asked with the
+    # prompt of a turn that offers no tools. The stage has no model, so its
+    # stand-in gives the screens that prompt. The summary request keeps its task
+    # for the synthesis, and the synthesis is what the screens read.
+    from types import SimpleNamespace
+    from intergen.interfaces.types import Message, MessageRole, ToolResult
     router, calls, _launcher = stage
-    received = []
+    received, prompts, screened = [], [], []
     text = "Can you summarize the install notes in /tmp/install-notes.txt for me?"
     router._tools.execute = lambda call, **kw: ToolResult(
         call_id=call.call_id, name=call.name, success=True, content="The notes.")
     router._template_synthesis = lambda *a, **kw: None
     router._synthesize_tool_result = lambda question, *a, **kw: (
         received.append(question) or "A summary.")
-    router._try_keyword_match(router._semantic._normalize_input(text))
+
+    def build_system_messages(**kwargs):
+        prompts.append(kwargs)
+        return [Message(role=MessageRole.SYSTEM, content="The turn's system prompt.")]
+    router._llm = SimpleNamespace(build_system_messages=build_system_messages)
+    screen = router._screen_model_answer
+
+    def recording_screen(draft, messages, **kwargs):
+        screened.append((draft, [m.content for m in messages]))
+        return screen(draft, messages, **kwargs)
+    router._screen_model_answer = recording_screen
+    normalized = router._semantic._normalize_input(text)
+    router._try_keyword_match(normalized)
     assert len(received) == 1
     assert "summarize the install notes" in received[0]
+    assert [p.get("with_tools") for p in prompts] == [False]
+    assert len(screened) == 1
+    assert screened[0][0] == "A summary."
+    assert screened[0][1][0] == "The turn's system prompt."
+    assert screened[0][1][-1] == normalized
