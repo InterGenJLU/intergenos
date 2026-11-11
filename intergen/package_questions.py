@@ -4,7 +4,9 @@
 
 "Is Steam installed?", "check if htop is installed" and "do I have vlc
 installed?" read the installed record and package index in code, including
-the states where the package is not installed or the record is unreadable.
+the states where the package is not installed or the record is unreadable;
+so does "checking if htop is installed", the form the package table reads as
+"check".
 
 "Is Steam app available?", "do you have htop?" and "is gimp in the repo?" are
 the two reads ``pkm info`` makes, in its order: the installed record, then the
@@ -53,6 +55,7 @@ from intergen.intents import (_ON_THIS_MACHINE, _REQUEST_END, _SOFTWARE_NOUN,
                               PACKAGE_AVAILABLE_QUESTION,
                               PACKAGE_CURRENCY_QUESTION,
                               PACKAGE_HAVE_QUESTION,
+                              PACKAGE_LEADING_FORMS,
                               PACKAGE_ROLLBACK_REQUEST,
                               PACKAGE_THERE_QUESTION)
 
@@ -61,11 +64,26 @@ _ROLLBACK = re.compile(PACKAGE_ROLLBACK_REQUEST, re.IGNORECASE)
 _AVAILABLE = re.compile(PACKAGE_AVAILABLE_QUESTION, re.IGNORECASE)
 _HAVE = re.compile(PACKAGE_HAVE_QUESTION, re.IGNORECASE)
 _THERE = re.compile(PACKAGE_THERE_QUESTION, re.IGNORECASE)
+# The verbs that open a request to check a package's installed state ("check
+# if htop is installed", "see whether vlc is installed"), each read with the
+# -ing forms the package table claims as that verb
+# (intents.PACKAGE_LEADING_FORMS). The keyword stage claims "checking if htop
+# is installed" by that form, so the record answers it as it answers "check if
+# htop is installed". The forms are the table's, never a list of this
+# module's: a form the table read and this reader did not went on to the
+# model, which had read nothing and told an installed state the record never
+# held.
+INSTALLED_CHECK_VERBS = ("check", "see")
+INSTALLED_CHECK_FORMS = tuple(sorted(
+    form for form, verb in PACKAGE_LEADING_FORMS.items()
+    if verb in INSTALLED_CHECK_VERBS))
+_INSTALLED_CHECK_LEAD = (r"(?:" + "|".join(
+    map(re.escape, INSTALLED_CHECK_VERBS + INSTALLED_CHECK_FORMS)) + r")")
 _INSTALLED = tuple(re.compile(expression + r"(?:\s+" + _ON_THIS_MACHINE
                               + r")?" + _REQUEST_END, re.IGNORECASE)
                    for expression in (
     r"^is\s+(?:the\s+)?([\w.+-]+)\s+(?:" + _SOFTWARE_NOUN + r"\s+)?installed",
-    r"^(?:check|see)\s+(?:if|whether)\s+(?:the\s+)?([\w.+-]+)\s+"
+    r"^" + _INSTALLED_CHECK_LEAD + r"\s+(?:if|whether)\s+(?:the\s+)?([\w.+-]+)\s+"
     r"(?:" + _SOFTWARE_NOUN + r"\s+)?is\s+installed",
     r"^do\s+(?:i|we|you)\s+have\s+(?:the\s+)?([\w.+-]+)\s+"
     r"(?:" + _SOFTWARE_NOUN + r"\s+)?installed",

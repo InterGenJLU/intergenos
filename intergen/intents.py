@@ -1222,6 +1222,17 @@ PACKAGE_THERE_QUESTION = (
 )
 
 
+# The -ing forms the package table claims by, each read as its verb
+# (leading_forms, measured as THE -ING FORMS note above says). The record's
+# installed check reads the forms of its own verbs from here
+# (package_questions.INSTALLED_CHECK_FORMS), so the table and the record read
+# "checking if htop is installed" alike: one list, never a copy.
+PACKAGE_LEADING_FORMS = {"checking": "check", "seeing": "see",
+                         "finding": "find", "getting": "get",
+                         "grabbing": "grab", "fetching": "fetch",
+                         "giving": "give"}
+
+
 def _register_manage_packages(matcher: SemanticMatcher) -> None:
     matcher.register_keyword_pattern(
         "manage_packages",
@@ -1309,9 +1320,7 @@ def _register_manage_packages(matcher: SemanticMatcher) -> None:
             r"^is\s+there\s+" + PROGRAM_KIND_OBJECT,
         ],
         tool_name="manage_packages",
-        leading_forms={"checking": "check", "seeing": "see", "finding": "find",
-                       "getting": "get", "grabbing": "grab",
-                       "fetching": "fetch", "giving": "give"},
+        leading_forms=PACKAGE_LEADING_FORMS,
         read_forms={"updating": "update"},
     )
     matcher.register_intent(

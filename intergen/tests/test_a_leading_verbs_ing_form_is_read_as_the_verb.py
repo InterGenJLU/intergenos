@@ -44,7 +44,9 @@ admitted. The semantic stage's numbers are unchanged.
 
 THE TEST THAT FINDS THIS CLASS: each admitted request is asked of the keyword
 stage as a turn reaches it, with the registry recording every call and
-running none, and is handed exactly the call its base-form request is handed;
+running none, and is handed exactly the call its base-form request is handed,
+or, where pkm's record answers the base form in code, told that answer with no
+call, the record reading the package table's forms both ways;
 each read request is built by its tool's builder as the base form is; each
 form kept out is kept out for its recorded reason, read again here; every
 everyday sentence opening with an admitted form is neither dispatched nor
@@ -55,6 +57,7 @@ from __future__ import annotations
 
 import pytest
 
+from intergen import package_questions
 from intergen.semantic import SemanticMatcher
 from intergen.tests.test_the_keyword_builders_hand_each_tool_its_object import (  # noqa: F401
     _no_wiki_index, stage)
@@ -360,9 +363,36 @@ def _rows(reason):
                                     else r[8] not in _REASONS)]
 
 
+# An installed check is answered from pkm's own record in code, with no call
+# (package_questions): "check if gimp is installed" builds nothing and is told
+# the record's line. Its -ing form is that request, read as its verb by the
+# package table and by the record alike, so it is told the same line with no
+# call (the stage's record holds gimp at 1.0-1).
+_RECORD_ANSWERED = {
+    "check if gimp is installed": "gimp 1.0-1 is installed on this machine.",
+    "see if gimp is installed": "gimp 1.0-1 is installed on this machine.",
+}
+
+
+def _answered(stage_, request):
+    """The keyword stage's whole reply to ``request``: the calls it built,
+    whether it answered the turn, and the text it answered with."""
+    router, calls, _launcher = stage_
+    calls.clear()
+    result = router._try_keyword_match(request)
+    return list(calls), result.handled, result.text
+
+
 @pytest.mark.parametrize("row", _rows("ADMITTED"), ids=lambda r: r[2])
 def test_an_admitted_form_is_handed_its_base_forms_call(stage, row):
     table, form, request, base = row[:4]
+    if base in _RECORD_ANSWERED:
+        answer = ([], True, _RECORD_ANSWERED[base])
+        assert _answered(stage, base) == answer, (
+            "the record does not answer the base request", base)
+        assert _answered(stage, request) == answer, (
+            request, _answered(stage, request))
+        return
     base_calls, _ = _asked(stage, base)
     assert base_calls, ("the base request builds no call", base)
     calls, handled = _asked(stage, request)
@@ -419,6 +449,49 @@ def test_a_form_an_everyday_sentence_opens_stays_out(stage, row):
 def test_an_everyday_sentence_is_neither_dispatched_nor_answered(stage,
                                                                  sentence):
     assert _asked(stage, sentence) == ([], False), sentence
+
+
+# THE RECORD READS THE PACKAGE TABLE'S FORMS, BOTH WAYS. The record's
+# installed check (package_questions) and the package table read one list of
+# forms (intents.PACKAGE_LEADING_FORMS): a form the table holds for a verb the
+# record reads is the record's to answer, and the record reads no opener the
+# table does not hold. Each is read by the record's own answer to the request
+# the opener leads, never by its pattern's text, over every form and verb of
+# every table and the openers below, which no table holds.
+_RECORD_CHECKS = ("{} if gimp is installed", "{} whether gimp is installed")
+_UNHELD_OPENERS = ("verify", "verifying", "confirm", "confirming", "test",
+                   "testing", "find out", "finding out", "make sure",
+                   "making sure", "tell me", "telling me", "look", "looking")
+
+
+def _record_reads(opener):
+    return all(package_questions.asked(check.format(opener))
+               == ("installed", "gimp") for check in _RECORD_CHECKS)
+
+
+def test_the_record_reads_each_form_the_package_table_holds_for_its_verbs(stage):
+    table = _forms(stage[0], "manage_packages")
+    verbs = {verb for verb in table.values() if _record_reads(verb)}
+    assert verbs, "the record reads none of the package table's verbs"
+    unread = sorted(form for form, verb in table.items()
+                    if verb in verbs and not _record_reads(form))
+    assert unread == [], ("the package table holds these forms of the "
+                          "record's verbs and the record does not read them",
+                          unread)
+
+
+def test_the_record_reads_no_opener_the_package_table_does_not_hold(stage):
+    router = stage[0]
+    table = _forms(router, "manage_packages")
+    openers = set(_UNHELD_OPENERS)
+    for intent in router._semantic._keyword_intents:
+        for form, verb in {**getattr(intent, "leading_forms", {}),
+                           **getattr(intent, "read_forms", {})}.items():
+            openers |= {form, verb}
+    read = {opener for opener in openers if _record_reads(opener)}
+    assert read, "the record reads no opener at all"
+    assert sorted(read - set(table) - set(table.values())) == [], (
+        "the record reads openers the package table does not hold")
 
 
 def test_each_tables_forms_are_the_measurements(stage):
