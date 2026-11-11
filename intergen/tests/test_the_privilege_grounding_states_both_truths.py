@@ -13,11 +13,12 @@ alone ("NEVER tell the user to use `sudo`"), and through a lane daemon on
 `sudo` isn't part of InterGenOS and won't work here." and "can I sudo without
 typing a password?" with "... so you never type `sudo` here." The guard now
 states both truths, the first while sudo is installed, read from this machine.
+The recipe's rule is checked where the repository is present, by
+tests/preflight/test_the_sudo_recipe_keeps_the_authenticated_wheel_default.py.
 """
 from __future__ import annotations
 
 import unittest
-from pathlib import Path
 from unittest import mock
 
 from intergen import capability_registry, persona
@@ -50,16 +51,6 @@ class TheGuardStatesBothTruths(unittest.TestCase):
     def test_passwordless_sudo_requires_an_explicit_rule_edited_with_visudo(self):
         self.assertIn("Passwordless sudo needs an explicit `NOPASSWD` rule, "
                       "which an administrator configures with `visudo`", self.guard())
-
-    def test_the_shipped_recipe_keeps_the_authenticated_wheel_default(self):
-        recipe = (Path(__file__).resolve().parents[2]
-                  / "packages/core/sudo/build.sh").read_text()
-        active = "\n".join(line for line in recipe.splitlines()
-                           if not line.lstrip().startswith("#"))
-        self.assertIn("%wheel ALL=(ALL) ALL\n", active)
-        for override in ("NOPASSWD", "timestamp_timeout", "timestamp_type",
-                         "rootpw", "targetpw", "runaspw", "--with-timeout"):
-            self.assertNotIn(override, active, override)
 
     def test_the_first_truth_sudo_is_installed_for_a_wheel_member_in_a_terminal(self):
         with _installed():
