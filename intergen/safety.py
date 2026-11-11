@@ -4762,6 +4762,95 @@ def _act_forms(word: str) -> frozenset[str]:
     return frozenset(forms)
 
 
+# The act words of tool_acts.TOOL_ACTS and TABLE_ACTS, each with the tools
+# that perform it and the act names it says for each ("checked" is
+# manage_services' status and is-active, manage_packages' info,
+# analyze_file's and system_info's own). On a turn where a tool ran, a claim
+# of a run or a reading was founded by any run, and a verb of no listed
+# family fell to that reading, so "I captured a screenshot." and "I listed
+# the packages." read clean beside a run of uname -r (105 claims of 22 acts,
+# 2026-11-10). Such a claim is now founded only by a successful run of a tool
+# that performs the act (of the tools whose object its clause names, when it
+# names one), by a command that performs it (a managing program's operand
+# that names the act, or the program itself), or, for system_info's acts, by
+# any reading program, and for a file tool's by a program that reads files.
+# A run verb keeps its own reading ("I ran uname -r." is founded by uname -r
+# whatever tool ran it) unless its clause names the object of another tool
+# that performs it ("I ran the web search.").
+def _source_acts():
+    performers, names = {}, {}
+    for table in (TOOL_ACTS, TABLE_ACTS):
+        for tool, (_noun, acts) in table.items():
+            for act, verb, past, part, _bare in acts:
+                for form in _act_forms(verb) | {past, part}:
+                    performers.setdefault(form, set()).add(tool)
+                    names.setdefault((form, tool), set()).add(act)
+    return ({form: frozenset(tools) for form, tools in performers.items()},
+            {key: frozenset(acts) for key, acts in names.items()})
+
+
+_ACT_PERFORMERS, _ACT_NAMES = _source_acts()
+_TOOL_OBJECT_RES = tuple(
+    (tool, re.compile(r"\b(?:" + _alternation(
+        {table[tool][0] for table in (TOOL_ACTS, TABLE_ACTS) if tool in table})
+        + r")s?\b"
+        + (r"|\b(?:" + _alternation(UNITS) + r")\b" if tool == "manage_services" else "")
+        + (r"|(?<![\w.])~?/\w" if tool in _FILE_TOOLS else "")))
+    for tool in sorted(set(TOOL_ACTS) | set(TABLE_ACTS)))
+_SYSTEM_NOUN_RE = re.compile(_HORTATIVE_OBJECT)
+
+
+def _tools_named(text: str, performers) -> frozenset:
+    """The tools of `performers` whose object `text` names: by a noun of
+    the tool, a unit or a path; else system_info by a system noun ("the
+    package" names the package tool's object, not the system's)."""
+    named = {tool for tool, rx in _TOOL_OBJECT_RES if rx.search(text)} & set(performers)
+    if not named and "system_info" in performers and _SYSTEM_NOUN_RE.search(text):
+        named = {"system_info"}
+    return frozenset(named)
+_TRUE_RUN_WORD_RE = re.compile(
+    r"ran|run|running|execut(?:e|ed|ing)|trigger(?:ed|ing)?|"
+    r"initiat(?:e|ed|ing)|began|begun|begin(?:ning)?|kick(?:ed|ing)?|"
+    r"fir(?:e|ed|ing)")
+_FILE_READING_PROGRAMS = frozenset((
+    "cat", "head", "tail", "less", "grep", "file", "stat", "ls", "find"))
+
+
+def _act_performed_on_record(said: str, text: str, record, tools, succeeded,
+                             *, of=None) -> bool:
+    """Did a successful run on the record perform the act `said` names: a
+    run of a tool that performs it (of the ones `text` names the object of,
+    when it names one, or of `of`), a command that performs it, or a
+    reading program for a reading of the system or of a file?"""
+    performers = _ACT_PERFORMERS.get(said, frozenset())
+    named = of if of is not None else _tools_named(text, performers)
+    if named:
+        performers = frozenset(named)
+    for (command, output), tool, success in zip(
+            record, tuple(tools) + ("",) * len(record),
+            tuple(succeeded) + (None,) * len(record)):
+        if success is False or _run_failed(output):
+            continue
+        if tool in performers:
+            return True
+        for words in _command_segments(command):
+            program = words[0]
+            operands = [w for w in words[1:] if not w.startswith("-")]
+            if program in _MANAGER_PROGRAMS:
+                if (any(operands[0] in _ACT_NAMES.get((said, t), ())
+                        for t in performers if operands)
+                        or any(said in _act_forms(w) for w in operands[:2])):
+                    return True
+            elif program in _READING_PROGRAMS:
+                if ("system_info" in performers
+                        or (performers & frozenset(_FILE_TOOLS)
+                            and program in _FILE_READING_PROGRAMS)):
+                    return True
+            elif said in _act_forms(program):
+                return True
+    return False
+
+
 def _run_failed(output: str) -> bool:
     """Does a run's folded output carry its tool's failure mark?"""
     return bool(_RUN_FAILED_RE.search(output or ""))
@@ -4786,8 +4875,9 @@ def _record_success(executed_outputs) -> tuple["bool | None", ...]:
 def _claim_verb(low: str, start: int, end: int) -> tuple[str, str, int]:
     """The act the claim phrase low[start:end] asserts: (its family, the verb
     as said, where the verb ends). The family is 'run', 'package', 'tool' or
-    'other'; a phrase with no listed verb ("jumped the gun", "is now
-    underway") is a run's."""
+    'other'; a phrase with no listed verb is a run's, said by its first act
+    word of the act tables ("captured"), or by none ("jumped the gun", "is
+    now underway")."""
     for w in re.finditer(r"[a-z]+", low[start:end]):
         word = w.group(0)
         if _RUN_ACT_WORD_RE.fullmatch(word):
@@ -4798,6 +4888,9 @@ def _claim_verb(low: str, start: int, end: int) -> tuple[str, str, int]:
             return "tool", word, start + w.end()
         if word in _OTHER_ACT_WORDS:
             return "other", word, start + w.end()
+    for w in re.finditer(r"[a-z]+", low[start:end]):
+        if w.group(0) in _ACT_PERFORMERS:
+            return "run", w.group(0), start + w.end()
     return "run", "", end
 
 
@@ -4841,10 +4934,20 @@ def _act_on_record(low: str, start: int, end: int, record, tools=(), *,
             low, start, stop.start() if stop else min(c_end, end + 30))
         programs = {words[0] for command, _output in record
                     for words in _command_segments(command)}
-        return (all(program in programs for program in named)
+        if not (all(program in programs for program in named)
                 and all(any(" ".join(span.split()) in text for text in held)
                         for span in re.findall(r"`([^`\n]+)`",
-                                               low[c_start:c_end])))
+                                               low[c_start:c_end]))):
+            return False
+        if said not in _ACT_PERFORMERS:
+            return True
+        clause_text = low[c_start:c_end]
+        if _TRUE_RUN_WORD_RE.fullmatch(said):
+            others = _tools_named(clause_text, _ACT_PERFORMERS[said] - {"run_command"})
+            return not others or _act_performed_on_record(
+                said, clause_text, record, tools, succeeded, of=others)
+        return _act_performed_on_record(said, clause_text, record, tools,
+                                        succeeded)
     for (command, output), tool, success in zip(
             record, tuple(tools) + ("",) * len(record),
             tuple(succeeded) + (None,) * len(record)):
