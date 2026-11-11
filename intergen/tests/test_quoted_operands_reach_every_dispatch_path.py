@@ -95,4 +95,3 @@ class QuotedOperandsReachEveryDispatchPath(TypedCommandCase):
                              'write "' + content + '" to /tmp/example')
         self.assertEqual(request_phrase("I'd like you to run echo 'x please'"),
                          "run echo 'x please'")
-
