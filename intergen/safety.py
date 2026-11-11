@@ -4926,10 +4926,10 @@ _STATE_HEALTH_RE = re.compile(
 # says it is not running.
 _STATE_RUN_UP = frozenset({"on", "up", "running", "active", "operational", "online",
                            "working", "responding", "healthy",
-                           # the exposure and reachability states of IGOSC2-015 that say up
+                           # the exposure and reachability states that say up
                            "exposed", "reachable", "accessible", "listening",
                            "reached", "accessed"})
-# A verb of _STATE_RUN_RE that negates its state word (IGOSC2-015): "is not
+# A verb of _STATE_RUN_RE that negates its state word: "is not
 # running", "isn't active", "can't be reached" say the opposite of the word.
 _STATE_VERB_NEGATED_RE = re.compile(r"\b(?:not|never|no\s+longer)\b|n['’]?t\b", re.IGNORECASE)
 _STATE_RUN_FRAME_RE = re.compile(
@@ -5821,7 +5821,7 @@ def local_state_claim_marker(text: str, *, context=()) -> str | None:
         for m in (*_STATE_HEALTH_RE.finditer(clause), *_STATE_RUN_RE.finditer(clause)):
             at = start + m.start("state")
             # The negation window ends at the verb where the form has one (the
-            # negated run state of IGOSC2-015), at the state word otherwise; a
+            # negated run state), at the state word otherwise; a
             # negated verb says the opposite of its state word.
             verb = (m.groupdict().get("verb") or "").lower()
             neg_at = start + m.start("verb") if verb else at
