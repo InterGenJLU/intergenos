@@ -28,6 +28,66 @@ _COURTESY = re.compile(
     r"(?:[\s,]+(?:for me|please|thanks|thank you))+[.!?]*$", re.IGNORECASE)
 
 
+def command_quote_spans(text: str, *, command: bool = False) -> list[tuple[int, int]]:
+    """Literal quote spans after a typed-command introducer, including an
+    unclosed operand through the end. ``command`` reads an already extracted
+    command. Offsets refer to the original text; no shell parsing is performed.
+    """
+    start = 0
+    if not command:
+        lead = re.search(r"(?:^|\s)(?:run|execute|shell|\$)\s+", text, re.IGNORECASE)
+        if lead is None:
+            return []
+        start = lead.end()
+    spans = []
+    quote = None
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote is not None:
+            if char == quote:
+                spans.append((opening, index + 1))
+                quote = None
+        elif char in ("'", '"'):
+            quote, opening = char, index
+    if quote is not None:
+        spans.append((opening, len(text)))
+    return spans
+
+
+def command_frame_matches(pattern: re.Pattern, text: str):
+    """Matches wholly outside a typed command's quoted operands."""
+    spans = command_quote_spans(text)
+    return (match for match in pattern.finditer(text)
+            if not any(start < match.end() and end > match.start()
+                       for start, end in spans))
+
+
+def command_frame_sub(pattern: re.Pattern, replacement, text: str) -> str:
+    """Rewrite request text only where the match is outside quoted operands."""
+    parts, end = [], 0
+    for match in command_frame_matches(pattern, text):
+        parts.extend((text[end:match.start()],
+                      replacement(match) if callable(replacement) else replacement))
+        end = match.end()
+    return ''.join(parts) + text[end:]
+
+
+def strip_command_frame(text: str, chars: str | None = None, *, command: bool = False,
+                        leading: bool = True) -> str:
+    """Strip framing characters, retaining a trailing unclosed operand."""
+    left = len(text) - len(text.lstrip(chars)) if leading else 0
+    right = len(text.rstrip(chars))
+    for start, end in command_quote_spans(text, command=command):
+        if end > right:
+            right = end
+    return text[left:right]
+
+
 @dataclass(frozen=True)
 class RequestFrame:
     text: str
@@ -55,7 +115,7 @@ def path_named(text: str) -> str:
 
 
 def _outer_frame(text: str) -> tuple[str, bool]:
-    body = text.strip()
+    body = strip_command_frame(text)
     wrapped = False
     while lead := _LEAD.match(body):
         body = body[lead.end():].lstrip()
@@ -63,12 +123,12 @@ def _outer_frame(text: str) -> tuple[str, bool]:
     # Writing and shell arguments can end in literal punctuation. A question
     # mark belongs to an outer question only when that frame was present.
     if wrapped:
-        body = _COURTESY.sub('', body)
+        body = command_frame_sub(_COURTESY, '', body)
         if not re.match(r'^(?:write|save|create|overwrite|append|put|store)\b',
                         body, re.IGNORECASE):
-            body = body.rstrip('!?').rstrip()
+            body = strip_command_frame(strip_command_frame(body, '!?', leading=False))
             if not re.search(r'(?:^|/)\.+$', body):
-                body = body.rstrip('.').rstrip()
+                body = strip_command_frame(strip_command_frame(body, '.', leading=False))
     return body, wrapped
 
 

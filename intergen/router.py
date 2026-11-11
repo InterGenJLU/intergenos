@@ -104,7 +104,9 @@ from intergen.safety import (
     screen_instruction_echo, honest_instruction_echo_fallback,
 )
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
-from intergen.request_frames import path_named, read_file_path, read_request_frame
+from intergen.request_frames import (
+    command_frame_matches, command_frame_sub, path_named, read_file_path,
+    read_request_frame, strip_command_frame)
 from intergen.semantic_health import _QUESTION_WORDS, _YES_NO_OPENERS
 from intergen.tool_registry import (
     CallOrigin, SearchAsk, ToolRegistry, is_search_hold,
@@ -798,7 +800,8 @@ def _without_courtesy(text: str) -> str:
     "run ls -la", "show me /etc/os-release, please" → "show me
     /etc/os-release". Whole words at the end only; a sentence that closes
     with none is returned as it is."""
-    return _COURTESY_TAIL_RE.sub("", text or "").rstrip()
+    return strip_command_frame(command_frame_sub(_COURTESY_TAIL_RE, "", text or ""),
+                               leading=False)
 
 
 # An absolute path where it starts a word, or a quoted or bracketed one: the
@@ -6215,7 +6218,7 @@ class ConversationRouter(RouterInterface):
         # Per-turn route trail (alternatives-considered record); stamped onto the
         # root span at turn end in route().
         self._route_trail = []
-        user_input = user_input.strip()
+        user_input = strip_command_frame(user_input)
         self._current_query_type = self._classify_query_type(user_input)
         self._trail_note("classify", "info", query_type=self._current_query_type)
         # Annotate the active root span (a no-op when tracing is off) with the
@@ -14417,7 +14420,7 @@ class ConversationRouter(RouterInterface):
             cp = self._extract_copy_command(user_input)
             if cp:
                 return {"command": cp}
-            text = _without_courtesy(user_input).strip()
+            text = strip_command_frame(_without_courtesy(user_input))
             # The command is what the verb is followed by, without the courtesy
             # that closes the sentence: "run ls -la for me" handed ls "for" and
             # "me" as two more arguments (measured 2026-10-29). A shell prompt's
@@ -16140,7 +16143,8 @@ class ConversationRouter(RouterInterface):
             m = re.match(
                 r"\s*copy\s+(?P<src>\S+)\s+(?:in)?to\s+(?P<dst>\S+)",
                 user_input, re.IGNORECASE)
-        if m is None:
+        if m is None or not any(candidate.span() == m.span()
+                                for candidate in command_frame_matches(m.re, user_input)):
             return None
         src = m.group("src").rstrip(".,;")
         dst = m.group("dst").rstrip(".,;")

@@ -17,7 +17,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable
 
 from intergen.interfaces.semantic import MatchResult, SemanticMatcherInterface
-from intergen.request_frames import read_request_frame, request_phrase
+from intergen.request_frames import (
+    command_frame_sub, read_request_frame, request_phrase, strip_command_frame)
 
 if TYPE_CHECKING:  # numpy is a Layer-2-only dep — keep it out of the runtime import
     import numpy as np
@@ -364,18 +365,17 @@ class SemanticMatcher(SemanticMatcherInterface):
             "actvie": "active", "actie": "active", "enabld": "enabled",
         }
 
-        words = q.split()
-        fixed = []
-        for word in words:
+        def fix_word(match):
+            word = match.group(0)
             lower = word.lower().rstrip("?!.,;:")
             if lower in _CONTRACTIONS:
-                fixed.append(_CONTRACTIONS[lower])
+                return _CONTRACTIONS[lower]
             elif lower in _TYPO_FIXES:
-                fixed.append(_TYPO_FIXES[lower])
-            else:
-                fixed.append(word)
+                return _TYPO_FIXES[lower]
+            return word
 
-        result = " ".join(fixed)
+        result = command_frame_sub(re.compile(r"\S+"), fix_word, q)
+        result = strip_command_frame(command_frame_sub(re.compile(r"\s+"), " ", result))
         # Strip bounded leading/trailing FILLER so a polite/soft imperative reaches
         # the same ^verb keyword as the bare form: "just remove docker already" ->
         # "remove docker", "could you pull up the processes" -> "pull up the
@@ -391,9 +391,10 @@ class SemanticMatcher(SemanticMatcherInterface):
                 break
         for trail in _TRAILING_FILLER:
             if low.endswith(" " + trail) and len(result) > len(trail) + 1:
-                result = result[:-(len(trail) + 1)]
+                result = command_frame_sub(re.compile(" " + re.escape(trail) + "$",
+                                                     re.IGNORECASE), "", result)
                 break
-        return result.strip() or q
+        return strip_command_frame(result) or q
 
     @staticmethod
     def set_aside_urgency_and_tone(text: str) -> str:

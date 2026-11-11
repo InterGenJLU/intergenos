@@ -46,6 +46,8 @@ from intergen import glass
 from intergen.intents import (
     _account_part_question, own_account_arm, own_account_compound_parts)
 from intergen.interfaces.types import HardwareTierLevel
+from intergen.request_frames import (
+    command_frame_matches, command_quote_spans, strip_command_frame)
 
 logger = logging.getLogger(__name__)
 
@@ -218,15 +220,18 @@ def _run_clause(query: str) -> "tuple[str, re.Match[str] | None] | None":
     that boundary when every one in the sentence is a purpose clause that
     names the command's own reading.
     """
-    first = _RUN_CLAUSE_RE.match(query)
+    first = re.match(r"^\s*(?:please\s+)?(?:run|execute)\s+(?=\S)",
+                     query, re.IGNORECASE)
     if first is None:
         return None
-    command = first.group("command")
     # The command is one line, as the pattern above reads it.
-    line_end = query.find("\n", first.start("command"))
+    line_end = query.find("\n", first.end())
     limit = len(query) if line_end < 0 else line_end
-    candidates = [m for m in _RUN_BOUNDARY_RE.finditer(query, first.end("run"))
-                  if m.start() < limit]
+    candidates = [m for m in command_frame_matches(_RUN_BOUNDARY_RE, query)
+                  if first.end() <= m.start() < limit]
+    if not candidates:
+        return None
+    command = query[first.end():candidates[0].start()]
     for index, boundary in enumerate(candidates):
         if boundary.group(0).strip().lower() != "to":
             return command, boundary
@@ -249,15 +254,15 @@ def typed_run_command(query: str) -> str | None:
     person typed and never the keyword table's command for the purpose clause
     beside it (the table's "lpstat -p" would drop the "-d").
     """
-    first = _RUN_CLAUSE_RE.match(query)
     run = _run_clause(query)
-    if first is None or run is None:
+    if run is None:
         return None
     command, boundary = run
-    if boundary is not None and boundary.start() == first.end("run"):
+    first = next(command_frame_matches(_RUN_BOUNDARY_RE, query))
+    if boundary is not None and boundary.start() == first.start():
         # The first boundary ends the command: no purpose clause is its own.
         return None
-    return command.strip() or None
+    return strip_command_frame(command, command=True) or None
 
 
 RUN_PURPOSE_CONNECTORS = ("in order to", "so that", "to")
@@ -294,7 +299,7 @@ def command_before_purpose(command: str) -> str:
             quote = char
         elif index in boundaries:
             return command[:index].rstrip()
-    return command.strip()
+    return strip_command_frame(command, command=True)
 
 
 def _run_clause_ends(query: str) -> bool:
@@ -421,7 +426,8 @@ def _merge_negated_scope(query: str, parts: list[str]) -> list[str]:
             merged[-1] = (merged[-1][0], end)
         else:
             merged.append((start, end))
-    return [query[a:b].strip().rstrip(".,;") for a, b in merged]
+    return [strip_command_frame(strip_command_frame(query[a:b]), ".,;", leading=False)
+            for a, b in merged]
 
 _COMPOUND_SIGNALS = [
     r"\band\s+then\b",
@@ -559,9 +565,10 @@ def detect_compound(query: str) -> bool:
     :func:`negated_spans`, not from a second grammar of its own.
     """
     spans = negated_spans(query)
+    quotes = command_quote_spans(query)
     for pattern in _COMPOUND_PATTERNS:
         for match in pattern.finditer(query):
-            if _governed(match.start(), spans):
+            if _governed(match.start(), spans) or _governed(match.start(), quotes):
                 continue
             if pattern.pattern == _RUN_CLAUSE_RE.pattern and not _run_clause_ends(query):
                 # Every boundary in the command is a purpose clause that
@@ -688,7 +695,7 @@ def split_compound(query: str) -> list[str]:
     run = _run_clause(query)
     if run is not None and run[1] is not None and query[run[1].end():].strip():
         boundary = run[1]
-        return ([query[:boundary.start()].strip()]
+        return ([strip_command_frame(query[:boundary.start()])]
                 + split_compound(query[boundary.end():]))
     # The own-account arms' sentences, the elided words restored from the
     # first part (intents.own_account_compound_parts).
@@ -708,13 +715,20 @@ def split_compound(query: str) -> list[str]:
         re.IGNORECASE,
     )
 
-    parts = split_pattern.split(query)
-    parts = [p.strip().rstrip(".,;") for p in parts if p.strip()]
+    def split(pattern, text):
+        parts, end = [], 0
+        for match in command_frame_matches(pattern, text):
+            parts.append(text[end:match.start()])
+            end = match.end()
+        parts.append(text[end:])
+        return [strip_command_frame(strip_command_frame(part), ".,;", leading=False)
+                for part in parts if part.strip()]
+
+    parts = split(split_pattern, query)
 
     if len(parts) <= 1:
         # Try splitting on "then" alone
-        parts = re.split(r"\s*\bthen\b\s*", query, flags=re.IGNORECASE)
-        parts = [p.strip().rstrip(".,;") for p in parts if p.strip()]
+        parts = split(re.compile(r"\s*\bthen\b\s*", re.IGNORECASE), query)
 
     # Commas followed by an action verb are a split point too — and this runs on
     # EVERY part, not only as a fallback when nothing else matched. A three-part
@@ -729,7 +743,7 @@ def split_compound(query: str) -> list[str]:
     )
     expanded: list[str] = []
     for part in parts:
-        bits = [b.strip().rstrip(".,;") for b in comma_split.split(part) if b.strip()]
+        bits = split(comma_split, part)
         expanded.extend(bits if len(bits) > 1 else [part])
     parts = expanded
 
@@ -742,8 +756,8 @@ def split_compound(query: str) -> list[str]:
     # Clean up: remove leading "and", "also", etc.
     cleaned = []
     for part in parts:
-        part = re.sub(r"^(?:and|also|then|first|finally)\s+", "", part,
-                      flags=re.IGNORECASE).strip()
+        part = strip_command_frame(re.sub(r"^(?:and|also|then|first|finally)\s+", "", part,
+                                          flags=re.IGNORECASE))
         if part:
             cleaned.extend(own_account_compound_parts(part) or [part])
 
