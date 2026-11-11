@@ -16,6 +16,7 @@ OPERANDS = (
     '"x then run printf marker', "'x, run printf marker",
     '" please', "' for me", '"x!?', "'x  ", '"dont  ',
     '"x   y"', "'x\ty'", '"x dont y"', "'x hostnam y'",
+    '"x\ny"', "'x\ny", '"x\nto check time"', "'x\nto check time",
     '"x contents of /tmp/source-example to /tmp/destination-example suffix"',
 )
 
@@ -78,4 +79,20 @@ class QuotedOperandsReachEveryDispatchPath(TypedCommandCase):
         self.assertEqual(split_compound(request), [request])
         self.assertEqual(instance._build_arguments('run_command', request),
                          {'command': request[4:]})
+
+    def test_a_newline_is_literal_only_inside_an_operand(self):
+        instance = self._router()
+        self.assertEqual(instance._build_arguments('run_command', 'run echo x\ny'),
+                         {'command': 'echo x'})
+        self.assertEqual(split_compound('run echo "x\ny" to check disk space'),
+                         ['run echo "x\ny"', 'check disk space'])
+        self.assertTrue(detect_compound('run echo "x\ny" to check disk space'))
+
+    def test_a_command_word_in_other_quoted_content_is_not_an_introducer(self):
+        for content in ('run echo text', 'x run echo text'):
+            request = 'please write "' + content + '" to /tmp/example please'
+            self.assertEqual(request_phrase(request),
+                             'write "' + content + '" to /tmp/example')
+        self.assertEqual(request_phrase("I'd like you to run echo 'x please'"),
+                         "run echo 'x please'")
 

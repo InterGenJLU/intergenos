@@ -35,10 +35,29 @@ def command_quote_spans(text: str, *, command: bool = False) -> list[tuple[int, 
     """
     start = 0
     if not command:
-        lead = re.search(r"(?:^|\s)(?:run|execute|shell|\$)\s+", text, re.IGNORECASE)
-        if lead is None:
+        leads = {match.start(): match.end() for match in re.finditer(
+            r"(?:^|\s)(?:run|execute|shell|\$)\s+", text, re.IGNORECASE)}
+        quote = None
+        escaped = False
+        for index, char in enumerate(text):
+            if index in leads and quote is None and not escaped:
+                start = leads[index]
+                break
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote != "'":
+                escaped = True
+            elif quote is not None:
+                if char == quote:
+                    quote = None
+            elif char in ("'", '"'):
+                # Before a command, a contraction is prose, not shell syntax.
+                if (char == "'" and index > 0 and index + 1 < len(text)
+                        and text[index - 1].isalnum() and text[index + 1].isalnum()):
+                    continue
+                quote = char
+        else:
             return []
-        start = lead.end()
     spans = []
     quote = None
     escaped = False

@@ -14426,7 +14426,7 @@ class ConversationRouter(RouterInterface):
             # "me" as two more arguments (measured 2026-10-29). A shell prompt's
             # "$ " leads a command the same way.
             raw_match = re.match(
-                r"^(?:run|execute|shell|\$)\s+(.+)", text, re.IGNORECASE
+                r"^(?:run|execute|shell|\$)\s+(.+)", text, re.IGNORECASE | re.DOTALL
             )
             if raw_match:
                 # This reader owns every typed command's extent, including

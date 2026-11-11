@@ -224,9 +224,11 @@ def _run_clause(query: str) -> "tuple[str, re.Match[str] | None] | None":
                      query, re.IGNORECASE)
     if first is None:
         return None
-    # The command is one line, as the pattern above reads it.
-    line_end = query.find("\n", first.end())
-    limit = len(query) if line_end < 0 else line_end
+    # A newline inside an operand belongs to that operand; the first
+    # unquoted newline still ends the command's line.
+    quotes = command_quote_spans(query)
+    limit = next((i for i in range(first.end(), len(query))
+                  if query[i] == "\n" and not _governed(i, quotes)), len(query))
     candidates = [m for m in command_frame_matches(_RUN_BOUNDARY_RE, query)
                   if first.end() <= m.start() < limit]
     if not candidates:
@@ -297,7 +299,7 @@ def command_before_purpose(command: str) -> str:
             continue
         if char in ("'", '"'):
             quote = char
-        elif index in boundaries:
+        elif index in boundaries or char == "\n":
             return command[:index].rstrip()
     return strip_command_frame(command, command=True)
 
@@ -567,12 +569,12 @@ def detect_compound(query: str) -> bool:
     spans = negated_spans(query)
     quotes = command_quote_spans(query)
     for pattern in _COMPOUND_PATTERNS:
+        if pattern.pattern == _RUN_CLAUSE_RE.pattern:
+            if _run_clause_ends(query) and not _governed(0, spans):
+                return True
+            continue
         for match in pattern.finditer(query):
             if _governed(match.start(), spans) or _governed(match.start(), quotes):
-                continue
-            if pattern.pattern == _RUN_CLAUSE_RE.pattern and not _run_clause_ends(query):
-                # Every boundary in the command is a purpose clause that
-                # names the command's own reading: one request, no signal.
                 continue
             return True
     # A question about two or more of the own-account arms' facts, each part
