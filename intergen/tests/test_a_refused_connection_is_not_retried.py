@@ -21,9 +21,12 @@ WHAT IS PINNED HERE:
   * a REFUSED connection is not retried inside the same turn — one attempt,
     not two, because a refused connect is a statement that nothing is
     listening and twenty milliseconds cannot change it;
-  * a TIMED-OUT attempt still gets its retry — the two are different cases: a
-    server that accepted the connection and did not answer in time may well
-    answer with more room, which is what the retry was written for;
+  * a TIMED-OUT attempt is not read as a refused one — the two are different
+    cases: a server that accepted the connection and did not answer in time
+    is offered the retry, and the retry is admitted only when it fits the
+    remaining response window at the observed completion rate; a timed-out
+    attempt reports no completion count, so the retry budget skips it and its
+    row says why, where a refused connect never reaches the budget;
   * the transport failure is recorded and reported ONCE per down-episode, not
     once per attempt, and a later success clears it so the next episode is
     reported again — the same shape the embedding path already uses for a
@@ -103,13 +106,25 @@ class ARefusedConnectionTests(unittest.TestCase):
                          "a refused connect was retried; nothing was listening "
                          "the first time and nothing had changed")
 
-    def test_a_timeout_still_gets_its_retry(self):
-        """The control, and the case the retry was written for."""
-        attempts, _records, _rows, _reply = self._one_turn(TIMED_OUT)
-        self.assertGreaterEqual(
-            attempts, 2,
-            "a server that accepted the connection and did not answer in time "
-            "must still be given the second attempt with more room")
+    def test_a_timeout_reaches_the_retry_budget_a_refused_connect_never_does(self):
+        """The control. A timed-out attempt is offered the retry, which is
+        admitted only when it fits the remaining response window at the
+        observed completion rate; it reported no completion count, so the
+        budget skips it with that reason. A refused connect is never offered
+        the retry at all."""
+        attempts, _records, rows, _reply = self._one_turn(TIMED_OUT)
+        budget = [k.get("detail") for a, k in rows
+                  if a[:2] == ("model", "retry_budget")]
+        self.assertEqual(len(budget), 1,
+                         "a timed-out attempt must reach the retry budget once")
+        self.assertEqual((budget[0]["verdict"], budget[0]["reason"]),
+                         ("skip", "unmeasured_completion_rate"), budget[0])
+        self.assertEqual(attempts, 1, "the budget skipped the retry")
+        _attempts, _records, rows, _reply = self._one_turn(REFUSED)
+        self.assertEqual(
+            [a for a, _k in rows if a[:2] == ("model", "retry_budget")], [],
+            "a refused connect reached the retry budget; nothing was listening "
+            "the first time and nothing had changed")
 
     def test_a_refused_connection_is_reported_once(self):
         _attempts, records, _rows, _reply = self._one_turn(REFUSED)
