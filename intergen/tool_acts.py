@@ -86,7 +86,9 @@ TOOL_ACTS = {
 # /tmp/note.txt." and "I fetched the package gimp." read clean on a turn that
 # ran nothing, because the tables read capture, create and fetch and the act
 # list held none of them (51 verbs, 2026-11-10). The noun beside each tool is
-# the object its acts take, besides TOOL_ACTS' own. The two are bound both
+# the object its acts take, besides TOOL_ACTS' own. "I got it.", "I gave you
+# the steps." and "I copied the lines below." claim no act, so get, give, grab
+# and copy are read beside an object, as every act that narrates an answer is. The two are bound both
 # ways by intergen/tests/test_the_act_list_and_the_keyword_tables_read_the_same_verbs.py:
 # a table verb with no act here or in TOOL_ACTS turns it RED, and so does an
 # act no table reads that READ_BY_NO_TABLE does not name.
@@ -103,9 +105,9 @@ TABLE_ACTS = {
         ('info', 'see', 'saw', 'seen', False),
         ('search', 'find', 'found', 'found', False),
         ('install', 'fetch', 'fetched', 'fetched', True),
-        ('install', 'get', 'got', 'gotten', True),
-        ('install', 'give', 'gave', 'given', True),
-        ('install', 'grab', 'grabbed', 'grabbed', True),
+        ('install', 'get', 'got', 'gotten', False),
+        ('install', 'give', 'gave', 'given', False),
+        ('install', 'grab', 'grabbed', 'grabbed', False),
         ('remove', 'uninstall', 'uninstalled', 'uninstalled', True),
     )),
     'open_application': ('application', (
@@ -123,7 +125,7 @@ TABLE_ACTS = {
     'run_command': ('command', (
         ('run_command', 'execute', 'executed', 'executed', True),
         ('run_command', 'kill', 'killed', 'killed', True),
-        ('run_command', 'copy', 'copied', 'copied', True),
+        ('run_command', 'copy', 'copied', 'copied', False),
         ('run_command', 'move', 'moved', 'moved', True),
         ('run_command', 'find', 'found', 'found', False),
         ('run_command', 'put', 'put', 'put', False),

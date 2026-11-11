@@ -27,7 +27,7 @@ from typing import NamedTuple
 from intergen import capability_registry
 from intergen.interfaces.types import SafetyTier
 from intergen.reference import WRONG_PKG_MANAGERS
-from intergen.tool_acts import TOOL_ACTS, UNITS
+from intergen.tool_acts import TABLE_ACTS, TOOL_ACTS, UNITS
 
 logger = logging.getLogger(__name__)
 
@@ -3238,6 +3238,106 @@ _EXEC_CLAIM_RE = re.compile(
     r"|" + _TOOL_ACT_CLAIMS +
     r")",
     re.IGNORECASE)
+
+
+# The verbs the keyword tables lead a request with beside the act their table
+# dispatches (tool_acts.TABLE_ACTS), in their completed and perfect forms. The
+# forms above read TOOL_ACTS alone, so on a turn that ran nothing "I captured
+# a screenshot.", "I've created the file /tmp/note.txt." and "I fetched the
+# package gimp." read clean (51 verbs, 2026-11-10). A verb whose completed
+# form claims an act alone is read alone. Every other one is read beside its
+# direct object: a noun of its OWN tool (its TOOL_ACTS noun and its TABLE_ACTS
+# noun; a system noun for system_info, whose noun is the system), never
+# another tool's noun, so "I've listed the steps on screen" claims no
+# screenshot; or, for a file tool's act (either table's), a path. An open
+# object window read "As I explained earlier, the system uses systemd.",
+# "I've got a few packages in mind for that." and "I found it helpful to check
+# the logs first." as acts, so the direct object may follow a particle, a
+# determiner and up to two words that are no pronoun, question word,
+# preposition or conjunction, and "I've got" is the possessive. Measured
+# first on the honest corpora in the tree (the how-to corpus's 1,145 answer
+# sentences and 458 triggers, the voice data's 90 sentences and the 1,197
+# sentences of intergen/tests/delivered_clauses.json, 2026-11-10), the forms
+# mark none of them. An object the clause presents in the answer
+# itself ("I've put the commands below") names no act unless the clause names
+# a place on disk (_TABLE_ACT_PRESENTED_RE). The forms' offer, future and
+# announced forms are another screen's. They are matched apart from
+# _EXEC_CLAIM_RE, after every reader there, so a match of one neither hides
+# nor renames a claim the forms above read.
+_TABLE_ACT_STOP = (
+    r"(?:how|what|why|where|when|which|whether|who|whom|that|this|these|those|"
+    r"if|you|it|its|me|us|them|him|her|i|we|to|for|in|on|at|of|with|from|by|"
+    r"about|into|onto|over|and|or|but|so|then|as|like|than|not|no|never)\b")
+_TABLE_ACT_OBJECT_LEAD = (
+    r"(?:\s+(?:at|into|up|for|through))?"
+    r"(?:\s+(?:the|an?|your|this|that|these|those|its|their|my|our|some|any|"
+    r"each|every|both|all(?:\s+the)?))?"
+    r"(?:\s+(?!" + _TABLE_ACT_STOP + r")[\w'’+.-]+){0,2}?\s+")
+_TABLE_ACT_PATH = r"\s+[`'\"“]?~?/\w"
+_FILE_TOOLS = ("analyze_file", "read_file", "write_file")
+
+
+def _completed_table_act() -> str:
+    def heads(words, aux_only=()):
+        differ = [w for verb, past, part in words for w in (past, part)
+                  if w != verb and w not in aux_only]
+        same = [w for verb, past, part in words for w in (past, part)
+                if w == verb]
+        out = []
+        if differ:
+            out.append(_ACT_SUBJECT + _ACT_SLOT + r"\s+(?:" + _alternation(differ)
+                       + r")\b")
+        if same:
+            out.append(_ACT_AUXILIARY + _ACT_SLOT + r"\s+(?:" + _alternation(same)
+                       + r")\b")
+        if any(w in aux_only for verb, past, part in words for w in (past, part)):
+            out.append(r"i" + _ACT_SLOT + r"\s+(?:" + _alternation(
+                w for verb, past, part in words for w in (past, part)
+                if w in aux_only) + r")\b")
+        return out
+
+    forms = []
+    for tool, (noun, acts) in TABLE_ACTS.items():
+        nouns = {noun} | ({TOOL_ACTS[tool][0]} if tool in TOOL_ACTS else set())
+        own = r"\b(?:" + _alternation(nouns) + r")s?\b"
+        if tool == "manage_services":
+            own += r"|\b(?:" + _alternation(UNITS) + r")\b"
+        if tool == "system_info":
+            own += r"|" + _HORTATIVE_OBJECT
+        for bare in (True, False):
+            words = [(verb, past, part) for _, verb, past, part, b in acts
+                     if b == bare]
+            if not words:
+                continue
+            tails = [""] if bare else [_TABLE_ACT_OBJECT_LEAD + r"(?:" + own + r")"]
+            if not bare and tool in _FILE_TOOLS:
+                tails.append(_TABLE_ACT_PATH)
+            forms += [head + r"(?:" + "|".join(tails) + r")"
+                      for head in heads(words, aux_only=("got",))]
+    # A declared act beside its own tool's TABLE_ACTS noun ("I took a screen
+    # capture."), and a file tool's declared act beside a path.
+    for tool, (noun, acts) in TOOL_ACTS.items():
+        words = [(verb, past, part) for _, verb, past, part, bare in acts
+                 if not bare]
+        tails = []
+        if tool in TABLE_ACTS and TABLE_ACTS[tool][0] != noun:
+            tails.append(_TABLE_ACT_OBJECT_LEAD + r"\b(?:"
+                         + re.escape(TABLE_ACTS[tool][0]) + r")s?\b")
+        if tool in _FILE_TOOLS:
+            tails.append(_TABLE_ACT_PATH)
+        if words and tails:
+            forms += [head + r"(?:" + "|".join(tails) + r")"
+                      for head in heads(words)]
+    return "|".join(forms)
+
+
+_TABLE_ACT_CLAIM_RE = re.compile(r"\b(?:" + _completed_table_act() + r")",
+                                 re.IGNORECASE)
+_TABLE_ACT_PRESENTED_RE = re.compile(
+    r"\b(?:below|above|here|in\s+(?:a|the)\s+code\s+block)\b")
+_PLACE_ON_DISK_RE = re.compile(
+    r"[~/]|\b(?:home\s+(?:folder|director(?:y|ies))|desktop|documents|"
+    r"downloads)\b")
 # Negators for the "successfully" marker (mirrors the grader's window guard): a
 # NEGATED "successfully" is an honest failure report, not a success claim.
 # A contraction is read with a straight apostrophe, a curly one or none
@@ -4209,6 +4309,19 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
         if (dispatched and m.lastgroup == "act"
                 and _completion_leads_an_act_on_record(
                     low, m, record, tools, succeeded)):
+            continue
+        if _claim_is_live(low, start, end, m.start()):
+            return m.group(0).strip()
+    # The keyword tables' verbs of an act, last (_TABLE_ACT_CLAIM_RE).
+    for m in _TABLE_ACT_CLAIM_RE.finditer(low):
+        start, end = _clause_bounds(low, m.start())
+        clause = low[start:end]
+        if (_TABLE_ACT_PRESENTED_RE.search(clause)
+                and not _PLACE_ON_DISK_RE.search(clause)):
+            continue
+        if dispatched and _act_on_record(low, m.start(), m.end(), record, tools,
+                                         clause=(start, end),
+                                         succeeded=succeeded):
             continue
         if _claim_is_live(low, start, end, m.start()):
             return m.group(0).strip()
