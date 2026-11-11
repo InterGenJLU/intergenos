@@ -113,7 +113,12 @@ def _assert_states_the_reach(text, homes, defs):
     assert f"{homes / 'bob'} is 700, closed to other accounts" in text, text
     assert (f"A new home here is created 755 (no HOME_MODE in {defs}, "
             "UMASK 022)") in text, text
-    assert "private" not in text.lower(), text
+    # The exact fixture paths were checked above; read the answer's own
+    # wording separately from words in those paths.
+    wording = text
+    for path in (homes / "alice", homes / "bob", defs):
+        wording = wording.replace(str(path), "")
+    assert "private" not in wording.lower(), text
     assert capability_denial_in(text) is None, text
 
 
