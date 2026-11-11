@@ -3356,18 +3356,22 @@ _INTRODUCING_DENIAL_RE = re.compile(
                            for word in form.split())
                for form in _INTRODUCING_DENIALS) + r")\s*:[\s`]*\Z")
 # A negator in the command's own phrase denies the command when nothing but a
-# verb of running it, an article or a word for a command stands between them
-# ("Don't run `pkm add`", "There's no such command as `pkm add`"). One that
-# denies another word leaves the command offered: "You don't need sudo for
-# `pkm frobnicate htop`." and "No sudo needed for `pkm frobnicate htop`."
-# delivered the invented command (2026-11-10).
+# verb of running, needing, finding or taking it, an article or a word for a
+# command stands between them ("Don't run `pkm add`", "You don't need to run
+# `pkm add htop`", "The tool doesn't take `pkm add htop`", "I can't find a
+# command called `pkm shutdown`"). One that denies another word leaves the
+# command offered: "You don't need sudo for `pkm frobnicate htop`." and "No
+# sudo needed for `pkm frobnicate htop`." delivered the invented command
+# (2026-11-10).
 _NEGATED_COMMAND_GAP_RE = re.compile(
     r"(?:[\s`]+|(?:ever|just|even|please|again|actually|really|simply|directly|manually|run|"
     r"running|use|using|type|typing|enter|entering|execute|executing|exec|try|trying|invoke|"
-    r"invoking|call|calling|called|named|issue|launch|bother|with|to|of|know|offer|offers|"
-    r"provide|provides|include|includes|support|supports|recogni[sz]es?|a|an|the|this|that|"
-    r"any|such|commands?|subcommands?|option|tool|program|like|as|be|is|are|exists?)\b)*",
-    re.IGNORECASE)
+    r"invoking|call|calling|called|named|issue|launch|bother|with|to|of|know|need|needs|"
+    r"needed|have|has|had|got|take|takes|accept|accepts|find|see|locate|understand|confirm|"
+    r"verify|say|tell|guarantee|"
+    r"understands|offer|offers|provide|provides|include|includes|support|supports|"
+    r"recogni[sz]es?|a|an|the|this|that|any|such|commands?|subcommands?|option|tool|program|"
+    r"like|as|be|is|are|exists?)\b)*", re.IGNORECASE)
 _OFFERED_AFTER_RE = re.compile(r"\binstead\b")
 
 

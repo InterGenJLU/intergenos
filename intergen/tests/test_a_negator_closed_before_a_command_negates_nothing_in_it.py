@@ -285,7 +285,10 @@ DENYING_THE_COMMAND = ("Don't run `pkm frobnicate htop`.",
                        "There's no such command as `pkm frobnicate htop`.",
                        "I don't know of any `pkm frobnicate` command.",
                        "Not `pkm frobnicate htop`, but `pkm install htop`.",
-                       "Avoid running `pkm frobnicate htop`.")
+                       "Avoid running `pkm frobnicate htop`.",
+                       "You don't need to run `pkm frobnicate htop`.",
+                       "The tool doesn't take `pkm frobnicate htop`.",
+                       "I can't find a command called `pkm frobnicate`.")
 
 
 class ANegatorDeniesTheCommandOnlyAsItsObject(unittest.TestCase):
