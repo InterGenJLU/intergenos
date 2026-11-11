@@ -6,6 +6,7 @@ import asyncio
 import csv
 import json
 from pathlib import Path
+import threading
 import time
 from types import SimpleNamespace
 
@@ -227,4 +228,60 @@ def test_a_budget_counts_nested_parts_once_and_no_work_before_its_start(monkeypa
         now[0] = 16
         assert budget.read()[0] == 6
     finally:
+        turn_work.unbind(token)
+
+
+@pytest.mark.parametrize('operation', ['snapshot', 'enter'])
+def test_a_waiting_reader_never_credits_an_interval_twice(operation, monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(turn_work, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+    work = turn_work.TurnWork()
+    waiting, entered, release = threading.Event(), threading.Event(), threading.Event()
+    owner = threading.get_ident()
+
+    class ContendedLock:
+        def __init__(self):
+            self.lock = threading.RLock()
+
+        def __enter__(self):
+            if threading.get_ident() != owner:
+                waiting.set()
+            self.lock.acquire()
+
+        def __exit__(self, *args):
+            self.lock.release()
+
+    def contender():
+        if operation == 'snapshot':
+            work.snapshot()
+            entered.set()
+        else:
+            bound = turn_work.bind(work)
+            try:
+                with turn_work.under_way('nested part', 10):
+                    entered.set()
+                    assert release.wait(2)
+            finally:
+                turn_work.unbind(bound)
+
+    token = turn_work.bind(work)
+    worker = None
+    try:
+        with turn_work.under_way('bounded part', 10):
+            work._lock = ContendedLock()
+            with work._lock:
+                now[0] = 1
+                worker = threading.Thread(target=contender)
+                worker.start()
+                assert waiting.wait(2)
+                now[0] = 2
+                assert work.snapshot()[1] == 2
+            assert entered.wait(2)
+            now[0] = 3
+            assert work.snapshot()[1] == 3
+    finally:
+        release.set()
+        if worker is not None:
+            worker.join(2)
+            assert not worker.is_alive()
         turn_work.unbind(token)

@@ -23,7 +23,7 @@ The surface that waits binds one TurnWork for its turn (bind), as the turn's
 stop is bound (llm.bind_turn_stop), and reads it from its own thread; the
 marks are written on the worker thread that runs the route, so they are kept
 under a lock. The command line's opt-in bus methods bind the same marks;
-the original desktop bus methods bind none and remain unaffected.
+plain desktop bus turns bind their own, without sending progress signals.
 """
 
 from __future__ import annotations
@@ -96,8 +96,8 @@ class TurnWork:
         Entry and exit account for short parts between progress updates too.
         Nested parts count only once; an unbounded part grants no extension.
         """
-        now = time.monotonic()
         with self._lock:
+            now = time.monotonic()
             self._account(now)
             return (self._marks[-1] if self._marks else None,
                     self._bounded_s, now)
@@ -109,8 +109,8 @@ class TurnWork:
 
     def _enter(self, tool: str | None, part: str,
                bound_s: float | None) -> WorkUnderWay:
-        now = time.monotonic()
         with self._lock:
+            now = time.monotonic()
             self._account(now)
             outer = self._marks[0] if self._marks else None
             mark = WorkUnderWay(
