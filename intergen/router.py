@@ -14413,28 +14413,10 @@ class ConversationRouter(RouterInterface):
             # (decomposer.run_purpose_is_own_reading), and the selector below
             # would run the table's "lpstat -p" for its purpose clause, the
             # typed "-d" dropped.
-            typed = typed_run_command(_without_courtesy(user_input).strip())
+            text = _without_courtesy(user_input).strip()
+            typed = typed_run_command(text)
             if typed:
                 return {"command": typed}
-            # Expand bare fragments first so the command selector sees the same
-            # form the intent layer matched on. "disk"/"os" reach run_command via
-            # _match_keywords' fragment expansion, but _QUERY_MAP keys on phrases
-            # ("disk usage"/"what os"), not bare words — without this, the intent
-            # resolves but the command selector returns None and the turn falls
-            # to the LLM. Expansion (whole-query bare fragments only) maps them to
-            # the phrase that already has a selector entry, with no duplicate keys
-            # and no risk of a short bare key like "os" substring-matching "most".
-            cmd = self._natural_language_to_command(
-                self._semantic._expand_fragment(user_input))
-            if cmd:
-                return {"command": cmd}
-            text = _without_courtesy(user_input).strip()
-            bare = _BARE_SYSTEM_COMMANDS.get(text.lower().rstrip("?.!").strip())
-            if bare:
-                return {"command": bare}
-            # "kill 4242" is itself the command its keyword pattern claims.
-            if re.match(r"^kill\s+\S", text, re.IGNORECASE):
-                return {"command": text}
             # The command is what the verb is followed by, without the courtesy
             # that closes the sentence: "run ls -la for me" handed ls "for" and
             # "me" as two more arguments (measured 2026-10-29). A shell prompt's
@@ -14458,6 +14440,24 @@ class ConversationRouter(RouterInterface):
                 first = rest.split(maxsplit=1)[0].lower() if rest else ""
                 if first and first not in _RUN_DESCRIPTION_LEADERS:
                     return {"command": rest}
+            # Expand bare fragments first so the command selector sees the same
+            # form the intent layer matched on. "disk"/"os" reach run_command via
+            # _match_keywords' fragment expansion, but _QUERY_MAP keys on phrases
+            # ("disk usage"/"what os"), not bare words — without this, the intent
+            # resolves but the command selector returns None and the turn falls
+            # to the LLM. Expansion (whole-query bare fragments only) maps them to
+            # the phrase that already has a selector entry, with no duplicate keys
+            # and no risk of a short bare key like "os" substring-matching "most".
+            cmd = self._natural_language_to_command(
+                self._semantic._expand_fragment(user_input))
+            if cmd:
+                return {"command": cmd}
+            bare = _BARE_SYSTEM_COMMANDS.get(text.lower().rstrip("?.!").strip())
+            if bare:
+                return {"command": bare}
+            # "kill 4242" is itself the command its keyword pattern claims.
+            if re.match(r"^kill\s+\S", text, re.IGNORECASE):
+                return {"command": text}
             return None
         if tool_name == "read_file":
             # {path} — the path the request names, where the keyword grammar
