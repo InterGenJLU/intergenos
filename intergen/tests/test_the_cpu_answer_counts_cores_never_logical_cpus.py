@@ -128,13 +128,19 @@ class TheLscpuSummaryTests(unittest.TestCase):
 
 class TheNprocAnswerTests(unittest.TestCase):
     def test_nprocs_figure_is_logical_cpus(self):
+        # nproc counts the processing units available to the process that runs
+        # it, which its CPU affinity can narrow below the machine's own count,
+        # so its figure is stated as the logical CPUs available to this
+        # process, and never as this machine's cores.
         for question in ("how many cores does this machine have",
                          "how many cores do I have"):
-            with self.subTest(question):
-                self.assertEqual(R._template_synthesis(question, "24"),
-                                 "This machine has 24 logical CPUs.")
-                self.assertEqual(R._template_synthesis(question, "1"),
-                                 "This machine has 1 logical CPU.")
+            for out, said in (
+                    ("24", "There are 24 logical CPUs available to this process."),
+                    ("1", "There is 1 logical CPU available to this process.")):
+                with self.subTest(question, out=out):
+                    text = R._template_synthesis(question, out)
+                    self.assertEqual(text, said)
+                    self.assertNotIn("core", text)
 
 
 if __name__ == "__main__":
