@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# freerdp 3.32.2 — Free implementation of the Remote Desktop Protocol
+# freerdp 3.33.1 — Free implementation of the Remote Desktop Protocol
 # BLFS 13.0
 
 configure() {
