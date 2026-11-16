@@ -50,6 +50,8 @@ def settled(predicate, seconds=3):
 
 def test_late_tool_result_reaches_neither_cache_nor_picture_admission(tmp_path, monkeypatch):
     release = threading.Event()
+    hold = threading.Event()
+    entered = threading.Event()
     events = []
     monkeypatch.setattr(glass, 'emit', lambda phase, event, **kw: events.append((event, kw)))
     registry = ToolRegistry()
@@ -59,19 +61,37 @@ def test_late_tool_result_reaches_neither_cache_nor_picture_admission(tmp_path, 
             return None
 
         def execute(self, arguments):
-            assert release.wait(3)
+            if hold.is_set():
+                entered.set()
+                assert release.wait(3)
             return ToolResult(call_id='', name='read_file', content='late private fixture',
                               success=True, image_data='late image fixture')
 
     registry.register(Tool())
     admissions = []
-    monkeypatch.setattr(registry, '_gate_tool_picture', lambda *a: admissions.append(a))
+
+    def admit(result, *args):
+        admissions.append(result)
+        return result
+
+    monkeypatch.setattr(registry, '_gate_tool_picture', admit)
     arguments = {'path': str(tmp_path / 'owned')}
     call = ToolCall(name='read_file', arguments=arguments, call_id='owned',
                     source_of_request=Provenance.USER_DIRECT)
+    # A normal call proves the observers can see a result and completes cold
+    # owner setup before the short lower-wait observation begins.
+    with owner(2):
+        assert registry.execute(call, origin=CallOrigin.CODE).success
+    assert len(admissions) == 1
+    assert registry._cache.get('read_file', arguments, os.getuid()) is not None
+    registry._cache.invalidate_for_write('write_file', arguments, os.getuid())
+    assert registry._cache.get('read_file', arguments, os.getuid()) is None
+    admissions.clear()
+    hold.set()
     try:
         with owner(), pytest.raises(turn_wait.WaitEnded):
             registry.execute(call, origin=CallOrigin.CODE)
+        assert entered.is_set(), 'the deadline expired before the held operation started'
         assert registry._cache.get('read_file', arguments, os.getuid()) is None
     finally:
         release.set()
