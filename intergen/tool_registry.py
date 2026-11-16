@@ -2607,28 +2607,29 @@ class ToolRegistry:
                         if result is None:
                             from intergen import turn_wait
                             from copy import deepcopy
-                            from intergen.tools.write_file import _never_list_untrusted
-                            # Execution can consult the process policy cache.
-                            # Its first load belongs to the owner, before a
-                            # worker that may remain after this turn has ended.
-                            try:
-                                policy_unavailable = _never_list_untrusted()
-                            except Exception as exc:
-                                logger.error("Execution policy load failed (%s)",
-                                             type(exc).__name__)
-                                policy_unavailable = True
-                            if policy_unavailable:
-                                words = ("This call was not started because the "
-                                         "execution policy could not be loaded.")
-                                self._audit_log_refusal(
-                                    call, ingress_tracker, words,
-                                    source_attribution=source_attribution,
-                                    excerpt=excerpt)
-                                return ToolResult(
-                                    call_id=call.call_id, name=tool_name,
-                                    content=words, success=False, executed=False,
-                                    outcome="policy_unavailable", refusal=words,
-                                    effective_provenance=decision.effective_provenance.value)
+                            if turn_wait.configured():
+                                from intergen.tools.write_file import _never_list_untrusted
+                                # Execution can consult the process policy cache.
+                                # Its first load belongs to the owner, before a
+                                # worker that may remain after this turn has ended.
+                                try:
+                                    policy_unavailable = _never_list_untrusted()
+                                except Exception as exc:
+                                    logger.error("Execution policy load failed (%s)",
+                                                 type(exc).__name__)
+                                    policy_unavailable = True
+                                if policy_unavailable:
+                                    words = ("This call was not started because the "
+                                             "execution policy could not be loaded.")
+                                    self._audit_log_refusal(
+                                        call, ingress_tracker, words,
+                                        source_attribution=source_attribution,
+                                        excerpt=excerpt)
+                                    return ToolResult(
+                                        call_id=call.call_id, name=tool_name,
+                                        content=words, success=False, executed=False,
+                                        outcome="policy_unavailable", refusal=words,
+                                        effective_provenance=decision.effective_provenance.value)
                             result = turn_wait.run(
                                 tool.execute, deepcopy(arguments),
                                 label=tool_name, may_complete=True)

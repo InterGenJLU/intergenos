@@ -337,3 +337,26 @@ def test_policy_load_precedes_the_worker_and_failures_start_nothing(tmp_path, mo
     else:
         assert result.success
         assert len(workers) == 1 and workers[0] != owner_id
+
+
+def test_synchronous_execution_does_not_add_a_worker_policy_preflight(tmp_path, monkeypatch):
+    from intergen.tools import write_file
+    assert not turn_wait.configured()
+    owner_id = threading.get_ident()
+    calls = []
+
+    def unexpected_policy_load():
+        raise AssertionError('no worker handover is configured')
+
+    class Tool(ReadFileTool):
+        def execute(self, arguments):
+            calls.append(threading.get_ident())
+            return ToolResult(call_id='', name=self.name, content='owned value', success=True)
+
+    monkeypatch.setattr(write_file, '_manifest_policy', unexpected_policy_load)
+    registry = ToolRegistry()
+    registry.register(Tool())
+    call = ToolCall(name='read_file', arguments={'path': str(tmp_path / 'owned')},
+                    call_id='owner-only', source_of_request=Provenance.USER_DIRECT)
+    assert registry.execute(call, origin=CallOrigin.CODE).success
+    assert calls == [owner_id]
