@@ -27,6 +27,7 @@ configure() {
           -D WITH_CLIENT_SDL3=ON         \
           -D WITH_CLIENT_SDL2=OFF        \
           -D WITH_WAYLAND=OFF            \
+          -D WITH_EMBEDDED_CLI_IN_RDP_FILES=OFF \
           -D WITH_DSP_FFMPEG=ON          \
           -D WITH_FFMPEG=ON              \
           -D WITH_PCSC=OFF               \

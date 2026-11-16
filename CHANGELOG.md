@@ -22,6 +22,7 @@ landed is in the repository README, not here.
 
 ### Security
 
+- Set FreeRDP WITH_EMBEDDED_CLI_IN_RDP_FILES=OFF explicitly for GHSA-rq8f-9xjh-pr3m.
 - Update FreeRDP to 3.33.1 for the upstream advisories fixed in 3.33.0 and GHSA-76c4-7552-ffhv, retaining the audio and toolkit selections.
 - Apply the upstream libgphoto2 Coolshot patch for GHSA-j7vg-pcxj-jh45 unchanged. It refuses nonempty image-data packets when that driver is enabled on 64-bit builds. The recipe retains the default camera-driver list, which excludes Coolshot.
 - Apply the upstream libgphoto2 Sierra patch for GHSA-4f44-frcc-8824.
