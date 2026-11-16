@@ -320,7 +320,7 @@ class AFollowUpIsNotAFreshQuestion(unittest.TestCase):
                                side_effect=lambda self, *a, **k: (
                                    reached.append("semantic"),
                                    RouteResult(handled=False))[1]), \
-             mock.patch.object(CR, "_try_state_cache", autospec=True,
+             mock.patch.object(CR, "_state_cache_reading", autospec=True,
                                side_effect=lambda self, *a, **k: (
                                    reached.append("state_cache"), None)[1]):
             d.say("Which of those did you just say?")

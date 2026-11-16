@@ -22,6 +22,10 @@ What these cases hold:
   dict it stands for;
 * a standing web-search offer: a no, or a yes that consents, is claimed without the offer being touched; any other
   reply lapses it, and the lapse's record is the claim's note, written by the walk as it was written before;
+* the state cache's entry: a question the cache may serve and holds one line for is claimed from the held value, about
+  this machine and about another place, while the cache, the conversation and the trace stay unwritten; the entry
+  says a probe answers exactly when the place's clock must be read; the parts of a question about another place are
+  read apart from their answer, in the order they are answered;
 * a declining change names a slot the walk knows, or it is refused; an entry that does not claim gives its path-stage
   note;
 * every separated entry of the tree's own table, on phrasings that reach each of them both ways: while the entry
@@ -36,6 +40,7 @@ import hashlib
 import inspect
 import json
 import textwrap
+import time
 import types
 
 import pytest
@@ -133,8 +138,9 @@ def test_a_claim_is_a_value_and_claims_nothing_unless_it_says_so():
 
 def test_the_table_names_the_separated_entries_and_each_act_it_names_is_in_the_table_of_acts():
     names = _separated()
-    assert {"_claim_empty_input", "_claim_pending_ipv6_offer", "_claim_bare_affirmative_guard",
-            "_claim_forget_in_compound", "_claim_identity"} <= set(names), names
+    assert {"_claim_empty_input", "_claim_pending_ipv6_offer", "_claim_pending_search_offer",
+            "_claim_bare_affirmative_guard", "_claim_forget_in_compound", "_claim_state_cache",
+            "_claim_identity"} <= set(names), names
     named = set()
     for name in names:
         source = textwrap.dedent(inspect.getsource(getattr(ConversationRouter, name)))
@@ -532,3 +538,145 @@ def test_a_standing_search_offer_is_claimed_on_a_no_or_a_consenting_yes_and_its_
     result = router.route("no", decide_only=True)
     assert result.source == "search_offer_declined" and result.handled
     assert router._conv.pending_search_offer is None
+
+
+HELD = {
+    "kernel": "6.18.51-standin",
+    "hostname": "standin-host",
+    "gpu_info": "01:00.0 VGA compatible controller: Stand-in Graphics Adapter (rev a1)",
+    "memory_usage": "               total        used        free\nMem:            62Gi       8.1Gi        40Gi",
+}
+KERNEL = "You're running kernel 6.18.51-standin."
+NOT_ELSEWHERE = "This is this machine's answer; I didn't look anywhere else: "
+
+
+def _a_state_cache(h, monkeypatch):
+    """The tree's own state cache on the harness's router, never started, holding HELD; it polls nothing."""
+    from intergen import state_cache
+
+    class StandIn(state_cache.StateCache):
+        def refresh_dynamic(self, **_kw) -> bool:
+            return False
+
+        @staticmethod
+        def _run_pipeline(*_a, **_k):
+            raise AssertionError("the stand-in state cache was asked to run a pipeline")
+
+    cache = StandIn()
+    for key, value in HELD.items():
+        cache._cache[key] = state_cache.CachedValue(value=value, timestamp=time.monotonic(), command="(stand-in)",
+                                                    stale_after=float("inf"))
+    monkeypatch.setattr(h.router, "_state_cache", cache)
+    return cache
+
+
+CACHE_TURNS = (
+    # the turn; what the entry says (the outcome, the path-stage word); who answers; this machine's answer; the place
+    ("what kernel am I running?", ("firm", None), "code", KERNEL, None),
+    ("I just got back. What's the kernel?", ("firm", None), "code", KERNEL, None),
+    ("what kernel am i running on the server?", ("firm", None), "code", KERNEL, ("on the server", None)),
+    ("how much memory do I have?", ("none", "declined"), None, None, None),              # held, in more than one line
+    ("what kernel am i running in json?", ("none", "declined"), None, None, None),       # the place changes the question
+    ("what version of the kernel package is installed?", ("none", "skipped"), None, None, None),
+    ("what is a kernel?", ("none", "skipped"), None, None, None),
+)
+
+
+@pytest.mark.parametrize("text, said, answerer, own, elsewhere", CACHE_TURNS, ids=[t[0] for t in CACHE_TURNS])
+def test_the_state_cache_entry_claims_from_the_held_value_and_writes_nothing(
+        h, monkeypatch, text, said, answerer, own, elsewhere):
+    router = h.router
+    cache = _a_state_cache(h, monkeypatch)
+    written: list = []
+    for name in ("emit", "path_stage", "path_entry"):
+        real = getattr(router_mod.glass, name)
+
+        def spy(*args, _real=real, _name=name, **fields):
+            written.append((_name, args[:2]))
+            return _real(*args, **fields)
+
+        monkeypatch.setattr(router_mod.glass, name, spy)
+    real_claim = router._claim_state_cache
+    claims: list = []
+
+    def state():
+        return (_digest(router), cache.get_all(), cache._last_refresh, list(router._route_trail), len(written),
+                len(h.calls), h.model_calls["n"])
+
+    def spied(turn):
+        before = state()
+        first, second = real_claim(turn), real_claim(turn)
+        claims.append((first, second, before == state()))
+        return first
+
+    monkeypatch.setattr(router, "_claim_state_cache", spied)
+    whole, _ms = h.whole(text)
+    assert "error" not in whole, whole
+    (claim, again, nothing_written), = claims
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.stage, claim.outcome, claim.notes, claim.declining) == ("state_cache", said[0], (), ()), claim
+    elsewhere_records = [w for w in written if w == ("emit", ("decision", "another_place"))]
+    if said[0] == "none":
+        assert (claim.why[0], again.why[0], again.why[2]) == (said[1], said[1], claim.why[2]), (claim, again)
+        assert claim.act is None and whole["source"] != "cache", whole
+        assert ["state_cache", said[1]] in whole["stages"], whole["stages"]
+        assert elsewhere_records == [], written
+        return
+    assert (claim.answerer, claim.act[0], claim.act[2:]) == (answerer, "state_cache_answer", (own, elsewhere)), claim
+    assert again.act[2:] == claim.act[2:], (claim, again)            # the same reading whenever it is taken
+    assert (whole["source"], whole["winner_stage"], whole["linkage"]["kind"]) == ("cache", "state_cache", "cache"), whole
+    assert whole["dispatched"] == [] and whole["model_calls"] == 0, whole
+    answer = (NOT_ELSEWHERE if elsewhere else "") + own
+    assert [m.content for m in router._conv.history][1:] == [answer], router._conv.history
+    assert len(elsewhere_records) == (1 if elsewhere else 0), written  # the act's record, made once and by the act
+
+
+def test_the_parts_of_a_question_about_another_place_are_read_before_they_are_answered_and_a_clock_is_a_probe(
+        h, monkeypatch):
+    router = h.router
+    _a_state_cache(h, monkeypatch)
+    named = {"tokyo": ("Asia/Tokyo", "Tokyo", 1), "paris": ("Europe/Paris", "Paris", 1), "brazil": ("", "Brazil", 4)}
+    monkeypatch.setattr(router_mod, "_zone_named", lambda words: named.get(words))
+    tokyo, paris, brazil = named["tokyo"], named["paris"], named["brazil"]
+    parts = ConversationRouter._another_place_parts
+    assert parts("on the server", None) == (("on the server", None, None),)
+    assert parts("in tokyo", None) == (("in tokyo", None, None),)            # no clock asked: no zone is looked up
+    assert parts("in tokyo", "time") == (("in tokyo", "time", tokyo),)
+    assert parts("in tokyo", "date_time") == (("in tokyo", "date", tokyo), ("in tokyo", "time", tokyo))
+    assert parts("in tokyo and paris", "time") == (("in tokyo", "time", tokyo), ("in paris", "time", paris))
+    assert parts("in tokyo and paris", "date_time") == (
+        ("in tokyo", "date", tokyo), ("in paris", "date", paris), ("in tokyo", "time", tokyo),
+        ("in paris", "time", paris))
+    assert parts("in brazil", "date_time") == (("in brazil", "date_time", brazil),)   # several zones: no one clock
+    assert parts("in atlantis", "time") == (("in atlantis", "time", None),)
+    assert parts("in tokyo and atlantis", "time") == (("in tokyo and atlantis", "time", None),)
+
+    router.reset_conversation_state()
+    turn = router_mod._LadderTurn("what kernel am I running?", decide_only=True, review_callback=None)
+    turn.carried_subject, turn.has_safety_trigger, turn.route_compound_whole = False, False, False
+    turn.lower_input_raw = turn.user_input.lower()
+    for elsewhere, answerer in ((None, "code"), (("on the server", None), "code"), (("in tokyo", None), "code"),
+                                (("in tokyo", "time"), "probe"), (("in brazil", "time"), "code"),
+                                (("in atlantis", "time"), "code"), (("in tokyo and paris", "date_time"), "probe")):
+        monkeypatch.setattr(router, "_state_cache_reading", lambda user_input, _e=elsewhere: (KERNEL, _e))
+        before = _digest(router)
+        claim = router._claim_state_cache(turn)
+        assert (claim.outcome, claim.answerer, claim.act[2:]) == ("firm", answerer, (KERNEL, elsewhere)), claim
+        assert _digest(router) == before
+
+    seen: list = []
+    monkeypatch.setattr(router, "_read_zone_clock",
+                        lambda zone, clock: (seen.append(("read", zone, clock)), f"<{clock} of {zone}>")[1])
+    monkeypatch.setattr(router_mod.glass, "emit",
+                        lambda *args, **fields: seen.append(("emit", args, fields["detail"]["zone"])))
+    text, linkage = router._another_place_answer(
+        "what is the date and time in tokyo and paris", "in tokyo and paris", "date_time", lambda: None)
+    assert [s[2] for s in seen if s[0] == "emit"] == ["Asia/Tokyo", "Europe/Paris", "Asia/Tokyo", "Europe/Paris"], seen
+    assert [s for s in seen if s[0] == "read"] == [
+        ("read", "Asia/Tokyo", "date"), ("read", "Europe/Paris", "date"), ("read", "Asia/Tokyo", "time"),
+        ("read", "Europe/Paris", "time")], seen
+    assert [s[0] for s in seen] == ["emit", "read"] * 4, seen               # each part: its record, then its reading
+    assert text == ("It's <date of Asia/Tokyo> in Tokyo (Asia/Tokyo). It's <date of Europe/Paris> in Paris "
+                    "(Europe/Paris). It's <time of Asia/Tokyo> in Tokyo (Asia/Tokyo). It's <time of Europe/Paris> "
+                    "in Paris (Europe/Paris).")
+    assert (linkage.kind, linkage.tool, linkage.renderer) == ("dispatch", "run_command", "zone_clock")

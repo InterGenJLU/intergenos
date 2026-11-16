@@ -5344,7 +5344,7 @@ LADDER_STEPS = (
     "_ladder_typed_package_command", "_ladder_follow_up_action",
     "_ladder_current_data_offer", "_ladder_explicit_web_search",
     "_ladder_explain", "_ladder_ip", "_ladder_decomposed",
-    "_ladder_state_cache", "_claim_identity", "_ladder_memory",
+    "_claim_state_cache", "_claim_identity", "_ladder_memory",
     "_ladder_keyword", "_ladder_semantic", "_ladder_system_map",
     "_ladder_destructive_decline", "_ladder_state_question_guard",
     "_ladder_file_lifecycle", "_ladder_llm_tools", "_ladder_llm_freeform",
@@ -5355,7 +5355,8 @@ LADDER_STEPS = (
 # this table is refused there.
 LADDER_ACTS = (
     "empty_input_prompt", "ipv6_offer_reply", "search_offer_declined",
-    "search_offer_run", "bare_reply", "forget_declined", "identity_answer",
+    "search_offer_run", "bare_reply", "forget_declined", "state_cache_answer",
+    "identity_answer",
 )
 
 # THE WRITERS A CLAIM'S NOTES MAY NAME, each with the function the walk calls
@@ -7384,9 +7385,12 @@ class ConversationRouter(RouterInterface):
                 else "held whole for the model (route_compound_whole)"))
         return None
 
-    def _ladder_state_cache(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's state_cache stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_state_cache(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's state_cache entry: a question the state cache may serve
+        and holds one line for is the code's to answer from the held value.
+        The claim reads the cache and writes nothing. Where the question names
+        another place and asks its clock, the answer is that zone's clock, a
+        fixed command the act runs."""
         # Smart cache — instant response for single-value system state only.
         # Skip cache if: safety trigger detected, or cached value is multi-line
         # (multi-line output like df/free needs LLM formatting, not raw dumps),
@@ -7394,25 +7398,36 @@ class ConversationRouter(RouterInterface):
         # wants pkm's package release, not the cached uname kernel string, so it
         # must reach the manage_packages route rather than the system-state cache.
         _s = time.monotonic()
-        _cache_may = (not turn.carried_subject and self._state_cache_may_serve(
+        if turn.carried_subject or not self._state_cache_may_serve(
                 turn.user_input, turn.lower_input_raw,
                 has_safety_trigger=turn.has_safety_trigger,
-                route_compound_whole=turn.route_compound_whole))
-        if _cache_may:
-            cached_result = self._try_state_cache(turn.user_input, turn.t0)
-            if cached_result is not None:
-                self._stage("state_cache", "matched", _s, cached_result)
-                return cached_result
-            self._stage("state_cache", "declined", _s,
-                        reason="no cached value answers the question")
-        else:
-            self._stage("state_cache", "skipped", _s,
-                        has_safety_trigger=turn.has_safety_trigger, reason=(
-                            "the message carries an earlier subject"
-                            if turn.carried_subject
-                            else "the cache may not serve this turn "
-                                 "(_state_cache_may_serve)"))
-        return None
+                route_compound_whole=turn.route_compound_whole):
+            return Claim("state_cache", why=("skipped", _s, (
+                ("has_safety_trigger", turn.has_safety_trigger),
+                ("reason", "the message carries an earlier subject"
+                 if turn.carried_subject
+                 else "the cache may not serve this turn "
+                      "(_state_cache_may_serve)"))))
+        reading = self._state_cache_reading(turn.user_input)
+        if reading is None:
+            return Claim("state_cache", why=("declined", _s, (
+                ("reason", "no cached value answers the question"),)))
+        answer, elsewhere = reading
+        reads_a_clock = elsewhere is not None and any(
+            named is not None and bool(named[0])
+            for _place, _clock, named in self._another_place_parts(*elsewhere))
+        return Claim("state_cache", "firm",
+                     answerer="probe" if reads_a_clock else "code",
+                     act=("state_cache_answer", _s, answer, elsewhere))
+
+    def _act_state_cache_answer(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
+        """The state_cache entry's act: the answer from the held value, with
+        the entry's records."""
+        _kind, since, answer, elsewhere = claim.act
+        result = self._answer_from_state_cache(
+            turn.user_input, (answer, elsewhere), turn.t0)
+        self._stage("state_cache", "matched", since, result)
+        return result
 
     def _claim_identity(self, turn: "_LadderTurn") -> "Claim":
         """The ladder's identity entry: a self-awareness question is the code's
@@ -8998,6 +9013,30 @@ class ConversationRouter(RouterInterface):
         self._record(result, t0, "direct_answer")
         return result
 
+    @staticmethod
+    def _another_place_parts(place: str, clock: "str | None"
+                             ) -> "tuple[tuple[str, str | None, tuple[str, str, int] | None], ...]":
+        """THE PARTS OF A QUESTION ABOUT ANOTHER PLACE, in the order they are
+        answered, read and nothing written: each (place, clock, named), where
+        ``named`` is what this machine's time zone database holds for the
+        place's words (_zone_named) when the question asks a clock, and None
+        when it asks none. A date-and-time question about a named zone, or
+        about several named places, is its date and then its time; a clock
+        question about several named places is one part per place. A part
+        whose ``named`` holds one zone is answered by reading that zone's
+        clock (a fixed command); every other part is the code's own words."""
+        words = place.split(" ", 1)[1] if " " in place else place
+        named = _zone_named(words) if clock else None
+        several_named = " and " in words and all(_zone_named(p) is not None for p in words.split(" and "))
+        parts = ConversationRouter._another_place_parts
+        if clock == "date_time" and ((named is not None and named[0]) or several_named):
+            return tuple(part for each in ("date", "time") for part in parts(place, each))
+        if clock and " and " in words:
+            places = words.split(" and ")
+            if all(_zone_named(part) is not None for part in places):
+                return tuple(part for each in places for part in parts("in " + each, clock))
+        return ((place, clock, named),)
+
     def _another_place_answer(self, user_input: str, place: str, clock: "str | None",
                               here: "Callable[[], tuple[str, AnswerLinkage | None] | None]"
                               ) -> "tuple[str, AnswerLinkage]":
@@ -9007,20 +9046,20 @@ class ConversationRouter(RouterInterface):
         place (intents.another_place_named), ``clock`` the question's clock
         ("time", "date" or None, _clock_ask), and ``here`` composes this
         machine's own answer to the question, or None where no table here
-        answers it in code. No model is asked."""
-        words = place.split(" ", 1)[1] if " " in place else place
-        named = _zone_named(words) if clock else None
-        several_named = " and " in words and all(_zone_named(p) is not None for p in words.split(" and "))
-        if clock == "date_time" and ((named is not None and named[0]) or several_named):
-            answers = [self._another_place_answer(user_input, place, part, here)
-                       for part in ("date", "time")]
-            return " ".join(answer[0] for answer in answers), answers[0][1]
-        if clock and " and " in words:
-            places = words.split(" and ")
-            if all(_zone_named(part) is not None for part in places):
-                answers = [self._another_place_answer(user_input, "in " + part, clock, here)
-                           for part in places]
-                return " ".join(answer[0] for answer in answers), answers[0][1]
+        answers it in code. No model is asked. The question's parts
+        (_another_place_parts) are answered in their order and joined; the
+        linkage is the first part's."""
+        answers = [self._another_place_part_answer(user_input, part, asked, named, here)
+                   for part, asked, named in self._another_place_parts(place, clock)]
+        return " ".join(answer[0] for answer in answers), answers[0][1]
+
+    def _another_place_part_answer(self, user_input: str, place: str, clock: "str | None",
+                                   named: "tuple[str, str, int] | None",
+                                   here: "Callable[[], tuple[str, AnswerLinkage | None] | None]"
+                                   ) -> "tuple[str, AnswerLinkage]":
+        """The answer to ONE part of a question about another place
+        (_another_place_parts), with its decision record: the zone's clock
+        where the part names one zone, else the code's own words."""
         glass.emit("decision", "another_place", detail={
             "place": place, "clock": clock,
             "zone": named[0] if named else None})
@@ -11971,15 +12010,26 @@ class ConversationRouter(RouterInterface):
         Returns the delivered result, or None when the cache holds nothing for
         the question (or only multi-line output, which needs the model to
         format). The caller decides eligibility (safety triggers, compounds,
-        package questions); this decides the answer.
+        package questions); this decides the answer. It is the reading
+        (_state_cache_reading) and the answer (_answer_from_state_cache) in
+        one call; the ladder's entry makes the two apart.
+        """
+        reading = self._state_cache_reading(user_input)
+        if reading is None:
+            return None
+        return self._answer_from_state_cache(user_input, reading, t0)
 
-        The exchange is written through the single history writer like every
-        other code-owned fast path on the desktop bus: a cache-served turn used
-        to return without writing anything, so the conversation held no trace
-        of it — nothing for a follow-up to resolve against and no session-
-        memory index event for the turn (the "a completed turn produces no
-        index event" observation of the 2026-09-04 evaluation, for this
-        disposition; the browser server's own write-back hid it there).
+    def _state_cache_reading(self, user_input: str
+                             ) -> "tuple[str, tuple[str, str | None] | None] | None":
+        """WHAT THE STATE CACHE HOLDS FOR THE QUESTION, read and nothing
+        written: (answer, elsewhere), or None when the cache holds nothing for
+        the question, holds only multi-line output (which needs the model to
+        format), or the template renders nothing from it. ``answer`` is the
+        template's sentence for this machine's held value. ``elsewhere`` is
+        None, or (place, clock) where the question names another place that
+        does not change it: the turn's answer is then the code's answer about
+        that place (_another_place_answer), composed when the turn is
+        answered.
 
         The cache is looked up in the sentences that ask about the state, and
         the template reads them, so a statement beside the question ("I just
@@ -11989,7 +12039,6 @@ class ConversationRouter(RouterInterface):
         cached = self._state_cache.lookup_for_query(asked) if asked else None
         if not cached or "\n" in cached.strip():
             return None
-        linkage = from_cache = AnswerLinkage(kind="cache", renderer="template")
         place = another_place_named(user_input)
         if place is not None and own_account_arm(user_input) is None:
             # A question about another place that the cache holds this
@@ -12004,16 +12053,37 @@ class ConversationRouter(RouterInterface):
                    self._template_synthesis(here_q, cached, self._SHELL_OUTPUT_TOOL))
             if not own:
                 return None
-            response, linkage = self._another_place_answer(
-                user_input, place, _clock_ask(here_q), lambda: (own, from_cache))
-        else:
-            # The state cache holds single-value SHELL-command state
-            # (hostname / uname / uptime / date …), so it declares that
-            # provenance rather than leaning on the parameter default.
-            response = self._template_synthesis(
-                asked, cached, self._SHELL_OUTPUT_TOOL)
+            return own, (place, _clock_ask(here_q))
+        # The state cache holds single-value SHELL-command state
+        # (hostname / uname / uptime / date …), so it declares that
+        # provenance rather than leaning on the parameter default.
+        response = self._template_synthesis(
+            asked, cached, self._SHELL_OUTPUT_TOOL)
         if not response:
             return None
+        return response, None
+
+    def _answer_from_state_cache(self, user_input: str,
+                                 reading: "tuple[str, tuple[str, str | None] | None]",
+                                 t0: float) -> RouteResult:
+        """THE ANSWER FROM THE STATE CACHE for a reading (_state_cache_reading),
+        with its writes: the win on the route trail, the exchange in the
+        conversation and the turn's record.
+
+        The exchange is written through the single history writer like every
+        other code-owned fast path on the desktop bus: a cache-served turn used
+        to return without writing anything, so the conversation held no trace
+        of it — nothing for a follow-up to resolve against and no session-
+        memory index event for the turn (the "a completed turn produces no
+        index event" observation of the 2026-09-04 evaluation, for this
+        disposition; the browser server's own write-back hid it there).
+        """
+        response, elsewhere = reading
+        linkage = from_cache = AnswerLinkage(kind="cache", renderer="template")
+        if elsewhere is not None:
+            own = response
+            response, linkage = self._another_place_answer(
+                user_input, elsewhere[0], elsewhere[1], lambda: (own, from_cache))
         self._won("cache", single_value=True)
         self._append_history(user_input, response)
         result = RouteResult(text=response, source="cache", handled=True,
