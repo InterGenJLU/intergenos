@@ -10075,6 +10075,35 @@ class ConversationRouter(RouterInterface):
         spec = detect_file_lifecycle_intent(user_input, prior_draft=prior_draft)
         if spec is None:
             return None
+        # AN OFFER'S OPERAND IS THE WORD AS TYPED (2026-11-16). A name Layer 0
+        # made of another typed word was staged as Layer 0 made it ("make a
+        # directory named memroy" offered mkdir -p ~/memory). An offer that
+        # names such a word is read again from the text as typed; when that
+        # reading makes no offer of the same tool, nothing is staged and the
+        # person is told what was read and what was typed.
+        changed = self._words_layer0_changed(user_input)
+        shown = set(re.split(r"[\s/'\"]+", str(spec.get("display", "")).lower()))
+        named = changed.keys() & shown
+        if named:
+            typed = self._text_as_typed(user_input)
+            again = (detect_file_lifecycle_intent(typed, prior_draft=prior_draft)
+                     if typed is not None else None)
+            if again is None or again.get("tool") != spec.get("tool"):
+                word = sorted(named)[0]
+                line = (f"I read the name as `{word}`, and that is not what you "
+                        f"typed (`{changed[word]}`). Ask for it again exactly as "
+                        f"you want it. Nothing was staged.")
+                glass.emit("decision", "file_lifecycle_refusal", detail={
+                    "display": spec.get("display"), "reason": "not_as_typed"})
+                result = RouteResult(text=line, source="file_lifecycle_refusal",
+                                     handled=True,
+                                     answer_linkage=AnswerLinkage(
+                                         kind="code",
+                                         renderer="file_create_refusal"))
+                self._append_history(user_input, line)
+                self._record(result, t0, "file_lifecycle_refusal")
+                return result
+            spec = again
         if self._action_place("write_file", user_input) is not None:
             return self._another_place_read(user_input, "write_file", "file_lifecycle")
         if spec.get("refusal"):
@@ -14352,6 +14381,18 @@ class ConversationRouter(RouterInterface):
         spans = (typed_command_spans(text, typed)
                  if typed is not None and text else frozenset())
         return next(iter(spans)) if len(spans) == 1 else None
+
+    def _words_layer0_changed(self, text: str) -> "dict[str, str]":
+        """The words of ``text`` (as Layer 0 made it) that the person typed
+        otherwise, each read without the marks a word is read without and in
+        lower case, to the word as typed: Layer 0's corrections in the text.
+        Empty when the turn holds ``text`` as typed, and when it holds no one
+        typed run of it (_text_as_typed)."""
+        typed = self._text_as_typed(text)
+        if typed is None:
+            return {}
+        return {made.rstrip("?!.,;:").lower(): was.rstrip("?!.,;:")
+                for made, was in zip(text.split(), typed.split()) if made != was}
 
     def _typed_command(self, command: str, clause: str,
                        reader: "Callable[[str], str | None]") -> str:

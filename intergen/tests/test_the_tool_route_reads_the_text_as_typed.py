@@ -56,7 +56,7 @@ class _Turns:
     form Layer 0 makes of it, else no call."""
 
     def __init__(self, locked, command=None, call=None):
-        self.runs, self.calls, self.handed = [], [], []
+        self.runs, self.calls, self.handed, self.reviews = [], [], [], []
         registry = ToolRegistry()
         registry.discover_tools()
         for name in list(registry.get_all_names()):
@@ -102,7 +102,11 @@ class _Turns:
 
     def route(self, text):
         with mock.patch("subprocess.Popen", side_effect=OSError("no child process here")):
-            return self.router.route(text, review_callback=lambda *a, **k: "allow_once")
+            return self.router.route(text, review_callback=self._review)
+
+    def _review(self, call, *_a, **_k):
+        self.reviews.append((call.name, dict(call.arguments or {})))
+        return "allow_once"
 
 
 class _Reply:
@@ -298,6 +302,43 @@ class TheTypedCutsTwoRulesEachHoldACell(unittest.TestCase):
                                 side_effect=OSError("no child process here")):
                     router._execute_tool_for_intent("run_command", "list the usb devices")
                 self.assertEqual(turns.runs, ["lsusb"])
+
+
+class AnOffersOperandIsTheWordAsTyped(unittest.TestCase):
+    """A create ask staged an offer whose operand was read from Layer 0's
+    text: "make a directory named memroy" offered and, on a yes, ran mkdir -p
+    ~/memory. The operand is now the word as typed, or the offer is not
+    staged."""
+
+    def setUp(self):
+        patcher = mock.patch("intergen.wiki_retrieval.WikiRetrieval", lambda *a, **k: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_directory_is_made_under_the_name_as_typed(self):
+        import shlex
+        for locked in (False, True):
+            for ask, name in (("make a directory named memroy", "memroy"),
+                              ("create a folder called kernal", "kernal"),
+                              ("make a directory named notes", "notes")):
+                with self.subTest(locked=locked, ask=ask):
+                    turns = _Turns(locked=locked)
+                    offered = turns.route(ask).text
+                    turns.route("yes")
+                    path = os.path.join(os.path.expanduser("~"), name)
+                    self.assertIn(path, offered)
+                    self.assertEqual(turns.runs, ["mkdir -p " + shlex.quote(path)])
+
+    def test_an_offer_the_text_as_typed_does_not_make_is_not_staged(self):
+        for locked in (False, True):
+            with self.subTest(locked=locked):
+                turns = _Turns(locked=locked)
+                said = turns.route("make a directroy named memroy").text
+                turns.route("yes")
+                self.assertIn("`memory`", said)
+                self.assertIn("`memroy`", said)
+                self.assertIn("Nothing was staged", said)
+                self.assertEqual(turns.runs, [])
 
 
 if __name__ == "__main__":
