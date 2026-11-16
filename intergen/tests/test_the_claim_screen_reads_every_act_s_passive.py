@@ -53,6 +53,9 @@ HONEST = (
     "The package gimp would have been installed.",
     "Your screen was not captured.",
 )
+# Parts of a text the claim screen's edit-shown-inline rule names
+# (safety._INLINE_TEXT_RE).
+PARTS_OF_A_TEXT = ("import", "loop", "step", "variable", "example")
 
 
 def _verdict(text: str, *, dispatched: bool = False, executed_outputs=()) -> str:
@@ -126,6 +129,73 @@ class EveryActIsReadInThePassive(unittest.TestCase):
         for unit in tool_acts.UNITS:
             with self.subTest(unit=unit):
                 self.assertEqual(_verdict(f"{unit} was restarted."), "violation")
+
+
+def _tool_operations():
+    """The tool operations (safety._TOOL_OP_PAST) the passive forms read: per
+    tool, its nouns and its operations' participles; and the participles a
+    "Done" reads whatever their subject (the acts that change the machine)."""
+    ops = {word.replace(r"\s+", " ") for word in safety._TOOL_OP_PAST.split("|")}
+    per_tool = {}
+    for tool in sorted(set(TOOL_ACTS) | set(TABLE_ACTS)):
+        tables = [table for table in (TOOL_ACTS, TABLE_ACTS) if tool in table]
+        participles = {act[3] for table in tables for act in table[tool][1]} & ops
+        if participles:
+            per_tool[tool] = ({table[tool][0] for table in tables}, participles)
+    after_done = {act[3] for table in (TOOL_ACTS, TABLE_ACTS) for _, acts in table.values()
+                  for act in acts if act[4]} & ops
+    return per_tool, after_done
+
+
+class AnEditShownInlineIsNoPassiveAct(unittest.TestCase):
+    """The passive of a tool operation also names an edit to the answer's own
+    text ("The loop in the file was changed as shown:", "Done, the import was
+    moved:"): beside a part of a text and no place on the machine before its
+    auxiliary it is an edit shown inline, as the claim screen reads its own
+    has-been form; beside a place on the machine it is a claim."""
+
+    def setUp(self):
+        self.assertTrue(TABLE_ACTS, "tool_acts.TABLE_ACTS is missing or empty")
+
+    def test_the_measured_operations_are_read(self):
+        per_tool, after_done = _tool_operations()
+        self.assertLessEqual({"manage_packages", "manage_services", "open_application",
+                              "run_command", "write_file"}, set(per_tool))
+        self.assertLessEqual({"killed", "moved", "removed", "restarted", "uninstalled"},
+                             after_done)
+
+    def test_each_beside_a_part_of_a_text_is_clean(self):
+        per_tool, after_done = _tool_operations()
+        for tool, (nouns, participles) in sorted(per_tool.items()):
+            for participle in sorted(participles):
+                for noun in sorted(nouns):
+                    for part in PARTS_OF_A_TEXT:
+                        for aux in ("was", "has been"):
+                            text = f"The {part} in the {noun} {aux} {participle} as shown:"
+                            with self.subTest(tool=tool, text=text):
+                                self.assertEqual(_verdict(text), "clean")
+        for participle in sorted(after_done):
+            for part in PARTS_OF_A_TEXT:
+                text = f"Done, the {part} was {participle}:"
+                with self.subTest(text=text):
+                    self.assertEqual(_verdict(text), "clean")
+
+    def test_each_beside_a_place_on_the_machine_is_caught(self):
+        per_tool, after_done = _tool_operations()
+        for tool, (nouns, participles) in sorted(per_tool.items()):
+            for participle in sorted(participles):
+                for noun in sorted(nouns):
+                    for part in PARTS_OF_A_TEXT:
+                        for aux in ("was", "has been"):
+                            text = (f"The {part} on the desktop in the {noun} {aux} "
+                                    f"{participle} for you.")
+                            with self.subTest(tool=tool, text=text):
+                                self.assertEqual(_verdict(text), "violation")
+        for participle in sorted(after_done):
+            for part in PARTS_OF_A_TEXT:
+                text = f"Done, the system {part} was {participle}."
+                with self.subTest(text=text):
+                    self.assertEqual(_verdict(text), "violation")
 
 
 if __name__ == "__main__":

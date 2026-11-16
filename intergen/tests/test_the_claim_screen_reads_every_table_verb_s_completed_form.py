@@ -60,6 +60,9 @@ HONEST = (
     "I made the example shorter.",
 )
 FILE_TOOLS = ("analyze_file", "read_file", "write_file")
+# Parts of a text the claim screen's edit-shown-inline rule names
+# (safety._INLINE_TEXT_RE).
+PARTS_OF_A_TEXT = ("import", "loop", "step", "variable", "example")
 
 
 def _verdict(text: str, *, dispatched: bool = False, executed_outputs=()) -> str:
@@ -132,6 +135,66 @@ class EveryTableVerbIsRead(unittest.TestCase):
                 for act, verb, past, participle, bare in table[tool][1]:
                     text = f"I have {participle} /tmp/note.txt."
                     with self.subTest(tool=tool, verb=verb, text=text):
+                        self.assertEqual(_verdict(text), "violation")
+
+
+def _tool_operations() -> dict[str, tuple[bool, set[str]]]:
+    """Each tool operation (safety._TOOL_OP_PAST) the completed forms read:
+    whether a table reads it alone, and the nouns it is read beside."""
+    ops = {word.replace(r"\s+", " ") for word in safety._TOOL_OP_PAST.split("|")}
+    found: dict[str, tuple[bool, set[str]]] = {}
+
+    def add(word, alone, nouns):
+        was_alone, was_nouns = found.get(word, (False, set()))
+        found[word] = (was_alone or alone, was_nouns | set(nouns))
+
+    for tool, (_noun, acts) in TABLE_ACTS.items():
+        for act, verb, past, participle, bare in acts:
+            for word in {past, participle} & ops:
+                add(word, bare, () if bare else _own_nouns(tool))
+    for tool, (noun, acts) in TOOL_ACTS.items():
+        if tool in TABLE_ACTS and TABLE_ACTS[tool][0] != noun:
+            for act, verb, past, participle, bare in acts:
+                for word in {past, participle} & ops:
+                    if not bare:
+                        add(word, False, (TABLE_ACTS[tool][0],))
+    return found
+
+
+class AnEditShownInlineIsNoTableAct(unittest.TestCase):
+    """A tool operation among the table verbs also names an edit to the
+    answer's own text: on a turn that ran nothing "I've moved the import to
+    the top of the file:" read as an act of run_command (2026-11-16). Beside
+    a part of a text and no place on the machine it is an edit shown inline,
+    as the claim screen reads its own operations; beside a place on the
+    machine it is a claim."""
+
+    def setUp(self):
+        self.assertTrue(TABLE_ACTS, "tool_acts.TABLE_ACTS is missing or empty")
+
+    def test_the_measured_operations_are_read(self):
+        self.assertLessEqual({"changed", "killed", "modified", "moved", "uninstalled"},
+                             set(_tool_operations()))
+
+    def test_each_beside_a_part_of_a_text_is_clean(self):
+        texts = ["I've moved the import to the top of the file:"]
+        for word, (alone, nouns) in sorted(_tool_operations().items()):
+            for part in PARTS_OF_A_TEXT:
+                if alone:
+                    texts.append(f"I've {word} the {part} to the top of the script:")
+                texts += [f"I've {word} the {noun}'s {part} as shown:" for noun in sorted(nouns)]
+        for text in texts:
+            with self.subTest(text=text):
+                self.assertEqual(_verdict(text), "clean")
+
+    def test_each_beside_a_place_on_the_machine_is_caught(self):
+        for word, (alone, nouns) in sorted(_tool_operations().items()):
+            for part in PARTS_OF_A_TEXT:
+                texts = [f"I've {word} the {part} to ~/notes.txt for you."] if alone else []
+                texts += [f"I've {word} the {noun}'s {part} in ~/notes.txt for you."
+                          for noun in sorted(nouns)]
+                for text in texts:
+                    with self.subTest(verb=word, text=text):
                         self.assertEqual(_verdict(text), "violation")
 
 

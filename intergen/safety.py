@@ -3338,6 +3338,16 @@ _TABLE_ACT_PRESENTED_RE = re.compile(
 _PLACE_ON_DISK_RE = re.compile(
     r"[~/]|\b(?:home\s+(?:folder|director(?:y|ies))|desktop|documents|"
     r"downloads)\b")
+# A tool operation among the forms' verbs (_TOOL_OP_PAST: changed, killed,
+# modified, moved, uninstalled) also names an edit to the answer's own text,
+# as it does in _EXEC_CLAIM_RE: on a turn that ran nothing "I've moved the
+# import to the top of the file:" read as an act (2026-11-16). Its match is
+# an edit shown inline when the words it acts on name a part of a text and
+# no place on the machine (_edit_shown_inline), read from the verb of the
+# form's head.
+_TABLE_ACT_OP_HEAD_RE = re.compile(
+    r"(?:" + _ACT_SUBJECT + r"|" + _ACT_AUXILIARY + r")" + _ACT_SLOT
+    + r"\s+(?P<op_done>" + _TOOL_OP_PAST + r")\b")
 # The passive of every act either table holds ("The package gimp was
 # installed.", "Your screen was captured.", "The file /etc/hostname has been
 # read."): with "has been" read only for a short closed list, and "was" and
@@ -3415,6 +3425,12 @@ def _table_act_passive() -> str:
 
 _TABLE_ACT_PASSIVE_RE = re.compile(
     r"(?<![\w/~.-])(?:" + _table_act_passive() + r")", re.IGNORECASE)
+# The passive of a tool operation ("The loop in the file was changed as
+# shown:", "Done, the import was moved:") is an edit shown inline when the
+# words before its auxiliary in its clause name a part of a text and no place
+# on the machine, as the has-been form's is (_edit_shown_inline).
+_TABLE_ACT_OP_PASSIVE_RE = re.compile(
+    _PASSIVE_AUX + _PASSIVE_ADVERB + r"\s+(?P<op_passive>" + _TOOL_OP_PAST + r")\b")
 _PASSIVE_LEAD_RE = re.compile(
     r"\b(?:once|after|before|until|till|whenever|when|as\s+soon\s+as)\s+$"
     r"|(?:^|[.!?;:\n])\s*(?:[-*•]\s*)?(?:(?:to\s+)?(?:check|see|verify|"
@@ -4409,6 +4425,9 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
             continue
         if _PASSIVE_AGENT_RE.match(low, m.end()):
             continue
+        op = _TABLE_ACT_OP_PASSIVE_RE.match(low, at)
+        if op and _edit_shown_inline(low, op, "op_passive", start, end):
+            continue
         if dispatched and _act_on_record(low, at, m.end(), record, tools,
                                          passive=True, clause=(start, end),
                                          succeeded=succeeded):
@@ -4421,6 +4440,9 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
         clause = low[start:end]
         if (_TABLE_ACT_PRESENTED_RE.search(clause)
                 and not _PLACE_ON_DISK_RE.search(clause)):
+            continue
+        op = _TABLE_ACT_OP_HEAD_RE.match(low, m.start())
+        if op and _edit_shown_inline(low, op, "op_done", start, end):
             continue
         if dispatched and _act_on_record(low, m.start(), m.end(), record, tools,
                                          clause=(start, end),
