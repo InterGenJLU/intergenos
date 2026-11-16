@@ -266,5 +266,39 @@ class TheBusAndThePanelHandTheSameText(unittest.TestCase):
                 self.assertEqual(panel, bus)
 
 
+class TheTypedCutsTwoRulesEachHoldACell(unittest.TestCase):
+    """Two rules of the typed command cut that no case held: the marks a
+    reader strips beside the command's edge words are read beside them, and a
+    hand-over clears the note before its builder, so a note left by a read that
+    was not handed over decides no later hand-over."""
+
+    def setUp(self):
+        patcher = mock.patch("intergen.wiki_retrieval.WikiRetrieval", lambda *a, **k: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_closing_mark_beside_the_command_is_not_the_commands(self):
+        for locked in (False, True):
+            for command in COMMANDS:
+                with self.subTest(locked=locked, command=command):
+                    turns = _Turns(locked=locked)
+                    turns.route(f"can you run {command}?")
+                    self.assertEqual(turns.runs, [command])
+
+    def test_a_note_left_by_a_read_not_handed_over_decides_no_later_hand_over(self):
+        for locked in (False, True):
+            with self.subTest(locked=locked):
+                turns = _Turns(locked=locked)
+                router = turns.router
+                router._turn_typed_text = "list the usb devices"
+                # A typed read noted earlier in the turn, never handed over.
+                router._typed_storage().read = (
+                    frozenset({"ls  -la"}), "ls -la", "run ls  -la", True)
+                with mock.patch("subprocess.Popen",
+                                side_effect=OSError("no child process here")):
+                    router._execute_tool_for_intent("run_command", "list the usb devices")
+                self.assertEqual(turns.runs, ["lsusb"])
+
+
 if __name__ == "__main__":
     unittest.main()
