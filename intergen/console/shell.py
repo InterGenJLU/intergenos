@@ -52,6 +52,7 @@ from rich.markdown import Markdown
 from rich.markup import escape
 
 from intergen.console.client import ConsoleClient
+from intergen.consent_dialog_sanitize import sanitize_for_display
 
 logger = logging.getLogger(__name__)
 
@@ -782,8 +783,14 @@ class ConsoleShell:
             self._streaming_buffer = ""
 
         elif msg_type == "gate_prompt":
-            tool = msg.get("tool_name", "?")
-            blocked = msg.get("blocked_by", "")
+            # Every field the card shows goes through the display sanitizer the
+            # branded dialog applies (consent_dialog_sanitize.sanitize_for_display):
+            # a character that reorders, hides or does not print is shown as its
+            # 〈U+XXXX〉 badge. The pane parses ANSI escapes, so an escape left
+            # in a field would be read as one rather than shown.
+            shown = sanitize_for_display
+            tool = shown(str(msg.get("tool_name", "?")))
+            blocked = shown(str(msg.get("blocked_by", "")))
             governance = msg.get("governance_check")
             self._gate_pending = msg
             self._is_streaming = False
@@ -793,8 +800,8 @@ class ConsoleShell:
             # sshd and hid a --yes or a --user that ran. A frame without a card
             # shows that it has no description rather than the arguments.
             card = msg.get("card") or {}
-            what = str(card.get("what") or "").strip()
-            command = str(card.get("command") or "").strip()
+            what = shown(str(card.get("what") or "").strip())
+            command = shown(str(card.get("command") or "").strip())
             action = what or command or "(the card carries no description)"
 
             # Rendered from the same table the input path decides from, so the
@@ -813,7 +820,8 @@ class ConsoleShell:
                 gate_text += "\n    Governance:"
                 for c in checks:
                     mark = "✓" if c.get("passed") else "✗"
-                    gate_text += f"\n      {mark} {c.get('gate_name')}: {c.get('reason', '')}"
+                    gate_text += (f"\n      {mark} {shown(str(c.get('gate_name')))}: "
+                                  f"{shown(str(c.get('reason', '')))}")
 
             self._add_message("system", gate_text, "gate")
 
