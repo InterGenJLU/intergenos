@@ -9,7 +9,7 @@ configure() {
     set -e
     # Keep the library selections used by the shipped build.
     ./configure --prefix=/usr \
-        --disable-unwind \
+        --without-libunwind \
         --disable-sensors \
         --enable-capabilities \
         --enable-delayacct

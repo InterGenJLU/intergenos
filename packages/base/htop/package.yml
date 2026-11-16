@@ -19,7 +19,7 @@ dependencies:
 
 configure_flags:
   - "--prefix=/usr"
-  - "--disable-unwind"
+  - "--without-libunwind"
   - "--disable-sensors"
   - "--enable-capabilities"
   - "--enable-delayacct"
