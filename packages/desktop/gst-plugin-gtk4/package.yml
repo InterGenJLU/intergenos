@@ -1,6 +1,5 @@
 name: gst-plugin-gtk4
-# Version 1.28.1 = lockstep with the C gstreamer 1.28.1 stack
-# (gst-plugins-rs versions together with gstreamer since the 1.26 series).
+# gst-plugins-rs and the C GStreamer modules share the release series.
 version: "1.28.9"
 release: 2  # r2: release-only bump. The package was rebuilt in the R001.2 cycle after the 2026-08-25 source-address corrections; the build inputs did not change, so the rebuilt archive carries the same version-release as the one the mirror already serves with different bytes, which the publish gate refuses (a changed package must strictly advance or installed systems never see it). No build change in this commit; the rebuild itself is proven by the chroot build and the mirror publish that follow.  # r1: initial package for gst-plugins-rs' gtk4paintablesink, required by Snapshot's camera-preview pipeline. Both packages built in chroot; gst-inspect, a 60-buffer Wayland pipeline, and a live Snapshot camera preview passed on real hardware.
 description: "GStreamer GTK4 video sink plugin (gtk4paintablesink)"
@@ -12,20 +11,9 @@ install_func: do_install
 source:
 - url: https://gitlab.freedesktop.org/gstreamer/gst-plugins-rs/-/archive/gstreamer-${version}/gst-plugins-rs-gstreamer-${version}.tar.gz
   sha256: b7560160850558d9fc3a85a57cec44914ae3be832ce8dc0eb966b4064d6b7ae9
-# Pre-vendored Cargo crates (offline chroot, by security design). Generated
-# 2026-08-21 via `cargo vendor` at the workspace root with cargo 1.95.
-# Includes the workspace's five git-sourced crate families (gtk-rs-core,
-# gtk4-rs, gstreamer-rs, ffv1, flavors); configure() maps every declared
-# source to the vendor directory.
-# Decided 2026-08-25: this URL moves to the project's own source mirror, with its
-# three sibling vendor tarballs. The address it used to name answered 404, and on
-# that day the mirror did not carry this file either — it was the one source in
-# this tree obtainable from no reachable address, and only the ORIGINAL tarball
-# satisfies the pin below, since a fresh `cargo vendor` produces different bytes.
-# The original was found where it was generated and PUBLISHED to the mirror on
-# 2026-08-25. Verified from a second machine before this line was written: the
-# address answers 200, serves 196213639 bytes, and their sha256 is the pin below,
-# digit for digit. Nothing about what gets built changes.
+# Cargo sources generated from this release's unchanged upstream Cargo.lock.
+# The archive includes cargo-vendor-config.toml with every source replacement
+# needed for the locked, offline build. Archive members use numeric uid/gid 0.
 - url: https://repo.intergenos.org/sources/current/gst-plugin-gtk4-${version}-vendor.tar.xz
   sha256: 5f2eb35392fb77540d03d4575c2339f065f3565c980396da32d6aa3769c6af4c
 dependencies:
