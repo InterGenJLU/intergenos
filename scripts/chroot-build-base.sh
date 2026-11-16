@@ -456,8 +456,8 @@ run_package "fcron" "fcron" "3.4.0" \
     "fcron-3.4.0.src.tar.gz" \
     "Periodical command scheduler"
 
-run_package "htop" "htop" "3.4.1" \
-    "htop-3.4.1.tar.xz" \
+run_package "htop" "htop" "3.5.3" \
+    "htop-3.5.3.tar.xz" \
     "Interactive process viewer"
 
 run_package "iotop" "iotop" "1.31" \

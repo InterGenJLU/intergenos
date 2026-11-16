@@ -855,8 +855,8 @@ run_package "brotli" "brotli" "1.2.1" \
     "brotli-1.2.1.tar.gz" \
     "Brotli compression library"
 
-run_package "c-ares" "c-ares" "1.34.7" \
-    "c-ares-1.34.7.tar.gz" \
+run_package "c-ares" "c-ares" "1.34.9" \
+    "c-ares-1.34.9.tar.gz" \
     "Asynchronous DNS resolver library"
 
 run_package "cracklib" "cracklib" "2.10.3" \
@@ -1565,8 +1565,8 @@ run_package "python-cppheaderparser" "python-cppheaderparser" "2.7.4" \
 # runtime dependency and imports it from bs4/css.py. Both are mirror-only
 # (iso_include: false) — their consumer, scripts/parse-blfs-book.py, runs on
 # the build host and is never present on an installed system.
-run_package "soupsieve" "soupsieve" "4.0" \
-    "soupsieve-4.0.tar.gz" \
+run_package "soupsieve" "soupsieve" "4.1.1" \
+    "soupsieve-4.1.1.tar.gz" \
     "CSS selector library for Python (beautifulsoup4's selector engine)"
 
 run_package "beautifulsoup4" "beautifulsoup4" "4.15.0" \
