@@ -34,6 +34,7 @@ from typing import Callable
 # Reuse review_modal's session-active probe so the two consent surfaces behave
 # identically about when a GUI modal is reachable vs the console path.
 from intergen import consent_dialog, consent_dialog_proto, eval_consent
+from intergen.consent_dialog_sanitize import sanitize_for_display
 from intergen.review_modal import _session_active
 
 logger = logging.getLogger(__name__)
@@ -117,7 +118,7 @@ def _display_unreachable(stderr) -> bool:
 
 
 def _format_body(content: str, provider: str, reason: str) -> str:
-    """Render the consent dialog body: destination + reason + the VERBATIM payload.
+    """Render the consent dialog body: destination + reason + the whole payload.
 
     show-before-send completeness (security review note #2): the body contains the
     FULL outbound content, never truncated. The consented hop is not egress-scanned,
@@ -125,18 +126,26 @@ def _format_body(content: str, provider: str, reason: str) -> str:
     100% of what can leave. The scrollable --text-info dialog (not --question, whose
     text gets unwieldy and was previously display-capped below the send size) keeps an
     arbitrarily long payload fully reviewable, so SHOWN always equals SENT.
+
+    Every field is shown through the display sanitizer the branded dialog
+    applies (consent_dialog_sanitize.sanitize_for_display): a character that
+    reorders, hides or does not print, in the payload, the provider or the
+    reason, is shown as its 〈U+XXXX〉 badge, so the eye reads every character
+    that leaves. Only the rendering changes: what is sent is the caller's
+    content, untouched.
     """
+    shown = sanitize_for_display
     lines = [
         f"InterGen wants to send the content below to your configured frontier "
-        f"model ({provider}).",
+        f"model ({shown(str(provider))}).",
         "",
         "This leaves your machine. Review ALL of it before allowing it —",
         "including anything sensitive already in the conversation.",
     ]
     if reason:
-        lines += [f"Why: {reason}"]
+        lines += [f"Why: {shown(str(reason))}"]
     lines += ["", "──────── Outbound content (exactly what will be sent) ────────", "",
-              content]
+              shown(content)]
     return "\n".join(lines)
 
 
@@ -249,16 +258,19 @@ def _prompt_consent_libnotify(provider: str) -> bool:
 
     notify-send is given five seconds, as the review gate gives it, through
     the dialogs' bounded runner: it had no bound at all, so a notification
-    program that never returned held the consent step with it.
+    program that never returned held the consent step with it. The provider
+    is shown through the display sanitizer, as every field of the send's
+    dialogs is.
     """
     notify_send = shutil.which("notify-send")
     if notify_send is not None:
+        shown_provider = sanitize_for_display(str(provider))
         try:
             consent_dialog.run_bounded(
                 [
                     notify_send, "--urgency=critical",
                     "InterGen — frontier-model send blocked",
-                    (f"A phone-a-friend send to {provider} needs your review, but no "
+                    (f"A phone-a-friend send to {shown_provider} needs your review, but no "
                      "graphical prompt is available. Nothing was sent. Retry in an "
                      "active desktop session so you can review the content first."),
                 ],
