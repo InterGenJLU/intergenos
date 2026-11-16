@@ -53,6 +53,7 @@ def test_late_tool_result_reaches_neither_cache_nor_picture_admission(tmp_path, 
     hold = threading.Event()
     entered = threading.Event()
     events = []
+    turn_id = glass.new_turn_id()
     monkeypatch.setattr(glass, 'emit', lambda phase, event, **kw: events.append((event, kw)))
     registry = ToolRegistry()
 
@@ -89,7 +90,7 @@ def test_late_tool_result_reaches_neither_cache_nor_picture_admission(tmp_path, 
     admissions.clear()
     hold.set()
     try:
-        with owner(), pytest.raises(turn_wait.WaitEnded):
+        with glass.turn(turn_id, 'test'), owner(), pytest.raises(turn_wait.WaitEnded):
             registry.execute(call, origin=CallOrigin.CODE)
         assert entered.is_set(), 'the deadline expired before the held operation started'
         assert registry._cache.get('read_file', arguments, os.getuid()) is None
@@ -98,7 +99,8 @@ def test_late_tool_result_reaches_neither_cache_nor_picture_admission(tmp_path, 
     settled(lambda: turn_wait.worker_counts()['active'] == 0)
     assert registry._cache.get('read_file', arguments, os.getuid()) is None
     assert admissions == []
-    discards = [detail for event, detail in events if event == 'late_result_discarded']
+    discards = [detail for event, detail in events
+                if event == 'late_result_discarded' and detail.get('turn_id') == turn_id]
     assert len(discards) == 1
     assert 'private fixture' not in json.dumps(discards)
 
