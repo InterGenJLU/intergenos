@@ -1,0 +1,21 @@
+Subject: Keep SDL3 native Wayland helpers under the Wayland selection
+SPDX-License-Identifier: Apache-2.0
+Upstream: FreeRDP 3.33.1 client/SDL/SDL3/CMakeLists.txt
+
+The SDL3 client remains enabled when WITH_WAYLAND is OFF. Its native
+Wayland helpers follow the same explicit selection as the Wayland client.
+
+Drop condition: upstream gates this detection on the configured Wayland
+selection, or a later release explicitly selects the native helper feature.
+
+--- a/client/SDL/SDL3/CMakeLists.txt
++++ b/client/SDL/SDL3/CMakeLists.txt
+@@ -74,7 +74,7 @@
+ 
+ # Native Wayland helpers for RAIL (xdg_toplevel.move/resize); no-op stubs without wayland-client.
+ set(SDL_WAYLAND_NATIVE OFF)
+-if(NOT WIN32 AND NOT APPLE)
++if(WITH_WAYLAND AND NOT WIN32 AND NOT APPLE)
+   find_package(PkgConfig QUIET)
+   if(PkgConfig_FOUND)
+     pkg_check_modules(WAYLAND_CLIENT QUIET wayland-client)

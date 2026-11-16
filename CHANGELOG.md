@@ -77,6 +77,7 @@ landed is in the repository README, not here.
 
 ### Changed
 
+- Make the FreeRDP SDL3 native Wayland helpers honor WITH_WAYLAND=OFF while retaining the SDL3 client.
 - Keep the shipped libgphoto2 JPEG selection by setting --without-jpeg explicitly.
 - Remove the Xwayland configure step that matched no top-level manual-page declaration; keep the manual page in the package.
 - **systemd** — the default time servers are a stated project choice: the recipe names the NTP Pool's numbered zones (0 to 3.pool.ntp.org) through meson's `ntp-servers` option instead of leaving the option's compiled-in fallback (Google's time servers) in place; a preflight test reads the recipe and holds the choice.

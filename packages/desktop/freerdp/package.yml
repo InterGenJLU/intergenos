@@ -10,6 +10,9 @@ install_func: do_install
 source:
 - url: https://github.com/freerdp/freerdp/archive/${version}/FreeRDP-${version}.tar.gz
   sha256: 6b6da1e7217f924b033da6896e70eb4c4a447c3900d03c0d10179062f0a7d495
+patches:
+- file: freerdp-3.33.1-sdl-wayland-selection.patch
+  sha256: 43673fa6b73ed31e99b53fe8bd9191a6c56a884c28781c98720922381fe4e931
 dependencies:
   build:
   - ffmpeg
