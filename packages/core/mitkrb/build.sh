@@ -13,9 +13,8 @@ configure() {
 
     sed -i -e '/eq 0/{N;s/12 //}' plugins/kdb/db2/libdb2/test/run.test &&
 
-    # --with-cracklib + --with-ldap enable two declared deps that were
-    # silently disabled in the original configure invocation. Build #7
-    # halt 2026-05-10 surfaced the gap. Decided fix.
+    # Enable the declared LDAP backend. This source has no cracklib option;
+    # the former --with-cracklib argument was ignored by configure.
     ./configure --prefix=/usr            \
                 --sysconfdir=/etc        \
                 --localstatedir=/var/lib \
@@ -23,7 +22,6 @@ configure() {
                 --with-system-et         \
                 --with-system-ss         \
                 --with-system-verto=no   \
-                --with-cracklib          \
                 --with-ldap              \
                 --enable-dns-for-realm   \
                 --disable-rpath
