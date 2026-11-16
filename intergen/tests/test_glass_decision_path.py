@@ -102,37 +102,57 @@ def test_the_router_declares_its_ladder():
 
 def test_the_walk_names_each_of_its_steps_once_and_every_step_is_a_method():
     """LADDER_STEPS is the walk: each name is a method of the router, none is
-    named twice, and no step method is left out of the table."""
+    named twice, and no step method is left out of the table. An entry that
+    returns its claim (_claim_<stage>) is a step like one that still returns
+    its answer (_ladder_<stage>). LADDER_ACTS is the walk's acts the same way:
+    each kind is the method _act_<kind>, and no act method is left out."""
     steps = getattr(router_mod, "LADDER_STEPS", ())
     assert steps, "router.py declares no LADDER_STEPS"
     assert len(steps) == len(set(steps))
     for step in steps:
         assert callable(getattr(ConversationRouter, step, None)), step
     defined = {name for name in vars(ConversationRouter)
-               if name.startswith("_ladder_")}
+               if name.startswith(("_ladder_", "_claim_"))}
     assert defined == set(steps), (defined ^ set(steps))
+    acts = getattr(router_mod, "LADDER_ACTS", ())
+    assert acts, "router.py declares no LADDER_ACTS"
+    assert len(acts) == len(set(acts))
+    for kind in acts:
+        assert callable(getattr(ConversationRouter, f"_act_{kind}", None)), kind
+    # _act_on_resolved is the follow-up resolver's helper, not an act of the walk.
+    acting = {name for name in vars(ConversationRouter)
+              if name.startswith("_act_")} - {"_act_on_resolved"}
+    assert acting == {f"_act_{kind}" for kind in acts}, acting
 
 
 def test_every_declared_stage_is_recorded_somewhere_in_the_ladder():
     """Each stage name appears in a _stage(...) call in one of the walk's steps
-    (the methods LADDER_STEPS names), and every name a _stage(...) call there
-    uses is declared: the list and the code cannot drift apart without this
-    failing."""
+    (the methods LADDER_STEPS names) or one of its acts (LADDER_ACTS), or is
+    the stage a step's Claim(...) names, and every name used there is
+    declared: the list and the code cannot drift apart without this failing."""
     stages = getattr(router_mod, "LADDER_STAGES", ())
     assert stages, "router.py declares no LADDER_STAGES"
     steps = getattr(router_mod, "LADDER_STEPS", ())
     assert steps, "router.py declares no LADDER_STEPS"
+    acts = [f"_act_{kind}" for kind in getattr(router_mod, "LADDER_ACTS", ())]
     called = set()
-    for step in steps:
+    claimed = set()
+    for step in [*steps, *acts]:
         source = textwrap.dedent(
             inspect.getsource(getattr(ConversationRouter, step)))
         for node in ast.walk(ast.parse(source)):
-            if (isinstance(node, ast.Call)
-                    and isinstance(node.func, ast.Attribute)
-                    and node.func.attr == "_stage" and node.args
+            if not (isinstance(node, ast.Call) and node.args
                     and isinstance(node.args[0], ast.Constant)):
+                continue
+            if (isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "_stage"):
                 called.add(node.args[0].value)
-    assert set(stages) == called, (set(stages) ^ called)
+            elif isinstance(node.func, ast.Name) and node.func.id == "Claim":
+                claimed.add(node.args[0].value)
+    assert set(stages) == called | claimed, (set(stages) ^ (called | claimed))
+    # An entry that claims records its own win: every stage a Claim names is
+    # also the stage of a _stage(...) call in an act.
+    assert claimed <= called, (claimed - called)
 
 
 def test_every_ladder_stage_emits_its_verdict_for_a_synthetic_input(state):

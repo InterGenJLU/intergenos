@@ -93,7 +93,10 @@ locked 2B floor, and False, the native floors) with two runs:
 * `walk`: the tree's own `_route_impl`, rewritten in memory so that every
   `return` is a recorded claim and the ladder walks on (where the ladder is a
   table of steps, `LADDER_STEPS`, each step's answer is the claim, and each step
-  is compiled again with its stage-method calls guarded). Every stage is reached
+  is compiled again with its stage-method calls guarded; where a step returns
+  what it knows of the turn and `_route_impl` runs the act it names,
+  `LADDER_ACTS`, the act's answer is the claim, each act is compiled again the
+  same way, and an act that raises ends the walk). Every stage is reached
   with its own arguments and decided by the ladder's own gate. A stage's verdict
   is CLAIMED, DECLINED, SKIPPED (its gate false, named by the ladder's reason)
   or ERROR (its method raised; the walk goes on past it).

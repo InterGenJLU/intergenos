@@ -1,0 +1,466 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2015-2016, 2026 InterGenJLU
+"""The ladder decides, then one place acts: the walk's own rules, and the entries already separated.
+
+An entry of the ladder that has been separated returns a Claim — what it knows about the turn before anything acts on
+it — and the walk does the rest. It writes what the claim owes the trace; for an entry that does not claim it commits
+the change that entry makes when it does not win; for an entry that claims it runs the claim's act at ONE call site;
+and an act that answers nothing lets the ladder resume at the next entry (THE RESUME ROW, one function with one call
+site).
+
+What these cases hold:
+
+* a Claim is a value (frozen), and an entry that does not claim is never acted on;
+* the walk's order on a table of three stand-in entries: decline (its change committed), a conditional claim whose act
+  answers nothing (the walk resumes at the NEXT entry: not the same one, not the one after, and it does not end), a
+  firm claim (its act's answer is the turn's); three wrong resume rows are the control;
+* the walk acts at one call site and resumes at one; an act outside the table of acts is refused; a firm claim whose
+  act answers nothing is an error, and the ladder does not walk on to the entries below it;
+* a claim's notes: the writers they may name are a closed table of four trace writers; the walk writes them in their
+  order and before the entry's act; a writer outside the table, a note that holds anything but immutable data, or a
+  writer that cannot write stops the walk before the act;
+* a declining change names a slot the walk knows, or it is refused; an entry that does not claim gives its path-stage
+  note;
+* every separated entry of the tree's own table, on phrasings that reach each of them both ways: while the entry
+  claims, the conversation is not written (a digest of every field before and after), no tool is dispatched and the
+  model is not asked; and each still answers what it answered (the source and the stage that matched).
+"""
+from __future__ import annotations
+
+import ast
+import dataclasses
+import hashlib
+import inspect
+import json
+import textwrap
+import types
+
+import pytest
+
+from intergen import router as router_mod
+from intergen.interfaces.types import RouteResult
+from intergen.router import Claim, ConversationRouter
+from intergen.tests.routing_suite import harness
+
+INVENTORY = frozenset({"sshd.service", "nginx.service"})
+
+
+@pytest.fixture(scope="module")
+def h():
+    harness.assert_private_environment()
+    made = harness.Harness(harness.OWN_TREE, "locked", INVENTORY)
+    try:
+        yield made
+    finally:
+        made.close()
+
+
+def _canon(value, depth=0):
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if depth > 6:
+        return repr(value)
+    if isinstance(value, dict):
+        return {repr(k): _canon(v, depth + 1) for k, v in sorted(value.items(), key=lambda kv: repr(kv[0]))}
+    if isinstance(value, (list, tuple)):
+        return [_canon(v, depth + 1) for v in value]
+    if isinstance(value, (set, frozenset)):
+        return sorted(repr(v) for v in value)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {f.name: _canon(getattr(value, f.name), depth + 1) for f in dataclasses.fields(value)}
+    return repr(value)
+
+
+def _digest(router) -> str:
+    """Every field of the conversation the router is serving, the turn's notes among them."""
+    fields = {name: _canon(value) for name, value in sorted(vars(router._conv).items())}
+    return hashlib.sha256(json.dumps(fields, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _separated() -> list[str]:
+    return [name for name in router_mod.LADDER_STEPS if name.startswith("_claim_")]
+
+
+def _answer(text: str = "a stand-in answer") -> RouteResult:
+    return RouteResult(text=text, source="stand_in", handled=True)
+
+
+def _walk_stand_ins(h, monkeypatch, entries, acts=None, *, table=None, resume=None):
+    """Route one turn over a table of stand-in entries: `entries` maps each step's name to its function, `acts` each
+    act's kind to its function (`table`: the kinds the table of acts holds, where that is not every kind bound)."""
+    router = h.router
+    acts = acts or {}
+    router.reset_conversation_state()
+    monkeypatch.setattr(router_mod, "LADDER_STEPS", tuple(entries))
+    monkeypatch.setattr(router_mod, "LADDER_ACTS", tuple(acts) if table is None else tuple(table))
+    for name, fn in entries.items():
+        monkeypatch.setattr(router, name, fn, raising=False)
+    for kind, fn in acts.items():
+        monkeypatch.setattr(router, f"_act_{kind}", fn, raising=False)
+    if resume is not None:
+        monkeypatch.setattr(router, "_resume_after", resume)
+    return router._route_impl("a turn for the stand-in entries")
+
+
+def _one_claiming_entry(seen: list, **fields):
+    """A table of one entry that claims firmly, and its act: each appends to `seen` when it runs."""
+    def claim(turn):
+        seen.append("claim")
+        return Claim("stand_in", "firm", answerer="code", act=("stand_in",), **fields)
+
+    def act(turn, made):
+        seen.append("act")
+        return _answer()
+
+    return {"_claim_stand_in": claim}, {"stand_in": act}
+
+
+# ----------------------------------------------------------------------------- the claim
+
+def test_a_claim_is_a_value_and_claims_nothing_unless_it_says_so():
+    claim = Claim("identity")
+    assert claim.outcome == "none" and claim.act is None
+    assert claim.declining == () and claim.notes == () and claim.why == ()
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        claim.outcome = "firm"  # type: ignore[misc]
+    assert [f.name for f in dataclasses.fields(Claim)] == [
+        "stage", "outcome", "answerer", "intent", "tool", "arguments", "decline", "gates", "declining", "why",
+        "notes", "act"]
+
+
+def test_the_table_names_the_separated_entries_and_each_act_it_names_is_in_the_table_of_acts():
+    names = _separated()
+    assert {"_claim_empty_input", "_claim_pending_ipv6_offer", "_claim_bare_affirmative_guard",
+            "_claim_forget_in_compound", "_claim_identity"} <= set(names), names
+    named = set()
+    for name in names:
+        source = textwrap.dedent(inspect.getsource(getattr(ConversationRouter, name)))
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Claim":
+                for keyword in node.keywords:
+                    if keyword.arg == "act":
+                        assert isinstance(keyword.value, ast.Tuple) and isinstance(keyword.value.elts[0], ast.Constant), \
+                            f"{name}: an act that is not (kind, *inputs) with the kind written out"
+                        named.add(keyword.value.elts[0].value)
+    assert named == set(router_mod.LADDER_ACTS), named ^ set(router_mod.LADDER_ACTS)
+
+
+# ----------------------------------------------------------------------------- the walk, on stand-in entries
+
+RIGHT_ORDER = ["claim first", "claim second (slot lapsed)", "act second", "resume after 1", "claim third", "act third"]
+
+
+def _three_entries(h, monkeypatch, *, moved=None):
+    """Decline with a change, a conditional claim whose act answers nothing, a firm claim: the result, the third
+    entry's answer and the order of what happened."""
+    seen: list = []
+    answer = _answer("the third entry's answer")
+    real_resume = h.router._resume_after
+
+    def claim_first(turn):
+        seen.append("claim first")
+        return Claim(None, declining=(("turn:user_input", "lapsed"),))
+
+    def claim_second(turn):
+        seen.append(f"claim second (slot {turn.user_input})")
+        assert len(seen) < 40, "the ladder keeps coming back to the same entry"
+        return Claim(None, "conditional", answerer="tool", act=("stand_in_second",))
+
+    def claim_third(turn):
+        seen.append("claim third")
+        return Claim(None, "firm", answerer="code", act=("stand_in_third",))
+
+    def act_second(turn, claim):
+        seen.append("act second")
+        return None
+
+    def act_third(turn, claim):
+        seen.append("act third")
+        return answer
+
+    def resume_after(at, turn, claim):
+        seen.append(f"resume after {at}")
+        return real_resume(at, turn, claim) if moved is None else moved(at)
+
+    result = _walk_stand_ins(
+        h, monkeypatch,
+        {"_claim_first": claim_first, "_claim_second": claim_second, "_claim_third": claim_third},
+        {"stand_in_second": act_second, "stand_in_third": act_third}, resume=resume_after)
+    return result, answer, seen
+
+
+def test_the_walk_declines_then_resumes_after_an_act_that_answers_nothing_then_answers(h, monkeypatch):
+    result, answer, seen = _three_entries(h, monkeypatch)
+    assert result is answer
+    assert seen == RIGHT_ORDER, seen
+
+
+@pytest.mark.parametrize("name, moved", [
+    ("the row ends the walk", lambda at: 99),
+    ("the row resumes at the same entry", lambda at: at),
+    ("the row skips an entry", lambda at: at + 2),
+])
+def test_a_resume_row_that_does_anything_else_is_seen(h, monkeypatch, name, moved):
+    """The control for the case above: each wrong row gives another order or another answer."""
+    calls = {"n": 0}
+
+    def once(at):
+        calls["n"] += 1
+        return moved(at) if calls["n"] == 1 else at + 1
+
+    result, answer, seen = _three_entries(h, monkeypatch, moved=once)
+    assert (result is not answer) or seen != RIGHT_ORDER, name
+
+
+def test_the_walk_acts_at_one_call_site_and_resumes_at_one():
+    """_act and _resume_after are each called once in router.py, and both calls are the walk's own."""
+    tree = ast.parse(inspect.getsource(router_mod))
+    sites: dict[str, list[str]] = {"_act": [], "_resume_after": []}
+    for fn in ast.walk(tree):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in sites:
+                sites[node.func.attr].append(fn.name)
+    assert sites == {"_act": ["_route_impl"], "_resume_after": ["_route_impl"]}, sites
+
+
+def test_an_act_outside_the_table_of_acts_is_refused_and_does_not_run(h, monkeypatch):
+    seen: list = []
+    entries, acts = _one_claiming_entry(seen)
+    with pytest.raises(ValueError, match="names an act outside the table"):
+        _walk_stand_ins(h, monkeypatch, entries, acts, table=("another_kind",))
+    assert seen == ["claim"], seen
+
+
+def test_a_firm_claim_whose_act_answers_nothing_is_an_error_and_the_ladder_does_not_walk_on(h, monkeypatch):
+    seen: list = []
+
+    def claim_first(turn):
+        seen.append("claim first")
+        return Claim("stand_in", "firm", answerer="decline", act=("answers_nothing",))
+
+    def claim_second(turn):
+        seen.append("claim second")
+        return Claim(None, "firm", answerer="model", act=("answers",))
+
+    def answers_nothing(turn, claim):
+        seen.append("act first")
+        return None
+
+    def answers(turn, claim):
+        seen.append("act second")
+        return _answer()
+
+    with pytest.raises(RuntimeError, match="claimed the turn firmly"):
+        _walk_stand_ins(h, monkeypatch, {"_claim_first": claim_first, "_claim_second": claim_second},
+                        {"answers_nothing": answers_nothing, "answers": answers})
+    assert seen == ["claim first", "act first"], seen
+
+
+# ----------------------------------------------------------------------------- a claim's notes
+
+def test_the_writers_a_claims_notes_may_name_are_four_trace_writers_and_the_table_is_closed(h):
+    router = h.router
+    turn = types.SimpleNamespace(span=types.SimpleNamespace(set_attribute=lambda name, value: None))
+    table = router_mod.CLAIM_NOTE_WRITERS
+    assert sorted(table) == ["emit", "path_entry", "span", "trail"]
+    assert table["trail"](router, turn) == router._trail_note
+    assert table["emit"](router, turn) is router_mod.glass.emit
+    assert table["path_entry"](router, turn) is router_mod.glass.path_entry
+    assert table["span"](router, turn) is turn.span.set_attribute
+    with pytest.raises(TypeError):
+        table["record"] = lambda router, turn: router._record  # type: ignore[index]
+    with pytest.raises(TypeError):
+        del table["trail"]  # type: ignore[attr-defined]
+
+
+def test_the_walk_writes_a_claims_notes_in_their_order_and_before_its_act(h, monkeypatch):
+    seen: list = []
+    monkeypatch.setattr(h.router, "_trail_note", lambda *a, **kw: seen.append(("trail", a, kw)))
+    monkeypatch.setattr(router_mod.glass, "emit", lambda *a, **kw: seen.append(("emit", a, kw)))
+    monkeypatch.setattr(router_mod.glass, "path_entry", lambda *a, **kw: seen.append(("path_entry", a, kw)))
+    notes = (("trail", ("stand_in", "info"), (("held_whole", True),)),
+             ("path_entry", ("screens",), (("screen", "stand_in"), ("verdict", "pass"))),
+             ("emit", ("decision", "stand_in"), (("detail", ("a", 1)),)),
+             ("trail", ("stand_in", "rejected"), ()))
+    entries, acts = _one_claiming_entry(seen, notes=notes)
+    assert _walk_stand_ins(h, monkeypatch, entries, acts).source == "stand_in"
+    assert seen == ["claim",
+                    ("trail", ("stand_in", "info"), {"held_whole": True}),
+                    ("path_entry", ("screens",), {"screen": "stand_in", "verdict": "pass"}),
+                    ("emit", ("decision", "stand_in"), {"detail": ("a", 1)}),
+                    ("trail", ("stand_in", "rejected"), {}),
+                    "act"], seen
+
+
+def test_an_entry_that_does_not_claim_has_its_notes_then_its_path_stage_note_written_then_its_change_made(
+        h, monkeypatch):
+    seen: list = []
+    monkeypatch.setattr(h.router, "_trail_note", lambda *a, **kw: seen.append(("trail", a, kw)))
+    monkeypatch.setattr(h.router, "_stage", lambda *a, **kw: seen.append(("stage", a, kw)))
+
+    def claim_first(turn):
+        return Claim("stand_in", declining=(("turn:user_input", "changed"),),
+                     why=("declined", 12.5, (("reason", "not this entry's turn"),)),
+                     notes=(("trail", ("stand_in", "rejected"), (("matched", False),)),))
+
+    def claim_second(turn):
+        seen.append(f"the next entry reads {turn.user_input}")
+        return Claim(None, "firm", answerer="code", act=("stand_in",))
+
+    _walk_stand_ins(h, monkeypatch, {"_claim_first": claim_first, "_claim_second": claim_second},
+                    {"stand_in": lambda turn, claim: _answer()})
+    assert seen == [("trail", ("stand_in", "rejected"), {"matched": False}),
+                    ("stage", ("stand_in", "declined", 12.5), {"reason": "not this entry's turn"}),
+                    "the next entry reads changed"], seen
+
+
+@pytest.mark.parametrize("writer", ["record", "_record", "conv", "path_stage", "glass", ""])
+def test_a_note_that_names_a_writer_outside_the_table_stops_the_walk_before_any_note_and_before_the_act(
+        h, monkeypatch, writer):
+    seen: list = []
+    monkeypatch.setattr(h.router, "_trail_note", lambda *a, **kw: seen.append("a note was written"))
+    entries, acts = _one_claiming_entry(seen, notes=(("trail", ("stand_in", "info"), ()), (writer, ("x",), ())))
+    with pytest.raises(ValueError, match="names a note writer outside the closed table"):
+        _walk_stand_ins(h, monkeypatch, entries, acts)
+    assert seen == ["claim"], seen
+
+
+BAD_VALUES = (["a list"], {"a": "dict"}, {"a set"}, bytearray(b"bytes"), object(), len, (1, ["nested in a tuple"]),
+              frozenset({(1, len)}))
+
+
+@pytest.mark.parametrize("bad", BAD_VALUES, ids=[type(v).__name__ + str(i) for i, v in enumerate(BAD_VALUES)])
+@pytest.mark.parametrize("where", ["an argument", "a field's value"])
+def test_a_note_that_holds_anything_but_immutable_data_stops_the_walk_before_any_note_and_before_the_act(
+        h, monkeypatch, bad, where):
+    seen: list = []
+    monkeypatch.setattr(h.router, "_trail_note", lambda *a, **kw: seen.append("a note was written"))
+    held = ("trail", ("stand_in", bad), ()) if where == "an argument" else ("trail", ("stand_in",), (("value", bad),))
+    entries, acts = _one_claiming_entry(seen, notes=(("trail", ("stand_in", "info"), ()), held))
+    with pytest.raises(TypeError, match="immutable data only"):
+        _walk_stand_ins(h, monkeypatch, entries, acts)
+    assert seen == ["claim"], seen
+
+
+def test_a_note_its_writer_cannot_write_stops_the_act(h, monkeypatch):
+    """The screen entry of a barrier is the case that matters most: with no record of the screen, nothing is acted on."""
+    seen: list = []
+
+    def cannot_write(*args, **fields):
+        seen.append("the writer was asked")
+        raise OSError("the trace cannot be written")
+
+    monkeypatch.setattr(router_mod.glass, "path_entry", cannot_write)
+    entries, acts = _one_claiming_entry(
+        seen, notes=(("path_entry", ("screens",), (("screen", "destructive_barrier"), ("verdict", "pass"))),))
+    with pytest.raises(OSError, match="the trace cannot be written"):
+        _walk_stand_ins(h, monkeypatch, entries, acts)
+    assert seen == ["claim", "the writer was asked"], seen
+
+
+# ----------------------------------------------------------------------------- what a claim must say
+
+@pytest.mark.parametrize("slot", ["turn:no_such_reading", "conv:no_such_field", "store:a_fact", "user_input"])
+def test_a_declining_change_to_a_slot_the_walk_does_not_know_is_refused(h, monkeypatch, slot):
+    with pytest.raises(ValueError, match="names a slot the walk does not write"):
+        _walk_stand_ins(h, monkeypatch, {"_claim_stand_in": lambda turn: Claim(None, declining=((slot, "x"),))})
+    assert not hasattr(h.router._conv, "no_such_field")
+
+
+@pytest.mark.parametrize("claim, said", [
+    (Claim("stand_in", "frim", act=("stand_in",)), "returned an outcome the walk does not know"),
+    (Claim("stand_in"), "gives no path-stage note"),
+    (Claim("stand_in", why=("matched", None, ())), "its path-stage note says 'matched'"),
+], ids=["an unknown outcome", "no path-stage note", "a path-stage note that is not skipped or declined"])
+def test_a_claim_the_walk_cannot_read_is_refused_and_nothing_is_acted_on(h, monkeypatch, claim, said):
+    seen: list = []
+
+    def act(turn, made):
+        seen.append("act")
+        return _answer()
+
+    with pytest.raises(ValueError, match=said):
+        _walk_stand_ins(h, monkeypatch, {"_claim_stand_in": lambda turn: claim}, {"stand_in": act})
+    assert seen == []
+
+
+# ----------------------------------------------------------------------------- the tree's separated entries
+
+PHRASINGS = (
+    ("", "empty_input", "empty_input"),
+    ("who are you?", "identity", "identity"),
+    ("thanks", "gratitude_closure", "bare_affirmative_guard"),
+    ("yes", "affirmative_no_offer", "bare_affirmative_guard"),
+    ("what time is it", None, None),
+    ("how much free space is on the disk", None, None),
+)
+
+
+@pytest.mark.parametrize("text, source, stage", PHRASINGS, ids=[p[0] or "(empty)" for p in PHRASINGS])
+def test_a_separated_entry_claims_without_writing_dispatching_or_asking_the_model(h, monkeypatch, text, source, stage):
+    router = h.router
+    faults: list[str] = []
+    claimed: list[str] = []
+    for name in _separated():
+        real = getattr(router, name)
+
+        def spied(turn, _real=real, _name=name):
+            before = (_digest(router), len(h.calls), h.model_calls["n"])
+            claim = _real(turn)
+            after = (_digest(router), len(h.calls), h.model_calls["n"])
+            if before != after:
+                faults.append(f"{_name}: conversation written {before[0] != after[0]}, tools dispatched "
+                              f"{after[1] - before[1]}, model calls {after[2] - before[2]}")
+            if not isinstance(claim, Claim):
+                faults.append(f"{_name} returned {type(claim).__name__}, not a Claim")
+            elif claim.outcome != "none":
+                claimed.append(claim.stage)
+            return claim
+
+        monkeypatch.setattr(router, name, spied)
+    whole, _ms = h.whole(text)
+    assert "error" not in whole, whole
+    assert faults == []
+    if source is None:
+        assert not set(claimed) & {"empty_input", "identity", "bare_affirmative_guard"}, claimed
+    else:
+        assert whole["source"] == source and whole["winner_stage"] == stage, whole
+        assert claimed == [stage], claimed
+
+
+def test_a_staged_ipv6_offer_is_claimed_on_yes_and_no_and_lapses_on_anything_else(h):
+    router = h.router
+
+    def turn(reply):
+        return router_mod._LadderTurn(reply, decide_only=True, review_callback=None)
+
+    for reply, accepted in (("yes", True), ("no", False)):
+        router.reset_conversation_state()
+        router._conv.pending_ipv6_offer = True
+        before = _digest(router)
+        claim = router._claim_pending_ipv6_offer(turn(reply))
+        assert (claim.outcome, claim.act[0], claim.act[2]) == ("firm", "ipv6_offer_reply", accepted), claim
+        assert claim.declining == () and _digest(router) == before      # the claim left the offer staged
+
+    router.reset_conversation_state()
+    claim = router._claim_pending_ipv6_offer(turn("yes"))
+    assert (claim.outcome, claim.why[0], claim.declining) == ("none", "skipped", ()), claim
+
+    router.reset_conversation_state()
+    router._conv.pending_ipv6_offer = True
+    before = _digest(router)
+    claim = router._claim_pending_ipv6_offer(turn("what is the weather like on mars"))
+    assert (claim.outcome, claim.why[0]) == ("none", "declined"), claim
+    assert claim.declining == (("conv:pending_ipv6_offer", None),) and _digest(router) == before
+
+    for reply, source in (("no", "ip_offer_declined"), ("what is the weather like on mars", None)):
+        router.reset_conversation_state()
+        router._conv.pending_ipv6_offer = True
+        result = router.route(reply, decide_only=True)
+        assert router._conv.pending_ipv6_offer is None, reply
+        if source is not None:
+            assert result.source == source and result.handled, (reply, result.source)
+        else:
+            assert result.source != "ip_offer_declined", result.source

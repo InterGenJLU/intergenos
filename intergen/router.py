@@ -30,6 +30,7 @@ import shutil
 import socket
 import threading
 import time
+import types
 import dataclasses
 import uuid
 from pathlib import Path
@@ -5325,25 +5326,116 @@ LADDER_STAGES = (
 # THE WALK'S STEPS, in the order _route_impl takes them: every stage of
 # LADDER_STAGES and, between them, the readings later stages share (the turn's
 # opening, the person's word for a web search, the request's split). Each names
-# a method of ConversationRouter that takes the turn and returns its answer, or
-# None when it does not answer the turn. The first answer wins. The last step
-# is the floor: it answers every turn that reaches it.
+# a method of ConversationRouter that takes the turn. An entry that has been
+# separated (_claim_<stage>) returns a Claim: what it knows about the turn
+# before anything acts on it. The walk writes what the claim owes the trace
+# and runs its act at the one place that acts. An entry not yet separated
+# (_ladder_<stage>) returns its answer, or None when it does not answer the
+# turn. The first answer wins. The last step is the floor: it answers every
+# turn that reaches it.
 LADDER_STEPS = (
-    "_ladder_opening", "_ladder_empty_input", "_ladder_opening_readings",
-    "_ladder_pending_action_offer", "_ladder_pending_ipv6_offer",
+    "_ladder_opening", "_claim_empty_input", "_ladder_opening_readings",
+    "_ladder_pending_action_offer", "_claim_pending_ipv6_offer",
     "_ladder_pending_search_offer", "_ladder_search_word",
     "_ladder_referent_gap_answer", "_ladder_pro_verb_follow_up",
-    "_ladder_bare_affirmative_guard", "_ladder_account_place",
+    "_claim_bare_affirmative_guard", "_ladder_account_place",
     "_ladder_decomposition", "_ladder_capability_question",
-    "_ladder_forget_in_compound", "_ladder_direct_answer",
+    "_claim_forget_in_compound", "_ladder_direct_answer",
     "_ladder_typed_package_command", "_ladder_follow_up_action",
     "_ladder_current_data_offer", "_ladder_explicit_web_search",
     "_ladder_explain", "_ladder_ip", "_ladder_decomposed",
-    "_ladder_state_cache", "_ladder_identity", "_ladder_memory",
+    "_ladder_state_cache", "_claim_identity", "_ladder_memory",
     "_ladder_keyword", "_ladder_semantic", "_ladder_system_map",
     "_ladder_destructive_decline", "_ladder_state_question_guard",
     "_ladder_file_lifecycle", "_ladder_llm_tools", "_ladder_llm_freeform",
 )
+
+# THE KINDS OF ACT the walk's one call site runs (ConversationRouter._act). A
+# claim names one of these and the method _act_<kind> runs it; a kind outside
+# this table is refused there.
+LADDER_ACTS = (
+    "empty_input_prompt", "ipv6_offer_reply", "bare_reply", "forget_declined",
+    "identity_answer",
+)
+
+# THE WRITERS A CLAIM'S NOTES MAY NAME, each with the function the walk calls
+# for it. The table is closed and holds trace writers only: the route trail,
+# the glass trace, the decision path's own entries and the root span's
+# attributes. A claim writes nothing itself, and a note that names a writer
+# outside this table stops the walk before the entry's act
+# (test_the_ladder_claims_then_acts holds the table to these four).
+CLAIM_NOTE_WRITERS = types.MappingProxyType({
+    "trail": lambda router, turn: router._trail_note,
+    "emit": lambda router, turn: glass.emit,
+    "path_entry": lambda router, turn: glass.path_entry,
+    "span": lambda router, turn: turn.span.set_attribute,
+})
+
+_CLAIM_OUTCOMES = ("none", "firm", "conditional")
+
+
+@dataclasses.dataclass(frozen=True)
+class Claim:
+    """What one entry of the ladder knows about a turn before anything acts on
+    it. A claim is a value: it holds no closure over the router's state, and
+    evaluating it writes nothing — not the conversation, not a store, not the
+    trace. The walk does every write, each at one place.
+
+    stage      the entry's name on the decision path (None for an entry the
+               path does not record).
+    outcome    "none": the entry does not claim the turn, and `why` holds its
+               path-stage note. "firm": its act answers on every path.
+               "conditional": its act may answer nothing, and the ladder then
+               resumes at the next entry.
+    answerer   what would answer: code, tool, probe, offer, question, decline,
+               model or re-entry.
+    intent, tool, arguments
+               the call the entry built from the text, where one is known
+               before the act.
+    decline    a decline the entry already makes before any dispatch.
+    gates      the gates its act must pass, by name.
+    declining  the changes the entry makes when it does NOT win, as
+               (slot, value) pairs the walk commits in order: "turn:NAME" is a
+               reading the later entries share, "conv:NAME" a field of the
+               conversation.
+    why        (word, since, fields): the path-stage note of an entry that does
+               not claim — "skipped" or "declined", the entry's start on the
+               monotonic clock where the note is timed (else None), and the
+               note's fields as (name, value) pairs.
+    notes      the trace notes the entry owes while it decides, in order: each
+               (writer, arguments, fields), the writer one of
+               CLAIM_NOTE_WRITERS. Immutable data only. The walk writes them
+               before the entry's act, and one that cannot be written stops it.
+    act        (kind, *inputs): the act the one place runs for this claim, the
+               kind one of LADDER_ACTS.
+    """
+
+    stage: "str | None"
+    outcome: str = "none"
+    answerer: "str | None" = None
+    intent: "str | None" = None
+    tool: "str | None" = None
+    arguments: "tuple | None" = None
+    decline: "str | None" = None
+    gates: tuple = ()
+    declining: tuple = ()
+    why: tuple = ()
+    notes: tuple = ()
+    act: "tuple | None" = None
+
+
+def _require_immutable(value: "Any") -> None:
+    """Raise unless `value` is immutable data: None, a bool, a number, a
+    string, or a tuple or frozenset of such. A claim's notes hold nothing else:
+    no callable and no live object."""
+    if value is None or type(value) in (bool, int, float, str):
+        return
+    if type(value) in (tuple, frozenset):
+        for item in value:
+            _require_immutable(item)
+        return
+    raise TypeError(
+        f"a claim's note holds immutable data only, not a {type(value).__name__}")
 
 # A request that carries one of these words is never answered from the state
 # cache (e.g. "format my disk").
@@ -6204,8 +6296,14 @@ class ConversationRouter(RouterInterface):
         """Route user input through the priority chain.
 
         The chain is LADDER_STEPS, walked in order with the turn the steps
-        share: the first step that returns an answer wins, and the last
-        step answers every turn that reaches it.
+        share. An entry that has been separated returns a Claim: the walk
+        writes what the claim owes the trace (_note_claim), commits the
+        change of an entry that does not claim (_commit_declining), and runs
+        a claiming entry's act at ONE place (_act). An act that answers
+        nothing lets the ladder resume at the next entry (_resume_after, THE
+        RESUME ROW). An entry not yet separated returns its answer, or None.
+        The first answer wins, and the last step answers every turn that
+        reaches it.
 
         decide_only: for the streaming (panel/WS) path. Fast paths (cache,
         keyword, semantic, identity, memory, decomposed) still return their
@@ -6227,13 +6325,111 @@ class ConversationRouter(RouterInterface):
         """
         turn = _LadderTurn(user_input, decide_only=decide_only,
                            review_callback=review_callback)
-        *stages, floor = LADDER_STEPS
-        for step in stages:
-            result = getattr(self, step)(turn)
-            if result is None:
+        steps = LADDER_STEPS
+        at = 0
+        while at < len(steps):
+            said = getattr(self, steps[at])(turn)
+            if not isinstance(said, Claim):
+                # An entry not yet separated: its answer, or None.
+                if said is not None:
+                    return said
+                at += 1
                 continue
-            return result
-        return getattr(self, floor)(turn)
+            self._note_claim(turn, said)
+            if said.outcome == "none":
+                self._commit_declining(turn, said)
+                at += 1
+                continue
+            result = self._act(turn, said)
+            if result is not None:
+                return result
+            at = self._resume_after(at, turn, said)
+        # Nothing follows the loop: the floor answers every turn that reaches
+        # it. (The routing suite's walk records each `return` above as a claim
+        # and walks on, so a statement here would run in it on every turn.)
+
+    def _note_claim(self, turn: "_LadderTurn", claim: "Claim") -> None:
+        """Write what an entry's claim owes the trace: its notes, in its
+        order, then the path-stage note of an entry that does not claim.
+
+        A claim writes nothing itself. Every note is checked before the first
+        one is written: its writer is one of CLAIM_NOTE_WRITERS and its
+        arguments are immutable data. A note that fails the check, or that its
+        writer cannot write, raises here, before the entry's act, which then
+        does not run."""
+        if claim.outcome not in _CLAIM_OUTCOMES:
+            raise ValueError(
+                f"the ladder's entry {claim.stage!r} returned an outcome the "
+                f"walk does not know: {claim.outcome!r}")
+        writes = []
+        for writer, arguments, fields in claim.notes:
+            resolve = CLAIM_NOTE_WRITERS.get(writer)
+            if resolve is None:
+                raise ValueError(
+                    f"the ladder's entry {claim.stage!r} names a note writer "
+                    f"outside the closed table: {writer!r}")
+            _require_immutable(arguments)
+            _require_immutable(fields)
+            writes.append((resolve(self, turn), arguments, dict(fields)))
+        for write, arguments, fields in writes:
+            write(*arguments, **fields)
+        if claim.outcome != "none":
+            return
+        if not claim.why:
+            if claim.stage is not None:
+                raise ValueError(
+                    f"the ladder's entry {claim.stage!r} does not claim the "
+                    f"turn and gives no path-stage note")
+            return
+        word, since, fields = claim.why
+        if word not in ("skipped", "declined"):
+            raise ValueError(
+                f"the ladder's entry {claim.stage!r} does not claim the turn "
+                f"and its path-stage note says {word!r}")
+        self._stage(claim.stage, word, since, **dict(fields))
+
+    def _commit_declining(self, turn: "_LadderTurn", claim: "Claim") -> None:
+        """Make the changes an entry makes when it does not win, in its order:
+        a reading the later entries share ("turn:NAME") or a field of the
+        conversation ("conv:NAME"). A slot the walk does not know is an error,
+        never a new attribute."""
+        for slot, value in claim.declining:
+            kind, _, name = slot.partition(":")
+            if kind == "turn" and name in _LadderTurn.__slots__:
+                setattr(turn, name, value)
+            elif kind == "conv" and hasattr(self._conv, name):
+                setattr(self._conv, name, value)
+            else:
+                raise ValueError(
+                    f"the ladder's entry {claim.stage!r} names a slot the walk "
+                    f"does not write: {slot!r}")
+
+    def _act(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult | None":
+        """THE ONE PLACE THE LADDER ACTS: run the act a claim names.
+
+        The claim's act is (kind, *inputs) and the method _act_<kind> runs it,
+        for a kind of LADDER_ACTS; any other kind is refused. Whatever a
+        separated entry does to the machine, the model, a store, an offer slot
+        or the turn's record is done under this call. A firm claim's act
+        answers on every path: one that answers nothing is an error raised
+        here, never a turn that walks on to the entries below it."""
+        kind = claim.act[0] if claim.act else None
+        if kind not in LADDER_ACTS:
+            raise ValueError(
+                f"the ladder's entry {claim.stage!r} names an act outside the "
+                f"table: {kind!r}")
+        result = getattr(self, f"_act_{kind}")(turn, claim)
+        if result is None and claim.outcome != "conditional":
+            raise RuntimeError(
+                f"the ladder's entry {claim.stage!r} claimed the turn firmly "
+                f"and its act ({kind}) answered nothing")
+        return result
+
+    def _resume_after(self, at: int, turn: "_LadderTurn", claim: "Claim") -> int:
+        """THE RESUME ROW: an act that answers nothing lets the ladder resume
+        at the next entry. What the act did stays done: nothing is undone and
+        nothing is replayed. One function, with one call site in the walk."""
+        return at + 1
 
     def _ladder_opening(self, turn: "_LadderTurn") -> "RouteResult | None":
         """The turn's opening: its per-turn readings and resets. It answers nothing."""
@@ -6295,24 +6491,29 @@ class ConversationRouter(RouterInterface):
         turn.span = get_tracer().current_span()
         return None
 
-    def _ladder_empty_input(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's empty_input stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_empty_input(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's empty_input entry: an empty turn is the code's to
+        answer, with its prompt."""
         if not turn.user_input:
-            # Empty input is fine but worth a debug-level breadcrumb —
-            # repeated empty dispatches from a frontend would otherwise
-            # be invisible here. Hides at default INFO log level.
-            logger.debug("Empty input received from frontend")
-            self._stage("empty_input", "matched")
-            return RouteResult(
-                text="What can I help with?",
-                source="empty_input",
-                handled=True,
-                answer_linkage=AnswerLinkage(
-                    kind="code", renderer="empty_input_prompt"),
-            )
-        self._stage("empty_input", "declined", reason="the input is not empty")
-        return None
+            return Claim("empty_input", "firm", answerer="code",
+                         act=("empty_input_prompt",))
+        return Claim("empty_input", why=(
+            "declined", None, (("reason", "the input is not empty"),)))
+
+    def _act_empty_input_prompt(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
+        """The empty_input entry's act: the code's prompt."""
+        # Empty input is fine but worth a debug-level breadcrumb —
+        # repeated empty dispatches from a frontend would otherwise
+        # be invisible here. Hides at default INFO log level.
+        logger.debug("Empty input received from frontend")
+        self._stage("empty_input", "matched")
+        return RouteResult(
+            text="What can I help with?",
+            source="empty_input",
+            handled=True,
+            answer_linkage=AnswerLinkage(
+                kind="code", renderer="empty_input_prompt"),
+        )
 
     def _ladder_opening_readings(self, turn: "_LadderTurn") -> "RouteResult | None":
         """The opening after the empty check: the normalised text, the offer window and
@@ -6396,21 +6597,32 @@ class ConversationRouter(RouterInterface):
             turn.span.set_attribute("has_safety_trigger", turn.has_safety_trigger)
         return None
 
-    def _ladder_pending_ipv6_offer(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's pending_ipv6_offer stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_pending_ipv6_offer(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's pending_ipv6_offer entry: a yes or a no to a staged IPv6
+        offer is this entry's to answer; any other reply lets the offer lapse."""
         # IPv6 follow-up: a prior turn answered IPv4 and OFFERED IPv6. A yes/no reply
         # resolves it here (yes -> the gated v6 answer), before re-routing.
         _s = time.monotonic()
         _staged = self._conv.pending_ipv6_offer is not None
-        ipv6_offer_result = self._resolve_pending_ipv6_offer(turn.user_input, turn.t0)
-        if ipv6_offer_result is not None:
-            self._stage("pending_ipv6_offer", "matched", _s, ipv6_offer_result)
-            return ipv6_offer_result
-        self._stage("pending_ipv6_offer", "declined" if _staged else "skipped",
-                    _s, reason=("the staged offer did not take this reply"
-                                if _staged else "no IPv6 offer is staged"))
-        return None
+        accepted = self._pending_ipv6_reply(turn.user_input)
+        if accepted is not None:
+            return Claim("pending_ipv6_offer", "firm",
+                         answerer="probe" if accepted else "code",
+                         act=("ipv6_offer_reply", _s, accepted))
+        return Claim(
+            "pending_ipv6_offer",
+            declining=((("conv:pending_ipv6_offer", None),) if _staged else ()),
+            why=("declined" if _staged else "skipped", _s,
+                 (("reason", "the staged offer did not take this reply"
+                   if _staged else "no IPv6 offer is staged"),)))
+
+    def _act_ipv6_offer_reply(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
+        """The pending_ipv6_offer entry's act: the offer is consumed and the
+        reply to it answered (yes: the IPv6 probes; no: the declined line)."""
+        _kind, since, accepted = claim.act
+        result = self._answer_pending_ipv6_offer(accepted, turn.t0)
+        self._stage("pending_ipv6_offer", "matched", since, result)
+        return result
 
     def _ladder_pending_search_offer(self, turn: "_LadderTurn") -> "RouteResult | None":
         """The ladder's pending_search_offer stage: its answer, or None when the stage does not
@@ -6530,18 +6742,24 @@ class ConversationRouter(RouterInterface):
                 else "_PRO_VERB_AFFIRMATIVE_RE did not match"))
         return None
 
-    def _ladder_bare_affirmative_guard(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's bare_affirmative_guard stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_bare_affirmative_guard(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's bare_affirmative_guard entry: a bare yes, no or thanks
+        with nothing staged is the code's to answer."""
         _s = time.monotonic()
-        bare_affirmative = self._try_bare_affirmative_guard(turn.user_input, turn.t0)
-        if bare_affirmative is not None:
-            self._stage("bare_affirmative_guard", "matched", _s,
-                        bare_affirmative)
-            return bare_affirmative
-        self._stage("bare_affirmative_guard", "declined", _s,
-                    reason="not a bare yes or no with nothing staged")
-        return None
+        reply = self._bare_reply(turn.user_input)
+        if reply is not None:
+            return Claim("bare_affirmative_guard", "firm", answerer="code",
+                         act=("bare_reply", _s, reply))
+        return Claim("bare_affirmative_guard", why=(
+            "declined", _s,
+            (("reason", "not a bare yes or no with nothing staged"),)))
+
+    def _act_bare_reply(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
+        """The bare_affirmative_guard entry's act: the code's reply, recorded."""
+        _kind, since, reply = claim.act
+        result = self._answer_bare_reply(reply, turn.t0)
+        self._stage("bare_affirmative_guard", "matched", since, result)
+        return result
 
     def _ladder_account_place(self, turn: "_LadderTurn") -> "RouteResult | None":
         """A question about the account's own facts in another place: answered as the
@@ -6645,9 +6863,11 @@ class ConversationRouter(RouterInterface):
                      "(_capability_is_whole_ask)"))
         return None
 
-    def _ladder_forget_in_compound(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's forget_in_compound stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_forget_in_compound(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's forget_in_compound entry: a request the decomposer would
+        split that carries a forget is answered whole, by the declined reply,
+        where there is a memory store. The reading itself (does the request
+        carry a forget) is shared with the entries below."""
         # A REQUEST THAT CARRIES A FORGET IS NEVER SPLIT, AND NO PART OF IT IS
         # ANSWERED ON ITS OWN.
         #
@@ -6681,29 +6901,38 @@ class ConversationRouter(RouterInterface):
         # what's the weather right now" on the locked floor by the web-search
         # offer, and "forget my car and how do i check disk space" by a curated
         # how-to; the forget was dropped without a word in each.
-        turn.forget_in_compound = (turn.decomposition.needs_decomposition
+        forget_in_compound = (turn.decomposition.needs_decomposition
                               and MemoryManager.is_forget_request(turn.user_input) is not None)
-        if turn.forget_in_compound and self._memory:
-            glass.emit("decision", "compound_route", detail={
-                "is_compound": turn.decomposition.is_compound,
-                "needs_decomposition": turn.decomposition.needs_decomposition,
-                "sub_queries": turn.decomposition.sub_queries,
-                "forget_in_compound": True,
-                "decomposed": False})
-            result = RouteResult(
-                text=self._memory.format_forget_response(_FORGET_DECLINED),
-                source="memory", handled=True,
-                answer_linkage=AnswerLinkage(
-                    kind="code", renderer="memory_template"))
-            self._won("memory", forget_in_compound=True)
-            self._stage("forget_in_compound", "matched", None, result)
-            self._record(result, turn.t0, "memory")
-            return result
-        self._stage("forget_in_compound", "skipped", reason=(
-            "the request is not split" if not turn.decomposition.needs_decomposition
-            else "no forget in the request" if not turn.forget_in_compound
-            else "no memory store (held whole instead)"))
-        return None
+        if forget_in_compound and self._memory:
+            return Claim("forget_in_compound", "firm", answerer="code",
+                         act=("forget_declined",))
+        return Claim(
+            "forget_in_compound",
+            declining=(("turn:forget_in_compound", forget_in_compound),),
+            why=("skipped", None, (("reason", (
+                "the request is not split" if not turn.decomposition.needs_decomposition
+                else "no forget in the request" if not forget_in_compound
+                else "no memory store (held whole instead)")),)))
+
+    def _act_forget_declined(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
+        """The forget_in_compound entry's act: the forget parser's declined
+        reply for the whole request, with the entry's records."""
+        turn.forget_in_compound = True
+        glass.emit("decision", "compound_route", detail={
+            "is_compound": turn.decomposition.is_compound,
+            "needs_decomposition": turn.decomposition.needs_decomposition,
+            "sub_queries": turn.decomposition.sub_queries,
+            "forget_in_compound": True,
+            "decomposed": False})
+        result = RouteResult(
+            text=self._memory.format_forget_response(_FORGET_DECLINED),
+            source="memory", handled=True,
+            answer_linkage=AnswerLinkage(
+                kind="code", renderer="memory_template"))
+        self._won("memory", forget_in_compound=True)
+        self._stage("forget_in_compound", "matched", None, result)
+        self._record(result, turn.t0, "memory")
+        return result
 
     def _ladder_direct_answer(self, turn: "_LadderTurn") -> "RouteResult | None":
         """The ladder's direct_answer stage: its answer, or None when the stage does not
@@ -7115,27 +7344,35 @@ class ConversationRouter(RouterInterface):
                                  "(_state_cache_may_serve)"))
         return None
 
-    def _ladder_identity(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's identity stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_identity(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's identity entry: a self-awareness question is the code's
+        to answer, unless the request is held whole for the model. The lowered
+        text it reads is shared with the entries below."""
         # Self-awareness — instant template responses, no LLM needed
         _s = time.monotonic()
-        turn.lower_input = turn.user_input.lower().strip()
-        identity_response = self._try_self_awareness(turn.lower_input)
+        lower_input = turn.user_input.lower().strip()
+        identity_response = self._try_self_awareness(lower_input)
         if identity_response and not turn.route_compound_whole:
-            self._won("identity")
-            self._stage("identity", "matched", _s, source="identity",
-                        pattern="_try_self_awareness")
-            return RouteResult(
-                text=identity_response, source="identity", handled=True,
-                answer_linkage=AnswerLinkage(
-                    kind="code", renderer="self_awareness_template"),
-            )
-        self._stage("identity", "skipped" if identity_response else "declined",
-                    _s, reason=("held whole for the model (route_compound_whole)"
-                                if identity_response
-                                else "not a self-awareness question"))
-        return None
+            return Claim("identity", "firm", answerer="code",
+                         act=("identity_answer", _s, lower_input, identity_response))
+        return Claim(
+            "identity", declining=(("turn:lower_input", lower_input),),
+            why=("skipped" if identity_response else "declined", _s,
+                 (("reason", "held whole for the model (route_compound_whole)"
+                   if identity_response else "not a self-awareness question"),)))
+
+    def _act_identity_answer(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
+        """The identity entry's act: the code's answer, with the entry's records."""
+        _kind, since, lower_input, identity_response = claim.act
+        turn.lower_input = lower_input
+        self._won("identity")
+        self._stage("identity", "matched", since, source="identity",
+                    pattern="_try_self_awareness")
+        return RouteResult(
+            text=identity_response, source="identity", handled=True,
+            answer_linkage=AnswerLinkage(
+                kind="code", renderer="self_awareness_template"),
+        )
 
     def _ladder_memory(self, turn: "_LadderTurn") -> "RouteResult | None":
         """The ladder's memory stage: its answer, or None when the stage does not
@@ -9831,7 +10068,21 @@ class ConversationRouter(RouterInterface):
         affirmative), so a user simply closing the exchange with nothing staged
         got the cold "nothing staged to confirm" clarify. When the turn reads as
         gratitude/closure, return a warm closure instead — same nothing-staged
-        precondition, honest (claims nothing), just the right register."""
+        precondition, honest (claims nothing), just the right register.
+
+        The reading (_bare_reply) and the reply (_answer_bare_reply) are two
+        functions: the ladder's entry claims on the first and its act makes
+        the second. This method is the two in one call."""
+        reply = self._bare_reply(user_input)
+        if reply is None:
+            return None
+        return self._answer_bare_reply(reply, t0)
+
+    def _bare_reply(self, user_input: str) -> "str | None":
+        """Which reply a bare yes, no or thanks with nothing staged is owed:
+        "gratitude_closure", "affirmative_no_offer", or None when the turn is
+        not one or an offer is staged. It reads the offer slots and changes
+        nothing."""
         is_grat = MemoryManager.is_gratitude_or_closure(user_input)
         if not (MemoryManager.is_bare_affirmative(user_input)
                 or MemoryManager.is_bare_negative(user_input)
@@ -9842,7 +10093,11 @@ class ConversationRouter(RouterInterface):
                 or self._conv.pending_memory_offer is not None
                 or self._conv.pending_search_offer is not None):
             return None
-        if is_grat:
+        return "gratitude_closure" if is_grat else "affirmative_no_offer"
+
+    def _answer_bare_reply(self, reply: str, t0: float) -> RouteResult:
+        """The reply _bare_reply named, built and recorded."""
+        if reply == "gratitude_closure":
             result = RouteResult(
                 text="Happy to help. I'm right here if anything else comes up.",
                 source="gratitude_closure", handled=True,
@@ -10653,20 +10908,44 @@ class ConversationRouter(RouterInterface):
                                     ) -> "RouteResult | None":
         """Resolve the IPv6 offer left by _answer_ip_query. "yes" -> the gated v6
         answer; "no" -> decline; neither -> the offer lapses and the input routes
-        normally. getattr-guarded for partial-construction tests."""
+        normally. getattr-guarded for partial-construction tests.
+
+        The reading (_pending_ipv6_reply) and the reply
+        (_answer_pending_ipv6_offer) are two functions: the ladder's entry
+        claims on the first and its act makes the second. This method is the
+        two in one call, with the lapse of an offer the reply did not take."""
         if self._conv.pending_ipv6_offer is None:
             return None
-        self._conv.pending_ipv6_offer = None
+        accepted = self._pending_ipv6_reply(user_input)
+        if accepted is None:
+            self._conv.pending_ipv6_offer = None
+            return None
+        return self._answer_pending_ipv6_offer(accepted, t0)
+
+    def _pending_ipv6_reply(self, user_input: str) -> "bool | None":
+        """What a reply says to a staged IPv6 offer: True for a yes, False for
+        a no, None when no offer is staged or the reply is neither. It reads
+        the slot and changes nothing."""
+        if self._conv.pending_ipv6_offer is None:
+            return None
         if MemoryManager.is_affirmative(user_input):
-            return self._answer_ipv6(t0)
+            return True
         if MemoryManager.is_negative(user_input):
-            result = RouteResult(text="No problem — I'll leave IPv6 out.",
-                                 source="ip_offer_declined", handled=True,
-                                 answer_linkage=AnswerLinkage(
-                                     kind="code", renderer="offer_declined"))
-            self._record(result, t0, "ip_offer_declined")
-            return result
+            return False
         return None
+
+    def _answer_pending_ipv6_offer(self, accepted: bool, t0: float) -> RouteResult:
+        """The reply to a staged IPv6 offer, made: the offer is consumed, then a
+        yes is answered by the IPv6 probes and a no by the declined line."""
+        self._conv.pending_ipv6_offer = None
+        if accepted:
+            return self._answer_ipv6(t0)
+        result = RouteResult(text="No problem — I'll leave IPv6 out.",
+                             source="ip_offer_declined", handled=True,
+                             answer_linkage=AnswerLinkage(
+                                 kind="code", renderer="offer_declined"))
+        self._record(result, t0, "ip_offer_declined")
+        return result
 
     def _try_explain(self, user_input: str, *, offer_action: bool = True
                      ) -> "tuple[RouteResult | None, bool]":

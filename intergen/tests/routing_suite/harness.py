@@ -102,7 +102,9 @@ _RESULT_METHODS = frozenset({"_try_memory", "_handle_compound", "_try_keyword_ma
                              "_try_semantic_match", "_try_llm_tools", "_try_llm_freeform", "_try_system_map",
                              "_answer_ip_query"})
 _OTHER_METHODS = frozenset({"_resolve_pending_action_offer", "_resolve_pending_ipv6_offer",
-                            "_resolve_pending_search_offer", "_act_on_resolved", "_try_explain"})
+                            "_resolve_pending_search_offer", "_act_on_resolved", "_try_explain",
+                            # the reading half of a stage method the tree has split into what it knows and what it does
+                            "_pending_ipv6_reply", "_bare_reply"})
 
 HERE = Path(__file__).resolve().parent
 OWN_TREE = HERE.parents[2]
@@ -592,11 +594,18 @@ def _build_walk(router_module, router_class, route_result):  # noqa: ANN001
     first answer) has each step compiled again too, its stage-method calls under the guard and its returns left alone,
     and bound on the router for the length of the walk only — so a stage method that raises is one ERROR cell there as
     it is in a tree whose _route_impl holds the stages itself. A step the caller has replaced on the router is walked
-    as the caller left it, and the router is handed back with no step of the harness's on it."""
+    as the caller left it, and the router is handed back with no step of the harness's on it.
+
+    A tree that separates an entry into what it knows and what it does (``LADDER_ACTS``: the step returns a claim and
+    _route_impl runs the act the claim names, ``_act_<kind>``) has each act compiled again the same way. The reading a
+    claim rests on is a stage method under the guard; an act that raises ends the walk, as any exception outside a
+    stage method does."""
     namespace = dict(vars(router_module))
     walked = _rewritten(router_class, "_route_impl", _ClaimsWalkOn, "__harness_route_impl__", namespace)
+    names = list(getattr(router_module, "LADDER_STEPS", ()))
+    names += [f"_act_{kind}" for kind in getattr(router_module, "LADDER_ACTS", ())]
     steps = {name: _rewritten(router_class, name, _StageCallsGuarded, f"__harness{name}__", namespace)
-             for name in getattr(router_module, "LADDER_STEPS", ())}
+             for name in names}
 
     def walk(router, text, claim, guard):  # noqa: ANN001
         namespace["__harness_claim__"] = claim

@@ -234,7 +234,7 @@ def test_the_walk_hands_the_router_back_without_its_steps_and_walks_a_step_the_c
     assert getattr(h.router_module, "LADDER_STEPS", ()), "the tree declares no LADDER_STEPS"
 
     def bound():
-        return sorted(name for name in vars(h.router) if name.startswith("_ladder_"))
+        return sorted(name for name in vars(h.router) if name.startswith(("_ladder_", "_claim_", "_act_")))
 
     assert bound() == []
     h.walk("what time is it right now?")
