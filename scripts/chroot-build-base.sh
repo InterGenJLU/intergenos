@@ -591,8 +591,8 @@ run_package "neovim" "neovim" "0.12.3" \
     "Hyperextensible Vim-based text editor"
 
 # Network client utilities (BLFS) — DNS / whois / traceroute tools users expect.
-run_package "bind-utils" "bind-utils" "9.20.19" \
-    "bind-9.20.19.tar.xz" \
+run_package "bind-utils" "bind-utils" "9.20.30" \
+    "bind-9.20.30.tar.xz" \
     "BIND DNS client utilities (dig, host, nslookup)"
 
 run_package "whois" "whois" "5.6.6" \

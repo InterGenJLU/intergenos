@@ -546,8 +546,8 @@ run_package "icu" "icu" "78.2" \
     "icu4c-78.2-sources.tgz" \
     "International Components for Unicode"
 
-run_package "libxml2" "libxml2" "2.15.1" \
-    "libxml2-2.15.1.tar.xz" \
+run_package "libxml2" "libxml2" "2.15.4" \
+    "libxml2-2.15.4.tar.xz" \
     "XML parsing library"
 
 run_package "nghttp2" "nghttp2" "1.68.1" \
@@ -851,12 +851,12 @@ run_package "abseil-cpp" "abseil-cpp" "20260107.1" \
     "abseil-cpp-20260107.1.tar.gz" \
     "Abseil C++ common libraries"
 
-run_package "brotli" "brotli" "1.2.0" \
-    "brotli-1.2.0.tar.gz" \
+run_package "brotli" "brotli" "1.2.1" \
+    "brotli-1.2.1.tar.gz" \
     "Brotli compression library"
 
-run_package "c-ares" "c-ares" "1.34.6" \
-    "c-ares-1.34.6.tar.gz" \
+run_package "c-ares" "c-ares" "1.34.7" \
+    "c-ares-1.34.7.tar.gz" \
     "Asynchronous DNS resolver library"
 
 run_package "cracklib" "cracklib" "2.10.3" \
@@ -963,8 +963,8 @@ run_package "libusb" "libusb" "1.0.29" \
     "libusb-1.0.29.tar.bz2" \
     "USB access library"
 
-run_package "libpcap-pass1" "libpcap-pass1" "1.10.6" \
-    "libpcap-1.10.6.tar.xz" \
+run_package "libpcap-pass1" "libpcap-pass1" "1.10.7" \
+    "libpcap-1.10.7.tar.xz" \
     "Packet capture library (bootstrap — without Bluetooth capture)"
 
 run_package "libyaml" "libyaml" "0.2.5" \
@@ -1074,8 +1074,8 @@ run_package "cbindgen" "cbindgen" "0.29.2" \
     "cbindgen-0.29.2.tar.gz" \
     "C bindings generator for Rust"
 
-run_package "ruby" "ruby" "4.0.1" \
-    "ruby-4.0.1.tar.xz" \
+run_package "ruby" "ruby" "4.0.5" \
+    "ruby-4.0.5.tar.xz" \
     "Ruby programming language"
 
 run_package "cython" "cython" "3.2.4" \
@@ -1337,8 +1337,8 @@ run_package "libblockdev" "libblockdev" "3.4.0" \
     "libblockdev-3.4.0.tar.gz" \
     "Library for manipulating block devices"
 
-run_package "nodejs" "nodejs" "22.22.0" \
-    "node-v22.22.0.tar.xz" \
+run_package "nodejs" "nodejs" "22.23.4" \
+    "node-v22.23.4.tar.xz" \
     "JavaScript runtime built on V8"
 
 run_package "wpa_supplicant" "wpa_supplicant" "2.11" \
@@ -1541,8 +1541,8 @@ run_package "numactl" "numactl" "2.0.19" \
     "numactl-2.0.19.tar.gz" \
     "NUMA policy control library (libnuma) and utilities"
 
-run_package "python-msgpack" "python-msgpack" "1.2.1" \
-    "msgpack-1.2.1.tar.gz" \
+run_package "python-msgpack" "python-msgpack" "1.2.3" \
+    "msgpack-1.2.3.tar.gz" \
     "MessagePack serializer for Python (Tensile logic-file fast path)"
 
 run_package "python-joblib" "python-joblib" "1.5.3" \
