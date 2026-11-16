@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# Git 2.53.0 — Distributed version control
+# Git 2.53.1 — Distributed version control
 # BLFS 13.0
 
 configure() {

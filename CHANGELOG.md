@@ -22,6 +22,7 @@ landed is in the repository README, not here.
 
 ### Security
 
+- Update Git and its manual pages to 2.53.1 for the upstream security fixes.
 - Update aiohttp to 3.14.4 for the upstream security fixes.
 - Update rsync to 3.5.2 for CVE-2026-119741. Retire the earlier sender-index patch declaration because the new source includes that check.
 - Update FreeRDP to 3.32.2 for CVE-2026-121386, CVE-2026-121388, CVE-2026-121392, CVE-2026-121393, CVE-2026-121394, CVE-2026-121395, CVE-2026-121398, CVE-2026-121400, CVE-2026-121402, CVE-2026-121404, CVE-2026-121407, CVE-2026-121409, CVE-2026-121412, CVE-2026-121950, CVE-2026-121951, CVE-2026-121952, CVE-2026-121953, CVE-2026-121954, CVE-2026-121955, CVE-2026-121956, CVE-2026-121957, CVE-2026-121958, CVE-2026-121959, CVE-2026-121960, CVE-2026-121961, CVE-2026-121962, CVE-2026-121963 and CVE-2026-121964.

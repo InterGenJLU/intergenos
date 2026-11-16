@@ -717,7 +717,7 @@ GNU internationalization utilities
 
 - License: `GPL-3.0-or-later`
 
-### git (2.53.0)
+### git (2.53.1)
 
 Distributed version control system
 

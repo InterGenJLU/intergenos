@@ -686,8 +686,8 @@ run_package "cmake" "cmake" "4.3.1" \
     "cmake-4.3.1.tar.gz" \
     "Cross-platform build system generator"
 
-run_package "git" "git" "2.53.0" \
-    "git-2.53.0.tar.xz" \
+run_package "git" "git" "2.53.1" \
+    "git-2.53.1.tar.xz" \
     "Distributed version control system"
 
 # --- Group F: Bootloader prerequisites ---
