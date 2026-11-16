@@ -3132,7 +3132,7 @@ InterGenOS system installer (Forge) — GTK4/libadwaita GUI + declarative-builde
 - License: `GPL-3.0-or-later`
 - Homepage: https://github.com/InterGenJLU/intergenos
 
-### freerdp (3.22.0)
+### freerdp (3.32.2)
 
 Free implementation of the Remote Desktop Protocol
 
