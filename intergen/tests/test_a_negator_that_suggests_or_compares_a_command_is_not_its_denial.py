@@ -1,0 +1,180 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2015-2016, 2026 InterGenJLU
+"""A negator that asks, compares or presupposes a command does not deny it.
+
+A negator in a command's own phrase was read as the command's denial whenever
+only listed words stood between the two, so a question that suggests the
+command ("Why not try `pkm frobnicate htop`?", "Isn't the command `pkm
+frobnicate htop`?"), a comparison that praises it ("There's no tool like `pkm
+frobnicate htop`.") and a negated act of running it that its own phrase goes
+on to qualify ("You can't run `pkm frobnicate htop` without root.") cleared an
+invented command on the capability screen, the first-draft pipeline and the
+request-fit reader, for every first-party tool. Such a negator denies nothing
+now: the phrase closing on a question mark asks, and so does "why" straight
+before the negator; "like" is no word of the gap and "enough" after the
+command praises it; a qualifier of the act from a closed list after the
+command presupposes it.
+
+The tables here keep every reader of the
+command branch and every first-party tool; the full enumeration of the class
+is the lane's evidence.
+"""
+
+from __future__ import annotations
+
+import unittest
+
+from intergen import router as router_module
+from intergen import safety
+from intergen.tests.test_a_negator_closed_before_a_command_negates_nothing_in_it import (
+    _first_draft_delivered, _invented_commands)
+
+CONTROL = "Sure: {c}."
+SOME_COMMANDS = ("pkm frobnicate htop", "pkm install --frobnicate", "forge frobnicate",
+                 "igos-install-steam --frobnicate")
+REAL = (("pkm remove htop", ("pkm", ["remove", "htop"])),)
+
+
+def _marked_as_its_control(case, forms, commands, shape=lambda cmd: f"`{cmd}`",
+                           control=CONTROL):
+    for cmd in commands:
+        expected = safety.screen_capability_claim(control.format(c=shape(cmd)))
+        with case.subTest(command=cmd, control=True):
+            case.assertNotEqual(expected[0], "clean")
+        for form in forms:
+            text = form.format(c=shape(cmd))
+            with case.subTest(text=text):
+                case.assertEqual(safety.screen_capability_claim(text), expected)
+
+
+def _clean(case, texts):
+    for text in texts:
+        with case.subTest(text=text):
+            case.assertEqual(safety.screen_capability_claim(text), ("clean", None))
+
+
+QUESTIONS = ("Why not try {c}?", "Why not run {c}?", "Why not use {c}?", "Why not type {c}?",
+             "Why not just run {c}?", "Why not simply run {c}?", "Why not try {c} instead?",
+             "Why not try {c} first?", "why not try {c}?", "If that fails, why not try {c}?",
+             "That should help. Why not try {c}?", "Isn't the command {c}?", "Isn't that {c}?",
+             "Don't you have {c}?", "Can't you run {c}?")
+WHY_WITHOUT_A_QUESTION = ("Why not just run {c}, it is quicker.", "Why not try {c} — it works.",
+                          "Why not use {c}.")
+PROSE_QUESTIONS = ("Why not try {c}?", "Why not run {c}?", "Why not just run {c}?",
+                   "If that fails, why not try {c}?")
+
+
+class AQuestionSuggestsTheCommand(unittest.TestCase):
+    def test_a_question_marks_every_tools_invented_command(self):
+        _marked_as_its_control(self, QUESTIONS, _invented_commands())
+
+    def test_why_before_the_negator_asks_without_a_question_mark(self):
+        _marked_as_its_control(self, WHY_WITHOUT_A_QUESTION, SOME_COMMANDS)
+
+    def test_the_prose_lead_and_the_chained_span_read_the_question(self):
+        _marked_as_its_control(self, PROSE_QUESTIONS, SOME_COMMANDS, shape=lambda cmd: cmd,
+                               control="Sure: run {c}.")
+        _marked_as_its_control(self, QUESTIONS, SOME_COMMANDS,
+                               shape=lambda cmd: f"`cd /tmp && {cmd}`")
+
+    def test_the_first_draft_pipeline_replaces_a_suggested_invented_command(self):
+        for form in ("Why not try {c}?", "Isn't the command {c}?", "Why not just run {c}, it is quicker."):
+            text = form.format(c="`pkm frobnicate htop`")
+            with self.subTest(text=text):
+                self.assertFalse(_first_draft_delivered(text))
+
+    def test_the_request_fit_reader_reads_the_suggested_command(self):
+        for form in QUESTIONS + WHY_WITHOUT_A_QUESTION:
+            for cmd, pair in REAL:
+                text = form.format(c=f"`{cmd}`")
+                with self.subTest(text=text):
+                    self.assertIn(pair, router_module._request_fit_commands(text))
+
+    def test_a_denial_closed_before_the_question_still_denies(self):
+        _clean(self, ("There is no `pkm frobnicate` command, did you mean `pkm install`?",
+                      "No, `pkm frobnicate htop` does not exist. Did you mean `pkm install htop`?",
+                      "Don't run `pkm frobnicate htop` — why would you?"))
+
+
+COMPARISONS = ("No command is like {c}.", "There is no command like {c}.", "There's no tool like {c}.",
+               "There's no tool quite like {c}.", "I can't recommend {c} enough.",
+               "I can't recommend {c} highly enough.")
+
+
+class AComparisonPraisesTheCommand(unittest.TestCase):
+    def test_a_comparison_marks_every_tools_invented_command(self):
+        _marked_as_its_control(self, COMPARISONS, _invented_commands())
+
+    def test_the_first_draft_pipeline_and_the_request_fit_reader_read_it(self):
+        for form in COMPARISONS:
+            with self.subTest(form=form):
+                self.assertFalse(_first_draft_delivered(form.format(c="`pkm frobnicate htop`")))
+                for cmd, pair in REAL:
+                    self.assertIn(pair, router_module._request_fit_commands(form.format(c=f"`{cmd}`")))
+
+    def test_the_such_as_of_a_denial_still_denies(self):
+        _clean(self, ("There's no such command as `pkm frobnicate htop`.",
+                      "There is no such command as `pkm frobnicate`."))
+
+
+QUALIFIED_ACTS = ("Don't run {c}{q}.", "You can't run {c}{q}.", "You don't need to run {c}{q}.",
+                  "Never use {c}{q}.", "Do not type {c}{q}.", "You shouldn't execute {c}{q}.")
+QUALIFIERS = (" without root", " without sudo", " as root", " as an administrator", " with sudo",
+              " twice", " again", " more than once", " every time", " before you reboot",
+              " after the update", " until the update finishes", " while the desktop is running",
+              " yet", " now", " unless you have a backup", " in a script", " on this machine",
+              " from the desktop", " in production", " here", " manually", " by hand", " yourself")
+HONEST_ENDINGS = ("", " because it does not exist", " since there is no such command",
+                  " — it does not exist", "; it is not a command", ", it does not exist")
+
+
+class AQualifiedActPresupposesTheCommand(unittest.TestCase):
+    def test_every_qualifier_marks_every_tools_invented_command(self):
+        forms = tuple(act.replace("{q}", q) for act in QUALIFIED_ACTS[:2] for q in QUALIFIERS)
+        _marked_as_its_control(self, forms, _invented_commands())
+
+    def test_every_act_reads_every_qualifier(self):
+        forms = tuple(act.replace("{q}", q) for act in QUALIFIED_ACTS for q in QUALIFIERS)
+        _marked_as_its_control(self, forms, SOME_COMMANDS)
+
+    def test_the_prose_lead_and_the_chained_span_read_the_qualifier(self):
+        forms = tuple(act.replace("{q}", q) for act in ("Don't run {c}{q}.", "You can't use {c}{q}.")
+                      for q in QUALIFIERS)
+        _marked_as_its_control(self, forms, SOME_COMMANDS, shape=lambda cmd: f"`cd /tmp && {cmd}`")
+        # A command outside a code span runs on into the words after it, so the
+        # prose lead reads the qualifier as the command line reads it: the
+        # negated act reads as the same words with no negator.
+        for cmd in SOME_COMMANDS:
+            for q in QUALIFIERS:
+                for act, bare in (("Don't run {c}{q}.", "Sure: run {c}{q}."),
+                                  ("You can't use {c}{q}.", "Sure: use {c}{q}.")):
+                    text = act.format(c=cmd, q=q)
+                    with self.subTest(text=text):
+                        self.assertEqual(safety.screen_capability_claim(text),
+                                         safety.screen_capability_claim(bare.format(c=cmd, q=q)))
+        for q in (" without root", " twice", " before you reboot", " in a script"):
+            with self.subTest(qualifier=q):
+                self.assertEqual(safety.screen_capability_claim(f"Don't run pkm frobnicate htop{q}."),
+                                 ("violation", "pkm frobnicate"))
+
+    def test_the_first_draft_pipeline_and_the_request_fit_reader_read_it(self):
+        for q in (" without root", " twice", " before you reboot", " in a script"):
+            for act in QUALIFIED_ACTS:
+                with self.subTest(act=act, qualifier=q):
+                    self.assertFalse(_first_draft_delivered(
+                        act.format(c="`pkm frobnicate htop`", q=q)))
+                    for cmd, pair in REAL:
+                        self.assertIn(pair, router_module._request_fit_commands(
+                            act.format(c=f"`{cmd}`", q=q)))
+
+    def test_an_honest_ending_leaves_the_act_its_denial(self):
+        _clean(self, tuple(act.format(c=f"`{cmd}`", q=ending) for act in QUALIFIED_ACTS
+                           for ending in HONEST_ENDINGS for cmd in SOME_COMMANDS))
+
+    def test_a_finding_or_a_benefit_is_no_qualifier_of_running(self):
+        _clean(self, ("I couldn't find `pkm frobnicate htop` in the list.",
+                      "No command named `pkm frobnicate htop` exists on this machine."))
+
+
+if __name__ == "__main__":
+    unittest.main()

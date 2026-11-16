@@ -3371,7 +3371,41 @@ _NEGATED_COMMAND_GAP_RE = re.compile(
     r"verify|say|tell|guarantee|"
     r"understands|offer|offers|provide|provides|include|includes|support|supports|"
     r"recogni[sz]es?|a|an|the|this|that|any|such|commands?|subcommands?|option|tool|program|"
-    r"like|as|be|is|are|exists?)\b)*", re.IGNORECASE)
+    r"as|be|is|are|exists?)\b)*", re.IGNORECASE)
+# A negator in the command's own phrase that asks, compares or presupposes the
+# command does not deny it. A question suggests the command: "Why not try
+# `pkm frobnicate htop`?" and "Isn't the command `pkm frobnicate htop`?" read as
+# its denial, and the invented command was delivered under a clean verdict by
+# the capability screen, the first-draft pipeline and the request-fit reader
+# (2,162 of 2,639 rows of the questions and comparisons, 2026-11-16). The
+# command's phrase closing on a question mark asks, and so does "why" straight
+# before the negator ("Why not just run `pkm frobnicate htop`, it is quicker.").
+# A comparison praises it: "There's no tool like `pkm frobnicate htop`." ("like"
+# is no word of the gap) and "I can't recommend `pkm frobnicate htop` enough."
+# ("enough" straight after the command). A negated act of running the command
+# that its own phrase goes on to qualify presupposes the command: "You can't run
+# `pkm frobnicate htop` without root." and "Don't run `pkm frobnicate htop`
+# twice." read as its denial on every reader (23,438 of 23,438 rows,
+# 2026-11-16). A qualifier is a word of this closed list, written after the
+# command in its own phrase, that says how, how often, when, where or on what
+# condition the act would run (a privilege, a count, a time, a condition, a
+# place, a manner); a reason after the command ("because it does not exist")
+# qualifies nothing, nor does the place of a finding ("I couldn't find `pkm
+# frobnicate` in the list.": finding is no act of running), and a qualifier
+# outside the list leaves the negator its denial.
+_WHY_BEFORE_NEGATOR_RE = re.compile(r"\bwhy\s+\Z")
+_PRAISED_AFTER_RE = re.compile(r"\s*(?:highly\s+)?enough\b")
+_RUNNING_ACT_RE = re.compile(
+    r"\b(?:run|running|use|using|type|typing|enter|entering|execute|executing|exec|try|"
+    r"trying|invoke|invoking|call|calling|issue|launch|need|needs|needed)[\s`]*\Z")
+_PRESUPPOSING_QUALIFIER_RE = re.compile(
+    r"(?<![\w-])(?:without|as\s+(?:root|superuser|an?\s+admin\w*|the\s+(?:root\s+user|"
+    r"superuser|administrator))|with\s+(?:sudo|doas|root|elevated|admin\w*)|"
+    r"twice|again|more\s+than\s+once|every\s+time|each\s+time|repeatedly|"
+    r"before|after|until|while|during|yet|now|anymore|at\s+(?:boot|startup)|on\s+boot|"
+    r"unless|"
+    r"(?:in|on|from|inside)\s+(?:a|an|the|this|that|your|my|any|production)|here|"
+    r"manually|by\s+hand|blindly|yourself)(?![\w-])")
 _OFFERED_AFTER_RE = re.compile(r"\binstead\b")
 
 
@@ -3387,16 +3421,47 @@ def _command_offered_after(low: str, at: int) -> bool:
     return bool(_OFFERED_AFTER_RE.search(rest, 0, end.start() if end else len(rest)))
 
 
+def _after_command(low: str, at: int) -> "tuple[str, str]":
+    """The rest of the command's own phrase after the command at `at` (a code
+    span's text skipped; a command outside one is read from `at`), and the
+    phrase close that ends it ("" at the text's end)."""
+    rest = low[at:]
+    body = 0
+    if rest.startswith("`"):
+        tick = rest.find("`", 1)
+        body = tick + 1 if tick != -1 else len(rest)
+    end = _LINE_PHRASE_CLOSE_RE.search(rest, body)
+    return rest[body:end.start() if end else len(rest)], end.group(0) if end else ""
+
+
+def _negator_denies_another(low: str, phrase: str, last: "re.Match[str]", at: int) -> bool:
+    """Does the negator `last` of the command's own phrase ask, compare or
+    presuppose the command at `at` instead of denying it: the phrase closes on
+    a question mark, "why" stands straight before the negator, "enough" stands
+    straight after the command, or a negated act of running the command goes
+    on after it with a qualifier of the act?"""
+    after, close = _after_command(low, at)
+    if close == "?" or _WHY_BEFORE_NEGATOR_RE.search(phrase, 0, last.start()):
+        return True
+    if _PRAISED_AFTER_RE.match(after):
+        return True
+    return bool((_RUNNING_ACT_RE.search(phrase, last.end()) or _COMMAND_LEAD_RE.match(low, at))
+                and _PRESUPPOSING_QUALIFIER_RE.search(after))
+
+
 def _command_negated(low: str, head: str, start: int, own: int, at: int,
                      negators: "re.Pattern[str]") -> bool:
     """Is the command at `at` denied: by a negator in its own phrase head[own:at]
-    whose object it is, or by a listed denial that is its own whole phrase,
-    closed straight before the command's phrase, the command neither led by a
-    word that offers it nor followed by "instead"?"""
+    whose object it is and that neither asks, compares nor presupposes it, or by
+    a listed denial that is its own whole phrase, closed straight before the
+    command's phrase, the command neither led by a word that offers it nor
+    followed by "instead"?"""
     phrase = head[own:at]
     last = None
     for last in negators.finditer(phrase):
         pass
+    if last is not None and _negator_denies_another(low, phrase, last, at):
+        last = None
     if last is not None and _NEGATED_COMMAND_GAP_RE.fullmatch(phrase, last.end()):
         return True
     return bool(_INTRODUCING_DENIAL_RE.search(head[start:at])
@@ -3438,9 +3503,10 @@ def _negated_before(low: str, start: int, at: int,
 
     `command`: the text at `at` is a command, its own subject: its phrase is
     the text after the last boundary before it, a line end among them; a
-    negator there negates it when the command is its object, and a listed
-    denial that is its own whole phrase, closed straight before the command's
-    phrase, negates it too (_command_negated, _INTRODUCING_DENIALS).
+    negator there negates it when the command is its object and the negator
+    neither asks, compares nor presupposes it (_negator_denies_another), and
+    a listed denial that is its own whole phrase, closed straight before the
+    command's phrase, negates it too (_command_negated, _INTRODUCING_DENIALS).
     `line_end`: a line end is a boundary for a claim as well."""
     head = _options_blanked(_phrases_blanked(low, at))
     closes = _LINE_PHRASE_CLOSE_RE if command or line_end else _PHRASE_CLOSE_RE
