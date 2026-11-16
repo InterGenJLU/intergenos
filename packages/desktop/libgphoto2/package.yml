@@ -10,6 +10,11 @@ install_func: do_install
 source:
 - url: https://github.com/gphoto/libgphoto2/releases/download/v${version}/libgphoto2-${version}.tar.gz
   sha256: fc994b550dfba6575ce0495c7246b36fff0d24e1bb2a0feb835f4da77b2ffc6b
+patches:
+- file: libgphoto2-2.5.33-upstream-6a3393dd.patch
+  sha256: 3f8dac0fed557f2b1072f6e66374482c6b164a73ffaddc2551ba00abe9e33d1b
+- file: libgphoto2-2.5.33-upstream-30bf7ace.patch
+  sha256: 57bae14df4c36b8b2669cbad54aeaf502578c0ae6f749b2adad99e209802695f
 dependencies:
   build: []
   host: []
