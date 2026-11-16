@@ -456,6 +456,7 @@ class InterGenDaemon(InterGenDBusInterface):
         if not isinstance(budget, (int, float)):
             budget = 300
         clock = turn_work.TurnBudget(work, budget)
+        work.configure_waits(stop, clock)
         finished = threading.Event()
 
         def await_budget() -> None:
@@ -573,10 +574,17 @@ class InterGenDaemon(InterGenDBusInterface):
             from intergen.local_budget import response_window
             with self._serving_turn(), glass.turn(_gturn, "dbus"), response_window():
                 glass.emit("route", "turn_start", detail={"user_msg": message})
-                result = self._router.route(
-                    message,
-                    conversation=self._conversation,
-                    review_callback=review_cb)
+                from intergen.turn_wait import WaitEnded
+                from intergen.interfaces.types import RouteResult
+                ended_wait = None
+                try:
+                    result = self._router.route(
+                        message,
+                        conversation=self._conversation,
+                        review_callback=review_cb)
+                except WaitEnded as failure:
+                    ended_wait = failure
+                    result = RouteResult(text=failure.text, source="timeout", handled=True)
                 # Deterministic identity guard (last mile): InterGen is the
                 # assistant, never the OS. A 2B occasionally slips "I am
                 # InterGenOS" on ambiguous input despite the positive-framed
@@ -637,7 +645,7 @@ class InterGenDaemon(InterGenDBusInterface):
                 # its recorded result stays on the reply.
                 reason = stop.finish()
                 if reason:
-                    response_text = stop.text
+                    response_text = ended_wait.text if ended_wait is not None else stop.text
                     result.source = reason
                     result.handled = True
                     _link = AnswerLinkage(kind="code", renderer=reason)

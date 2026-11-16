@@ -1,0 +1,245 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""Owner closure, late values, resource release, and finite worker occupancy."""
+import ast
+import contextlib
+import http.server
+import json
+import os
+from pathlib import Path
+import sys
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from intergen import glass, turn_wait, turn_work
+from intergen.interfaces.provenance import Provenance
+from intergen.interfaces.types import Message, MessageRole, ToolCall, ToolResult
+from intergen.llama_manager import LlamaManager
+from intergen.llm import LLMRouter, TurnStop, bind_turn_stop, unbind_turn_stop
+from intergen.tests.fake_model_server import FakeModelServer
+from intergen.tool_registry import ToolRegistry, CallOrigin
+from intergen.tools.read_file import ReadFileTool
+
+pytestmark = pytest.mark.reaches_a_server_it_starts_itself
+
+
+@contextlib.contextmanager
+def owner(seconds=0.05, grace=0.01):
+    stop = TurnStop()
+    work = turn_work.TurnWork()
+    work.configure_waits(stop, turn_work.TurnBudget(work, seconds), grace)
+    wt, st = turn_work.bind(work), bind_turn_stop(stop)
+    try:
+        yield work
+    finally:
+        stop.set()
+        unbind_turn_stop(st)
+        turn_work.unbind(wt)
+
+
+def settled(predicate, seconds=3):
+    end = time.monotonic() + seconds
+    while not predicate() and time.monotonic() < end:
+        time.sleep(0.005)
+    assert predicate()
+
+
+def test_late_tool_result_reaches_neither_cache_nor_picture_admission(tmp_path, monkeypatch):
+    release = threading.Event()
+    events = []
+    monkeypatch.setattr(glass, 'emit', lambda phase, event, **kw: events.append((event, kw)))
+    registry = ToolRegistry()
+
+    class Tool(ReadFileTool):
+        def run_bound_s(self, arguments):
+            return None
+
+        def execute(self, arguments):
+            assert release.wait(3)
+            return ToolResult(call_id='', name='read_file', content='late private fixture',
+                              success=True, image_data='late image fixture')
+
+    registry.register(Tool())
+    admissions = []
+    monkeypatch.setattr(registry, '_gate_tool_picture', lambda *a: admissions.append(a))
+    arguments = {'path': str(tmp_path / 'owned')}
+    call = ToolCall(name='read_file', arguments=arguments, call_id='owned',
+                    source_of_request=Provenance.USER_DIRECT)
+    try:
+        with owner(), pytest.raises(turn_wait.WaitEnded):
+            registry.execute(call, origin=CallOrigin.CODE)
+        assert registry._cache.get('read_file', arguments, os.getuid()) is None
+    finally:
+        release.set()
+    settled(lambda: turn_wait.worker_counts()['active'] == 0)
+    assert registry._cache.get('read_file', arguments, os.getuid()) is None
+    assert admissions == []
+    discards = [detail for event, detail in events if event == 'late_result_discarded']
+    assert len(discards) == 1
+    assert 'private fixture' not in json.dumps(discards)
+
+
+def test_abandoned_workers_fill_the_cap_and_refuse_a_new_dispatch():
+    release = threading.Event()
+    called = []
+    try:
+        for _ in range(turn_wait.MAX_WORKERS):
+            with owner(0.02), pytest.raises(turn_wait.WaitEnded):
+                turn_wait.run(release.wait, 3, label='owned hold')
+        assert turn_wait.worker_counts() == {'active': 4, 'abandoned': 4, 'limit': 4}
+        with owner(), pytest.raises(turn_wait.WaitEnded) as ended:
+            turn_wait.run(lambda: called.append(True), label='new call')
+        assert ended.value.capacity and called == []
+    finally:
+        release.set()
+    settled(lambda: turn_wait.worker_counts()['active'] == 0)
+    with owner():
+        assert turn_wait.run(lambda: 'available again', label='next call') == 'available again'
+
+
+def test_a_declared_part_uses_its_bound_and_grace():
+    with owner(0.01, grace=0.02):
+        with turn_work.under_way('owned part', 0.08):
+            assert turn_wait.run(lambda: (time.sleep(0.04), 'done')[1], label='part') == 'done'
+
+
+def test_readiness_has_an_explicit_timeout_outcome():
+    manager = LlamaManager()
+    with owner(0.03), pytest.raises(turn_wait.WaitEnded, match='Embedding readiness'):
+        manager._await_ready(2)
+    with owner(1):
+        assert manager._await_ready(0.01) is False
+
+
+class HeldReply:
+    def __init__(self, value):
+        self.release = threading.Event()
+        self.closed = threading.Event()
+        self.value = value
+
+    def read(self, *args):
+        assert self.release.wait(3)
+        return self.value
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return self.read()
+
+    def close(self):
+        self.closed.set()
+
+
+def hold_first_open(monkeypatch, held):
+    original = turn_wait._Transport.open
+    count = []
+
+    def open_(transport, request, timeout):
+        count.append(request.full_url)
+        if len(count) == 1:
+            with transport._lock:
+                transport._response = held
+            return held
+        return original(transport, request, timeout)
+
+    monkeypatch.setattr(turn_wait._Transport, 'open', open_)
+    return count
+
+
+def test_model_slot_is_released_while_the_abandoned_read_is_still_open(monkeypatch):
+    held = HeldReply(b'data: late private result\n')
+    hold_first_open(monkeypatch, held)
+    ask = [Message(role=MessageRole.USER, content='Describe a quiet river.')]
+    try:
+        with FakeModelServer() as peer:
+            model = LLMRouter({'endpoint': peer.endpoint, 'request_timeout': 5})
+            with owner(), pytest.raises(turn_wait.WaitEnded):
+                list(model.stream(ask))
+            assert not held.closed.is_set() and not held.release.is_set()
+            assert model._model_slot.acquire(blocking=False)
+            model._model_slot.release()
+            with owner(2):
+                assert list(model.stream(ask))
+            assert len(peer.snapshot()['requests']) == 1
+            notes = (model._last_prompt_tokens, model._last_completion_tokens)
+            held.release.set()
+            settled(held.closed.is_set)
+            assert notes == (model._last_prompt_tokens, model._last_completion_tokens)
+    finally:
+        held.release.set()
+    settled(lambda: turn_wait.worker_counts()['active'] == 0)
+
+
+def test_embedding_slot_and_next_request_survive_an_abandoned_read(monkeypatch):
+    held = HeldReply(b'{"data":[{"embedding":[99.0],"index":0}]}')
+    hold_first_open(monkeypatch, held)
+    requests = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+            data = b'{"data":[{"embedding":[1.0],"index":0}]}'
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    peer = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    serving = threading.Thread(target=peer.serve_forever)
+    serving.start()
+    manager = LlamaManager()
+    manager._config = SimpleNamespace(port=peer.server_port, context_size=2048)
+    manager._process = SimpleNamespace(poll=lambda: None)
+    manager._ready.set()
+    try:
+        with owner(), pytest.raises(turn_wait.WaitEnded):
+            manager.embed(['first'])
+        assert manager.embedding_slot_free and not held.closed.is_set()
+        with owner(2):
+            assert manager.embed(['next']) == [[1.0]]
+        assert requests == [{'input': ['next'], 'model': 'embedding'}]
+        held.release.set()
+        settled(held.closed.is_set)
+        assert manager.embedding_slot_free
+    finally:
+        held.release.set()
+        peer.shutdown()
+        peer.server_close()
+        serving.join(3)
+    settled(lambda: turn_wait.worker_counts()['active'] == 0)
+
+
+def test_process_client_is_closed_and_its_existing_cleanup_runs_once(tmp_path):
+    marker = tmp_path / 'started'
+    cleaned = threading.Event()
+    command = [sys.executable, '-c',
+               'import pathlib,time;pathlib.Path(__import__("sys").argv[1]).write_text("once");time.sleep(30)',
+               str(marker)]
+    with owner(0.15), pytest.raises(turn_wait.WaitEnded):
+        turn_wait.run_process(command, timeout=25, label='owned process', cleanup=cleaned.set)
+    settled(cleaned.is_set)
+    assert marker.read_text() == 'once'
+    settled(lambda: turn_wait.worker_counts()['active'] == 0)
+
+
+def test_worker_module_has_no_application_state_imports():
+    banned = {'router', 'conversation', 'memory', 'cache', 'tool_cache', 'tool_registry'}
+
+    def forbidden(source):
+        names = []
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                names.extend(alias.name for alias in node.names)
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    names.append(node.module)
+        return {part for name in names for part in name.split('.')} & banned
+
+    assert forbidden('from intergen import router') == {'router'}
+    assert forbidden(Path(turn_wait.__file__).read_text()) == set()

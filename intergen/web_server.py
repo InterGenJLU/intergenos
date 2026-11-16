@@ -54,6 +54,7 @@ import aiohttp
 from aiohttp import WSCloseCode, WSMsgType, web
 
 from intergen import glass, image_ingress, safety, turn_work
+from intergen.turn_wait import WaitEnded
 from intergen.governance import GovernanceEngine
 from intergen.private_state import config_dir_path
 from intergen.llm import (
@@ -1574,7 +1575,7 @@ class WebServer:
                                     turn_id: str, stop: TurnStop,
                                     tool_results=()) -> None:
         reason = stop.finish()
-        text = stop.text
+        text = (ctx.turn_work.wait_text if ctx.turn_work is not None else "") or stop.text
         self._router._append_history(data.get("content", ""), text,
                                      state=ctx.conversation)
         self._record_memory_turn(ctx, text, tool_results)
@@ -1633,6 +1634,7 @@ class WebServer:
         if not isinstance(budget, (int, float)):
             budget = 300
         budget_clock = turn_work.TurnBudget(ctx.turn_work, budget)
+        ctx.turn_work.configure_waits(_turn_stop, budget_clock, _WORK_GRACE_S)
 
         def check_budget() -> None:
             nonlocal deadline
@@ -1669,6 +1671,24 @@ class WebServer:
                 })
                 try:
                     await self._handle_client_message(ctx, data)
+                except WaitEnded as ended:
+                    # The route/native owner has unwound before terminal delivery.
+                    reason = _turn_stop.finish() or "timeout"
+                    self._router._append_history(data.get("content", ""), ended.text,
+                                                 state=ctx.conversation)
+                    self._record_memory_turn(ctx, ended.text, ended.tool_results)
+                    await ctx.ws.send_json({"type": "stream_end", "turn_id": _gturn,
+                                            "full_response": ended.text, "source": reason,
+                                            "used_llm": ctx.turn_used_llm,
+                                            "replaced_streamed_text": True,
+                                            "replacement_reason": "The operation did not finish."})
+                    glass.emit("delivery", reason, detail={"text": ended.text,
+                               "iface": "web", "tool_count": len(ended.tool_results)})
+                    glass.emit("delivery", "final", detail={"iface": "web",
+                               "text": ended.text, "source": reason,
+                               "answer_linkage": AnswerLinkage(
+                                   kind="code", renderer=reason).as_detail()})
+                    await self._persist_and_list(ctx)
                 except TurnStopped as stopped:
                     await self._deliver_stopped_turn(
                         ctx, data, _gturn, _turn_stop, stopped.tool_results)
@@ -1771,6 +1791,8 @@ class WebServer:
                 {route_future}, timeout=_ROUTE_DEADLINE_TICK_S)
             if done:
                 return route_future.result()
+            if ctx.turn_work is not None and ctx.turn_work.owns_wait_closure():
+                continue
             if ctx.open_gates:
                 continue  # a card is on screen; the person's time is not ours
             mark = ctx.turn_work.current() if ctx.turn_work is not None else None
@@ -2012,6 +2034,9 @@ class WebServer:
             # joined to the turn that caused it. Bind the context here and run
             # the callable through it (REC-17).
             _route_ctx = glass.bind_context()
+            if ctx.turn_work is not None:
+                _route_ctx.run(turn_work.bind_wait_budget, turn_work.TurnBudget(
+                    ctx.turn_work, max(0.0, SERVER_ROUTE_DEADLINE_S - _charged)))
             _route_conversation = ctx.conversation
             # The person's word for a web search on this turn is the router's
             # reading, held per thread, so it is read in the route worker's own
@@ -3382,6 +3407,8 @@ class WebServer:
                 _stream_finish.append(
                     getattr(self._llm, "_last_finish_reason", None))
                 loop.call_soon_threadsafe(queue.put_nowait, _SENTINEL)
+            except WaitEnded as ended:
+                loop.call_soon_threadsafe(queue.put_nowait, ended)
             except Exception as exc:
                 loop.call_soon_threadsafe(
                     queue.put_nowait,
@@ -3413,6 +3440,9 @@ class WebServer:
             )
             if turn_ended():
                 raise TurnStopped(tool_results)
+        except WaitEnded as ended:
+            ended.tool_results = tuple(tool_results)
+            raise
         except ModelBusy as exc:
             if turn_ended():
                 raise TurnStopped(tool_results)
@@ -4354,6 +4384,8 @@ class WebServer:
         while True:
             item = await queue.get()
 
+            if isinstance(item, WaitEnded):
+                raise item
             if turn_ended():
                 raise TurnStopped(tool_results)
 
@@ -4490,11 +4522,9 @@ class WebServer:
                             search_ask=search_ask,
                         ),
                     )
-                    try:
-                        tr = await asyncio.wait_for(
-                            asyncio.shield(exec_future),
-                            timeout=_SLOW_TOOL_THRESHOLD_S)
-                    except asyncio.TimeoutError:
+                    done, _pending = await asyncio.wait(
+                        {exec_future}, timeout=_SLOW_TOOL_THRESHOLD_S)
+                    if not done:
                         # Crossed the slow lane — reassure (hop-2) and keep the
                         # thinking pill alive, then wait for the real result.
                         if self._filler.available:
@@ -4507,7 +4537,7 @@ class WebServer:
                                     item.name, _args.get("action"),
                                     _args.get("service")),
                             })
-                        tr = await exec_future
+                    tr = await exec_future
                     ctx.conversation.record_execution(tr, item)
                 else:
                     # No registry: nothing ran, so it is told so below, never

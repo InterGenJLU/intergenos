@@ -1901,11 +1901,13 @@ class LlamaManager(LlamaManagerInterface):
 
     def _await_ready(self, budget: float) -> bool:
         """Wait up to ``budget`` seconds for readiness. Never longer."""
+        from intergen import turn_wait
+        turn_wait.check("Embedding readiness")
         if self._ready.is_set():
             return True
         if budget <= 0:
             return False
-        return self._ready.wait(timeout=budget)
+        return turn_wait.wait_event(self._ready, budget, label="Embedding readiness")
 
     def wait_until_ready(self, timeout: float | None = None) -> bool:
         """Block until this server is ready, or the timeout passes.
@@ -1927,7 +1929,9 @@ class LlamaManager(LlamaManagerInterface):
             headers={"Content-Type": "application/json"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            from intergen import turn_wait
+            with turn_wait.open_http(req, timeout=timeout,
+                                     label="Embedding " + path) as resp:
                 return json.loads(resp.read())
         except Exception as e:  # noqa: BLE001 — degrade, never crash a caller
             log.debug("%s request failed: %s", path, e)
@@ -2139,7 +2143,8 @@ class LlamaManager(LlamaManagerInterface):
             headers={"Content-Type": "application/json"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            from intergen import turn_wait
+            with turn_wait.open_http(req, timeout=timeout, label="Embedding request") as resp:
                 data = json.loads(resp.read())
         except Exception as e:  # noqa: BLE001 — network/parse; degrade, don't crash
             # A request that died inside a planned teardown is reported at

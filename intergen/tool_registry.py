@@ -2605,7 +2605,11 @@ class ToolRegistry:
                         _uid = os.getuid()
                         result = self._cache.get(tool_name, arguments, _uid)
                         if result is None:
-                            result = tool.execute(arguments)
+                            from intergen import turn_wait
+                            from copy import deepcopy
+                            result = turn_wait.run(
+                                tool.execute, deepcopy(arguments),
+                                label=tool_name, may_complete=True)
                             self._cache.put(tool_name, arguments, _uid, result)
                     # THE CALL'S ID ON ITS RESULT. A tool is handed the arguments,
                     # never the call, so every built-in tool builds its result with
@@ -2954,9 +2958,11 @@ class ToolRegistry:
             logger.error("write_file not started: %s", exc)
             return not_made(str(exc))
         try:
-            completed = subprocess.run(
-                launch, input=json.dumps(request), capture_output=True,
-                text=True, check=False,
+            from functools import partial
+            from intergen import turn_wait
+            completed = turn_wait.run_process(
+                launch, input=json.dumps(request), label=tool_name,
+                cleanup=partial(tool_process.stop_unit, unit),
                 timeout=(self._PERSON_WRITE_SECONDS
                          + tool_process.CLIENT_GRACE_SECONDS))
         except subprocess.TimeoutExpired:
@@ -3205,6 +3211,7 @@ class ToolRegistry:
             "pkexec", _PKEXEC_RUNNER_PATH, tool_name, request_id,
         ]
 
+        from intergen import turn_wait
         leave_request = False
         try:
             # The unit meets the gate every tool's service meets: a drop-in or
@@ -3232,10 +3239,15 @@ class ToolRegistry:
                     refusal=words,
                 )
             try:
-                completed = subprocess.run(
-                    argv, capture_output=True, text=True, check=False,
+                completed = turn_wait.run_process(
+                    argv, label=tool_name,
                     timeout=_DISPATCH_WAIT_MAX_SECONDS,
                 )
+            except turn_wait.WaitEnded:
+                # The unit can still consume its request and finish. Its
+                # existing request and ledger remain the record of this act.
+                leave_request = True
+                raise
             except subprocess.TimeoutExpired:
                 # LEAVE THE REQUEST. Every other failure here means the runner
                 # never got there, so removing it is this side's half of the
