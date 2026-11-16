@@ -13,8 +13,7 @@ configure() {
     # Codec enablement (post-burn sweep, decided "we NEED these codecs").
     # libheif's CMakeLists.txt gates each codec's find_package() behind a
     # WITH_<codec> option. For DAV1D / SvtEnc / JPEG / OpenJPEG those options
-    # default OFF (upstream plugin_option defaultEnabled=OFF at CMakeLists.txt
-    # :214,237,251-252,259-260) — unlike the core codecs libde265/x265/x264/aom
+    # default OFF in the source — unlike the core codecs libde265/x265/x264/aom
     # which default ON. With the options unset, find_package() was never even
     # invoked for these four despite them being declared build deps that ship
     # their .pc / CMake-config correctly, so the configure summary printed them
