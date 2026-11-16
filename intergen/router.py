@@ -7412,7 +7412,12 @@ class ConversationRouter(RouterInterface):
                                        citation=_citation, passage=_passage))
             with get_tracer().span("router.llm_tools", kind="llm") as _llm_span, \
                     glass.calling("llm_tools"):
-                result = self._try_llm_tools(user_input)
+                # The model is handed the turn as typed, the text the panel's
+                # stream hands its model: the reply's tail when one was routed
+                # (published above), else the turn's own text.
+                result = self._try_llm_tools(
+                    user_input, question=(getattr(self, "_effective_input", None)
+                                          or self._turn_typed_text))
                 _llm_span.set_attribute("tool_calls", [tc.name for tc in result.tool_calls])
                 # Named without the substring "token": the trace record is
                 # redacted at as_record(), and its credential-key pattern
@@ -11760,8 +11765,13 @@ class ConversationRouter(RouterInterface):
                                                       user_input)
         return text.rstrip() + "\n\n" + cited if cited else text
 
-    def _try_llm_tools(self, user_input: str) -> RouteResult:
+    def _try_llm_tools(self, user_input: str, *,
+                       question: "str | None" = None) -> RouteResult:
         """P3: LLM decides which tool to call.
+
+        ``user_input`` is the text as Layer 0 made it, which serves matching and
+        grounding; the model is handed ``question``, the turn as typed, else
+        the run of the turn's text as typed that is ``user_input``'s words.
 
         DISPATCH LOCKDOWN GATE (the 2B): when dispatch is locked, the model is
         NEVER allowed to decide a tool/args. Return handled=False at the very
@@ -11819,7 +11829,17 @@ class ConversationRouter(RouterInterface):
                                        to="the route's own assembly"))
         glass.path_note("prompts", grounding=grounding,
                         grounding_from=grounding_kind)
-        messages = self._build_messages(user_input, grounding=grounding)
+        # THE QUESTION IS THE TEXT AS TYPED (2026-11-16). Layer 0 corrects
+        # words and collapses blanks in user_input; handed to the model as its
+        # question, a command or an operand the model proposed from it reached
+        # its tool as Layer 0 made it ('what is the output of printf "a   b"'
+        # ran printf "a b"). The model is handed the turn as typed (question),
+        # else the typed run of a clause (_text_as_typed). A text the turn does
+        # not hold as typed is handed as it stands, and the model's call is
+        # checked against the text as typed (_model_call_not_as_typed).
+        asked = question if question is not None else self._text_as_typed(user_input)
+        messages = self._build_messages(
+            asked if asked is not None else user_input, grounding=grounding)
         tool_schema_objs = self._tools.get_tool_schemas()
         if not tool_schema_objs:
             return RouteResult(handled=False)
@@ -11853,7 +11873,8 @@ class ConversationRouter(RouterInterface):
                         break
                     chunk = grounded
                     tool_calls.append(chunk)
-                    result = self._execute_the_models_call(chunk)
+                    result = self._execute_the_models_call(
+                        chunk, checked=asked is None)
                     tool_results.append(result)
                     # A call that ran nothing ends the dispatch, as it ends the web
                     # panel's: the reply below is that call's refusal, so a later
@@ -11976,7 +11997,8 @@ class ConversationRouter(RouterInterface):
                         fallbacks=fallbacks)
             except RegenerationCalledATool as handed:
                 tool_calls.append(handed.call)
-                tool_results.append(self._execute_the_models_call(handed.call))
+                tool_results.append(self._execute_the_models_call(
+                    handed.call, checked=asked is None))
                 # The text before the call is the draft a screen held, so it
                 # is never served in place of the result.
                 return self._answer_from_the_dispatch(
@@ -12015,8 +12037,13 @@ class ConversationRouter(RouterInterface):
 
         return RouteResult(handled=False)
 
-    def _execute_the_models_call(self, call: ToolCall) -> ToolResult:
+    def _execute_the_models_call(self, call: ToolCall, *,
+                                 checked: bool = False) -> ToolResult:
         """Dispatch a call the model made on the tool route and record it.
+
+        ``checked``: the model was handed a text that is not the turn's as
+        typed, so the call is first held to the text as typed
+        (_model_call_not_as_typed); a call it refuses is recorded and not made.
 
         D-008 dispatch — the LLM-emitted ToolCall carries source_of_request
         per RFC §5.3 (enforced at ToolCall construction). The registry routes
@@ -12024,6 +12051,10 @@ class ConversationRouter(RouterInterface):
         and per-conversation trust state. The model built this call, and a
         search in it runs only on the person's word for one. The stream's
         calls and a screen's regeneration's call meet this one gate."""
+        refused = self._model_call_not_as_typed(call) if checked else None
+        if refused is not None:
+            self._conv.record_execution(refused, call)
+            return refused
         result = self._tools.execute(
             call,
             ingress_tracker=self._conv.ingress_tracker,
@@ -12034,6 +12065,39 @@ class ConversationRouter(RouterInterface):
         )
         self._conv.record_execution(result, call)
         return result
+
+    def _model_call_not_as_typed(self, call: ToolCall) -> "ToolResult | None":
+        """THE CHECK ON A CALL THE MODEL MADE FROM A TEXT NOT TYPED: a string
+        the call carries that the turn's text as typed holds only as another
+        reading (Layer 0 corrected a word of it or collapsed its blanks) is not
+        handed to the tool. None to dispatch the call; else the call not made,
+        its refusal in words that say what was read and what was typed. A
+        string no run of the typed words reads is the model's own, and the
+        registry decides it as before."""
+        from intergen.semantic import typed_command_spans
+        typed = self._turn_typed_text
+        arguments = call.arguments if isinstance(call.arguments, dict) else {}
+        for key, value in (arguments.items() if typed is not None else ()):
+            if not isinstance(value, str) or not value.strip():
+                continue
+            spans = typed_command_spans(value, typed)
+            if not spans or value in spans:
+                continue
+            why = (f"that is not what you typed (`{next(iter(spans))}`)"
+                   if len(spans) == 1 else "your message has it typed more than one way")
+            words = (f"I read the {key} as `{value}`, and {why}. Ask for it "
+                     f"again exactly as you want it")
+            self._trail_note("dispatch", "rejected", tool=call.name,
+                             reason="not_as_typed")
+            glass.emit("decision", "dispatch_declined", detail={
+                "tool": call.name, "reason": "not_as_typed", "path": "llm_tools",
+                "key": key, "read": value, "typed": sorted(spans)})
+            return ToolResult(
+                call_id=call.call_id, name=call.name,
+                content="This was not done: " + words + ".",
+                success=False, executed=False, outcome="not_as_typed",
+                refusal=words)
+        return None
 
     def _answer_from_the_dispatch(self, user_input: str,
                                   messages: "list[Message]",
@@ -12079,7 +12143,11 @@ class ConversationRouter(RouterInterface):
             if is_search_hold(_tr):
                 get_tracer().current_span().set_attribute(
                     "search_held_offered", True)
-                response_text = self._offer_a_held_search(user_input)
+                # The question staged is the one the model was asked (the turn
+                # as typed, _try_llm_tools), not Layer 0's text.
+                response_text = self._offer_a_held_search(next(
+                    (m.content for m in reversed(messages)
+                     if m.role == MessageRole.USER), user_input))
                 self._append_history(user_input, response_text)
                 return RouteResult(
                     text=response_text,
@@ -14268,6 +14336,19 @@ class ConversationRouter(RouterInterface):
         if local is None:
             local = self._turn_typed = threading.local()
         return local
+
+    def _text_as_typed(self, text: str) -> "str | None":
+        """``text``, a text this turn routes as Layer 0 made it (a compound
+        clause, a reply's tail), as the person typed it: the one run of the
+        turn's text as typed that is ``text``'s words
+        (semantic.typed_command_spans). None when the turn holds no such run or
+        holds it two ways (a clause the decomposer composed, an earlier turn's
+        text), and on a thread that has routed no turn."""
+        from intergen.semantic import typed_command_spans
+        typed = self._turn_typed_text
+        spans = (typed_command_spans(text, typed)
+                 if typed is not None and text else frozenset())
+        return next(iter(spans)) if len(spans) == 1 else None
 
     def _typed_command(self, command: str, clause: str,
                        reader: "Callable[[str], str | None]") -> str:

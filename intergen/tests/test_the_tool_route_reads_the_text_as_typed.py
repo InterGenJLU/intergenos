@@ -1,0 +1,204 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""The model's tool route is handed the turn's text as typed, and a call it
+makes from any other text is checked against the text as typed.
+
+Layer 0 (SemanticMatcher._normalize_input) corrects words and collapses
+whitespace in the text every stage reads, and the tool route handed that text
+to the model as its question. On a lane that lets the model choose its own
+call (dispatch unlocked) the command the model proposed from it ran as Layer 0
+made it: 'what is the output of printf "a   b"' ran printf "a b", and a held
+search staged the corrected question. The route is now handed the turn's text
+as typed, the text the panel's stream hands its model, and a clause's question
+is the run of the typed text that is the clause's words. A text the turn does
+not hold as typed (a clause the decomposer composed) is handed as it stands,
+and the call the model makes from it is checked: a string it carries that the
+text as typed holds only as another reading is not handed to the tool, and the
+person is told what was read and what was typed. On the locked posture the
+model chooses no call, so nothing it was handed reaches a tool.
+
+The registry is real and its gates run; every tool's execute is replaced by a
+recorder, the review approves once, the model is a stand-in that copies the
+command from what it was handed (what a live model writes is not measured
+here), and no child process starts.
+"""
+import os
+import unittest
+from unittest import mock
+
+from intergen import howto
+from intergen.interfaces.provenance import Provenance
+from intergen.interfaces.types import HardwareTierLevel, ToolCall, ToolResult
+from intergen.intents import register_all_intents
+from intergen.llm import LLMRouter
+from intergen.router import ConversationRouter
+from intergen.semantic import SemanticMatcher
+from intergen.tool_registry import ToolRegistry
+
+FRAMES = ("try running {c}", "what is the output of {c}", "show me what {c} prints",
+          "{c}", "I need the output of `{c}`", "use the shell to run {c}",
+          "execute the command {c}", "run this command: {c}")
+COMMANDS = ('printf "a   b"', 'grep -c "x  y" notes.txt', "ls  -la", "echo dont stop")
+
+
+def _last_user(messages):
+    for message in reversed(messages):
+        role = getattr(getattr(message, "role", None), "value", "")
+        if str(role).lower().endswith("user"):
+            return getattr(message, "content", "") or ""
+    return ""
+
+
+class _Turns:
+    """A router over the real registry and matcher, its tools recorded, its
+    model a stand-in that proposes the run tool with ``command`` exactly as it
+    appears in what it was handed: the typed form if that is there, else the
+    form Layer 0 makes of it, else no call."""
+
+    def __init__(self, locked, command=None, call=None):
+        self.runs, self.calls, self.handed = [], [], []
+        registry = ToolRegistry()
+        registry.discover_tools()
+        for name in list(registry.get_all_names()):
+            registry.get_tool(name).execute = self._recorder(name)
+        matcher = SemanticMatcher(embedder=None)
+        register_all_intents(matcher)
+        with mock.patch.dict(os.environ, {"INTERGEN_HOWTO_DIR": str(howto._REPO_DIR)}):
+            self.router = ConversationRouter(
+                tool_registry=registry, semantic_matcher=matcher,
+                llm=LLMRouter(config=None), lock_dispatch=locked,
+                hardware_tier=HardwareTierLevel.TIER_2)
+        self.command, self.call = command, call
+        model = self.router._llm
+        model.stream_with_tools = self._stream_with_tools
+        model.stream = lambda messages, **_kw: iter(["(the stand-in's answer)"])
+        model.chat = lambda messages, **_kw: _Reply("(the stand-in's answer)")
+        model.continue_after_tool_call = lambda *a, **_kw: _Reply("(the stand-in's answer)")
+
+    def _recorder(self, name):
+        def execute(arguments):
+            self.calls.append((name, dict(arguments or {})))
+            if name == "run_command":
+                self.runs.append((arguments or {}).get("command"))
+            return ToolResult(call_id="", name=name, content="(recorded)\n", success=True)
+        return execute
+
+    def _stream_with_tools(self, messages, *, tools=(), **_kw):
+        seen = _last_user(messages)
+        if tools:
+            self.handed.append(seen)
+        if tools and self.call is not None:
+            yield self.call(seen)
+            return
+        if tools and self.command:
+            layer0 = SemanticMatcher._normalize_input(self.command)
+            copy = (self.command if self.command in seen
+                    else layer0 if layer0 and layer0 in seen else None)
+            if copy is not None:
+                yield ToolCall(name="run_command", arguments={"command": copy},
+                               call_id="model-1", source_of_request=Provenance.USER_DIRECT)
+                return
+        yield "(the stand-in's answer)"
+
+    def route(self, text):
+        with mock.patch("subprocess.Popen", side_effect=OSError("no child process here")):
+            return self.router.route(text, review_callback=lambda *a, **k: "allow_once")
+
+
+class _Reply:
+    def __init__(self, text):
+        self.text, self.quality_passed, self.escalated, self.local = text, True, False, True
+        self.model, self.tokens_prompt, self.tokens_completion = "stand-in", 0, 0
+        self.semantic_flags = []
+
+
+class TheToolRouteReadsTheTextAsTyped(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch("intergen.wiki_retrieval.WikiRetrieval", lambda *a, **k: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_model_is_handed_the_turn_as_typed_and_its_command_runs_as_typed(self):
+        reached = 0
+        for frame in FRAMES:
+            for command in COMMANDS:
+                turn = frame.format(c=command)
+                with self.subTest(turn=turn):
+                    turns = _Turns(locked=False, command=command)
+                    turns.route(turn)
+                    self.assertEqual(set(turns.handed) - {turn}, set())
+                    self.assertEqual(set(turns.runs) - {command}, set())
+                    reached += bool(turns.handed and turns.runs)
+        # The population reaches the model's route and its call: not a vacuous pass.
+        self.assertGreaterEqual(reached, 20)
+
+    def test_a_clause_is_handed_as_typed(self):
+        reached = 0
+        for frame in FRAMES:
+            for command in COMMANDS[::2]:
+                clause = frame.format(c=command)
+                turn = "run hostname and then " + clause
+                with self.subTest(turn=turn):
+                    turns = _Turns(locked=False, command=command)
+                    turns.route(turn)
+                    self.assertEqual(set(turns.handed) - {clause}, set())
+                    self.assertEqual(set(turns.runs) - {"hostname", command}, set())
+                    reached += command in turns.runs and bool(turns.handed)
+        self.assertGreaterEqual(reached, 8)
+
+    def test_on_the_locked_posture_nothing_the_model_was_handed_runs(self):
+        for frame in FRAMES:
+            for command in COMMANDS:
+                turn = frame.format(c=command)
+                with self.subTest(turn=turn):
+                    turns = _Turns(locked=True, command=command)
+                    turns.route(turn)
+                    self.assertEqual(turns.handed, [])
+                    self.assertEqual(set(turns.runs) - {command}, set())
+
+    def test_a_call_from_a_text_not_typed_is_checked_against_the_text_as_typed(self):
+        """A text the turn does not hold as typed is handed as it stands; a
+        string of the model's call that the text as typed holds only as another
+        reading is not run, and the person is told both."""
+        for typed, text, command in (
+                ('run printf "a   b"', 'what does printf "a b" print', 'printf "a   b"'),
+                ("ls  -la /etc", "show me what ls -la /etc prints", "ls  -la /etc"),
+                ("cat memroy", "summarize cat memory for me", "cat memroy")):
+            with self.subTest(text=text):
+                turns = _Turns(locked=False, command=command)
+                turns.router._turn_typed_text = typed
+                with mock.patch("subprocess.Popen", side_effect=OSError("no child process here")):
+                    result = turns.router._try_llm_tools(text)
+                layer0 = SemanticMatcher._normalize_input(command)
+                self.assertEqual(turns.handed, [text])
+                self.assertEqual(turns.runs, [])
+                self.assertIn(f"`{layer0}`", result.text)
+                self.assertIn(f"`{command}`", result.text)
+                self.assertIn("not what you typed", result.text)
+
+    def test_a_call_the_model_composed_still_runs(self):
+        """The check refuses a string the text as typed holds another way, and
+        nothing else: a command no run of the typed words reads is the model's
+        own, and the registry decides it as before."""
+        turns = _Turns(locked=False, command="lpstat -p -d")
+        turns.router._turn_typed_text = "list  the printers"
+        text = "list the printers for me please lpstat -p -d"
+        with mock.patch("subprocess.Popen", side_effect=OSError("no child process here")):
+            turns.router._try_llm_tools(text)
+        self.assertEqual(turns.runs, ["lpstat -p -d"])
+
+    def test_a_held_search_stages_the_question_as_typed(self):
+        for turn in ("what is the newest kernal release", "what is the newest  netowrk card"):
+            with self.subTest(turn=turn):
+                turns = _Turns(locked=False, call=lambda seen: ToolCall(
+                    name="web_search", arguments={"query": seen}, call_id="model-1",
+                    source_of_request=Provenance.USER_DIRECT))
+                result = turns.route(turn)
+                self.assertEqual(turns.handed, [turn])
+                self.assertEqual(turns.calls, [])
+                self.assertIn("Want me to look it up?", result.text)
+                self.assertEqual(turns.router._conv.pending_search_offer, turn)
+
+
+if __name__ == "__main__":
+    unittest.main()
