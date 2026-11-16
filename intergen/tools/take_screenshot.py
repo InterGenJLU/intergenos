@@ -33,10 +33,13 @@ from __future__ import annotations
 
 import base64
 import logging
+import os
 import secrets
 import shutil
+import stat
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -77,28 +80,61 @@ def _find_webcam_method() -> str | None:
     return None
 
 
-def _session_bus():
+def _remaining_s(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("the capture's elapsed deadline has expired")
+    return remaining
+
+
+def _read_capture(path: Path, deadline: float) -> bytes:
+    """Read a regular capture file without waiting for a pipe's peer."""
+    _remaining_s(deadline)
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    with os.fdopen(fd, 'rb') as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise RuntimeError("the capture is not a regular file")
+        data = stream.read()
+    _remaining_s(deadline)
+    return data
+
+
+def _session_bus(deadline: float):
     """The session bus the portal is reached on."""
     from gi.repository import Gio
 
-    return Gio.bus_get_sync(Gio.BusType.SESSION)
+    cancel = Gio.Cancellable()
+    timer = threading.Timer(_remaining_s(deadline), cancel.cancel)
+    timer.daemon = True
+    timer.start()
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, cancel)
+        _remaining_s(deadline)
+        return bus
+    finally:
+        timer.cancel()
 
 
-def _close_request(bus, handle: str) -> str | None:
+def _close_request(bus, handle: str, deadline: float) -> str | None:
     """Close a portal request, ending its dialog. Returns None once the portal
     has accepted the close, or the bus's error message when it has not."""
     from gi.repository import Gio, GLib
 
     try:
-        # -1 is the bus's own default timeout: the close is answered at once.
+        # Closing consumes the capture's remaining time, never the bus's
+        # default wait after the capture has already used its own budget.
+        timeout_ms = max(1, int(_remaining_s(deadline) * 1000))
         bus.call_sync(PORTAL_BUS_NAME, handle, PORTAL_REQUEST_IFACE, "Close",
-                      None, None, Gio.DBusCallFlags.NONE, -1, None)
+                      None, None, Gio.DBusCallFlags.NONE, timeout_ms, None)
     except GLib.Error as e:
         return e.message
+    except TimeoutError as e:
+        return str(e)
     return None
 
 
-def _capture_screenshot_via_portal() -> tuple[bytes, str]:
+def _capture_screenshot_via_portal(
+        deadline: float | None = None) -> tuple[bytes, str]:
     """Capture a screenshot through the screenshot portal's interactive dialog.
 
     Returns the PNG bytes and the path of the file the compositor saved. Fails
@@ -126,13 +162,16 @@ def _capture_screenshot_via_portal() -> tuple[bytes, str]:
             f"unavailable: {e}"
         ) from e
 
-    deadline = time.monotonic() + SCREENSHOT_TIMEOUT_MS / 1000
+    if deadline is None:
+        deadline = time.monotonic() + SCREENSHOT_TIMEOUT_MS / 1000
+    # Leave time within the same budget to close an unanswered request.
+    response_deadline = deadline - min(1.0, SCREENSHOT_TIMEOUT_MS / 10_000)
 
     def remaining_ms() -> int:
-        return max(0, int((deadline - time.monotonic()) * 1000))
+        return max(1, int(_remaining_s(response_deadline) * 1000))
 
     try:
-        bus = _session_bus()
+        bus = _session_bus(response_deadline)
     except GLib.Error as e:
         raise RuntimeError(
             f"the session bus is unavailable, so the screenshot portal "
@@ -173,8 +212,12 @@ def _capture_screenshot_via_portal() -> tuple[bytes, str]:
                 GLib.VariantType("(o)"), Gio.DBusCallFlags.NONE,
                 remaining_ms(), None)
         except GLib.Error as e:
+            close_error = _close_request(bus, expected_handle, deadline)
+            close_words = ("the request was closed" if close_error is None else
+                           f"closing the request failed ({close_error}), so "
+                           "the dialog may still be on screen")
             raise RuntimeError(
-                f"the screenshot portal is unavailable ({e.message})"
+                f"the screenshot portal is unavailable ({e.message}); {close_words}"
             ) from e
         (handle,) = reply.unpack()
         if handle != expected_handle:
@@ -189,7 +232,8 @@ def _capture_screenshot_via_portal() -> tuple[bytes, str]:
             expired.append(True)
             return False
 
-        timer = GLib.timeout_source_new(remaining_ms())
+        timer = GLib.timeout_source_new(
+            max(0, int((response_deadline - time.monotonic()) * 1000)))
         timer.set_callback(on_deadline)
         timer.attach(context)
         try:
@@ -199,24 +243,24 @@ def _capture_screenshot_via_portal() -> tuple[bytes, str]:
             timer.destroy()
 
         if not responses:
-            close_error = _close_request(bus, handle)
+            close_error = _close_request(bus, handle, deadline)
             if close_error is None:
                 raise RuntimeError(
-                    f"the screenshot dialog was not answered within "
-                    f"{SCREENSHOT_TIMEOUT_MS / 1000:g} s, so the request was "
+                    f"the screenshot's {SCREENSHOT_TIMEOUT_MS / 1000:g} s "
+                    f"capture budget is ending without an answer, so the request was "
                     f"closed and the dialog can no longer take a capture"
                 )
             raise RuntimeError(
-                f"the screenshot dialog was not answered within "
-                f"{SCREENSHOT_TIMEOUT_MS / 1000:g} s, and closing the request "
+                f"the screenshot's {SCREENSHOT_TIMEOUT_MS / 1000:g} s "
+                f"capture budget is ending without an answer, and closing the request "
                 f"failed ({close_error}), so the dialog may still be on screen"
             )
     finally:
         if subscription:
             bus.signal_unsubscribe(subscription)
-        # Anything still queued for this call's subscription is released here,
-        # on the context it was queued to, before that context is let go.
-        while context.iteration(False):
+        # Drain queued callbacks on their own context while time remains.
+        # Unsubscription above prevents new responses reaching this capture.
+        while time.monotonic() < deadline and context.iteration(False):
             pass
         context.pop_thread_default()
 
@@ -242,7 +286,7 @@ def _capture_screenshot_via_portal() -> tuple[bytes, str]:
             f"the screenshot portal named {uri}, which is not a local file"
         )
     try:
-        data = Path(path).read_bytes()
+        data = _read_capture(Path(path), deadline)
     except OSError as e:
         raise RuntimeError(
             f"the capture the screenshot portal named could not be read: {e}"
@@ -262,8 +306,10 @@ def _capture_screenshot_via_portal() -> tuple[bytes, str]:
     return data, path
 
 
-def _capture_webcam(method: str) -> tuple[bytes, str]:
+def _capture_webcam(method: str, deadline: float | None = None) -> tuple[bytes, str]:
     """Capture a webcam frame. Returns (png_bytes, tool_name)."""
+    if deadline is None:
+        deadline = time.monotonic() + WEBCAM_TIMEOUT_SECONDS
     with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
         tmp_path = Path(tmp.name)
 
@@ -273,19 +319,19 @@ def _capture_webcam(method: str) -> tuple[bytes, str]:
                 ["fswebcam", "-q", "--png", "9", "-r", "1280x720",
                  str(tmp_path)],
                 check=True, capture_output=True,
-                timeout=WEBCAM_TIMEOUT_SECONDS,
+                timeout=_remaining_s(deadline),
             )
         elif method == "ffmpeg":
             subprocess.run(
                 ["ffmpeg", "-y", "-f", "v4l2", "-i", "/dev/video0",
                  "-vframes", "1", str(tmp_path)],
                 check=True, capture_output=True,
-                timeout=WEBCAM_TIMEOUT_SECONDS,
+                timeout=_remaining_s(deadline),
             )
         else:
             raise RuntimeError("No webcam tool available")
 
-        data = tmp_path.read_bytes()
+        data = _read_capture(tmp_path, deadline)
         return data, method
     finally:
         try:
@@ -369,6 +415,7 @@ class TakeScreenshotTool(BaseTool):
         return None
 
     def execute(self, arguments: dict[str, Any]) -> ToolResult:
+        deadline = time.monotonic() + self.run_bound_s(arguments)
         source = arguments.get("source", "screenshot")
 
         try:
@@ -387,16 +434,17 @@ class TakeScreenshotTool(BaseTool):
                                  "so nothing was captured; installing fswebcam "
                                  "or connecting a webcam provides one"),
                     )
-                image_bytes, method_name = _capture_webcam(method)
+                image_bytes, method_name = _capture_webcam(method, deadline)
                 kept = ""
             else:
-                image_bytes, saved_path = _capture_screenshot_via_portal()
+                image_bytes, saved_path = _capture_screenshot_via_portal(deadline)
                 method_name = "the screenshot portal"
                 # The file is the person's own screenshot and stays where the
                 # compositor saved it; the result says where that is.
                 kept = f", kept at {saved_path}"
 
             b64_uri = _encode_for_llm(image_bytes)
+            _remaining_s(deadline)
             size_kb = len(image_bytes) // 1024
 
             # The picture rides in image_data, not in content: the registry

@@ -240,7 +240,7 @@ class TestCaptureThroughThePortal(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx:
                 ts._capture_screenshot_via_portal()
         message = str(ctx.exception)
-        self.assertIn("not answered within 0.3 s", message)
+        self.assertIn("0.3 s capture budget is ending without an answer", message)
         self.assertIn("the request was closed", message)
         self.assertEqual(
             self.portal.closed, [self.portal.requests[0]["handle"]],
