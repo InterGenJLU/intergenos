@@ -109,3 +109,33 @@ class AnApplicationNameReachesTheOpenToolAsTyped(_TypedOperandCase):
 
     def test_with_no_text_as_typed_the_launch_is_refused(self):
         self._refused_with_no_text_as_typed("open_application", "open memroy")
+
+
+class AWriteReachesTheWriteToolAsTyped(_TypedOperandCase):
+    def test_the_text_to_write_is_handed_as_typed(self):
+        for form in ("write {o} to ~/out.txt", "write the following to ~/out.txt: {o}"):
+            for content in CONTENTS:
+                for quote in ('"', "'"):
+                    self._dispatches("write_file", form.format(o=quote + content + quote),
+                                     [("write_file", {"path": "~/out.txt", "content": content})])
+            for word in ("memroy", "dont", "Whats"):
+                self._dispatches("write_file", form.format(o=word),
+                                 [("write_file", {"path": "~/out.txt", "content": word})])
+
+    def test_the_path_to_write_is_handed_as_typed(self):
+        for content in CONTENTS:
+            for quote in ('"', "'"):
+                if quote == "'" and content in ("x dont y", "x Whats Y"):
+                    # The apostrophe Layer 0 restores closes the quote, so the
+                    # write grammar reads no path and no call is built, before
+                    # and after this change: nothing is handed over.
+                    continue
+                path = "~/" + content
+                self._dispatches("write_file", f"write hello to {quote}{path}{quote}",
+                                 [("write_file", {"path": path, "content": "hello"})])
+        for word in ("memroy", "dont", "Whats"):
+            self._dispatches("write_file", f"write hello to ~/{word}",
+                             [("write_file", {"path": "~/" + word, "content": "hello"})])
+
+    def test_with_no_text_as_typed_the_write_is_refused(self):
+        self._refused_with_no_text_as_typed("write_file", 'write hello to "~/x y"')

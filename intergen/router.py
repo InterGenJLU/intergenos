@@ -14230,11 +14230,13 @@ class ConversationRouter(RouterInterface):
     # themselves (_typed_command).
     #
     # tool -> (the keys that carry what the person typed, the keys of the act
-    # the typed reading decides with them, what the refusal calls it)
-    _TYPED_OPERANDS: "dict[str, tuple[tuple[str, ...], tuple[str, ...], str]]" = {
-        "read_file": (("path",), (), "path"),
-        "analyze_file": (("path",), (), "path"),
-        "open_application": (("name",), (), "application"),
+    # the typed reading decides with them, what the refusal calls each of the
+    # first)
+    _TYPED_OPERANDS: "dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]]" = {
+        "read_file": (("path",), (), ("path",)),
+        "analyze_file": (("path",), (), ("path",)),
+        "open_application": (("name",), (), ("application",)),
+        "write_file": (("path", "content"), (), ("path", "text to write")),
     }
 
     def _typed_arguments(self, tool_name: str, arguments: "dict[str, Any]",
@@ -14316,25 +14318,33 @@ class ConversationRouter(RouterInterface):
         text as typed to read it against, an operand that is not that reading,
         a text that holds it two ways, an operand the text does not hold, or a
         call this tool's builder did not read."""
-        operands, acts, noun = self._TYPED_OPERANDS[tool_name]
+        operands, acts, nouns = self._TYPED_OPERANDS[tool_name]
         keys = acts + operands
         handed = tuple(arguments.get(key) for key in keys)
         if (mark is not None and mark["tool"] == tool_name and mark["had_text"]
                 and mark["readings"] == frozenset({handed})):
             return None
+        readings = mark["readings"] if mark is not None else frozenset()
+        one = next(iter(readings)) if len(readings) == 1 else None
+        # The operand the refusal names: the first one that is not the one
+        # reading, or the tool's first.
+        at = next((i for i, key in enumerate(keys) if key in operands
+                   and one is not None and handed[i] != one[i]),
+                  len(acts))
+        noun = nouns[operands.index(keys[at])]
 
         def shown(values) -> str:
-            return " ".join(str(value) for key, value in zip(keys, values)
-                            if key in operands and value not in (None, ""))
+            value = values[at]
+            return "" if value is None else str(value)
 
         if mark is None or mark["tool"] != tool_name:
             why = "I could not check it against what you typed"
         elif not mark["had_text"]:
             why = "there was no text as you typed it to check it against"
-        elif len(mark["readings"]) > 1:
+        elif len(readings) > 1:
             why = "your message has it typed more than one way"
-        elif mark["readings"]:
-            why = f"that is not what you typed (`{shown(next(iter(mark['readings'])))}`)"
+        elif one is not None:
+            why = f"that is not what you typed (`{shown(one)}`)"
         else:
             why = "I could not find it in what you typed"
         words = (f"I read the {noun} as `{shown(handed)}`, and {why}. Ask for "
