@@ -10737,6 +10737,14 @@ class ConversationRouter(RouterInterface):
             # path where the 2B dispatches an empty manage_packages(install).
             if prior and not orientation:
                 teach = _package_action_teach(normalized, self._package_in_index)
+                # An offer's operand is the word as typed: a package name Layer
+                # 0 made of another typed word is read again from the text as
+                # typed, and taught only if that reading names a package.
+                if (teach is not None
+                        and teach[1] in self._words_layer0_changed(normalized)):
+                    typed = self._text_as_typed(normalized)
+                    teach = (_package_action_teach(typed, self._package_in_index)
+                             if typed is not None else None)
                 line = (self._taught_package_line(teach[0])
                         if teach is not None else "")
                 if line:

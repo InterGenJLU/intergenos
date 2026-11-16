@@ -305,9 +305,10 @@ class TheTypedCutsTwoRulesEachHoldACell(unittest.TestCase):
 
 
 class AnOffersOperandIsTheWordAsTyped(unittest.TestCase):
-    """A create ask staged an offer whose operand was read from Layer 0's
-    text: "make a directory named memroy" offered and, on a yes, ran mkdir -p
-    ~/memory. The operand is now the word as typed, or the offer is not
+    """A create ask and a package teach stage an offer whose operand was read
+    from Layer 0's text: "make a directory named memroy" offered and, on a yes,
+    ran mkdir -p ~/memory, and "how do I install hostnam?" taught and carded
+    hostname. The operand is now the word as typed, or the offer is not
     staged."""
 
     def setUp(self):
@@ -339,6 +340,23 @@ class AnOffersOperandIsTheWordAsTyped(unittest.TestCase):
                 self.assertIn("`memroy`", said)
                 self.assertIn("Nothing was staged", said)
                 self.assertEqual(turns.runs, [])
+
+    def test_a_package_is_taught_only_under_the_name_as_typed(self):
+        for locked in (False, True):
+            for ask, taught in (("how do I install hostnam?", None),
+                                ("how do I remove firwall?", None),
+                                ("how do I install tmux?", "tmux")):
+                with self.subTest(locked=locked, ask=ask):
+                    turns = _Turns(locked=locked)
+                    turns.router._package_in_index = (
+                        lambda name: name in {"hostname", "firewall", "tmux"})
+                    said = turns.route(ask).text or ""
+                    turns.route("yes")
+                    packages = [args.get("package") for name, args in turns.reviews
+                                if name == "manage_packages"]
+                    self.assertNotIn("hostname", said)
+                    self.assertNotIn("firewall", said)
+                    self.assertEqual(packages, [taught] if taught else [])
 
 
 if __name__ == "__main__":
