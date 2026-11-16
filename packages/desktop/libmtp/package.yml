@@ -25,6 +25,9 @@ configure_flags:
 - --prefix=/usr
 - --disable-static
 - --with-udev=/usr/lib/udev
+- --disable-doxygen
+# Exclude MTPZ for GHSA-v6vj-px7g-hwcm and GHSA-722j-2wxq-jvxc.
+- --disable-mtpz
 verify_paths:
   - /usr/lib/libmtp.so
   - /usr/bin/mtp-detect

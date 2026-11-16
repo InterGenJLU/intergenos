@@ -9,7 +9,13 @@ configure() {
     set -e
     ./configure --prefix=/usr       \
                 --disable-static    \
-                --with-udev=/usr/lib/udev
+                --with-udev=/usr/lib/udev \
+                --disable-doxygen \
+                --disable-mtpz
+    if ! grep -Fxq "/* #undef USE_MTPZ */" config.h; then
+        echo "MTPZ support must be disabled in the generated configuration" >&2
+        return 1
+    fi
 }
 
 build() {
