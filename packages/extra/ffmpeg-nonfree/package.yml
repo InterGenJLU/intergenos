@@ -59,7 +59,7 @@ patches:
   - file: ffmpeg-8.0.3-4b924c367f77.patch  # upstream 4b924c367f77d91dfa6e2cdf0d8496ea2c28cfae
     sha256: f718e1836961352941cf5895d3ce22d76f631ee18d141fb6661e1fc93c400afd
   - file: ffmpeg-8.0.3-2c515eea07df.patch  # upstream 2c515eea07df719379e7f73deeeb7ccb8768433f
-    sha256: 6321a7d783661b55b332612ae1001274bb3736206faa7b11951cabd8a0b730ac
+    sha256: 06f6335300d800f3acdfe714e073f37065be9c18f56f09501da90ff5d2e13ed2
   - file: ffmpeg-8.0.3-3af39075bd10.patch  # upstream 3af39075bd10c549c8beba74eeab77273d4c6e34
     sha256: ce7396bb5cb9fa695d8aebf975b4bcd1e35ca30524729f5fb26289b65f1ecca7
   - file: ffmpeg-8.0.3-5c2df9ffdf11.patch  # upstream 5c2df9ffdf117ee75c0339ea57c50e945ffd2477

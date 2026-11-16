@@ -8,7 +8,6 @@ Fixes: heap-use-after-free
 Fixes: YtyT0QH1InrQ
 Fixes: ANT-2026-13DK7NZD
 Fixes: poc.264
-Found-by: Claude and Ada Logics
 
 Use after free Replicated through UnModified FFmpeg with ASAN
 ---
