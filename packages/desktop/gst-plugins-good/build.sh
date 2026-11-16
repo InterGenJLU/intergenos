@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# gst-plugins-good 1.28.8 — GStreamer good plugins
+# gst-plugins-good 1.28.9 — GStreamer good plugins
 # BLFS 13.0
 
 configure() {

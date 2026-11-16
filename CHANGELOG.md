@@ -22,6 +22,7 @@ landed is in the repository README, not here.
 
 ### Security
 
+- Align the GStreamer core and plugin set to 1.28.9 for CVE-2026-125707, CVE-2026-125712, CVE-2026-119610 and CVE-2026-121629. Refresh the GTK4 plugin vendor archive from its upstream lockfile while preserving the selected features.
 - Update Pillow to 13.0.0 for CVE-2026-96639. Correct the pre-existing medium-severity depth-width failure in both diffusers helper branches and infer the six-channel image mode. The helper correction follows open upstream change #14225 at 8b98c66ee20f0fe3dc6e4d7d6a48af7441277e79; it is not an upstream release.
 - Apply the upstream Kerberos AUTH_GSSAPI default change for CVE-2026-112322 and CVE-2026-112323.
 - Update Soup Sieve to 4.0 for the upstream selector fixes.

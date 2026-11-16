@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# gst-plugins-base 1.28.1 — pass 2 rebuild with Mesa GL support
+# gst-plugins-base 1.28.9 — pass 2 rebuild with Mesa GL support
 # BLFS 13.0
 #
 # Pass 1 builds before Mesa (no GL available), so libgstgl-1.0.so

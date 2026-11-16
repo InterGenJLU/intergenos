@@ -3572,56 +3572,56 @@ Spell checking library for GTK applications
 - License: `LGPL-2.1-or-later`
 - Homepage: https://gitlab.gnome.org/GNOME/gspell
 
-### gst-libav (1.28.1)
+### gst-libav (1.28.9)
 
 GStreamer FFmpeg-backed broad codec coverage
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugin-gtk4 (1.28.1)
+### gst-plugin-gtk4 (1.28.9)
 
 GStreamer GTK4 video sink plugin (gtk4paintablesink)
 
 - License: `MPL-2.0`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugins-bad (1.28.1)
+### gst-plugins-bad (1.28.9)
 
 GStreamer bad plugins
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugins-base (1.28.1)
+### gst-plugins-base (1.28.9)
 
 GStreamer base plugins
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugins-base-pass2 (1.28.1)
+### gst-plugins-base-pass2 (1.28.9)
 
 GStreamer base plugins (pass 2 — with Mesa GL support)
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugins-good (1.28.8)
+### gst-plugins-good (1.28.9)
 
 GStreamer good plugins
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugins-ugly (1.28.1)
+### gst-plugins-ugly (1.28.9)
 
 GStreamer ugly plugins (MP3 + patent-encumbered codecs)
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gstreamer (1.28.6)
+### gstreamer (1.28.9)
 
 GStreamer multimedia framework
 

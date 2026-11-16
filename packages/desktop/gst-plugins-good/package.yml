@@ -1,5 +1,5 @@
 name: gst-plugins-good
-version: "1.28.8"
+version: "1.28.9"
 release: 2  # r2: Update to GStreamer Good Plugins 1.28.8 for CVE-2026-5056, CVE-2026-17072, CVE-2026-18295, CVE-2026-18296, CVE-2026-18297, CVE-2026-18298, CVE-2026-18299, CVE-2026-18649, CVE-2026-39043, CVE-2026-39044, CVE-2026-46469, CVE-2026-46470, CVE-2026-46472, CVE-2026-53705, CVE-2026-73433, CVE-2026-73434, CVE-2026-88914 and CVE-2026-111183.
 description: GStreamer good plugins
 license: LGPL-2.0-or-later
@@ -9,7 +9,7 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://gstreamer.freedesktop.org/src/gst-plugins-good/gst-plugins-good-${version}.tar.xz
-  sha256: a7670ed900d3d03be744d25c1873b239896e9a82ce6d17f8febc6fffbaee9521
+  sha256: e518cd97483706a252e95e60312a22d23dec6f5e7673af6f5bde719c3a9ca7f4
 dependencies:
   build:
   - gst-plugins-base

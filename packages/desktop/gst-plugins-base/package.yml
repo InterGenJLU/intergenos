@@ -1,5 +1,5 @@
 name: gst-plugins-base
-version: "1.28.1"
+version: "1.28.9"
 release: 1
 description: GStreamer base plugins
 license: LGPL-2.0-or-later
@@ -9,7 +9,7 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://gstreamer.freedesktop.org/src/gst-plugins-base/gst-plugins-base-${version}.tar.xz
-  sha256: 1446a4c2a92ff5d78d88e85a599f0038441d53333236f0c72d72f21a9c132497
+  sha256: c1fda668b520e6aef763c0eb962c032c9fe52bce322e8b00c69b4e9e847bddc1
 dependencies:
   build:
   - gstreamer
