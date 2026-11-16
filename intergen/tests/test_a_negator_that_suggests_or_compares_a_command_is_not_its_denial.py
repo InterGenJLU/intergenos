@@ -267,5 +267,29 @@ class TheGapHoldsAVerbPhraseWhoseObjectIsTheCommand(unittest.TestCase):
                 self.assertTrue(_first_draft_delivered(text))
 
 
+class EachConditionOfTheCommandBranchHoldsACell(unittest.TestCase):
+    def test_the_last_negator_of_the_phrase_is_read(self):
+        _clean(self, ("Don't use sudo and never run `pkm frobnicate htop`.",
+                      "No sudo is needed, and you should never type `pkm frobnicate htop`."))
+
+    def test_a_lead_word_after_a_listed_denial_offers_the_command(self):
+        for denial in _listed_denials():
+            lead = denial[0].upper() + denial[1:]
+            for opening in ("run", "use", "try", "just run"):
+                text = f"{lead}: {opening} pkm frobnicate htop."
+                with self.subTest(text=text):
+                    self.assertEqual(safety.screen_capability_claim(text),
+                                     ("violation", "pkm frobnicate"))
+
+    def test_with_after_a_listed_denial_offers_the_command(self):
+        for denial in _listed_denials():
+            lead = denial[0].upper() + denial[1:]
+            for cmd, pair in (("systemctl status sshd", ("systemctl", ["status", "sshd"])),
+                              ("pkm remove htop", ("pkm", ["remove", "htop"]))):
+                text = f"{lead}: with {cmd}."
+                with self.subTest(text=text):
+                    self.assertIn(pair, router_module._request_fit_commands(text))
+
+
 if __name__ == "__main__":
     unittest.main()
