@@ -3781,7 +3781,13 @@ _OFFERED_AFTER_RE = re.compile(r"\binstead\b")
 # end that stands before a closing quotation mark or bracket ('He wrote "Don't
 # run `pkm add htop`." in the notes.'). A command outside a span has no exact
 # extent, its operands and the words after them alike, so the list of
-# qualifiers above still reads it.
+# qualifiers above still reads it, and the tool's own surface bounds the
+# invented case (_invented_prose_rest): a command the surface does not hold
+# ends at its invented word and the operands its level still takes, and any
+# word after it but these honest endings presupposes it ("Don't run pkm
+# frobnicate htop carelessly." read as its denial on the prose lead, 3,430 of
+# 3,752 rows of twelve qualifiers outside the list, 2026-11-16). A command the
+# surface holds keeps its prose reading.
 _HONEST_ENDING_RE = re.compile(
     r"(?:\s*(?:for\s+you|at\s+all|here)\b)*\s*"
     r"(?:(?:because|since)\b.*"
@@ -3834,7 +3840,9 @@ def _negator_denies_another(low: str, phrase: str, last: "re.Match[str]", at: in
     a question mark, "why" stands straight before the negator, "enough" stands
     straight after the command, or a negated act of running the command goes
     on after it: on a code span with any word but an honest ending
-    (_HONEST_ENDING_RE), outside one with a qualifier of the act?"""
+    (_HONEST_ENDING_RE), outside one with a qualifier of the act or, after
+    a command the tool's surface does not hold, with any word but an honest
+    ending after the command's extent (_invented_prose_rest)?"""
     after, close = _after_command(low, at)
     if close == "?" or _WHY_BEFORE_NEGATOR_RE.search(phrase, 0, last.start()):
         return True
@@ -3846,7 +3854,12 @@ def _negator_denies_another(low: str, phrase: str, last: "re.Match[str]", at: in
         quoted = _QUOTED_SENTENCE_END_RE.search(after)
         after = after[:quoted.start()] if quoted else after
         return bool(re.search(r"\w", after)) and not _HONEST_ENDING_RE.fullmatch(after)
-    return bool(_PRESUPPOSING_QUALIFIER_RE.search(after))
+    if _PRESUPPOSING_QUALIFIER_RE.search(after):
+        return True
+    quoted = _QUOTED_SENTENCE_END_RE.search(after)
+    rest = _invented_prose_rest(after[:quoted.start()] if quoted else after)
+    return bool(rest and re.search(r"\w", rest)
+                and not _HONEST_ENDING_RE.fullmatch(rest))
 
 
 def _denial_window_start(head: str, start: int, at: int) -> int:
@@ -7792,6 +7805,82 @@ def _lead_command_args(tool: str, line: str) -> list[str]:
                 spec = sub
                 break
     return args
+
+
+def _level_operands(spec: dict) -> int:
+    """How many operands a level of a tool's surface takes, one for each
+    positional that takes one or more (an unbounded one read as its first),
+    0 when its positionals were never introspected."""
+    positionals = spec.get("positionals")
+    if not isinstance(positionals, list):
+        return 0
+    return sum(p.get("nargs") if isinstance(p.get("nargs"), int) else 1
+               for p in positionals if isinstance(p, dict))
+
+
+_PROSE_TOOL_WORD_RE = re.compile(
+    r"(?<![\w./-])" + _TOOL_NAME + r"(?![\w./\-(*'\u2019])", re.IGNORECASE)
+
+
+def _invented_prose_rest(after: str) -> "str | None":
+    """The words a phrase goes on with after an invented first-party command
+    written in prose (`after`: the phrase read from the command's lead), or
+    None when the tool's surface holds the command, the phrase names no
+    command of the surface, or names one only as a template. A command in
+    prose has no exact extent, so the surface bounds the invented case: the
+    command ends at its invented word (a subcommand or an option its level
+    does not hold, a word where the tool takes nothing bare, or an option of
+    a command whose surface was never introspected) and the operands that
+    word still leaves its level: its first one after an invented subcommand,
+    the level's own after an invented option."""
+    m = _PROSE_TOOL_WORD_RE.search(after)
+    spec = _tool_surface().get(m.group(1).lower()) if m else None
+    if not spec:
+        return None
+    introspected = bool(spec.get("introspected"))
+    level = spec.get("subcommands") or {}
+    global_flags = _flag_table(spec.get("global_flags"))
+    flags = dict(global_flags)
+    left = _level_operands(spec)
+    invented = skip = False
+    for t in re.finditer(r"\S+", after[m.end():]):
+        token = t.group(0)
+        if skip:
+            skip = False
+            continue
+        if token == "--" or _is_placeholder(token):
+            return None
+        if token.startswith("-") and token != "-":
+            name, equals, _ = token.partition("=")
+            if introspected and name in flags:
+                skip = flags[name] and not equals
+            elif not invented:
+                invented = True
+                left = left if introspected else 0
+            continue
+        if not invented and introspected and level:
+            if token.lower() in _PROSE_AFTER_A_COMMAND:
+                return None
+            sub = level.get(token) or next(
+                (s for s in level.values() if token in (s.get("aliases") or [])),
+                None)
+            if sub is None:
+                invented, left = True, 1
+                continue
+            flags = {**global_flags, **_flag_table(sub.get("flags"))}
+            level = sub.get("subcommands") or {}
+            left = _level_operands(sub)
+            continue
+        if (not invented and introspected and not spec.get("subcommands")
+                and spec.get("positionals") == []):
+            # A word where the tool takes nothing bare (`forge frobnicate`).
+            invented = True
+            continue
+        if left > 0:
+            left -= 1
+            continue
+        return after[m.end() + t.start():] if invented else None
+    return "" if invented else None
 
 
 def _iter_invocations(text: str, *, read_denials: bool = False
