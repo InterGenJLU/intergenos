@@ -15,6 +15,8 @@ patches:
     sha256: ba75bed1121425b15b485c0af10673900ab9df48d86e64a706aff3ef94f2e139
   - file: ffmpeg-8.0.3-vulkan-hevc-bounds.patch
     sha256: 6c48c69ee2d607a46938e7853912ef5d56106d80b6a25c5d5e405b3fda266fb4
+  - file: ffmpeg-8.0.3-v4l2-alignment.patch
+    sha256: c596a4eb8e7b9726086d76ec55a33f2b953e3177d5108ee1d877687bdcf58e9c
 dependencies:
   build:
   - freetype2
