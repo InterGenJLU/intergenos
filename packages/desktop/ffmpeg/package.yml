@@ -17,6 +17,8 @@ patches:
     sha256: 6c48c69ee2d607a46938e7853912ef5d56106d80b6a25c5d5e405b3fda266fb4
   - file: ffmpeg-8.0.3-v4l2-alignment.patch
     sha256: c596a4eb8e7b9726086d76ec55a33f2b953e3177d5108ee1d877687bdcf58e9c
+  - file: ffmpeg-8.0.3-mjpeg-cropping.patch
+    sha256: fd41c1bc961e4bfe9ebd51971fe7fedb3daa4fb75f5d11b27a4d06e001c4cfa7
 dependencies:
   build:
   - freetype2

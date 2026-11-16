@@ -1,0 +1,46 @@
+From 4968cc472b724e52fc9fd405877f367b42db92cf Mon Sep 17 00:00:00 2001
+From: Michael Niedermayer <michael@niedermayer.cc>
+Date: Sat, 10 Oct 2026 07:19:58 +0200
+Subject: [PATCH] avcodec/mjpegdec: set the AVID frame height and cropping
+ before flipping
+
+Fixes: heap-buffer-overflow (read)
+Fixes: NzELYSvufGfQ
+Fixes: ANT-2026-324B3XNF
+Fixes: ant-324b3xnf-avrn-64x32-flipped.avi
+Found-by: Claude and Ada Logics
+
+Out of array read Replicated through UnModified FFmpeg with ASAN
+
+--- a/libavcodec/mjpegdec.c
++++ b/libavcodec/mjpegdec.c
+@@ -2766,6 +2766,14 @@
+             }
+         }
+     }
++    if (avctx->codec_id != AV_CODEC_ID_SMVJPEG &&
++        (avctx->codec_tag == MKTAG('A', 'V', 'R', 'n') ||
++         avctx->codec_tag == MKTAG('A', 'V', 'D', 'J')) &&
++        avctx->coded_height > s->orig_height) {
++        frame->height   = AV_CEIL_RSHIFT(avctx->coded_height, avctx->lowres);
++        frame->crop_top = frame->height - avctx->height;
++    }
++
+     if (s->flipped && !s->rgb) {
+         ret = av_pix_fmt_get_chroma_sub_sample(avctx->pix_fmt, &hshift, &vshift);
+         if (ret)
+@@ -2924,14 +2932,6 @@
+ 
+     av_dict_copy(&frame->metadata, s->exif_metadata, 0);
+     av_dict_free(&s->exif_metadata);
+-
+-    if (avctx->codec_id != AV_CODEC_ID_SMVJPEG &&
+-        (avctx->codec_tag == MKTAG('A', 'V', 'R', 'n') ||
+-         avctx->codec_tag == MKTAG('A', 'V', 'D', 'J')) &&
+-        avctx->coded_height > s->orig_height) {
+-        frame->height   = AV_CEIL_RSHIFT(avctx->coded_height, avctx->lowres);
+-        frame->crop_top = frame->height - avctx->height;
+-    }
+ 
+ the_end_no_picture:
+     av_log(avctx, AV_LOG_DEBUG, "decode frame unused %"PTRDIFF_SPECIFIER" bytes\n",
