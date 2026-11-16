@@ -5,6 +5,7 @@
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -20,7 +21,7 @@ def _stage(tmp_path):
     stage = tmp_path / "stage"
     result = subprocess.run(
         ["/bin/bash", "-c", 'set -e; source "$1"; do_install', "bash", str(BUILD)],
-        env=dict(os.environ, DESTDIR=str(stage)),
+        env=dict(os.environ, DESTDIR=str(stage), IGOS_PATCHES=str(REPO / "build/patches")),
         capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
@@ -86,3 +87,33 @@ def test_installed_patch_function_refuses_bad_inputs(tmp_path, failure):
     else:
         assert result.returncode == 0, result.stdout + result.stderr
         assert target.read_text() == "after\n"
+
+
+def test_nonfree_declares_the_desktop_source_and_patch_order():
+    desktop = yaml.safe_load((REPO / "packages/desktop/ffmpeg/package.yml").read_text())
+    helper = yaml.safe_load((REPO / "packages/extra/ffmpeg-nonfree/package.yml").read_text())
+    assert helper["patches"] == desktop["patches"]
+    for field in ("url", "sha256"):
+        expected = desktop["source"][0][field].replace("${version}", desktop["version"])
+        actual = helper["source"][0][field].replace("${version}", helper["version"])
+        assert actual == expected
+    assert not (BUILD.parent / "ffmpeg-patches.sha256").exists()
+
+
+def test_staging_refuses_a_changed_declared_patch(tmp_path):
+    recipe = yaml.safe_load((REPO / "packages/desktop/ffmpeg/package.yml").read_text())
+    patches = tmp_path / "patches"
+    patches.mkdir()
+    for row in recipe["patches"]:
+        shutil.copyfile(REPO / "build/patches" / row["file"], patches / row["file"])
+    changed = patches / recipe["patches"][0]["file"]
+    changed.write_bytes(changed.read_bytes() + b"changed\n")
+    stage = tmp_path / "stage"
+    result = subprocess.run(
+        ["/bin/bash", "-c", 'set -e; source "$1"; do_install', "bash", str(BUILD)],
+        env=dict(os.environ, DESTDIR=str(stage), IGOS_PATCHES=str(patches)),
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode != 0
+    assert "FFmpeg patch verification failed" in result.stderr
+    assert not (stage / "usr/bin/igos-install-ffmpeg-nonfree").exists()

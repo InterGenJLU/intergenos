@@ -24,15 +24,40 @@ build()     { set -e; :; }
 do_install() {
     set -e
     mkdir -pv "${DESTDIR}/usr/bin"
-    local patch_source="${FFMPEG_NONFREE_DIR}/../../../build/patches"
+    # This package ships the project's helper. FFmpeg is a build input used
+    # to check the patch series; its source tree is not installed here.
+    install -Dm644 "${FFMPEG_NONFREE_DIR}/../../../LICENSE" \
+        "${DESTDIR}/usr/share/licenses/ffmpeg-nonfree/LICENSE-BY-SPDX"
+    local patch_source="${IGOS_PATCHES:?The build must supply its verified patch directory}"
     local patch_target="${DESTDIR}/usr/share/ffmpeg-nonfree/patches"
-    local digest filename
-    (cd "$patch_source" && sha256sum --check --strict "${FFMPEG_NONFREE_DIR}/ffmpeg-patches.sha256")
-    mkdir -pv "$patch_target"
-    install -m644 "${FFMPEG_NONFREE_DIR}/ffmpeg-patches.sha256" "$patch_target/SHA256SUMS"
-    while read -r digest filename; do
-        install -m644 "$patch_source/$filename" "$patch_target/$filename"
-    done < "${FFMPEG_NONFREE_DIR}/ffmpeg-patches.sha256"
+    python3 - "${FFMPEG_NONFREE_DIR}/package.yml" "$patch_source" "$patch_target" << 'PATCHEOF'
+import hashlib
+from pathlib import Path
+import sys
+import yaml
+
+recipe, source, target = map(Path, sys.argv[1:])
+patches = yaml.safe_load(recipe.read_text())["patches"]
+verified = []
+for entry in patches:
+    name, expected = entry["file"], entry["sha256"]
+    if Path(name).name != name:
+        raise SystemExit("ERROR: FFmpeg patch verification failed: invalid filename")
+    data = (source / name).read_bytes()
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise SystemExit(f"ERROR: FFmpeg patch verification failed: {name}")
+    verified.append((name, expected, data))
+target.mkdir(parents=True, exist_ok=True)
+for name, expected, data in verified:
+    path = target / name
+    path.write_bytes(data)
+    path.chmod(0o644)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise SystemExit(f"ERROR: FFmpeg patch verification failed after staging: {name}")
+manifest = target / "SHA256SUMS"
+manifest.write_text("".join(f"{expected}  {name}\n" for name, expected, _ in verified))
+manifest.chmod(0o644)
+PATCHEOF
     cat > "${DESTDIR}/usr/bin/igos-install-ffmpeg-nonfree" << 'HELPEREOF'
 #!/bin/bash
 # InterGenOS ffmpeg-nonfree Installer
@@ -59,7 +84,7 @@ FFMPEG_URL="https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz"
 FFMPEG_SHA256="6136812ea6d4e68bdba27e33c2a94382711cdf4f8602ffef056ff792bd6f9818"
 PREFIX="/opt/ffmpeg-nonfree"
 FFMPEG_PATCH_DIR="/usr/share/ffmpeg-nonfree/patches"
-FFMPEG_PATCH_LIST_SHA256="9504695a7851ac42bbb7783c70d561dafb0aa98b0a369c92b3f7166cfa38fd47"
+FFMPEG_PATCH_LIST_SHA256="@FFMPEG_PATCH_LIST_SHA256@"
 
 ffmpeg_apply_patches() {
     if ! printf '%s  %s\n' "$FFMPEG_PATCH_LIST_SHA256" "$FFMPEG_PATCH_DIR/SHA256SUMS" | sha256sum --check --strict - ||
@@ -258,5 +283,10 @@ cat <<DONE
 
 DONE
 HELPEREOF
+    local manifest_sha256
+    manifest_sha256="$(sha256sum "$patch_target/SHA256SUMS")"
+    manifest_sha256="${manifest_sha256%% *}"
+    sed -i "s/@FFMPEG_PATCH_LIST_SHA256@/$manifest_sha256/" \
+        "${DESTDIR}/usr/bin/igos-install-ffmpeg-nonfree"
     chmod 755 "${DESTDIR}/usr/bin/igos-install-ffmpeg-nonfree"
 }

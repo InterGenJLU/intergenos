@@ -9,7 +9,81 @@ homepage: https://ffmpeg.org/
 tier: extra
 build_style: custom
 install_func: do_install
-source: []
+source:
+- url: https://ffmpeg.org/releases/ffmpeg-8.0.3.tar.xz
+  sha256: 6136812ea6d4e68bdba27e33c2a94382711cdf4f8602ffef056ff792bd6f9818
+source_tree:
+- packages/extra/ffmpeg-nonfree/build.sh
+- LICENSE
+patches:
+  - file: ffmpeg-8.0.1-chromium_method-1.patch
+    sha256: ba75bed1121425b15b485c0af10673900ab9df48d86e64a706aff3ef94f2e139
+  - file: ffmpeg-8.0.3-vulkan-hevc-bounds.patch
+    sha256: 6c48c69ee2d607a46938e7853912ef5d56106d80b6a25c5d5e405b3fda266fb4
+  - file: ffmpeg-8.0.3-v4l2-alignment.patch
+    sha256: c596a4eb8e7b9726086d76ec55a33f2b953e3177d5108ee1d877687bdcf58e9c
+  - file: ffmpeg-8.0.3-mjpeg-cropping.patch
+    sha256: fd41c1bc961e4bfe9ebd51971fe7fedb3daa4fb75f5d11b27a4d06e001c4cfa7
+  - file: ffmpeg-8.0.3-prores-size-prerequisite.patch  # upstream 96eea3824100b195294ebba9570c6a66427a4920
+    sha256: ce4b0b6dcb79bb80d95e104e3b1846ae5e370add3572b5d5556700ce435e4cd6
+  - file: ffmpeg-8.0.3-prores-size.patch
+    sha256: 93b65d94a3cc09cf9f52a7e71900f4f17e7eee6c2f8329857187c0552eda074f
+  - file: ffmpeg-8.0.3-encode-dimensions-prerequisite.patch  # upstream 254cebc4e8e1358ffcf7ba6fc13bcc4a98db80de
+    sha256: 0ec5d2c7614e010a1f971a57f27246a07d2ef734371e9aadfc434b1ea070877c
+  - file: ffmpeg-8.0.3-encode-dimensions.patch  # upstream 9b99973b2bbecee0b7e1e57035b95498b42f54a6
+    sha256: b349c8d12a3ba91bd6ec3216c4e26b968f786a244c06a1550a8fc8b918982206
+  - file: ffmpeg-8.0.3-encode-dimensions-companion.patch  # upstream 08d6ed2100b26c0161cab08570b3fbe70de0f765
+    sha256: b9a33e2308ef8c60ca7042900beacc90ba09b6c7f18f60e4ef8c2149e8029488
+  - file: ffmpeg-8.0.3-e15ddb7f9a2f.patch  # upstream e15ddb7f9a2f9b3ab8ac305efb6f94ddc18463d0
+    sha256: f4476edbb38d94e127addef8ffe8a7b9d2c657aa597d6d863ea39224cd775519
+  - file: ffmpeg-8.0.3-733bec3e1975.patch  # upstream 733bec3e19759520ccdbeb6c3c0cae280bbe6dc5
+    sha256: 7bf24327d4bd6912173cf7f7c7b3e78d6a781397ddd0a07fec3c1edf6a085650
+  - file: ffmpeg-8.0.3-273141261699.patch  # upstream 273141261699b660eed1b1c070fb8b1dd88c5218
+    sha256: 503c77afa3fd6141eac294f0e771177d8af7fd0f25e6c53cde44324aa426e147
+  - file: ffmpeg-8.0.3-c1ea1353232f.patch  # upstream c1ea1353232ff530fd734c3ec8fc78746b55371a
+    sha256: a5d63a41358dd9041a2d6ac612978c0a3786e0d8e69c363efac93470ecd3285b
+  - file: ffmpeg-8.0.3-0e9b26a0677e.patch  # upstream 0e9b26a0677eac3575ca1b480dc10142f8c351c4
+    sha256: 9c2de28ba1bd5ad2e8795c27f7defeaf2ecfbf305933f4c860e9c005706d9675
+  - file: ffmpeg-8.0.3-8476836f82d1.patch  # upstream 8476836f82d1b966f52c16c6acea243307ae563f
+    sha256: 866f2929a17f877f56f578070f212284104085efa0726a8daee435a15df5d2e8
+  - file: ffmpeg-8.0.3-50ee1153fa06.patch  # upstream 50ee1153fa06199334fd004e986f1dd57f5e8037
+    sha256: 5468c3364ba16dbea2c06aa165081a3c7bfbd2ae5f1c62b49ace793bdf790a40
+  - file: ffmpeg-8.0.3-3e09f5e24eb2.patch  # upstream 3e09f5e24eb277a6d011745ff03e602f61c5c171
+    sha256: 726d116f21e60b7833c692b0bc09dac9a1adc1d4ac8827c7c330950bdd10e5e8
+  - file: ffmpeg-8.0.3-8702f12c9daa.patch  # upstream 8702f12c9daa199cc4d7c17164b13c3cdcdc2436
+    sha256: 381fde473f887c3d15ab8cc67437727c646de480b0bf9d66ec08510ef0b5e927
+  - file: ffmpeg-8.0.3-a809a784ec9f.patch  # upstream a809a784ec9ff9910161c6c9554a041941d6ccce
+    sha256: 5b37cdb62e9ae8451061f67a94ebf1a8561757524db94b0cd792b96f66336a6b
+  - file: ffmpeg-8.0.3-7f80b2ad83f3.patch  # upstream 7f80b2ad83f37a4998d9617495c92b28a7339a90
+    sha256: 437f86d55ba0af0dbbb9f010030fd7ab6befb2445f59a580bb4e021989c84772
+  - file: ffmpeg-8.0.3-4b924c367f77.patch  # upstream 4b924c367f77d91dfa6e2cdf0d8496ea2c28cfae
+    sha256: f718e1836961352941cf5895d3ce22d76f631ee18d141fb6661e1fc93c400afd
+  - file: ffmpeg-8.0.3-2c515eea07df.patch  # upstream 2c515eea07df719379e7f73deeeb7ccb8768433f
+    sha256: 6321a7d783661b55b332612ae1001274bb3736206faa7b11951cabd8a0b730ac
+  - file: ffmpeg-8.0.3-3af39075bd10.patch  # upstream 3af39075bd10c549c8beba74eeab77273d4c6e34
+    sha256: ce7396bb5cb9fa695d8aebf975b4bcd1e35ca30524729f5fb26289b65f1ecca7
+  - file: ffmpeg-8.0.3-5c2df9ffdf11.patch  # upstream 5c2df9ffdf117ee75c0339ea57c50e945ffd2477
+    sha256: d107b5b421862982334e190d6f38e823d8e39c830f2a33486d5bd0a05f4542df
+  - file: ffmpeg-8.0.3-894876ae5796.patch  # upstream 894876ae57960d0881a6d971bb673f6f57829111
+    sha256: bcb496458bcd4ace72ca8fcdb9e7d6271221f5f4d78fa8bc4f874a3cd5eb0069
+  - file: ffmpeg-8.0.3-45f98d0819ef.patch  # upstream 45f98d0819efe2b7ce93e9034b7e6a4ed6700621
+    sha256: 5d72e25a1377ba5a91d16708bd28db44f3d399b1e1f44c0e8443a44040057e65
+  - file: ffmpeg-8.0.3-9e2f8ad5ceed.patch  # upstream 9e2f8ad5ceed784be0d99c54c74f4ff7adc306e7
+    sha256: a58cd7f78c1a644520d1ba35fb4397c1f645f237ded2baac844bb8b90ab2b7af
+  - file: ffmpeg-8.0.3-44537e795f0b.patch  # upstream 44537e795f0b99ca0b96710d27f052628cea08e1
+    sha256: 98b1128a0aff309bb812e6c22b0b0923c442454301b66b58db0b839151a76515
+  - file: ffmpeg-8.0.3-4d2d58efa9b9.patch  # upstream 4d2d58efa9b9f3802893b1db0ea1edfbe1cc66ef
+    sha256: 0c0b2b7c65a2f74c723f8f1d9254cbe06b6ad78d5c4ec776501d4e2aa68d3ec5
+  - file: ffmpeg-8.0.3-5732ae029398.patch  # upstream 5732ae029398d2876b6301db01def14e79d6b78a
+    sha256: a532fa4c6c74808a8effaa2d4d927b02cfa57ba9189836807ddd58a58c1ed2be
+  - file: ffmpeg-8.0.3-c0c7f3366ab5.patch  # upstream c0c7f3366ab5ae09dcfc3573fc8628544f70340f
+    sha256: 58bae180404425680faebb43d540df2fc4a3f95dac7eb012352f1d6ee8179401
+  - file: ffmpeg-8.0.3-26c298098029.patch  # upstream 26c2980980295e5516f308c5a2792d2a72e43eae
+    sha256: e458487fc58ce5a67a4222470da6ca687d8982d8a12e951f49be66317f5ea668
+  - file: ffmpeg-8.0.3-b5ebb0d7a6da.patch  # upstream b5ebb0d7a6da48cfa7d6eaef3fe27b2a8be144fd
+    sha256: c72f0877556bf62b341e4227e861b120445ac00235690195fd72c4281aa5652f
+  - file: ffmpeg-8.0.3-27f612b306eb.patch  # upstream 27f612b306eb04f81138173f705df9a9b055b01d
+    sha256: 9cbf47b8f7f120b64b57e9ef29cf3d2a4ac556df6a261f3d8fdc01f72a3e2afc
 dependencies:
   build: []
   host: []
