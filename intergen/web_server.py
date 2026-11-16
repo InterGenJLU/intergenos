@@ -4892,11 +4892,17 @@ class WebServer:
         # changing" label); `footer` states the polkit boundary up front on every
         # card. The card is a trust surface: it shows what was actually
         # classified, and the administrator prompt is the real authorization.
+        # Every field of the act is shown through the display sanitizer the
+        # branded dialog applies (consent_dialog_sanitize.sanitize_for_display):
+        # a character that reorders, hides or does not print is shown as its
+        # 〈U+XXXX〉 badge. The page, the panel (the same page) and the console
+        # all render these fields as sent here; the call itself is untouched.
+        from intergen.consent_dialog_sanitize import sanitize_for_display
         from intergen.tool_registry import card_footer, classification_sentence
         card_what, card_command = self._card_action_description(tool_call)
         card = {
-            "what": card_what,
-            "command": card_command,
+            "what": sanitize_for_display(card_what or ""),
+            "command": sanitize_for_display(card_command or ""),
             "classification": classification_sentence(risk_tier, tool_call.name),
             "footer": card_footer(risk_tier),
             "actions": ["approve", "deny"],
@@ -4905,7 +4911,7 @@ class WebServer:
         # Sentinel egress-scan reason (which the standalone web gate never sees)
         # is surfaced on the card, not silently folded away.
         if decision is not None and getattr(decision, "reason", None):
-            card["reason"] = decision.reason
+            card["reason"] = sanitize_for_display(str(decision.reason))
 
         gate_prompt_msg = {
             "type": "gate_prompt",
