@@ -179,6 +179,7 @@ import shlex
 import signal
 import stat
 import subprocess
+import time
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import unquote
@@ -1183,7 +1184,16 @@ def read_launch_report(stderr: str, unit: str) -> tuple[bool, str]:
     return True, text
 
 
-def stop_unit(unit: str) -> None:
+def _cleanup_wait(deadline: float | None) -> float:
+    if deadline is None:
+        return CLIENT_GRACE_SECONDS
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError('the tool deadline left no time to confirm cleanup')
+    return min(CLIENT_GRACE_SECONDS, remaining)
+
+
+def stop_unit(unit: str, *, deadline: float | None = None) -> None:
     """Stop a tool's service whose waiting client has gone. Best effort, logged.
 
     The service outlives its client by design, so a client that is killed or
@@ -1194,7 +1204,7 @@ def stop_unit(unit: str) -> None:
     try:
         completed = subprocess.run(
             [SYSTEMCTL, manager, "stop", unit],
-            capture_output=True, text=True, timeout=CLIENT_GRACE_SECONDS,
+            capture_output=True, text=True, timeout=_cleanup_wait(deadline),
             check=False, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as exc:
         logger.warning("could not stop the tool service %s: %s", unit, exc)
@@ -1204,7 +1214,7 @@ def stop_unit(unit: str) -> None:
                        completed.returncode, completed.stderr.strip())
 
 
-def service_end(unit: str) -> ServiceEnd | None:
+def service_end(unit: str, *, deadline: float | None = None) -> ServiceEnd | None:
     """How the tool's service `unit` ended, read from the manager that started
     it after its waiting client returned non-zero; the failed unit is then
     cleared there. Under the privileged runner that is the system manager, as
@@ -1228,7 +1238,7 @@ def service_end(unit: str) -> ServiceEnd | None:
         shown = subprocess.run(
             [SYSTEMCTL, manager, "show", unit,
              "--property=LoadState,ActiveState,Result,ExecMainCode,ExecMainStatus"],
-            capture_output=True, text=True, timeout=CLIENT_GRACE_SECONDS,
+            capture_output=True, text=True, timeout=_cleanup_wait(deadline),
             check=False, stdin=subprocess.DEVNULL, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
         logger.warning("how the tool service %s ended could not be read: %s", unit, exc)
@@ -1248,7 +1258,7 @@ def service_end(unit: str) -> ServiceEnd | None:
     try:
         cleared = subprocess.run(
             [SYSTEMCTL, manager, "reset-failed", unit],
-            capture_output=True, text=True, timeout=CLIENT_GRACE_SECONDS,
+            capture_output=True, text=True, timeout=_cleanup_wait(deadline),
             check=False, stdin=subprocess.DEVNULL, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
         logger.warning("the failed tool service %s could not be cleared: %s", unit, exc)
