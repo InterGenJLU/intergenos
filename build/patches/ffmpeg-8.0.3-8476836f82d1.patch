@@ -1,0 +1,27 @@
+From 8476836f82d1b966f52c16c6acea243307ae563f Mon Sep 17 00:00:00 2001
+From: Michael Niedermayer <michael@niedermayer.cc>
+Date: Sun, 13 Sep 2026 20:55:25 +0200
+Subject: [PATCH] avcodec/nellymoserenc: refuse exponents that overflow the
+ scale factor shift
+
+Found during triage/review of the security report.
+
+Fixes: shift exponent 37 is too large for 32-bit type 'int'
+Fixes: 9UQo8TUCJdYw
+---
+ libavcodec/nellymoserenc.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/libavcodec/nellymoserenc.c b/libavcodec/nellymoserenc.c
+index 98bf56375..5de624b7d 100644
+--- a/libavcodec/nellymoserenc.c
++++ b/libavcodec/nellymoserenc.c
+@@ -347,6 +347,8 @@ static int encode_block(NellyMoserEncodeContext *s, unsigned char *output, int o
+             power_idx = ff_nelly_init_table[idx_table[0]];
+             put_bits(&pb, 6, idx_table[0]);
+         }
++        if (power_idx >= (31 - POW_TABLE_OFFSET) << 11)
++            return AVERROR(EINVAL);
+         power_val = pow_table[power_idx & 0x7FF] / (1 << ((power_idx >> 11) + POW_TABLE_OFFSET));
+         for (j = 0; j < ff_nelly_band_sizes_table[band]; i++, j++) {
+             s->mdct_out[i] *= power_val;
