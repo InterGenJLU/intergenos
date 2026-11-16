@@ -180,14 +180,69 @@ def test_member_changes_need_a_version_change_not_a_release_change(gate):
         after['version'] = '1'
 
 
-def make_archive(path, members):
+def make_archive(path, members, package='sample'):
     with tarfile.open(path, 'w:gz') as tf:
-        data = b'pkgname=sample\npkgver=1\npkgrel=2\n'
+        data = f'pkgname={package}\npkgver=1\npkgrel=2\n'.encode()
         info = tarfile.TarInfo('./.PKGINFO'); info.size = len(data)
         tf.addfile(info, io.BytesIO(data))
         for name, data in members:
             info = tarfile.TarInfo(name); info.size = len(data)
             tf.addfile(info, io.BytesIO(data))
+
+
+def test_native_tier_suffix_record_index_and_refusal(gate, tmp_path):
+    name = 'gst-plugins-base'
+    recipe = tmp_path / 'package.yml'
+    recipe.write_text(f"name: {name}\nversion: '1'\nrelease: 2\ndescription: sample\nlicense: MIT\nbuild_style: custom\nsource: []\n")
+    archives = tmp_path / 'archives'; archives.mkdir()
+    archive = archives / f'{name}-1-2.igos.tar.gz'
+    make_archive(archive, [('usr/bin/sample', b'script')], package=name)
+    logs = tmp_path / 'logs'; logs.mkdir()
+    log = logs / f'{name}-20260101-000000.log'
+    log.write_text('checking for optional.h... yes\n')
+    records = tmp_path / 'records'; records.mkdir()
+    (records / f'{name}.tsv').write_text(
+        f'transcript\t{name}\t{log}\t{recipe}\narchive\t{name}\t{archive}\t{recipe}\n')
+    candidate = tmp_path / 'candidate.json'
+    assert gate.record_index(records, Path('/'), candidate, 'fixture') == 0
+    index = gate.load_index(candidate)
+    assert set(index['packages'][name]['logs']) == {'python'}
+    command = [sys.executable, '-I', str(GATE), 'check', '--signal', 'both',
+               '--package', name, '--recipe', str(recipe), '--log', str(log),
+               '--archive', str(archive), '--index', str(candidate)]
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    log.write_text('checking for optional.h... no\n')
+    result = subprocess.run(command, capture_output=True, text=True)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert 'yes -> no' in result.stdout
+    assert f'RED {name}: transcript' in result.stdout
+    assert gate.generate_index(archives, logs, tmp_path / 'bulk.json', 1, 'fixture') == 0
+    assert set(gate.load_index(tmp_path / 'bulk.json')['packages'][name]['logs']) == {'python'}
+    empty = tmp_path / 'empty'; empty.mkdir()
+    selections = tmp_path / 'selections.json'
+    selections.write_text(json.dumps([dict(package=name, log=log.name,
+        sha256=hashlib.sha256(log.read_bytes()).hexdigest(), reason='reviewed native log')]))
+    supplemental = tmp_path / 'supplemental.json'
+    assert gate.generate_index(archives, empty, supplemental, 1, 'fixture', logs, selections) == 0
+    assert set(gate.load_index(supplemental)['packages'][name]['logs']) == {'python'}
+
+
+@pytest.mark.parametrize('name', ['sample', 'sample-base', 'sample-ch8',
+                                 'sample-ch10', 'sample-core-extra'])
+def test_log_identity_uses_known_package_names(gate, name):
+    stamp = '20260101-000000'
+    assert gate.log_identity(Path(f'{name}-{stamp}.log'), {name}) == (name, 'python', stamp)
+    for phase in ('base', 'ch8', 'ch10', 'core-extra'):
+        assert gate.log_identity(Path(f'{name}-{phase}-{stamp}.log'), {name}) == (name, phase, stamp)
+
+
+def test_log_identity_refuses_ambiguous_or_foreign_packages(gate):
+    path = Path('sample-base-20260101-000000.log')
+    with pytest.raises(ValueError, match='ambiguous'):
+        gate.log_identity(path, {'sample', 'sample-base'})
+    with pytest.raises(ValueError, match='does not match'):
+        gate.log_identity(path, {'different'})
 
 
 def test_archive_reads_real_elf_and_members_without_extracting(gate, tmp_path):
