@@ -72,3 +72,22 @@ class AReadPathReachesTheReadToolAsTyped(_TypedOperandCase):
 
     def test_with_no_text_as_typed_the_read_is_refused(self):
         self._refused_with_no_text_as_typed("read_file", 'read "/srv/x y"')
+
+
+class AnAnalyzePathReachesTheAnalyzeToolAsTyped(_TypedOperandCase):
+    def test_a_quoted_path_is_handed_as_typed(self):
+        for content in CONTENTS:
+            path = "/srv/" + content
+            for ask in (f'analyze "{path}"', f"analyze '{path}'", f'what\'s wrong with "{path}"'):
+                self._dispatches("analyze_file", ask, [("analyze_file", {"path": path})])
+
+    def test_a_path_with_no_quotes_is_handed_as_typed(self):
+        for word in ("memroy", "dont", "Whats"):
+            for form in ("analyze {o}", "what's wrong with {o}"):
+                path = "/srv/" + word
+                self._dispatches("analyze_file", form.format(o=path),
+                                 [("analyze_file", {"path": path})])
+
+    def test_with_no_text_as_typed_the_analysis_is_refused(self):
+        self._refused_with_no_text_as_typed("analyze_file", 'analyze "/srv/x y"')
+

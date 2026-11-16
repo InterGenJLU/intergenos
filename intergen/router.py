@@ -14233,6 +14233,7 @@ class ConversationRouter(RouterInterface):
     # the typed reading decides with them, what the refusal calls it)
     _TYPED_OPERANDS: "dict[str, tuple[tuple[str, ...], tuple[str, ...], str]]" = {
         "read_file": (("path",), (), "path"),
+        "analyze_file": (("path",), (), "path"),
     }
 
     def _typed_arguments(self, tool_name: str, arguments: "dict[str, Any]",
