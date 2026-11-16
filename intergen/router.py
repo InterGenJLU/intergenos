@@ -14240,7 +14240,12 @@ class ConversationRouter(RouterInterface):
         # The act is read with the package: "upgrade dont" read as an update
         # of the whole system once Layer 0 had made the name don't.
         "manage_packages": (("package", "query"), ("action",), ("package", "search")),
+        "manage_services": (("service",), ("action",), ("service",)),
     }
+    # A builder that asks the machine about the operand (the service manager,
+    # for the unit): only its own reading of the typed clause stands, never
+    # the operand's words alone, which would hand on a unit it never asked.
+    _TYPED_OPERANDS_ASKED = frozenset({"manage_services"})
 
     def _typed_arguments(self, tool_name: str, arguments: "dict[str, Any]",
                          clause: str,
@@ -14264,6 +14269,7 @@ class ConversationRouter(RouterInterface):
         built = tuple(arguments.get(key) for key in keys)
         typed = self._turn_typed_text
         gap = self._referent_gap
+        decline = getattr(self, "_last_dispatch_decline_reason", None)
         readings = set()
         def kept(reading, same) -> bool:
             """Every operand read from the clause is read from the typed
@@ -14281,7 +14287,7 @@ class ConversationRouter(RouterInterface):
             if reading is not None and kept(reading, same=True):
                 readings.add(reading)
                 continue
-            aligned = set(product(*(
+            aligned = set() if tool_name in self._TYPED_OPERANDS_ASKED else set(product(*(
                 typed_command_spans(value, span)
                 if key in operands and isinstance(value, str) and value
                 else (value,) for key, value in zip(keys, built))))
@@ -14294,8 +14300,10 @@ class ConversationRouter(RouterInterface):
                 # the builder's reading of the typed clause is the one there is.
                 readings.add(reading)
         # The typed reads are reads only: what the builder noted of its own
-        # read (a referent that named nothing) stays the normalized text's.
+        # read (a referent that named nothing, a unit the manager does not
+        # know) stays the normalized text's.
         self._referent_gap = gap
+        self._last_dispatch_decline_reason = decline
         readings = frozenset(readings)
         self._typed_storage().read = {
             "tool": tool_name, "readings": readings, "clause": clause,

@@ -38,11 +38,11 @@ class _TypedOperandCase(TypedCommandCase):
                 self._turn(instance, ask)
                 self.assertEqual(self.dispatched, expected)
 
-    def _refused_with_no_text_as_typed(self, tool, clause):
+    def _refused_with_no_text_as_typed(self, tool, clause, instance=None):
         """A stage called on a router that routed no turn has no text as typed
         to read the operand against: the call is not made, and the refusal
         says so."""
-        instance = self._router()
+        instance = instance or self._router()
         call, result = instance._execute_tool_for_intent(tool, clause)
         self.assertEqual(self.dispatched, [])
         self.assertEqual(call.name, tool)
@@ -166,3 +166,41 @@ class APackageReachesThePackageToolAsTyped(_TypedOperandCase):
 
     def test_with_no_text_as_typed_the_package_act_is_refused(self):
         self._refused_with_no_text_as_typed("manage_packages", "install memroy")
+
+
+class AServiceReachesTheServiceToolAsTyped(_TypedOperandCase):
+    # The service manager is stood in where the builder asks it about a unit:
+    # it knows the units named, and no other.
+    def _router_knowing(self, *units):
+        instance = self._router()
+        instance._read_service_unit = lambda name, *a, **k: (
+            ("known", name, "") if name in units else ("unknown", "", f"{name!r} is not known"))
+        return instance
+
+    def test_a_service_is_handed_as_typed(self):
+        # The manager knows the unit typed and the one Layer 0 reads, so the
+        # call is built from either; the unit typed is the one handed on. (A
+        # restored contraction is no unit name, so "restart dont" builds no
+        # call before or after this change.)
+        for word, corrected in (("memroy", "memory"),):
+            for path in ("keyword", "semantic"):
+                with self.subTest(word=word, path=path):
+                    instance = self._router_knowing(word, corrected)
+                    if path == "semantic":
+                        self._stand_in_the_embedding_stage(instance, "manage_services")
+                    self._turn(instance, f"restart {word}")
+                    self.assertEqual(self.dispatched, [("manage_services", {"action": "restart",
+                                                                            "service": word})])
+
+    def test_a_unit_the_manager_knows_only_as_corrected_is_not_restarted(self):
+        # Layer 0 made memroy memory, and the manager knows memory: the unit
+        # typed is not one it knows, so nothing is restarted, and the person
+        # is told what was read.
+        instance = self._router_knowing("memory")
+        result = self._turn(instance, "restart memroy")
+        self.assertEqual(self.dispatched, [])
+        self.assertIn("I read the service as `memory`", result.text)
+
+    def test_with_no_text_as_typed_the_service_act_is_refused(self):
+        self._refused_with_no_text_as_typed("manage_services", "restart memroy",
+                                            self._router_knowing("memroy"))
