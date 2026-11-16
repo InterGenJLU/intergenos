@@ -59,11 +59,19 @@ FFMPEG_URL="https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz"
 FFMPEG_SHA256="6136812ea6d4e68bdba27e33c2a94382711cdf4f8602ffef056ff792bd6f9818"
 PREFIX="/opt/ffmpeg-nonfree"
 FFMPEG_PATCH_DIR="/usr/share/ffmpeg-nonfree/patches"
+FFMPEG_PATCH_LIST_SHA256="9504695a7851ac42bbb7783c70d561dafb0aa98b0a369c92b3f7166cfa38fd47"
 
 ffmpeg_apply_patches() {
-    (cd "$FFMPEG_PATCH_DIR" && sha256sum --check --strict SHA256SUMS)
+    if ! printf '%s  %s\n' "$FFMPEG_PATCH_LIST_SHA256" "$FFMPEG_PATCH_DIR/SHA256SUMS" | sha256sum --check --strict - ||
+       ! (cd "$FFMPEG_PATCH_DIR" && sha256sum --check --strict SHA256SUMS); then
+        echo "ERROR: FFmpeg patch verification failed." >&2
+        return 1
+    fi
     while read -r digest filename; do
-        patch --batch --forward -p1 -i "$FFMPEG_PATCH_DIR/$filename"
+        if ! patch -Np1 -i "$FFMPEG_PATCH_DIR/$filename" --batch; then
+            echo "ERROR: Could not apply FFmpeg patch: $filename" >&2
+            return 1
+        fi
     done < "$FFMPEG_PATCH_DIR/SHA256SUMS"
 }
 

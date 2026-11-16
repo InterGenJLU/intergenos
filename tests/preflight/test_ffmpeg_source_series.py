@@ -48,7 +48,7 @@ def test_installed_patch_bytes_and_order_match_desktop(tmp_path):
         assert data == (REPO / "build/patches" / filename).read_bytes()
 
 
-@pytest.mark.parametrize("failure", [None, "digest", "context"])
+@pytest.mark.parametrize("failure", [None, "digest", "manifest", "context"])
 def test_installed_patch_function_refuses_bad_inputs(tmp_path, failure):
     stage = _stage(tmp_path)
     helper = (stage / "usr/bin/igos-install-ffmpeg-nonfree").read_text()
@@ -60,8 +60,13 @@ def test_installed_patch_function_refuses_bad_inputs(tmp_path, failure):
     patch.write_text("--- a/example.txt\n+++ b/example.txt\n@@ -1 +1 @@\n-before\n+after\n")
     digest = hashlib.sha256(patch.read_bytes()).hexdigest()
     (bundle / "SHA256SUMS").write_text(f"{digest}  fixture.patch\n")
+    list_digest = hashlib.sha256((bundle / "SHA256SUMS").read_bytes()).hexdigest()
     if failure == "digest":
         patch.write_text(patch.read_text().replace("+after", "+altered"))
+    if failure == "manifest":
+        patch.write_text(patch.read_text().replace("+after", "+altered"))
+        digest = hashlib.sha256(patch.read_bytes()).hexdigest()
+        (bundle / "SHA256SUMS").write_text(f"{digest}  fixture.patch\n")
     source = tmp_path / "source"
     source.mkdir()
     target = source / "example.txt"
@@ -70,12 +75,14 @@ def test_installed_patch_function_refuses_bad_inputs(tmp_path, failure):
     script = "set -e\n" + match.group() + "\nffmpeg_apply_patches\n"
     result = subprocess.run(
         ["/bin/bash", "-c", script], cwd=source,
-        env=dict(os.environ, FFMPEG_PATCH_DIR=str(bundle)),
+        env=dict(os.environ, FFMPEG_PATCH_DIR=str(bundle), FFMPEG_PATCH_LIST_SHA256=list_digest),
         capture_output=True, text=True, timeout=10,
     )
     if failure:
         assert result.returncode != 0
         assert target.read_text() == original
+        assert ("FFmpeg patch verification failed" in result.stderr or
+                "Could not apply FFmpeg patch" in result.stderr)
     else:
         assert result.returncode == 0, result.stdout + result.stderr
         assert target.read_text() == "after\n"
