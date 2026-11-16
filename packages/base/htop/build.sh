@@ -7,7 +7,12 @@
 
 configure() {
     set -e
-    ./configure --prefix=/usr
+    # Keep the library selections used by the shipped build.
+    ./configure --prefix=/usr \
+        --disable-unwind \
+        --disable-sensors \
+        --enable-capabilities \
+        --enable-delayacct
 }
 
 build() {
