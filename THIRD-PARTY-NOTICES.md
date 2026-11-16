@@ -2470,7 +2470,7 @@ A simple, fast and user-friendly alternative to find
 - License: `MIT OR Apache-2.0`
 - Homepage: https://github.com/sharkdp/fd
 
-### htop (3.4.1)
+### htop (3.5.3)
 
 Interactive process viewer
 
