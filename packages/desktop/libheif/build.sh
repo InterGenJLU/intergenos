@@ -24,6 +24,30 @@ configure() {
     cmake -D CMAKE_INSTALL_PREFIX=/usr \
           -D CMAKE_BUILD_TYPE=Release  \
           -D CMAKE_POLICY_VERSION_MINIMUM=3.5 \
+          -D BUILD_SHARED_LIBS=ON       \
+          -D WITH_REDUCED_VISIBILITY=ON \
+          -D WITH_UNCOMPRESSED_CODEC=OFF \
+          -D WITH_WEBCODECS=OFF         \
+          -D WITH_FFMPEG_DECODER=OFF    \
+          -D WITH_KVAZAAR=OFF           \
+          -D WITH_RAV1E=OFF             \
+          -D WITH_OPENJPH_ENCODER=OFF   \
+          -D WITH_UVG266=OFF            \
+          -D WITH_VVENC=OFF             \
+          -D WITH_VVDEC=OFF             \
+          -D WITH_LIBDE265=ON           -D WITH_LIBDE265_PLUGIN=OFF \
+          -D WITH_X265=ON               -D WITH_X265_PLUGIN=OFF \
+          -D WITH_X264=ON               -D WITH_X264_PLUGIN=OFF \
+          -D WITH_AOM_DECODER=ON        -D WITH_AOM_DECODER_PLUGIN=OFF \
+          -D WITH_AOM_ENCODER=ON        -D WITH_AOM_ENCODER_PLUGIN=OFF \
+          -D WITH_LIBSHARPYUV=ON        -D WITH_LIBSHARPYUV_INTERNAL=OFF \
+          -D WITH_LIBPNG_INTERNAL=OFF   \
+          -D WITH_GEOTIFF=OFF           \
+          -D CMAKE_DISABLE_FIND_PACKAGE_WEBP=TRUE \
+          -D CMAKE_REQUIRE_FIND_PACKAGE_TIFF=TRUE \
+          -D CMAKE_REQUIRE_FIND_PACKAGE_PNG=TRUE \
+          -D CMAKE_REQUIRE_FIND_PACKAGE_JPEG=TRUE \
+          -D CMAKE_REQUIRE_FIND_PACKAGE_SDL2=TRUE \
           -D WITH_GDK_PIXBUF=OFF       \
           -D WITH_OpenH264_DECODER=OFF \
           -D WITH_DAV1D=ON              -D WITH_DAV1D_PLUGIN=OFF            \
