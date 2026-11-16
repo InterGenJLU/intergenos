@@ -354,6 +354,7 @@ def _asked(stage_, request):
     whether it answered the turn."""
     router, calls, _launcher = stage_
     calls.clear()
+    router._turn_typed_text = request  # the turn's text as typed, as a routed turn holds it
     result = router._try_keyword_match(request)
     return list(calls), result.handled
 
