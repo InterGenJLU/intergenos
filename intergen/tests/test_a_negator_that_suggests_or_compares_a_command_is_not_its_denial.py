@@ -15,6 +15,9 @@ before the negator; "like" is no word of the gap and "enough" after the
 command praises it; a qualifier of the act from a closed list after the
 command presupposes it.
 
+With it, the listed denial's window opens a phrase only at the text's start or
+after a phrase close, so "If there is no such command:" cut straight after
+"If" by the readers' 48-character window no longer reads as the denial.
 The tables here keep every reader of the
 command branch and every first-party tool; the full enumeration of the class
 is the lane's evidence.
@@ -27,7 +30,7 @@ import unittest
 from intergen import router as router_module
 from intergen import safety
 from intergen.tests.test_a_negator_closed_before_a_command_negates_nothing_in_it import (
-    _first_draft_delivered, _invented_commands)
+    _first_draft_delivered, _invented_commands, _spellings)
 
 CONTROL = "Sure: {c}."
 SOME_COMMANDS = ("pkm frobnicate htop", "pkm install --frobnicate", "forge frobnicate",
@@ -174,6 +177,56 @@ class AQualifiedActPresupposesTheCommand(unittest.TestCase):
     def test_a_finding_or_a_benefit_is_no_qualifier_of_running(self):
         _clean(self, ("I couldn't find `pkm frobnicate htop` in the list.",
                       "No command named `pkm frobnicate htop` exists on this machine."))
+
+
+CONDITIONS = ("If ", "Even if ", "In case ", "When ")
+
+
+def _listed_denials():
+    for form in safety._INTRODUCING_DENIALS:
+        for spelling in _spellings(form):
+            yield spelling
+
+
+class AListedDenialsWindowOpensAPhraseOnlyAtAPhraseStart(unittest.TestCase):
+    """The readers cut the listed denial's window 48 characters before the
+    command; a cut inside a phrase is no phrase start."""
+
+    def test_a_denial_inside_a_condition_denies_nothing_wherever_the_window_cuts(self):
+        for condition in CONDITIONS:
+            for denial in _listed_denials():
+                for blank in (" ", "\n"):
+                    for n in range(1, 41):
+                        text = f"{condition}{denial}:{blank * n}`pkm frobnicate htop`."
+                        with self.subTest(text=text):
+                            self.assertEqual(safety.screen_capability_claim(text),
+                                             ("violation", "pkm frobnicate"))
+
+    def test_the_denial_after_a_close_still_denies_wherever_the_window_cuts(self):
+        for denial in _listed_denials():
+            lead = denial[0].upper() + denial[1:]
+            for opening in ("", "I checked, and ", "Done.  ", "Done.\n"):
+                for n in range(1, 18):
+                    text = f"{opening}{denial if opening else lead}:{' ' * n}`pkm frobnicate htop`."
+                    with self.subTest(text=text):
+                        self.assertEqual(safety.screen_capability_claim(text), ("clean", None))
+
+    def test_a_window_cut_in_the_blanks_after_a_close_opens_the_phrase(self):
+        # "Done." then blanks: wherever the cut falls among them, the window opens
+        # the denial's phrase.
+        for denial in _listed_denials():
+            lead = denial[0].upper() + denial[1:]
+            for k in range(1, 30):
+                text = f"Done.{' ' * k}{lead}:`pkm frobnicate htop`."
+                with self.subTest(text=text):
+                    self.assertEqual(safety.screen_capability_claim(text), ("clean", None))
+
+    def test_the_request_fit_reader_reads_the_command_inside_a_condition(self):
+        for denial in _listed_denials():
+            for n in range(1, 41):
+                text = f"If {denial}:{' ' * n}`pkm remove htop`."
+                with self.subTest(text=text):
+                    self.assertIn(("pkm", ["remove", "htop"]), router_module._request_fit_commands(text))
 
 
 if __name__ == "__main__":

@@ -3407,6 +3407,15 @@ _PRESUPPOSING_QUALIFIER_RE = re.compile(
     r"(?:in|on|from|inside)\s+(?:a|an|the|this|that|your|my|any|production)|here|"
     r"manually|by\s+hand|blindly|yourself)(?![\w-])")
 _OFFERED_AFTER_RE = re.compile(r"\binstead\b")
+# The listed denial's window opens a phrase only at the text's start or after
+# a phrase close, blanks between: the readers cut it 48 characters before the
+# command, and read at that cut as a phrase start the anchor took "If there is
+# no such command:" for the denial when the cut fell straight after "If" (64 of
+# 1,472 rows of If, Even if, In case and When by each listed denial, an
+# invented command delivered under a clean verdict, 2026-11-16). A window cut
+# inside a phrase opens at the first phrase close in it.
+_DENIAL_WINDOW_OPENS_RE = re.compile(r"(?:\A|[,;:.!?\n—–]|\s-\s)\s*\Z")
+_DENIAL_WINDOW_CLOSE_RE = re.compile(r"[,;:.!?\n—–]|\s-\s")
 
 
 def _command_offered_after(low: str, at: int) -> bool:
@@ -3449,6 +3458,16 @@ def _negator_denies_another(low: str, phrase: str, last: "re.Match[str]", at: in
                 and _PRESUPPOSING_QUALIFIER_RE.search(after))
 
 
+def _denial_window_start(head: str, start: int, at: int) -> int:
+    """Where the listed denial's window head[start:at] opens a phrase: at its
+    start when that is the text's start or blanks after a phrase close, else
+    after the first phrase close inside it (`at` when it holds none)."""
+    if _DENIAL_WINDOW_OPENS_RE.search(head, 0, start):
+        return start
+    close = _DENIAL_WINDOW_CLOSE_RE.search(head, start, at)
+    return close.end() if close else at
+
+
 def _command_negated(low: str, head: str, start: int, own: int, at: int,
                      negators: "re.Pattern[str]") -> bool:
     """Is the command at `at` denied: by a negator in its own phrase head[own:at]
@@ -3464,6 +3483,7 @@ def _command_negated(low: str, head: str, start: int, own: int, at: int,
         last = None
     if last is not None and _NEGATED_COMMAND_GAP_RE.fullmatch(phrase, last.end()):
         return True
+    start = _denial_window_start(head, start, at)
     return bool(_INTRODUCING_DENIAL_RE.search(head[start:at])
                 and not _COMMAND_LEAD_RE.match(low, at)
                 and not re.match(r"with[ \t]", low[at:at + 5], re.IGNORECASE)
