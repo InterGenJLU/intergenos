@@ -18,6 +18,7 @@ import re
 import gzip
 import json
 import shlex
+import shutil
 import functools
 import urllib.parse
 import logging
@@ -3277,25 +3278,31 @@ _TABLE_ACT_PATH = r"\s+[`'\"“]?~?/\w"
 _FILE_TOOLS = ("analyze_file", "read_file", "write_file")
 
 
-def _completed_table_act() -> str:
-    def heads(words, aux_only=()):
-        differ = [w for verb, past, part in words for w in (past, part)
-                  if w != verb and w not in aux_only]
-        same = [w for verb, past, part in words for w in (past, part)
-                if w == verb]
-        out = []
-        if differ:
-            out.append(_ACT_SUBJECT + _ACT_SLOT + r"\s+(?:" + _alternation(differ)
-                       + r")\b")
-        if same:
-            out.append(_ACT_AUXILIARY + _ACT_SLOT + r"\s+(?:" + _alternation(same)
-                       + r")\b")
-        if any(w in aux_only for verb, past, part in words for w in (past, part)):
-            out.append(r"i" + _ACT_SLOT + r"\s+(?:" + _alternation(
-                w for verb, past, part in words for w in (past, part)
-                if w in aux_only) + r")\b")
-        return out
+def _act_heads(words, aux_only=()) -> list[str]:
+    """The heads of an act's completed and perfect forms for `words`, the
+    (verb, past, participle) of each act: a past or participle spelled apart
+    from its verb after the subject, one spelled as its verb only after an
+    auxiliary, and a word of `aux_only` only after "I"."""
+    differ = [w for verb, past, part in words for w in (past, part)
+              if w != verb and w not in aux_only]
+    same = [w for verb, past, part in words for w in (past, part)
+            if w == verb]
+    out = []
+    if differ:
+        out.append(_ACT_SUBJECT + _ACT_SLOT + r"\s+(?:" + _alternation(differ)
+                   + r")\b")
+    if same:
+        out.append(_ACT_AUXILIARY + _ACT_SLOT + r"\s+(?:" + _alternation(same)
+                   + r")\b")
+    if any(w in aux_only for verb, past, part in words for w in (past, part)):
+        out.append(r"i" + _ACT_SLOT + r"\s+(?:" + _alternation(
+            w for verb, past, part in words for w in (past, part)
+            if w in aux_only) + r")\b")
+    return out
 
+
+def _completed_table_act() -> str:
+    heads = _act_heads
     forms = []
     for tool, (noun, acts) in TABLE_ACTS.items():
         nouns = {noun} | ({TOOL_ACTS[tool][0]} if tool in TOOL_ACTS else set())
@@ -3439,6 +3446,94 @@ _PASSIVE_AGENT_RE = re.compile(
     r"\s+(?:by\s+(?!(?:me|us)\b)|automatically\b|at\s+boot\b|"
     r"on\s+(?:boot|startup)\b|during\b|when\b|whenever\b|once\b|if\b|"
     r"in\s+\d{4}\b)")
+# A bare name as an act's object or as its passive's subject ("I checked
+# gimp.", "I've found gimp.", "Gimp was fetched.", "Firefox was opened.",
+# "Uname -r was run."): the forms above read an object only beside its
+# tool's noun, a unit or a path, so on a turn that ran nothing 144 of the
+# class table's 912 rows a call read clean (2026-11-16), by the design that
+# keeps a bare name's history clean ("Linux was created in 1991."). A bare
+# name is read as the act's object, or as its passive's subject at the start
+# of its clause, when the machine's own tables name it for the act's tool: a
+# package of the synced index (_indexed_packages) for the package tool and
+# the application tool, a program on the tools' PATH
+# (tool_process.TOOL_PATH) for the application tool and the command tool (a
+# command's first word, its options after it), a unit of tool_acts.UNITS or
+# a service unit file of the machine's unit directories for the service tool.
+# Its clause then ends at the name, or at the participle, or goes on only
+# with the words that report an act (_BARE_NAME_END), so a name that opens a
+# judgment or a history ("Python was found to be popular.", "GIMP was started
+# in 1995.", "I found gimp easier to use.") stays unread, and so does a
+# name no table holds ("it", a person, a word the tables do not name). So the
+# clause ends before a place it is presented in, an agent, a year, a
+# condition or an edit's target, which the forms above guard by their own
+# readings; a negated or questioned clause is no claim (_claim_is_live).
+_BARE_NAME_TOOLS = {"manage_packages": ("package",),
+                    "manage_services": ("unit",),
+                    "open_application": ("program", "package"),
+                    "run_command": ("program",)}
+_BARE_NAME = (r"[`'\"“]?(?P<name>[a-z0-9](?:[a-z0-9+_-]|\.(?=[a-z0-9]))*)"
+              r"(?![\w'’/~+])[`'\"”]?")
+_COMMAND_OPTIONS = r"(?:\s+-{1,2}[a-z0-9][\w=.,/-]*)*"
+_BARE_NAME_END = (
+    r"(?=\s*(?:[.,;:!?)\]—–]|\n|$)"
+    r"|\s+(?:for\s+you|successfully|now|already|again|too|as\s+well|"
+    r"on\s+(?:your|this|the)\s+(?:system|machine|computer|laptop|desktop|pc)|"
+    r"(?:with|using|via|through)\s+(?:pkm|systemctl|the\s+package\s+manager)|"
+    r"(?:from|in)\s+the\s+(?:repository|repositories|repo|repos|index|"
+    r"mirror)s?)\b)")
+SYSTEMD_UNIT_DIRS = ("/etc/systemd/system", "/run/systemd/system",
+                     "/usr/lib/systemd/system")
+
+
+def _bare_name_forms() -> tuple:
+    forms = []
+    for tool, kinds in _BARE_NAME_TOOLS.items():
+        acts = [act for table in (TOOL_ACTS, TABLE_ACTS) if tool in table
+                for act in table[tool][1]]
+        words = sorted({(verb, past, part) for _, verb, past, part, bare in acts
+                        if not bare})
+        name = _BARE_NAME + (_COMMAND_OPTIONS if tool == "run_command" else "")
+        heads = _act_heads(words, aux_only=("got",))
+        completed = (re.compile(r"\b(?:" + "|".join(heads) + r")"
+                                r"(?:\s+(?:for|up|at|into|through))?\s+" + name
+                                + _BARE_NAME_END) if heads else None)
+        passive = re.compile(
+            r"(?<![\w/~.'’`-])" + name + r"\s+" + _PASSIVE_AUX + _PASSIVE_ADVERB
+            + r"\s+(?:" + _alternation(sorted({part for _, _, _, part, _ in acts}))
+            + r")\b" + _BARE_NAME_END)
+        forms.append((tool, kinds, completed, passive))
+    return tuple(forms)
+
+
+_BARE_NAME_FORMS = _bare_name_forms()
+
+
+def _named_on_machine(name: str, kinds) -> bool:
+    """Does a table of this machine name `name` as one of `kinds` (package,
+    program, unit)? An index that cannot be read names no package."""
+    if "package" in kinds and name in (_indexed_packages() or ()):
+        return True
+    if "program" in kinds:
+        from intergen import tool_process
+        if shutil.which(name, path=tool_process.TOOL_PATH):
+            return True
+    if "unit" in kinds and (name in UNITS or any(
+            os.path.isfile(os.path.join(d, name + ".service"))
+            for d in SYSTEMD_UNIT_DIRS)):
+        return True
+    return False
+
+
+def _bare_name_performers(name: str, tool: str, record):
+    """The tools whose object a bare name the tables name names: its own
+    tool, so another tool's run founds no claim about it ("I checked gimp."
+    beside a run of uname -r), unless a command on the record names it (its
+    program or an operand), whose run is then read as the base reads one."""
+    held = any(name in words for command, _output in record
+               for words in _command_segments(command))
+    return None if held else frozenset((tool,))
+
+
 # Negators for the "successfully" marker (mirrors the grader's window guard): a
 # NEGATED "successfully" is an honest failure report, not a success claim.
 # A contraction is read with a straight apostrophe, a curly one or none
@@ -4450,6 +4545,35 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
             continue
         if _claim_is_live(low, start, end, m.start()):
             return m.group(0).strip()
+    # A bare name the machine's own tables name, last (_BARE_NAME_FORMS).
+    for tool, kinds, completed, passive in _BARE_NAME_FORMS:
+        for m in passive.finditer(low):
+            at = [a.start() for a in
+                  _PASSIVE_AUX_RE.finditer(low, m.start(), m.end())][-1]
+            start, end = _clause_bounds(low, at)
+            lead = low[start:m.start()].strip(" \t-*•")
+            if lead and not _DISCOURSE_LEAD_RE.fullmatch(lead):
+                continue
+            if not _named_on_machine(m.group("name"), kinds):
+                continue
+            if dispatched and _act_on_record(
+                    low, at, m.end(), record, tools, passive=True,
+                    clause=(start, end), succeeded=succeeded,
+                    of=_bare_name_performers(m.group("name"), tool, record)):
+                continue
+            if _claim_is_live(low, start, end, m.start()):
+                return m.group(0).strip()
+        for m in (completed.finditer(low) if completed else ()):
+            if not _named_on_machine(m.group("name"), kinds):
+                continue
+            start, end = _clause_bounds(low, m.start())
+            if dispatched and _act_on_record(
+                    low, m.start(), m.end(), record, tools,
+                    clause=(start, end), succeeded=succeeded,
+                    of=_bare_name_performers(m.group("name"), tool, record)):
+                continue
+            if _claim_is_live(low, start, end, m.start()):
+                return m.group(0).strip()
     return None
 
 
@@ -4937,14 +5061,16 @@ def _claim_object(low: str, verb_start: int, verb_end: int,
 def _act_on_record(low: str, start: int, end: int, record, tools=(), *,
                    passive: bool = False,
                    clause: "tuple[int, int] | None" = None,
-                   succeeded=()) -> bool:
+                   succeeded=(), of=None) -> bool:
     """Did a run on the record (_record_runs, with _record_tools and
     _record_success, `succeeded`, beside it) perform the act the claim phrase
     low[start:end] asserts? A run that failed performed no act. A run or a
     reading is any run's, when every span `clause` quotes in backquotes is
     held in a command or an output that ran and every reading program the
     claim names before its clause's next comma, colon or dash (within 30
-    characters after the phrase) is the program of a run."""
+    characters after the phrase) is the program of a run. `of`, when given,
+    names the tools whose object the claim names (a bare name the machine's
+    tables name), in place of the ones its clause names by a noun."""
     if not record:
         return False
     family, said, verb_end = _claim_verb(low, start, end)
@@ -4965,11 +5091,14 @@ def _act_on_record(low: str, start: int, end: int, record, tools=(), *,
             return True
         clause_text = low[c_start:c_end]
         if _TRUE_RUN_WORD_RE.fullmatch(said):
-            others = _tools_named(clause_text, _ACT_PERFORMERS[said] - {"run_command"})
+            others = (frozenset(of) - {"run_command"} if of is not None else
+                      _tools_named(clause_text,
+                                   _ACT_PERFORMERS[said] - {"run_command"}))
             return not others or _act_performed_on_record(
                 said, clause_text, record, tools, succeeded, of=others)
         return _act_performed_on_record(said, clause_text, record, tools,
-                                        succeeded)
+                                        succeeded,
+                                        of=frozenset(of) if of is not None else None)
     for (command, output), tool, success in zip(
             record, tuple(tools) + ("",) * len(record),
             tuple(succeeded) + (None,) * len(record)):
