@@ -5,13 +5,14 @@ description: Open source H.265/HEVC video decoder
 license: LGPL-3.0-or-later
 homepage: https://github.com/strukturag/libde265
 tier: desktop
-build_style: autotools
+build_style: cmake
 install_func: do_install
 source:
 - url: https://github.com/strukturag/libde265/releases/download/v${version}/libde265-${version}.tar.gz
   sha256: 554228bd17788c99a7e63b37ab5634722190e6e2bf60c1dcb01cef328e133905
 dependencies:
-  build: []
+  build:
+  - cmake
   host: []
   runtime: []
 verify_paths:

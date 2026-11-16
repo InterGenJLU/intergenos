@@ -7,21 +7,27 @@
 
 configure() {
     set -e
-    # Remove development-only tools per BLFS
-    sed '/tools/d' -i Makefile.am
-    ./autogen.sh
-
-    ./configure --prefix=/usr         \
-                --disable-sherlock265 \
-                --disable-static
+    cmake -S . -B build                 \
+          -DCMAKE_INSTALL_PREFIX=/usr   \
+          -DCMAKE_INSTALL_LIBDIR=lib     \
+          -DCMAKE_BUILD_TYPE=Release     \
+          -DBUILD_SHARED_LIBS=ON         \
+          -DENABLE_DECODER=ON            \
+          -DENABLE_ENCODER=OFF           \
+          -DENABLE_SHERLOCK265=OFF       \
+          -DENABLE_INTERNAL_DEVELOPMENT_TOOLS=OFF \
+          -DENABLE_SDL=OFF               \
+          -DENABLE_SIMD=ON               \
+          -DENABLE_AVX2=OFF              \
+          -DENABLE_AVX512=OFF
 }
 
 build() {
     set -e
-    make -j${IGOS_JOBS}
+    cmake --build build -j${IGOS_JOBS}
 }
 
 do_install() {
     set -e
-    make DESTDIR="$DESTDIR" install
+    DESTDIR="$DESTDIR" cmake --install build
 }
