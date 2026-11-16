@@ -48,6 +48,7 @@ from pathlib import Path
 from typing import Any
 
 from intergen import tool_process
+from intergen.held_open import HeldOpenRefused, open_regular
 from intergen.interfaces.tool import BaseTool
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 from intergen.private_state import data_dir_path
@@ -126,19 +127,39 @@ def _installed(program: str) -> str | None:
     return None
 
 
+def _entry_bytes(desktop_file: Path) -> bytes:
+    """A desktop entry's bytes, read only as a regular file: an entry's name in
+    a directory the person's account writes can name a FIFO or a device, whose
+    ordinary open would hold the tool until something arrived at its other end,
+    so the open answers at once and anything but a regular file is refused
+    (held_open.open_regular) before a byte is read."""
+    fd = open_regular(desktop_file, os.O_RDONLY)
+    with os.fdopen(fd, "rb") as stream:
+        return stream.read()
+
+
 def _entry_keys(desktop_file: Path) -> dict[str, Any]:
     """The [Desktop Entry] keys a start reads (Exec, Icon, Path and Terminal),
     read by GLib's own key-file reader, as gio reads them: its string escapes
     undone, and a value it cannot interpret refused. A key the entry does not
-    have is left out. Raises LaunchNotStarted when the file cannot be read."""
+    have is left out. Raises LaunchNotStarted when the file cannot be read.
+
+    The bytes are read here (_entry_bytes) and handed to the reader whole:
+    GLib's own load from a file opens the name with an ordinary open, which an
+    entry replaced by a FIFO after the search found it would hold."""
     import gi
     gi.require_version("GLib", "2.0")
     from gi.repository import GLib
 
+    try:
+        data = _entry_bytes(desktop_file)
+    except OSError as exc:
+        raise LaunchNotStarted(
+            f"its desktop entry could not be read ({str(exc).rstrip('.')})") from exc
     keyfile = GLib.KeyFile()
     keys: dict[str, Any] = {}
     try:
-        keyfile.load_from_file(str(desktop_file), GLib.KeyFileFlags.NONE)
+        keyfile.load_from_bytes(GLib.Bytes.new(data), GLib.KeyFileFlags.NONE)
         for key, read in (("Exec", keyfile.get_string), ("Icon", keyfile.get_string),
                           ("Path", keyfile.get_string), ("Terminal", keyfile.get_boolean)):
             try:
@@ -560,24 +581,33 @@ class OpenApplicationTool(BaseTool):
         in_desktop_entry = False
 
         try:
-            for line in path.read_text(errors="replace").splitlines():
-                stripped = line.strip()
-                if stripped == "[Desktop Entry]":
-                    in_desktop_entry = True
-                    continue
-                if stripped.startswith("[") and stripped.endswith("]"):
-                    if in_desktop_entry:
-                        break  # Past the [Desktop Entry] section
-                    continue
-                if not in_desktop_entry:
-                    continue
-                if stripped.startswith("Name=") and name is None:
-                    name = stripped[5:].strip()
-                elif stripped == "NoDisplay=true":
-                    hidden = True
-                elif stripped == "Hidden=true":
-                    hidden = True
+            # An entry is read only as a regular file (held_open.open_regular,
+            # as _entry_bytes reads one): a FIFO or a device among the entries
+            # is skipped, and said so, never waited on.
+            fd = open_regular(path, os.O_RDONLY)
+            with os.fdopen(fd, "r", errors="replace") as stream:
+                text = stream.read()
+        except HeldOpenRefused as refused:
+            log.warning("The desktop-entry search skipped %s: %s", path, refused)
+            return name, hidden
         except OSError:
-            pass
+            return name, hidden
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped == "[Desktop Entry]":
+                in_desktop_entry = True
+                continue
+            if stripped.startswith("[") and stripped.endswith("]"):
+                if in_desktop_entry:
+                    break  # Past the [Desktop Entry] section
+                continue
+            if not in_desktop_entry:
+                continue
+            if stripped.startswith("Name=") and name is None:
+                name = stripped[5:].strip()
+            elif stripped == "NoDisplay=true":
+                hidden = True
+            elif stripped == "Hidden=true":
+                hidden = True
 
         return name, hidden
