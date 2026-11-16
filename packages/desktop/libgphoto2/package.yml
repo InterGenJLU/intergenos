@@ -1,5 +1,5 @@
 name: libgphoto2
-version: "2.5.33"
+version: "2.5.34"
 release: 1
 description: Digital camera access library
 license: LGPL-2.1-or-later
@@ -9,7 +9,7 @@ build_style: autotools
 install_func: do_install
 source:
 - url: https://github.com/gphoto/libgphoto2/releases/download/v${version}/libgphoto2-${version}.tar.gz
-  sha256: fc994b550dfba6575ce0495c7246b36fff0d24e1bb2a0feb835f4da77b2ffc6b
+  sha256: 37b476bf1af073219394210d34904d987b6cb8bfb64d5cc5b6e87c7d453d421a
 patches:
 - file: libgphoto2-2.5.33-upstream-6a3393dd.patch
   sha256: 3f8dac0fed557f2b1072f6e66374482c6b164a73ffaddc2551ba00abe9e33d1b

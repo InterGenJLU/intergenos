@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# libgphoto2 2.5.33 — Digital camera access library
+# libgphoto2 2.5.34 — Digital camera access library
 # Not in BLFS — standard autotools
 
 configure() {
