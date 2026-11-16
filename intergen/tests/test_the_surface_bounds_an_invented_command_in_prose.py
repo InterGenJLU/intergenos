@@ -121,6 +121,7 @@ class TheSurfaceBoundsAnInventedCommandInProse(unittest.TestCase):
 
     def test_a_template_a_prose_word_and_the_end_of_options_end_the_reading(self):
         for text in ("Don't run pkm <subcommand> carelessly.",
+                     "Don't run pkm <subcommand> htop carelessly.",
                      "Don't run pkm for that reason carelessly.",
                      "Don't run pkm frobnicate -- htop carelessly."):
             with self.subTest(text=text):
