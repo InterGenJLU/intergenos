@@ -18,11 +18,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 import urllib.request
 from pathlib import Path
 from typing import Any
 
-from intergen import dispatch_token, tool_process
+from intergen import dispatch_token, http_deadline, tool_process
 from intergen.interfaces.tool import BaseTool
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
@@ -84,6 +85,7 @@ class AnalyzeFileTool(BaseTool):
 
     def execute(self, arguments: dict[str, Any]) -> ToolResult:
         """Read the file and analyze it with the LLM."""
+        deadline = time.monotonic() + self.run_bound_s(arguments)
         path_str = arguments.get("path", "")
         question = arguments.get("question", "Explain what this file does.")
 
@@ -202,7 +204,7 @@ class AnalyzeFileTool(BaseTool):
         )
 
         # Call LLM for analysis
-        analysis = self._call_llm(prompt)
+        analysis = self._call_llm(prompt, deadline=deadline)
         if analysis is None:
             # LLM unavailable — return the file with basic info
             return ToolResult(
@@ -257,7 +259,7 @@ class AnalyzeFileTool(BaseTool):
             return "systemd unit"
         return "text"
 
-    def _call_llm(self, prompt: str) -> str | None:
+    def _call_llm(self, prompt: str, *, deadline: float | None = None) -> str | None:
         """Call the local LLM for analysis. Returns None if unavailable."""
         try:
             data = json.dumps({
@@ -279,8 +281,8 @@ class AnalyzeFileTool(BaseTool):
                 headers={"Content-Type": "application/json"},
             )
 
-            with urllib.request.urlopen(
-                    req, timeout=MODEL_REQUEST_TIMEOUT_SECONDS) as resp:
+            with http_deadline.open_url(
+                    req, timeout=MODEL_REQUEST_TIMEOUT_SECONDS, deadline=deadline) as resp:
                 result = json.loads(resp.read())
 
             content = result["choices"][0]["message"].get("content", "")

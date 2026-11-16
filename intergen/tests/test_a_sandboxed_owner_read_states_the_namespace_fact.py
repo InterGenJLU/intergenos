@@ -243,7 +243,7 @@ class TheDaemonsOwnReadCarriesTheFact(unittest.TestCase):
     def test_analyze_file_tells_its_model_and_its_answer(self) -> None:
         asked = []
 
-        def model(_tool, prompt):
+        def model(_tool, prompt, *, deadline=None):
             asked.append(prompt)
             return "The process runs as uid 65534 (nobody)."
 
@@ -263,7 +263,7 @@ class TheDaemonsOwnReadCarriesTheFact(unittest.TestCase):
     def test_analyze_file_in_the_initial_namespace_is_unchanged(self) -> None:
         asked = []
 
-        def model(_tool, prompt):
+        def model(_tool, prompt, *, deadline=None):
             asked.append(prompt)
             return "The process runs as uid 65534 (nobody)."
 
