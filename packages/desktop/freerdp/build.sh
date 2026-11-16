@@ -31,6 +31,7 @@ configure() {
           -D WITH_FFMPEG=ON              \
           -D WITH_PCSC=OFF               \
           -D WITH_PULSE=OFF              \
+          -D WITH_RDTK=ON                \
           -D WITH_SERVER=ON              \
           -D WITH_SERVER_CHANNELS=ON     \
           -D DOCBOOKXSL_DIR=/usr/share/xml/docbook/xsl-stylesheets-nons-1.79.2 \
