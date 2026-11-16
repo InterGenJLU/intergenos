@@ -10,6 +10,11 @@ install_func: do_install
 source:
 - url: https://github.com/libmtp/libmtp/releases/download/v${version}/libmtp-${version}.tar.gz
   sha256: 74a2b6e8cb4a0304e95b995496ea3ac644c29371649b892b856e22f12a0bdeed
+patches:
+- file: libmtp-1.1.23-upstream-95d5c888-context.patch
+  sha256: 2ed95f2af4bfe2f10deaa5aa831833a0f67520df31698d7afc090e09553556bb
+- file: libmtp-1.1.23-upstream-7c29b868-context.patch
+  sha256: ae5d234d434515cbc69169ff579f6aa113e6e372dd94159e6c7537b649aa0fca
 dependencies:
   build:
   - libusb
