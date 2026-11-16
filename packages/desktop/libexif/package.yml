@@ -10,6 +10,9 @@ install_func: do_install
 source:
 - url: https://github.com/libexif/libexif/releases/download/v${version}/libexif-${version}.tar.bz2
   sha256: 0830ed253fceeb60444fb309598bc8a9491d3007dc054aad3a50a347c5597c57
+patches:
+- file: libexif-0.6.26-upstream-282d7c6f.patch
+  sha256: a0fe18c63a650136745d02fa5e0ad6c9203e4cf85d30d7a3fd1b0c2251df61cd
 dependencies:
   build: []
   host: []
@@ -17,5 +20,8 @@ dependencies:
 configure_flags:
 - --prefix=/usr
 - --disable-static
+- --enable-docs
+- --disable-internal-docs
+- --enable-nls
 verify_paths:
   - /usr/lib/libexif.so
