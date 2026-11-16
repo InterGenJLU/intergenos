@@ -74,6 +74,7 @@ ROWS = (
 def test_the_request_is_handed_the_call_its_table_names(stage, request_, call):
     router, calls, _launcher = stage
     calls.clear()
+    router._turn_typed_text = request_  # the turn's text as typed, as a routed turn holds it
     result = router._try_keyword_match(request_)
     if isinstance(call, str):
         assert calls == [] and result.text == call
