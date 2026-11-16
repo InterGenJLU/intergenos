@@ -9619,14 +9619,22 @@ class ConversationRouter(RouterInterface):
         immediately on yes, so the readonly pool omits the "you'll confirm first"
         promise; everything else keeps it (the confirm modal will fire). Falls
         back to the canonical template when the filler engine is unavailable
-        (partial-construction tests / missing asset). getattr-guarded."""
+        (partial-construction tests / missing asset). getattr-guarded.
+
+        The command is shown through the display sanitizer the consent
+        surfaces apply (consent_dialog_sanitize.sanitize_for_display): a
+        character that reorders, hides or does not print is shown as its
+        〈U+XXXX〉 badge. Its tier is read from the command itself, and the
+        staged act is the command itself, untouched."""
+        from intergen.consent_dialog_sanitize import sanitize_for_display
+        shown = sanitize_for_display(command)
         filler = getattr(self, "_filler", None)
         if filler is not None:
             readonly = classify_command(command) == SafetyTier.AUTO
-            line = filler.offer(command, readonly=readonly)
+            line = filler.offer(shown, readonly=readonly)
             if line:
                 return line
-        return (f"Want me to run `{command}` for you? Say yes and I'll do it — "
+        return (f"Want me to run `{shown}` for you? Say yes and I'll do it — "
                 f"you'll get the usual confirmation first.")
 
     def _try_bare_affirmative_guard(self, user_input: str, t0: float
@@ -9997,7 +10005,12 @@ class ConversationRouter(RouterInterface):
         """A tier-honest offer for a staged file/dir action (write_file/mkdir are
         both CONFIRM-gated), phrased as a create/save rather than a 'run'. NOTHING
         is narrated as already done — the action lands only on a bare 'yes' through
-        the confirm gate."""
+        the confirm gate. The label names the act's object (the path), so it is
+        shown through the display sanitizer (consent_dialog_sanitize
+        .sanitize_for_display): a character that reorders, hides or does not
+        print is shown as its 〈U+XXXX〉 badge; the staged act is untouched."""
+        from intergen.consent_dialog_sanitize import sanitize_for_display
+        label = sanitize_for_display(label) if label else label
         lead = label[0].lower() + label[1:] if label else "do that"
         return (f"I can {lead} for you. Say yes and I'll go ahead — you'll get the "
                 f"usual confirmation first.")
@@ -10024,7 +10037,10 @@ class ConversationRouter(RouterInterface):
             # A create at a path that cannot be the new file is told in the
             # code's own words and nothing is staged, so no yes can empty what
             # is already there.
-            line = spec["refusal"]
+            # The path the person typed is in the line: shown through the
+            # display sanitizer, as every consent surface shows an act's object.
+            from intergen.consent_dialog_sanitize import sanitize_for_display
+            line = sanitize_for_display(spec["refusal"])
             glass.emit("decision", "file_lifecycle_refusal", detail={
                 "display": spec["display"], "reason": spec.get("reason")})
             result = RouteResult(text=line, source="file_lifecycle_refusal",
