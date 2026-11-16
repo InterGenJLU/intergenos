@@ -22,6 +22,7 @@ landed is in the repository README, not here.
 
 ### Security
 
+- Update Xwayland to 24.1.15 for CVE-2026-109092, CVE-2026-109093, CVE-2026-109094 and CVE-2026-109903.
 - Update ImageMagick to 7.1.2-35 for CVE-2026-123273.
 - Update Ghostscript to 10.08.0 for CVE-2026-125396.
 - Apply the upstream libgphoto2 2.5.33 patches for CVE-2026-120451 and its follow-up.

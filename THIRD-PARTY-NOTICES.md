@@ -5919,7 +5919,7 @@ X transport library
 - License: `MIT`
 - Homepage: https://www.x.org/
 
-### xwayland (24.1.14)
+### xwayland (24.1.15)
 
 X server running as a Wayland client
 
