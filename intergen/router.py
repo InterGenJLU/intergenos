@@ -1064,6 +1064,19 @@ def _object_the_turn_names(text: str) -> str:
     return " ".join(words) if m.group("kind").lower() == "command" else first
 
 
+def _the_name_as_typed(verb: str, reader: "Callable[[str], str]"
+                       ) -> "Callable[[str], str | None]":
+    """A follow-up's re-entry text as typed when this turn gave the name: the
+    reader of the text the cut (ConversationRouter._typed_arguments) hands it,
+    the turn's text as typed, giving ``verb`` and the name ``reader`` reads
+    there ("install memroy" when the person typed memroy and Layer 0 read
+    memory), or None when it reads no name there."""
+    def as_typed(typed: str) -> "str | None":
+        name = reader(typed)
+        return f"{verb} {name}" if name else None
+    return as_typed
+
+
 def _acts_on_a_referent(text: str) -> bool:
     """True when the turn asks for an action whose object is a referring word
     ("install it", "run that command") — a follow-up whatever its opening."""
@@ -6389,9 +6402,12 @@ class ConversationRouter(RouterInterface):
             self._conv.pending_referent_gap = None
             name = _bare_name(user_input)
             if name:
+                # The re-entry's text as typed: the name the same reader reads
+                # from the turn as typed (the cut applies it, _typed_arguments).
                 answered = self._act_on_resolved(
                     f"{gap[0]} {name}", user_input, t0,
-                    origin="referent_gap_answered", decide_only=decide_only)
+                    origin="referent_gap_answered", decide_only=decide_only,
+                    typed=_the_name_as_typed(gap[0], _bare_name))
                 if answered is not None:
                     self._stage("referent_gap_answer", "matched", _s, answered,
                                 resolved=f"{gap[0]} {name}")
@@ -6419,7 +6435,7 @@ class ConversationRouter(RouterInterface):
             if previous:
                 done = self._act_on_resolved(
                     previous, user_input, t0, origin="follow_up:previous_ask",
-                    decide_only=decide_only)
+                    decide_only=decide_only, typed=previous)
                 if done is not None:
                     self._stage("pro_verb_follow_up", "matched", _s, done,
                                 pattern="_PRO_VERB_AFFIRMATIVE_RE",
@@ -9710,12 +9726,17 @@ class ConversationRouter(RouterInterface):
         named = _object_the_turn_names(user_input)
         if named:
             resolved, origin = f"{verb} {named}", "named_in_turn"
+            # The re-entry's text as typed: the name the same reader reads from
+            # the turn as typed (the cut applies it, _typed_arguments).
+            typed = _the_name_as_typed(verb, _object_the_turn_names)
         else:
             resolved, origin = self._resolve_follow_up_referent(verb, kind or "")
+            # Drawn from the conversation, word for word: its own text as typed.
+            typed = resolved
         if resolved:
             acted = self._act_on_resolved(
                 resolved, user_input, t0, origin=f"follow_up:{origin}",
-                decide_only=decide_only)
+                decide_only=decide_only, typed=typed)
             if acted is not None:
                 return acted
             return None
@@ -9791,19 +9812,34 @@ class ConversationRouter(RouterInterface):
         return ""
 
     def _act_on_resolved(self, resolved: str, user_input: str, t0: float, *,
-                         origin: str, decide_only: bool = False
+                         origin: str, decide_only: bool = False,
+                         typed: "str | Callable[[str], str | None] | None" = None
                          ) -> "RouteResult | None":
         """Re-enter the code-owned ladder with the resolved text — the same
         keyword routes, the same gate, the same screens. Returns the handled
         result, or None when nothing handled it (the caller continues as if the
         resolution had not happened; the model is never given the resolved
-        text in the person's name)."""
+        text in the person's name).
+
+        ``typed`` is the re-entry's own text as typed, which the turn's text
+        does not hold: the resolved text itself when it is drawn word for word
+        from the conversation, or, when this turn gave the name, the reader
+        that makes it from the turn's text as typed (_the_name_as_typed). While
+        the re-entry routes, a tool that takes what the person typed reads its
+        operands from it (_typed_arguments), so a call is handed over only as
+        that text holds it. None leaves the turn's text as typed the one read."""
         glass.emit("decision", "follow_up_resolved", detail={
             "user_msg": user_input, "resolved": resolved, "origin": origin})
         self._trail_note("follow_up", "resolved", origin=origin,
                          resolved=resolved)
-        result = self._route_single(resolved, trail_scope="follow_up",
-                                    decide_only=decide_only)
+        local = self._typed_storage()
+        outer = getattr(local, "reentry", None)
+        local.reentry = typed
+        try:
+            result = self._route_single(resolved, trail_scope="follow_up",
+                                        decide_only=decide_only)
+        finally:
+            local.reentry = outer
         if not result.handled or result.source == "llm_freeform":
             self._trail_note("follow_up", "rejected", origin=origin,
                              resolved=resolved, route=result.source)
@@ -14288,14 +14324,23 @@ class ConversationRouter(RouterInterface):
         made a quoted newline a blank its grammar reads across), is read by
         each operand's own words within it, the act as built. The one reading
         is handed on; what was read and the readings are noted for the
-        hand-over's check, as _typed_command notes a command."""
+        hand-over's check, as _typed_command notes a command. A re-entry's
+        operands are read from the re-entry's own text as typed
+        (_act_on_resolved), which the turn's text does not hold."""
         from itertools import product
 
         from intergen.semantic import typed_command_spans
         operands, acts, _ = self._TYPED_OPERANDS[tool_name]
         keys = acts + operands
         built = tuple(arguments.get(key) for key in keys)
+        reentry = getattr(self._typed_storage(), "reentry", None)
         typed = self._turn_typed_text
+        if callable(reentry):
+            # This turn gave the name: the re-entry's text is made from the
+            # turn as typed; a turn the reader reads no name from keeps its own.
+            typed = (reentry(typed) or typed) if typed is not None else None
+        elif reentry is not None:
+            typed = reentry
         gap = self._referent_gap
         decline = getattr(self, "_last_dispatch_decline_reason", None)
         readings = set()
