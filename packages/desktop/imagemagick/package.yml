@@ -1,5 +1,5 @@
 name: imagemagick
-version: "7.1.2-13"
+version: "7.1.2-35"
 release: 1
 description: Image processing and conversion suite
 license: ImageMagick
@@ -8,8 +8,8 @@ tier: desktop
 build_style: custom
 install_func: do_install
 source:
-- url: https://www.imagemagick.org/archive/releases/ImageMagick-${version}.tar.xz
-  sha256: 968e022c8c7ee620680bac658628ef0f582be7b8aa71b386a9a9d068ec17dbd2
+- url: https://github.com/ImageMagick/ImageMagick/releases/download/${version}/ImageMagick-${version}.tar.xz
+  sha256: 9554556c8cbf7d347cbd6bedae931ccf323a2bd5e0f08d4834856568ee19f080
 dependencies:
   build:
   - freetype2
