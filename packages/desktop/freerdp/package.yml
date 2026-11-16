@@ -1,6 +1,6 @@
 name: freerdp
 version: '3.22.0'
-release: 4  # r4: the SDL3 client's dialogs require SDL3_ttf (client/SDL/SDL3/dialogs/CMakeLists.txt find_sdl_component) — add sdl3-ttf build+runtime dep; caught by r3's first real configure on the ge9b-02 burn 2026-07-12. r3: enable maintained SDL3 client (WITH_CLIENT_SDL=ON, WITH_CLIENT_SDL3=ON, SDL2 client OFF) against in-tree sdl3 -> /usr/bin/sdl-freerdp; operator ruling 2026-07-11
+release: 4  # r4: the SDL3 client's dialogs require SDL3_ttf (client/SDL/SDL3/dialogs/CMakeLists.txt find_sdl_component) — add sdl3-ttf build+runtime dep; caught by r3's first real configure on the ge9b-02 burn 2026-07-12. r3: enable maintained SDL3 client (WITH_CLIENT_SDL=ON, WITH_CLIENT_SDL3=ON, SDL2 client OFF) against in-tree sdl3 -> /usr/bin/sdl-freerdp; a project decision 2026-07-11
 description: Free implementation of the Remote Desktop Protocol
 license: Apache-2.0
 homepage: https://www.freerdp.com/
