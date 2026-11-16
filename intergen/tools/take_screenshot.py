@@ -99,6 +99,21 @@ def _read_capture(path: Path, deadline: float) -> bytes:
     return data
 
 
+def _checked_png(data: bytes, *, empty: str, not_png: str) -> bytes:
+    """`data`, once it is shown to hold a PNG image's bytes.
+
+    Both capture paths hand their bytes on labelled as a PNG, the screenshot
+    portal's file and the webcam program's alike, so both ask this of what they
+    read: an empty capture raises RuntimeError with `empty`, and bytes that do
+    not begin with the PNG signature with `not_png`, each path's own words for
+    its own source. Neither is ever handed on as an image."""
+    if not data:
+        raise RuntimeError(empty)
+    if not data.startswith(_PNG_SIGNATURE):
+        raise RuntimeError(not_png)
+    return data
+
+
 def _session_bus(deadline: float):
     """The session bus the portal is reached on."""
     from gi.repository import Gio
@@ -291,18 +306,15 @@ def _capture_screenshot_via_portal(
         raise RuntimeError(
             f"the capture the screenshot portal named could not be read: {e}"
         ) from e
-    if not data:
-        raise RuntimeError(
-            "screen capture reported success but produced no image bytes"
-        )
     # The portal's bus name, like every well-known name on the session bus,
     # belongs to whoever holds it, so what it names is checked before it is
     # handed on as a screenshot.
-    if not data.startswith(_PNG_SIGNATURE):
-        raise RuntimeError(
-            f"the file the screenshot portal named ({path}) is not a PNG "
-            f"image, so it is not handed on as one"
-        )
+    data = _checked_png(
+        data,
+        empty="screen capture reported success but produced no image bytes",
+        not_png=(f"the file the screenshot portal named ({path}) is not a PNG "
+                 f"image, so it is not handed on as one"),
+    )
     return data, path
 
 
@@ -331,7 +343,15 @@ def _capture_webcam(method: str, deadline: float | None = None) -> tuple[bytes, 
         else:
             raise RuntimeError("No webcam tool available")
 
-        data = _read_capture(tmp_path, deadline)
+        # A program that exits 0 has not thereby written an image: what it
+        # left is checked as the portal's file is before it is handed on.
+        data = _checked_png(
+            _read_capture(tmp_path, deadline),
+            empty=(f"the webcam capture ({method}) reported success but "
+                   f"produced no image bytes"),
+            not_png=(f"the file the webcam capture ({method}) wrote is not a "
+                     f"PNG image, so it is not handed on as one"),
+        )
         return data, method
     finally:
         try:
