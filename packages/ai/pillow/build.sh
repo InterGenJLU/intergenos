@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# pillow 12.3.0 — C-native imaging (unsloth-zoo dep). Codec support detects
+# pillow 13.0.0 — C-native imaging (unsloth-zoo dep). Codec support detects
 # from the declared system libs; jp2/openjpeg absence is a recorded gap
 # (package.yml), not a silent one.
 

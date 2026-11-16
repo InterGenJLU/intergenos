@@ -7700,7 +7700,7 @@ Parameter-efficient fine-tuning methods (LoRA, adapters) for large models
 - License: `Apache-2.0`
 - Homepage: https://github.com/huggingface/peft
 
-### pillow (12.3.0)
+### pillow (13.0.0)
 
 Python Imaging Library (fork) — image processing
 
