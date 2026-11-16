@@ -314,7 +314,7 @@ Happy Eyeballs connection helper for asyncio
 - License: `MIT`
 - Homepage: https://github.com/aio-libs/aiohappyeyeballs
 
-### aiohttp (3.13.5)
+### aiohttp (3.14.4)
 
 Async HTTP client/server framework (asyncio)
 

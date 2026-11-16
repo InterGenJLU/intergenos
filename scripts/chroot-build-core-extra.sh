@@ -1298,8 +1298,8 @@ run_package "markdown-it-py" "markdown-it-py" "4.2.0" \
 run_package "attrs" "attrs" "26.1.0" \
     "attrs-26.1.0.tar.gz" \
     "Classes without boilerplate (aiohttp runtime dep)"
-run_package "aiohttp" "aiohttp" "3.13.5" \
-    "aiohttp-3.13.5.tar.gz" \
+run_package "aiohttp" "aiohttp" "3.14.4" \
+    "aiohttp-3.14.4.tar.gz" \
     "Async HTTP client/server framework"
 run_package "prompt-toolkit" "prompt-toolkit" "3.0.52" \
     "prompt_toolkit-3.0.52.tar.gz" \
