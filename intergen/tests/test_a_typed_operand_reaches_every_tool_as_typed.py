@@ -204,3 +204,26 @@ class AServiceReachesTheServiceToolAsTyped(_TypedOperandCase):
     def test_with_no_text_as_typed_the_service_act_is_refused(self):
         self._refused_with_no_text_as_typed("manage_services", "restart memroy",
                                             self._router_knowing("memroy"))
+
+
+class ASearchReachesTheSearchToolAsTyped(_TypedOperandCase):
+    def test_the_explicit_lookup_searches_as_typed(self):
+        # The explicit lookup's stage hands the search on itself
+        # (_try_explicit_web_search), before the keyword stage and the
+        # embedding stage, so it is asked on its own path.
+        for query in ("memroy", "dont", "Whats", '"x   y"', '"x memroy y"', "x\ty"):
+            with self.subTest(query=query):
+                self._turn(self._router(), "search the web for " + query)
+                self.assertEqual(self.dispatched, [("web_search", {"query": query})])
+
+    def test_with_no_text_as_typed_the_search_is_refused(self):
+        self._refused_with_no_text_as_typed("web_search", "find memroy online")
+
+    def test_with_no_text_as_typed_the_explicit_lookup_is_refused(self):
+        # The explicit lookup's own hand-over (_typed_search), asked on a
+        # router that routed no turn: the search is not made, and the
+        # refusal says so.
+        result = self._router()._try_explicit_web_search("search the web for memroy", 0.0)
+        self.assertEqual(self.dispatched, [])
+        self.assertEqual([r.outcome for r in result.tool_results], ["not_as_typed"])
+        self.assertIn("there was no text as you typed it to check it against", result.text)

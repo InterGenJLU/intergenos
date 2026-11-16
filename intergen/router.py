@@ -7619,6 +7619,14 @@ class ConversationRouter(RouterInterface):
         target = self._recognised_web_dispatch(user_input)
         if not target or analyze_query(target, self._hardware_tier).needs_decomposition:
             return None
+        # The search leaves as typed (_typed_search), or not at all.
+        target, refused = self._typed_search(target)
+        if refused is not None:
+            call, tool_result = refused
+            result = self._declined_dispatch(user_input, "dispatch_failed", call,
+                                             tool_result, source="explicit_web_search")
+            self._record(result, t0, "explicit_web_search")
+            return result
         result = self._run_staged_action(target, "web_search", {"query": target})
         result.source = "explicit_web_search"
         self._record(result, t0, "explicit_web_search")
@@ -7664,6 +7672,9 @@ class ConversationRouter(RouterInterface):
             # dispatch however the matcher scores it — so nothing is lost by asking it
             # first and a whole class of turns never touches the matcher at all.
             target = _web_search_target(normalized)
+            # The sentence's own target, for the hand-over's cut (_typed_search):
+            # a prior question that supplies it below is not this text's.
+            self._typed_storage().sentence_search = target
             request = _WEB_SEARCH_EXPLANATION_TAIL_RE.sub(
                 "", _web_request_text(normalized))
             reference = _WEB_SEARCH_REFERENCE_RE.fullmatch(request)
@@ -14241,6 +14252,7 @@ class ConversationRouter(RouterInterface):
         # of the whole system once Layer 0 had made the name don't.
         "manage_packages": (("package", "query"), ("action",), ("package", "search")),
         "manage_services": (("service",), ("action",), ("service",)),
+        "web_search": (("query",), (), ("search",)),
     }
     # A builder that asks the machine about the operand (the service manager,
     # for the unit): only its own reading of the typed clause stands, never
@@ -14317,6 +14329,27 @@ class ConversationRouter(RouterInterface):
             else:
                 handed[key] = value
         return handed
+
+    def _typed_search(self, target: str
+                      ) -> "tuple[str, tuple[ToolCall, ToolResult] | None]":
+        """THE SEARCH AS TYPED, for the explicit lookup's hand-over
+        (_try_explicit_web_search): ``target``, the thing the sentence names as
+        _recognised_web_dispatch read it over Layer 0's text, cut from the
+        turn's text as typed, the one run of the typed words that is its words
+        (semantic.typed_command_spans), and checked as every typed operand is
+        (_operand_not_as_typed). A target a prior question supplies (the
+        sentence refers to it) is that question's, handed on as it was asked.
+        Returns the query to hand on, and the refused call when there is none."""
+        from intergen.semantic import typed_command_spans
+        if getattr(self._typed_storage(), "sentence_search", None) != target:
+            return target, None
+        typed = self._turn_typed_text
+        readings = frozenset((span,) for span in (
+            typed_command_spans(target, typed) if typed is not None else ()))
+        mark = {"tool": "web_search", "readings": readings, "clause": target,
+                "had_text": typed is not None}
+        query = next(iter(readings))[0] if len(readings) == 1 else target
+        return query, self._operand_not_as_typed("web_search", {"query": query}, mark)
 
     def _operand_not_as_typed(self, tool_name: str,
                               arguments: "dict[str, Any]",
