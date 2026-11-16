@@ -16,12 +16,23 @@
 # EULA: see docs/legal/payload-licenses.md (LicenseRef-FDK-AAC) and the
 # in-helper acceptance prompt below.
 
+FFMPEG_NONFREE_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+
 configure() { set -e; :; }
 build()     { set -e; :; }
 
 do_install() {
     set -e
     mkdir -pv "${DESTDIR}/usr/bin"
+    local patch_source="${FFMPEG_NONFREE_DIR}/../../../build/patches"
+    local patch_target="${DESTDIR}/usr/share/ffmpeg-nonfree/patches"
+    local digest filename
+    (cd "$patch_source" && sha256sum --check --strict "${FFMPEG_NONFREE_DIR}/ffmpeg-patches.sha256")
+    mkdir -pv "$patch_target"
+    install -m644 "${FFMPEG_NONFREE_DIR}/ffmpeg-patches.sha256" "$patch_target/SHA256SUMS"
+    while read -r digest filename; do
+        install -m644 "$patch_source/$filename" "$patch_target/$filename"
+    done < "${FFMPEG_NONFREE_DIR}/ffmpeg-patches.sha256"
     cat > "${DESTDIR}/usr/bin/igos-install-ffmpeg-nonfree" << 'HELPEREOF'
 #!/bin/bash
 # InterGenOS ffmpeg-nonfree Installer
@@ -43,10 +54,18 @@ fi
 
 ACCEPTANCE_DIR="/var/lib/intergen/legal"
 ACCEPTANCE_FILE="$ACCEPTANCE_DIR/ffmpeg-nonfree-1.0-accepted.json"
-FFMPEG_VERSION="8.0.1"
+FFMPEG_VERSION="8.0.3"
 FFMPEG_URL="https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz"
-FFMPEG_SHA256="05ee0b03119b45c0bdb4df654b96802e909e0a752f72e4fe3794f487229e5a41"
+FFMPEG_SHA256="6136812ea6d4e68bdba27e33c2a94382711cdf4f8602ffef056ff792bd6f9818"
 PREFIX="/opt/ffmpeg-nonfree"
+FFMPEG_PATCH_DIR="/usr/share/ffmpeg-nonfree/patches"
+
+ffmpeg_apply_patches() {
+    (cd "$FFMPEG_PATCH_DIR" && sha256sum --check --strict SHA256SUMS)
+    while read -r digest filename; do
+        patch --batch --forward -p1 -i "$FFMPEG_PATCH_DIR/$filename"
+    done < "$FFMPEG_PATCH_DIR/SHA256SUMS"
+}
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "ERROR: Run via 'sudo pkm install ffmpeg-nonfree' instead."
@@ -159,6 +178,7 @@ echo ""
 echo "Extracting and building..."
 tar xf ffmpeg.tar.xz
 cd "ffmpeg-${FFMPEG_VERSION}"
+ffmpeg_apply_patches
 
 # H-007: record the upstream ffmpeg version on the manifest.
 igos_helper_set_version "$FFMPEG_VERSION"

@@ -17,6 +17,7 @@ dependencies:
   - intergenos-helper-lib
   - gcc
   - make
+  - patch
   - nasm
   - pkgconf
   - fdk-aac
@@ -29,4 +30,5 @@ dependencies:
   - zlib
 verify_paths:
   - /usr/bin/igos-install-ffmpeg-nonfree
+  - /usr/share/ffmpeg-nonfree/patches/SHA256SUMS
   - /usr/share/licenses/ffmpeg-nonfree/LICENSE-BY-SPDX
