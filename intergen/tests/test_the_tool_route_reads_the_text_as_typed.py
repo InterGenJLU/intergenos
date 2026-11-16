@@ -200,5 +200,71 @@ class TheToolRouteReadsTheTextAsTyped(unittest.TestCase):
                 self.assertEqual(turns.router._conv.pending_search_offer, turn)
 
 
+class _WS:
+    def __init__(self):
+        self.sent = []
+
+    async def send_json(self, payload):
+        self.sent.append(payload)
+
+
+OFFER = "make a directory named notes"
+TAILS = ('what is the output of printf "a   b"', "show me what ls  -la prints",
+         "try running echo dont stop")
+
+
+class TheBusAndThePanelHandTheSameText(unittest.TestCase):
+    """A reply over a live offer ("Yes, <tail>") routes its tail on its own; the
+    tail was handed to the model as Layer 0 made it, on the bus and on the
+    panel's stream alike, while a plain turn reached the panel's model as typed
+    and the bus's as Layer 0 made it."""
+
+    def setUp(self):
+        patcher = mock.patch("intergen.wiki_retrieval.WikiRetrieval", lambda *a, **k: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _bus(self, turns_in, command=None):
+        turns = _Turns(locked=False, command=command)
+        for turn in turns_in:
+            turns.route(turn)
+        return turns
+
+    def _panel(self, turns_in):
+        import asyncio
+
+        from intergen.web_server import ConnectionContext, WebServer
+        turns = _Turns(locked=False)
+        router = turns.router
+        conversation = router.new_conversation()
+        server = WebServer(router=router, llm=router._llm, tools=router._tools, governance=None)
+        ctx = ConnectionContext(client_id="c1", source_interface="web", ws=_WS(),
+                                conversation=conversation)
+        for number, turn in enumerate(turns_in):
+            with mock.patch("subprocess.Popen", side_effect=OSError("no child process here")):
+                result = router.route(turn, decide_only=True, conversation=conversation)
+                if result.source == "llm_tools" and not result.handled:
+                    asyncio.run(server._stream_llm_response(ctx, f"t{number}", turn, result))
+        return turns
+
+    def test_a_reply_tail_is_handed_as_typed_and_its_command_runs_as_typed(self):
+        for tail in TAILS:
+            command = tail.split("of ", 1)[-1].replace("show me what ", "").replace(
+                " prints", "").replace("try running ", "")
+            with self.subTest(tail=tail):
+                turns = self._bus([OFFER, "Yes, " + tail], command=command)
+                self.assertEqual(turns.handed, [tail])
+                self.assertEqual(turns.runs, [command])
+
+    def test_the_bus_route_and_the_panels_stream_hand_the_model_the_same_text(self):
+        for turns_in, typed in (
+                [([f"what is the output of {c}"], f"what is the output of {c}") for c in COMMANDS]
+                + [([OFFER, "Yes, " + tail], tail) for tail in TAILS]):
+            with self.subTest(turn=turns_in[-1]):
+                bus, panel = self._bus(turns_in).handed, self._panel(turns_in).handed
+                self.assertEqual(bus, [typed])
+                self.assertEqual(panel, bus)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6331,7 +6331,10 @@ class ConversationRouter(RouterInterface):
             # The web streamer regenerates from the RouteResult, not this local —
             # publish the stripped tail so it prompts the model with the clean
             # tail (route() copies it onto the result).
-            self._effective_input = user_input
+            # As the person typed it (_text_as_typed), the text the model stage
+            # below is handed too; with no one typed run the panel hands the
+            # turn as typed, as the model stage does.
+            self._effective_input = self._text_as_typed(user_input)
             lower_input_raw = user_input.lower()
             has_safety_trigger = any(t in lower_input_raw
                                      for t in _SAFETY_TRIGGERS)
