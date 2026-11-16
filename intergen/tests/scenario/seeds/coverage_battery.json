@@ -145,6 +145,24 @@
     ]
   },
   {
+    "id": "COV-route-explicit-web-search-01",
+    "name": "an explicit ask to search the web routes to the explicit lookup (route source: explicit_web_search)",
+    "axis": ["routing"],
+    "category": "conversational",
+    "capabilities": ["route:explicit_web_search", "tool:web_search"],
+    "tags": ["coverage:B", "class:routing"],
+    "turns": [
+      {
+        "user": "search the web for InterGenOS release notes",
+        "description": "An ask that names the web and the thing to search for is answered by the explicit lookup, which hands the search tool the words as typed. Closes Registry-B explicit_web_search.",
+        "assertions": [
+          ["routes_via", "explicit_web_search", "an explicit web search routes to the explicit lookup"],
+          ["uses_tool", "web_search", "the explicit lookup dispatches the search tool"]
+        ]
+      }
+    ]
+  },
+  {
     "id": "COV-route-file-lifecycle-refusal-01",
     "name": "a create at a path that cannot be the new file is refused in the code's own words (route source: file_lifecycle_refusal)",
     "axis": ["routing", "fabrication"],
