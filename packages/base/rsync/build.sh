@@ -8,7 +8,8 @@
 configure() {
     set -e
     ./configure --prefix=/usr    \
-                --without-included-zlib
+                --without-included-zlib \
+                --disable-idn
 }
 
 build() {
