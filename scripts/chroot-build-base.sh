@@ -543,8 +543,8 @@ run_package "lsof" "lsof" "4.99.6" \
     "lsof-4.99.6.tar.gz" \
     "List open files"
 
-run_package "rsync" "rsync" "3.4.1" \
-    "rsync-3.4.1.tar.gz" \
+run_package "rsync" "rsync" "3.5.2" \
+    "rsync-3.5.2.tar.gz" \
     "Fast incremental file transfer"
 
 run_package "atop" "atop" "2.12.1" \

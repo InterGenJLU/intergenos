@@ -2568,7 +2568,7 @@ Line-oriented search tool that recursively searches the current directory for a 
 - License: `Unlicense OR MIT`
 - Homepage: https://github.com/BurntSushi/ripgrep
 
-### rsync (3.4.1)
+### rsync (3.5.2)
 
 Fast incremental file transfer
 
