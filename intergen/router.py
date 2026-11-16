@@ -6914,12 +6914,14 @@ class ConversationRouter(RouterInterface):
                 self._stage("capability_question", "matched", _s, _own,
                             which="own_privilege")
                 return _own
-            for _which, _cap in (
-                    ("web", self._try_capability_question(turn.original_input, turn.t0)),
-                    ("command",
-                     self._try_command_capability_question(turn.original_input, turn.t0)),
-                    ("tool",
-                     self._try_tool_capability_question(turn.original_input, turn.t0))):
+            # Each helper that answers writes its exchange and records the turn, so
+            # the helpers are asked one at a time, in this order, and the first that
+            # answers ends the stage: one turn, one exchange.
+            for _which, _ask in (
+                    ("web", self._try_capability_question),
+                    ("command", self._try_command_capability_question),
+                    ("tool", self._try_tool_capability_question)):
+                _cap = _ask(turn.original_input, turn.t0)
                 if _cap is not None:
                     self._stage("capability_question", "matched", _s, _cap,
                                 which=_which)

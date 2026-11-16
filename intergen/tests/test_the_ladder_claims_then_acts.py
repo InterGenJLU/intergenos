@@ -680,3 +680,42 @@ def test_the_parts_of_a_question_about_another_place_are_read_before_they_are_an
                     "(Europe/Paris). It's <time of Asia/Tokyo> in Tokyo (Asia/Tokyo). It's <time of Europe/Paris> "
                     "in Paris (Europe/Paris).")
     assert (linkage.kind, linkage.tool, linkage.renderer) == ("dispatch", "run_command", "zone_clock")
+
+
+CAPABILITY_HELPERS = ("_try_capability_question", "_try_command_capability_question",
+                      "_try_tool_capability_question")
+
+
+def _capability_turn(h, monkeypatch, text):
+    """The helpers asked, the exchanges written, the records made and the result of ONE capability turn."""
+    router = h.router
+    h._fresh("")
+    asked: list[str] = []
+    records: list[str] = []
+    for name in CAPABILITY_HELPERS:
+        real = getattr(router, name)
+        monkeypatch.setattr(router, name,
+                            lambda *a, _real=real, _name=name, **k: (asked.append(_name), _real(*a, **k))[1])
+    real_record = router._record
+    monkeypatch.setattr(router, "_record",
+                        lambda result, t0, source: (records.append(source), real_record(result, t0, source))[1])
+    before = len(router._conv.history)
+    result = router.route(text, decide_only=True)
+    return asked, [m.content for m in router._conv.history[before:]], records, result
+
+
+@pytest.mark.parametrize("text", ("are you able to browse the web and read files?",
+                                  "can you look things up online and open apps?"))
+def test_a_capability_question_two_helpers_would_answer_is_written_once_by_the_first(h, monkeypatch, text):
+    asked, said, records, result = _capability_turn(h, monkeypatch, text)
+    assert asked == ["_try_capability_question"], asked            # the first helper answers; no later one is asked
+    assert said == [text, result.text], said                        # one exchange: the question, the answer returned
+    assert records == ["capability_question"], records               # the turn is recorded once
+    assert result.source == "capability_question" and "search the web" in result.text, result
+
+
+def test_a_capability_question_the_first_helper_declines_is_asked_of_the_next_in_order(h, monkeypatch):
+    asked, said, records, result = _capability_turn(h, monkeypatch, "can you read files?")
+    assert asked == list(CAPABILITY_HELPERS), asked                 # web, then command, then tool: the tool answers
+    assert said == ["can you read files?", result.text] and "read files" in result.text, said
+    assert records == ["capability_question"], records
