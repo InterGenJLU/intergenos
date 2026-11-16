@@ -426,7 +426,7 @@ Block-sorting file compressor
 
 - License: `bzip2-1.0.6`
 
-### c-ares (1.34.7)
+### c-ares (1.34.9)
 
 Asynchronous DNS resolver library
 
