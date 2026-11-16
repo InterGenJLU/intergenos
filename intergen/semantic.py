@@ -192,20 +192,26 @@ def typed_command_spans(command: str, typed: str) -> "frozenset[str]":
     text before normalization. A span is a run of the typed text's words that
     are, one for one, the command's words (_word_in_typed), taken from the
     first word's start to the last word's end, so the whitespace, the case and
-    the spelling between and inside them are the person's. Empty when no run
-    of words is read as the command: it was not cut from this text. More than
-    one span when the text holds the command typed two different ways.
+    the spelling between and inside them are the person's; a command read with
+    blanks after its last word (an unclosed operand runs through the end of the
+    request, its blanks with it) runs on through the person's blanks there.
+    Empty when no run of words is read as the command: it was not cut from
+    this text. More than one span when the text holds the command typed two
+    different ways.
     """
     want = re.findall(r"\S+", command or "")
     words = list(re.finditer(r"\S+", typed or ""))
+    blanks_after = bool(command) and command[-1].isspace()
     spans = set()
     for i in range(len(words) - len(want) + 1 if want else 0):
         cuts = [_word_in_typed(words[i + k].group(0), want[k], first=k == 0,
                                last=k == len(want) - 1)
                 for k in range(len(want))]
         if all(cut is not None for cut in cuts):
-            spans.add(typed[words[i].start() + cuts[0][0]:
-                            words[i + len(want) - 1].start() + cuts[-1][1]])
+            end = words[i + len(want) - 1].start() + cuts[-1][1]
+            if blanks_after:
+                end += len(typed[end:]) - len(typed[end:].lstrip())
+            spans.add(typed[words[i].start() + cuts[0][0]:end])
     return frozenset(spans)
 
 

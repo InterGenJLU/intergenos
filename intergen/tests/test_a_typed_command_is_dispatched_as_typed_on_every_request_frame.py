@@ -76,6 +76,26 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
                         self._turn(instance, ask)
                         self.assertEqual(self.dispatched, expected)
 
+    def test_an_unclosed_operand_keeps_its_trailing_blanks(self):
+        # An unclosed operand at the end of the request runs through its end,
+        # the blanks with it, on every path (the first author's rows of
+        # trailing blanks, dispatched as typed at the base).
+        for lead in ("", "please "):
+            for quote in ("'", '"'):
+                command = f"echo alpha omega {quote}x  "
+                for path in ("direct", "semantic", "compound"):
+                    with self.subTest(lead=lead, quote=quote, path=path):
+                        instance = self._router()
+                        ask = f"{lead}run {command}"
+                        expected = [("run_command", {"command": command})]
+                        if path == "semantic":
+                            self._stand_in_the_embedding_stage(instance)
+                        elif path == "compound":
+                            ask = "run printf marker and then " + ask
+                            expected.insert(0, ("run_command", {"command": "printf marker"}))
+                        self._turn(instance, ask)
+                        self.assertEqual(self.dispatched, expected)
+
     def test_a_reentry_runs_the_command_as_it_was_shown(self):
         # The one read its turn's text does not hold that is handed over: the
         # follow-up reader's "run <the command shown earlier>".
@@ -168,6 +188,11 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
         self.assertEqual(typed_command_spans("cat memory", "run cat memory"),
                          frozenset({"cat memory"}))
         self.assertEqual(typed_command_spans("ls", "uname -a"), frozenset())
+        # Blanks after the last word are the person's only when the command
+        # was read with them.
+        self.assertEqual(typed_command_spans("run echo 'x  ", "run echo 'x  "),
+                         frozenset({"run echo 'x  "}))
+        self.assertEqual(typed_command_spans("run ls", "run ls  "), frozenset({"run ls"}))
 
     def test_an_ordinary_question_is_still_corrected_for_matching(self):
         self.assertEqual(SemanticMatcher._normalize_input("whats   my hostnam"),
