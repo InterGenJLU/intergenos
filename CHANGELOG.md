@@ -22,6 +22,7 @@ landed is in the repository README, not here.
 
 ### Security
 
+- Apply the upstream Kerberos AUTH_GSSAPI default change for CVE-2026-112322 and CVE-2026-112323.
 - Update Soup Sieve to 4.0 for the upstream selector fixes.
 - Update Node.js to 22.23.5 for the upstream security fixes.
 - Update Git and its manual pages to 2.53.1 for the upstream security fixes.

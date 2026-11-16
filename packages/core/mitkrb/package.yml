@@ -13,6 +13,8 @@ source:
 patches:
   - file: mitkrb-1.22.2-upstream_fix-1.patch
     sha256: 91bed46e7c59b4bc27df659c13abd4514e456293717720e8545d7f8acad00a97
+  - file: mitkrb-1.22.2-auth-gssapi-default.patch
+    sha256: 1b06f2e1030e0e49f04755d0ff5665c0bf034455c5b063b4060948ebc8d82311
 dependencies:
   build:
   - keyutils
