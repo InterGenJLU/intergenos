@@ -19,6 +19,10 @@ patches:
     sha256: c596a4eb8e7b9726086d76ec55a33f2b953e3177d5108ee1d877687bdcf58e9c
   - file: ffmpeg-8.0.3-mjpeg-cropping.patch
     sha256: fd41c1bc961e4bfe9ebd51971fe7fedb3daa4fb75f5d11b27a4d06e001c4cfa7
+  - file: ffmpeg-8.0.3-prores-size-prerequisite.patch
+    sha256: ce4b0b6dcb79bb80d95e104e3b1846ae5e370add3572b5d5556700ce435e4cd6
+  - file: ffmpeg-8.0.3-prores-size.patch
+    sha256: 93b65d94a3cc09cf9f52a7e71900f4f17e7eee6c2f8329857187c0552eda074f
 dependencies:
   build:
   - freetype2
