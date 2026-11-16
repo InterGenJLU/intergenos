@@ -58,6 +58,7 @@ def test_the_package_search_is_handed_what_the_request_asks_for(
         stage, request_, query):
     router, calls, _launcher = stage
     calls.clear()
+    router._turn_typed_text = request_  # the turn's text as typed, as a routed turn holds it
     router._try_keyword_match(request_)
     assert calls == [("manage_packages",
                       {"action": "search", "query": query})], (request_, calls)

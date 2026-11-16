@@ -123,6 +123,7 @@ FRAMED = [
 def test_a_framed_install_or_removal_reaches_the_package_route(
         stage, request_, arguments):
     router, calls, _launcher = stage
+    router._turn_typed_text = request_  # the turn's text as typed, as a routed turn holds it
     result = router._try_keyword_match(request_)
     assert result.handled and result.source == "keyword", result
     assert not result.used_llm
@@ -298,6 +299,7 @@ def test_a_question_about_rolling_back_is_not_answered_from_the_record(
 ])
 def test_bring_up_to_date_is_the_update_it_names(stage, request_, arguments):
     router, calls, _launcher = stage
+    router._turn_typed_text = request_  # the turn's text as typed, as a routed turn holds it
     result = router._try_keyword_match(request_)
     assert result.handled and not result.used_llm, result
     assert calls == [("manage_packages", arguments)]

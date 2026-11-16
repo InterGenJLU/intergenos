@@ -190,6 +190,7 @@ def _route_clause(r, clause: str):
     """
     r._current_query_type = r._classify_query_type(clause)
     r._route_trail = []
+    r._turn_typed_text = clause  # the turn's text as typed, as a routed turn holds it
     return r._route_single(clause, trail_scope="sub_query:1")
 
 
@@ -386,6 +387,7 @@ class ADecliningCarrierIsDistinguishable(unittest.TestCase):
             self._fresh_glass(tmp)
             r, dispatched = _router(HardwareTierLevel.TIER_3,
                                     tool_succeeds=False)
+            r._turn_typed_text = "find a pdf editor"  # the turn's text as typed, as a routed turn holds it
             res = r._try_keyword_match("find a pdf editor")
             self.assertFalse(res.handled, "an unsuccessful dispatch is not handled")
             self.assertEqual(
@@ -453,12 +455,14 @@ class ADecliningCarrierIsDistinguishable(unittest.TestCase):
                 with self.subTest(clause=clause):
                     r, _ = _router(HardwareTierLevel.TIER_3,
                                    tool_succeeds=succeeds)
+                    r._turn_typed_text = clause  # the turn's text as typed, as a routed turn holds it
                     self.assertFalse(r._try_keyword_match(clause).handled)
 
     def test_a_successful_dispatch_carries_no_decline_reason(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             self._fresh_glass(tmp)
             r, dispatched = _router(HardwareTierLevel.TIER_3)
+            r._turn_typed_text = "find a pdf editor"  # the turn's text as typed, as a routed turn holds it
             res = r._try_keyword_match("find a pdf editor")
             self.assertTrue(res.handled)
             self.assertEqual(res.decline_reason, "")

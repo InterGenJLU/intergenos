@@ -23,6 +23,7 @@ from intergen.tests.test_the_keyword_builders_hand_each_tool_its_object import (
 ])
 def test_plain_upgrade_reaches_the_package_tool(stage, request_, arguments):
     router, calls, _launcher = stage
+    router._turn_typed_text = request_  # the turn's text as typed, as a routed turn holds it
     result = router._try_keyword_match(request_)
     assert result.handled
     assert result.source == "keyword"

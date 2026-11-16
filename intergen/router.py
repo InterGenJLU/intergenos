@@ -14237,6 +14237,9 @@ class ConversationRouter(RouterInterface):
         "analyze_file": (("path",), (), ("path",)),
         "open_application": (("name",), (), ("application",)),
         "write_file": (("path", "content"), (), ("path", "text to write")),
+        # The act is read with the package: "upgrade dont" read as an update
+        # of the whole system once Layer 0 had made the name don't.
+        "manage_packages": (("package", "query"), ("action",), ("package", "search")),
     }
 
     def _typed_arguments(self, tool_name: str, arguments: "dict[str, Any]",

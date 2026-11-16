@@ -139,3 +139,30 @@ class AWriteReachesTheWriteToolAsTyped(_TypedOperandCase):
 
     def test_with_no_text_as_typed_the_write_is_refused(self):
         self._refused_with_no_text_as_typed("write_file", 'write hello to "~/x y"')
+
+
+class APackageReachesThePackageToolAsTyped(_TypedOperandCase):
+    # verb -> the act the package builder reads for it
+    VERBS = {"install": "install", "remove": "remove", "uninstall": "remove",
+             "upgrade": "update", "update": "update"}
+
+    def test_a_package_is_handed_as_typed(self):
+        # The builder reads a package name in lower case, as it always has;
+        # what Layer 0 corrected is the person's again.
+        for verb, action in self.VERBS.items():
+            for word in ("memroy", "dont", "Whats"):
+                self._dispatches("manage_packages", f"{verb} {word}",
+                                 [("manage_packages", {"action": action,
+                                                       "package": word.lower()})])
+
+    def test_an_upgrade_of_one_package_is_not_widened_to_every_package(self):
+        # Layer 0 made the name a contraction, which no package name holds,
+        # and the update was read as one of the whole system.
+        for verb in ("upgrade", "update"):
+            for word in ("dont", "Whats"):
+                self._dispatches("manage_packages", f"{verb} {word}",
+                                 [("manage_packages", {"action": "update",
+                                                       "package": word.lower()})])
+
+    def test_with_no_text_as_typed_the_package_act_is_refused(self):
+        self._refused_with_no_text_as_typed("manage_packages", "install memroy")
