@@ -5339,7 +5339,7 @@ LADDER_STEPS = (
     "_claim_pending_search_offer", "_ladder_search_word",
     "_ladder_referent_gap_answer", "_ladder_pro_verb_follow_up",
     "_claim_bare_affirmative_guard", "_ladder_account_place",
-    "_ladder_decomposition", "_ladder_capability_question",
+    "_ladder_decomposition", "_claim_capability_question",
     "_claim_forget_in_compound", "_ladder_direct_answer",
     "_ladder_typed_package_command", "_ladder_follow_up_action",
     "_ladder_current_data_offer", "_ladder_explicit_web_search",
@@ -5355,8 +5355,8 @@ LADDER_STEPS = (
 # this table is refused there.
 LADDER_ACTS = (
     "empty_input_prompt", "ipv6_offer_reply", "search_offer_declined",
-    "search_offer_run", "bare_reply", "forget_declined", "state_cache_answer",
-    "identity_answer",
+    "search_offer_run", "bare_reply", "capability_answer", "forget_declined",
+    "state_cache_answer", "identity_answer",
 )
 
 # THE WRITERS A CLAIM'S NOTES MAY NAME, each with the function the walk calls
@@ -5458,6 +5458,17 @@ def _as_written(value: "Any") -> "Any":
     if type(value) is _Fields:
         return {name: _as_written(item) for name, item in value}
     return value
+
+
+def _capability_answer_or_note(reading: "tuple | None", owed: list) -> "tuple | None":
+    """A capability reading as the entry's claim takes it: the reading where it
+    answers; None where it declines, with its decision record laid on `owed` where it
+    declines because the question names something to run."""
+    if reading is not None and reading[0] == "declined_for_dispatch":
+        owed.append(("emit", ("decision", "capability_question_declined_for_dispatch"),
+                     _fields(detail=_fields(topic=reading[1], target=reading[2]))))
+        return None
+    return reading
 
 # A request that carries one of these words is never answered from the state
 # cache (e.g. "format my disk").
@@ -6902,39 +6913,68 @@ class ConversationRouter(RouterInterface):
                                         "tone word")
         return None
 
-    def _ladder_capability_question(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's capability_question stage: its answer, or None when the stage does not
-        answer the turn."""
-        _s = time.monotonic()
-        _whole_ask = (not turn.web_clauses
-                      and self._capability_is_whole_ask(turn.decomposition))
-        if _whole_ask:
-            _own = self._try_own_privilege_question(turn.original_input, turn.t0)
-            if _own is not None:
-                self._stage("capability_question", "matched", _s, _own,
-                            which="own_privilege")
-                return _own
-            # Each helper that answers writes its exchange and records the turn, so
-            # the helpers are asked one at a time, in this order, and the first that
-            # answers ends the stage: one turn, one exchange.
-            for _which, _ask in (
-                    ("web", self._try_capability_question),
-                    ("command", self._try_command_capability_question),
-                    ("tool", self._try_tool_capability_question)):
-                _cap = _ask(turn.original_input, turn.t0)
-                if _cap is not None:
-                    self._stage("capability_question", "matched", _s, _cap,
-                                which=_which)
-                    return _cap
-            self._stage("capability_question", "declined", _s,
-                        reason="none of the web, command and tool capability "
-                               "questions matched")
-        else:
-            self._stage("capability_question", "skipped", _s, reason=(
+    def _claim_capability_question(self, turn: "_LadderTurn", *,
+                                   since: "float | None" = None,
+                                   embedding_says: "bool | None" = None) -> "Claim":
+        """The capability_question entry's claim: which of the four capability
+        readings answers the turn, and with what words. The readings are taken one at
+        a time in this order — the process's own privilege, web search, a package
+        manager command, a tool — and the first that answers ends the entry: one turn,
+        one exchange. A reading that declines a question because it names something
+        to run owes its decision record, which is the claim's note.
+
+        One question can stay open while the entry claims: whether a web question
+        names a search, where the keyword table finds no intent for what it names.
+        Only the embedding can say, and asking it is an act. The claim is then
+        conditional, and its act asks and evaluates the claim again with the answer
+        (`embedding_says`) and the entry's own start (`since`)."""
+        _s = time.monotonic() if since is None else since
+        if turn.web_clauses or not self._capability_is_whole_ask(turn.decomposition):
+            return Claim("capability_question", why=("skipped", _s, (("reason", (
                 "the turn asks for a web search" if turn.web_clauses
                 else "the capability question is not the whole ask "
-                     "(_capability_is_whole_ask)"))
-        return None
+                     "(_capability_is_whole_ask)")),)))
+        text = turn.original_input
+        owed: list = []
+        which, reading = "own_privilege", self._own_privilege_reading(text)
+        if reading is None:
+            which, reading = "web", self._web_capability_reading(text, embedding_says)
+            if reading is not None and reading[0] == "unsettled":
+                return Claim("capability_question", "conditional", answerer="code",
+                             act=("capability_answer", _s, which, reading))
+            reading = _capability_answer_or_note(reading, owed)
+        if reading is None:
+            which, reading = "command", self._command_capability_reading(text)
+        if reading is None:
+            which, reading = "tool", _capability_answer_or_note(
+                self._tool_capability_reading(text), owed)
+        if reading is None:
+            return Claim("capability_question", notes=tuple(owed), why=(
+                "declined", _s, (("reason", "none of the web, command and tool "
+                                            "capability questions matched"),)))
+        return Claim("capability_question", "firm", answerer="code", notes=tuple(owed),
+                     act=("capability_answer", _s, which, reading))
+
+    def _act_capability_answer(self, turn: "_LadderTurn", claim: "Claim"
+                               ) -> "RouteResult | None":
+        """The capability_question entry's act: write the answer the claim holds —
+        its decision record, the exchange, the turn's record — and note the stage.
+        Where the claim left the web question open, ask the embedding first, evaluate
+        the claim again with what it said, and write that claim's notes here; it may
+        then answer nothing, and the ladder resumes at the next entry."""
+        _kind, since, which, reading = claim.act
+        if reading[0] == "unsettled":
+            settled = self._claim_capability_question(
+                turn, since=since,
+                embedding_says=self._embedding_says_web_search(reading[1]))
+            self._note_claim(turn, settled)
+            if settled.outcome != "firm":
+                return None
+            _kind, since, which, reading = settled.act
+        result = self._answer_capability_question(
+            turn.original_input, reading[1], reading[2], turn.t0)
+        self._stage("capability_question", "matched", since, result, which=which)
+        return result
 
     def _claim_forget_in_compound(self, turn: "_LadderTurn") -> "Claim":
         """The ladder's forget_in_compound entry: a request the decomposer would
@@ -8156,12 +8196,24 @@ class ConversationRouter(RouterInterface):
         Capability and live-data offers step aside for this target. The explicit
         lookup route then executes it through the existing registry boundary.
         """
+        target, settled = self._web_dispatch_by_keywords(user_input)
+        if settled or self._embedding_says_web_search(target):
+            return target
+        return None
+
+    def _web_dispatch_by_keywords(self, user_input: str) -> "tuple[str | None, bool]":
+        """(target, settled): what the request names to look up, as far as the
+        keyword table can say, read without asking the embedding. (target, True): an
+        explicit web search for the target. (None, True): no dispatch — no registered
+        web search, no matcher, nothing named, the keywords name another tool, or the
+        recogniser failed. (target, False): the keyword table finds no intent for the
+        target, so only the embedding can say (_embedding_says_web_search)."""
         reg = getattr(self, "_tools", None)
         if reg is None or "web_search" not in reg.get_all_names():
-            return None
+            return None, True
         matcher = getattr(self, "_semantic", None)
         if matcher is None:
-            return None
+            return None, True
         try:
             normalized = matcher._normalize_input(user_input or "")
             # THE FREE TEST RUNS FIRST, AND THE ORDER IS THE WHOLE POINT. Asking the
@@ -8185,18 +8237,27 @@ class ConversationRouter(RouterInterface):
                 if previous:
                     target = previous
             if not target:
-                return None
+                return None, True
             # The request parser has identified an explicit lookup. Match that
             # request without its conversational preamble or referential tail.
             match = matcher._match_keywords("web search for " + target)
-            if match.intent_id is None:
-                match = matcher._match_embeddings("web search for " + target)
         except Exception:  # noqa: BLE001 — a matcher fault must never break a turn
             logger.debug("web-dispatch recognition failed", exc_info=True)
-            return None
-        if match.intent_id is None or match.tool_name != "web_search":
-            return None
-        return target
+            return None, True
+        if match.intent_id is None:
+            return target, False
+        return (target if match.tool_name == "web_search" else None), True
+
+    def _embedding_says_web_search(self, target: str) -> bool:
+        """Whether the embedding reads "web search for <target>" as a web search: the
+        one question of the web-dispatch recogniser the keyword table can leave open.
+        Asking it is an act, never part of a claim."""
+        try:
+            match = self._semantic._match_embeddings("web search for " + target)
+        except Exception:  # noqa: BLE001 — a matcher fault must never break a turn
+            logger.debug("web-dispatch recognition failed", exc_info=True)
+            return False
+        return match.intent_id is not None and match.tool_name == "web_search"
 
     def _try_capability_question(self, user_input: str, t0: float
                                  ) -> "RouteResult | None":
@@ -8212,6 +8273,21 @@ class ConversationRouter(RouterInterface):
         back-reference press ("are you SURE you can't do that?") when the recent
         turn was about web-search capability — the exact forms the operator's 2B
         session falsely denied. Same grounded yes/no; extends coverage, no rewrite."""
+        reading = self._web_capability_reading(user_input)
+        if reading is not None and reading[0] == "unsettled":
+            reading = self._web_capability_reading(
+                user_input, self._embedding_says_web_search(reading[1]))
+        return self._answer_capability_reading(reading, user_input, t0)
+
+    def _web_capability_reading(self, user_input: str,
+                                embedding_says: "bool | None" = None) -> "tuple | None":
+        """What _try_capability_question knows before it writes anything. None: not a
+        web capability question. ("declined_for_dispatch", "web_search", target): the
+        question names what to look up, so it is run, not described. ("answers",
+        answer, detail): the grounded answer and its decision record's detail.
+        ("unsettled", target): the keyword table cannot say whether the question names
+        a search and the embedding has not been asked; `embedding_says` carries its
+        answer once something has asked (_embedding_says_web_search)."""
         text = user_input or ""
         is_web_cap = bool(_WEB_CAP_Q_RE.search(text)
                           or _WEB_CAP_Q_EXTRA_RE.search(text)
@@ -8227,11 +8303,13 @@ class ConversationRouter(RouterInterface):
         # search" is what the first outside user was told, twice, instead of being
         # given the search. Decline the turn so the dispatch paths execute it; a bare
         # capability question names no target and is still answered here.
-        _target = self._recognised_web_dispatch(text)
+        _target, settled = self._web_dispatch_by_keywords(text)
+        if not settled:
+            if embedding_says is None:
+                return ("unsettled", _target)
+            _target = _target if embedding_says else None
         if _target:
-            glass.emit("decision", "capability_question_declined_for_dispatch",
-                       detail={"topic": "web_search", "target": _target})
-            return None
+            return ("declined_for_dispatch", "web_search", _target)
         reg = getattr(self, "_tools", None)
         has_web = bool(reg is not None and "web_search" in reg.get_all_names())
         route_notice = web_search_route_notice() if has_web else None
@@ -8244,9 +8322,29 @@ class ConversationRouter(RouterInterface):
         else:
             answer = ("No — web search isn't available on this system, so I answer "
                       "from what I already know rather than pretend otherwise.")
-        glass.emit("decision", "capability_question", detail={
-            "topic": "web_search", "available": has_web and route_notice is None,
-            "registered": has_web})
+        return ("answers", answer, _fields(
+            topic="web_search", available=has_web and route_notice is None,
+            registered=has_web))
+
+    def _answer_capability_reading(self, reading: "tuple | None", user_input: str,
+                                   t0: float) -> "RouteResult | None":
+        """A capability reading taken to its end for a helper's direct caller: nothing
+        where it declines, after the decision record a declined dispatch owes; else
+        the answer, written and recorded (_answer_capability_question)."""
+        if reading is None:
+            return None
+        if reading[0] == "declined_for_dispatch":
+            glass.emit("decision", "capability_question_declined_for_dispatch",
+                       detail={"topic": reading[1], "target": reading[2]})
+            return None
+        return self._answer_capability_question(user_input, reading[1], reading[2], t0)
+
+    def _answer_capability_question(self, user_input: str, answer: str, detail: "_Fields",
+                                    t0: float) -> "RouteResult":
+        """Answer a capability question with the words a reading holds: the decision
+        record with the reading's detail, the exchange into the conversation, the
+        turn's record. The one place the four capability readings are written from."""
+        glass.emit("decision", "capability_question", detail=_as_written(detail))
         result = RouteResult(text=answer, source="capability_question",
                              handled=True,
                              answer_linkage=AnswerLinkage(
@@ -9309,6 +9407,15 @@ class ConversationRouter(RouterInterface):
         r57) generalized across the whole tool surface. The gated tail is GROUNDED on
         the tool's own SafetyTier, never hardcoded (r57 had open_application flagged
         gated, but it is AUTO — no prompt fires; deriving from the schema fixes that)."""
+        return self._answer_capability_reading(
+            self._tool_capability_reading(user_input), user_input, t0)
+
+    def _tool_capability_reading(self, user_input: str) -> "tuple | None":
+        """What _try_tool_capability_question knows before it writes anything. None:
+        not a tool capability question. ("declined_for_dispatch", topic, target): the
+        question names something to act on, so it is run, not described. ("answers",
+        answer, detail): the grounded answer for the tool the question names
+        (_tool_capability_said), and its decision record's detail."""
         text = user_input or ""
         frame = bool(_CAP_Q_FRAME_RE.search(text)
                      or _TOOL_CAP_CHALLENGE_RE.search(text))
@@ -9326,21 +9433,19 @@ class ConversationRouter(RouterInterface):
         # and is still answered here. The web analogue is M8-3 above.
         named = _named_action_target(text, verbs=_PACKAGE_VERBS)
         if named is not None:
-            glass.emit("decision", "capability_question_declined_for_dispatch",
-                       detail={"topic": named[0], "target": named[1]})
-            return None
+            return ("declined_for_dispatch", named[0], named[1])
         reg = getattr(self, "_tools", None)
         names = reg.get_all_names() if reg is not None else []
         bare_program = _BARE_PROGRAM_CAP_Q_RE.fullmatch(text)
         if (bare_program and bare_program.group("program").lower()
                 not in _BARE_PROGRAM_CAP_GENERIC):
-            return self._answer_tool_capability(
+            return self._tool_capability_said(
                 "run_command", capability_registry.phrase("run_command"),
-                names, user_input, t0)
+                names, user_input)
         for tool, rx, human in _TOOL_CAP_Q_SPECS:
             if not rx.search(text):
                 continue
-            return self._answer_tool_capability(tool, human, names, user_input, t0)
+            return self._tool_capability_said(tool, human, names, user_input)
         # No tool term THIS turn: a bare capability-challenge press ("are you sure you
         # can't do that?") is understood against the recent tool-capability topic —
         # the tool-surface analogue of the web back-reference carry.
@@ -9348,8 +9453,8 @@ class ConversationRouter(RouterInterface):
             topic = self._recent_tool_capability_topic()
             if topic is not None:
                 tool, human = topic
-                return self._answer_tool_capability(
-                    tool, human, names, user_input, t0)
+                return self._tool_capability_said(
+                    tool, human, names, user_input)
         return None
 
     def _try_own_privilege_question(self, user_input: str, t0: float
@@ -9359,6 +9464,13 @@ class ConversationRouter(RouterInterface):
         packages/ai/intergen/build.sh) runs it as the signed-in account, with
         no capabilities and no way to gain privileges, but the reading is what
         is reported, so a copy started as root says so."""
+        return self._answer_capability_reading(
+            self._own_privilege_reading(user_input), user_input, t0)
+
+    def _own_privilege_reading(self, user_input: str) -> "tuple | None":
+        """What _try_own_privilege_question knows before it writes anything. None: not
+        the question. ("answers", answer, detail): the answer from this process's
+        effective uid and its account's name, and its decision record's detail."""
         if not _OWN_PRIVILEGE_Q_RE.match(user_input or ""):
             return None
         import pwd
@@ -9375,23 +9487,22 @@ class ConversationRouter(RouterInterface):
             answer = (f"No — I run as the account {account} (uid {uid}), not "
                       "as root. " + (capability_registry.reach_answer(
                           "run_command", "as root") or ""))
-        glass.emit("decision", "capability_question", detail={
-            "topic": "own_privilege", "uid": uid})
-        result = RouteResult(text=answer.strip(), source="capability_question",
-                             handled=True,
-                             answer_linkage=AnswerLinkage(
-                                 kind="code", renderer="capability_surface"))
-        self._append_history(user_input, result.text)
-        self._record(result, t0, "capability_question")
-        return result
+        return ("answers", answer.strip(), _fields(topic="own_privilege", uid=uid))
 
     def _answer_tool_capability(self, tool: str, human: str, names: "list[str]",
                                 user_input: str, t0: float) -> "RouteResult":
-        """Emit the grounded capability answer for `tool`: presence from the live
-        registry (honest yes/no), and the consent-gated tail from the tool's OWN
-        declared SafetyTier (CONFIRM ⇒ a prompt fires; AUTO ⇒ none) — both facts read
-        from the registry, never hardcoded, so the answer can never over- or
-        under-promise the real dispatch posture."""
+        """Emit the grounded capability answer for `tool` (_tool_capability_said),
+        written and recorded (_answer_capability_question)."""
+        _said, answer, detail = self._tool_capability_said(tool, human, names, user_input)
+        return self._answer_capability_question(user_input, answer, detail, t0)
+
+    def _tool_capability_said(self, tool: str, human: str, names: "list[str]",
+                              user_input: str) -> tuple:
+        """The grounded capability answer for `tool`, read without writing: presence
+        from the live registry (honest yes/no), and the consent-gated tail from the
+        tool's OWN declared SafetyTier (CONFIRM ⇒ a prompt fires; AUTO ⇒ none) — both
+        facts read from the registry, never hardcoded, so the answer can never over-
+        or under-promise the real dispatch posture. ("answers", answer, detail)."""
         present = tool in names
         # A qualifier the tool's reach decides ("as root", "another user's",
         # "without asking") is answered by that reach, never by the bare yes.
@@ -9405,15 +9516,7 @@ class ConversationRouter(RouterInterface):
         else:
             answer = (f"No — I can't {human} on this system; that tool isn't "
                       "available here, so I won't pretend otherwise.")
-        glass.emit("decision", "capability_question", detail={
-            "topic": tool, "available": present})
-        result = RouteResult(text=answer, source="capability_question",
-                             handled=True,
-                             answer_linkage=AnswerLinkage(
-                                 kind="code", renderer="capability_surface"))
-        self._append_history(user_input, answer)
-        self._record(result, t0, "capability_question")
-        return result
+        return ("answers", answer, _fields(topic=tool, available=present))
 
     def _tool_is_consent_gated(self, tool_name: str) -> bool:
         """True when `tool_name`'s declared SafetyTier is CONFIRM — i.e. its
@@ -9460,6 +9563,14 @@ class ConversationRouter(RouterInterface):
           * a general "use pkm to install X" (stopword after pkm) → returns None.
         Only a question that names a non-existent subcommand (or a missing surface)
         is intercepted. Returns a handled RouteResult, or None to route normally."""
+        return self._answer_capability_reading(
+            self._command_capability_reading(user_input), user_input, t0)
+
+    def _command_capability_reading(self, user_input: str) -> "tuple | None":
+        """What _try_command_capability_question knows before it writes anything.
+        None: not a question about a package manager command that does not exist.
+        ("answers", answer, detail): the answer from the shipped command table, and
+        its decision record's detail."""
         text = user_input or ""
         if not _CMD_CAP_Q_FRAME_RE.search(text):
             return None
@@ -9472,15 +9583,8 @@ class ConversationRouter(RouterInterface):
         status, answer = answer_command_capability_question(token)
         if answer is None:  # 'exists' — a real subcommand; keep the existing path
             return None
-        glass.emit("decision", "capability_question", detail={
-            "topic": "pkm_command", "subcommand": token, "status": status})
-        result = RouteResult(text=answer, source="capability_question",
-                             handled=True,
-                             answer_linkage=AnswerLinkage(
-                                 kind="code", renderer="capability_surface"))
-        self._append_history(user_input, answer)
-        self._record(result, t0, "capability_question")
-        return result
+        return ("answers", answer, _fields(
+            topic="pkm_command", subcommand=token, status=status))
 
     def _matches_any_capability(self, text: str) -> bool:
         """RIDER (M7): True if `text` (a clause) triggers ANY capability-question

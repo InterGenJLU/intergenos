@@ -105,7 +105,9 @@ _OTHER_METHODS = frozenset({"_resolve_pending_action_offer", "_resolve_pending_i
                             "_resolve_pending_search_offer", "_act_on_resolved", "_try_explain",
                             # the reading half of a stage method the tree has split into what it knows and what it does
                             "_pending_ipv6_reply", "_bare_reply", "_pending_search_reply",
-                            "_state_cache_reading"})
+                            "_state_cache_reading", "_own_privilege_reading",
+                            "_web_capability_reading", "_command_capability_reading",
+                            "_tool_capability_reading"})
 
 HERE = Path(__file__).resolve().parent
 OWN_TREE = HERE.parents[2]

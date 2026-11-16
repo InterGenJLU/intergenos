@@ -682,8 +682,8 @@ def test_the_parts_of_a_question_about_another_place_are_read_before_they_are_an
     assert (linkage.kind, linkage.tool, linkage.renderer) == ("dispatch", "run_command", "zone_clock")
 
 
-CAPABILITY_HELPERS = ("_try_capability_question", "_try_command_capability_question",
-                      "_try_tool_capability_question")
+CAPABILITY_HELPERS = ("_web_capability_reading", "_command_capability_reading",
+                      "_tool_capability_reading")
 
 
 def _capability_turn(h, monkeypatch, text):
@@ -708,7 +708,7 @@ def _capability_turn(h, monkeypatch, text):
                                   "can you look things up online and open apps?"))
 def test_a_capability_question_two_helpers_would_answer_is_written_once_by_the_first(h, monkeypatch, text):
     asked, said, records, result = _capability_turn(h, monkeypatch, text)
-    assert asked == ["_try_capability_question"], asked            # the first helper answers; no later one is asked
+    assert asked == ["_web_capability_reading"], asked             # the first helper answers; no later one is asked
     assert said == [text, result.text], said                        # one exchange: the question, the answer returned
     assert records == ["capability_question"], records               # the turn is recorded once
     assert result.source == "capability_question" and "search the web" in result.text, result
@@ -719,3 +719,165 @@ def test_a_capability_question_the_first_helper_declines_is_asked_of_the_next_in
     assert asked == list(CAPABILITY_HELPERS), asked                 # web, then command, then tool: the tool answers
     assert said == ["can you read files?", result.text] and "read files" in result.text, said
     assert records == ["capability_question"], records
+
+
+CAPABILITY_TURNS = (
+    # the text; the claim's outcome and its path word; which reading answers; words of its answer; the topic of the
+    # decision record the claim owes where a reading declines a question that names something to run
+    ("are you running as root?", ("firm", None), "own_privilege", "root", None),
+    ("can you browse the web?", ("firm", None), "web", "search the web", None),
+    ("how do i use pkm add?", ("firm", None), "command", "pkm", None),
+    ("can you read files?", ("firm", None), "tool", "read files", None),
+    ("can you search the web for the weather in paris?", ("none", "declined"), None, None, "web_search"),
+    ("what time is it", ("none", "declined"), None, None, None),
+)
+ANSWERED = ("emit", ("decision", "capability_question"))
+RUN_NOT_DESCRIBED = ("emit", ("decision", "capability_question_declined_for_dispatch"))
+
+
+def _trace_writes(monkeypatch, events: list) -> None:
+    """Every trace write the router makes, onto `events` in order: (writer, its first two arguments, its detail)."""
+    for name in ("emit", "path_stage", "path_entry"):
+        real = getattr(router_mod.glass, name)
+
+        def spy(*args, _real=real, _name=name, **fields):
+            events.append((_name, args[:2], fields.get("detail")))
+            return _real(*args, **fields)
+
+        monkeypatch.setattr(router_mod.glass, name, spy)
+
+
+@pytest.mark.parametrize("text, said, which, words, owed", CAPABILITY_TURNS, ids=[t[0] for t in CAPABILITY_TURNS])
+def test_the_capability_entry_claims_from_its_readings_and_writes_nothing(h, monkeypatch, text, said, which, words, owed):
+    router = h.router
+    written: list = []
+    _trace_writes(monkeypatch, written)
+    real_claim = router._claim_capability_question
+    claims: list = []
+
+    def state():
+        return _digest(router), list(router._route_trail), len(written), len(h.calls), h.model_calls["n"]
+
+    def spied(turn, **given):
+        before = state()
+        first, second = real_claim(turn, **given), real_claim(turn, **given)
+        claims.append((first, second, before == state()))
+        return first
+
+    monkeypatch.setattr(router, "_claim_capability_question", spied)
+    whole, _ms = h.whole(text)
+    assert "error" not in whole, whole
+    (claim, again, nothing_written), = claims
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.stage, claim.outcome, claim.declining) == ("capability_question", said[0], ()), claim
+    assert (again.outcome, again.notes, again.act and again.act[2:]) == (
+        claim.outcome, claim.notes, claim.act and claim.act[2:]), (claim, again)   # the same claim whenever it is made
+    answers = [w for w in written if w[:2] == ANSWERED]
+    run = [w for w in written if w[:2] == RUN_NOT_DESCRIBED]
+    assert [w[2]["topic"] for w in run] == ([owed] if owed else []), written      # the claim's note, written once
+    assert [(note[0],) + (note[1],) for note in claim.notes] == [RUN_NOT_DESCRIBED] * len(run), claim.notes
+    if said[0] == "none":
+        assert claim.why[0] == said[1] and claim.act is None and answers == [], (claim, written)
+        assert ["capability_question", said[1]] in whole["stages"], whole["stages"]
+        assert whole["source"] != "capability_question", whole
+        return
+    kind, _since, answered_by, (word, answer, detail) = claim.act
+    assert (claim.answerer, kind, answered_by, word) == ("code", "capability_answer", which, "answers"), claim
+    assert words in answer, answer
+    assert (whole["source"], whole["winner_stage"], whole["linkage"]["kind"]) == (
+        "capability_question", "capability_question", "code"), whole
+    assert whole["dispatched"] == [] and whole["model_calls"] == 0, whole
+    assert [m.content for m in router._conv.history] == [text, answer], router._conv.history   # one exchange, the act's
+    assert [w[2] for w in answers] == [dict(detail)], written                     # one decision record, the act's
+
+
+def _a_web_question_the_keyword_table_cannot_settle(h, monkeypatch, says_search: bool):
+    """A web capability question that names something to look up, on a keyword table that finds no intent for it:
+    the turn's result, what it added to the conversation, and its trace writes and embedding calls in order."""
+    router = h.router
+    matcher = router._semantic
+    real_keywords = matcher._match_keywords
+    match = type(real_keywords("hello"))
+    events: list = []
+    _trace_writes(monkeypatch, events)
+    monkeypatch.setattr(matcher, "_match_keywords", lambda query: (
+        match(intent_id=None, score=0.0, layer="keyword") if query.startswith("web search for ")
+        else real_keywords(query)))
+
+    def embedding(query):
+        events.append(("embedding", query))
+        if says_search:
+            return match(intent_id="web_search", score=1.0, layer="embedding", tool_name="web_search")
+        return match(intent_id=None, score=0.0, layer="embedding")
+
+    monkeypatch.setattr(matcher, "_match_embeddings", embedding)
+    h._fresh("")
+    before = len(router._conv.history)
+    result = router.route(UNSETTLED, decide_only=True)
+    return result, [m.content for m in router._conv.history[before:]], events
+
+
+UNSETTLED = "can you search the web for the weather in paris?"
+SAYS = pytest.mark.parametrize("says_search", (True, False), ids=("the embedding says a search", "it says none"))
+
+
+@SAYS
+def test_a_web_question_the_keyword_table_cannot_settle_asks_the_embedding_once_then_is_run_or_answered(
+        h, monkeypatch, says_search):
+    result, said, events = _a_web_question_the_keyword_table_cannot_settle(h, monkeypatch, says_search)
+    noted = [i for i, e in enumerate(events) if e[0] == "path_stage" and e[1][0] == "capability_question"]
+    assert len(noted) == 1, events
+    entry = events[:noted[0] + 1]                                    # everything up to the entry's own path note
+    assert [e for e in entry if e[0] == "embedding"] == [("embedding", "web search for the weather in paris")], entry
+    asked = entry.index(("embedding", "web search for the weather in paris"))
+    answers = [i for i, e in enumerate(entry) if e[:2] == ANSWERED]
+    run = [i for i, e in enumerate(entry) if e[:2] == RUN_NOT_DESCRIBED]
+    if says_search:                                                  # a search: the question is run, not described
+        assert events[noted[0]][1] == ("capability_question", "declined"), events[noted[0]]
+        assert answers == [] and len(run) == 1 and run[0] > asked, entry
+        assert entry[run[0]][2] == {"topic": "web_search", "target": "the weather in paris"}, entry[run[0]]
+        assert result.source != "capability_question", result
+    else:                                                            # no search named: the capability is described
+        assert events[noted[0]][1] == ("capability_question", "matched"), events[noted[0]]
+        assert run == [] and len(answers) == 1 and answers[0] > asked, entry
+        assert result.source == "capability_question" and said == [UNSETTLED, result.text], (result, said)
+
+
+@SAYS
+def test_the_capability_claim_leaves_the_embedding_to_its_act_and_is_made_again_with_what_it_said(
+        h, monkeypatch, says_search):
+    router = h.router
+    real_claim, real_act = router._claim_capability_question, router._act_capability_answer
+    claims: list = []
+    asking: list = []
+
+    def spied(turn, **given):
+        asking.append("claim")
+        try:
+            claim = real_claim(turn, **given)
+        finally:
+            asking.pop()
+        claims.append((given, claim))
+        return claim
+
+    def act(turn, claim):
+        asking.append("act")
+        try:
+            return real_act(turn, claim)
+        finally:
+            asking.pop()
+
+    monkeypatch.setattr(router, "_claim_capability_question", spied)
+    monkeypatch.setattr(router, "_act_capability_answer", act)
+    real_says = router._embedding_says_web_search
+    asked: list = []
+    monkeypatch.setattr(router, "_embedding_says_web_search",
+                        lambda target: (asked.append((list(asking), target)), real_says(target))[1])
+    _result, _said, _events = _a_web_question_the_keyword_table_cannot_settle(h, monkeypatch, says_search)
+    (first_given, first), (second_given, second) = claims
+    assert first_given == {} and (first.outcome, first.notes) == ("conditional", ()), first
+    assert first.act[0] == "capability_answer" and first.act[2:] == ("web", ("unsettled", "the weather in paris")), first
+    assert second_given == {"since": first.act[1], "embedding_says": says_search}, second_given
+    assert second.outcome == ("none" if says_search else "firm"), second
+    in_the_entry = [who for who, _target in asked if who]
+    assert in_the_entry == [["act"]], asked                         # the act asks once; no claim ever asks
