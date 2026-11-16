@@ -8,7 +8,8 @@
 configure() {
     set -e
     ./configure --prefix=/usr \
-                --disable-static
+                --disable-static \
+                --without-jpeg
 }
 
 build() {
