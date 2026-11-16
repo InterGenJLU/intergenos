@@ -3222,7 +3222,7 @@ GObject wrapper for Exiv2
 
 - License: `GPL-2.0-or-later`
 
-### ghostscript (10.06.0)
+### ghostscript (10.08.0)
 
 Interpreter for the PostScript language and PDF
 

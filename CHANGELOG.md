@@ -22,6 +22,7 @@ landed is in the repository README, not here.
 
 ### Security
 
+- Update Ghostscript to 10.08.0 for CVE-2026-125396.
 - Apply the upstream libgphoto2 2.5.33 patches for CVE-2026-120451 and its follow-up.
 - Update Ruby to 4.0.9 for CVE-2026-97229.
 - Update OpenSSH to 10.6p2 for CVE-2026-123158.
