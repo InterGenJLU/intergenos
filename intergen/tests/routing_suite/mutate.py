@@ -42,8 +42,8 @@ class Mutant:
     note: str
 
 
-_DA_GATE = ("        _s = time.monotonic()\n        if not decomposition.needs_decomposition:\n"
-            "            _da = self._try_direct_answer(user_input, original_input, t0)\n")
+_DA_GATE = ("        _s = time.monotonic()\n        if not turn.decomposition.needs_decomposition:\n"
+            "            _da = self._try_direct_answer(turn.user_input, turn.original_input, turn.t0)\n")
 _KW_START = "        # P1: Keyword/regex match. Not asked for a request held whole: the\n"
 # The keyword block ends where its declined stage row names the run's reason
 # (_declined_run_reason): the block's last two lines, found once.
@@ -59,13 +59,15 @@ _CONTRACT_2_NEW = ("2\twhat is running\tdeterministic\tkeyword,semantic,system_m
 
 MUTANTS = (
     Mutant("direct_answer_removed", "stage_removed", "router", _DA_GATE,
-           _DA_GATE.replace("_da = self._try_direct_answer(user_input, original_input, t0)", "_da = None"),
+           _DA_GATE.replace("_da = self._try_direct_answer(turn.user_input, turn.original_input, turn.t0)",
+                            "_da = None"),
            "the direct-answer stage never answers: its turns fall to the stages below it"),
     Mutant("keyword_and_state_guard_swapped", "stages_swapped", "router", "", "",
            "the keyword stage and the state-question guard exchange places (the guard first, the keyword stage "
            "after the destructive barrier)"),
     Mutant("direct_answer_gate_inverted", "gate_inverted", "router", _DA_GATE,
-           _DA_GATE.replace("if not decomposition.needs_decomposition:", "if decomposition.needs_decomposition:"),
+           _DA_GATE.replace("if not turn.decomposition.needs_decomposition:",
+                            "if turn.decomposition.needs_decomposition:"),
            "the direct answer runs only for a request the decomposer splits"),
     Mutant("class2_allows_the_current_data_offer", "clause_loosened", "contract", _CONTRACT_2_OLD, _CONTRACT_2_NEW,
            "class 2 moves current_data_offer from its forbidden to its allowed sources"),

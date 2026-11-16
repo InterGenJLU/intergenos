@@ -13,7 +13,9 @@ locked 2B floor; False, the native floors), the harness writes ONE JSON row hold
   ``glass.path_stage`` call observed and passed on) and the winning stage;
 * the per-stage run (``walk``): the tree's own ``_route_impl``, rewritten in memory so that each ``return`` becomes a
   recorded claim and the ladder walks on, so every stage is reached with its own arguments and decided by the ladder's
-  own gate on the same phrasing. Each stage's verdict is one of a CLOSED vocabulary: CLAIMED (it answered; its source),
+  own gate on the same phrasing. Where the ladder is a table of steps (``LADDER_STEPS``), ``_route_impl`` is the walk
+  over them: each step's answer is the claim, and each step is compiled again with its stage-method calls under the
+  guard (its returns left alone). Each stage's verdict is one of a CLOSED vocabulary: CLAIMED (it answered; its source),
   DECLINED (it ran and did not), SKIPPED (its gate was false; the gate as the ladder names it) and ERROR (the stage
   method raised; its type and message — the walk goes on past it, the stage declining). A stage method's exception is
   caught at the call; any other exception ends the walk, and every stage after it is ERROR with that cause.
@@ -528,8 +530,9 @@ class Harness:
 
 # ----------------------------------------------------------------------------- the walk
 
-class _ClaimsWalkOn(ast.NodeTransformer):
-    """Every return of _route_impl becomes a recorded claim; every stage-method call goes through the guard."""
+class _StageCallsGuarded(ast.NodeTransformer):
+    """Every stage-method call of one function goes through the guard; its returns stay as they are (a step of the
+    walk: the step's answer is the walk's to claim)."""
 
     def __init__(self, root: ast.AST):
         self.root = root
@@ -541,12 +544,6 @@ class _ClaimsWalkOn(ast.NodeTransformer):
 
     def visit_Lambda(self, node):  # noqa: ANN001
         return node
-
-    def visit_Return(self, node):  # noqa: ANN001
-        self.generic_visit(node)
-        call = ast.Call(func=ast.Name("__harness_claim__", ast.Load()),
-                        args=[node.value if node.value is not None else ast.Constant(None)], keywords=[])
-        return ast.copy_location(ast.Expr(call), node)
 
     def visit_Call(self, node):  # noqa: ANN001
         self.generic_visit(node)
@@ -560,28 +557,58 @@ class _ClaimsWalkOn(ast.NodeTransformer):
         return node
 
 
-def _build_walk(router_module, router_class, route_result):  # noqa: ANN001
-    """The tree's own _route_impl, compiled again with every return a claim: walk(router, text, claim, guard)."""
-    source = textwrap.dedent(inspect.getsource(router_class._route_impl))
+class _ClaimsWalkOn(_StageCallsGuarded):
+    """Every return of _route_impl becomes a recorded claim; every stage-method call goes through the guard."""
+
+    def visit_Return(self, node):  # noqa: ANN001
+        self.generic_visit(node)
+        call = ast.Call(func=ast.Name("__harness_claim__", ast.Load()),
+                        args=[node.value if node.value is not None else ast.Constant(None)], keywords=[])
+        return ast.copy_location(ast.Expr(call), node)
+
+
+def _rewritten(router_class, name: str, transformer, alias: str, namespace: dict):  # noqa: ANN001, ANN201
+    """The tree's own method ``name``, rewritten by ``transformer`` and compiled into ``namespace`` as ``alias``."""
+    source = textwrap.dedent(inspect.getsource(getattr(router_class, name)))
     if "self.__" in source or "super(" in source:
-        raise HarnessError("_route_impl uses a mangled name or super(): it cannot be compiled outside its class")
+        raise HarnessError(f"{name} uses a mangled name or super(): it cannot be compiled outside its class")
     tree = ast.parse(source)
     fn = tree.body[0]
-    if not isinstance(fn, ast.FunctionDef) or fn.name != "_route_impl":
-        raise HarnessError("the tree's _route_impl source is not one function definition")
+    if not isinstance(fn, ast.FunctionDef) or fn.name != name:
+        raise HarnessError(f"the tree's {name} source is not one function definition")
     fn.decorator_list = []
-    fn.name = "__harness_route_impl__"
-    tree = ast.fix_missing_locations(_ClaimsWalkOn(fn).visit(tree))
+    fn.name = alias
+    tree = ast.fix_missing_locations(transformer(fn).visit(tree))
     code = compile(tree, inspect.getsourcefile(router_class) or "router.py", "exec",
                    flags=__future__.annotations.compiler_flag, dont_inherit=True)
-    namespace = dict(vars(router_module))
     exec(code, namespace)  # noqa: S102 - the tree's own method, rewritten in memory only
-    walked = namespace["__harness_route_impl__"]
+    return namespace[alias]
+
+
+def _build_walk(router_module, router_class, route_result):  # noqa: ANN001
+    """The tree's own _route_impl, compiled again with every return a claim: walk(router, text, claim, guard).
+
+    A tree whose ladder is a table of steps (``LADDER_STEPS``: _route_impl calls one method per step and returns the
+    first answer) has each step compiled again too, its stage-method calls under the guard and its returns left alone,
+    and bound on the router for the length of the walk only — so a stage method that raises is one ERROR cell there as
+    it is in a tree whose _route_impl holds the stages itself. A step the caller has replaced on the router is walked
+    as the caller left it, and the router is handed back with no step of the harness's on it."""
+    namespace = dict(vars(router_module))
+    walked = _rewritten(router_class, "_route_impl", _ClaimsWalkOn, "__harness_route_impl__", namespace)
+    steps = {name: _rewritten(router_class, name, _StageCallsGuarded, f"__harness{name}__", namespace)
+             for name in getattr(router_module, "LADDER_STEPS", ())}
 
     def walk(router, text, claim, guard):  # noqa: ANN001
         namespace["__harness_claim__"] = claim
         namespace["__harness_guard__"] = guard
-        return walked(router, text, decide_only=True)
+        bound = [name for name in steps if name not in vars(router)]
+        for name in bound:
+            setattr(router, name, types.MethodType(steps[name], router))
+        try:
+            return walked(router, text, decide_only=True)
+        finally:
+            for name in bound:
+                delattr(router, name)
 
     return walk
 

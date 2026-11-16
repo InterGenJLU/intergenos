@@ -41,8 +41,9 @@ def test_every_mutant_applies_once_changes_its_target_and_compiles(mutant):
 def test_the_swap_exchanges_the_two_blocks_whole():
     swapped = _swap_blocks(ROUTER)
     assert sorted(swapped.splitlines()) == sorted(ROUTER.splitlines())
-    assert swapped.index("guard = self._try_deterministic_fallback") < swapped.index("self._try_keyword_match(user_input))")
-    assert ROUTER.index("self._try_keyword_match(user_input))") < ROUTER.index("guard = self._try_deterministic_fallback")
+    keyword, guard = "self._try_keyword_match(turn.user_input))", "guard = self._try_deterministic_fallback"
+    assert swapped.index(guard) < swapped.index(keyword)
+    assert ROUTER.index(keyword) < ROUTER.index(guard)
 
 
 def test_the_loosened_contract_loads_and_keeps_its_invariants(tmp_path):

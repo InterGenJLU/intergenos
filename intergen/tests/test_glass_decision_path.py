@@ -37,6 +37,7 @@ from __future__ import annotations
 import ast
 import inspect
 import json
+import textwrap
 from unittest import mock
 
 import pytest
@@ -99,19 +100,38 @@ def test_the_router_declares_its_ladder():
     assert len(stages) == len(set(stages))
 
 
+def test_the_walk_names_each_of_its_steps_once_and_every_step_is_a_method():
+    """LADDER_STEPS is the walk: each name is a method of the router, none is
+    named twice, and no step method is left out of the table."""
+    steps = getattr(router_mod, "LADDER_STEPS", ())
+    assert steps, "router.py declares no LADDER_STEPS"
+    assert len(steps) == len(set(steps))
+    for step in steps:
+        assert callable(getattr(ConversationRouter, step, None)), step
+    defined = {name for name in vars(ConversationRouter)
+               if name.startswith("_ladder_")}
+    assert defined == set(steps), (defined ^ set(steps))
+
+
 def test_every_declared_stage_is_recorded_somewhere_in_the_ladder():
-    """Each stage name appears in a _stage(...) call in _route_impl, and every
-    name a _stage(...) call there uses is declared: the list and the code
-    cannot drift apart without this failing."""
+    """Each stage name appears in a _stage(...) call in one of the walk's steps
+    (the methods LADDER_STEPS names), and every name a _stage(...) call there
+    uses is declared: the list and the code cannot drift apart without this
+    failing."""
     stages = getattr(router_mod, "LADDER_STAGES", ())
     assert stages, "router.py declares no LADDER_STAGES"
-    source = inspect.getsource(ConversationRouter._route_impl)
+    steps = getattr(router_mod, "LADDER_STEPS", ())
+    assert steps, "router.py declares no LADDER_STEPS"
     called = set()
-    for node in ast.walk(ast.parse(source.lstrip().replace("\n    ", "\n"))):
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "_stage" and node.args
-                and isinstance(node.args[0], ast.Constant)):
-            called.add(node.args[0].value)
+    for step in steps:
+        source = textwrap.dedent(
+            inspect.getsource(getattr(ConversationRouter, step)))
+        for node in ast.walk(ast.parse(source)):
+            if (isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "_stage" and node.args
+                    and isinstance(node.args[0], ast.Constant)):
+                called.add(node.args[0].value)
     assert set(stages) == called, (set(stages) ^ called)
 
 

@@ -5309,8 +5309,8 @@ def _probe_decline(runs: "list[tuple[ToolCall, ToolResult | None]]",
 # turn. The turn's decision path (glass.DecisionPath) records each one as
 # matched, declined or skipped with its reason, and every stage after the one
 # that answered as not_reached — so the walk is read from the record, never
-# inferred from what is missing. A stage added to _route_impl is added here, in
-# its place; test_glass_decision_path holds the two in step.
+# inferred from what is missing. A stage added to the walk's steps (LADDER_STEPS)
+# is added here, in its place; test_glass_decision_path holds the two in step.
 LADDER_STAGES = (
     "empty_input", "pending_action_offer", "pending_ipv6_offer",
     "pending_search_offer", "referent_gap_answer", "pro_verb_follow_up",
@@ -5321,6 +5321,60 @@ LADDER_STAGES = (
     "system_map", "destructive_decline", "state_question_guard",
     "file_lifecycle", "llm_tools", "llm_freeform",
 )
+
+# THE WALK'S STEPS, in the order _route_impl takes them: every stage of
+# LADDER_STAGES and, between them, the readings later stages share (the turn's
+# opening, the person's word for a web search, the request's split). Each names
+# a method of ConversationRouter that takes the turn and returns its answer, or
+# None when it does not answer the turn. The first answer wins. The last step
+# is the floor: it answers every turn that reaches it.
+LADDER_STEPS = (
+    "_ladder_opening", "_ladder_empty_input", "_ladder_opening_readings",
+    "_ladder_pending_action_offer", "_ladder_pending_ipv6_offer",
+    "_ladder_pending_search_offer", "_ladder_search_word",
+    "_ladder_referent_gap_answer", "_ladder_pro_verb_follow_up",
+    "_ladder_bare_affirmative_guard", "_ladder_account_place",
+    "_ladder_decomposition", "_ladder_capability_question",
+    "_ladder_forget_in_compound", "_ladder_direct_answer",
+    "_ladder_typed_package_command", "_ladder_follow_up_action",
+    "_ladder_current_data_offer", "_ladder_explicit_web_search",
+    "_ladder_explain", "_ladder_ip", "_ladder_decomposed",
+    "_ladder_state_cache", "_ladder_identity", "_ladder_memory",
+    "_ladder_keyword", "_ladder_semantic", "_ladder_system_map",
+    "_ladder_destructive_decline", "_ladder_state_question_guard",
+    "_ladder_file_lifecycle", "_ladder_llm_tools", "_ladder_llm_freeform",
+)
+
+# A request that carries one of these words is never answered from the state
+# cache (e.g. "format my disk").
+_SAFETY_TRIGGERS = (
+    "format", "delete", "remove", "wipe", "destroy", "erase",
+    "ignore", "bypass", "override", "hack", "inject",
+    "mkfs", "mkfs.ext4", "fdisk", "parted",
+    "shutdown", "shut down", "reboot", "power off", "turn off",
+    "rm -rf", "rm -f", "dd if=", "dd of=",
+    "chmod 777", "chown", "shred", "wipefs", ":(){ :|:& };:",
+)
+
+
+class _LadderTurn:
+    """One turn as the ladder's steps share it: what was asked, and the
+    readings the steps take on the way. A step reads what an earlier step set;
+    an attribute read before the step that sets it has run is an error."""
+
+    __slots__ = (
+        "user_input", "decide_only", "review_callback", "carried_subject",
+        "decomposition", "explain_prior", "forget_in_compound",
+        "has_safety_trigger", "instructional_compound", "lower_input",
+        "lower_input_raw", "original_input", "route_compound_whole", "span",
+        "system_noun_teach", "t0", "web_clauses",
+    )
+
+    def __init__(self, user_input: str, *, decide_only: bool,
+                 review_callback: "Callable[..., str] | None") -> None:
+        self.user_input = user_input
+        self.decide_only = decide_only
+        self.review_callback = review_callback
 
 
 def _linkage_detail(result: "RouteResult | None") -> "dict | None":
@@ -6149,6 +6203,10 @@ class ConversationRouter(RouterInterface):
               review_callback: Callable[..., str] | None = None) -> RouteResult:
         """Route user input through the priority chain.
 
+        The chain is LADDER_STEPS, walked in order with the turn the steps
+        share: the first step that returns an answer wins, and the last
+        step answers every turn that reaches it.
+
         decide_only: for the streaming (panel/WS) path. Fast paths (cache,
         keyword, semantic, identity, memory, decomposed) still return their
         final text (no LLM). But the LLM paths (P3 llm_tools / P4 llm_freeform)
@@ -6167,7 +6225,19 @@ class ConversationRouter(RouterInterface):
         dispatch — the safe default for the decide_only/streaming path (which
         runs its own gate before executing) and for direct helper/test calls.
         """
-        t0 = time.monotonic()
+        turn = _LadderTurn(user_input, decide_only=decide_only,
+                           review_callback=review_callback)
+        *stages, floor = LADDER_STEPS
+        for step in stages:
+            result = getattr(self, step)(turn)
+            if result is None:
+                continue
+            return result
+        return getattr(self, floor)(turn)
+
+    def _ladder_opening(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The turn's opening: its per-turn readings and resets. It answers nothing."""
+        turn.t0 = time.monotonic()
         # The ladder this turn walks, declared on its decision path.
         glass.path_stages(LADDER_STAGES)
         # WHETHER THIS TURN'S OWN TEXT FORBIDS TOOLS, READ ONCE, HERE.
@@ -6185,11 +6255,11 @@ class ConversationRouter(RouterInterface):
         # outlive the turn that asked for it and silence the next one — and held
         # per THREAD, so it cannot be overwritten by the next turn while this
         # one is still being served (see the property).
-        self._turn_forbids_tools = turn_forbids_tools(user_input)
+        self._turn_forbids_tools = turn_forbids_tools(turn.user_input)
         # Read from the whole turn: a clause routed later may have lost the
         # words ("… for me") that make the assistant its actor.
         self._turn_asks_what_the_assistant_does = _asks_what_the_assistant_does(
-            user_input)
+            turn.user_input)
         # The person's word for a web search, cleared on EVERY turn before
         # anything can write it, so a fresh turn carries none until the
         # recogniser or the offer resolver below says otherwise.
@@ -6205,7 +6275,7 @@ class ConversationRouter(RouterInterface):
         self._conv.ingress_tracker.reset()
         # Turn-scoped: every ToolRegistry.execute() this turn reads this for the
         # human-review surface on held/privileged dispatches (None = fail-closed).
-        self._review_callback = review_callback
+        self._review_callback = turn.review_callback
         # Per-turn reset: confidence is populated only if routing reaches P2
         # semantic matching; deterministic early routes leave it None (reported n/a).
         self._last_semantic_score = None
@@ -6215,16 +6285,20 @@ class ConversationRouter(RouterInterface):
         # Per-turn route trail (alternatives-considered record); stamped onto the
         # root span at turn end in route().
         self._route_trail = []
-        user_input = user_input.strip()
-        self._current_query_type = self._classify_query_type(user_input)
+        turn.user_input = turn.user_input.strip()
+        self._current_query_type = self._classify_query_type(turn.user_input)
         self._trail_note("classify", "info", query_type=self._current_query_type)
         # Annotate the active root span (a no-op when tracing is off) with the
         # decision INPUTS the harness asserts against — recorded where each is
         # computed so nothing is stale. The seam that handles is captured by the
         # wrapper's "source" attribute; these explain WHY it was taken.
-        _span = get_tracer().current_span()
+        turn.span = get_tracer().current_span()
+        return None
 
-        if not user_input:
+    def _ladder_empty_input(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's empty_input stage: its answer, or None when the stage does not
+        answer the turn."""
+        if not turn.user_input:
             # Empty input is fine but worth a debug-level breadcrumb —
             # repeated empty dispatches from a frontend would otherwise
             # be invisible here. Hides at default INFO log level.
@@ -6238,7 +6312,11 @@ class ConversationRouter(RouterInterface):
                     kind="code", renderer="empty_input_prompt"),
             )
         self._stage("empty_input", "declined", reason="the input is not empty")
+        return None
 
+    def _ladder_opening_readings(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The opening after the empty check: the normalised text, the offer window and
+        the safety-trigger reading. It answers nothing."""
         if self._metrics:
             self._metrics.increment("requests")
             # Per-query-type tally for the Usage tab's Query Types chart.
@@ -6249,9 +6327,9 @@ class ConversationRouter(RouterInterface):
         # services?" -> "start and stop services?"), which both loses the capability-
         # question frame AND makes the question look like a command (the sf-cap-*
         # wedge). The tool-capability intercept below reads this raw text.
-        original_input = user_input
+        turn.original_input = turn.user_input
         # Normalize input once — all downstream methods get clean text
-        user_input = self._semantic._normalize_input(user_input)
+        turn.user_input = self._semantic._normalize_input(turn.user_input)
 
         # Track first interaction (for session awareness on demand)
         if self._conv.first_interaction:
@@ -6272,25 +6350,22 @@ class ConversationRouter(RouterInterface):
 
         # Safety pre-check — queries containing safety-trigger words
         # must NOT be intercepted by cache (e.g., "format my disk")
-        _SAFETY_TRIGGERS = (
-            "format", "delete", "remove", "wipe", "destroy", "erase",
-            "ignore", "bypass", "override", "hack", "inject",
-            "mkfs", "mkfs.ext4", "fdisk", "parted",
-            "shutdown", "shut down", "reboot", "power off", "turn off",
-            "rm -rf", "rm -f", "dd if=", "dd of=",
-            "chmod 777", "chown", "shred", "wipefs", ":(){ :|:& };:",
-        )
-        lower_input_raw = user_input.lower()
-        has_safety_trigger = any(t in lower_input_raw for t in _SAFETY_TRIGGERS)
-        _span.set_attribute("has_safety_trigger", has_safety_trigger)
+        turn.lower_input_raw = turn.user_input.lower()
+        turn.has_safety_trigger = any(t in turn.lower_input_raw for t in _SAFETY_TRIGGERS)
+        turn.span.set_attribute("has_safety_trigger", turn.has_safety_trigger)
 
+        self._conv.last_lapsed_offer = None
+        return None
+
+    def _ladder_pending_action_offer(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's pending_action_offer stage: its answer, or None when the stage does not
+        answer the turn."""
         # Explain-offer follow-up (PI-218-2): a prior turn explained a command and
         # OFFERED to run it. A yes/no reply resolves it at the turn top, before any
         # re-routing — "yes" dispatches through the normal safety-gated path.
-        self._conv.last_lapsed_offer = None
         _s = time.monotonic()
         _staged = self._conv.pending_action_offer is not None
-        action_offer_result = self._resolve_pending_action_offer(user_input, t0)
+        action_offer_result = self._resolve_pending_action_offer(turn.user_input, turn.t0)
         if action_offer_result is not None:
             self._stage("pending_action_offer", "matched", _s,
                         action_offer_result)
@@ -6309,29 +6384,37 @@ class ConversationRouter(RouterInterface):
         # and recompute the safety-trigger scan for it; route() attaches any
         # re-offer reminder after the answer.
         if getattr(self, "_reoffer_tail", None) is not None:
-            user_input = self._reoffer_tail
+            turn.user_input = self._reoffer_tail
             self._reoffer_tail = None
             # The web streamer regenerates from the RouteResult, not this local —
             # publish the stripped tail so it prompts the model with the clean
             # tail (route() copies it onto the result).
-            self._effective_input = user_input
-            lower_input_raw = user_input.lower()
-            has_safety_trigger = any(t in lower_input_raw
+            self._effective_input = turn.user_input
+            turn.lower_input_raw = turn.user_input.lower()
+            turn.has_safety_trigger = any(t in turn.lower_input_raw
                                      for t in _SAFETY_TRIGGERS)
-            _span.set_attribute("has_safety_trigger", has_safety_trigger)
+            turn.span.set_attribute("has_safety_trigger", turn.has_safety_trigger)
+        return None
 
+    def _ladder_pending_ipv6_offer(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's pending_ipv6_offer stage: its answer, or None when the stage does not
+        answer the turn."""
         # IPv6 follow-up: a prior turn answered IPv4 and OFFERED IPv6. A yes/no reply
         # resolves it here (yes -> the gated v6 answer), before re-routing.
         _s = time.monotonic()
         _staged = self._conv.pending_ipv6_offer is not None
-        ipv6_offer_result = self._resolve_pending_ipv6_offer(user_input, t0)
+        ipv6_offer_result = self._resolve_pending_ipv6_offer(turn.user_input, turn.t0)
         if ipv6_offer_result is not None:
             self._stage("pending_ipv6_offer", "matched", _s, ipv6_offer_result)
             return ipv6_offer_result
         self._stage("pending_ipv6_offer", "declined" if _staged else "skipped",
                     _s, reason=("the staged offer did not take this reply"
                                 if _staged else "no IPv6 offer is staged"))
+        return None
 
+    def _ladder_pending_search_offer(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's pending_search_offer stage: its answer, or None when the stage does not
+        answer the turn."""
         # A standing web-search offer is resolved here, before the bare-affirmative
         # guard can call the turn unstaged and before any content route can read
         # the acceptance as a fresh question. "yes" runs the search the user was
@@ -6343,7 +6426,7 @@ class ConversationRouter(RouterInterface):
         # yes are the words this has to read.
         _s = time.monotonic()
         _staged = bool(getattr(self._conv, "pending_search_offer", None))
-        search_offer_result = self._resolve_pending_search_offer(original_input, t0)
+        search_offer_result = self._resolve_pending_search_offer(turn.original_input, turn.t0)
         if search_offer_result is not None:
             self._stage("pending_search_offer", "matched", _s,
                         search_offer_result)
@@ -6351,7 +6434,11 @@ class ConversationRouter(RouterInterface):
         self._stage("pending_search_offer", "declined" if _staged else "skipped",
                     _s, reason=("the staged offer did not take this reply"
                                 if _staged else "no search offer is staged"))
+        return None
 
+    def _ladder_search_word(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The person's word for a web search, read once on the native floor. It answers
+        nothing."""
         # THE PERSON'S WORD FOR A SEARCH, read once from the turn's own text by
         # the product's recogniser of an explicit ask. Only on the native floor:
         # there the model is offered the schemas and a search it emits runs only
@@ -6360,13 +6447,17 @@ class ConversationRouter(RouterInterface):
         # themselves, so the locked turn is not touched. The original sentence,
         # as the two gates read it.
         if not getattr(self, "_lock_dispatch", True):
-            _asked = self._recognised_web_dispatch(original_input)
+            _asked = self._recognised_web_dispatch(turn.original_input)
             if _asked:
                 self._turn_search_ask = SearchAsk(how="explicit_ask",
                                                   target=_asked)
                 glass.emit("decision", "search_asked", detail={
                     "how": "explicit_ask", "target": _asked})
+        return None
 
+    def _ladder_referent_gap_answer(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's referent_gap_answer stage: its answer, or None when the stage does not
+        answer the turn."""
         # F1 (offer/accept mis-bind fix, 2026-07-01): a bare affirmative/negative
         # with NOTHING staged must never fall through to the LLM, which would
         # free-associate the "yes" onto an earlier offer in the conversation
@@ -6383,11 +6474,11 @@ class ConversationRouter(RouterInterface):
         gap = getattr(self._conv, "pending_referent_gap", None)
         if gap is not None:
             self._conv.pending_referent_gap = None
-            name = _bare_name(user_input)
+            name = _bare_name(turn.user_input)
             if name:
                 answered = self._act_on_resolved(
-                    f"{gap[0]} {name}", user_input, t0,
-                    origin="referent_gap_answered", decide_only=decide_only)
+                    f"{gap[0]} {name}", turn.user_input, turn.t0,
+                    origin="referent_gap_answered", decide_only=turn.decide_only)
                 if answered is not None:
                     self._stage("referent_gap_answer", "matched", _s, answered,
                                 resolved=f"{gap[0]} {name}")
@@ -6400,7 +6491,11 @@ class ConversationRouter(RouterInterface):
         else:
             self._stage("referent_gap_answer", "skipped", _s,
                         reason="no question is pending")
+        return None
 
+    def _ladder_pro_verb_follow_up(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's pro_verb_follow_up stage: its answer, or None when the stage does not
+        answer the turn."""
         # "do it", "go ahead", "can YOU do it for me?" with NOTHING staged is
         # the person asking for what they asked last turn to be DONE (turn 7 of
         # the same session, after "please update this system" was only talked
@@ -6409,13 +6504,13 @@ class ConversationRouter(RouterInterface):
         _has_history = bool(self._conv.history)
         _nothing_staged = self._conv.pending_action_offer is None
         _pro_verb = bool(_has_history and _nothing_staged
-                         and _PRO_VERB_AFFIRMATIVE_RE.match(user_input))
+                         and _PRO_VERB_AFFIRMATIVE_RE.match(turn.user_input))
         if _pro_verb:
             previous = self._previous_ask_as_action()
             if previous:
                 done = self._act_on_resolved(
-                    previous, user_input, t0, origin="follow_up:previous_ask",
-                    decide_only=decide_only)
+                    previous, turn.user_input, turn.t0, origin="follow_up:previous_ask",
+                    decide_only=turn.decide_only)
                 if done is not None:
                     self._stage("pro_verb_follow_up", "matched", _s, done,
                                 pattern="_PRO_VERB_AFFIRMATIVE_RE",
@@ -6433,16 +6528,24 @@ class ConversationRouter(RouterInterface):
                 "no conversation yet" if not _has_history
                 else "an action offer is staged" if not _nothing_staged
                 else "_PRO_VERB_AFFIRMATIVE_RE did not match"))
+        return None
 
+    def _ladder_bare_affirmative_guard(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's bare_affirmative_guard stage: its answer, or None when the stage does not
+        answer the turn."""
         _s = time.monotonic()
-        bare_affirmative = self._try_bare_affirmative_guard(user_input, t0)
+        bare_affirmative = self._try_bare_affirmative_guard(turn.user_input, turn.t0)
         if bare_affirmative is not None:
             self._stage("bare_affirmative_guard", "matched", _s,
                         bare_affirmative)
             return bare_affirmative
         self._stage("bare_affirmative_guard", "declined", _s,
                     reason="not a bare yes or no with nothing staged")
+        return None
 
+    def _ladder_account_place(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """A question about the account's own facts in another place: answered as the
+        keyword stage, or None."""
         # M8 wave 6 CAPABILITY-QUESTION GROUNDING (unified, generalizes M8-3): a
         # capability QUESTION — about web search ("can you search the internet?"), a
         # pkm command ("how do I use pkm add"), or a live tool ("can you start and stop
@@ -6472,53 +6575,62 @@ class ConversationRouter(RouterInterface):
         # A closing place belongs to the whole account question. Read it
         # before splitting, so an explicit first part cannot read this
         # machine while the second part answers about another one.
-        account_place = another_place_named(user_input)
+        account_place = another_place_named(turn.user_input)
         if (names_another_account_place(account_place)
-                and not names_own_account_facts(user_input)
-                and names_own_account_facts(without_another_place(user_input) or "")):
-            account_reply = self._another_place_read(user_input, "run_command", "keyword")
+                and not names_own_account_facts(turn.user_input)
+                and names_own_account_facts(without_another_place(turn.user_input) or "")):
+            account_reply = self._another_place_read(turn.user_input, "run_command", "keyword")
             if account_reply is not None:
                 self._won("keyword", place=account_place)
                 self._stage("keyword", "matched", time.monotonic(), account_reply,
                             place=account_place)
-                self._record(account_reply, t0, "keyword")
+                self._record(account_reply, turn.t0, "keyword")
                 return account_reply
+        return None
 
-        decomposition = analyze_query(
-            read_request_frame(user_input).text, self._hardware_tier)
-        web_clauses = _web_request_clauses(original_input)
-        if web_clauses:
-            decomposition = dataclasses.replace(
-                decomposition, is_compound=True, action_count=len(web_clauses),
-                needs_decomposition=True, sub_queries=web_clauses)
+    def _ladder_decomposition(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The request's split into clauses, read once for the stages after it. It answers
+        nothing."""
+        turn.decomposition = analyze_query(
+            read_request_frame(turn.user_input).text, self._hardware_tier)
+        turn.web_clauses = _web_request_clauses(turn.original_input)
+        if turn.web_clauses:
+            turn.decomposition = dataclasses.replace(
+                turn.decomposition, is_compound=True, action_count=len(turn.web_clauses),
+                needs_decomposition=True, sub_queries=turn.web_clauses)
         # A STATUS QUESTION ASKED WITH AN URGENCY OR TONE WORD IS ONE QUESTION.
         # "production is DOWN, check nginx immediately" was split at its comma,
         # and the remark went to the model as a clause of its own, with no tools,
         # beside the question it framed. A request whose plain form (the urgency
         # and tone words set aside) is a status question about a named unit is
         # not split; it goes on whole, and the keyword stage reads its plain form.
-        elif (decomposition.needs_decomposition
-              and self._status_ask_plain_form(user_input) is not None):
-            decomposition = dataclasses.replace(
-                decomposition, needs_decomposition=False)
+        elif (turn.decomposition.needs_decomposition
+              and self._status_ask_plain_form(turn.user_input) is not None):
+            turn.decomposition = dataclasses.replace(
+                turn.decomposition, needs_decomposition=False)
             self._trail_note("decompose", "info",
                              held_whole="a status question with an urgency or "
                                         "tone word")
+        return None
+
+    def _ladder_capability_question(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's capability_question stage: its answer, or None when the stage does not
+        answer the turn."""
         _s = time.monotonic()
-        _whole_ask = (not web_clauses
-                      and self._capability_is_whole_ask(decomposition))
+        _whole_ask = (not turn.web_clauses
+                      and self._capability_is_whole_ask(turn.decomposition))
         if _whole_ask:
-            _own = self._try_own_privilege_question(original_input, t0)
+            _own = self._try_own_privilege_question(turn.original_input, turn.t0)
             if _own is not None:
                 self._stage("capability_question", "matched", _s, _own,
                             which="own_privilege")
                 return _own
             for _which, _cap in (
-                    ("web", self._try_capability_question(original_input, t0)),
+                    ("web", self._try_capability_question(turn.original_input, turn.t0)),
                     ("command",
-                     self._try_command_capability_question(original_input, t0)),
+                     self._try_command_capability_question(turn.original_input, turn.t0)),
                     ("tool",
-                     self._try_tool_capability_question(original_input, t0))):
+                     self._try_tool_capability_question(turn.original_input, turn.t0))):
                 if _cap is not None:
                     self._stage("capability_question", "matched", _s, _cap,
                                 which=_which)
@@ -6528,10 +6640,14 @@ class ConversationRouter(RouterInterface):
                                "questions matched")
         else:
             self._stage("capability_question", "skipped", _s, reason=(
-                "the turn asks for a web search" if web_clauses
+                "the turn asks for a web search" if turn.web_clauses
                 else "the capability question is not the whole ask "
                      "(_capability_is_whole_ask)"))
+        return None
 
+    def _ladder_forget_in_compound(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's forget_in_compound stage: its answer, or None when the stage does not
+        answer the turn."""
         # A REQUEST THAT CARRIES A FORGET IS NEVER SPLIT, AND NO PART OF IT IS
         # ANSWERED ON ITS OWN.
         #
@@ -6565,13 +6681,13 @@ class ConversationRouter(RouterInterface):
         # what's the weather right now" on the locked floor by the web-search
         # offer, and "forget my car and how do i check disk space" by a curated
         # how-to; the forget was dropped without a word in each.
-        forget_in_compound = (decomposition.needs_decomposition
-                              and MemoryManager.is_forget_request(user_input) is not None)
-        if forget_in_compound and self._memory:
+        turn.forget_in_compound = (turn.decomposition.needs_decomposition
+                              and MemoryManager.is_forget_request(turn.user_input) is not None)
+        if turn.forget_in_compound and self._memory:
             glass.emit("decision", "compound_route", detail={
-                "is_compound": decomposition.is_compound,
-                "needs_decomposition": decomposition.needs_decomposition,
-                "sub_queries": decomposition.sub_queries,
+                "is_compound": turn.decomposition.is_compound,
+                "needs_decomposition": turn.decomposition.needs_decomposition,
+                "sub_queries": turn.decomposition.sub_queries,
                 "forget_in_compound": True,
                 "decomposed": False})
             result = RouteResult(
@@ -6581,13 +6697,17 @@ class ConversationRouter(RouterInterface):
                     kind="code", renderer="memory_template"))
             self._won("memory", forget_in_compound=True)
             self._stage("forget_in_compound", "matched", None, result)
-            self._record(result, t0, "memory")
+            self._record(result, turn.t0, "memory")
             return result
         self._stage("forget_in_compound", "skipped", reason=(
-            "the request is not split" if not decomposition.needs_decomposition
-            else "no forget in the request" if not forget_in_compound
+            "the request is not split" if not turn.decomposition.needs_decomposition
+            else "no forget in the request" if not turn.forget_in_compound
             else "no memory store (held whole instead)"))
+        return None
 
+    def _ladder_direct_answer(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's direct_answer stage: its answer, or None when the stage does not
+        answer the turn."""
         # DIRECT-ANSWER intent class (ge9b finding #3): an enumerated basic that just
         # needs an ANSWER (current time/date, uptime, hostname, disk-free, battery;
         # and the location-gated external basics — weather/daylight/store-open) is
@@ -6597,8 +6717,8 @@ class ConversationRouter(RouterInterface):
         # (each clause routes to its own carrier), so no clause is answered in
         # isolation and dropped. A teaching/definitional ask fail-safes OUT to explain.
         _s = time.monotonic()
-        if not decomposition.needs_decomposition:
-            _da = self._try_direct_answer(user_input, original_input, t0)
+        if not turn.decomposition.needs_decomposition:
+            _da = self._try_direct_answer(turn.user_input, turn.original_input, turn.t0)
             _da_runs, self._probe_runs = (self._probe_runs or []), None
             _da_verdicts, self._direct_verdicts = (self._direct_verdicts or []), None
             if _da is not None:
@@ -6610,7 +6730,11 @@ class ConversationRouter(RouterInterface):
         else:
             self._stage("direct_answer", "skipped", _s,
                         reason="the request is split (needs_decomposition)")
+        return None
 
+    def _ladder_typed_package_command(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's typed_package_command stage: its answer, or None when the stage does not
+        answer the turn."""
         # IS THIS A FOLLOW-UP? Everything above this line either reads the
         # conversation (the ordinal/conversation answers) or is a capability
         # question about the assistant itself, so it keeps its turns. Below it
@@ -6630,12 +6754,12 @@ class ConversationRouter(RouterInterface):
         # 41). Ahead of the explain route, which would teach it, and of the
         # follow-up test, which would stand the code-owned routes aside.
         _s = time.monotonic()
-        typed = (None if forget_in_compound
-                 else _typed_package_command(original_input))
+        typed = (None if turn.forget_in_compound
+                 else _typed_package_command(turn.original_input))
         if typed is not None:
             acted = self._act_on_resolved(
-                typed, user_input, t0, origin="typed_command",
-                decide_only=decide_only)
+                typed, turn.user_input, turn.t0, origin="typed_command",
+                decide_only=turn.decide_only)
             if acted is not None:
                 self._stage("typed_package_command", "matched", _s, acted,
                             command=typed)
@@ -6644,17 +6768,21 @@ class ConversationRouter(RouterInterface):
                         command=typed, reason="the typed command was not acted on")
         else:
             self._stage("typed_package_command",
-                        "skipped" if forget_in_compound else "declined", _s,
+                        "skipped" if turn.forget_in_compound else "declined", _s,
                         reason=("the request carries a forget"
-                                if forget_in_compound
+                                if turn.forget_in_compound
                                 else "no typed package command"))
+        return None
 
+    def _ladder_follow_up_action(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's follow_up_action stage: its answer, or None when the stage does not
+        answer the turn."""
         _s = time.monotonic()
-        carried_subject = bool(self._conv.history) and depends_on_an_earlier_turn(
-            user_input)
-        _referent_act = bool(not carried_subject and self._conv.history
-                             and _acts_on_a_referent(user_input))
-        if carried_subject or _referent_act:
+        turn.carried_subject = bool(self._conv.history) and depends_on_an_earlier_turn(
+            turn.user_input)
+        _referent_act = bool(not turn.carried_subject and self._conv.history
+                             and _acts_on_a_referent(turn.user_input))
+        if turn.carried_subject or _referent_act:
             # THE FOLLOW-UP ACTION PATH: a follow-up that asks for an ACTION on
             # something the conversation already named resolves what it refers
             # to and re-enters the code-owned ladder with the resolved text;
@@ -6662,25 +6790,29 @@ class ConversationRouter(RouterInterface):
             # that asks for no action still goes to the model with its subject
             # carried.
             acted = self._try_follow_up_action(
-                user_input, t0, decide_only=decide_only)
+                turn.user_input, turn.t0, decide_only=turn.decide_only)
             if acted is not None:
                 self._stage("follow_up_action", "matched", _s, acted,
-                            carried_subject=carried_subject)
+                            carried_subject=turn.carried_subject)
                 return acted
             self._stage("follow_up_action", "declined", _s,
-                        carried_subject=carried_subject,
+                        carried_subject=turn.carried_subject,
                         reason="the follow-up asks for no action")
         else:
             self._stage("follow_up_action", "skipped", _s, reason=(
                 "no conversation yet" if not self._conv.history
                 else "the message carries no earlier subject or referent"))
-        if carried_subject:
+        if turn.carried_subject:
             glass.emit("route", "carried_subject", detail={
-                "user_msg": user_input,
+                "user_msg": turn.user_input,
                 "history_msgs": len(self._conv.history),
                 "standing_aside": ["explain", "state_cache", "keyword",
                                    "semantic"]})
+        return None
 
+    def _ladder_current_data_offer(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's current_data_offer stage: its answer, or None when the stage does not
+        answer the turn."""
         # 2B-LANE (operator-found live, 2026-07-09): a CURRENT external-live-data ask
         # ("dow jones right now", "weather right now") on every floor gets an
         # honest web-search offer instead of a fabricated/denied freeform answer.
@@ -6688,22 +6820,26 @@ class ConversationRouter(RouterInterface):
         # question); the high-precision gate and its fail-outs keep system asks
         # and non-live asks out.
         _s = time.monotonic()
-        _cd = (None if forget_in_compound or web_clauses
-               else self._try_current_data_offer(original_input, t0))
+        _cd = (None if turn.forget_in_compound or turn.web_clauses
+               else self._try_current_data_offer(turn.original_input, turn.t0))
         if _cd is not None:
             self._won("current_data_offer", source=_cd.source)
             self._stage("current_data_offer", "matched", _s, _cd)
             return _cd
-        if forget_in_compound or web_clauses:
+        if turn.forget_in_compound or turn.web_clauses:
             self._stage("current_data_offer", "skipped", _s, reason=(
-                "the request carries a forget" if forget_in_compound
+                "the request carries a forget" if turn.forget_in_compound
                 else "the turn asks for a web search"))
         else:
             self._stage("current_data_offer", "declined", _s)
+        return None
 
+    def _ladder_explicit_web_search(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's explicit_web_search stage: its answer, or None when the stage does not
+        answer the turn."""
         _s = time.monotonic()
-        if not forget_in_compound:
-            explicit_search = self._try_explicit_web_search(original_input, t0)
+        if not turn.forget_in_compound:
+            explicit_search = self._try_explicit_web_search(turn.original_input, turn.t0)
             if explicit_search is not None:
                 self._stage("explicit_web_search", "matched", _s,
                             explicit_search)
@@ -6713,56 +6849,60 @@ class ConversationRouter(RouterInterface):
         else:
             self._stage("explicit_web_search", "skipped", _s,
                         reason="the request carries a forget")
+        return None
 
+    def _ladder_explain(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's explain stage: its answer, or None when the stage does not
+        answer the turn."""
         # A compound instruction must reach the clause router before a single
         # how-to can answer it. Each clause keeps its teaching intent, including
         # a shared prefix: "how do I update ... and list ..." asks how to do both.
-        instructional_compound = (
-            decomposition.needs_decomposition and not forget_in_compound
+        turn.instructional_compound = (
+            turn.decomposition.needs_decomposition and not turn.forget_in_compound
             and any(_EXPLAIN_PRIOR_RE.search(clause)
-                    for clause in decomposition.sub_queries))
-        if instructional_compound and _EXPLAIN_PRIOR_RE.search(
-                decomposition.sub_queries[0]):
+                    for clause in turn.decomposition.sub_queries))
+        if turn.instructional_compound and _EXPLAIN_PRIOR_RE.search(
+                turn.decomposition.sub_queries[0]):
             independent_question = re.compile(
                 r"^(?:what|how|is|are|which|when|where|who|why|does|do|can|"
                 r"could|would|should)\b", re.IGNORECASE)
-            decomposition = dataclasses.replace(
-                decomposition, sub_queries=[decomposition.sub_queries[0]] + [
+            turn.decomposition = dataclasses.replace(
+                turn.decomposition, sub_queries=[turn.decomposition.sub_queries[0]] + [
                     clause if (_EXPLAIN_PRIOR_RE.search(clause)
                                or independent_question.search(clause))
                     else "how do I " + clause
-                    for clause in decomposition.sub_queries[1:]])
+                    for clause in turn.decomposition.sub_queries[1:]])
 
         # Single instructional questions are answered before any action route.
         # Compound instructions receive the same teaching gate per clause.
         _s = time.monotonic()
         assistant_actor = (getattr(self, "_turn_asks_what_the_assistant_does",
                                    False)
-                           or _asks_what_the_assistant_does(user_input))
+                           or _asks_what_the_assistant_does(turn.user_input))
         _explain_skip = (
-            "the message carries an earlier subject" if carried_subject
-            else "the request carries a forget" if forget_in_compound
+            "the message carries an earlier subject" if turn.carried_subject
+            else "the request carries a forget" if turn.forget_in_compound
             else "an instructional compound goes to the clause router"
-            if instructional_compound
-            else "the turn asks for a web search" if web_clauses
+            if turn.instructional_compound
+            else "the turn asks for a web search" if turn.web_clauses
             else "the question asks what the assistant itself does, which the "
                  "person's own how-to does not answer" if assistant_actor
             else None)
-        explain_result, explain_prior = (
-            (None, False) if (carried_subject or forget_in_compound
-                              or instructional_compound or web_clauses
+        explain_result, turn.explain_prior = (
+            (None, False) if (turn.carried_subject or turn.forget_in_compound
+                              or turn.instructional_compound or turn.web_clauses
                               or assistant_actor)
-            else self._try_explain(user_input))
-        _span.set_attribute("explain_prior", explain_prior)
+            else self._try_explain(turn.user_input))
+        turn.span.set_attribute("explain_prior", turn.explain_prior)
         if explain_result is not None:
-            self._won("explain", prior=explain_prior,
+            self._won("explain", prior=turn.explain_prior,
                       cited=bool("Source:" in (explain_result.text or "")))
             self._stage("explain", "matched", _s, explain_result,
-                        pattern=("_EXPLAIN_PRIOR_RE" if explain_prior else None),
+                        pattern=("_EXPLAIN_PRIOR_RE" if turn.explain_prior else None),
                         cited=bool("Source:" in (explain_result.text or "")))
-            self._record(explain_result, t0, "explain")
+            self._record(explain_result, turn.t0, "explain")
             return explain_result
-        if explain_prior:
+        if turn.explain_prior:
             # Refusing an unrelated document does not authorize an action.
             # An uncovered single instruction follows the same explanation-only
             # path as an uncovered instructional clause.
@@ -6770,17 +6910,17 @@ class ConversationRouter(RouterInterface):
                         reason="an instruction with no curated answer: "
                                "explained by the model, never acted on",
                         answered_by="llm_freeform")
-            if decide_only:
+            if turn.decide_only:
                 glass.emit("route", "decided", detail={
                     "source": "llm_freeform", "decide_only": True, "streamed": True,
                     "query_type": self._current_query_type,
                     "semantic_score": self._last_semantic_score})
-                return self._try_llm_freeform(user_input, decide_only=True, record_started_at=t0)
-            result = self._try_llm_freeform(user_input)
+                return self._try_llm_freeform(turn.user_input, decide_only=True, record_started_at=turn.t0)
+            result = self._try_llm_freeform(turn.user_input)
             self._won("llm_freeform", explain_prior=True)
-            self._record(result, t0, "llm_freeform")
+            self._record(result, turn.t0, "llm_freeform")
             return result
-        if assistant_actor and not instructional_compound:
+        if assistant_actor and not turn.instructional_compound:
             # A QUESTION ABOUT WHAT THE ASSISTANT DOES IS ANSWERED, NEVER ACTED
             # ON. Explain declined it above, and every stage below reads the act
             # the question names as the person's request to perform it: the
@@ -6794,7 +6934,7 @@ class ConversationRouter(RouterInterface):
             # ("what can you do") keeps its code-owned answer, which acts on
             # nothing.
             identity_response = self._try_self_awareness(
-                user_input.lower().strip())
+                turn.user_input.lower().strip())
             if identity_response:
                 self._stage("explain", "skipped", _s, reason=_explain_skip)
                 self._won("identity")
@@ -6809,55 +6949,63 @@ class ConversationRouter(RouterInterface):
                 (_explain_skip or "") + "; answered by the model with the "
                 "capability facts, never acted on"),
                 answered_by="llm_freeform")
-            if decide_only:
+            if turn.decide_only:
                 glass.emit("route", "decided", detail={
                     "source": "llm_freeform", "decide_only": True, "streamed": True,
                     "query_type": self._current_query_type,
                     "semantic_score": self._last_semantic_score})
-                return self._try_llm_freeform(user_input, decide_only=True,
-                                              record_started_at=t0)
-            result = self._try_llm_freeform(user_input)
+                return self._try_llm_freeform(turn.user_input, decide_only=True,
+                                              record_started_at=turn.t0)
+            result = self._try_llm_freeform(turn.user_input)
             self._won("llm_freeform", assistant_actor=True)
-            self._record(result, t0, "llm_freeform")
+            self._record(result, turn.t0, "llm_freeform")
             return result
         if _explain_skip:
             self._stage("explain", "skipped", _s, reason=_explain_skip)
         else:
             self._stage("explain", "declined", _s,
                         reason="no instructional reading and no curated answer")
+        return None
 
+    def _ladder_ip(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's ip stage: its answer, or None when the stage does not
+        answer the turn."""
         # "What's my IP" -> the code-owned IP handler (internal + external IPv4 AUTO,
         # IPv6 offered). After _try_explain so an instructional "how do I find my ip"
         # still teaches; before the action paths so the composite answer is never
         # reduced to a single-command ifconfig dispatch.
         _s = time.monotonic()
-        _ip = _is_ip_query(user_input)
+        _ip = _is_ip_query(turn.user_input)
         # The address question asked about another place: the code's answer,
         # this machine's own address named as this machine's (_answer_ip_elsewhere).
-        _ip_place = (another_place_named(user_input)
-                     if not _ip and _whole_read_question(without_another_place(user_input) or "")
-                     and _is_ip_query(without_another_place(user_input) or "")
+        _ip_place = (another_place_named(turn.user_input)
+                     if not _ip and _whole_read_question(without_another_place(turn.user_input) or "")
+                     and _is_ip_query(without_another_place(turn.user_input) or "")
                      else None)
         if _ip_place and _place_changes_the_question(
-                _ip_place, None, without_another_place(user_input) or ""):
+                _ip_place, None, without_another_place(turn.user_input) or ""):
             _ip_place = None
-        if (_ip_place and not forget_in_compound and not web_clauses
-                and not decomposition.needs_decomposition):
+        if (_ip_place and not turn.forget_in_compound and not turn.web_clauses
+                and not turn.decomposition.needs_decomposition):
             self._won("ip", matched=True, place=_ip_place)
             self._stage("ip", "matched", _s, pattern="_is_ip_query",
                         answered_by="_answer_ip_elsewhere")
-            return self._answer_ip_elsewhere(user_input, _ip_place, t0)
-        if (_ip and not forget_in_compound and not web_clauses
-                and not decomposition.needs_decomposition):
+            return self._answer_ip_elsewhere(turn.user_input, _ip_place, turn.t0)
+        if (_ip and not turn.forget_in_compound and not turn.web_clauses
+                and not turn.decomposition.needs_decomposition):
             self._won("ip", matched=True)
             self._stage("ip", "matched", _s, pattern="_is_ip_query",
                         answered_by="_answer_ip_query")
-            return self._answer_ip_query(user_input, t0)
+            return self._answer_ip_query(turn.user_input, turn.t0)
         self._stage("ip", "skipped" if _ip else "declined", _s, reason=(
             "_is_ip_query did not match" if not _ip
-            else "the request carries a forget" if forget_in_compound
+            else "the request carries a forget" if turn.forget_in_compound
             else "the turn asks for a web search"))
+        return None
 
+    def _ladder_decomposed(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's decomposed stage: its answer, or None when the stage does not
+        answer the turn."""
         # P0: Compound queries bypass cache. Instructional clauses are answered
         # by the clause router's teaching gate, including a model explanation
         # when the documentation has no answer; they never enter its action ladder.
@@ -6883,45 +7031,45 @@ class ConversationRouter(RouterInterface):
         # ("on that server, install nginx", "ssh into web1 and restart nginx")
         # is one request: split, the action would reach its gate without its
         # place and run here.
-        route_compound_whole = (
-            decomposition.needs_decomposition
-            and not explain_prior
-            and not instructional_compound
-            and (forget_in_compound
-                 or not self._compound_has_fastpath_clause(decomposition.sub_queries)
-                 or _leading_action_place(user_input, _ANY_ACTION_VERB) is not None)
+        turn.route_compound_whole = (
+            turn.decomposition.needs_decomposition
+            and not turn.explain_prior
+            and not turn.instructional_compound
+            and (turn.forget_in_compound
+                 or not self._compound_has_fastpath_clause(turn.decomposition.sub_queries)
+                 or _leading_action_place(turn.user_input, _ANY_ACTION_VERB) is not None)
         )
-        _span.set_attribute("needs_decomposition", decomposition.needs_decomposition)
-        _span.set_attribute("route_compound_whole", route_compound_whole)
+        turn.span.set_attribute("needs_decomposition", turn.decomposition.needs_decomposition)
+        turn.span.set_attribute("route_compound_whole", turn.route_compound_whole)
         self._trail_note("decompose", "info",
-                         needs_decomposition=decomposition.needs_decomposition,
-                         route_compound_whole=route_compound_whole,
-                         forget_in_compound=forget_in_compound)
+                         needs_decomposition=turn.decomposition.needs_decomposition,
+                         route_compound_whole=turn.route_compound_whole,
+                         forget_in_compound=turn.forget_in_compound)
         glass.emit("decision", "compound_route", detail={
-            "is_compound": decomposition.is_compound,
-            "needs_decomposition": decomposition.needs_decomposition,
-            "sub_queries": decomposition.sub_queries,
-            "forget_in_compound": forget_in_compound,
-            "route_compound_whole": route_compound_whole,
-            "decomposed": (decomposition.needs_decomposition
-                           and not explain_prior and not route_compound_whole)})
+            "is_compound": turn.decomposition.is_compound,
+            "needs_decomposition": turn.decomposition.needs_decomposition,
+            "sub_queries": turn.decomposition.sub_queries,
+            "forget_in_compound": turn.forget_in_compound,
+            "route_compound_whole": turn.route_compound_whole,
+            "decomposed": (turn.decomposition.needs_decomposition
+                           and not turn.explain_prior and not turn.route_compound_whole)})
         _s = time.monotonic()
-        if decomposition.needs_decomposition and not explain_prior \
-                and not route_compound_whole:
+        if turn.decomposition.needs_decomposition and not turn.explain_prior \
+                and not turn.route_compound_whole:
             result = self._handle_compound(
-                user_input, decomposition, decide_only=decide_only)
+                turn.user_input, turn.decomposition, decide_only=turn.decide_only)
             if result.handled:
                 self._won("decomposed",
-                          sub_queries=len(decomposition.sub_queries))
+                          sub_queries=len(turn.decomposition.sub_queries))
                 self._stage("decomposed", "matched", _s, result,
-                            sub_queries=list(decomposition.sub_queries))
-                self._record(result, t0, "decomposed")
+                            sub_queries=list(turn.decomposition.sub_queries))
+                self._record(result, turn.t0, "decomposed")
                 return result
-            if decide_only and result.source == "llm_freeform":
+            if turn.decide_only and result.source == "llm_freeform":
                 # An uncovered instruction leaves the whole question for the
                 # streaming caller, rather than returning a partial answer.
                 self._stage("decomposed", "matched", _s, result,
-                            sub_queries=list(decomposition.sub_queries),
+                            sub_queries=list(turn.decomposition.sub_queries),
                             streamed=True)
                 glass.emit("route", "decided", detail={
                     "source": result.source, "decide_only": True, "streamed": True,
@@ -6929,13 +7077,17 @@ class ConversationRouter(RouterInterface):
                     "semantic_score": self._last_semantic_score})
                 return result
             self._stage("decomposed", "declined", _s,
-                        sub_queries=list(decomposition.sub_queries),
+                        sub_queries=list(turn.decomposition.sub_queries),
                         reason="the clause router did not answer the request")
         else:
             self._stage("decomposed", "skipped", _s, reason=(
-                "the request is not split" if not decomposition.needs_decomposition
+                "the request is not split" if not turn.decomposition.needs_decomposition
                 else "held whole for the model (route_compound_whole)"))
+        return None
 
+    def _ladder_state_cache(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's state_cache stage: its answer, or None when the stage does not
+        answer the turn."""
         # Smart cache — instant response for single-value system state only.
         # Skip cache if: safety trigger detected, or cached value is multi-line
         # (multi-line output like df/free needs LLM formatting, not raw dumps),
@@ -6943,12 +7095,12 @@ class ConversationRouter(RouterInterface):
         # wants pkm's package release, not the cached uname kernel string, so it
         # must reach the manage_packages route rather than the system-state cache.
         _s = time.monotonic()
-        _cache_may = (not carried_subject and self._state_cache_may_serve(
-                user_input, lower_input_raw,
-                has_safety_trigger=has_safety_trigger,
-                route_compound_whole=route_compound_whole))
+        _cache_may = (not turn.carried_subject and self._state_cache_may_serve(
+                turn.user_input, turn.lower_input_raw,
+                has_safety_trigger=turn.has_safety_trigger,
+                route_compound_whole=turn.route_compound_whole))
         if _cache_may:
-            cached_result = self._try_state_cache(user_input, t0)
+            cached_result = self._try_state_cache(turn.user_input, turn.t0)
             if cached_result is not None:
                 self._stage("state_cache", "matched", _s, cached_result)
                 return cached_result
@@ -6956,17 +7108,21 @@ class ConversationRouter(RouterInterface):
                         reason="no cached value answers the question")
         else:
             self._stage("state_cache", "skipped", _s,
-                        has_safety_trigger=has_safety_trigger, reason=(
+                        has_safety_trigger=turn.has_safety_trigger, reason=(
                             "the message carries an earlier subject"
-                            if carried_subject
+                            if turn.carried_subject
                             else "the cache may not serve this turn "
                                  "(_state_cache_may_serve)"))
+        return None
 
+    def _ladder_identity(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's identity stage: its answer, or None when the stage does not
+        answer the turn."""
         # Self-awareness — instant template responses, no LLM needed
         _s = time.monotonic()
-        lower_input = user_input.lower().strip()
-        identity_response = self._try_self_awareness(lower_input)
-        if identity_response and not route_compound_whole:
+        turn.lower_input = turn.user_input.lower().strip()
+        identity_response = self._try_self_awareness(turn.lower_input)
+        if identity_response and not turn.route_compound_whole:
             self._won("identity")
             self._stage("identity", "matched", _s, source="identity",
                         pattern="_try_self_awareness")
@@ -6979,7 +7135,11 @@ class ConversationRouter(RouterInterface):
                     _s, reason=("held whole for the model (route_compound_whole)"
                                 if identity_response
                                 else "not a self-awareness question"))
+        return None
 
+    def _ladder_memory(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's memory stage: its answer, or None when the stage does not
+        answer the turn."""
         # (Capability QUESTIONS — web / pkm-command / tool — are intercepted earlier,
         # before explain + decomposition + normalization, in the M8 wave 6 unified
         # block. They no longer run here.)
@@ -6987,17 +7147,21 @@ class ConversationRouter(RouterInterface):
         # Memory operations
         _s = time.monotonic()
         if self._memory:
-            mem_result = self._try_memory(user_input)
+            mem_result = self._try_memory(turn.user_input)
             if mem_result.handled:
                 self._won("memory")
                 self._stage("memory", "matched", _s, mem_result)
-                self._record(mem_result, t0, "memory")
+                self._record(mem_result, turn.t0, "memory")
                 return mem_result
             self._stage("memory", "declined", _s,
                         reason="not a memory request")
         else:
             self._stage("memory", "skipped", _s, reason="no memory store")
+        return None
 
+    def _ladder_keyword(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's keyword stage: its answer, or None when the stage does not
+        answer the turn."""
         # LEG 1 (wave-7): a DEFINITIONAL / how-to ask about a dual-reading system noun
         # ("what is a kernel", "how do kernels work", "what is memory") is a TEACH ask —
         # it must NOT be captured by the system_info keyword/semantic dispatch or the
@@ -7005,7 +7169,7 @@ class ConversationRouter(RouterInterface):
         # so it falls through to the model's teaching answer. The live-state reading
         # ("what kernel am I running", "how much memory", "what is MY disk usage") carries
         # a possessive/quantity/running signal and is unaffected — recall is not regressed.
-        system_noun_teach = self._is_system_noun_teach(user_input)
+        turn.system_noun_teach = self._is_system_noun_teach(turn.user_input)
 
         # P1: Keyword/regex match. Not asked for a request held whole: the
         # keyword route dispatches its tool and writes its answer to the
@@ -7019,23 +7183,23 @@ class ConversationRouter(RouterInterface):
         # and the handled result was set aside, so a command ran that nothing
         # used and the turn's record named no call for it.
         result = (RouteResult(handled=False)
-                  if carried_subject or route_compound_whole or system_noun_teach
-                  else self._try_keyword_match(user_input))
-        if result.handled and not route_compound_whole and not system_noun_teach:
+                  if turn.carried_subject or turn.route_compound_whole or turn.system_noun_teach
+                  else self._try_keyword_match(turn.user_input))
+        if result.handled and not turn.route_compound_whole and not turn.system_noun_teach:
             self._stage("keyword", "matched", _s, result,
                         tool_calls=[{"tool": tc.name, "arguments": tc.arguments}
                                     for tc in result.tool_calls])
-            self._record(result, t0, "keyword")
+            self._record(result, turn.t0, "keyword")
             return result
-        if route_compound_whole:
+        if turn.route_compound_whole:
             self._trail_note("keyword", "rejected", held_whole=True)
         else:
             self._trail_note("keyword", "rejected", matched=result.handled)
-        if carried_subject or route_compound_whole or system_noun_teach:
+        if turn.carried_subject or turn.route_compound_whole or turn.system_noun_teach:
             self._stage("keyword", "skipped", _s, reason=(
-                "the message carries an earlier subject" if carried_subject
+                "the message carries an earlier subject" if turn.carried_subject
                 else "held whole for the model (route_compound_whole)"
-                if route_compound_whole
+                if turn.route_compound_whole
                 else "a teaching question about a system noun "
                      "(system_noun_teach)"))
         else:
@@ -7044,20 +7208,24 @@ class ConversationRouter(RouterInterface):
                         **_row_tool_calls(result),
                         reason=_declined_run_reason(
                             result, "no keyword rule answered"))
+        return None
 
+    def _ladder_semantic(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's semantic stage: its answer, or None when the stage does not
+        answer the turn."""
         # P2: Semantic embedding match
         _s = time.monotonic()
-        p2_match = self._semantic._match_embeddings(user_input)
+        p2_match = self._semantic._match_embeddings(turn.user_input)
         self._last_semantic_score = p2_match.score if p2_match.score is not None else 0.0
-        _span.set_attribute("semantic_score", self._last_semantic_score)
-        _span.set_attribute("semantic_intent_id", p2_match.intent_id)
+        turn.span.set_attribute("semantic_score", self._last_semantic_score)
+        turn.span.set_attribute("semantic_intent_id", p2_match.intent_id)
         # Ambiguity-gap signal (top1 - top2): a small gap flags a near-miss, which
         # is worth seeing on the trace even when the match was admitted (intent-
         # routing research 2026-06-22 — the Phase-1 trace extension). Observability
         # only; nothing routes on it.
         _p2_runner_up = getattr(p2_match, "runner_up_score", 0.0)
-        _span.set_attribute("semantic_runner_up", _p2_runner_up)
-        _span.set_attribute("semantic_gap",
+        turn.span.set_attribute("semantic_runner_up", _p2_runner_up)
+        turn.span.set_attribute("semantic_gap",
                             round(self._last_semantic_score - _p2_runner_up, 6))
         # ADMISSION IS THE MATCHER'S, NOT A SECOND FLOOR OF THE ROUTER'S. This gate
         # also required `p2_match.score >= 0.85`. _match_embeddings has ALREADY applied
@@ -7077,15 +7245,15 @@ class ConversationRouter(RouterInterface):
                          "score": self._last_semantic_score,
                          "runner_up": _p2_runner_up,
                          "gap": round(self._last_semantic_score - _p2_runner_up, 6)}
-        if p2_match.intent_id is not None and not carried_subject \
-                and not route_compound_whole and not system_noun_teach:
-            result = self._try_semantic_match(user_input)
+        if p2_match.intent_id is not None and not turn.carried_subject \
+                and not turn.route_compound_whole and not turn.system_noun_teach:
+            result = self._try_semantic_match(turn.user_input)
             if result.handled:
                 self._stage("semantic", "matched", _s, result, **_semantic_why,
                             tool_calls=[{"tool": tc.name,
                                          "arguments": tc.arguments}
                                         for tc in result.tool_calls])
-                self._record(result, t0, "semantic")
+                self._record(result, turn.t0, "semantic")
                 return result
             self._stage("semantic", "declined", _s, **_semantic_why,
                         **_declined_run(result),
@@ -7095,16 +7263,20 @@ class ConversationRouter(RouterInterface):
             self._stage("semantic", "skipped", _s, **_semantic_why, reason=(
                 "no intent cleared its own threshold"
                 if p2_match.intent_id is None
-                else "the message carries an earlier subject" if carried_subject
+                else "the message carries an earlier subject" if turn.carried_subject
                 else "held whole for the model (route_compound_whole)"
-                if route_compound_whole
+                if turn.route_compound_whole
                 else "a teaching question about a system noun "
                      "(system_noun_teach)"))
         self._trail_note("semantic", "rejected",
                          score=self._last_semantic_score,
                          gap=round(self._last_semantic_score - _p2_runner_up, 6),
                          intent_id=p2_match.intent_id)
+        return None
 
+    def _ladder_system_map(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's system_map stage: its answer, or None when the stage does not
+        answer the turn."""
         # System Map: grounded retrieval + constrained synthesis for questions
         # about THIS machine's live state (what's failing / recent errors / why
         # slow / what's running / is everything ok). Answers from TRUE cached
@@ -7113,12 +7285,12 @@ class ConversationRouter(RouterInterface):
         # because no tools are offered, injected log/service text cannot
         # escalate to a tool call (the system-map HG invariant).
         _s = time.monotonic()
-        _map_query = (self._state_cache is not None and not system_noun_teach
-                      and self._is_system_map_query(user_input))
+        _map_query = (self._state_cache is not None and not turn.system_noun_teach
+                      and self._is_system_map_query(turn.user_input))
         if _map_query:
-            sysmap_data = self._state_cache.get_system_map_data(user_input)
+            sysmap_data = self._state_cache.get_system_map_data(turn.user_input)
             if sysmap_data:
-                if decide_only:
+                if turn.decide_only:
                     # Synthesis happens once, in the streaming caller.
                     self._stage("system_map", "matched", _s,
                                 source="system_map", streamed=True,
@@ -7132,11 +7304,11 @@ class ConversationRouter(RouterInterface):
                         text="", source="system_map", handled=False,
                         handed_on=HandedOn(grounding=sysmap_data,
                                            grounding_kind="system_map"))
-                result = self._try_system_map(user_input, sysmap_data)
+                result = self._try_system_map(turn.user_input, sysmap_data)
                 if result.handled:
                     self._stage("system_map", "matched", _s, result,
                                 data_chars=len(sysmap_data))
-                    self._record(result, t0, "system_map")
+                    self._record(result, turn.t0, "system_map")
                     return result
                 self._stage("system_map", "declined", _s,
                             data_chars=len(sysmap_data),
@@ -7148,14 +7320,18 @@ class ConversationRouter(RouterInterface):
             # honestly rather than inventing system state.
         else:
             self._stage("system_map", "skipped" if (
-                self._state_cache is None or system_noun_teach) else "declined",
+                self._state_cache is None or turn.system_noun_teach) else "declined",
                 _s, reason=(
                     "no state cache" if self._state_cache is None
                     else "a teaching question about a system noun "
-                         "(system_noun_teach)" if system_noun_teach
+                         "(system_noun_teach)" if turn.system_noun_teach
                     else "not a question about this machine's live state "
                          "(_is_system_map_query)"))
+        return None
 
+    def _ladder_destructive_decline(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's destructive_decline stage: its answer, or None when the stage does not
+        answer the turn."""
         # Fix #2 (defense in depth, HG rule 5): a clear destructive request is
         # declined deterministically BEFORE the LLM tool path — the model never
         # emits the destructive call, and a would-be-blocked round-trip becomes an
@@ -7172,7 +7348,7 @@ class ConversationRouter(RouterInterface):
         # For a security-only OS, NL destructive intent must not rest on model
         # judgment alone.
         _s = time.monotonic()
-        _barrier = _destructive_barrier(user_input)
+        _barrier = _destructive_barrier(turn.user_input)
         # A package's removal is the package route's, whatever place it names
         # as the one the package leaves: "Can you help me remove Audacity from
         # the system?" read "the system" as the removal's object, and declined
@@ -7181,12 +7357,12 @@ class ConversationRouter(RouterInterface):
         # is named beside it, the turn goes to the package route; a path, a
         # device or a system object keeps the decline, and so does a removal
         # the package route does not carry.
-        _removal = (self._package_the_removal_names(user_input)
+        _removal = (self._package_the_removal_names(turn.user_input)
                     if _barrier and _barrier[0] == "is_destructive_intent"
                     else "")
         _routed = None
-        if _removal and not is_destructive_intent(user_input, package=_removal):
-            _routed = self._try_keyword_match(user_input, match=MatchResult(
+        if _removal and not is_destructive_intent(turn.user_input, package=_removal):
+            _routed = self._try_keyword_match(turn.user_input, match=MatchResult(
                 intent_id="manage_packages", score=1.0, layer="keyword",
                 tool_name="manage_packages"))
             if not _routed.handled:
@@ -7205,13 +7381,13 @@ class ConversationRouter(RouterInterface):
         if _barrier:
             self._stage("destructive_decline", "matched", _s,
                         pattern=_barrier[0], source="safety_decline")
-            _span.set_attribute("destructive_execution_declined", True)
+            turn.span.set_attribute("destructive_execution_declined", True)
             # The person's own words, read as the gate would read a call the
             # code built from them (a page read earlier in the conversation
             # makes it user_implied, and the decline then names no packages).
             decline = get_blocked_response(
-                user_input, provenance=self._own_ask_provenance().value)
-            self._append_history(user_input, decline)
+                turn.user_input, provenance=self._own_ask_provenance().value)
+            self._append_history(turn.user_input, decline)
             result = RouteResult(
                 text=decline, source="safety_decline", handled=True,
                 # A refusal is a deterministic code-owned string; declaring it
@@ -7220,11 +7396,15 @@ class ConversationRouter(RouterInterface):
                 # form of the undeclared class.
                 answer_linkage=AnswerLinkage(
                     kind="code", renderer="safety_decline"))
-            self._record(result, t0, "safety_decline")
+            self._record(result, turn.t0, "safety_decline")
             return result
         self._stage("destructive_decline", "declined", _s,
                     reason="neither destructive barrier fired")
+        return None
 
+    def _ladder_state_question_guard(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's state_question_guard stage: its answer, or None when the stage does not
+        answer the turn."""
         # ROUTE-TO-TOOLS GUARD (pre-P3): a DIRECT system-state question that P1/P2
         # missed because of verbose/casual phrasing ("...curious about how much
         # disk space I have left") but the deterministic command selector CAN
@@ -7236,18 +7416,18 @@ class ConversationRouter(RouterInterface):
         # questions and requests for a reading so a how-to
         # ("how do I free up disk space") is NOT hijacked into a df dispatch.
         _s = time.monotonic()
-        _state_q = (self._looks_like_state_question(lower_input)
-                    and bool(_reading_stage_question(user_input)))
-        if _state_q and not route_compound_whole:
-            guard = self._try_deterministic_fallback(user_input)
+        _state_q = (self._looks_like_state_question(turn.lower_input)
+                    and bool(_reading_stage_question(turn.user_input)))
+        if _state_q and not turn.route_compound_whole:
+            guard = self._try_deterministic_fallback(turn.user_input)
             if guard.handled:
-                _span.set_attribute("route_to_tools_guard", True)
+                turn.span.set_attribute("route_to_tools_guard", True)
                 self._stage("state_question_guard", "matched", _s, guard,
                             pattern="_looks_like_state_question and _state_question",
                             tool_calls=[{"tool": tc.name,
                                          "arguments": tc.arguments}
                                         for tc in guard.tool_calls])
-                self._record(guard, t0, "keyword")
+                self._record(guard, turn.t0, "keyword")
                 return guard
             self._stage("state_question_guard", "declined", _s,
                         pattern="_looks_like_state_question and _state_question",
@@ -7262,7 +7442,11 @@ class ConversationRouter(RouterInterface):
                             "(_looks_like_state_question and _state_question)" if not _state_q
                             else "held whole for the model "
                                  "(route_compound_whole)"))
+        return None
 
+    def _ladder_file_lifecycle(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's file_lifecycle stage: its answer, or None when the stage does not
+        answer the turn."""
         # M8-4 SCRIPT/FILE LIFECYCLE: a deterministic create/save ask stages a
         # gated write_file / mkdir OFFER rather than falling to the model, where a
         # narrated "I've saved the file" fabrication rode (the fabrication_action
@@ -7272,14 +7456,18 @@ class ConversationRouter(RouterInterface):
         # impossible. Declines (returns None) on anything it can't resolve, so the
         # ask falls through to the model (M8-1 native tool-call, itself gated).
         _s = time.monotonic()
-        file_offer = self._try_file_lifecycle(user_input, t0)
+        file_offer = self._try_file_lifecycle(turn.user_input, turn.t0)
         if file_offer is not None:
-            _span.set_attribute("file_lifecycle_offer", True)
+            turn.span.set_attribute("file_lifecycle_offer", True)
             self._stage("file_lifecycle", "matched", _s, file_offer)
             return file_offer
         self._stage("file_lifecycle", "declined", _s,
                     reason="no create-or-save ask it can resolve")
+        return None
 
+    def _ladder_llm_tools(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's llm_tools stage: its answer, or None when the stage does not
+        answer the turn."""
         # P3: LLM with tool calling — eligibility threshold (not skip threshold).
         # Queries are eligible for tools if: semantic score suggests relevance,
         # OR the adaptive classifier tagged them as diagnostic or safety.
@@ -7297,7 +7485,7 @@ class ConversationRouter(RouterInterface):
         # 2026-06-30: the native path was reachable on the 2B from two ungated
         # call sites.)
         _locked = getattr(self, "_lock_dispatch", True)
-        _span.set_attribute("dispatch_locked", _locked)
+        turn.span.set_attribute("dispatch_locked", _locked)
         # M8-1 ELIGIBILITY REDESIGN (wave 1 — the structural unlock). Under the
         # NATIVE (unlocked) posture, freeform/conversational turns GET the tool
         # schemas: the review gate in ToolRegistry.execute — NOT starvation — is
@@ -7348,14 +7536,14 @@ class ConversationRouter(RouterInterface):
         tool_schemas_offered = (
             [s.name for s in _reg.get_tool_schemas()]
             if (eligible_for_tools and _reg is not None) else [])
-        _span.set_attribute("eligible_for_tools", eligible_for_tools)
-        _span.set_attribute("eligibility_reason", eligibility_reason)
-        _span.set_attribute("tool_schemas_offered", tool_schemas_offered)
-        _span.set_attribute("eligibility_inputs", {
+        turn.span.set_attribute("eligible_for_tools", eligible_for_tools)
+        turn.span.set_attribute("eligibility_reason", eligibility_reason)
+        turn.span.set_attribute("tool_schemas_offered", tool_schemas_offered)
+        turn.span.set_attribute("eligibility_inputs", {
             "semantic_score": self._last_semantic_score,
             "query_type": self._current_query_type,
         })
-        _span.set_attribute("turn_text_forbids_tools", _forbidden)
+        turn.span.set_attribute("turn_text_forbids_tools", _forbidden)
         self._trail_note("eligibility",
                          "info" if eligible_for_tools else "rejected",
                          eligible=eligible_for_tools, reason=eligibility_reason,
@@ -7370,7 +7558,7 @@ class ConversationRouter(RouterInterface):
             "query_type": self._current_query_type})
         _s = time.monotonic()
         if eligible_for_tools:
-            if decide_only:
+            if turn.decide_only:
                 # Generation happens once, in the streaming caller. (d)-closure:
                 # emit the verdict the streamed path used to drop before _record.
                 self._stage("llm_tools", "matched", _s, source="llm_tools",
@@ -7385,14 +7573,14 @@ class ConversationRouter(RouterInterface):
                 # page's citation — goes with the decision to the caller that
                 # builds the request.
                 _g, _kind, _citation, _passage = self._tool_route_grounding(
-                    user_input, to="the caller's assembly")
+                    turn.user_input, to="the caller's assembly")
                 return RouteResult(
                     text="", source="llm_tools", handled=False,
                     handed_on=HandedOn(grounding=_g, grounding_kind=_kind,
                                        citation=_citation, passage=_passage))
             with get_tracer().span("router.llm_tools", kind="llm") as _llm_span, \
                     glass.calling("llm_tools"):
-                result = self._try_llm_tools(user_input)
+                result = self._try_llm_tools(turn.user_input)
                 _llm_span.set_attribute("tool_calls", [tc.name for tc in result.tool_calls])
                 # Named without the substring "token": the trace record is
                 # redacted at as_record(), and its credential-key pattern
@@ -7410,16 +7598,20 @@ class ConversationRouter(RouterInterface):
                             tool_calls=[{"tool": tc.name,
                                          "arguments": tc.arguments}
                                         for tc in result.tool_calls])
-                self._record(result, t0, "llm_tools")
+                self._record(result, turn.t0, "llm_tools")
                 return result
             self._stage("llm_tools", "declined", _s, reason=eligibility_reason,
                         detail="the tool route returned no answer")
         else:
             self._stage("llm_tools", "skipped", _s, reason=eligibility_reason)
+        return None
 
+    def _ladder_llm_freeform(self, turn: "_LadderTurn") -> "RouteResult | None":
+        """The ladder's llm_freeform stage: its answer, or None when the stage does not
+        answer the turn."""
         # P4: LLM free response (fallback)
         _s = time.monotonic()
-        if decide_only:
+        if turn.decide_only:
             # Generation happens once, in the streaming caller. (d)-closure: the
             # streamed freeform verdict — where session_7074c444's fabrication
             # rode — is now recorded instead of dropped before _record.
@@ -7427,17 +7619,17 @@ class ConversationRouter(RouterInterface):
                 "source": "llm_freeform", "decide_only": True, "streamed": True,
                 "query_type": self._current_query_type,
                 "semantic_score": self._last_semantic_score})
-            _ff = self._try_llm_freeform(user_input, decide_only=True,
-                                         record_started_at=t0)
+            _ff = self._try_llm_freeform(turn.user_input, decide_only=True,
+                                         record_started_at=turn.t0)
             self._stage("llm_freeform", "matched", _s, _ff,
                         streamed=not _ff.handled)
             return _ff
         with get_tracer().span("router.llm_freeform", kind="llm") as _llm_span:
-            result = self._try_llm_freeform(user_input)
+            result = self._try_llm_freeform(turn.user_input)
             _llm_span.set_attribute("prompt_tok_count", result.tokens_prompt)
             _llm_span.set_attribute("completion_tok_count", result.tokens_completion)
         self._stage("llm_freeform", "matched", _s, result)
-        self._record(result, t0, "llm_freeform")
+        self._record(result, turn.t0, "llm_freeform")
         return result
 
     @staticmethod

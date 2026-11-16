@@ -4,7 +4,8 @@ Leg 2.3 of the generated routing suite. On a fixed seed-and-cap phrasing set, at
 the per-stage walk agree on every stage the ladder reached, the walk's first claim is the ladder's winner (so the
 winner is among the stages that claimed), every ladder stage is reached, the walk's verdicts are of the closed
 vocabulary, two passes are byte-equal, and the rows hold no reply text and no timing. The control cell stubs one stage
-to raise and requires ERROR for that stage while the walk goes on past it. The environment is the private one the
+to raise and requires ERROR for that stage while the walk goes on past it; the walk hands the router back without the
+steps it bound, and a step the caller replaced is walked as the caller left it. The environment is the private one the
 runner set (the private home), refused otherwise; the script path (the tree rule) is fired once on two phrasings. The
 service manager is answered from a recorded inventory whose header names the machine, the time, the tree and the
 command that recorded it, replayed only at its asserted sha256, by the run and by every shard.
@@ -223,6 +224,36 @@ def test_a_stage_stubbed_to_raise_is_error_and_the_walk_goes_on(harnesses):
     assert whole == {"error": "RuntimeError: the control stage raised"}
     again, _ms = h.walk("what time is it right now?")
     assert again["stages"]["direct_answer"]["verdict"] == "CLAIMED", again["stages"]["direct_answer"]
+
+
+def test_the_walk_hands_the_router_back_without_its_steps_and_walks_a_step_the_caller_replaced(harnesses):
+    """The ladder is a table of steps: the walk binds its guarded copy of each on the router for its own length only,
+    and a step the caller replaced is walked as the caller left it (its exception ends the walk, as any exception
+    outside a stage method does)."""
+    h = harnesses["locked"]
+    assert getattr(h.router_module, "LADDER_STEPS", ()), "the tree declares no LADDER_STEPS"
+
+    def bound():
+        return sorted(name for name in vars(h.router) if name.startswith("_ladder_"))
+
+    assert bound() == []
+    h.walk("what time is it right now?")
+    assert bound() == []
+
+    def boom(_turn):
+        raise RuntimeError("the control step raised")
+
+    h.router._ladder_direct_answer = boom
+    try:
+        walk, _ms = h.walk("what time is it right now?")
+        assert bound() == ["_ladder_direct_answer"]
+        assert h.router._ladder_direct_answer is boom
+    finally:
+        del h.router._ladder_direct_answer
+    assert walk["walk_error"] == "RuntimeError: the control step raised"
+    assert walk["stages"]["direct_answer"] == {
+        "verdict": "ERROR", "error": "not reached: RuntimeError: the control step raised"}
+    assert walk["stages"]["forget_in_compound"]["verdict"] in ("DECLINED", "SKIPPED")
 
 
 def test_the_service_manager_is_answered_from_the_inventory_and_never_asked(harnesses, monkeypatch):
