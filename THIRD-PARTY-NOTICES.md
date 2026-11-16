@@ -2174,7 +2174,7 @@ Sound Open Firmware binaries for Intel audio DSPs
 - License: `BSD-3-Clause AND LicenseRef-Intel-SOF-Binary`
 - Homepage: https://github.com/thesofproject/sof-bin
 
-### soupsieve (4.0)
+### soupsieve (4.1.1)
 
 CSS selector library for Python (beautifulsoup4's required selector engine)
 

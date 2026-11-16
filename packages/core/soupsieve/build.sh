@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# soupsieve 4.0 — CSS selector library for Python.
+# soupsieve 4.1.1 — CSS selector library for Python.
 #
 # Pure Python, hatchling-built. beautifulsoup4 declares it as a required
 # dependency (soupsieve>=1.6.1) and its bs4/css.py imports it, so the two are
