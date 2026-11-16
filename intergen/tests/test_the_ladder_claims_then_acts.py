@@ -18,7 +18,10 @@ What these cases hold:
   act answers nothing is an error, and the ladder does not walk on to the entries below it;
 * a claim's notes: the writers they may name are a closed table of four trace writers; the walk writes them in their
   order and before the entry's act; a writer outside the table, a note that holds anything but immutable data, or a
-  writer that cannot write stops the walk before the act;
+  writer that cannot write stops the walk before the act; a mapping in a note is held as pairs and written as the
+  dict it stands for;
+* a standing web-search offer: a no, or a yes that consents, is claimed without the offer being touched; any other
+  reply lapses it, and the lapse's record is the claim's note, written by the walk as it was written before;
 * a declining change names a slot the walk knows, or it is refused; an entry that does not claim gives its path-stage
   note;
 * every separated entry of the tree's own table, on phrasings that reach each of them both ways: while the entry
@@ -282,14 +285,15 @@ def test_the_walk_writes_a_claims_notes_in_their_order_and_before_its_act(h, mon
     monkeypatch.setattr(router_mod.glass, "path_entry", lambda *a, **kw: seen.append(("path_entry", a, kw)))
     notes = (("trail", ("stand_in", "info"), (("held_whole", True),)),
              ("path_entry", ("screens",), (("screen", "stand_in"), ("verdict", "pass"))),
-             ("emit", ("decision", "stand_in"), (("detail", ("a", 1)),)),
+             ("emit", ("decision", "stand_in"),
+              (("detail", router_mod._fields(a=1, b=router_mod._fields(c="x"))),)),
              ("trail", ("stand_in", "rejected"), ()))
     entries, acts = _one_claiming_entry(seen, notes=notes)
     assert _walk_stand_ins(h, monkeypatch, entries, acts).source == "stand_in"
     assert seen == ["claim",
                     ("trail", ("stand_in", "info"), {"held_whole": True}),
                     ("path_entry", ("screens",), {"screen": "stand_in", "verdict": "pass"}),
-                    ("emit", ("decision", "stand_in"), {"detail": ("a", 1)}),
+                    ("emit", ("decision", "stand_in"), {"detail": {"a": 1, "b": {"c": "x"}}}),
                     ("trail", ("stand_in", "rejected"), {}),
                     "act"], seen
 
@@ -464,3 +468,67 @@ def test_a_staged_ipv6_offer_is_claimed_on_yes_and_no_and_lapses_on_anything_els
             assert result.source == source and result.handled, (reply, result.source)
         else:
             assert result.source != "ip_offer_declined", result.source
+
+
+OFFERED = "the weather in paris"
+NEW_ASK = "yes, what is the capital of peru"
+
+
+def test_a_standing_search_offer_is_claimed_on_a_no_or_a_consenting_yes_and_its_lapse_is_the_claims_note(
+        h, monkeypatch):
+    router = h.router
+
+    def turn(reply):
+        made = router_mod._LadderTurn(reply, decide_only=True, review_callback=None)
+        made.original_input = reply
+        return made
+
+    def staged():
+        router.reset_conversation_state()
+        router._conv.pending_search_offer = OFFERED
+        return _digest(router)
+
+    before = staged()
+    claim = router._claim_pending_search_offer(turn("no"))
+    assert (claim.outcome, claim.act[0], claim.act[2]) == ("firm", "search_offer_declined", OFFERED), claim
+    assert claim.notes == () and claim.declining == () and _digest(router) == before
+
+    before = staged()
+    claim = router._claim_pending_search_offer(turn("yes please"))
+    assert (claim.outcome, claim.act[0], claim.tool) == ("firm", "search_offer_run", "web_search"), claim
+    assert claim.act[3] and claim.arguments == (("query", claim.act[3]),) and _digest(router) == before
+
+    for reply, more in (("what is the capital of peru", {}),
+                        (NEW_ASK, {"tail": "what is the capital of peru", "reason": "new_ask"})):
+        before = staged()
+        claim = router._claim_pending_search_offer(turn(reply))
+        assert (claim.outcome, claim.why[0]) == ("none", "declined"), claim
+        assert claim.declining == (("conv:pending_search_offer", None),) and _digest(router) == before
+        (writer, arguments, fields), = claim.notes
+        assert (writer, arguments) == ("emit", ("decision", "search_offer_lapse"))
+        assert router_mod._as_written(dict(fields)["detail"]) == {"offered_query": OFFERED, "user_msg": reply, **more}
+
+    router.reset_conversation_state()
+    claim = router._claim_pending_search_offer(turn("yes please"))
+    assert (claim.outcome, claim.why[0], claim.declining, claim.notes) == ("none", "skipped", (), ()), claim
+
+    emitted: list = []
+    real_emit = router_mod.glass.emit
+
+    def emit(*args, **fields):
+        emitted.append((args, fields))
+        return real_emit(*args, **fields)
+
+    monkeypatch.setattr(router_mod.glass, "emit", emit)
+    for reply, more in (("what is the capital of peru", {}),
+                        (NEW_ASK, {"tail": "what is the capital of peru", "reason": "new_ask"})):
+        staged()
+        del emitted[:]
+        result = router.route(reply, decide_only=True)
+        assert router._conv.pending_search_offer is None and result.source != "search_offer_declined", reply
+        lapses = [fields for args, fields in emitted if args == ("decision", "search_offer_lapse")]
+        assert lapses == [{"detail": {"offered_query": OFFERED, "user_msg": reply, **more}}], lapses
+    staged()
+    result = router.route("no", decide_only=True)
+    assert result.source == "search_offer_declined" and result.handled
+    assert router._conv.pending_search_offer is None

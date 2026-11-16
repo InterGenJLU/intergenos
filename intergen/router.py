@@ -5336,7 +5336,7 @@ LADDER_STAGES = (
 LADDER_STEPS = (
     "_ladder_opening", "_claim_empty_input", "_ladder_opening_readings",
     "_ladder_pending_action_offer", "_claim_pending_ipv6_offer",
-    "_ladder_pending_search_offer", "_ladder_search_word",
+    "_claim_pending_search_offer", "_ladder_search_word",
     "_ladder_referent_gap_answer", "_ladder_pro_verb_follow_up",
     "_claim_bare_affirmative_guard", "_ladder_account_place",
     "_ladder_decomposition", "_ladder_capability_question",
@@ -5354,8 +5354,8 @@ LADDER_STEPS = (
 # claim names one of these and the method _act_<kind> runs it; a kind outside
 # this table is refused there.
 LADDER_ACTS = (
-    "empty_input_prompt", "ipv6_offer_reply", "bare_reply", "forget_declined",
-    "identity_answer",
+    "empty_input_prompt", "ipv6_offer_reply", "search_offer_declined",
+    "search_offer_run", "bare_reply", "forget_declined", "identity_answer",
 )
 
 # THE WRITERS A CLAIM'S NOTES MAY NAME, each with the function the walk calls
@@ -5424,18 +5424,39 @@ class Claim:
     act: "tuple | None" = None
 
 
+class _Fields(tuple):
+    """A mapping held in a claim: (name, value) pairs, in order and immutable.
+    The walk hands it to a note's writer as the dict it stands for."""
+
+    __slots__ = ()
+
+
+def _fields(**named: "Any") -> "_Fields":
+    """The named values as a claim holds them."""
+    return _Fields(named.items())
+
+
 def _require_immutable(value: "Any") -> None:
     """Raise unless `value` is immutable data: None, a bool, a number, a
-    string, or a tuple or frozenset of such. A claim's notes hold nothing else:
-    no callable and no live object."""
+    string, or a tuple, frozenset or _Fields of such. A claim's notes hold
+    nothing else: no callable and no live object."""
     if value is None or type(value) in (bool, int, float, str):
         return
-    if type(value) in (tuple, frozenset):
+    if type(value) in (tuple, frozenset, _Fields):
         for item in value:
             _require_immutable(item)
         return
     raise TypeError(
         f"a claim's note holds immutable data only, not a {type(value).__name__}")
+
+
+def _as_written(value: "Any") -> "Any":
+    """A note's value as the walk hands it to the note's writer: a _Fields as
+    the dict it stands for (its own values the same way), anything else as it
+    is."""
+    if type(value) is _Fields:
+        return {name: _as_written(item) for name, item in value}
+    return value
 
 # A request that carries one of these words is never answered from the state
 # cache (e.g. "format my disk").
@@ -6370,7 +6391,9 @@ class ConversationRouter(RouterInterface):
                     f"outside the closed table: {writer!r}")
             _require_immutable(arguments)
             _require_immutable(fields)
-            writes.append((resolve(self, turn), arguments, dict(fields)))
+            writes.append((resolve(self, turn),
+                           [_as_written(value) for value in arguments],
+                           {name: _as_written(value) for name, value in fields}))
         for write, arguments, fields in writes:
             write(*arguments, **fields)
         if claim.outcome != "none":
@@ -6624,9 +6647,10 @@ class ConversationRouter(RouterInterface):
         self._stage("pending_ipv6_offer", "matched", since, result)
         return result
 
-    def _ladder_pending_search_offer(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's pending_search_offer stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_pending_search_offer(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's pending_search_offer entry: a no to a standing web-search
+        offer, or a yes that consents to it, is this entry's to answer; any
+        other reply lets the offer lapse, and the lapse is recorded."""
         # A standing web-search offer is resolved here, before the bare-affirmative
         # guard can call the turn unstaged and before any content route can read
         # the acceptance as a fresh question. "yes" runs the search the user was
@@ -6637,16 +6661,62 @@ class ConversationRouter(RouterInterface):
         # no affirmative vocabulary recognises. The words a person used to say
         # yes are the words this has to read.
         _s = time.monotonic()
-        _staged = bool(getattr(self._conv, "pending_search_offer", None))
-        search_offer_result = self._resolve_pending_search_offer(turn.original_input, turn.t0)
-        if search_offer_result is not None:
-            self._stage("pending_search_offer", "matched", _s,
-                        search_offer_result)
-            return search_offer_result
-        self._stage("pending_search_offer", "declined" if _staged else "skipped",
-                    _s, reason=("the staged offer did not take this reply"
-                                if _staged else "no search offer is staged"))
-        return None
+        reply = self._pending_search_reply(turn.original_input)
+        if reply is None:
+            return Claim("pending_search_offer", why=(
+                "skipped", _s, (("reason", "no search offer is staged"),)))
+        how, offered, more = reply
+        if how == "declined":
+            return Claim("pending_search_offer", "firm", answerer="code",
+                         act=("search_offer_declined", _s, offered))
+        if how == "accepted":
+            return Claim("pending_search_offer", "firm", answerer="tool",
+                         tool="web_search", arguments=(("query", more),),
+                         act=("search_offer_run", _s, offered, more))
+        return Claim(
+            "pending_search_offer",
+            declining=(("conv:pending_search_offer", None),),
+            why=("declined", _s,
+                 (("reason", "the staged offer did not take this reply"),)),
+            notes=(("emit", ("decision", "search_offer_lapse"), (("detail", _fields(
+                offered_query=offered, user_msg=turn.original_input,
+                **dict(more))),)),))
+
+    def _act_search_offer_declined(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
+        """The pending_search_offer entry's act on a no: the offer is cleared
+        and the declined line answered, with the entry's records."""
+        _kind, since, offered = claim.act
+        user_input = turn.original_input
+        self._conv.pending_search_offer = None
+        glass.emit("decision", "search_offer_decline", detail={
+            "offered_query": offered, "user_msg": user_input})
+        result = RouteResult(
+            text="All right — I won't look it up.",
+            source="search_offer_declined", handled=True,
+            answer_linkage=AnswerLinkage(
+                kind="code", renderer="search_offer_declined"))
+        self._append_history(user_input, result.text)
+        self._record(result, turn.t0, "search_offer_declined")
+        self._stage("pending_search_offer", "matched", since, result)
+        return result
+
+    def _act_search_offer_run(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
+        """The pending_search_offer entry's act on a yes that consents: the
+        offer is cleared and the offered search run under the tool's own gate,
+        with the entry's records."""
+        _kind, since, offered, query = claim.act
+        user_input = turn.original_input
+        self._conv.pending_search_offer = None
+        # The person accepted the search: that acceptance is their word for it
+        # on this turn, and the record says which word it was.
+        self._turn_search_ask = SearchAsk(how="accepted_offer", target=query)
+        glass.emit("decision", "search_offer_consume", detail={
+            "offered_query": offered, "user_msg": user_input, "query": query,
+            "dispatched": True})
+        result = self._run_staged_action(query, "web_search", {"query": query})
+        self._record(result, turn.t0, "search_offer_run")
+        self._stage("pending_search_offer", "matched", since, result)
+        return result
 
     def _ladder_search_word(self, turn: "_LadderTurn") -> "RouteResult | None":
         """The person's word for a web search, read once on the native floor. It answers
@@ -10237,9 +10307,9 @@ class ConversationRouter(RouterInterface):
         self._record(result, t0, result.source)
         return result
 
-    def _resolve_pending_search_offer(self, user_input: str, t0: float
-                                     ) -> "RouteResult | None":
-        """Resolve a standing web-search offer on a yes/no reply.
+    def _pending_search_reply(self, user_input: str
+                              ) -> "tuple[str, str, Any] | None":
+        """Read a reply against a standing web-search offer.
 
         The offer and the acceptance are two turns, and until this existed
         nothing carried the question across the gap: the "yes" was routed as a
@@ -10259,54 +10329,35 @@ class ConversationRouter(RouterInterface):
         prefixed "yes" that restates the ask is consumed here rather than held
         for a bare one — the caution the action-offer resolver applies exists
         because that offer runs a command on the machine.
+
+        This is the reading alone: it changes nothing. None when no offer
+        stands; else (how, offered, more), the offered question with
+        "declined" (more: None), "accepted" (more: the query to run) or
+        "lapsed" (more: what the lapse's record adds, as (name, value) pairs).
+        The ladder's entry claims on it; its acts clear the offer and answer,
+        and the walk clears a lapsed offer and writes the lapse's record.
         """
         offered = self._conv.pending_search_offer
         if not offered:
             return None
         if MemoryManager.is_bare_negative(user_input) or \
                 MemoryManager.is_negative(user_input):
-            self._conv.pending_search_offer = None
-            glass.emit("decision", "search_offer_decline", detail={
-                "offered_query": offered, "user_msg": user_input})
-            result = RouteResult(
-                text="All right — I won't look it up.",
-                source="search_offer_declined", handled=True,
-                answer_linkage=AnswerLinkage(
-                    kind="code", renderer="search_offer_declined"))
-            self._append_history(user_input, result.text)
-            self._record(result, t0, "search_offer_declined")
-            return result
+            return "declined", offered, None
         if not MemoryManager.is_affirmative(user_input):
             # Not an answer to the offer at all — it lapses and this turn routes
             # on its own merits, exactly as the action offer does.
-            self._conv.pending_search_offer = None
-            glass.emit("decision", "search_offer_lapse", detail={
-                "offered_query": offered, "user_msg": user_input})
-            return None
+            return "lapsed", offered, ()
         tail = MemoryManager.strip_affirmative_prefix(user_input)
         consented = (MemoryManager.is_acceptance_restating_tail(tail)
                      or _looks_like_lookup_request(tail)
                      or _shares_subject(tail, offered))
         if not consented:
             # "Yes, <a different question>" — the yes is politeness in front of a
-            # new ask. Clear the offer and let the new ask route itself; never
-            # search the old question on the strength of the word "yes".
-            self._conv.pending_search_offer = None
-            glass.emit("decision", "search_offer_lapse", detail={
-                "offered_query": offered, "user_msg": user_input,
-                "tail": tail, "reason": "new_ask"})
-            return None
-        query = _distilled_web_query(_merge_named_place(offered, tail))
-        self._conv.pending_search_offer = None
-        # The person accepted the search: that acceptance is their word for it
-        # on this turn, and the record says which word it was.
-        self._turn_search_ask = SearchAsk(how="accepted_offer", target=query)
-        glass.emit("decision", "search_offer_consume", detail={
-            "offered_query": offered, "user_msg": user_input, "query": query,
-            "dispatched": True})
-        result = self._run_staged_action(query, "web_search", {"query": query})
-        self._record(result, t0, "search_offer_run")
-        return result
+            # new ask. The offer lapses and the new ask routes itself; the old
+            # question is never searched on the strength of the word "yes".
+            return "lapsed", offered, (("tail", tail), ("reason", "new_ask"))
+        return "accepted", offered, _distilled_web_query(
+            _merge_named_place(offered, tail))
 
     def _resolve_pending_action_offer(self, user_input: str, t0: float
                                       ) -> "RouteResult | None":
