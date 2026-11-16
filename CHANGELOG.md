@@ -22,6 +22,7 @@ landed is in the repository README, not here.
 
 ### Security
 
+- Update OpenSSH to 10.6p2 for CVE-2026-123158.
 - Update Brotli to 1.2.1 and Node.js to 22.23.4 for CVE-2026-111497. Remove the Node.js Python 3.14 patch declaration because the new source includes that change.
 - Update PHP to 8.4.27 for CVE-2026-109618 and CVE-2026-109619.
 - Update Go to 1.26.10: crypto/x509 refuses a certificate chain through any of eight compromised intermediate certificates (CVE-2026-111943), and 1.26.9's security fixes to the go command, crypto/tls, html/template, net/http, net/textproto and os come with it. The 17 packages built with Go are rebuilt against it, so each of their binaries carries the same refusal.

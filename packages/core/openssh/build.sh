@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# OpenSSH 10.2p1
+# OpenSSH 10.6p2
 # BLFS 13.0 — with PAM support and InterGenOS systemd unit
 #
 # DESTDIR supported. Post-install creates sshd user/group, PAM config,
@@ -61,9 +61,9 @@ do_install() {
     install -v -m644 contrib/ssh-copy-id.1 "${DESTDIR}/usr/share/man/man1"
 
     # Install documentation (LICENCE is the upstream file's own name)
-    install -v -m755 -d "${DESTDIR}/usr/share/doc/openssh-10.2p1"
+    install -v -m755 -d "${DESTDIR}/usr/share/doc/openssh-10.6p2"
     install -v -m644 INSTALL LICENCE OVERVIEW README* \
-        "${DESTDIR}/usr/share/doc/openssh-10.2p1"
+        "${DESTDIR}/usr/share/doc/openssh-10.6p2"
 
     # Install InterGenOS sshd systemd unit
     install -v -Dm644 /mnt/intergenos/config/systemd/sshd.service \

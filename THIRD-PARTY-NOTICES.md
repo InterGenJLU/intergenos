@@ -1762,7 +1762,7 @@ PKCS#11 modules and tools for smart cards (PIV/PKCS#15), patched for NK1 RSA-409
 - License: `LGPL-2.1-or-later`
 - Homepage: https://github.com/OpenSC/OpenSC
 
-### openssh (10.2p1)
+### openssh (10.6p2)
 
 Secure Shell client and server
 

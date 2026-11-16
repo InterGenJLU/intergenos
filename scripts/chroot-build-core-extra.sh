@@ -607,8 +607,8 @@ run_package "shadow-pam" "shadow-pam" "4.19.3" \
 
 # --- Group C2: OpenSSH (requires linux-pam + shadow-pam) ---
 
-run_package "openssh" "openssh" "10.2p1" \
-    "openssh-10.2p1.tar.gz" \
+run_package "openssh" "openssh" "10.6p2" \
+    "openssh-10.6p2.tar.gz" \
     "Secure Shell client and server"
 
 # --- Group D: glib2 bootstrap (Void Linux approach) ---
