@@ -4507,7 +4507,7 @@ GL Vendor-Neutral Dispatch library — runtime GLX/EGL/OpenGL/GLES vendor dispat
 - License: `MIT`
 - Homepage: https://gitlab.freedesktop.org/glvnd/libglvnd
 
-### libgphoto2 (2.5.33)
+### libgphoto2 (2.5.34)
 
 Digital camera access library
 
