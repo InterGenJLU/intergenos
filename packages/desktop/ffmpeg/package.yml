@@ -75,6 +75,8 @@ patches:
     sha256: 58bae180404425680faebb43d540df2fc4a3f95dac7eb012352f1d6ee8179401
   - file: ffmpeg-8.0.3-26c298098029.patch  # upstream 26c2980980295e5516f308c5a2792d2a72e43eae
     sha256: e458487fc58ce5a67a4222470da6ca687d8982d8a12e951f49be66317f5ea668
+  - file: ffmpeg-8.0.3-b5ebb0d7a6da.patch  # upstream b5ebb0d7a6da48cfa7d6eaef3fe27b2a8be144fd
+    sha256: c72f0877556bf62b341e4227e861b120445ac00235690195fd72c4281aa5652f
 dependencies:
   build:
   - freetype2
