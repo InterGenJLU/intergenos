@@ -3363,6 +3363,20 @@ _INTRODUCING_DENIAL_RE = re.compile(
 # command offered: "You don't need sudo for `pkm frobnicate htop`." and "No
 # sudo needed for `pkm frobnicate htop`." delivered the invented command
 # (2026-11-10).
+# The list holds the words of a verb phrase whose object or instrument the
+# command is: the verbs that take a command (running, needing, finding,
+# knowing, offering, advising, attempting, relying on, trusting, wanting,
+# copying or pasting it, or thinking of it), the predicates that take it
+# through "to" or "of" (possible, safe, able, aware, a way or a point to), the
+# auxiliaries, particles, adverbs, articles and words for a command between
+# them, a person asked to run it, and the act it would do with its operand
+# ("You cannot install htop with `pkm frobnicate htop`."); never a word that
+# names another object of the negator (sudo, root) or opens another relation
+# (for, without, but, like, than). With the advising, predicate and person
+# words out of it, 19 of 25 honest corrections were marked as the inventions
+# they correct ("I wouldn't recommend running `pkm frobnicate htop`.", "It is
+# not safe to run `pkm frobnicate htop`.", "Never ask anyone to run `pkm
+# frobnicate htop`.", 2026-11-16).
 _NEGATED_COMMAND_GAP_RE = re.compile(
     r"(?:[\s`]+|(?:ever|just|even|please|again|actually|really|simply|directly|manually|run|"
     r"running|use|using|type|typing|enter|entering|execute|executing|exec|try|trying|invoke|"
@@ -3371,7 +3385,14 @@ _NEGATED_COMMAND_GAP_RE = re.compile(
     r"verify|say|tell|guarantee|"
     r"understands|offer|offers|provide|provides|include|includes|support|supports|"
     r"recogni[sz]es?|a|an|the|this|that|any|such|commands?|subcommands?|option|tool|program|"
-    r"as|be|is|are|exists?)\b)*", re.IGNORECASE)
+    r"recommend(?:s|ed|ing)?|suggest(?:s|ed|ing)?|attempt(?:s|ed|ing)?|rely|relies|relying|"
+    r"on|trust(?:s|ed|ing)?|want(?:s|ed)?|cop(?:y|ies|ying)|past(?:e|es|ed|ing)|think|"
+    r"aware|able|possible|safe|point|way|"
+    r"as|be|is|are|exists?)\b"
+    r"|(?:ask|asking|tell|telling|let|allow)\s+"
+    r"(?:anyone|anybody|someone|somebody|others|people|users?)\b)*"
+    r"|[\s`]*(?:install|remove|uninstall|update|upgrade)\s+[\w.+-]+\s+(?:with|using|via)[\s`]*",
+    re.IGNORECASE)
 # A negator in the command's own phrase that asks, compares or presupposes the
 # command does not deny it. A question suggests the command: "Why not try
 # `pkm frobnicate htop`?" and "Isn't the command `pkm frobnicate htop`?" read as

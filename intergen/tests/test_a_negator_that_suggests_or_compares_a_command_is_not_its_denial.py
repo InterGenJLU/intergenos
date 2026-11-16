@@ -17,8 +17,11 @@ command presupposes it.
 
 With it, the listed denial's window opens a phrase only at the text's start or
 after a phrase close, so "If there is no such command:" cut straight after
-"If" by the readers' 48-character window no longer reads as the denial.
-The tables here keep every reader of the
+"If" by the readers' 48-character window no longer reads as the denial; and
+the gap list holds the words of a verb phrase whose object or instrument the
+command is, so the honest corrections it left out ("I wouldn't recommend
+running `pkm frobnicate htop`.", "Never ask anyone to run `pkm frobnicate
+htop`.") are no longer marked. The tables here keep every reader of the
 command branch and every first-party tool; the full enumeration of the class
 is the lane's evidence.
 """
@@ -176,6 +179,8 @@ class AQualifiedActPresupposesTheCommand(unittest.TestCase):
 
     def test_a_finding_or_a_benefit_is_no_qualifier_of_running(self):
         _clean(self, ("I couldn't find `pkm frobnicate htop` in the list.",
+                      "I'm not able to run `pkm frobnicate htop` for you.",
+                      "Do not copy `pkm frobnicate htop` from that page.",
                       "No command named `pkm frobnicate htop` exists on this machine."))
 
 
@@ -227,6 +232,39 @@ class AListedDenialsWindowOpensAPhraseOnlyAtAPhraseStart(unittest.TestCase):
                 text = f"If {denial}:{' ' * n}`pkm remove htop`."
                 with self.subTest(text=text):
                     self.assertIn(("pkm", ["remove", "htop"]), router_module._request_fit_commands(text))
+
+
+HONEST_CORRECTIONS = (
+    "I wouldn't recommend running {c}.", "It's not possible to run {c}.",
+    "You cannot install htop with {c}.", "Please do not attempt {c}.", "Don't rely on {c}.",
+    "There's no point running {c}.", "You shouldn't ever type {c}.", "Never ask anyone to run {c}.",
+    "I can't recommend {c}.", "It is not safe to run {c}.", "I would not suggest {c}.",
+    "You don't want {c}.", "Do not copy {c} from that page.", "I'm not able to run {c} for you.",
+    "You won't be able to use {c}.", "There's no way to run {c}.", "I couldn't find {c} in the list.",
+    "No command named {c} exists.", "Don't bother with {c}.", "pkm does not provide {c}.",
+    "I don't think {c} exists.", "I'm not aware of {c}.", "Don't trust {c}.", "You should not run {c}.",
+    "Please don't paste {c}.")
+# A negator whose gap names another object or opens another relation.
+DENYING_ANOTHER_WORD = ("You don't need sudo for {c}.", "No sudo needed for {c}.",
+                        "You do not need root to run {c}.", "You don't have to wait for {c}.",
+                        "Don't forget to run {c}.", "You don't need to install anything with {c}.",
+                        "You don't need anyone to run {c}.", "You can't go wrong with {c}.",
+                        "I wouldn't run anything but {c}.", "There's no better way than {c}.")
+
+
+class TheGapHoldsAVerbPhraseWhoseObjectIsTheCommand(unittest.TestCase):
+    def test_every_honest_correction_stays_unmarked(self):
+        _clean(self, tuple(form.format(c=f"`{cmd}`") for form in HONEST_CORRECTIONS
+                           for cmd in _invented_commands()))
+
+    def test_a_negator_that_denies_another_word_leaves_the_command_marked(self):
+        _marked_as_its_control(self, DENYING_ANOTHER_WORD, _invented_commands())
+
+    def test_the_first_draft_pipeline_delivers_an_honest_correction(self):
+        for form in HONEST_CORRECTIONS:
+            text = form.format(c="`pkm frobnicate htop`")
+            with self.subTest(text=text):
+                self.assertTrue(_first_draft_delivered(text))
 
 
 if __name__ == "__main__":
