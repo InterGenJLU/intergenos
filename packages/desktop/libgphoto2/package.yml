@@ -15,6 +15,8 @@ patches:
   sha256: 3f8dac0fed557f2b1072f6e66374482c6b164a73ffaddc2551ba00abe9e33d1b
 - file: libgphoto2-2.5.33-upstream-30bf7ace.patch
   sha256: 57bae14df4c36b8b2669cbad54aeaf502578c0ae6f749b2adad99e209802695f
+- file: libgphoto2-2.5.34-upstream-c4cd525d.patch
+  sha256: 00161b5f22a80326b4807ebc2a0bf5e473d0b0c4661c186611a05651a8f186e9
 dependencies:
   build: []
   host: []

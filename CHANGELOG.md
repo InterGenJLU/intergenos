@@ -22,6 +22,7 @@ landed is in the repository README, not here.
 
 ### Security
 
+- Apply the upstream libgphoto2 Sierra patch for GHSA-4f44-frcc-8824.
 - Update libgphoto2 to 2.5.34 for CVE-2026-40333, CVE-2026-40334, CVE-2026-40335, CVE-2026-40336, CVE-2026-40338, CVE-2026-40339, CVE-2026-40340 and CVE-2026-40341; retain the two upstream jl2005c patches.
 - Align the GStreamer core and plugin set to 1.28.9 for CVE-2026-125707, CVE-2026-125712, CVE-2026-119610 and CVE-2026-121629. Refresh the GTK4 plugin vendor archive from its upstream lockfile while preserving the selected features.
 - Update Pillow to 13.0.0 for CVE-2026-96639. Correct the pre-existing medium-severity depth-width failure in both diffusers helper branches and infer the six-channel image mode. The helper correction follows open upstream change #14225 at 8b98c66ee20f0fe3dc6e4d7d6a48af7441277e79; it is not an upstream release.
