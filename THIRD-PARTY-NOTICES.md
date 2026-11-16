@@ -3011,7 +3011,7 @@ Fraunhofer FDK AAC codec
 - License: `FDK-AAC`
 - Homepage: https://sourceforge.net/projects/opencore-amr/
 
-### ffmpeg (8.0.1)
+### ffmpeg (8.0.3)
 
 Complete multimedia framework — redistributable build (no nonfree codecs); use ffmpeg-nonfree for opt-in FDK-AAC
 
