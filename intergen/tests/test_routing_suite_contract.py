@@ -39,6 +39,17 @@ def test_every_named_source_is_one_the_router_records(contract, field):
         assert not unknown, f"class {row.class_id} {field}: {sorted(unknown)} not in router.py"
 
 
+def test_a_source_recorded_with_the_turns_own_start_time_is_read():
+    """A step of the ladder records with the start time it reads from the turn (turn.t0): the source such a record
+    names is one the router records, like one written with a local t0. A name that is only someone's argument is
+    not read."""
+    text = ('self._record(result, t0, "one")\n'
+            'self._record(result, turn.t0, "two")\n'
+            'self._record(result, other.t0, "three")\n'
+            'self._note(result, turn.t0, "four")\n')
+    assert router_sources(text) == {"one", "two"}
+
+
 @pytest.mark.parametrize("field", ["allowed_stages", "forbidden_stages"])
 def test_every_named_stage_is_one_the_ladder_records(contract, field):
     known = router_stages()

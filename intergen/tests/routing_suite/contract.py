@@ -98,7 +98,8 @@ def load_contract(path: Path = CONTRACT_TSV) -> dict[int, ClassContract]:
 
 
 _SOURCE_RE = re.compile(r'source="([a-z_0-9]+)"')
-_RECORD_RE = re.compile(r'_record\([^,()]+,\s*t0,\s*"([a-z_0-9]+)"')
+# a record names its source after the turn's start time, which a step of the ladder reads from the turn (turn.t0)
+_RECORD_RE = re.compile(r'_record\([^,()]+,\s*(?:turn\.)?t0,\s*"([a-z_0-9]+)"')
 _STAGE_RE = re.compile(r'_stage\(\s*"([a-z_0-9]+)"')
 _INTENT_RE = re.compile(r'register_[a-z_]+\(\s*"([a-z_0-9]+)"')
 _TOOL_CLASS_RE = re.compile(r"^class \w+\(BaseTool\)", re.M)
