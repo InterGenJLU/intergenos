@@ -91,3 +91,21 @@ class AnAnalyzePathReachesTheAnalyzeToolAsTyped(_TypedOperandCase):
     def test_with_no_text_as_typed_the_analysis_is_refused(self):
         self._refused_with_no_text_as_typed("analyze_file", 'analyze "/srv/x y"')
 
+
+
+class AnApplicationNameReachesTheOpenToolAsTyped(_TypedOperandCase):
+    # The keyword stage claims a launch only for an application it knows; the
+    # embedding stage stands in for the rest, and hands the name it reads.
+    def _opens(self, ask, name):
+        instance = self._router()
+        self._stand_in_the_embedding_stage(instance, "open_application")
+        self._turn(instance, ask)
+        self.assertEqual(self.dispatched, [("open_application", {"name": name})])
+
+    def test_a_name_is_handed_as_typed(self):
+        for name in ("memroy", "dont", "Whats", '"x   y"', "'x\ty'", '"x memroy y"', '"x\ny"'):
+            with self.subTest(name=name):
+                self._opens("open " + name, name)
+
+    def test_with_no_text_as_typed_the_launch_is_refused(self):
+        self._refused_with_no_text_as_typed("open_application", "open memroy")

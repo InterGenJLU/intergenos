@@ -14234,6 +14234,7 @@ class ConversationRouter(RouterInterface):
     _TYPED_OPERANDS: "dict[str, tuple[tuple[str, ...], tuple[str, ...], str]]" = {
         "read_file": (("path",), (), "path"),
         "analyze_file": (("path",), (), "path"),
+        "open_application": (("name",), (), "application"),
     }
 
     def _typed_arguments(self, tool_name: str, arguments: "dict[str, Any]",
