@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# libde265 1.0.16 — Open source H.265/HEVC video decoder
+# libde265 1.1.3 — Open source H.265/HEVC video decoder
 # BLFS 13.0
 
 configure() {

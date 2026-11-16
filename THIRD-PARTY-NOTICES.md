@@ -4383,7 +4383,7 @@ Library for passing GTK menus over D-Bus — provides the Dbusmenu GObject-Intro
 - License: `GPL-3.0-only AND LGPL-2.1-only AND LGPL-3.0-only`
 - Homepage: https://launchpad.net/libdbusmenu
 
-### libde265 (1.0.16)
+### libde265 (1.1.3)
 
 Open source H.265/HEVC video decoder
 
