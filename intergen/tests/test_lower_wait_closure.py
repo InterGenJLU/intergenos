@@ -280,3 +280,40 @@ def test_progress_frames_continue_while_the_lower_wait_is_owned():
 
     asyncio.run(scenario())
     assert any(frame.get('type') == 'work_under_way' for frame in frames), frames
+
+
+@pytest.mark.parametrize('policy_state', ['loaded', 'absent', 'raise', 'untrusted'])
+def test_policy_load_precedes_the_worker_and_failures_start_nothing(tmp_path, monkeypatch, policy_state):
+    from intergen.tools import write_file
+    owner_id = threading.get_ident()
+    loads, workers = [], []
+
+    def load_policy():
+        loads.append(threading.get_ident())
+        if policy_state == 'raise':
+            raise RuntimeError('owned loader failure')
+        write_file._policy_untrusted = policy_state == 'untrusted'
+        return object() if policy_state == 'loaded' else None
+
+    class Tool(ReadFileTool):
+        def execute(self, arguments):
+            workers.append(threading.get_ident())
+            return ToolResult(call_id='', name=self.name, content='owned value', success=True)
+
+    monkeypatch.setattr(write_file, '_manifest_policy', load_policy)
+    monkeypatch.setattr(write_file, '_policy_untrusted', False)
+    registry = ToolRegistry()
+    registry.register(Tool())
+    call = ToolCall(name='read_file', arguments={'path': str(tmp_path / 'owned')},
+                    call_id='owner-policy', source_of_request=Provenance.USER_DIRECT)
+    with owner(2):
+        result = registry.execute(call, origin=CallOrigin.CODE)
+    assert loads == [owner_id]
+    if policy_state in {'raise', 'untrusted'}:
+        assert not result.success and not result.executed
+        assert result.outcome == 'policy_unavailable'
+        assert result.call_id == call.call_id
+        assert workers == []
+    else:
+        assert result.success
+        assert len(workers) == 1 and workers[0] != owner_id
