@@ -1791,15 +1791,17 @@ class WebServer:
                 {route_future}, timeout=_ROUTE_DEADLINE_TICK_S)
             if done:
                 return route_future.result()
-            if ctx.turn_work is not None and ctx.turn_work.owns_wait_closure():
-                continue
             if ctx.open_gates:
                 continue  # a card is on screen; the person's time is not ours
+            owned_wait = (ctx.turn_work is not None
+                          and ctx.turn_work.owns_wait_closure())
             mark = ctx.turn_work.current() if ctx.turn_work is not None else None
             if mark is not None and mark.bound_s is not None:
                 # The tool's work, within its own limit: not the server's
                 # time. Past that limit it is the tool's failure.
                 if mark.past_its_bound(_WORK_GRACE_S):
+                    if owned_wait:
+                        continue  # the lower wait unwinds its owner before delivery
                     raise _WorkPastItsLimit(mark)
                 now = time.monotonic()
                 if mark is not declared or (
@@ -1814,6 +1816,8 @@ class WebServer:
                 continue
             charged += _ROUTE_DEADLINE_TICK_S
             if charged >= SERVER_ROUTE_DEADLINE_S:
+                if owned_wait:
+                    continue
                 raise TimeoutError(
                     f"routing exceeded {SERVER_ROUTE_DEADLINE_S}s of server "
                     f"working time")

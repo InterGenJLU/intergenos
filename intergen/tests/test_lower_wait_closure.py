@@ -2,6 +2,7 @@
 # Copyright (C) 2026 InterGenJLU
 """Owner closure, late values, resource release, and finite worker occupancy."""
 import ast
+import asyncio
 import contextlib
 import http.server
 import json
@@ -243,3 +244,39 @@ def test_worker_module_has_no_application_state_imports():
 
     assert forbidden('from intergen import router') == {'router'}
     assert forbidden(Path(turn_wait.__file__).read_text()) == set()
+
+
+def test_progress_frames_continue_while_the_lower_wait_is_owned():
+    from intergen.web_server import WebServer, ConnectionContext
+    release, entered = threading.Event(), threading.Event()
+    frames = []
+
+    class Socket:
+        async def send_json(self, frame):
+            frames.append(frame)
+
+    def hold():
+        entered.set()
+        return release.wait(3)
+
+    def operation():
+        with turn_work.under_way('owned read', 1):
+            return turn_wait.run(hold, label='owned read')
+
+    async def scenario():
+        with owner(2) as work:
+            ctx = ConnectionContext(client_id='owned', source_interface='web', ws=Socket())
+            ctx.turn_work = work
+            server = WebServer()
+            worker = asyncio.create_task(asyncio.to_thread(operation))
+            try:
+                while not entered.is_set():
+                    await asyncio.sleep(0.005)
+                asyncio.get_running_loop().call_later(0.2, release.set)
+                assert await server._await_route_within_deadline(ctx, worker, turn_id='owned')
+            finally:
+                release.set()
+                await worker
+
+    asyncio.run(scenario())
+    assert any(frame.get('type') == 'work_under_way' for frame in frames), frames
