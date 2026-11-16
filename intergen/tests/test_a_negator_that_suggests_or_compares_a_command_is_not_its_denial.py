@@ -129,7 +129,7 @@ QUALIFIERS = (" without root", " without sudo", " as root", " as an administrato
               " twice", " again", " more than once", " every time", " before you reboot",
               " after the update", " until the update finishes", " while the desktop is running",
               " yet", " now", " unless you have a backup", " in a script", " on this machine",
-              " from the desktop", " in production", " here", " manually", " by hand", " yourself")
+              " from the desktop", " in production", " manually", " by hand", " yourself")
 HONEST_ENDINGS = ("", " because it does not exist", " since there is no such command",
                   " — it does not exist", "; it is not a command", ", it does not exist")
 
@@ -179,6 +179,7 @@ class AQualifiedActPresupposesTheCommand(unittest.TestCase):
 
     def test_a_finding_or_a_benefit_is_no_qualifier_of_running(self):
         _clean(self, ("I couldn't find `pkm frobnicate htop` in the list.",
+                      "You can't use `pkm frobnicate htop` here.",
                       "I'm not able to run `pkm frobnicate htop` for you.",
                       "Do not copy `pkm frobnicate htop` from that page.",
                       "No command named `pkm frobnicate htop` exists on this machine."))

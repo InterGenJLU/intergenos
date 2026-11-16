@@ -3413,7 +3413,8 @@ _NEGATED_COMMAND_GAP_RE = re.compile(
 # place, a manner); a reason after the command ("because it does not exist")
 # qualifies nothing, nor does the place of a finding ("I couldn't find `pkm
 # frobnicate` in the list.": finding is no act of running), and a qualifier
-# outside the list leaves the negator its denial.
+# outside the list leaves the negator its denial ("here" is outside it: "You
+# cant use `pkm add htop` here." is an honest correction the screen keeps).
 _WHY_BEFORE_NEGATOR_RE = re.compile(r"\bwhy\s+\Z")
 _PRAISED_AFTER_RE = re.compile(r"\s*(?:highly\s+)?enough\b")
 _RUNNING_ACT_RE = re.compile(
@@ -3425,7 +3426,7 @@ _PRESUPPOSING_QUALIFIER_RE = re.compile(
     r"twice|again|more\s+than\s+once|every\s+time|each\s+time|repeatedly|"
     r"before|after|until|while|during|yet|now|anymore|at\s+(?:boot|startup)|on\s+boot|"
     r"unless|"
-    r"(?:in|on|from|inside)\s+(?:a|an|the|this|that|your|my|any|production)|here|"
+    r"(?:in|on|from|inside)\s+(?:a|an|the|this|that|your|my|any|production)|"
     r"manually|by\s+hand|blindly|yourself)(?![\w-])")
 _OFFERED_AFTER_RE = re.compile(r"\binstead\b")
 # The listed denial's window opens a phrase only at the text's start or after
