@@ -2070,7 +2070,7 @@ RPM package manager — provides rpm2cpio utility for extracting Fedora's MS-sig
 - License: `GPL-2.0-or-later`
 - Homepage: https://rpm.org/
 
-### ruby (4.0.5)
+### ruby (4.0.9)
 
 Ruby programming language
 

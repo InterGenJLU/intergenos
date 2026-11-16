@@ -1074,8 +1074,8 @@ run_package "cbindgen" "cbindgen" "0.29.2" \
     "cbindgen-0.29.2.tar.gz" \
     "C bindings generator for Rust"
 
-run_package "ruby" "ruby" "4.0.5" \
-    "ruby-4.0.5.tar.xz" \
+run_package "ruby" "ruby" "4.0.9" \
+    "ruby-4.0.9.tar.xz" \
     "Ruby programming language"
 
 run_package "cython" "cython" "3.2.4" \

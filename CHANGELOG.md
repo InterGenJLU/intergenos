@@ -22,6 +22,7 @@ landed is in the repository README, not here.
 
 ### Security
 
+- Update Ruby to 4.0.9 for CVE-2026-97229.
 - Update OpenSSH to 10.6p2 for CVE-2026-123158.
 - Update Brotli to 1.2.1 and Node.js to 22.23.4 for CVE-2026-111497. Remove the Node.js Python 3.14 patch declaration because the new source includes that change.
 - Update PHP to 8.4.27 for CVE-2026-109618 and CVE-2026-109619.

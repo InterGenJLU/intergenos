@@ -1,5 +1,5 @@
 name: ruby
-version: "4.0.5"
+version: "4.0.9"
 release: 2  # r2: Update to Ruby 4.0.5 for CVE-2026-46727.
 description: Ruby programming language
 license: Ruby
@@ -9,7 +9,7 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://cache.ruby-lang.org/pub/ruby/4.0/ruby-${version}.tar.xz
-  sha256: 5dc5521ea54c726e6cc10b1b5a0f4004b27b482e61c04c99aed79315e30895e5
+  sha256: a8057adb39f51ad6dc3106237504c93dd792bb515837b4fe7817ae21ed7e51f4
 dependencies:
   build:
   - libyaml
