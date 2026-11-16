@@ -1677,11 +1677,15 @@ class WebServer:
                     self._router._append_history(data.get("content", ""), ended.text,
                                                  state=ctx.conversation)
                     self._record_memory_turn(ctx, ended.text, ended.tool_results)
-                    await ctx.ws.send_json({"type": "stream_end", "turn_id": _gturn,
-                                            "full_response": ended.text, "source": reason,
-                                            "used_llm": ctx.turn_used_llm,
-                                            "replaced_streamed_text": True,
-                                            "replacement_reason": "The operation did not finish."})
+                    route_error = getattr(ended, "route_error_code", None)
+                    if route_error is not None:
+                        await ctx.ws.send_json(_make_error(route_error, ended.text))
+                    else:
+                        await ctx.ws.send_json({"type": "stream_end", "turn_id": _gturn,
+                                                "full_response": ended.text, "source": reason,
+                                                "used_llm": ctx.turn_used_llm,
+                                                "replaced_streamed_text": True,
+                                                "replacement_reason": "The operation did not finish."})
                     glass.emit("delivery", reason, detail={"text": ended.text,
                                "iface": "web", "tool_count": len(ended.tool_results)})
                     glass.emit("delivery", "final", detail={"iface": "web",
@@ -2069,6 +2073,13 @@ class WebServer:
             try:
                 result = await self._await_route_within_deadline(
                     ctx, _route_future, turn_id=turn_id, charged=_charged)
+            except WaitEnded as ended:
+                # Keep the route's established error code while its owner
+                # unwinds the lock and the outer surface records the ending.
+                if ended.timed_out:
+                    ended.route_error_code = (
+                        "tool_timeout" if ended.bound_s is not None else "route_timeout")
+                raise
             except _WorkPastItsLimit as past:
                 # The tool's own limit passed with its work unfinished. The
                 # person is told that tool's failure, never that the assistant

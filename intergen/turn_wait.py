@@ -36,12 +36,17 @@ operation. Like task cancellation, this crosses their Exception handlers.
 """
 
     def __init__(self, label: str, *, may_complete: bool = False,
-                 capacity: bool = False, timed_out: bool = False):
+                 capacity: bool = False, timed_out: bool = False,
+                 bound_s: float | None = None):
         self.label = label
         self.capacity = capacity
+        self.timed_out = timed_out
+        self.bound_s = bound_s
         self.tool_results = ()
         self.text = (f"{label} was not started: earlier operations are still finishing."
                      if capacity else
+                     f"{label} did not finish within its own limit of {bound_s:g} seconds, so this turn stopped waiting."
+                     if timed_out and bound_s is not None else
                      f"{label} did not finish within this turn's time limit, so this turn stopped waiting."
                      if timed_out else f"{label} did not finish before this turn was stopped.")
         if may_complete and not capacity:
@@ -121,7 +126,11 @@ def configured() -> bool:
 def _check(work: turn_work.TurnWork, label: str, may_complete: bool) -> None:
     remaining = work.wait_remaining()
     if work._wait_stop.is_set() or remaining is not None and remaining <= 0:
+        mark = work.current()
+        bound_s = (mark.bound_s if mark is not None
+                   and mark.past_its_bound(work._wait_grace_s) else None)
         ended = WaitEnded(label, may_complete=may_complete,
+                          bound_s=bound_s,
                           timed_out=(remaining is not None and remaining <= 0
                                      or getattr(work._wait_stop, "reason", "") == "timeout"))
         work.close_wait(ended.text)
