@@ -99,6 +99,115 @@ _TONE_WITHIN_WORDS = ("the hell", "stupid", "even")
 _TONE_NOT_PART_OF_A_WORD = r"(?<![\w-]){}(?![\w-])"
 _TONE_PART_PUNCT = " \t.!?:;"
 
+# Layer 0's word readings (_normalize_input): a common contraction or a common
+# misspelling of a system term is read as the word it stands for. Kept at module
+# level so the reading of a word and the cut of a typed command from the text as
+# typed (typed_command_spans) read one table.
+_CONTRACTIONS = {
+    "whats": "what's", "hows": "how's", "whos": "who's",
+    "wheres": "where's", "thats": "that's", "dont": "don't",
+    "doesnt": "doesn't", "isnt": "isn't", "cant": "can't",
+    "wont": "won't", "im": "i'm", "ive": "i've",
+    "youre": "you're", "theyre": "they're",
+}
+
+# Common system term misspellings
+_TYPO_FIXES = {
+    "hostnam": "hostname", "hostnme": "hostname",
+    "servce": "service", "serivce": "service", "sevice": "service",
+    "pacakge": "package", "packge": "package", "pakage": "package",
+    "memroy": "memory", "memeory": "memory", "memmory": "memory",
+    "stoarge": "storage", "storge": "storage",
+    "netowrk": "network", "netwrok": "network",
+    "kernal": "kernel", "kernl": "kernel",
+    "direcotry": "directory", "directroy": "directory",
+    "conifg": "config", "confg": "config",
+    "systme": "system", "sytem": "system",
+    "restrat": "restart", "restatr": "restart",
+    "insatll": "install", "isntall": "install",
+    "unisntall": "uninstall",
+    "firwall": "firewall", "firewal": "firewall",
+    # "is ssh runnign?" mis-routed to freeform and the 2B fabricated a
+    # fake systemctl dump; the service-status pattern needs "running".
+    "runnign": "running", "runing": "running", "runing": "running",
+    "runnning": "running", "runnig": "running",
+    "actvie": "active", "actie": "active", "enabld": "enabled",
+}
+
+# The marks a word is read without: a corrected word loses them.
+_WORD_CLOSE = "?!.,;:"
+
+
+def _fixed_word(word: str) -> str:
+    """One whitespace-delimited word as Layer 0 reads it: a contraction or a
+    misspelling in the tables above is its correction, without the marks after
+    it; any other word is itself."""
+    lower = word.lower().rstrip(_WORD_CLOSE)
+    if lower in _CONTRACTIONS:
+        return _CONTRACTIONS[lower]
+    elif lower in _TYPO_FIXES:
+        return _TYPO_FIXES[lower]
+    return word
+
+
+def _only_marks(text: str) -> bool:
+    return not any(char.isalnum() for char in text)
+
+
+def _word_in_typed(typed: str, word: str, *, first: bool, last: bool
+                   ) -> "tuple[int, int] | None":
+    """Where ``word``, one word of a command read from normalized text, lies
+    in ``typed``, the word as the person typed it: (start, end) offsets into
+    it, or None when the typed word is not read as that word.
+
+    The typed word is the word itself; or the word Layer 0 corrected to it,
+    whole, except that a command's last word ends before the marks the
+    correction dropped (the reader never saw them); or, at the command's edge
+    only, the word with marks beside it that a reader strips from a request
+    around its command (a closing "?", a quote or a backtick).
+    """
+    if typed == word:
+        return 0, len(typed)
+    if _fixed_word(typed) == word:
+        return 0, len(typed.rstrip(_WORD_CLOSE)) if last else len(typed)
+    if not (first or last):
+        return None
+    start = typed.find(word) if first else (0 if typed.startswith(word) else -1)
+    while start >= 0:
+        end = start + len(word)
+        if (_only_marks(typed[:start]) and _only_marks(typed[end:])
+                and (last or end == len(typed)) and (first or start == 0)):
+            return start, end
+        start = typed.find(word, start + 1) if first else -1
+    return None
+
+
+def typed_command_spans(command: str, typed: str) -> "frozenset[str]":
+    """Every span of ``typed`` that Layer 0 and the command readers read as
+    ``command``: the command as the person typed it.
+
+    ``command`` is a command a reader cut from normalized text (Layer 0
+    corrects words and collapses whitespace outside a typed command's quoted
+    operands, so an operand can reach the reader altered); ``typed`` is the
+    text before normalization. A span is a run of the typed text's words that
+    are, one for one, the command's words (_word_in_typed), taken from the
+    first word's start to the last word's end, so the whitespace, the case and
+    the spelling between and inside them are the person's. Empty when no run
+    of words is read as the command: it was not cut from this text. More than
+    one span when the text holds the command typed two different ways.
+    """
+    want = re.findall(r"\S+", command or "")
+    words = list(re.finditer(r"\S+", typed or ""))
+    spans = set()
+    for i in range(len(words) - len(want) + 1 if want else 0):
+        cuts = [_word_in_typed(words[i + k].group(0), want[k], first=k == 0,
+                               last=k == len(want) - 1)
+                for k in range(len(want))]
+        if all(cut is not None for cut in cuts):
+            spans.add(typed[words[i].start() + cuts[0][0]:
+                            words[i + len(want) - 1].start() + cuts[-1][1]])
+    return frozenset(spans)
+
 
 class SemanticMatcher(SemanticMatcherInterface):
     """4-layer semantic matching for intent resolution.
@@ -333,48 +442,8 @@ class SemanticMatcher(SemanticMatcherInterface):
         if not q:
             return q
 
-        # Common contractions
-        _CONTRACTIONS = {
-            "whats": "what's", "hows": "how's", "whos": "who's",
-            "wheres": "where's", "thats": "that's", "dont": "don't",
-            "doesnt": "doesn't", "isnt": "isn't", "cant": "can't",
-            "wont": "won't", "im": "i'm", "ive": "i've",
-            "youre": "you're", "theyre": "they're",
-        }
-
-        # Common system term misspellings
-        _TYPO_FIXES = {
-            "hostnam": "hostname", "hostnme": "hostname",
-            "servce": "service", "serivce": "service", "sevice": "service",
-            "pacakge": "package", "packge": "package", "pakage": "package",
-            "memroy": "memory", "memeory": "memory", "memmory": "memory",
-            "stoarge": "storage", "storge": "storage",
-            "netowrk": "network", "netwrok": "network",
-            "kernal": "kernel", "kernl": "kernel",
-            "direcotry": "directory", "directroy": "directory",
-            "conifg": "config", "confg": "config",
-            "systme": "system", "sytem": "system",
-            "restrat": "restart", "restatr": "restart",
-            "insatll": "install", "isntall": "install",
-            "unisntall": "uninstall",
-            "firwall": "firewall", "firewal": "firewall",
-            # "is ssh runnign?" mis-routed to freeform and the 2B fabricated a
-            # fake systemctl dump; the service-status pattern needs "running".
-            "runnign": "running", "runing": "running", "runing": "running",
-            "runnning": "running", "runnig": "running",
-            "actvie": "active", "actie": "active", "enabld": "enabled",
-        }
-
-        def fix_word(match):
-            word = match.group(0)
-            lower = word.lower().rstrip("?!.,;:")
-            if lower in _CONTRACTIONS:
-                return _CONTRACTIONS[lower]
-            elif lower in _TYPO_FIXES:
-                return _TYPO_FIXES[lower]
-            return word
-
-        result = command_frame_sub(re.compile(r"\S+"), fix_word, q)
+        result = command_frame_sub(re.compile(r"\S+"),
+                                   lambda match: _fixed_word(match.group(0)), q)
         result = strip_command_frame(command_frame_sub(re.compile(r"\s+"), " ", result))
         # Strip bounded leading/trailing FILLER so a polite/soft imperative reaches
         # the same ^verb keyword as the bare form: "just remove docker already" ->

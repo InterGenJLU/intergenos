@@ -6189,6 +6189,7 @@ class ConversationRouter(RouterInterface):
         # per THREAD, so it cannot be overwritten by the next turn while this
         # one is still being served (see the property).
         self._turn_forbids_tools = turn_forbids_tools(user_input)
+        self._turn_typed_text = user_input  # as typed: the typed readers' cut, by its property
         # Read from the whole turn: a clause routed later may have lost the
         # words ("… for me") that make the assistant its actor.
         self._turn_asks_what_the_assistant_does = _asks_what_the_assistant_does(
@@ -14161,6 +14162,114 @@ class ConversationRouter(RouterInterface):
 
     # ── Tool execution helpers ──
 
+    # A TYPED COMMAND IS HANDED OVER AS TYPED (2026-11-16). Layer 0
+    # (SemanticMatcher._normalize_input) corrects words and collapses whitespace
+    # in the text every stage reads, protecting a quoted span only after a run
+    # introducer, so "what does echo "x   y" print" reached the builder as
+    # echo "x y" and "run cat memroy" as cat memory. The normalized text serves
+    # matching; the command is cut from the turn's text as typed: a typed reader
+    # of the builder aligns its own clause to that text word for word and reads
+    # the typed clause again (_typed_command), and the hand-over does not run a
+    # typed read that is not the one reading of the text as typed, telling the
+    # person what was read (_not_as_typed). The one read the turn's text does
+    # not hold and that is handed over is a re-entry's: the follow-up reader's
+    # "run <the command shown>" (_command_as_request), handed over as shown.
+
+    @property
+    def _turn_typed_text(self) -> "str | None":
+        """THIS turn's text as typed, before Layer 0: written once at the top
+        of _route_impl beside _turn_forbids_tools, with its lifetime (per
+        thread, rewritten by every turn before any stage reads it), and read
+        only by the typed readers' cut (_typed_command) and the hand-over's
+        check (_not_as_typed). None on a thread that has routed no turn."""
+        local = getattr(self, "_turn_typed", None)
+        return getattr(local, "text", None) if local is not None else None
+
+    @_turn_typed_text.setter
+    def _turn_typed_text(self, text) -> None:
+        local = self._typed_storage()
+        local.text = text if isinstance(text, str) else None
+        local.read = None
+
+    def _typed_storage(self):
+        local = getattr(self, "_turn_typed", None)
+        if local is None:
+            local = self._turn_typed = threading.local()
+        return local
+
+    def _typed_command(self, command: str, clause: str,
+                       reader: "Callable[[str], str | None]") -> str:
+        """THE COMMAND AS TYPED: ``command``, which a typed reader of the
+        builder read from ``clause`` (the builder's normalized text), cut
+        instead from the turn's text as typed. Every run of the typed words
+        that is the clause's words (semantic.typed_command_spans) is read by
+        ``reader``, the same reader; the one reading is the command handed on.
+        A typed clause the reader cannot read as it stands (an output request's
+        frame reads one line, and Layer 0 had made a quoted newline a space) is
+        read by the command's own words within it. What was read and the
+        readings are noted for the hand-over's check."""
+        from intergen.semantic import typed_command_spans
+        typed = self._turn_typed_text
+        readings = set()
+        for span in (typed_command_spans(clause, typed) if typed is not None else ()):
+            read = reader(span)
+            readings.update({read} if read else typed_command_spans(command, span))
+        readings = frozenset(readings)
+        self._typed_storage().read = (readings, command, clause, typed is not None)
+        return next(iter(readings)) if len(readings) == 1 else command
+
+    def _not_as_typed(self, tool_name: str, arguments: "dict[str, Any]"
+                      ) -> "tuple[ToolCall, ToolResult] | None":
+        """THE CHECK AT THE HAND-OVER: a command a typed reader read leaves for
+        the tool only as the one reading of the turn's text as typed. None to
+        hand it over; else the call not made, with its refusal in words that
+        say what was read: no text as typed to read it against, a command that
+        is not that reading, a text that holds it two ways, or a command the
+        text does not hold that is not a re-entry's shown command. A command
+        no typed reader read (the selector's, a fixed probe) is not its own."""
+        local = self._typed_storage()
+        mark, local.read = getattr(local, "read", None), None
+        if mark is None or tool_name != "run_command":
+            return None
+        readings, read, clause, had_text = mark
+        command = str(arguments.get("command") or "")
+        if had_text and readings == {command}:
+            return None
+        history = list(getattr(self._conv, "history", None) or [])
+        shown = {_command_as_request(cmd) for msg in history
+                 for cmd in _commands_shown_in(getattr(msg, "content", "") or "")}
+        lapsed = getattr(self._conv, "last_lapsed_offer", None)
+        if lapsed:
+            shown.add(_command_as_request(lapsed[0]))
+        if had_text and not readings and command == read and clause in shown:
+            return None
+        if not had_text:
+            why = "there was no text as you typed it to check it against"
+        elif len(readings) > 1:
+            why = "your message has it typed more than one way"
+        elif readings:
+            why = f"that is not what you typed (`{next(iter(readings))}`)"
+        else:
+            why = "I could not find it in what you typed"
+        words = (f"I read the command as `{command}`, and {why}. Ask for it "
+                 f"again exactly as you want it run")
+        call = ToolCall(name=tool_name, arguments=dict(arguments),
+                        call_id=uuid.uuid4().hex[:16],
+                        source_of_request=Provenance.USER_DIRECT)
+        # Told as every call refused before it ran is told: in its own words
+        # (the stages' decline, _decline_answer, reads the result's refusal).
+        self._trail_note("dispatch", "rejected", tool=tool_name,
+                         reason="not_as_typed")
+        glass.emit("decision", "dispatch_declined", detail={
+            "tool": tool_name, "reason": "not_as_typed",
+            "path": "code_owned_intent", "command": command,
+            "typed": sorted(readings)})
+        return call, ToolResult(
+            call_id=call.call_id, name=tool_name,
+            content="This command was not run: " + words + ".",
+            success=False, executed=False, outcome="not_as_typed",
+            refusal=words)
+
     def _execute_tool_for_intent(
         self, tool_name: str, user_input: str, *, barrier_read: bool = False,
     ) -> tuple[ToolCall | None, ToolResult | None]:
@@ -14233,9 +14342,14 @@ class ConversationRouter(RouterInterface):
         if tool is None:
             return None, None
 
+        self._typed_storage().read = None
         arguments = self._extract_arguments(tool_name, user_input)
         if arguments is None:
             return None, None
+        # A typed command leaves only as typed (the note above _turn_typed_text).
+        refused = self._not_as_typed(tool_name, arguments)
+        if refused is not None:
+            return refused
         # P1/P2 keyword/semantic match paths are direct-user-intent
         # dispatches: the user typed a phrase that matched a tool's
         # keyword or semantic pattern, so source_of_request is
@@ -14388,6 +14502,43 @@ class ConversationRouter(RouterInterface):
             return None
         return self._build_arguments(tool_name, user_input)
 
+    @staticmethod
+    def _typed_run_read(text: str) -> "str | None":
+        """The command a request to run names in its own words ("run ls -la",
+        "execute ...", "shell ...", "$ ..."), or None: run_command's typed
+        reader, read over the builder's text and again over the typed clause
+        (_typed_command)."""
+        text = strip_command_frame(_without_courtesy(text))
+        # The command is what the verb is followed by, without the courtesy
+        # that closes the sentence: "run ls -la for me" handed ls "for" and
+        # "me" as two more arguments (measured 2026-10-29). A shell prompt's
+        # "$ " leads a command the same way.
+        raw_match = re.match(
+            r"^(?:run|execute|shell|\$)\s+(.+)", text, re.IGNORECASE | re.DOTALL
+        )
+        if raw_match:
+            # This reader owns every typed command's extent, including
+            # quoted operands whose words describe its own reading.
+            # The sentence's splitting decision stays independent.
+            rest = command_before_purpose(raw_match.group(1))
+            # Only dispatch the remainder when it actually looks like a command.
+            # "run the disk check" / "run my backup" are natural-language
+            # DESCRIPTIONS — dispatching the literal text yields a nonsense
+            # command ("the disk check" -> unknown -> CONFIRM, then fails). When
+            # the first token is an English determiner there is no grounded
+            # command, so fall through to None -> a freeform clarify (ask what to
+            # run) rather than dispatch garbage under the lockdown.
+            first = rest.split(maxsplit=1)[0].lower() if rest else ""
+            if first and first not in _RUN_DESCRIPTION_LEADERS:
+                return rest
+        return None
+
+    @staticmethod
+    def _typed_kill_read(text: str) -> "str | None":
+        """"kill 4242" as typed: the kill pattern's own command, or None."""
+        text = strip_command_frame(_without_courtesy(text))
+        return text if re.match(r"^kill\s+\S", text, re.IGNORECASE) else None
+
     def _build_arguments(self, tool_name: str,
                            user_input: str) -> dict[str, Any] | None:
         """Extract tool arguments from user input.
@@ -14417,32 +14568,23 @@ class ConversationRouter(RouterInterface):
             # is a copy, NOT a write_file (which would write the literal words "the
             # contents of SRC"). Falls through to a clarify when SRC/DST are not clean
             # paths (e.g. "the contents of the log into ..."), never guessing a copy.
+            # A TYPED COMMAND IS CUT FROM THE TEXT AS TYPED (_typed_command):
+            # each typed reader below is read again over the turn's own words.
+            def as_read(typed: str) -> str:
+                return (matcher.base_form(typed, tool_name)
+                        if isinstance(matcher, SemanticMatcher) else typed)
+
             cp = self._extract_copy_command(user_input)
             if cp:
-                return {"command": cp}
+                return {"command": self._typed_command(
+                    cp, request_text,
+                    lambda typed: self._extract_copy_command(as_read(typed)))}
             text = strip_command_frame(_without_courtesy(user_input))
-            # The command is what the verb is followed by, without the courtesy
-            # that closes the sentence: "run ls -la for me" handed ls "for" and
-            # "me" as two more arguments (measured 2026-10-29). A shell prompt's
-            # "$ " leads a command the same way.
-            raw_match = re.match(
-                r"^(?:run|execute|shell|\$)\s+(.+)", text, re.IGNORECASE | re.DOTALL
-            )
-            if raw_match:
-                # This reader owns every typed command's extent, including
-                # quoted operands whose words describe its own reading.
-                # The sentence's splitting decision stays independent.
-                rest = command_before_purpose(raw_match.group(1))
-                # Only dispatch the remainder when it actually looks like a command.
-                # "run the disk check" / "run my backup" are natural-language
-                # DESCRIPTIONS — dispatching the literal text yields a nonsense
-                # command ("the disk check" -> unknown -> CONFIRM, then fails). When
-                # the first token is an English determiner there is no grounded
-                # command, so fall through to None -> a freeform clarify (ask what to
-                # run) rather than dispatch garbage under the lockdown.
-                first = rest.split(maxsplit=1)[0].lower() if rest else ""
-                if first and first not in _RUN_DESCRIPTION_LEADERS:
-                    return {"command": rest}
+            rest = self._typed_run_read(user_input)
+            if rest is not None:
+                return {"command": self._typed_command(
+                    rest, request_text,
+                    lambda typed: self._typed_run_read(as_read(typed)))}
             # Expand bare fragments first so the command selector sees the same
             # form the intent layer matched on. "disk"/"os" reach run_command via
             # _match_keywords' fragment expansion, but _QUERY_MAP keys on phrases
@@ -14460,7 +14602,9 @@ class ConversationRouter(RouterInterface):
                 return {"command": bare}
             # "kill 4242" is itself the command its keyword pattern claims.
             if re.match(r"^kill\s+\S", text, re.IGNORECASE):
-                return {"command": text}
+                return {"command": self._typed_command(
+                    text, request_text,
+                    lambda typed: self._typed_kill_read(as_read(typed)))}
             return None
         if tool_name == "read_file":
             # {path} — the path the request names, where the keyword grammar
