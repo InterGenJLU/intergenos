@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""An operand typed for a tool reaches the tool as typed, on every request
+frame its keyword grammar reads and on the embedding stage: Layer 0's
+corrections serve matching only.
+
+Layer 0 (SemanticMatcher._normalize_input) corrects words and collapses
+whitespace in the text every stage reads, so the operand a tool's builder cut
+from it reached the tool altered: "read "/srv/x   y"" was handed /srv/x y. The
+builder now builds the call again from the turn's text as typed, and a call
+that is not the one reading of that text is not made: the person is told what
+was read.
+"""
+from types import SimpleNamespace
+
+from intergen.router import RouteResult
+from intergen.tests.test_a_typed_command_reaches_the_run_grammar import TypedCommandCase
+
+# What Layer 0 changes in an operand: blanks collapsed, a tab and a newline
+# made a blank, a misspelling corrected, a contraction restored, a word's case.
+CONTENTS = ("x   y", "x\ty", "x memroy y", "x dont y", "x\ny", "x Whats Y")
+
+
+class _TypedOperandCase(TypedCommandCase):
+    def _stand_in_the_embedding_stage(self, instance, tool):
+        instance._try_keyword_match = lambda *a, **k: RouteResult(handled=False)
+        instance._semantic._match_embeddings = lambda q: SimpleNamespace(
+            intent_id=tool, tool_name=tool, score=0.99)
+
+    def _dispatches(self, tool, ask, expected):
+        """``ask`` dispatches ``expected`` on the keyword stage and on the
+        embedding stage alike."""
+        for path in ("keyword", "semantic"):
+            with self.subTest(ask=ask, path=path):
+                instance = self._router()
+                if path == "semantic":
+                    self._stand_in_the_embedding_stage(instance, tool)
+                self._turn(instance, ask)
+                self.assertEqual(self.dispatched, expected)
+
+    def _refused_with_no_text_as_typed(self, tool, clause):
+        """A stage called on a router that routed no turn has no text as typed
+        to read the operand against: the call is not made, and the refusal
+        says so."""
+        instance = self._router()
+        call, result = instance._execute_tool_for_intent(tool, clause)
+        self.assertEqual(self.dispatched, [])
+        self.assertEqual(call.name, tool)
+        self.assertEqual(result.outcome, "not_as_typed")
+        self.assertFalse(result.executed)
+        self.assertIn("there was no text as you typed it to check it against",
+                      result.refusal)
+
+
+class AReadPathReachesTheReadToolAsTyped(_TypedOperandCase):
+    FORMS = ("read {o}", "what is in {o}", "show me the contents of {o}")
+
+    def test_a_quoted_path_is_handed_as_typed(self):
+        for form in self.FORMS:
+            for content in CONTENTS:
+                for quote in ('"', "'"):
+                    path = "/srv/" + content
+                    self._dispatches("read_file", form.format(o=quote + path + quote),
+                                     [("read_file", {"path": path})])
+
+    def test_a_path_with_no_quotes_is_handed_as_typed(self):
+        for form in self.FORMS:
+            for word in ("memroy", "dont", "Whats"):
+                path = "/srv/" + word
+                self._dispatches("read_file", form.format(o=path),
+                                 [("read_file", {"path": path})])
+
+    def test_with_no_text_as_typed_the_read_is_refused(self):
+        self._refused_with_no_text_as_typed("read_file", 'read "/srv/x y"')

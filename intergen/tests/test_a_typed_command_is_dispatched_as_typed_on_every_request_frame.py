@@ -171,7 +171,8 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
                     if isinstance(inner, ast.Attribute) and inner.attr == "_turn_typed_text":
                         kind = "write" if isinstance(inner.ctx, ast.Store) else "read"
                         uses.setdefault(node.name, set()).add(kind)
-        self.assertEqual(uses, {"_route_impl": {"write"}, "_typed_command": {"read"}})
+        self.assertEqual(uses, {"_route_impl": {"write"}, "_typed_command": {"read"},
+                                "_typed_arguments": {"read"}})
 
     def test_layer_0_is_read_word_for_word_by_the_cut(self):
         # Every text Layer 0 normalizes is found again in the text as typed:

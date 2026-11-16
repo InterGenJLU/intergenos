@@ -14218,6 +14218,143 @@ class ConversationRouter(RouterInterface):
         self._typed_storage().read = (readings, command, clause, typed is not None)
         return next(iter(readings)) if len(readings) == 1 else command
 
+    # A TYPED OPERAND IS HANDED OVER AS TYPED, ON EVERY TOOL (2026-11-16). The
+    # tools below take an operand the person typed, and their builders cut it
+    # from the builder's text, which Layer 0 has corrected: "read "/srv/a   b""
+    # was handed /srv/a b. The builder builds the call again from every run of
+    # the turn's typed words that is the clause's words
+    # (semantic.typed_command_spans); the one reading of the keys below is
+    # handed on, and the hand-over's check (_not_as_typed) makes no call that
+    # is not that reading, telling the person what was read. The normalized
+    # text keeps serving matching. run_command's typed readers cut its command
+    # themselves (_typed_command).
+    #
+    # tool -> (the keys that carry what the person typed, the keys of the act
+    # the typed reading decides with them, what the refusal calls it)
+    _TYPED_OPERANDS: "dict[str, tuple[tuple[str, ...], tuple[str, ...], str]]" = {
+        "read_file": (("path",), (), "path"),
+    }
+
+    def _typed_arguments(self, tool_name: str, arguments: "dict[str, Any]",
+                         clause: str,
+                         build: "Callable[[str], dict[str, Any] | None]"
+                         ) -> "dict[str, Any]":
+        """THE OPERAND AS TYPED: ``arguments``, which the tool's builder built
+        from ``clause`` (the builder's normalized text), built again by
+        ``build``, the same builder, from every run of the turn's text as typed
+        that is the clause's words. A typed clause the builder cannot read as
+        it stands, or reads as another operand than the one it read from the
+        clause (Layer 0 corrected a word it reads by, its verb among them, or
+        made a quoted newline a blank its grammar reads across), is read by
+        each operand's own words within it, the act as built. The one reading
+        is handed on; what was read and the readings are noted for the
+        hand-over's check, as _typed_command notes a command."""
+        from itertools import product
+
+        from intergen.semantic import typed_command_spans
+        operands, acts, _ = self._TYPED_OPERANDS[tool_name]
+        keys = acts + operands
+        built = tuple(arguments.get(key) for key in keys)
+        typed = self._turn_typed_text
+        gap = self._referent_gap
+        readings = set()
+        def kept(reading, same) -> bool:
+            """Every operand read from the clause is read from the typed
+            clause too; with ``same``, word for word as Layer 0 reads it."""
+            return all(
+                not (isinstance(old, str) and old)
+                or (isinstance(new, str) and bool(new)
+                    and (not same
+                         or typed_command_spans(old, new) == frozenset({new})))
+                for key, old, new in zip(keys, built, reading) if key in operands)
+
+        for span in (typed_command_spans(clause, typed) if typed is not None else ()):
+            again = build(span)
+            reading = None if again is None else tuple(again.get(key) for key in keys)
+            if reading is not None and kept(reading, same=True):
+                readings.add(reading)
+                continue
+            aligned = set(product(*(
+                typed_command_spans(value, span)
+                if key in operands and isinstance(value, str) and value
+                else (value,) for key, value in zip(keys, built))))
+            if aligned:
+                readings.update(aligned)
+            elif reading is not None and kept(reading, same=False):
+                # Layer 0 changed the operand's own extent (a contraction it
+                # restored closed the quote, so the clause's operand stops
+                # short) and the clause's operand is not in the typed clause:
+                # the builder's reading of the typed clause is the one there is.
+                readings.add(reading)
+        # The typed reads are reads only: what the builder noted of its own
+        # read (a referent that named nothing) stays the normalized text's.
+        self._referent_gap = gap
+        readings = frozenset(readings)
+        self._typed_storage().read = {
+            "tool": tool_name, "readings": readings, "clause": clause,
+            "had_text": typed is not None}
+        if len(readings) != 1:
+            return arguments
+        handed = dict(arguments)
+        for key, value in zip(keys, next(iter(readings))):
+            if value is None:
+                handed.pop(key, None)
+            else:
+                handed[key] = value
+        return handed
+
+    def _operand_not_as_typed(self, tool_name: str,
+                              arguments: "dict[str, Any]",
+                              mark: "dict[str, Any] | None"
+                              ) -> "tuple[ToolCall, ToolResult] | None":
+        """THE CHECK AT THE HAND-OVER for a tool that takes what the person
+        typed (_TYPED_OPERANDS): the call leaves only as the one reading of the
+        turn's text as typed (_typed_arguments). None to hand it over; else the
+        call not made, with its refusal in words that say what was read: no
+        text as typed to read it against, an operand that is not that reading,
+        a text that holds it two ways, an operand the text does not hold, or a
+        call this tool's builder did not read."""
+        operands, acts, noun = self._TYPED_OPERANDS[tool_name]
+        keys = acts + operands
+        handed = tuple(arguments.get(key) for key in keys)
+        if (mark is not None and mark["tool"] == tool_name and mark["had_text"]
+                and mark["readings"] == frozenset({handed})):
+            return None
+
+        def shown(values) -> str:
+            return " ".join(str(value) for key, value in zip(keys, values)
+                            if key in operands and value not in (None, ""))
+
+        if mark is None or mark["tool"] != tool_name:
+            why = "I could not check it against what you typed"
+        elif not mark["had_text"]:
+            why = "there was no text as you typed it to check it against"
+        elif len(mark["readings"]) > 1:
+            why = "your message has it typed more than one way"
+        elif mark["readings"]:
+            why = f"that is not what you typed (`{shown(next(iter(mark['readings'])))}`)"
+        else:
+            why = "I could not find it in what you typed"
+        words = (f"I read the {noun} as `{shown(handed)}`, and {why}. Ask for "
+                 f"it again exactly as you want it")
+        call = ToolCall(name=tool_name, arguments=dict(arguments),
+                        call_id=uuid.uuid4().hex[:16],
+                        source_of_request=Provenance.USER_DIRECT)
+        # Told as every call refused before it ran is told: in its own words
+        # (the stages' decline, _decline_answer, reads the result's refusal).
+        self._trail_note("dispatch", "rejected", tool=tool_name,
+                         reason="not_as_typed")
+        glass.emit("decision", "dispatch_declined", detail={
+            "tool": tool_name, "reason": "not_as_typed",
+            "path": "code_owned_intent", "operand": shown(handed),
+            "typed": sorted(shown(reading) for reading in
+                            (mark or {}).get("readings", ()))})
+        return call, ToolResult(
+            call_id=call.call_id, name=tool_name,
+            content="This was not done: " + words + ".",
+            success=False, executed=False, outcome="not_as_typed",
+            refusal=words)
+
     def _not_as_typed(self, tool_name: str, arguments: "dict[str, Any]"
                       ) -> "tuple[ToolCall, ToolResult] | None":
         """THE CHECK AT THE HAND-OVER: a command a typed reader read leaves for
@@ -14229,7 +14366,10 @@ class ConversationRouter(RouterInterface):
         no typed reader read (the selector's, a fixed probe) is not its own."""
         local = self._typed_storage()
         mark, local.read = getattr(local, "read", None), None
-        if mark is None or tool_name != "run_command":
+        if tool_name in self._TYPED_OPERANDS:
+            return self._operand_not_as_typed(
+                tool_name, arguments, mark if isinstance(mark, dict) else None)
+        if not isinstance(mark, tuple) or tool_name != "run_command":
             return None
         readings, read, clause, had_text = mark
         command = str(arguments.get("command") or "")
@@ -14551,7 +14691,21 @@ class ConversationRouter(RouterInterface):
         to nothing has a known, code-owned answer (ask which one), while other
         indeterminate cases do not. `_referent_gap` carries that distinction to
         the caller and is cleared here so it can never describe a previous call.
+
+        A tool that takes what the person typed (_TYPED_OPERANDS) has its
+        operand cut from the turn's text as typed (_typed_arguments).
         """
+        arguments = self._built_arguments(tool_name, user_input)
+        if arguments is not None and tool_name in self._TYPED_OPERANDS:
+            arguments = self._typed_arguments(
+                tool_name, arguments, user_input,
+                lambda typed: self._built_arguments(tool_name, typed))
+        return arguments
+
+    def _built_arguments(self, tool_name: str,
+                         user_input: str) -> dict[str, Any] | None:
+        """The arguments the tool's own builder reads from ``user_input``
+        (_build_arguments)."""
         self._referent_gap = ""
         request_text = user_input
         # A leading -ing form that the tool's own keyword table lists is read

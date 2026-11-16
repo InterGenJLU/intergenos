@@ -185,6 +185,7 @@ def test_the_summary_request_keeps_its_task_for_synthesis(stage):
         return screen(draft, messages, **kwargs)
     router._screen_model_answer = recording_screen
     normalized = router._semantic._normalize_input(text)
+    router._turn_typed_text = text  # the turn's text as typed, as a routed turn holds it
     router._try_keyword_match(normalized)
     assert len(received) == 1
     assert "summarize the install notes" in received[0]

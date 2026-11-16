@@ -253,7 +253,7 @@ class OneConsentRecordTests(unittest.TestCase):
 
         router._tools = _Registry()
         router._review_callback = None
-        router._extract_arguments = lambda *a, **k: {"path": "/etc/os-release"}
+        router._turn_typed_text = "read /etc/os-release"  # the turn's text as typed, as a routed turn holds it
         router._execute_tool_for_intent("read_file", "read /etc/os-release")
         return captured
 
