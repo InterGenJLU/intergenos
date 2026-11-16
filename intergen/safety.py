@@ -3429,6 +3429,30 @@ _PRESUPPOSING_QUALIFIER_RE = re.compile(
     r"(?:in|on|from|inside)\s+(?:a|an|the|this|that|your|my|any|production)|"
     r"manually|by\s+hand|blindly|yourself)(?![\w-])")
 _OFFERED_AFTER_RE = re.compile(r"\binstead\b")
+# On a code span the command's extent is exact, so the closed list turns over
+# there: a negated act of running the command presupposes it when any word
+# follows the span in its own phrase, unless those words are honest endings of
+# this CLOSED list: "for you", "at all" or "here", then a clause opened by
+# "because" or "since", by "as" with its own subject and verb, or by "or",
+# "and" or "but" with another command. Read by the list of qualifiers alone, a
+# qualifier outside it ("Don't run `pkm frobnicate htop` carelessly.", "... over
+# ssh.", "... to fix this.") left the negator its denial, and the invented
+# command was delivered under a clean verdict (16,146 of 17,624 rows of twelve
+# qualifiers outside the list, 2026-11-16). The span's phrase ends at a sentence
+# end that stands before a closing quotation mark or bracket ('He wrote "Don't
+# run `pkm add htop`." in the notes.'). A command outside a span has no exact
+# extent, its operands and the words after them alike, so the list of
+# qualifiers above still reads it.
+_HONEST_ENDING_RE = re.compile(
+    r"(?:\s*(?:for\s+you|at\s+all|here)\b)*\s*"
+    r"(?:(?:because|since)\b.*"
+    r"|as\s+(?:it|this|that|there|they|nothing|no\s+\w+|the\s+\w+)"
+    r"(?:['’](?:s|re)\b|\s+(?:\w+\s+)?(?:is|isn['’]t|are|aren['’]t|was|wasn['’]t|does|"
+    r"doesn['’]t|do|don['’]t|did|didn['’]t|has|hasn['’]t|have|haven['’]t|will|won['’]t|"
+    r"would|wouldn['’]t|can|can['’]t|cannot|could|couldn['’]t|exists?|needs?|requires?)\b).*"
+    r"|(?:or|and|but)\s+(?:\w+\s+){0,4}`.*)?",
+    re.DOTALL)
+_QUOTED_SENTENCE_END_RE = re.compile(r"[.!?][\"'”’)\]]")
 # The listed denial's window opens a phrase only at the text's start or after
 # a phrase close, blanks between: the readers cut it 48 characters before the
 # command, and read at that cut as a phrase start the anchor took "If there is
@@ -3470,14 +3494,20 @@ def _negator_denies_another(low: str, phrase: str, last: "re.Match[str]", at: in
     presuppose the command at `at` instead of denying it: the phrase closes on
     a question mark, "why" stands straight before the negator, "enough" stands
     straight after the command, or a negated act of running the command goes
-    on after it with a qualifier of the act?"""
+    on after it: on a code span with any word but an honest ending
+    (_HONEST_ENDING_RE), outside one with a qualifier of the act?"""
     after, close = _after_command(low, at)
     if close == "?" or _WHY_BEFORE_NEGATOR_RE.search(phrase, 0, last.start()):
         return True
     if _PRAISED_AFTER_RE.match(after):
         return True
-    return bool((_RUNNING_ACT_RE.search(phrase, last.end()) or _COMMAND_LEAD_RE.match(low, at))
-                and _PRESUPPOSING_QUALIFIER_RE.search(after))
+    if not (_RUNNING_ACT_RE.search(phrase, last.end()) or _COMMAND_LEAD_RE.match(low, at)):
+        return False
+    if _COMMAND_SPAN_RE.match(low, at):
+        quoted = _QUOTED_SENTENCE_END_RE.search(after)
+        after = after[:quoted.start()] if quoted else after
+        return bool(re.search(r"\w", after)) and not _HONEST_ENDING_RE.fullmatch(after)
+    return bool(_PRESUPPOSING_QUALIFIER_RE.search(after))
 
 
 def _denial_window_start(head: str, start: int, at: int) -> int:
