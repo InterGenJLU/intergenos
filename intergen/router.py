@@ -11268,6 +11268,9 @@ class ConversationRouter(RouterInterface):
         # read by it where the dispatch is made (_execute_tool_for_intent).
         barrier_read = match is not None
         plain = self._status_ask_plain_form(user_input)
+        # Noted for the typed re-read (_typed_arguments): the plain form is cut
+        # from the typed text with the same words set aside.
+        self._typed_storage().plain_form = plain
         read = user_input if plain is None else plain
         if plain is not None:
             glass.emit("decision", "urgency_and_tone_set_aside", detail={
@@ -14354,7 +14357,17 @@ class ConversationRouter(RouterInterface):
                          or typed_command_spans(old, new) == frozenset({new})))
                 for key, old, new in zip(keys, built, reading) if key in operands)
 
-        for span in (typed_command_spans(clause, typed) if typed is not None else ()):
+        spans = typed_command_spans(clause, typed) if typed is not None else frozenset()
+        if (not spans and typed is not None
+                and clause == getattr(self._typed_storage(), "plain_form", None)):
+            # The keyword stage read a status ask by its plain form, the closed
+            # list of urgency and tone words set aside ("is nginx even
+            # running?" read as "is nginx running?"): no run of the typed words
+            # is that form, so it is cut from the typed text with the same words
+            # set aside, every other word as the person typed it.
+            spans = typed_command_spans(
+                clause, SemanticMatcher.set_aside_urgency_and_tone(typed))
+        for span in spans:
             again = build(span)
             reading = None if again is None else tuple(again.get(key) for key in keys)
             if reading is not None and kept(reading, same=True):
