@@ -1,0 +1,28 @@
+From 8702f12c9daa199cc4d7c17164b13c3cdcdc2436 Mon Sep 17 00:00:00 2001
+From: Michael Niedermayer <michael@niedermayer.cc>
+Date: Mon, 14 Sep 2026 02:23:52 +0200
+Subject: [PATCH] avcodec/dvdsubenc: account for the byte alignment of each RLE
+ line
+
+Fixes: m46RwJIzh7AQ
+Fixes: out of array write
+Found-by: Zheng Yu @ Depthfirst
+---
+ libavcodec/dvdsubenc.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/libavcodec/dvdsubenc.c b/libavcodec/dvdsubenc.c
+index 2a5463b8d..0747c43c3 100644
+--- a/libavcodec/dvdsubenc.c
++++ b/libavcodec/dvdsubenc.c
+@@ -340,8 +340,8 @@ static int dvdsub_encode(AVCodecContext *avctx,
+     // encode data block
+     q = outbuf + 4;
+     offset1 = q - outbuf;
+-    // worst case memory requirement: 1 nibble per pixel..
+-    if ((q - outbuf) + vrect.w * vrect.h / 2 + 17 + 21 > outbuf_size) {
++    // worst case memory requirement: 1 nibble per pixel, lines are byte aligned
++    if ((q - outbuf) + vrect.h * ((vrect.w + 1) / 2) + 17 + 21 > outbuf_size) {
+         av_log(NULL, AV_LOG_ERROR, "dvd_subtitle too big\n");
+         ret = AVERROR_BUFFER_TOO_SMALL;
+         goto fail;
