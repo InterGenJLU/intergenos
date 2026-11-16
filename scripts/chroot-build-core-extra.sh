@@ -1565,8 +1565,8 @@ run_package "python-cppheaderparser" "python-cppheaderparser" "2.7.4" \
 # runtime dependency and imports it from bs4/css.py. Both are mirror-only
 # (iso_include: false) — their consumer, scripts/parse-blfs-book.py, runs on
 # the build host and is never present on an installed system.
-run_package "soupsieve" "soupsieve" "2.9.1" \
-    "soupsieve-2.9.1.tar.gz" \
+run_package "soupsieve" "soupsieve" "4.0" \
+    "soupsieve-4.0.tar.gz" \
     "CSS selector library for Python (beautifulsoup4's selector engine)"
 
 run_package "beautifulsoup4" "beautifulsoup4" "4.15.0" \
