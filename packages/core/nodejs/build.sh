@@ -2,13 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# nodejs 22.22.0 — JavaScript runtime built on V8
+# nodejs 22.23.5 — JavaScript runtime built on V8
 # BLFS 13.0
 
 configure() {
     set -e
-    # Patch applied by builder PATCH phase (package.yml) with SHA256 validation.
-
     # Use system libraries instead of bundled copies
     ./configure --prefix=/usr          \
                 --shared-brotli        \

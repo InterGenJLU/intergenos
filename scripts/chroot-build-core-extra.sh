@@ -1337,8 +1337,8 @@ run_package "libblockdev" "libblockdev" "3.4.0" \
     "libblockdev-3.4.0.tar.gz" \
     "Library for manipulating block devices"
 
-run_package "nodejs" "nodejs" "22.23.4" \
-    "node-v22.23.4.tar.xz" \
+run_package "nodejs" "nodejs" "22.23.5" \
+    "node-v22.23.5.tar.xz" \
     "JavaScript runtime built on V8"
 
 run_package "wpa_supplicant" "wpa_supplicant" "2.11" \

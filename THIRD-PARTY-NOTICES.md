@@ -1699,7 +1699,7 @@ Small build system with focus on speed
 
 - License: `Apache-2.0`
 
-### nodejs (22.23.4)
+### nodejs (22.23.5)
 
 JavaScript runtime built on V8
 

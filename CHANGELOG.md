@@ -22,6 +22,7 @@ landed is in the repository README, not here.
 
 ### Security
 
+- Update Node.js to 22.23.5 for the upstream security fixes.
 - Update Git and its manual pages to 2.53.1 for the upstream security fixes.
 - Update aiohttp to 3.14.4 for the upstream security fixes.
 - Update rsync to 3.5.2 for CVE-2026-119741. Retire the earlier sender-index patch declaration because the new source includes that check.
