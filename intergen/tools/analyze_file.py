@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from intergen import dispatch_token, http_deadline, tool_process
+from intergen.held_open import HeldOpenRefused
 from intergen.interfaces.tool import BaseTool
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
@@ -173,6 +174,15 @@ class AnalyzeFileTool(BaseTool):
                 # The outcome the renderer tells this refusal by: with none, the
                 # person read only that nothing ran.
                 outcome="secret_refused",
+            )
+        except HeldOpenRefused as refused:
+            # The regular file checked above was replaced before the open by a
+            # FIFO or a device: refused on the descriptor that opened, at once.
+            return ToolResult(
+                call_id="", name=self.name,
+                content=f"Not a regular file: {refused}", success=False,
+                executed=False, outcome="invalid_arguments",
+                refusal=str(refused),
             )
         except OSError as e:
             log.error("Cannot read %s: %s", path, e)
