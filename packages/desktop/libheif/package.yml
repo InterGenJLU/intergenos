@@ -1,5 +1,5 @@
 name: libheif
-version: "1.21.2"
+version: "1.23.7"
 # r3: backport upstream PR #1680 (svt-av1 4.x FTBFS — patches/ + build.sh apply block)
 release: 3
 content_hash: bc94931293bd6bb2
@@ -11,7 +11,7 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://github.com/strukturag/libheif/releases/download/v${version}/libheif-${version}.tar.gz
-  sha256: 75f530b7154bc93e7ecf846edfc0416bf5f490612de8c45983c36385aa742b42
+  sha256: f7483e818503ea6224c8863e4a56ac02c7089021a98472c811c12aa19faf2475
 dependencies:
   build:
   - libaom

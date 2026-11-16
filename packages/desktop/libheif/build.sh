@@ -2,24 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# libheif 1.21.2 — HEIF and AVIF file format decoder and encoder
+# libheif 1.23.7 — HEIF and AVIF file format decoder and encoder
 # BLFS 13.0
 
 configure() {
     set -e
-    # InterGenOS patches — applied from packages/desktop/libheif/patches/.
-    # The build environment sets IGOS_PACKAGE_DIR to the package recipe
-    # directory; fall back to the canonical workspace path if unset (some
-    # surgical-rebuild invocations don't propagate it).
-    local patches_dir="${IGOS_PACKAGE_DIR:-/mnt/intergenos/packages/desktop/libheif}/patches"
-    if [ -d "$patches_dir" ]; then
-        for p in "$patches_dir"/*.patch; do
-            [ -f "$p" ] || continue
-            echo "Applying patch: $(basename "$p")"
-            patch -p1 -i "$p"
-        done
-    fi
-
     mkdir -p build
     cd    build
 

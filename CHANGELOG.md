@@ -22,6 +22,7 @@ landed is in the repository README, not here.
 
 ### Security
 
+- Update libheif to 1.23.7 with the upstream advisory fixes.
 - Update libde265 to 1.1.3 with the upstream advisory fixes.
 - Set FreeRDP WITH_EMBEDDED_CLI_IN_RDP_FILES=OFF explicitly for GHSA-rq8f-9xjh-pr3m.
 - Update FreeRDP to 3.33.1 for the upstream advisories fixed in 3.33.0 and GHSA-76c4-7552-ffhv, retaining the audio and toolkit selections.

@@ -4548,7 +4548,7 @@ GTK3 adaptive widget library
 - License: `LGPL-2.1-or-later`
 - Homepage: https://gitlab.gnome.org/GNOME/libhandy
 
-### libheif (1.21.2)
+### libheif (1.23.7)
 
 HEIF and AVIF file format decoder and encoder
 
