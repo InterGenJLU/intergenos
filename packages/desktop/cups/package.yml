@@ -177,6 +177,9 @@ patches:
 # Project patch, not an upstream commit: subscription recipient conf.
 - file: cups-2.4.20-subscription-recipient-conf-1.patch
   sha256: e68289bb636a735aca051ee5c3c6fb4f1abd879058980742f9a5ea1efa545486
+# Project patch, not an upstream commit: devices status message control bytes.
+- file: cups-2.4.20-devices-status-message-control-bytes-1.patch
+  sha256: 4d4401dc5257f35030fad31efdd16db7d4c08c661c7636c5c1d99a1b82baed5b
 dependencies:
   build:
   - openssl
