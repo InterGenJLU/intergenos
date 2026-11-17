@@ -1,0 +1,20 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: auto_configure trimmed a printer's answer at both ends only, so an answer read with an inner line break was written on its debug line whole and its later lines began lines of their own; the answer is now kept only up to its first carriage return or line feed.
+Scope: filter/commandtops.c
+
+--- a/filter/commandtops.c
++++ b/filter/commandtops.c
+@@ -327,6 +327,13 @@
+ 	bufptr = buffer;
+       }
+ 
++     /*
++      * Keep the answer only up to its first line break, so that a line break
++      * in the printer's answer never starts a new line where it is written...
++      */
++
++      buffer[strcspn(buffer, "\r\n")] = '\0';
++
+       fprintf(stderr, "DEBUG: Got %d bytes.\n", (int)bytes);
+ 
+      /*

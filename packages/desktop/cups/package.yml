@@ -138,6 +138,9 @@ patches:
 # Project patch, not an upstream commit: validate job document format.
 - file: cups-2.4.20-validate-job-document-format-1.patch
   sha256: b3ea9a6ffd4b663b5b22ba0b87c91a333693b25633e6092aea3f914906a79cc6
+# Project patch, not an upstream commit: commandtops answer first line.
+- file: cups-2.4.20-commandtops-answer-first-line-1.patch
+  sha256: 2c8de22a41fef3ce80f5ec06289e8ce89691c61ac9d28740b7de722b4b6a3cc5
 dependencies:
   build:
   - openssl
