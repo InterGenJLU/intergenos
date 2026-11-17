@@ -162,6 +162,9 @@ patches:
 # Project patch, not an upstream commit: ipp language control bytes.
 - file: cups-2.4.20-ipp-language-control-bytes-1.patch
   sha256: a34459459350d1661d13fbeed01f4baf3d7a84e2591b76b65cb1c23b4aa1f260
+# Project patch, not an upstream commit: filter outside directory.
+- file: cups-2.4.20-filter-outside-directory-1.patch
+  sha256: 97fba567d7d9b3e995d4813d185ebb2b20a92ebb665356681604496def4d044c
 dependencies:
   build:
   - openssl
