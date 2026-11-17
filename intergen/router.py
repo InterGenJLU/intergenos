@@ -5337,7 +5337,7 @@ LADDER_STEPS = (
     "_ladder_opening", "_claim_empty_input", "_ladder_opening_readings",
     "_claim_pending_action_offer", "_claim_pending_ipv6_offer",
     "_claim_pending_search_offer", "_ladder_search_word",
-    "_ladder_referent_gap_answer", "_ladder_pro_verb_follow_up",
+    "_claim_referent_gap_answer", "_ladder_pro_verb_follow_up",
     "_claim_bare_affirmative_guard", "_ladder_account_place",
     "_ladder_decomposition", "_claim_capability_question",
     "_claim_forget_in_compound", "_ladder_direct_answer",
@@ -5358,14 +5358,17 @@ LADDER_ACTS = (
     "search_offer_run", "bare_reply", "capability_answer", "forget_declined",
     "state_cache_answer", "identity_answer", "current_data_offer_made",
     "explicit_search_run", "action_offer_run", "action_offer_declined",
+    "referent_gap_resolved",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
 # turn's own prohibition of tools, the destructive barrier, and the registry's
 # gate at execute (consent, provenance, review). A claim that names a tool
-# names the gates its act passes, and a name outside this table stops the walk
-# before the act. Each gate is evaluated where the dispatch the act calls
-# evaluates it, at every act: nothing a gate said for one entry's act is
+# names the gates its act passes, and so does a claim whose answerer is a
+# re-entry: its act hands a text to the code-owned routes, which choose the
+# tool. A name outside this table, or no gate at all on such a claim, stops
+# the walk before the act. Each gate is evaluated where the dispatch the act
+# calls evaluates it, at every act: nothing a gate said for one entry's act is
 # carried to the act of the next.
 LADDER_GATES = ("turn_forbids_tools", "destructive_barrier", "registry")
 
@@ -5402,9 +5405,11 @@ class Claim:
                model or re-entry.
     intent, tool, arguments
                the call the entry built from the text, where one is known
-               before the act.
+               before the act; for a re-entry, the text its act hands to the
+               code-owned routes.
     decline    a decline the entry already makes before any dispatch.
-    gates      the gates its act must pass, by name (LADDER_GATES).
+    gates      the gates its act must pass, by name (LADDER_GATES): named by
+               every claim that names a tool or re-enters the ladder.
     declining  the changes the entry makes when it does NOT win, as
                (slot, value) pairs the walk commits in order: "turn:NAME" is a
                reading the later entries share, "conv:NAME" a field of the
@@ -6489,9 +6494,11 @@ class ConversationRouter(RouterInterface):
                 f"the ladder's entry {claim.stage!r} names an act outside the "
                 f"table: {kind!r}")
         outside = [gate for gate in claim.gates if gate not in LADDER_GATES]
-        if outside or (claim.tool is not None and not claim.gates):
+        re_enters = claim.tool is None and claim.answerer == "re-entry"
+        if outside or ((claim.tool is not None or re_enters) and not claim.gates):
             raise ValueError(
-                f"the ladder's entry {claim.stage!r} names a tool and "
+                f"the ladder's entry {claim.stage!r} "
+                + ("re-enters the ladder and " if re_enters else "names a tool and ")
                 + (f"a gate outside the table: {outside[0]!r}" if outside
                    else "no gate its act passes"))
         result = getattr(self, f"_act_{kind}")(turn, claim)
@@ -6835,42 +6842,57 @@ class ConversationRouter(RouterInterface):
                     "how": "explicit_ask", "target": _asked})
         return None
 
-    def _ladder_referent_gap_answer(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's referent_gap_answer stage: its answer, or None when the stage does not
-        answer the turn."""
-        # F1 (offer/accept mis-bind fix, 2026-07-01): a bare affirmative/negative
-        # with NOTHING staged must never fall through to the LLM, which would
-        # free-associate the "yes" onto an earlier offer in the conversation
-        # history (the captured turn-4/5/6 mis-bind). The action and ipv6
-        # slots are already consumed-or-lapsed above; the guard also checks the
-        # memory slot (resolved later in _try_memory) and returns a deterministic
-        # clarify rather than a mis-routed action.
+    def _claim_referent_gap_answer(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's referent_gap_answer entry: a bare name in reply to the
+        one question the follow-up path asked is this entry's to act on, by
+        re-entering the code-owned ladder with the question's verb and the
+        name. The re-entry may handle nothing, so the claim is conditional and
+        the ladder then resumes at the next entry. Any other reply lets the
+        question lapse: clearing it is the claim's change, made by the walk."""
         # THE ANSWER TO THE ONE QUESTION the follow-up path asked ("which
         # package would you like me to install?" → "steam", turn 37 of the
         # 2026-10-19 session, which the model then answered as if it knew)
-        # fills the gap it recorded; any other turn clears it, so a stale
-        # question can never claim a later bare word.
+        # fills the gap it recorded; any other turn that reaches this entry
+        # clears it.
         _s = time.monotonic()
         gap = getattr(self._conv, "pending_referent_gap", None)
-        if gap is not None:
-            self._conv.pending_referent_gap = None
-            name = _bare_name(turn.user_input)
-            if name:
-                answered = self._act_on_resolved(
-                    f"{gap[0]} {name}", turn.user_input, turn.t0,
-                    origin="referent_gap_answered", decide_only=turn.decide_only)
-                if answered is not None:
-                    self._stage("referent_gap_answer", "matched", _s, answered,
-                                resolved=f"{gap[0]} {name}")
-                    return answered
-                self._stage("referent_gap_answer", "declined", _s,
-                            reason="the answered ask was not acted on")
-            else:
-                self._stage("referent_gap_answer", "declined", _s,
-                            reason="the reply is not a bare name")
-        else:
-            self._stage("referent_gap_answer", "skipped", _s,
-                        reason="no question is pending")
+        if gap is None:
+            return Claim("referent_gap_answer", why=(
+                "skipped", _s, (("reason", "no question is pending"),)))
+        name = _bare_name(turn.user_input)
+        if not name:
+            return Claim(
+                "referent_gap_answer",
+                declining=(("conv:pending_referent_gap", None),),
+                why=("declined", _s,
+                     (("reason", "the reply is not a bare name"),)))
+        # The tool the resolved ask reaches is not known before the act: the
+        # re-entered ladder's own routes choose it, and a dispatch there
+        # passes every gate the claim names.
+        resolved = f"{gap[0]} {name}"
+        return Claim("referent_gap_answer", "conditional", answerer="re-entry",
+                     arguments=(("text", resolved),), gates=LADDER_GATES,
+                     act=("referent_gap_resolved", _s, resolved))
+
+    def _act_referent_gap_resolved(self, turn: "_LadderTurn", claim: "Claim"
+                                   ) -> "RouteResult | None":
+        """The referent_gap_answer entry's act: the question is cleared and
+        the code-owned ladder re-entered with the resolved ask, under its
+        routes' own gates. Where no route handles it the stage is noted
+        declined and nothing is answered: the ladder resumes at the next
+        entry, and the model is never given the resolved text in the person's
+        name."""
+        _kind, since, resolved = claim.act
+        self._conv.pending_referent_gap = None
+        answered = self._act_on_resolved(
+            resolved, turn.user_input, turn.t0,
+            origin="referent_gap_answered", decide_only=turn.decide_only)
+        if answered is not None:
+            self._stage("referent_gap_answer", "matched", since, answered,
+                        resolved=resolved)
+            return answered
+        self._stage("referent_gap_answer", "declined", since,
+                    reason="the answered ask was not acted on")
         return None
 
     def _ladder_pro_verb_follow_up(self, turn: "_LadderTurn") -> "RouteResult | None":
@@ -6913,6 +6935,13 @@ class ConversationRouter(RouterInterface):
     def _claim_bare_affirmative_guard(self, turn: "_LadderTurn") -> "Claim":
         """The ladder's bare_affirmative_guard entry: a bare yes, no or thanks
         with nothing staged is the code's to answer."""
+        # F1 (offer/accept mis-bind fix, 2026-07-01): a bare affirmative/negative
+        # with NOTHING staged must never fall through to the LLM, which would
+        # free-associate the "yes" onto an earlier offer in the conversation
+        # history (the captured turn-4/5/6 mis-bind). The action and ipv6
+        # slots are already consumed-or-lapsed above; the guard also checks the
+        # memory slot (resolved later in _try_memory) and returns a deterministic
+        # clarify rather than a mis-routed action.
         _s = time.monotonic()
         reply = self._bare_reply(turn.user_input)
         if reply is not None:

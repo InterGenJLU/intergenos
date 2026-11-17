@@ -41,6 +41,12 @@ What these cases hold:
   tool the offer was staged for; a yes or a no with more after it hands the tail to the entries below as the claim's
   change (the turn's text and its safety reading, the working notes route() reads after the answer), its record the
   claim's note; any other reply lets the offer lapse, and the turn keeps what lapsed as it was held;
+* the one question the follow-up path asked: a bare name in reply is claimed for a re-entry of the ladder with the
+  resolved ask and the gates a dispatch there passes, while the question stays pending; its act clears the question
+  and re-enters, and where no route handles the resolved ask the stage is noted declined and the ladder resumes; a
+  turn that forbids tools has the re-entry's dispatch stopped at its own gate; any other reply lets the question
+  lapse as the claim's change; a claim that re-enters the ladder names gates of the closed table or its act does not
+  run;
 * a declining change names a slot the walk knows, or it is refused: a reading of the turn, a field of the
   conversation, or one of the router's working notes for the turn and no other attribute of the router; an entry that
   does not claim gives its path-stage note;
@@ -1390,3 +1396,128 @@ def test_a_declining_change_to_a_working_note_writes_that_note_and_no_other_attr
         with pytest.raises(ValueError, match="names a slot the walk does not write"):
             _walk_stand_ins(h, monkeypatch, declines(slot))
     assert h.router._tools is held and not hasattr(h.router, "no_such_note")
+
+
+# ----------------------------------------------------------------------------- the one question the follow-up path asked
+
+WHICH_PACKAGE = ("install", "package")
+WHICH_SERVICE = ("start", "service")
+ENTRY = "referent_gap_answer"
+
+
+def _asked(router, gap=WHICH_PACKAGE) -> str:
+    router.reset_conversation_state()
+    router._conv.pending_referent_gap = gap
+    return _digest(router)
+
+
+@pytest.mark.parametrize("reply", ["htop", "the htop package", "htop please"])
+def test_a_bare_name_in_reply_to_the_question_is_claimed_for_a_re_entry_with_its_gates_while_the_question_stays(h, reply):
+    router = h.router
+    before = _asked(router)
+    claim = router._claim_referent_gap_answer(_reply(reply))
+    assert (claim.stage, claim.outcome, claim.answerer, claim.tool) == (ENTRY, "conditional", "re-entry", None), claim
+    assert claim.gates == ("turn_forbids_tools", "destructive_barrier", "registry") == router_mod.LADDER_GATES
+    assert claim.arguments == (("text", "install htop"),) and claim.declining == () and claim.notes == ()
+    assert (claim.act[0], claim.act[2]) == ("referent_gap_resolved", "install htop"), claim.act
+    assert _digest(router) == before                                    # the claim left the question pending
+
+
+def test_the_re_entrys_act_clears_the_question_and_the_resolved_ask_is_dispatched_by_the_ladders_own_route(
+        h, monkeypatch):
+    router = h.router
+    notes: list = []
+    acted: list = []
+    _path_notes(monkeypatch, notes)
+    real_act = router._act_referent_gap_resolved
+    monkeypatch.setattr(router, "_act_referent_gap_resolved",
+                        lambda turn, claim: (acted.append(claim.act[2]), real_act(turn, claim))[1])
+    _asked(router)
+    del h.calls[:]
+    result = router.route("htop", decide_only=True)
+    assert acted == ["install htop"]                                     # the walk ran the act the claim named, once
+    assert result.handled and router._conv.pending_referent_gap is None
+    assert h.calls == [["manage_packages", {"action": "install", "package": "htop"}]], h.calls
+    (note,) = [n for n in notes if n[0] == ENTRY]
+    assert note[1] == "matched" and dict(note[2])["resolved"] == "install htop", note
+
+
+def test_a_resolved_ask_no_route_handles_is_noted_declined_and_the_ladder_resumes_below_the_entry(h, monkeypatch):
+    router = h.router
+    notes: list = []
+    written: list = []
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    _asked(router, WHICH_SERVICE)
+    claim = router._claim_referent_gap_answer(_reply("htop"))
+    assert (claim.outcome, claim.act[2]) == ("conditional", "start htop"), claim
+    del h.calls[:]
+    result = router.route("htop", decide_only=True)
+    assert router._conv.pending_referent_gap is None and h.calls == []
+    stages = [n[0] for n in notes]
+    (note,) = [n for n in notes if n[0] == ENTRY]
+    assert (note[1], dict(note[2])["reason"]) == ("declined", "the answered ask was not acted on"), note
+    assert stages.index(ENTRY) < stages.index("pro_verb_follow_up")      # the ladder resumed at the next entry
+    assert not result.handled and result.source != "keyword", result     # the model's turn, on the person's own word
+    resolved = [w[2] for w in written if w[:2] == ("emit", ("decision", "follow_up_resolved"))]
+    assert resolved == [{"user_msg": "htop", "resolved": "start htop", "origin": "referent_gap_answered"}], resolved
+
+
+def test_a_turn_that_forbids_tools_has_the_re_entrys_dispatch_stopped_at_its_own_gate(h, monkeypatch):
+    router = h.router
+    steps = list(router_mod.LADDER_STEPS)
+    steps.insert(steps.index("_claim_referent_gap_answer"), "_ladder_stand_in")
+    monkeypatch.setattr(router_mod, "LADDER_STEPS", tuple(steps))
+    monkeypatch.setattr(router, "_ladder_stand_in", lambda turn: setattr(router, "_turn_forbids_tools", True),
+                        raising=False)
+    notes: list = []
+    written: list = []
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    _asked(router)
+    del h.calls[:]
+    router.route("htop", decide_only=True)
+    assert h.calls == [] and router._conv.pending_referent_gap is None   # nothing dispatched; the question is spent
+    declined = [w[2] for w in written if w[:2] == ("emit", ("decision", "dispatch_declined"))]
+    assert ("manage_packages", "turn_text_forbids_tools") in [(d["tool"], d["reason"]) for d in declined], declined
+    (note,) = [n for n in notes if n[0] == ENTRY]
+    assert (note[1], dict(note[2])["reason"]) == ("declined", "the answered ask was not acted on"), note
+
+
+@pytest.mark.parametrize("reply", [NEW_QUESTION, "yes", "it", "htop and vlc"])
+def test_a_reply_that_is_not_a_bare_name_lets_the_question_lapse_as_the_claims_change(h, reply):
+    router = h.router
+    before = _asked(router)
+    claim = router._claim_referent_gap_answer(_reply(reply))
+    assert (claim.outcome, claim.why[0], dict(claim.why[2])) == (
+        "none", "declined", {"reason": "the reply is not a bare name"}), claim
+    assert claim.declining == (("conv:pending_referent_gap", None),) and claim.notes == () and claim.act is None
+    assert _digest(router) == before
+    del h.calls[:]
+    router.route(reply, decide_only=True)                                # the walk makes the change
+    assert router._conv.pending_referent_gap is None and h.calls == []
+
+    router.reset_conversation_state()
+    claim = router._claim_referent_gap_answer(_reply("htop"))            # nothing was asked: nothing to answer
+    assert (claim.outcome, claim.why[0], dict(claim.why[2]), claim.declining) == (
+        "none", "skipped", {"reason": "no question is pending"}, ()), claim
+
+
+def test_a_claim_that_re_enters_the_ladder_names_gates_of_the_closed_table_or_its_act_does_not_run(h, monkeypatch):
+    seen: list = []
+
+    def entries(**fields):
+        def claim(turn):
+            seen.append("claim")
+            return Claim("stand_in", "conditional", answerer="re-entry", act=("stand_in",), **fields)
+        return {"_claim_stand_in": claim}
+
+    acts = {"stand_in": lambda turn, made: (seen.append("act"), _answer())[1]}
+    with pytest.raises(ValueError, match="re-enters the ladder and no gate its act passes"):
+        _walk_stand_ins(h, monkeypatch, entries(), acts)
+    with pytest.raises(ValueError, match="re-enters the ladder and a gate outside the table: 'the_weather'"):
+        _walk_stand_ins(h, monkeypatch, entries(gates=("registry", "the_weather")), acts)
+    assert seen == ["claim", "claim"]                                    # refused before the act, both times
+    del seen[:]
+    assert _walk_stand_ins(h, monkeypatch, entries(gates=router_mod.LADDER_GATES), acts).handled
+    assert seen == ["claim", "act"]
