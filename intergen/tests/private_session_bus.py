@@ -115,6 +115,7 @@ import re
 import selectors
 import shlex
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -831,6 +832,24 @@ def establish() -> None:
         atexit.register(DISPLAY.close)
         os.environ.update({"GDK_BACKEND": "broadway", "BROADWAY_DISPLAY": f":{DISPLAY.number}",
                            "GSK_RENDERER": "cairo"})
+    # Registered last, so it runs first at exit, before the run's buses close.
+    atexit.register(_hold_the_exit)
+
+
+def _hold_the_exit() -> None:
+    """Keep the run's exit whole while it closes its own buses.
+
+    A GDBus connection made with GLib's default exit-on-close raises SIGTERM in
+    its process when its bus goes away, from the thread whose main loop
+    dispatches its closed signal. The run closes both of its buses at exit, so
+    such a connection, held by a module or a case, ended the process there and
+    every exit handler after it was skipped: measured 2026-11-17, a collection
+    of the other roots ended by SIGTERM at exit with the run's session bus
+    daemon left running and its private state left in place. SIGTERM is
+    ignored for the rest of the exit; the exit is bounded by each close's own
+    timeout.
+    """
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
 
 
 def header() -> str:

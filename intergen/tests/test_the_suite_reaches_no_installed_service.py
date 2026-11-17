@@ -744,3 +744,53 @@ def test_a_probe_of_the_persons_manager_is_answered_by_the_floor_without_a_start
     reason = _module().refuses(["systemctl", "--user", "is-system-running"])
     assert reason is not None and "user manager" in reason, reason
     assert tool_process_fixture.user_manager_answers() is False
+
+
+_EXIT_CHILD = """
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+from intergen.tests import state_isolation
+from intergen.tests import private_session_bus as psb
+psb.establish()
+import gi
+gi.require_version("Gio", "2.0")
+import threading
+from gi.repository import Gio, GLib
+# A main loop running in a thread of its own, as a library that serves D-Bus
+# runs one: GLib's closed signal, and with it exit-on-close, is dispatched there.
+threading.Thread(target=GLib.MainLoop().run, daemon=True).start()
+# Connections made as GLib makes a bus's shared connection: exit-on-close.
+held = [Gio.bus_get_sync(Gio.BusType.SYSTEM, None), Gio.bus_get_sync(Gio.BusType.SESSION, None)]
+print(json.dumps({"root": str(state_isolation.ROOT),
+                  "pids": [bus.pid for bus in (psb._FLOOR, psb._SYSTEM_FLOOR) if bus is not None],
+                  "exit_on_close": [c.get_exit_on_close() for c in held]}), flush=True)
+"""
+
+
+@needs_dbus
+def test_a_gdbus_connection_to_the_runs_buses_does_not_cut_the_runs_exit_short():
+    # GLib raises SIGTERM in a process whose exit-on-close connection loses its
+    # bus; the run closes its own buses at exit, and the exit handlers after
+    # that close must still run. Measured 2026-11-17: a collection of the other
+    # roots, which connects to the system bus in-process, ended that way with
+    # the run's session bus daemon left running.
+    pytest.importorskip("gi")
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("GDK_BACKEND", "BROADWAY_DISPLAY", "GSK_RENDERER")}
+    done = subprocess.run([sys.executable, "-c", _EXIT_CHILD, str(_TREE)], capture_output=True,
+                          text=True, timeout=60, env=env)
+    reading = json.loads(done.stdout.splitlines()[-1])
+    end = time.monotonic() + 10
+    while any(Path(f"/proc/{pid}").exists() for pid in reading["pids"]) and time.monotonic() < end:
+        time.sleep(0.1)
+    alive = [pid for pid in reading["pids"] if Path(f"/proc/{pid}").exists()]
+    try:
+        assert reading["exit_on_close"] == [True, True], reading
+        assert done.returncode == 0, (
+            f"the run ended with status {done.returncode} at exit, not its own: {done.stderr[-400:]}")
+        assert not alive, f"the run's bus daemons outlived it: {alive}"
+        assert not Path(reading["root"]).exists(), f"the run's private state outlived it: {reading['root']}"
+    finally:
+        for pid in alive:
+            os.kill(pid, 15)
+        shutil.rmtree(reading["root"], ignore_errors=True)
