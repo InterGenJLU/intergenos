@@ -5335,7 +5335,7 @@ LADDER_STAGES = (
 # turn that reaches it.
 LADDER_STEPS = (
     "_ladder_opening", "_claim_empty_input", "_ladder_opening_readings",
-    "_ladder_pending_action_offer", "_claim_pending_ipv6_offer",
+    "_claim_pending_action_offer", "_claim_pending_ipv6_offer",
     "_claim_pending_search_offer", "_ladder_search_word",
     "_ladder_referent_gap_answer", "_ladder_pro_verb_follow_up",
     "_claim_bare_affirmative_guard", "_ladder_account_place",
@@ -5357,7 +5357,7 @@ LADDER_ACTS = (
     "empty_input_prompt", "ipv6_offer_reply", "search_offer_declined",
     "search_offer_run", "bare_reply", "capability_answer", "forget_declined",
     "state_cache_answer", "identity_answer", "current_data_offer_made",
-    "explicit_search_run",
+    "explicit_search_run", "action_offer_run", "action_offer_declined",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -5408,7 +5408,8 @@ class Claim:
     declining  the changes the entry makes when it does NOT win, as
                (slot, value) pairs the walk commits in order: "turn:NAME" is a
                reading the later entries share, "conv:NAME" a field of the
-               conversation.
+               conversation, "note:NAME" one of the router's working notes for
+               the turn (a _TurnNote).
     why        (word, since, fields): the path-stage note of an entry that does
                not claim — "skipped" or "declined", the entry's start on the
                monotonic clock where the note is timed (else None), and the
@@ -6455,15 +6456,19 @@ class ConversationRouter(RouterInterface):
 
     def _commit_declining(self, turn: "_LadderTurn", claim: "Claim") -> None:
         """Make the changes an entry makes when it does not win, in its order:
-        a reading the later entries share ("turn:NAME") or a field of the
-        conversation ("conv:NAME"). A slot the walk does not know is an error,
-        never a new attribute."""
+        a reading the later entries share ("turn:NAME"), a field of the
+        conversation ("conv:NAME") or one of the router's working notes for the
+        turn ("note:NAME", a _TurnNote and nothing else of the router's). A
+        slot the walk does not know is an error, never a new attribute."""
         for slot, value in claim.declining:
             kind, _, name = slot.partition(":")
             if kind == "turn" and name in _LadderTurn.__slots__:
                 setattr(turn, name, value)
             elif kind == "conv" and hasattr(self._conv, name):
                 setattr(self._conv, name, value)
+            elif kind == "note" and any(isinstance(vars(owner).get(name), _TurnNote)
+                                        for owner in type(self).__mro__):
+                setattr(self, name, value)
             else:
                 raise ValueError(
                     f"the ladder's entry {claim.stage!r} names a slot the walk "
@@ -6629,44 +6634,88 @@ class ConversationRouter(RouterInterface):
         self._conv.last_lapsed_offer = None
         return None
 
-    def _ladder_pending_action_offer(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's pending_action_offer stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_pending_action_offer(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's pending_action_offer entry: an acceptance of a staged
+        action offer, or a bare no to it, is this entry's to answer. A yes or a
+        no with something more after it leaves the turn to the entries below
+        with that tail as its text; any other reply lets the offer lapse. What
+        each of those owes the trace and changes is the claim's, written and
+        committed by the walk."""
         # Explain-offer follow-up (PI-218-2): a prior turn explained a command and
         # OFFERED to run it. A yes/no reply resolves it at the turn top, before any
         # re-routing — "yes" dispatches through the normal safety-gated path.
         _s = time.monotonic()
         _staged = self._conv.pending_action_offer is not None
-        action_offer_result = self._resolve_pending_action_offer(turn.user_input, turn.t0)
-        if action_offer_result is not None:
-            self._stage("pending_action_offer", "matched", _s,
-                        action_offer_result)
-            return action_offer_result
-        if not _staged:
-            self._stage("pending_action_offer", "skipped", _s,
-                        reason="no action offer is staged")
-        else:
-            self._stage("pending_action_offer", "declined", _s,
-                        reason=("the reply's tail is routed on its own"
-                                if getattr(self, "_reoffer_tail", None) is not None
-                                else "the staged offer did not take this reply"))
+        reading = self._pending_action_reply(turn.user_input)
+        if reading is None:
+            return Claim("pending_action_offer", why=(
+                "declined" if _staged else "skipped", _s,
+                (("reason", "the staged offer did not take this reply"
+                  if _staged else "no action offer is staged"),)))
+        if reading[0] == "run":
+            _how, command, tool, arguments, record = reading
+            runs = tool if arguments and tool and tool != "run_command" else "run_command"
+            return Claim("pending_action_offer", "firm", answerer="tool", tool=runs,
+                         arguments=(arguments if runs != "run_command"
+                                    else (("command", command),)),
+                         gates=("turn_forbids_tools", "registry"),
+                         act=("action_offer_run", _s, command, tool, arguments, record))
+        if reading[0] == "declined":
+            return Claim("pending_action_offer", "firm", answerer="code",
+                         act=("action_offer_declined", _s, reading[1]))
+        if reading[0] == "lapsed":
+            # The follow-up resolver, later this turn, may name exactly this
+            # command ("run that install"): what lapsed is kept until the turn
+            # ends. The staged offer is handed on as it is held, never copied.
+            return Claim(
+                "pending_action_offer",
+                declining=(("conv:last_lapsed_offer", reading[2]),
+                           ("conv:pending_action_offer", None)),
+                why=("declined", _s,
+                     (("reason", "the staged offer did not take this reply"),)),
+                notes=(("emit", ("decision", "offer_lapse"),
+                        (("detail", _fields(command=reading[1],
+                                            user_msg=turn.user_input)),)),))
         # M3(i): a prefixed reply over the offer ("Yes, <tail>" / "No, <tail>")
-        # asked us to route the TAIL on its own merits (the offer stays armed on a
-        # prefixed yes; it is cleared on a prefixed no). Swap in the stripped tail
-        # and recompute the safety-trigger scan for it; route() attaches any
-        # re-offer reminder after the answer.
-        if getattr(self, "_reoffer_tail", None) is not None:
-            turn.user_input = self._reoffer_tail
-            self._reoffer_tail = None
-            # The web streamer regenerates from the RouteResult, not this local —
-            # publish the stripped tail so it prompts the model with the clean
-            # tail (route() copies it onto the result).
-            self._effective_input = turn.user_input
-            turn.lower_input_raw = turn.user_input.lower()
-            turn.has_safety_trigger = any(t in turn.lower_input_raw
-                                     for t in _SAFETY_TRIGGERS)
-            turn.span.set_attribute("has_safety_trigger", turn.has_safety_trigger)
-        return None
+        # asks for the TAIL to be routed on its own merits (the offer stays armed
+        # on a prefixed yes; it is cleared on a prefixed no). The tail becomes the
+        # turn's text for the entries below, with its own safety-trigger reading;
+        # route() attaches any re-offer reminder after the answer, and copies the
+        # tail onto the result for the web streamer, which regenerates from the
+        # result and prompts the model with the clean tail.
+        _how, kept, tail, event, record, reminder = reading
+        lowered = tail.lower()
+        triggered = any(t in lowered for t in _SAFETY_TRIGGERS)
+        return Claim(
+            "pending_action_offer",
+            declining=((() if kept else (("conv:pending_action_offer", None),))
+                       + ((("note:_reoffer_reminder", reminder),) if kept else ())
+                       + (("turn:user_input", tail), ("note:_reoffer_tail", None),
+                          ("note:_effective_input", tail),
+                          ("turn:lower_input_raw", lowered),
+                          ("turn:has_safety_trigger", triggered))),
+            why=("declined", _s,
+                 (("reason", "the reply's tail is routed on its own"),)),
+            notes=(("emit", ("decision", event), (("detail", record),)),
+                   ("span", ("has_safety_trigger", triggered), ())))
+
+    def _act_action_offer_run(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
+        """The pending_action_offer entry's act on an acceptance: the offer is
+        consumed and the staged action run under the tool's own gate, with the
+        entry's records."""
+        _kind, since, command, tool, arguments, record = claim.act
+        result = self._run_accepted_action_offer(command, tool, arguments, record,
+                                                 turn.t0)
+        self._stage("pending_action_offer", "matched", since, result)
+        return result
+
+    def _act_action_offer_declined(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
+        """The pending_action_offer entry's act on a bare no: the offer is
+        cleared and the declined line answered, with the entry's records."""
+        _kind, since, command = claim.act
+        result = self._decline_action_offer(command, turn.user_input, turn.t0)
+        self._stage("pending_action_offer", "matched", since, result)
+        return result
 
     def _claim_pending_ipv6_offer(self, turn: "_LadderTurn") -> "Claim":
         """The ladder's pending_ipv6_offer entry: a yes or a no to a staged IPv6
@@ -10670,18 +10719,25 @@ class ConversationRouter(RouterInterface):
         return "accepted", offered, _distilled_web_query(
             _merge_named_place(offered, tail))
 
-    def _resolve_pending_action_offer(self, user_input: str, t0: float
-                                      ) -> "RouteResult | None":
-        """Resolve an outstanding explain-first action offer on a yes/no reply
-        (PI-218-2). "yes" → dispatch the offered command through the normal
-        safety-gated path (the confirm-gate still fires); "no" → decline; neither →
-        the offer lapses and the caller routes the input normally. Returns None when
-        there is no pending offer or it lapsed (caller continues routing)."""
-        # getattr-guarded for partial-construction tests (router.__new__ without
-        # __init__) — same convention as getattr(self, '_reference', None).
-        if self._conv.pending_action_offer is None:
+    def _pending_action_reply(self, user_input: str) -> "tuple | None":
+        """What a reply means for a staged explain-first action offer
+        (PI-218-2), read without writing anything: None when no offer is
+        staged; else one of
+          ("run", command, tool, arguments, record)   an acceptance: the staged
+              action as it was staged (its structured arguments held as pairs,
+              or None) and the detail of its offer_consume record;
+          ("declined", command)                       a bare no;
+          ("tail", kept, tail, event, record, reminder)
+              a yes or a no with something more after it: the tail to route on
+              its own, whether the offer stays armed (a prefixed yes) with the
+              reminder route() then attaches, and the decision record to write
+              (its event and its detail);
+          ("lapsed", command, offer)                  neither: the staged offer
+              itself, which the turn keeps as what lapsed."""
+        offer = self._conv.pending_action_offer
+        if offer is None:
             return None
-        command, _tool, _original, *_rest = self._conv.pending_action_offer
+        command, _tool, _original, *_rest = offer
         _args = _rest[0] if _rest else None  # M8-4: structured args for write_file
         # M3(i) — confirmation binding is CODE. The offer-state × input table:
         #   LIVE × bare-yes     -> EXECUTE the staged cmd, clear offer
@@ -10706,16 +10762,8 @@ class ConversationRouter(RouterInterface):
         # command cold and this retains the kill of the latent hazard where a
         # merely-starts-with-yes turn fired it.
         if MemoryManager.is_bare_affirmative(user_input):
-            self._conv.pending_action_offer = None
-            glass.emit("decision", "offer_consume", detail={
-                "command": command, "user_msg": user_input, "dispatched": True})
-            # Code-owned execution: run the STAGED action verbatim (NOT
-            # re-routed through the matcher/model). A run_command offer keeps the
-            # established _run_staged_command seam; an M8-4 write_file offer
-            # dispatches its {path, content} through _run_staged_action.
-            result = self._run_staged_offer(command, _tool, _args)
-            self._record(result, t0, "explain_offer_run")
-            return result
+            return ("run", command, _tool, _held(_args), _fields(
+                command=command, user_msg=user_input, dispatched=True))
         if MemoryManager.is_affirmative(user_input):
             tail = MemoryManager.strip_affirmative_prefix(user_input)
             if MemoryManager.is_acceptance_restating_tail(tail):
@@ -10723,14 +10771,9 @@ class ConversationRouter(RouterInterface):
                 # acceptance rather than asking anything new, so this IS the
                 # consent: execute exactly as a bare yes (offer-consent
                 # execution integrity, decided 2026-07-24).
-                self._conv.pending_action_offer = None
-                glass.emit("decision", "offer_consume", detail={
-                    "command": command, "user_msg": user_input,
-                    "dispatched": True, "restated_acceptance": True,
-                    "tail": tail})
-                result = self._run_staged_offer(command, _tool, _args)
-                self._record(result, t0, "explain_offer_run")
-                return result
+                return ("run", command, _tool, _held(_args), _fields(
+                    command=command, user_msg=user_input, dispatched=True,
+                    restated_acceptance=True, tail=tail))
             # Prefixed "Yes, <content tail>" over a LIVE offer — the
             # maximally-ambiguous case. Keep the offer armed (a subsequent BARE
             # yes still fires it), route the stripped tail on its own merits,
@@ -10739,12 +10782,9 @@ class ConversationRouter(RouterInterface):
             reminder = (
                 f"(By the way — that offer to run `{command}` is still standing. "
                 f"Say “yes” on its own and I’ll run it.)")
-            glass.emit("decision", "offer_reoffer", detail={
-                "command": command, "user_msg": user_input, "tail": tail,
-                "dispatched": False, "reminded": True})
-            self._reoffer_tail = tail or user_input
-            self._reoffer_reminder = reminder
-            return None
+            return ("tail", True, tail or user_input, "offer_reoffer", _fields(
+                command=command, user_msg=user_input, tail=tail,
+                dispatched=False, reminded=True), reminder)
         # AN ACCEPTANCE IN THE PERSON'S OWN WORDS over a live offer is the
         # acceptance: "run it", "please do it", and an imperative that names the
         # offered action itself — "run that install", "install it" (turn 50 of
@@ -10753,38 +10793,80 @@ class ConversationRouter(RouterInterface):
         # the offer is not this and lapses as before.
         if (MemoryManager.is_acceptance_restating_tail(user_input)
                 or _names_the_staged_action(user_input, command, _tool, _args)):
-            self._conv.pending_action_offer = None
-            glass.emit("decision", "offer_consume", detail={
-                "command": command, "user_msg": user_input, "dispatched": True,
-                "own_words": True, "tool": _tool, "arguments": _args})
-            result = self._run_staged_offer(command, _tool, _args)
-            self._record(result, t0, "explain_offer_run")
-            return result
+            return ("run", command, _tool, _held(_args), _fields(
+                command=command, user_msg=user_input, dispatched=True,
+                own_words=True, tool=_tool, arguments=_held(_args)))
         if MemoryManager.is_bare_negative(user_input):
-            self._conv.pending_action_offer = None
-            glass.emit("decision", "offer_decline", detail={
-                "command": command, "user_msg": user_input})
-            result = RouteResult(text="No problem — I won't run it.",
-                                 source="explain_offer_declined", handled=True,
-                                 answer_linkage=AnswerLinkage(
-                                     kind="code", renderer="offer_declined"))
-            self._record(result, t0, "explain_offer_declined")
-            return result
+            return ("declined", command)
         if MemoryManager.is_negative(user_input):
             # Prefixed "No, <tail>": clear the offer (nothing runs), route the tail.
-            self._conv.pending_action_offer = None
-            glass.emit("decision", "offer_decline", detail={
-                "command": command, "user_msg": user_input, "prefixed": True})
-            self._reoffer_tail = MemoryManager.strip_negative_prefix(
-                user_input) or user_input
-            return None
+            return ("tail", False,
+                    MemoryManager.strip_negative_prefix(user_input) or user_input,
+                    "offer_decline", _fields(command=command, user_msg=user_input,
+                                             prefixed=True), None)
         # Neither yes nor no — the offer lapses; route this input on its own merits.
-        glass.emit("decision", "offer_lapse", detail={
-            "command": command, "user_msg": user_input})
-        # The follow-up resolver, later this turn, may name exactly this
-        # command ("run that install"): keep what lapsed until the turn ends.
-        self._conv.last_lapsed_offer = self._conv.pending_action_offer
+        return ("lapsed", command, offer)
+
+    def _run_accepted_action_offer(self, command: str, tool: "str | None",
+                                   arguments: "Any", record: "Any", t0: float
+                                   ) -> RouteResult:
+        """An accepted action offer: the offer is consumed, its record written
+        and the staged action run. Code-owned execution: the STAGED action runs
+        verbatim (NOT re-routed through the matcher/model). A run_command offer
+        keeps the established _run_staged_command seam; an offer staged with
+        structured arguments dispatches them through _run_staged_action."""
         self._conv.pending_action_offer = None
+        glass.emit("decision", "offer_consume", detail=_as_written(record))
+        result = self._run_staged_offer(command, tool, _as_written(arguments))
+        self._record(result, t0, "explain_offer_run")
+        return result
+
+    def _decline_action_offer(self, command: str, user_input: str, t0: float
+                              ) -> RouteResult:
+        """A bare no to an action offer: the offer is cleared, its record
+        written and the declined line answered."""
+        self._conv.pending_action_offer = None
+        glass.emit("decision", "offer_decline", detail={
+            "command": command, "user_msg": user_input})
+        result = RouteResult(text="No problem — I won't run it.",
+                             source="explain_offer_declined", handled=True,
+                             answer_linkage=AnswerLinkage(
+                                 kind="code", renderer="offer_declined"))
+        self._record(result, t0, "explain_offer_declined")
+        return result
+
+    def _resolve_pending_action_offer(self, user_input: str, t0: float
+                                      ) -> "RouteResult | None":
+        """Resolve an outstanding explain-first action offer on a yes/no reply
+        (PI-218-2). "yes" → dispatch the offered command through the normal
+        safety-gated path (the confirm-gate still fires); "no" → decline; neither →
+        the offer lapses and the caller routes the input normally. Returns None when
+        there is no pending offer or it lapsed (caller continues routing).
+
+        The composition for direct callers: the reading (_pending_action_reply)
+        and, in the order the ladder's entry and its acts make them, what it
+        owes. A tail to route is left in _reoffer_tail for the caller."""
+        reading = self._pending_action_reply(user_input)
+        if reading is None:
+            return None
+        if reading[0] == "run":
+            _how, command, tool, arguments, record = reading
+            return self._run_accepted_action_offer(command, tool, arguments, record, t0)
+        if reading[0] == "declined":
+            return self._decline_action_offer(reading[1], user_input, t0)
+        if reading[0] == "lapsed":
+            glass.emit("decision", "offer_lapse", detail={
+                "command": reading[1], "user_msg": user_input})
+            self._conv.last_lapsed_offer = self._conv.pending_action_offer
+            self._conv.pending_action_offer = None
+            return None
+        _how, kept, tail, event, record, reminder = reading
+        if not kept:
+            self._conv.pending_action_offer = None
+        glass.emit("decision", event, detail=_as_written(record))
+        self._reoffer_tail = tail
+        if kept:
+            self._reoffer_reminder = reminder
         return None
 
     def _file_offer_line(self, label: str) -> str:

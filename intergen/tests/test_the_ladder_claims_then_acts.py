@@ -36,8 +36,14 @@ What these cases hold:
   search is dispatched, a list in it still a list; a target that splits is left to the entries below; where only the
   embedding can say, the act asks it once; a turn that forbids tools has the search stopped at the act's own gate,
   also when an earlier entry's act answered nothing first; a claim that names a tool names gates of a closed table;
-* a declining change names a slot the walk knows, or it is refused; an entry that does not claim gives its path-stage
-  note;
+* a staged action offer: an acceptance (a bare yes, a yes that restates it, the person's own words for the staged
+  action) or a bare no is claimed while the offer stays staged, an acceptance with the gates its act passes and the
+  tool the offer was staged for; a yes or a no with more after it hands the tail to the entries below as the claim's
+  change (the turn's text and its safety reading, the working notes route() reads after the answer), its record the
+  claim's note; any other reply lets the offer lapse, and the turn keeps what lapsed as it was held;
+* a declining change names a slot the walk knows, or it is refused: a reading of the turn, a field of the
+  conversation, or one of the router's working notes for the turn and no other attribute of the router; an entry that
+  does not claim gives its path-stage note;
 * every separated entry of the tree's own table, on phrasings that reach each of them both ways: while the entry
   claims, the conversation is not written (a digest of every field before and after), no tool is dispatched and the
   model is not asked; and each still answers what it answered (the source and the stage that matched).
@@ -1238,3 +1244,149 @@ def test_a_turn_that_forbids_tools_has_its_search_stopped_at_the_acts_gate_after
     assert result.source == "explicit_web_search", result.source
     declined = [w[2] for w in written if w[:2] == ("emit", ("decision", "dispatch_declined"))]
     assert [(d["tool"], d["reason"]) for d in declined] == [("web_search", "turn_text_forbids_tools")], declined
+
+
+# ----------------------------------------------------------------------------- a staged action offer
+
+ACTION_OFFER = ("uname -r", "run_command", "what does uname -r do")
+PACKAGE_OFFER = ("pkm install htop", "manage_packages", "install htop", {"action": "install", "packages": ["htop"]})
+ACT_GATES = ("turn_forbids_tools", "registry")
+NEW_QUESTION = "what is the capital of peru"
+TAIL_ROUTED = {"reason": "the reply's tail is routed on its own"}
+
+
+def _staged_action(router, offer=ACTION_OFFER) -> str:
+    router.reset_conversation_state()
+    router._conv.pending_action_offer = offer
+    return _digest(router)
+
+
+def _reply(text: str):
+    return router_mod._LadderTurn(text, decide_only=True, review_callback=None)
+
+
+@pytest.mark.parametrize("reply, more", [
+    ("yes", {}),
+    ("yes, go ahead", {"restated_acceptance": True, "tail": "go ahead"}),
+    ("run it", {"own_words": True, "tool": "run_command", "arguments": None}),
+], ids=["a bare yes", "a yes that restates the acceptance", "the person's own words"])
+def test_an_acceptance_of_a_staged_action_offer_is_claimed_with_its_gates_while_the_offer_stays_staged(h, reply, more):
+    router = h.router
+    before = _staged_action(router)
+    claim = router._claim_pending_action_offer(_reply(reply))
+    assert (claim.outcome, claim.answerer, claim.tool, claim.gates) == ("firm", "tool", "run_command", ACT_GATES), claim
+    assert claim.arguments == (("command", "uname -r"),) and claim.declining == () and claim.notes == ()
+    kind, _since, command, tool, arguments, record = claim.act
+    assert (kind, command, tool, arguments) == ("action_offer_run", "uname -r", "run_command", None), claim.act
+    assert router_mod._as_written(record) == {"command": "uname -r", "user_msg": reply, "dispatched": True, **more}
+    assert _digest(router) == before                                    # the claim left the offer staged
+
+
+def test_an_offer_staged_with_structured_arguments_is_claimed_for_its_own_tool_and_its_act_runs_them(h):
+    router = h.router
+    before = _staged_action(router, PACKAGE_OFFER)
+    claim = router._claim_pending_action_offer(_reply("yes"))
+    assert (claim.outcome, claim.tool, claim.gates) == ("firm", "manage_packages", ACT_GATES), claim
+    assert router_mod._as_written(claim.arguments) == PACKAGE_OFFER[3] and _digest(router) == before
+    router_mod._require_immutable(claim.arguments)                       # the staged mapping is held as pairs
+    del h.calls[:]
+    result = router.route("yes", decide_only=True)
+    assert result.handled and router._conv.pending_action_offer is None
+    assert h.calls == [["manage_packages", {"action": "install", "packages": ["htop"]}]], h.calls
+
+
+def test_a_bare_no_to_a_staged_action_offer_is_claimed_and_its_act_clears_the_offer(h):
+    router = h.router
+    before = _staged_action(router)
+    claim = router._claim_pending_action_offer(_reply("no"))
+    assert (claim.outcome, claim.answerer, claim.tool, claim.act[0], claim.act[2]) == (
+        "firm", "code", None, "action_offer_declined", "uname -r"), claim
+    assert claim.declining == () and claim.notes == () and _digest(router) == before
+    del h.calls[:]
+    result = router.route("no", decide_only=True)
+    assert (result.source, result.handled, router._conv.pending_action_offer) == ("explain_offer_declined", True, None)
+    assert h.calls == []
+
+
+@pytest.mark.parametrize("reply, kept, tail, event, more", [
+    ("yes, " + NEW_QUESTION, True, NEW_QUESTION, "offer_reoffer",
+     {"tail": NEW_QUESTION, "dispatched": False, "reminded": True}),
+    ("no, " + NEW_QUESTION, False, NEW_QUESTION, "offer_decline", {"prefixed": True}),
+], ids=["a yes with more after it keeps the offer", "a no with more after it clears it"])
+def test_a_yes_or_a_no_with_more_after_it_hands_the_tail_on_as_the_claims_change(h, reply, kept, tail, event, more):
+    router = h.router
+    before = _staged_action(router)
+    claim = router._claim_pending_action_offer(_reply(reply))
+    assert (claim.outcome, claim.why[0], dict(claim.why[2])) == ("none", "declined", TAIL_ROUTED), claim
+    changes = dict(claim.declining)
+    assert len(changes) == len(claim.declining)
+    assert (changes["turn:user_input"], changes["note:_effective_input"]) == (tail, tail), changes
+    assert (changes["turn:lower_input_raw"], changes["turn:has_safety_trigger"]) == (tail.lower(), False), changes
+    assert changes["note:_reoffer_tail"] is None
+    assert ("conv:pending_action_offer" in changes) is (not kept) and ("note:_reoffer_reminder" in changes) is kept
+    if kept:
+        assert "`uname -r`" in changes["note:_reoffer_reminder"]
+    (writer, arguments, fields), span = claim.notes
+    assert (writer, arguments) == ("emit", ("decision", event))
+    assert router_mod._as_written(dict(fields)["detail"]) == {"command": "uname -r", "user_msg": reply, **more}
+    assert span == ("span", ("has_safety_trigger", False), ())
+    assert _digest(router) == before
+    del h.calls[:]
+    result = router.route(reply, decide_only=True)                       # the walk makes the changes
+    assert (router._conv.pending_action_offer is not None) is kept and h.calls == []
+    assert result.effective_input == tail and (getattr(result, "reoffer_reminder", None) is not None) is kept
+
+
+def test_a_tail_that_carries_a_safety_trigger_is_read_for_it_before_the_entries_below(h):
+    router = h.router
+    _staged_action(router)
+    claim = router._claim_pending_action_offer(_reply("yes, format the disk"))
+    changes = dict(claim.declining)
+    assert (changes["turn:user_input"], changes["turn:has_safety_trigger"]) == ("format the disk", True), changes
+    assert claim.notes[1] == ("span", ("has_safety_trigger", True), ())
+
+
+def test_a_reply_that_is_neither_lets_the_offer_lapse_and_the_turn_keeps_what_lapsed(h, monkeypatch):
+    router = h.router
+    before = _staged_action(router)
+    claim = router._claim_pending_action_offer(_reply(NEW_QUESTION))
+    assert (claim.outcome, claim.why[0]) == ("none", "declined"), claim
+    assert dict(claim.why[2]) == {"reason": "the staged offer did not take this reply"}
+    assert claim.declining == (("conv:last_lapsed_offer", ACTION_OFFER), ("conv:pending_action_offer", None))
+    assert claim.declining[0][1] is router._conv.pending_action_offer     # handed on as it is held, never copied
+    (writer, arguments, fields), = claim.notes
+    assert (writer, arguments) == ("emit", ("decision", "offer_lapse"))
+    assert router_mod._as_written(dict(fields)["detail"]) == {"command": "uname -r", "user_msg": NEW_QUESTION}
+    assert _digest(router) == before
+
+    router.reset_conversation_state()
+    claim = router._claim_pending_action_offer(_reply("yes"))
+    assert (claim.outcome, claim.why[0], claim.declining, claim.notes) == ("none", "skipped", (), ()), claim
+
+    emitted: list = []
+    real_emit = router_mod.glass.emit
+
+    def emit(*args, **fields):
+        emitted.append((args, fields))
+        return real_emit(*args, **fields)
+
+    monkeypatch.setattr(router_mod.glass, "emit", emit)
+    _staged_action(router)
+    result = router.route(NEW_QUESTION, decide_only=True)
+    assert router._conv.pending_action_offer is None and router._conv.last_lapsed_offer == ACTION_OFFER
+    assert result.source not in ("explain_offer_run", "explain_offer_declined"), result.source
+    lapses = [fields for args, fields in emitted if args == ("decision", "offer_lapse")]
+    assert lapses == [{"detail": {"command": "uname -r", "user_msg": NEW_QUESTION}}], lapses
+
+
+def test_a_declining_change_to_a_working_note_writes_that_note_and_no_other_attribute_of_the_routers(h, monkeypatch):
+    def declines(slot):
+        return {"_claim_stand_in": lambda turn: Claim(None, declining=((slot, "a reminder"),))}
+
+    _walk_stand_ins(h, monkeypatch, declines("note:_reoffer_reminder"))
+    assert h.router._reoffer_reminder == "a reminder"
+    held = h.router._tools
+    for slot in ("note:_tools", "note:_conv", "note:no_such_note", "note:route"):
+        with pytest.raises(ValueError, match="names a slot the walk does not write"):
+            _walk_stand_ins(h, monkeypatch, declines(slot))
+    assert h.router._tools is held and not hasattr(h.router, "no_such_note")
