@@ -11,8 +11,11 @@ default, on the Python side the conftests use and on the shell side a runner
 sources; and the reading of the account's state a runner takes around a run is
 shown to see a change. The system bus a run's cases reach is the suite's own,
 whose manager is a stand-in that answers reads as systemd does and refuses
-every change. The mechanism is in intergen/tests/private_session_bus.py,
-private_session_bus.sh and system_manager_double.py.
+every change. A GnuPG program a case starts with no home of its own takes the
+run's, never the person's agent socket, and the run's agent and its socket
+directory end with the run; the runner piece hands its command a home of its own
+the same way. The mechanism is in intergen/tests/private_session_bus.py,
+private_session_bus.sh, system_manager_double.py and state_isolation.py.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 import pytest
 
@@ -609,3 +613,121 @@ def test_the_installed_tier_keeps_the_runners_bus():
     assert reading["system"] == "unix:path=/tmp/igos-runners-system-bus"
     assert reading["floor"] is None and "INTERGENOS_INSTALLED_GATES=1" in reading["stood_aside"]
     assert (reading["display"], reading["wayland"]) == (":0", "wayland-0")
+
+
+# GnuPG finds a home's agent by a path built from the uid, whatever
+# XDG_RUNTIME_DIR says: the default home's (HOME/.gnupg, whatever HOME is) at
+# /run/user/<uid>/gnupg/S.gpg-agent, the person's own agent's socket, and any
+# other home's under /run/user/<uid>/gnupg/d.<a hash of its path>, a directory
+# that outlives the home. Measured 2026-11-17 with GnuPG 2.5.17.
+needs_gpgconf = pytest.mark.skipif(shutil.which("gpgconf") is None,
+                                   reason="gpgconf is not installed, so no GnuPG home can be asked")
+
+
+def _gpgconf(home: str, *verb: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["gpgconf", "--homedir", home, *verb], capture_output=True, text=True, timeout=30)
+
+
+def _agents_of(home: str) -> list[str]:
+    """The gpg-agent processes running for HOME, read from the process table."""
+    found = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            words = Path(f"/proc/{entry}/cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if words and os.path.basename(words[0]) == b"gpg-agent" and os.fsencode(home) in words:
+            found.append(f"{entry} {b' '.join(words).decode(errors='replace').strip()}")
+    return found
+
+
+def _ended(home: str, socketdir: str, seconds: float = 10.0) -> tuple[list[str], bool]:
+    """Wait for HOME's agent to end; its survivors and whether its socket directory remains."""
+    end = time.monotonic() + seconds
+    while (_agents_of(home) or os.path.exists(socketdir)) and time.monotonic() < end:
+        time.sleep(0.1)
+    return _agents_of(home), os.path.exists(socketdir)
+
+
+def _end_by_hand(home: str) -> None:
+    # A RED run's agent and socket directory, ended by this case so it leaves neither.
+    _gpgconf(home, "--kill", "all")
+    _gpgconf(home, "--remove-socketdir")
+
+
+@needs_gpgconf
+def test_a_gpg_given_no_home_of_its_own_takes_the_runs_never_the_persons_agent():
+    agent = subprocess.run(["gpgconf", "--list-dirs", "agent-socket"], capture_output=True, text=True,
+                           timeout=30, check=True).stdout.strip()
+    person = f"/run/user/{os.getuid()}/gnupg/S.gpg-agent"
+    assert agent != person, (
+        f"a gpg the run starts with no home of its own takes {agent}, the person's own agent's "
+        f"socket (GNUPGHOME={os.environ.get('GNUPGHOME')!r})")
+    home = os.environ.get("GNUPGHOME")
+    assert home and Path(state_isolation.ROOT) in Path(home).resolve().parents, (
+        f"GNUPGHOME={home!r} is not a home under the run's private state {state_isolation.ROOT}")
+    assert (Path(home).stat().st_mode & 0o777) == 0o700
+
+
+_GNUPG_CHILD = """
+import json, os, subprocess, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from intergen.tests import state_isolation
+handed = os.environ.get("GNUPGHOME")
+# Never the default home: on a parent without the run's own, a home made here.
+home = handed or str(Path(state_isolation.ROOT) / "gnupg")
+os.makedirs(home, mode=0o700, exist_ok=True)
+subprocess.run(["gpgconf", "--homedir", home, "--launch", "gpg-agent"], check=True, timeout=30)
+socketdir = subprocess.run(["gpgconf", "--homedir", home, "--list-dirs", "socketdir"], check=True,
+                           capture_output=True, text=True, timeout=30).stdout.strip()
+print(json.dumps({"handed": handed, "home": home, "socketdir": socketdir,
+                  "listening": os.path.exists(os.path.join(socketdir, "S.gpg-agent"))}))
+"""
+
+
+@needs_gpgconf
+def test_the_runs_gnupg_agent_and_its_socket_directory_end_with_the_run():
+    env = {key: value for key, value in os.environ.items() if key != "GNUPGHOME"}
+    done = subprocess.run([sys.executable, "-c", _GNUPG_CHILD, str(_TREE)], capture_output=True,
+                          text=True, timeout=60, env=env)
+    assert done.returncode == 0, done.stderr
+    reading = json.loads(done.stdout.splitlines()[-1])
+    try:
+        assert reading["listening"], reading
+        survivors, remains = _ended(reading["home"], reading["socketdir"])
+        assert not survivors, f"the run's gpg-agent outlived the run: {survivors}"
+        assert not remains, (
+            f"the run's GnuPG socket directory {reading['socketdir']} outlived the run "
+            f"(its home {reading['home']}, handed {reading['handed']!r})")
+        assert reading["handed"] == reading["home"], reading
+    finally:
+        _end_by_hand(reading["home"])
+
+
+@needs_dbus
+@needs_gpgconf
+def test_the_runner_piece_hands_a_gnupg_home_of_its_own_and_ends_its_agent(tmp_path):
+    # The caller hands a home of this case's own, so no run of this case,
+    # before or after the piece's change, can reach the default home's agent.
+    callers = tmp_path / "callers-gnupg"
+    callers.mkdir(mode=0o700)
+    done = _shell('igos_bus_private_run bash -c \'echo "GNUPGHOME=$GNUPGHOME"; '
+                  'gpgconf --homedir "$GNUPGHOME" --launch gpg-agent && '
+                  'echo "SOCKETDIR=$(gpgconf --homedir "$GNUPGHOME" --list-dirs socketdir)"\'',
+                  env={**os.environ, "GNUPGHOME": str(callers)})
+    lines = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+    home, socketdir = lines.get("GNUPGHOME", ""), lines.get("SOCKETDIR", "")
+    try:
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert home and home != str(callers), (
+            f"the command was handed the caller's GnuPG home {home!r}, not one of its own")
+        survivors, remains = _ended(home, socketdir)
+        assert not survivors, f"the command's gpg-agent outlived it: {survivors}"
+        assert socketdir and not remains, f"the command's GnuPG socket directory {socketdir!r} outlived it"
+        assert not os.path.exists(home), f"the command's GnuPG home {home} outlived it"
+    finally:
+        for each in {home, str(callers)} - {""}:
+            _end_by_hand(each)

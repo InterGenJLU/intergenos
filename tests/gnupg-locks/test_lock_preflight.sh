@@ -42,11 +42,15 @@ FAIL=0
 WORK=""
 
 cleanup() {
-    # Stop anything this suite started, then remove its scratch tree.
+    # Stop anything this suite started, its children first: a stand-in daemon
+    # is a shell whose sleep is its child, and a signal to the shell alone
+    # leaves that sleep running. Then remove the scratch tree.
     if [[ -n "${WORK}" && -f "${WORK}/pids" ]]; then
         local p
         while read -r p; do
-            [[ -n "${p}" ]] && kill "${p}" 2>/dev/null
+            [[ -n "${p}" ]] || continue
+            pkill -TERM -P "${p}" 2>/dev/null
+            kill "${p}" 2>/dev/null
         done < "${WORK}/pids"
         wait 2>/dev/null
     fi

@@ -20,7 +20,12 @@
 #       bus, user manager and display by name), and a system bus of its own in
 #       DBUS_SYSTEM_BUS_ADDRESS (a second bus of the same configuration, so no
 #       client finds the machine's at /run/dbus/system_bus_socket; the suite's
-#       floor puts the system manager's stand-in on its own). igos_bus_entry_check runs in COMMAND's
+#       floor puts the system manager's stand-in on its own), and a GnuPG home
+#       of its own in GNUPGHOME (GnuPG finds a home's agent by a path built from
+#       the uid, whatever XDG_RUNTIME_DIR says, and with no GNUPGHOME the
+#       default home's is the person's own agent socket,
+#       /run/user/<uid>/gnupg/S.gpg-agent), whose agent is ended and whose
+#       socket directory there is removed when COMMAND returns. igos_bus_entry_check runs in COMMAND's
 #       environment first and COMMAND does not start unless it passes (exit 97);
 #       the environment handed on is then printed whole to standard error. The
 #       account's assistant state is read before and after, and the verdict,
@@ -290,6 +295,16 @@ igos_account_state_compare() {  # igos_account_state_compare BEFORE AFTER
   diff -- "$1" "$2"
 }
 
+# Ends the agent of the GnuPG home given and removes its socket directory,
+# which GnuPG keeps under /run/user/<uid>/gnupg and which outlives the home.
+igos_bus__gnupg_end() {  # igos_bus__gnupg_end HOME
+  command -v gpgconf > /dev/null || return 0
+  gpgconf --homedir "$1" --kill all \
+    || echo "igos_bus_private_run: gpgconf --kill all for the command's GnuPG home $1 failed" >&2
+  gpgconf --homedir "$1" --remove-socketdir \
+    || echo "igos_bus_private_run: gpgconf --remove-socketdir for the command's GnuPG home $1 failed" >&2
+}
+
 igos_bus_private_run() {
   local sock scratch before after rc variable
   local -a keep=() unset=(-u DISPLAY -u WAYLAND_SOCKET) system=()
@@ -298,7 +313,8 @@ igos_bus_private_run() {
   # for the sockets a run starts in it, and this account's alone.
   mkdir -m 700 "$sock/runtime" || return 1
   scratch=$(mktemp -d "${TMPDIR:-/tmp}/igos-bus-scratch-XXXXXXXX") || return 1
-  mkdir -m 700 "$scratch/home" "$scratch/config" "$scratch/data" "$scratch/state" "$scratch/cache" || return 1
+  mkdir -m 700 "$scratch/home" "$scratch/config" "$scratch/data" "$scratch/state" "$scratch/cache" \
+    "$scratch/gnupg" || return 1
   igos_bus__config "$sock" > "$sock/session.conf" || return 1
   # The system bus: a second bus of the same configuration, listening beside
   # the first, on the same scratch bases; its address and pid on two lines.
@@ -318,7 +334,7 @@ igos_bus_private_run() {
     if [ -n "${!variable+set}" ]; then keep+=("$variable=${!variable}"); else unset+=(-u "$variable"); fi
   done
   keep+=("WAYLAND_DISPLAY=$scratch/no-display-was-handed-on" "XDG_RUNTIME_DIR=$sock/runtime"
-         "DBUS_SYSTEM_BUS_ADDRESS=${system[0]}")
+         "DBUS_SYSTEM_BUS_ADDRESS=${system[0]}" "GNUPGHOME=$scratch/gnupg")
   before=$scratch/account-state-before.txt; after=$scratch/account-state-after.txt
   igos_account_state_read "$before" || return 1
   HOME=$scratch/home XDG_CONFIG_HOME=$scratch/config XDG_DATA_HOME=$scratch/data \
@@ -328,6 +344,7 @@ igos_bus_private_run() {
       { echo "igos_bus_private_run: environment handed on:"; env | sort; } >&2; exec "$@"' \
     igos-bus-entry "$IGOS_BUS_SH" "$@"
   rc=$?
+  igos_bus__gnupg_end "$scratch/gnupg"
   igos_account_state_read "$after" || return 1
   if igos_account_state_compare "$before" "$after" > "$scratch/account-state-diff.txt"; then
     echo "igos_bus_private_run: account state UNCHANGED around the command (exit $rc)" >&2
