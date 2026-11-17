@@ -3,9 +3,11 @@
 """The suite's cases reach no installed service through the session bus.
 
 The bus a run's cases reach is asked, by the bus itself, what it can activate
-and whose bases its daemon runs on, and the check that says so is shown to
-refuse a bus that can activate the assistant. The mechanism is in
-intergen/tests/private_session_bus.py.
+and whose bases its daemon runs on; the checks that say so are shown to refuse
+a bus that can activate the assistant, on the Python side the conftests use and
+on the shell side a runner sources; and the reading of the account's state a
+runner takes around a run is shown to see a change. The mechanism is in
+intergen/tests/private_session_bus.py and private_session_bus.sh.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import pytest
 from intergen.tests import state_isolation
 
 _HERE = Path(__file__).resolve().parent
+_SHELL_PIECE = _HERE / "private_session_bus.sh"
 _TREE = _HERE.parents[1]
 ASSISTANT = "com.intergenos.InterGen"
 
@@ -45,6 +48,12 @@ def _ask(address: str, method: str, *args: str) -> str:
         capture_output=True, text=True, timeout=10)
     assert done.returncode == 0, f"the bus at {address} did not answer {method}: {done.stderr}"
     return done.stdout
+
+
+def _shell(script: str, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(["bash", "-c", f'. "$0" && {script}', str(_SHELL_PIECE), *args],
+                          capture_output=True, text=True, timeout=120,
+                          env=env if env is not None else dict(os.environ))
 
 
 @needs_dbus
@@ -87,6 +96,12 @@ def test_the_configuration_names_nothing_to_activate():
         assert psb.config_activates(stock.read_text()), "the stock configuration reads as activating"
 
 
+def test_the_shell_piece_writes_the_same_configuration():
+    done = _shell('igos_bus__config "$1"', "/tmp/igos-bus-x")
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == _module().config_text("/tmp/igos-bus-x")
+
+
 @needs_dbus
 def test_a_bus_that_can_activate_the_assistant_is_refused_by_name(tmp_path):
     psb = _module()
@@ -117,6 +132,48 @@ def test_a_bus_that_can_activate_the_assistant_is_refused_by_name(tmp_path):
     with psb.PrivateSessionBus() as bus:
         assert psb.refusal(bus.address) is None
         assert psb.activatable_names(bus.address) == ["org.freedesktop.DBus"]
+
+
+@needs_dbus
+def test_the_runner_piece_refuses_a_standard_bus_and_passes_a_private_one():
+    done = _shell("igos_bus_positive_control")
+    assert done.returncode == 0, done.stdout + done.stderr
+    for arm in ("control 1 PASS", "control 2 PASS", "control 3 PASS"):
+        assert arm in done.stdout, done.stdout
+    assert ASSISTANT in done.stdout
+
+
+@needs_dbus
+def test_the_runner_piece_runs_a_command_on_a_bus_that_activates_nothing():
+    done = _shell('igos_bus_private_run bash -c \'echo "ADDRESS=$DBUS_SESSION_BUS_ADDRESS HOME=$HOME"\'')
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "igos_bus_entry_check: PASS" in done.stderr
+    assert re.search(r"account state (UNCHANGED|CHANGED)", done.stderr), done.stderr
+    line = [x for x in done.stdout.splitlines() if x.startswith("ADDRESS=")][0]
+    address, home = (word.partition("=")[2] for word in line.split(" ", 1))
+    assert home == os.environ["HOME"], "the command did not get the caller's own HOME back"
+    assert address and address != os.environ.get("DBUS_SESSION_BUS_ADDRESS"), (
+        "the command ran on the caller's bus, not a bus of its own")
+
+
+def test_the_account_state_reading_sees_a_change(tmp_path):
+    home = tmp_path / "home"
+    (home / ".local/share/intergen").mkdir(parents=True)
+    (home / ".local/state/intergen").mkdir(parents=True)
+    (home / ".local/share/intergen/memory.db").write_bytes(b"one")
+    (home / ".local/state/intergen/intergen.log").write_text("a\n")
+    first, second, third = (tmp_path / name for name in ("first", "second", "third"))
+    for reading in (first, second):
+        done = _shell('igos_account_state_read "$1" "$2"', str(reading), str(home))
+        assert done.returncode == 0, done.stderr
+    assert "glass.jsonl absent" in first.read_text()
+    assert _shell('igos_account_state_compare "$1" "$2"', str(first), str(second)).returncode == 0
+    with open(home / ".local/state/intergen/intergen.log", "a") as log:
+        log.write("b\n")
+    _shell('igos_account_state_read "$1" "$2"', str(third), str(home))
+    compared = _shell('igos_account_state_compare "$1" "$2"', str(first), str(third))
+    assert compared.returncode == 1
+    assert "intergen.log" in compared.stdout and "lines=2" in compared.stdout
 
 
 def test_a_case_on_the_runners_bus_or_on_none_is_refused(monkeypatch):

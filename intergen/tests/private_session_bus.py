@@ -67,7 +67,7 @@ _CONFIG = """<!DOCTYPE busconfig PUBLIC
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <!-- A session bus that can activate nothing: no service directory, no
      include. A call to a name nobody owns fails as unknown and starts
-     nothing. Written by intergen/tests/private_session_bus.py. -->
+     nothing. Written by intergen/tests/private_session_bus.py and .sh alike. -->
 <busconfig>
   <type>session</type>
   <listen>unix:dir={directory}</listen>
