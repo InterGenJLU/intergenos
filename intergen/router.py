@@ -12088,7 +12088,10 @@ class ConversationRouter(RouterInterface):
 
         ``checked``: the model was handed a text that is not the turn's as
         typed, so the call is first held to the text as typed
-        (_model_call_not_as_typed); a call it refuses is recorded and not made.
+        (_model_call_not_as_typed); a call it refuses is not made, and the
+        record is left alone: it keeps what a tool that ran returned, and the
+        refusal ran nothing (the hand-over's check returns its own the same
+        way).
 
         D-008 dispatch — the LLM-emitted ToolCall carries source_of_request
         per RFC §5.3 (enforced at ToolCall construction). The registry routes
@@ -12098,7 +12101,6 @@ class ConversationRouter(RouterInterface):
         calls and a screen's regeneration's call meet this one gate."""
         refused = self._model_call_not_as_typed(call) if checked else None
         if refused is not None:
-            self._conv.record_execution(refused, call)
             return refused
         result = self._tools.execute(
             call,
