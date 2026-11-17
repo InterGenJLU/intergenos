@@ -27,7 +27,7 @@ patches:
     sha256: 0ec5d2c7614e010a1f971a57f27246a07d2ef734371e9aadfc434b1ea070877c
   - file: ffmpeg-8.0.3-encode-dimensions.patch  # upstream 9b99973b2bbecee0b7e1e57035b95498b42f54a6
     sha256: b349c8d12a3ba91bd6ec3216c4e26b968f786a244c06a1550a8fc8b918982206
-  - file: ffmpeg-8.0.3-encode-dimensions-companion.patch  # upstream 08d6ed2100b26c0161cab08570b3fbe70de0f765
+  - file: ffmpeg-8.0.3-encode-dimensions-companion.patch  # adapted from upstream 08d6ed2100b26c0161cab08570b3fbe70de0f765 (context only; the +/- lines are upstream's)
     sha256: b9a33e2308ef8c60ca7042900beacc90ba09b6c7f18f60e4ef8c2149e8029488
   - file: ffmpeg-8.0.3-e15ddb7f9a2f.patch  # upstream e15ddb7f9a2f9b3ab8ac305efb6f94ddc18463d0
     sha256: f4476edbb38d94e127addef8ffe8a7b9d2c657aa597d6d863ea39224cd775519
