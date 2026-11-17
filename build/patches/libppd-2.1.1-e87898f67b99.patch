@@ -1,0 +1,24 @@
+From e87898f67b99131cf35dfe4bd109def3cc33bbff Mon Sep 17 00:00:00 2001
+From: ValdikSS <iam@valdikss.org.ru>
+Date: Mon, 26 May 2025 10:58:53 +0300
+Subject: [PATCH] ppdCacheAssignPresets(): Check that ppd->nickname is not NULL
+ (#57)
+
+---
+ ppd/ppd-cache.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/ppd/ppd-cache.c b/ppd/ppd-cache.c
+index 75ad4fad..870be419 100644
+--- a/ppd/ppd-cache.c
++++ b/ppd/ppd-cache.c
+@@ -2475,7 +2475,8 @@ ppdCacheAssignPresets(ppd_file_t *ppd,
+       // control at the composite option
+       //
+ 
+-      if (strstr(ppd->nickname, "Foomatic") &&
++      if (ppd->nickname &&
++          strstr(ppd->nickname, "Foomatic") &&
+ 	  !strncmp(option->choices[0].choice, "From", 4) &&
+ 	  ppdFindOption(ppd, option->choices[0].choice + 4))
+       {
