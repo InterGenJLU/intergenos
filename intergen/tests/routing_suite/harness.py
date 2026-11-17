@@ -20,8 +20,11 @@ locked 2B floor; False, the native floors), the harness writes ONE JSON row hold
   method raised; its type and message — the walk goes on past it, the stage declining). A stage method's exception is
   caught at the call; any other exception ends the walk, and every stage after it is ERROR with that cause.
 
-A follow-up's prior turn is routed first, whole (``decide_only`` False, so the turn completes and the conversation holds
-it), before each run of the follow-up.
+A follow-up's prior turn is routed first, whole (``decide_only`` False, so the turn completes), before each run of the
+follow-up, and a handled prior turn with a text is then written back to the conversation through the router's own
+writer, as the delivering services write every delivered turn (``_write_back``). Several routes answer without writing
+their exchange (the identity answer; the model's text through the tools route), so without the write-back their
+follow-ups reach the ladder as a first turn.
 
 The tree rule. A tree where this file is absent (a tag, the base) is driven by running it AS A SCRIPT: ``python3 -I`` puts
 nothing on the path, this file imports nothing of intergen before ``--tree`` is put first on ``sys.path``, the absence of
@@ -454,12 +457,29 @@ class Harness:
         self.router.reset_conversation_state()
         if prior:
             random.seed(SEED)
-            self.router.route(prior, decide_only=False)
+            self._write_back(prior, self.router.route(prior, decide_only=False))
         del self.calls[:]
         self.model_calls["n"] = 0
         for v in self.intents.values():
             del v[:]
         _clear_observers()
+
+    def _write_back(self, prior: str, said) -> None:  # noqa: ANN001
+        """THE DELIVERING SERVICE'S WRITE-BACK, made here for a prior turn: a handled turn with a text is appended to
+        the conversation through the router's own writer (``_append_history``), on the condition the bus service
+        writes every delivered turn under (the browser server writes its delivered answers through the same writer).
+        The writer's own guard makes the call a no-op where the route already wrote this exchange, so the
+        conversation holds it once. The harness
+        writes the route's own text; a service writes the text it delivered, past its identity guard and its repairs.
+        A turn that was not handled, or that has no text, is not written, as in the service. A tree whose router has
+        no such writer is refused, never routed on with the conversation left empty."""
+        if not (getattr(said, "handled", False) and getattr(said, "text", "")):
+            return
+        append = getattr(self.router, "_append_history", None)
+        if append is None:
+            raise HarnessError("the tree's router has no _append_history: a handled prior turn cannot be written back "
+                               "as the delivering service writes it")
+        append(prior, said.text)
 
     def whole(self, text: str, prior: str = "") -> tuple[dict, float]:
         self._fresh(prior)

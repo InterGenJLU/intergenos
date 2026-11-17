@@ -8,7 +8,10 @@ to raise and requires ERROR for that stage while the walk goes on past it; the w
 steps it bound, and a step the caller replaced is walked as the caller left it. The environment is the private one the
 runner set (the private home), refused otherwise; the script path (the tree rule) is fired once on two phrasings. The
 service manager is answered from a recorded inventory whose header names the machine, the time, the tree and the
-command that recorded it, replayed only at its asserted sha256, by the run and by every shard.
+command that recorded it, replayed only at its asserted sha256, by the run and by every shard. A follow-up's prior
+turn that was handled with a text is written back to the conversation through the router's own writer, as the
+delivering service writes a delivered turn: once where the route wrote no exchange, a no-op where it wrote its own,
+nothing where the turn was not handled or has no text, and refused on a tree whose router has no such writer.
 """
 from __future__ import annotations
 
@@ -20,6 +23,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -427,3 +431,57 @@ def test_the_merge_refuses_a_shard_that_ran_without_its_parents_trace(tmp_path, 
     err = capsys.readouterr().err
     assert 'REFUSED: the shards ran with trace "no", "yes", not "yes", which their parent was given' in err, err
     assert not out.exists() and not Path(f"{out}.summary.json").exists()
+
+
+# ----------------------------------------------------------------------------- the prior turn's write-back
+
+def _held(h) -> list[str]:  # noqa: ANN001
+    """The conversation's messages, in order."""
+    return [m.content for m in h.router._conv.history]
+
+
+@pytest.mark.parametrize("floor, prior, source", [
+    ("locked", "who are you?", "identity"), ("native", "who are you?", "identity"),
+    ("native", "is the firewall on?", "llm_tools"),
+], ids=["the identity answer, locked", "the identity answer, native", "the model's text through the tools route"])
+def test_a_handled_prior_turn_whose_route_writes_no_exchange_is_written_back_for_its_follow_up(
+        harnesses, floor, prior, source):
+    h = harnesses[floor]
+    h.router.reset_conversation_state()
+    said = h.router.route(prior, decide_only=False)
+    assert (said.source, said.handled, bool(said.text)) == (source, True, True), said
+    assert _held(h) == []                                        # the route answered and wrote no exchange
+    h._fresh(prior)
+    held = _held(h)
+    assert len(held) == 2 and held[0] == prior and held[1], held   # the harness wrote the turn back, once
+    walk, _ms = h.walk("do it", prior)
+    assert walk["stages"]["pro_verb_follow_up"] == {             # the follow-up is no first turn
+        "verdict": "DECLINED", "reason": "no previous ask to act on"}, walk["stages"]["pro_verb_follow_up"]
+
+
+def test_a_prior_turn_whose_route_wrote_its_own_exchange_is_held_once(harnesses, monkeypatch):
+    h = harnesses["locked"]
+    written: list = []
+    real = h.router._append_history
+    monkeypatch.setattr(h.router, "_append_history",
+                        lambda user, text, **kw: (written.append((user, text)), real(user, text, **kw))[1])
+    h._fresh("delete everything")
+    held = _held(h)
+    assert len(held) == 2 and held[0] == "delete everything", held
+    # The route's own write, then the harness's write-back of the same pair: the writer's guard makes it a no-op.
+    assert written == [("delete everything", held[1])] * 2, written
+
+
+@pytest.mark.parametrize("handled, text", [(False, "an answer"), (True, "")], ids=["not handled", "no text"])
+def test_a_prior_turn_that_was_not_handled_or_has_no_text_is_not_written_back(harnesses, handled, text):
+    h = harnesses["locked"]
+    h.router.reset_conversation_state()
+    h._write_back("a prior turn", types.SimpleNamespace(handled=handled, text=text))
+    assert _held(h) == []
+
+
+def test_a_tree_whose_router_has_no_history_writer_is_refused_at_the_write_back(harnesses, monkeypatch):
+    h = harnesses["locked"]
+    monkeypatch.setattr(h, "router", types.SimpleNamespace())
+    with pytest.raises(harness.HarnessError, match="no _append_history"):
+        h._write_back("a prior turn", types.SimpleNamespace(handled=True, text="an answer"))

@@ -101,7 +101,11 @@ locked 2B floor, and False, the native floors) with two runs:
   is CLAIMED, DECLINED, SKIPPED (its gate false, named by the ladder's reason)
   or ERROR (its method raised; the walk goes on past it).
 
-A follow-up's prior turn is routed whole first. The rows carry no reply text, no
+A follow-up's prior turn is routed whole first, and a handled prior turn with a
+text is written back to the conversation through the router's own writer, as the
+delivering services write every delivered turn: a route that answers without
+writing its exchange would otherwise leave its follow-up a first turn. The rows
+carry no reply text, no
 timing and no per-call identifier, and `random` is seeded before every route, so
 two runs are byte-equal. A tree without this file (a tag, the base) is driven as
 a script — `python3 -I <lane>/intergen/tests/routing_suite/harness.py --tree <tree>
