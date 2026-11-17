@@ -173,6 +173,19 @@ def test_the_runner_piece_refuses_a_standard_bus_and_passes_a_private_one():
 
 
 @needs_dbus
+def test_the_runner_piece_refuses_alike_under_a_long_temporary_directory(tmp_path):
+    # Control 4 binds a wayland-0 socket in its scratch directory; under a
+    # temporary directory longer than 63 bytes that path passed the 107-byte
+    # limit of a unix socket, the bind failed and the control failed falsely.
+    deep = tmp_path / ("t" * max(1, 70 - len(str(tmp_path))))
+    deep.mkdir()
+    assert len(str(deep)) > 63
+    done = _shell("igos_bus_positive_control", env={**os.environ, "TMPDIR": str(deep)})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "control 4 PASS" in done.stdout, done.stdout
+
+
+@needs_dbus
 def test_the_runner_piece_runs_a_command_on_a_bus_that_activates_nothing():
     done = _shell('igos_bus_private_run bash -c \'echo "ADDRESS=$DBUS_SESSION_BUS_ADDRESS HOME=$HOME"; '
                   'echo "DISPLAY=${DISPLAY-unset} WAYLAND_DISPLAY=$WAYLAND_DISPLAY"\'',

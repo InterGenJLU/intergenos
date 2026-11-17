@@ -77,11 +77,12 @@ igos_bus__account_home() {
 }
 
 # A directory short enough for a socket inside it (a unix socket's path is
-# limited to 107 bytes), readable by its owner alone.
-igos_bus__socket_dir() {
+# limited to 107 bytes), readable by its owner alone; PREFIX names it
+# (igos-bus by default).
+igos_bus__socket_dir() {  # igos_bus__socket_dir [PREFIX]
   local parent=${TMPDIR:-/tmp}
   [ "${#parent}" -le 48 ] || parent=/tmp
-  mktemp -d "$parent/igos-bus-XXXXXXXX"
+  mktemp -d "$parent/${1:-igos-bus}-XXXXXXXX"
 }
 
 igos_bus__call() {  # igos_bus__call ADDRESS METHOD [ARG...]
@@ -222,7 +223,8 @@ igos_bus_private_run() {
 igos_bus_positive_control() {
   local sock scratch verdict=0 out
   sock=$(igos_bus__socket_dir) || return 1
-  scratch=$(mktemp -d "${TMPDIR:-/tmp}/igos-bus-control-XXXXXXXX") || return 1
+  # Control 4 binds a socket in this directory: it takes the same rule.
+  scratch=$(igos_bus__socket_dir igos-bus-control) || return 1
   mkdir -m 700 "$scratch/home" "$scratch/config" "$scratch/data" "$scratch/state" "$scratch/cache" "$scratch/services"
   printf '[D-BUS Service]\nName=com.intergenos.InterGen\nExec=/bin/false\n' > "$scratch/services/com.intergenos.InterGen.service"
   igos_bus__config "$sock" | sed "s#<auth>EXTERNAL</auth>#<auth>EXTERNAL</auth>\n  <servicedir>$scratch/services</servicedir>#" > "$sock/activating.conf"
