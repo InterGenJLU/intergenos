@@ -96,6 +96,12 @@ import pytest
 # is not loaded. Import it before any product module below. The per-case bases
 # remain separate, and their check never silently repairs an unsafe override.
 from intergen.tests import state_isolation
+# And the private session bus, for the same reason: when the project conftest
+# is not loaded this directory still runs on a bus that can activate nothing.
+# Idempotent; see intergen/tests/private_session_bus.py.
+from intergen.tests import private_session_bus
+
+private_session_bus.establish()
 
 PER_USER_BASES = state_isolation.PER_USER_BASES
 

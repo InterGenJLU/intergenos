@@ -1,0 +1,351 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""A session bus for the suite that can activate nothing.
+
+THE DEFECT THIS CLOSES. A case that connects to the session bus, or starts a
+program that does, reaches whatever bus the process running the suite was
+handed. On a desktop that is the account's own session bus, whose service
+directories hold the installed assistant's activation file, so a call to the
+assistant's name is answered by the INSTALLED daemon, or starts it, on the
+account's real home. Measured 2026-11-17 by a syscall trace of the suite's
+processes, case by case: TestCLI in test_integration.py runs
+``intergen.cli status`` and ``tier`` as children, and both children connect to
+the bus the run was handed; the two scenario files that start a bus of their
+own (test_queue_fault_injection.py, test_turn_budget_and_stop.py) start it on
+the default session configuration, whose service directories hold the same
+activation file.
+
+THE FLOOR. establish() runs once from the project-root conftest, after the
+per-user bases are private and before any product module is imported. It
+starts ONE dbus-daemon for the run, on a configuration that names no service
+directory and includes no other file, with the run's private HOME and XDG
+bases as its environment; asks the bus itself which names it can activate (its
+own alone) and which bases its daemon runs on (private ones); and points
+DBUS_SESSION_BUS_ADDRESS at it. Every case, and every program a case starts
+with the inherited environment, then reaches that bus and no other.
+
+THE ADDRESS IS ALWAYS REPLACED. A client reads $XDG_RUNTIME_DIR/bus, the
+account's own bus, when DBUS_SESSION_BUS_ADDRESS is unset, so neither unset nor
+the runner's value is ever the fallback. When no private bus can be started
+the variable names a socket that does not exist, under the run's private
+state, so every connection is refused; UNAVAILABLE carries the reason, and a
+case marked reaches_the_session_bus fails with it instead of passing on an
+answer from nobody.
+
+THE INSTALLED TIER. tests/installed measures the installed system on the
+account's own bus and is collected only with INTERGENOS_INSTALLED_GATES=1
+(tests/installed/conftest.py). In that run the floor stands aside, and the
+run's header says so.
+
+PrivateSessionBus is the same bus for a case that needs one of its own, and
+config_file() is the configuration a case hands dbus-run-session.
+"""
+
+from __future__ import annotations
+
+import atexit
+import os
+from pathlib import Path
+import re
+import selectors
+import shutil
+import subprocess
+import tempfile
+
+from intergen.tests import state_isolation
+
+# The bus's own name. ListActivatableNames always lists it: the bus itself is
+# always there to answer.
+BUS_NAME = "org.freedesktop.DBus"
+BUS_PATH = "/org/freedesktop/DBus"
+GATE_ENV = "INTERGENOS_INSTALLED_GATES"
+MARKER = "reaches_the_session_bus"
+_START_TIMEOUT_S = 10.0
+
+_CONFIG = """<!DOCTYPE busconfig PUBLIC
+ "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<!-- A session bus that can activate nothing: no service directory, no
+     include. A call to a name nobody owns fails as unknown and starts
+     nothing. Written by intergen/tests/private_session_bus.py. -->
+<busconfig>
+  <type>session</type>
+  <listen>unix:dir={directory}</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"""
+
+# Every element through which a bus configuration can name a service to
+# activate, directly or by reading another file.
+_ACTIVATING = re.compile(
+    r"<(standard_session_servicedirs|standard_system_servicedirs|servicedir"
+    r"|servicehelper|includedir|include)\b")
+
+
+class PrivateBusUnavailable(Exception):
+    """No private bus could be started on this machine; the reason, in words."""
+
+
+class PrivateBusRefused(BaseException):
+    """A bus a case would reach is not one that activates nothing.
+
+    Deliberately not an Exception, as state_isolation's refusal is not: a
+    product's broad error handler must not turn it into an ordinary result.
+    """
+
+
+def config_text(directory: str | os.PathLike) -> str:
+    """The configuration of a bus that listens in ``directory``."""
+    return _CONFIG.format(directory=os.fspath(directory))
+
+
+def config_activates(text: str) -> bool:
+    """True when a bus configuration names anything a bus could activate."""
+    return _ACTIVATING.search(text) is not None
+
+
+def _socket_directory() -> str:
+    """A new private directory with room for a bus's socket in it.
+
+    A unix socket's path is limited to 107 bytes, and a run's temporary
+    directory can be deep enough to leave too little: measured, a bus started
+    under a runner's scratch tree refused with "Socket name too long". Below
+    such a directory, /tmp, the stock session configuration's own place for
+    the socket, is used instead. mkdtemp makes it readable by its owner alone.
+    """
+    parent = tempfile.gettempdir()
+    if len(parent) > 48:
+        parent = "/tmp"
+    return tempfile.mkdtemp(prefix="igos-bus-", dir=parent)
+
+
+def config_file(directory: str | os.PathLike | None = None) -> Path:
+    """The configuration, written into ``directory`` (by default a new private
+    one, removed when the run ends) and listening there, for dbus-run-session
+    --config-file."""
+    if directory is None:
+        directory = _socket_directory()
+        atexit.register(shutil.rmtree, directory, ignore_errors=True)
+    path = Path(directory) / "session.conf"
+    path.write_text(config_text(directory))
+    return path
+
+
+def _bus_socket(address: str | None) -> str | None:
+    """The socket an address names: a path, or '@name' for an abstract one."""
+    for entry in (address or "").split(";"):
+        kind, _, rest = entry.partition(":")
+        if kind != "unix":
+            continue
+        keys = dict(item.partition("=")[::2] for item in rest.split(","))
+        if keys.get("path"):
+            return os.path.realpath(keys["path"])
+        if keys.get("abstract"):
+            return "@" + keys["abstract"]
+    return None
+
+
+def account_bus_socket() -> str:
+    """The account's own session bus, where a client looks when no address is set."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return os.path.realpath(os.path.join(runtime, "bus"))
+
+
+def _bus_call(address: str, method: str, *args: str) -> str:
+    if shutil.which("dbus-send") is None:
+        raise PrivateBusUnavailable(
+            "dbus-send is not installed, so no bus can be asked what it can activate")
+    done = subprocess.run(
+        ["dbus-send", f"--bus={address}", "--print-reply", f"--dest={BUS_NAME}",
+         BUS_PATH, f"{BUS_NAME}.{method}", *args],
+        capture_output=True, text=True, timeout=_START_TIMEOUT_S)
+    if done.returncode != 0:
+        raise PrivateBusRefused(
+            f"the bus at {address} did not answer {method}: {done.stderr.strip()}")
+    return done.stdout
+
+
+def name_owner_pid(address: str, name: str) -> int | None:
+    """The process that owns ``name`` on the bus at ``address``, or None while
+    nobody does; the bus itself answers."""
+    if shutil.which("dbus-send") is None:
+        raise PrivateBusUnavailable(
+            "dbus-send is not installed, so no bus can be asked who owns a name")
+    done = subprocess.run(
+        ["dbus-send", f"--bus={address}", "--print-reply", f"--dest={BUS_NAME}",
+         BUS_PATH, f"{BUS_NAME}.GetConnectionUnixProcessID", f"string:{name}"],
+        capture_output=True, text=True, timeout=_START_TIMEOUT_S)
+    if done.returncode != 0:
+        if "NameHasNoOwner" in done.stderr:
+            return None
+        raise PrivateBusRefused(
+            f"the bus at {address} did not say who owns {name}: {done.stderr.strip()}")
+    return int(re.findall(r"uint32 (\d+)", done.stdout)[0])
+
+
+def activatable_names(address: str) -> list[str]:
+    """The names the bus at ``address`` can activate, as the bus itself lists them."""
+    return re.findall(r'string "([^"]+)"', _bus_call(address, "ListActivatableNames"))
+
+
+def daemon_environment(address: str) -> dict[str, str]:
+    """The environment the bus daemon at ``address`` runs with: the one it would
+    hand a service it activated."""
+    pid = int(re.findall(r"uint32 (\d+)", _bus_call(
+        address, "GetConnectionUnixProcessID", f"string:{BUS_NAME}"))[0])
+    raw = Path(f"/proc/{pid}/environ").read_bytes()
+    return dict(entry.partition("=")[::2] for entry in
+                raw.decode(errors="replace").split("\0") if "=" in entry)
+
+
+def refusal(address: str | None) -> str | None:
+    """Why the bus at ``address`` is not one a case may reach, or None.
+
+    It may be reached when it can activate no name and its daemon runs on
+    private bases. The bus itself is asked both, never its configuration
+    file: what counts is what the running daemon read.
+    """
+    if not address:
+        return "no session bus address is set"
+    socket = _bus_socket(address)
+    if socket is not None and socket == account_bus_socket():
+        return f"{address} is the account's own session bus"
+    names = [name for name in activatable_names(address) if name != BUS_NAME]
+    if names:
+        return f"the bus at {address} can activate {', '.join(sorted(names))}"
+    environment = daemon_environment(address)
+    for variable, _ in state_isolation.PER_USER_BASES:
+        if not state_isolation.base_is_private(environment.get(variable)):
+            return (f"the bus at {address} runs its daemon with {variable}="
+                    f"{environment.get(variable)!r}, which is not private state")
+    return None
+
+
+class PrivateSessionBus:
+    """A dbus-daemon of its own on the configuration above, listening in a
+    private directory, checked by the bus itself before it is handed out."""
+
+    def __init__(self, env: dict[str, str] | None = None) -> None:
+        if shutil.which("dbus-daemon") is None:
+            raise PrivateBusUnavailable(
+                "dbus-daemon is not installed, so no private session bus can be started")
+        self._dir = _socket_directory()
+        self.config = config_file(self._dir)
+        # The daemon's own messages go to a file, never to a pipe nobody
+        # reads: a bus that lives for a whole run must not block on a full one.
+        self.log = Path(self._dir) / "bus.log"
+        with open(self.log, "w") as log:
+            self._proc = subprocess.Popen(
+                ["dbus-daemon", f"--config-file={self.config}", "--nofork",
+                 "--print-address=1"],
+                stdout=subprocess.PIPE, stderr=log, text=True, env=env)
+        selector = selectors.DefaultSelector()
+        selector.register(self._proc.stdout, selectors.EVENT_READ)
+        ready = selector.select(timeout=_START_TIMEOUT_S)
+        selector.close()
+        self.address = self._proc.stdout.readline().strip() if ready else ""
+        if not self.address:
+            said = self.log.read_text().strip()
+            self.close()
+            raise PrivateBusUnavailable(
+                f"the private session bus did not start within "
+                f"{_START_TIMEOUT_S:g} s: {said or 'it printed no address'}")
+        self.pid = self._proc.pid
+        try:
+            why = refusal(self.address)
+        except BaseException:
+            self.close()
+            raise
+        if why is not None:
+            self.close()
+            raise PrivateBusRefused(why)
+
+    def close(self) -> None:
+        if self._proc.poll() is None:
+            self._proc.terminate()
+            self._proc.wait(timeout=_START_TIMEOUT_S)
+        if self._proc.stdout is not None:
+            self._proc.stdout.close()
+        shutil.rmtree(self._dir, ignore_errors=True)
+
+    def __enter__(self) -> "PrivateSessionBus":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
+
+
+# The run's floor, once established.
+ADDRESS: str | None = None          # the run's private bus
+UNAVAILABLE: str | None = None      # why the run has none
+STOOD_ASIDE: str | None = None      # why the floor does not apply to this run
+RUNNER_ADDRESS: str | None = None   # the address the runner handed the run
+_FLOOR: PrivateSessionBus | None = None
+_ESTABLISHED = False
+
+
+def establish() -> None:
+    """Give the run its private bus; see the module docstring. Idempotent: the
+    project-root conftest and the assistant test directory's both call it."""
+    global ADDRESS, UNAVAILABLE, STOOD_ASIDE, RUNNER_ADDRESS, _FLOOR, _ESTABLISHED
+    if _ESTABLISHED:
+        return
+    _ESTABLISHED = True
+    RUNNER_ADDRESS = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+    if os.environ.get(GATE_ENV) == "1":
+        STOOD_ASIDE = (f"{GATE_ENV}=1: the installed tier measures the installed "
+                       f"system on the account's own bus")
+        return
+    state_isolation.assert_private_state("the private session bus")
+    # A bus started by activation hands its child these too; a client asking
+    # for the starter bus would otherwise still reach the runner's.
+    for variable in ("DBUS_STARTER_ADDRESS", "DBUS_STARTER_BUS_TYPE"):
+        os.environ.pop(variable, None)
+    try:
+        _FLOOR = PrivateSessionBus()
+    except PrivateBusUnavailable as exc:
+        UNAVAILABLE = str(exc)
+        refused = Path(state_isolation.ROOT) / "no-private-session-bus-was-started"
+        os.environ["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={refused}"
+        return
+    atexit.register(_FLOOR.close)
+    ADDRESS = os.environ["DBUS_SESSION_BUS_ADDRESS"] = _FLOOR.address
+
+
+def header() -> str:
+    """One line for the run's header: which session bus the run's cases reach."""
+    if STOOD_ASIDE:
+        return f"session bus: the runner's, unchanged ({STOOD_ASIDE})"
+    if UNAVAILABLE:
+        return (f"session bus: NONE, every connection is refused; cases marked "
+                f"{MARKER} fail ({UNAVAILABLE})")
+    if ADDRESS:
+        return (f"session bus: the suite's own at {ADDRESS}, which can activate "
+                f"nothing (the runner's was not used)")
+    return "session bus: not established (the project-root conftest did not run)"
+
+
+def check_case(nodeid: str, marked: bool) -> None:
+    """Refuse a case that would reach the runner's or the account's bus, and
+    fail a marked case by name when the run has no private bus."""
+    if STOOD_ASIDE or not _ESTABLISHED:
+        return
+    address = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+    socket = _bus_socket(address)
+    if address is None or socket == account_bus_socket() or (
+            RUNNER_ADDRESS and socket == _bus_socket(RUNNER_ADDRESS)):
+        raise PrivateBusRefused(
+            f"{nodeid}: DBUS_SESSION_BUS_ADDRESS is {address!r}, which reaches the "
+            f"bus the run was handed or the account's own. Give the case a bus of "
+            f"its own (intergen/tests/private_session_bus.py); never put the "
+            f"runner's back.")
+    if marked and UNAVAILABLE:
+        import pytest
+        pytest.fail(f"{nodeid} reaches the session bus, and the suite could not "
+                    f"give the run one that activates nothing: {UNAVAILABLE}",
+                    pytrace=False)
