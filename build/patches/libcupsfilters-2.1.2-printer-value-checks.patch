@@ -1,0 +1,84 @@
+Subject: libcupsfilters: check a printer's back side and attribute names before use
+
+The project's own change; no upstream commit holds it (the upstream
+master branch at fab9d52296e14a1d3ab57a61868230c0708dfb57 has the same
+code at each place named below).
+
+Defect: raster_base_header() looked up urf-supported,
+pwg-raster-document-sheet-back and pclm-raster-back-side with any value
+tag and passed ippGetString() of their values to strncmp() and
+strcasecmp(); a value that is not a string, such as an integer, gives
+NULL there. libppd's ppdLoadAttributes() makes urf-supported an integer
+attribute when a PPD's cupsUrfSupported line begins with a number, and
+the implicit class backend hands the filters the attributes the printer
+itself returns. cfFilterPWGToPDF() compared the name of every printer
+attribute with strncmp() in its PCLm debug walk without skipping a
+separator, which has no name, and assigned ippGetString() of
+pclm-raster-back-side to a std::string, which reads its length.
+
+Change: the three back side attributes are looked up as keywords, as
+cfGetBackSideOrientation() already does; a value without a string is
+skipped in the urf-supported walk and a back side without a string is
+taken as "Normal", the setting used when the printer gives none; the
+debug walk skips an attribute without a name; pclm-raster-back-side is
+used only as a keyword with a string.
+
+--- a/cupsfilters/raster.c
++++ b/cupsfilters/raster.c
+@@ -1708,13 +1708,13 @@
+ 			     options)) != NULL ||
+ 	(data->printer_attrs &&
+ 	 ((attr = ippFindAttribute(data->printer_attrs, "urf-supported",
+-				   IPP_TAG_ZERO)) != NULL ||
++				   IPP_TAG_KEYWORD)) != NULL ||
+ 	  (attr = ippFindAttribute(data->printer_attrs,
+ 				   "pwg-raster-document-sheet-back",
+-				   IPP_TAG_ZERO)) != NULL ||
++				   IPP_TAG_KEYWORD)) != NULL ||
+ 	  (attr = ippFindAttribute(data->printer_attrs,
+ 				   "pclm-raster-back-side",
+-				   IPP_TAG_ZERO)) != NULL)))
++				   IPP_TAG_KEYWORD)) != NULL)))
+     {
+       if (val == NULL)
+       {
+@@ -1723,7 +1723,7 @@
+ 	  for (i = 0; i < ippGetCount(attr); i ++)
+ 	  {
+ 	    val = ippGetString(attr, i, NULL);
+-	    if (strncmp(val, "DM", 2) == 0) // Duplex mode field
++	    if (val && strncmp(val, "DM", 2) == 0) // Duplex mode field
+ 	      break;
+ 	  }
+ 	  if (i == ippGetCount(attr)) // Not found, no duplex
+@@ -1731,6 +1731,8 @@
+ 	}
+ 	else // pwg-raster-document-sheet-back/pclm-raster-back-side
+ 	  val = ippGetString(attr, 0, NULL);
++	if (val == NULL) // A value without a string: no back side setting
++	  val = "Normal";
+       }
+       // Set CrossFeedTransform and FeedTransform
+       if (h->Duplex == CUPS_FALSE)
+--- a/cupsfilters/pwgtopdf.cxx
++++ b/cupsfilters/pwgtopdf.cxx
+@@ -1623,7 +1623,8 @@
+       ipp_attr = ippGetFirstAttribute(printer_attrs);
+       while (ipp_attr)
+       {
+-        if (strncmp(ippGetName(ipp_attr), "pclm-", 5) == 0)
++        if (ippGetName(ipp_attr) != NULL && // Not a separator
++	    strncmp(ippGetName(ipp_attr), "pclm-", 5) == 0)
+         {
+           total_attrs ++;
+           ippAttributeString(ipp_attr, buf, sizeof(buf));
+@@ -1664,7 +1665,8 @@
+ 
+     attr_name = (char *)"pclm-raster-back-side";
+     if ((ipp_attr = ippFindAttribute(printer_attrs, attr_name,
+-				     IPP_TAG_ZERO)) != NULL)
++				     IPP_TAG_KEYWORD)) != NULL &&
++	ippGetString(ipp_attr, 0, NULL) != NULL)
+     {
+       if (log) log(ld, CF_LOGLEVEL_DEBUG,
+ 		   "cfFilterPWGToPDF: Printer PCLm attribute \"%s\" with value \"%s\"",
