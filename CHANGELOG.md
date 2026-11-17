@@ -22,6 +22,7 @@ landed is in the repository README, not here.
 
 ### Security
 
+- Build cups-filters without the foomatic-rip filter, which passes a PPD's FoomaticRIPCommandLine to the shell (CVE-2024-47177, no released upstream fix). No PPD, filter rule or driver the system ships uses it.
 - Update libcupsfilters to 2.1.2 and carry upstream corrections for libppd and cups-browsed while preserving shipped build selections.
 - Update the three systemd recipes together to 259.11 for the upstream advisory fixes in the 259 release line. The core recipe uses the publisher's 259.5 manual pages alongside the 259.11 binaries.
 - Update Valkey to 9.0.7 with the upstream advisory fixes.
