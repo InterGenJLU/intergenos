@@ -1,0 +1,53 @@
+Adapted for the 2.1.1 release from upstream commit b24c64775fb109c11e907ab1dbe08c8268f98159,
+https://github.com/OpenPrinting/libppd/commit/b24c64775fb109c11e907ab1dbe08c8268f98159.patch
+(that view's sha256 6c9fb6f47b54e9d8ddd3feac782cddd84275c5e92f6ae75a79344004d0c6cbe2). The adaptation, hunk by hunk:
+  ppd/ppd-ipp.c, hunk 1 of 2 (-612,8 +612,11): kept as published.
+  ppd/ppd-ipp.c, hunk 2 of 2 (-633,7 +636,7): kept as published.
+  ppd/test_ppd_ipp.c, hunk 1 of 1 (-1002,6 +1002,29): dropped; the 2.1.1 release does not ship ppd/test_ppd_ipp.c.
+Everything after this paragraph is the published view with the dropped file's section removed and
+nothing else changed: the message and the diffstat are upstream's, so the diffstat still counts the
+dropped file.
+
+From b24c64775fb109c11e907ab1dbe08c8268f98159 Mon Sep 17 00:00:00 2001
+From: Ronit Mehta <ronitdmehta@gmail.com>
+Date: Sat, 14 Nov 2026 04:50:09 +0530
+Subject: [PATCH] ppd-ipp.c: Prevent stack buffer overflow on >20-item PPD
+ attributes
+
+In ppdLoadAttributes(), bound the comma-separated attribute splitting loop to the capacity of items[20] (sizeof(items) / sizeof(items[0])), guard against NULL ppd_attr->value, and explicitly null-terminate buf after strncpy(). Previously, a cupsUrfSupported, cupsPwgRaster*, or cupsPclm* attribute with more than 20 comma-separated values wrote past items[20] (and res_x[20]/res_y[20]/int_item[20]) on the stack.
+
+Add regression test T70 in ppd/test_ppd_ipp.c verifying a 21-item cupsPwgRasterAuditSupported attribute is safely capped at 20 items.
+
+Fixes #85
+
+Signed-off-by: Ronit Mehta <ronitdmehta@gmail.com>
+---
+ ppd/ppd-ipp.c      |  5 ++++-
+ ppd/test_ppd_ipp.c | 23 +++++++++++++++++++++++
+ 2 files changed, 27 insertions(+), 1 deletion(-)
+
+diff --git a/ppd/ppd-ipp.c b/ppd/ppd-ipp.c
+index c21d36c5..8f23ff04 100644
+--- a/ppd/ppd-ipp.c
++++ b/ppd/ppd-ipp.c
+@@ -612,8 +612,11 @@ ppdLoadAttributes(
+     {
+       // Convert PPD-style names into IPP-style names
+       ppdPwgUnppdizeName(ppd_attr->name + 4, item_buf, sizeof(item_buf), NULL);
++      if (!ppd_attr->value)
++	continue;
+       // Make array from comma-separated list
+       strncpy(buf, ppd_attr->value, sizeof(buf) - 1);
++      buf[sizeof(buf) - 1] = '\0';
+       num_items = 0;
+       char *p = buf;
+       do
+@@ -633,7 +636,7 @@ ppdLoadAttributes(
+ 	    items[num_items - 1][0] == 'R' && items[num_items - 1][1] == 'S')
+ 	  xres = yres = atoi(items[num_items - 1] + 2);
+       }
+-      while (p);
++      while (p && num_items < (int)(sizeof(items) / sizeof(items[0])));
+       if (strlen(items[0]) > 3 &&
+ 	  strncasecmp(items[0] + strlen(items[0]) - 3, "dpi", 3) == 0 &&
+ 	  isdigit(*(items[0] + strlen(items[0]) - 4)))
