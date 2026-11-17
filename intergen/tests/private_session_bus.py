@@ -40,7 +40,15 @@ DISPLAY and WAYLAND_DISPLAY both removed, a run connected at collection to the
 person's Wayland socket that way, and GTK cases had the person's display. So
 the floor removes DISPLAY and WAYLAND_SOCKET and points WAYLAND_DISPLAY at an
 absolute path under the run's private state that does not exist: no case, and
-no program a case starts with the inherited environment, can reach a display.
+no program a case starts with the inherited environment, can reach the
+person's display. The cases that build GTK widgets get a display of the run's
+own instead, as the bus cases get a bus: a gtk4-broadwayd started for the run
+(GDK_BACKEND=broadway, its socket in the runtime directory under a display
+number nobody else holds, its HTTP side on the loopback address only), the
+shape test_welcomer_after_the_driver_leg.py already gives its child. Measured:
+with no display at all, a welcome case that built a card crashed the whole run
+with a segmentation fault. Where no broadway daemon can be started, a case
+whose module loads GTK fails by name before it is set up (display_refusal).
 
 A START THAT NAMES THE PERSON'S SESSION IS REFUSED BY NAME. Some programs are
 started with the account's bus written out rather than inherited: the product
@@ -77,6 +85,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 from intergen.tests import state_isolation
 
@@ -369,7 +378,58 @@ def _refuse_a_start_that_names_the_persons_session(event: str, args) -> None:
 
 
 # The run's floor, once established.
-DISPLAY_VARIABLES = ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET")
+DISPLAY_VARIABLES = ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "GDK_BACKEND",
+                     "BROADWAY_DISPLAY")
+_BROADWAY_PORT_BASE = 18000      # each display's HTTP side, on the loopback address only
+
+
+class PrivateDisplay:
+    """A gtk4-broadwayd of the run's own: a display GTK draws on that is no
+    person's, its socket in the runtime directory under a display number no
+    other server holds there."""
+
+    def __init__(self) -> None:
+        if shutil.which("gtk4-broadwayd") is None:
+            raise PrivateBusUnavailable(
+                "gtk4-broadwayd is not installed, so no private display can be started")
+        runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        self._proc = None
+        self._dir = _socket_directory()
+        log = Path(self._dir) / "broadwayd.log"
+        for number in range(40, 100):
+            socket = Path(runtime) / f"broadway{number + 1}.socket"
+            if socket.exists():
+                continue
+            with open(log, "w") as out:
+                proc = subprocess.Popen(
+                    ["gtk4-broadwayd", "--address", "127.0.0.1", "--port",
+                     str(_BROADWAY_PORT_BASE + number), f":{number}"],
+                    stdout=out, stderr=out, env={**os.environ, "XDG_RUNTIME_DIR": runtime})
+            end = time.monotonic() + _START_TIMEOUT_S
+            while proc.poll() is None and not socket.exists() and time.monotonic() < end:
+                time.sleep(0.02)
+            if proc.poll() is None and socket.exists():
+                self._proc, self.number, self.socket, self.log = proc, number, socket, log
+                return
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=_START_TIMEOUT_S)
+        shutil.rmtree(self._dir, ignore_errors=True)
+        raise PrivateBusUnavailable("no display number from :40 to :99 was free for gtk4-broadwayd")
+
+    def close(self) -> None:
+        if self._proc is not None and self._proc.poll() is None:
+            self._proc.terminate()
+            self._proc.wait(timeout=_START_TIMEOUT_S)
+        try:
+            self.socket.unlink()
+        except (AttributeError, FileNotFoundError):
+            pass
+        shutil.rmtree(self._dir, ignore_errors=True)
+
+
+DISPLAY: PrivateDisplay | None = None   # the run's own display, once started
+DISPLAY_UNAVAILABLE: str | None = None  # why the run has none
 NO_DISPLAY: str | None = None       # the path WAYLAND_DISPLAY names, which does not exist
 RUNNER_DISPLAY: dict = {}           # the display variables the runner handed the run
 ADDRESS: str | None = None          # the run's private bus
@@ -383,7 +443,8 @@ _ESTABLISHED = False
 def establish() -> None:
     """Give the run its private bus; see the module docstring. Idempotent: the
     project-root conftest and the assistant test directory's both call it."""
-    global ADDRESS, UNAVAILABLE, STOOD_ASIDE, RUNNER_ADDRESS, NO_DISPLAY, _FLOOR, _ESTABLISHED
+    global ADDRESS, UNAVAILABLE, STOOD_ASIDE, RUNNER_ADDRESS, NO_DISPLAY, DISPLAY
+    global DISPLAY_UNAVAILABLE, _FLOOR, _ESTABLISHED
     if _ESTABLISHED:
         return
     _ESTABLISHED = True
@@ -410,9 +471,19 @@ def establish() -> None:
         UNAVAILABLE = str(exc)
         refused = Path(state_isolation.ROOT) / "no-private-session-bus-was-started"
         os.environ["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={refused}"
-        return
-    atexit.register(_FLOOR.close)
-    ADDRESS = os.environ["DBUS_SESSION_BUS_ADDRESS"] = _FLOOR.address
+    else:
+        atexit.register(_FLOOR.close)
+        ADDRESS = os.environ["DBUS_SESSION_BUS_ADDRESS"] = _FLOOR.address
+    # The display's daemon starts after the bus address is the run's own, so it
+    # is handed nothing of the runner's.
+    try:
+        DISPLAY = PrivateDisplay()
+    except PrivateBusUnavailable as exc:
+        DISPLAY_UNAVAILABLE = str(exc)
+    else:
+        atexit.register(DISPLAY.close)
+        os.environ.update({"GDK_BACKEND": "broadway", "BROADWAY_DISPLAY": f":{DISPLAY.number}",
+                           "GSK_RENDERER": "cairo"})
 
 
 def header() -> str:
@@ -423,13 +494,30 @@ def header() -> str:
     if not _ESTABLISHED:
         return "session bus: not established (the project-root conftest did not run)"
     handed = ", ".join(f"{k}={v}" for k, v in sorted(RUNNER_DISPLAY.items())) or "none"
-    display = (f"display: none (DISPLAY and WAYLAND_SOCKET removed, WAYLAND_DISPLAY="
-               f"{NO_DISPLAY}, which does not exist; the runner handed on {handed})")
+    own = (f"GTK draws on the run's own broadway display :{DISPLAY.number} "
+           f"({DISPLAY.socket})" if DISPLAY is not None else
+           f"no display for GTK, whose cases fail by name ({DISPLAY_UNAVAILABLE})")
+    display = (f"display: not the person's (DISPLAY and WAYLAND_SOCKET removed, "
+               f"WAYLAND_DISPLAY={NO_DISPLAY}, which does not exist; {own}; the "
+               f"runner handed on {handed})")
     if UNAVAILABLE:
         return (f"session bus: NONE, every connection is refused; cases marked "
                 f"{MARKER} fail ({UNAVAILABLE}); {display}")
     return (f"session bus: the suite's own at {ADDRESS}, which can activate "
             f"nothing (the runner's was not used); {display}")
+
+
+def display_refusal(nodeid: str, module) -> str | None:
+    """Why a case may not be set up for want of a display, or None: its module
+    loads GTK and the run has no display of its own to give it, where building
+    a widget crashes the whole run."""
+    if STOOD_ASIDE or not _ESTABLISHED or DISPLAY is not None:
+        return None
+    if not any(name in vars(module) for name in ("Gtk", "Adw", "Gdk")):
+        return None
+    return (f"{nodeid} builds GTK widgets, and the run has no display of its own to "
+            f"give it ({DISPLAY_UNAVAILABLE}); the person's display is never handed "
+            f"on (intergen/tests/private_session_bus.py)")
 
 
 def check_case(nodeid: str, marked: bool) -> None:

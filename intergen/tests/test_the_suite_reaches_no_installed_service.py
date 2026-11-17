@@ -105,7 +105,11 @@ def test_the_bus_a_case_reaches_is_the_runs_own():
     assert "DISPLAY" not in os.environ
     assert os.environ["WAYLAND_DISPLAY"] == psb.NO_DISPLAY
     assert os.path.isabs(psb.NO_DISPLAY) and not os.path.exists(psb.NO_DISPLAY)
-    assert "display: none" in psb.header()
+    assert "display: not the person's" in psb.header()
+    if psb.DISPLAY is not None:
+        assert os.environ["GDK_BACKEND"] == "broadway"
+        assert os.environ["BROADWAY_DISPLAY"] == f":{psb.DISPLAY.number}"
+        assert psb.DISPLAY.socket.exists()
 
 
 def test_the_configuration_names_nothing_to_activate():
@@ -247,6 +251,31 @@ def test_a_case_on_the_runners_bus_or_on_none_is_refused(monkeypatch):
         psb.check_case("a-case", marked=False)
 
 
+def test_gtk_draws_on_the_runs_own_display():
+    psb = _module()
+    if psb.DISPLAY is None:
+        pytest.skip(f"the run has no display of its own: {psb.DISPLAY_UNAVAILABLE}")
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    from gi.repository import Gdk, Gtk
+    Gtk.init_check()
+    display = Gdk.Display.get_default()
+    assert type(display).__name__ == "GdkBroadwayDisplay", type(display).__name__
+    assert Gtk.Button(label="x") is not None
+
+
+def test_a_gtk_case_fails_by_name_when_the_run_has_no_display(monkeypatch):
+    psb = _module()
+    monkeypatch.setattr(psb, "DISPLAY", None)
+    monkeypatch.setattr(psb, "DISPLAY_UNAVAILABLE", "gtk4-broadwayd is not installed")
+    gtk_module = type("m", (), {})()
+    gtk_module.__dict__["Gtk"] = object()
+    why = psb.display_refusal("a-case", gtk_module)
+    assert why is not None and "gtk4-broadwayd is not installed" in why
+    assert psb.display_refusal("a-case", type("m", (), {})()) is None
+
+
 def test_a_marked_case_fails_by_name_when_the_run_has_no_bus(monkeypatch):
     psb = _module()
     monkeypatch.setattr(psb, "UNAVAILABLE", "dbus-daemon is not installed")
@@ -263,13 +292,16 @@ psb.establish()
 print(json.dumps({"address": os.environ.get("DBUS_SESSION_BUS_ADDRESS"), "floor": psb.ADDRESS,
                   "unavailable": psb.UNAVAILABLE, "stood_aside": psb.STOOD_ASIDE,
                   "display": os.environ.get("DISPLAY"), "wayland": os.environ.get("WAYLAND_DISPLAY"),
-                  "no_display": psb.NO_DISPLAY, "header": psb.header()}))
+                  "no_display": psb.NO_DISPLAY, "header": psb.header(),
+                  "display_unavailable": psb.DISPLAY_UNAVAILABLE}))
 """
 
 
 def _establish_in_a_child(**environment) -> dict:
-    env = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/igos-runners-bus",
-           "DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("GDK_BACKEND", "BROADWAY_DISPLAY", "GSK_RENDERER")}
+    env.update({"DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/igos-runners-bus",
+                "DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"})
     env.update(environment)
     done = subprocess.run([sys.executable, "-c", _CHILD, str(_TREE)], capture_output=True,
                           text=True, timeout=60, env=env)
@@ -286,6 +318,8 @@ def test_without_dbus_daemon_every_connection_is_refused(tmp_path):
     assert reading["display"] is None and reading["wayland"] == reading["no_display"]
     assert not Path(reading["wayland"]).exists()
     assert "DISPLAY=:0, WAYLAND_DISPLAY=wayland-0" in reading["header"]
+    assert "gtk4-broadwayd is not installed" in reading["display_unavailable"]
+    assert "no display for GTK, whose cases fail by name" in reading["header"]
 
 
 def test_the_installed_tier_keeps_the_runners_bus():
