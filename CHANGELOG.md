@@ -52,7 +52,7 @@ landed is in the repository README, not here.
 - Update rsync to 3.5.2 for CVE-2026-119741. Retire the earlier sender-index patch declaration because the new source includes that check.
 - Update FreeRDP to 3.32.2 for CVE-2026-121386, CVE-2026-121388, CVE-2026-121392, CVE-2026-121393, CVE-2026-121394, CVE-2026-121395, CVE-2026-121398, CVE-2026-121400, CVE-2026-121402, CVE-2026-121404, CVE-2026-121407, CVE-2026-121409, CVE-2026-121412, CVE-2026-121950, CVE-2026-121951, CVE-2026-121952, CVE-2026-121953, CVE-2026-121954, CVE-2026-121955, CVE-2026-121956, CVE-2026-121957, CVE-2026-121958, CVE-2026-121959, CVE-2026-121960, CVE-2026-121961, CVE-2026-121962, CVE-2026-121963 and CVE-2026-121964.
 - Update Xwayland to 24.1.15 for CVE-2026-109092, CVE-2026-109093, CVE-2026-109094 and CVE-2026-109903.
-- Update ImageMagick to 7.1.2-36 for CVE-2026-123273 and 282 further upstream advisories fixed since 7.1.2-13 (129 more CVE ids).
+- Update ImageMagick to 7.1.2-36 for CVE-2026-123273 and 282 further upstream advisories fixed since 7.1.2-13 (129 more CVE ids). ImageMagick now ships upstream's limited security policy, /etc/ImageMagick-7/policy.xml: reading PDF, PostScript, SVG, MVG, TXT and XPS files is refused (writing them still works); the MSL scripting, URL and video modules are off; pipes, indirect reads of a file named after an at sign, and paths under /etc are refused; and one image is limited to 768 MiB of memory, 2 GiB of disk, 240 seconds, 16K pixels a side, 32 megapixels and 64 frames. Editing that file allows a refused format again.
 - Update Ghostscript to 10.08.0 for CVE-2026-125396.
 - Apply the upstream libgphoto2 2.5.33 patches for CVE-2026-120451 and its follow-up.
 - Update Ruby to 4.0.9 for CVE-2026-97229.

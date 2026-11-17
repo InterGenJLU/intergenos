@@ -7,6 +7,13 @@
 
 configure() {
     set -e
+    # The security policy is upstream's limited variant, installed as
+    # /etc/ImageMagick-7/policy.xml (sysconfdir/ImageMagick-7). It refuses to
+    # read PDF, PostScript, SVG, MVG, TXT and XPS files (writing them is
+    # allowed), turns off the MSL scripting, URL and video modules, refuses
+    # pipes, indirect reads of a file named after an at sign, and paths under
+    # /etc, and limits the memory, disk, time, size and frame count of one
+    # image. Editing that file allows a refused format again.
     # Each delegate is named on or off. configure turns a delegate on when its
     # library is found, so an unnamed one would follow the build root's contents.
     # On: the libraries declared in package.yml. Off: every other delegate.
@@ -16,6 +23,7 @@ configure() {
                 --with-modules         \
                 --with-perl=no         \
                 --disable-static       \
+                --with-security-policy=limited \
                 --with-bzlib           \
                 --with-fontconfig      \
                 --with-freetype        \
