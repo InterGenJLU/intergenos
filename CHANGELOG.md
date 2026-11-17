@@ -143,6 +143,8 @@ R001.4 is a [fix-only point release](https://github.com/InterGenJLU/intergenos/b
 
 ### Fixed
 
+- Ship libqrencode's shared library alongside its position-independent static archive and retain the qrencode utility.
+
 - **Action follow-ups.** Resolve an action request from the conversation's offered action, named package or preceding command. Recognize package capability questions and typed package commands while retaining negated requests.
 
 - **Accepted package actions.** Run a staged package action with its intended package-manager arguments, offer the action with installation instructions, and recognize acceptance expressed in the person's own words.

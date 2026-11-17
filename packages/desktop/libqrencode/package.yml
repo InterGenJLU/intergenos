@@ -16,5 +16,8 @@ dependencies:
   runtime: []
 verify_paths:
   - /usr/lib/libqrencode.a
+  - /usr/lib/libqrencode.so
+  - /usr/lib/libqrencode.so.4
+  - /usr/lib/libqrencode.so.4.1.1
   - /usr/lib/pkgconfig/libqrencode.pc
   - /usr/bin/qrencode
