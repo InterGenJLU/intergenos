@@ -1,5 +1,5 @@
 Origin: InterGenOS project patch; not an upstream commit.
-Defect: cups-driverd wrote strings taken from a request (a ppd-name, the paths built from it, a CUPS-Get-PPDs request's option string, its attributes' names and values, its ppd-type, ppd-device-id and ppd-make-and-model, and the regular expressions built from the last two) raw on its standard error, which the scheduler logs line by line at the level each line names; a line break in such a string began a line of the requester's choosing in the scheduler's log, an error-level one among them, even where a bad PPD name is refused; each such string is now written with every control byte (below 0x20, or 0x7f) replaced by a question mark.
+Defect: cups-driverd wrote strings taken from a request (a ppd-name, the paths built from it, a CUPS-Get-PPDs request's option string, its attributes' names and values, its ppd-type, ppd-device-id and ppd-make-and-model, the regular expressions built from the last two, and each exclude-schemes and include-schemes value it compares with a driver program's name) raw on its standard error, which the scheduler logs line by line at the level each line names; a line break in such a string began a line of the requester's choosing in the scheduler's log, an error-level one among them, even where a bad PPD name is refused; each such string is now written with every control byte (below 0x20, or 0x7f) replaced by a question mark.
 Scope: scheduler/cups-driverd.cxx
 
 --- a/scheduler/cups-driverd.cxx
@@ -95,6 +95,24 @@ Scope: scheduler/cups-driverd.cxx
  
    if (!requested || cupsArrayFind(requested, (void *)"all") != NULL)
    {
+@@ -1771,7 +1772,7 @@
+ 	   scheme = (char *)cupsArrayNext(exclude))
+       {
+         fprintf(stderr, "DEBUG: [cups-driverd] Exclude \"%s\" with \"%s\"?\n",
+-		dent->filename, scheme);
++		dent->filename, safe_text(scheme));
+ 	scheme_end = scheme + strlen(scheme) - 1;
+ 
+ 	if ((scheme_end > scheme && *scheme_end == '*' &&
+@@ -1798,7 +1799,7 @@
+ 	   scheme = (char *)cupsArrayNext(include))
+       {
+         fprintf(stderr, "DEBUG: [cups-driverd] Include \"%s\" with \"%s\"?\n",
+-		dent->filename, scheme);
++		dent->filename, safe_text(scheme));
+ 	scheme_end = scheme + strlen(scheme) - 1;
+ 
+ 	if ((scheme_end > scheme && *scheme_end == '*' &&
 @@ -2756,7 +2757,7 @@
    int		cmd;			/* Command set string? */
  

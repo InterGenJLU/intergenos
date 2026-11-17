@@ -185,7 +185,7 @@ patches:
   sha256: 94da2ae14a1a1688b8d1278fbb25c800a2d20fc146e6a40aa78441c70e5545cb
 # Project patch, not an upstream commit: driverd stderr control bytes.
 - file: cups-2.4.20-driverd-stderr-control-bytes-1.patch
-  sha256: 373e2ad8e1e8c7e953094301b2c0ed451a1289675d581ede928825fb1e5f8526
+  sha256: 649ca57f87186928ac954150c2982fc661c616f18ade6616a79362fdaaea45fe
 dependencies:
   build:
   - openssl
