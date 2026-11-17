@@ -1,0 +1,37 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: lpd_queue wrote the whole control file after one DEBUG prefix, so its second and later lines, and any line a job's user name or title began with a line break, reached standard error as lines of their own; each control file line is now written on a DEBUG line of its own.
+Scope: backend/lpd.c
+
+--- a/backend/lpd.c
++++ b/backend/lpd.c
+@@ -1034,7 +1034,29 @@
+ 	     "N%.131s\n",	/* RFC 1179, Section 7.2 - sourcefile name <= 131 chars */
+              (int)getpid() % 1000, localhost, title);
+ 
+-    fprintf(stderr, "DEBUG: Control file is:\n%s", control);
++    fputs("DEBUG: Control file is:\n", stderr);
++
++    {
++     /*
++      * Write one DEBUG line per control file line, breaking at every carriage
++      * return or line feed, so that a line break in a value never starts a
++      * line of its own...
++      */
++
++      const char	*lineptr;	/* Pointer into control file */
++      size_t		linelen;	/* Length of this line */
++
++      for (lineptr = control; *lineptr;)
++      {
++        linelen = strcspn(lineptr, "\r\n");
++
++        fprintf(stderr, "DEBUG: %.*s\n", (int)linelen, lineptr);
++
++        lineptr += linelen;
++        if (*lineptr)
++          lineptr ++;
++      }
++    }
+ 
+     if (order == ORDER_CONTROL_DATA)
+     {

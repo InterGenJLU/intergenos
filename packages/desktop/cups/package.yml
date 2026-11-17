@@ -141,6 +141,9 @@ patches:
 # Project patch, not an upstream commit: commandtops answer first line.
 - file: cups-2.4.20-commandtops-answer-first-line-1.patch
   sha256: 2c8de22a41fef3ce80f5ec06289e8ce89691c61ac9d28740b7de722b4b6a3cc5
+# Project patch, not an upstream commit: lpd control file debug lines.
+- file: cups-2.4.20-lpd-control-file-debug-lines-1.patch
+  sha256: 2d18a9b1918cb0ad09799ee66ab9b743cfa467f9121556c8d7e786d547066050
 dependencies:
   build:
   - openssl
