@@ -18,6 +18,8 @@ import shutil
 import sys
 import tempfile
 
+import pytest
+
 PER_USER_BASES = (("XDG_STATE_HOME", "state"), ("XDG_DATA_HOME", "data"),
                  ("XDG_CACHE_HOME", "cache"), ("XDG_CONFIG_HOME", "config"),
                  ("HOME", "home"))
@@ -26,8 +28,15 @@ ACCOUNT_BASES = tuple((ACCOUNT_HOME / name).resolve() for name in
                       (".local/state", ".local/share", ".cache", ".config"))
 
 
-class StateIsolationError(BaseException):
-    """A test or probe would use an account's per-user state."""
+class StateIsolationError(pytest.fail.Exception):
+    """A test or probe would use an account's per-user state.
+
+    Not an Exception, so no broad handler turns it into an ordinary result;
+    pytest's own failure outcome, so pytest names every case it stops, a
+    class's setup included (measured: as a bare BaseException raised in a
+    unittest class's setUpClass it named the first case only, and pytest
+    reported every later case with an AssertionError of its own).
+    """
 
 
 def base_is_private(value: str | None) -> bool:
