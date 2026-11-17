@@ -10,6 +10,10 @@ install_func: do_install
 source:
 - url: https://github.com/OpenPrinting/libppd/releases/download/${version}/libppd-${version}.tar.xz
   sha256: 3fa341cc03964046d2bf6b161d80c1b4b2e20609f38d860bcaa11cb70c1285e4
+patches:
+  # Upstream 522af8dd135f4dde66b1aac8b9d067808bbe122d; https://github.com/OpenPrinting/libppd/commit/522af8dd135f4dde66b1aac8b9d067808bbe122d.patch
+  - file: libppd-2.1.1-522af8dd135f.patch
+    sha256: d2a1ca139ffe8fc92df98bc05968c58e67bb40cad28ddacac3d1a6ae4ef65876
 dependencies:
   build:
   - libcupsfilters
