@@ -182,6 +182,52 @@ def _word_in_typed(typed: str, word: str, *, first: bool, last: bool
     return None
 
 
+#: The characters a shell reads as a pattern (glob(7)). "?" is one of them, so
+#: a "?" typed right after a word that holds one can be that word's own.
+_PATTERN_CHARS = frozenset("*?[")
+_CLOSING_QUOTES = "\"'`"
+
+
+def typed_final_mark_readings(typed: str, command: str
+                              ) -> "tuple[str, str] | None":
+    """The two readings of ``command``, a command cut from ``typed``, when the
+    "?" typed right after its last word can be that word's own as well as the
+    question's: (the reading with the "?", the reading without it); else None.
+
+    The typed cut reads a closing mark beside a command's last word as the
+    request's (_word_in_typed), and a frame can keep it in the word instead
+    ("run ls *.tx?" is cut with it, "can you run ls *.tx?" without it). Where
+    the word without the mark holds a pattern character (* ? or [), a "?" is
+    a pattern character too, so neither reading is more the one the person
+    typed than the other. A word a quote closes ends before the mark
+    ('ls "*.tx"?'), and braces, a leading tilde and every other mark are no
+    pattern: those keep the closing-mark reading. A "?" a closing quote or
+    backtick follows ("`ls *.tx?`") is inside the quoted command, the word's
+    own: the reading with it is as typed, and only the reading without it
+    is told both."""
+    if typed is None or not (command or "").strip():
+        return None
+    if command.endswith("?"):
+        with_mark, without = command, command[:-1]
+    else:
+        with_mark, without = command + "?", command
+    words = re.findall(r"\S+", without)
+    last = words[-1] if words else ""
+    if not last or last[-1] in _CLOSING_QUOTES or not set(last) & _PATTERN_CHARS:
+        return None
+    at = typed.find(with_mark)
+    while at >= 0:
+        rest = typed[at + len(with_mark):]
+        rest_of_word = rest.split(None, 1)[0] if rest[:1] and not rest[:1].isspace() else ""
+        if ((at == 0 or typed[at - 1].isspace() or _only_marks(typed[at - 1]))
+                and _only_marks(rest_of_word)):
+            if rest_of_word and rest_of_word[0] in _CLOSING_QUOTES and command == with_mark:
+                return None
+            return with_mark, without
+        at = typed.find(with_mark, at + 1)
+    return None
+
+
 def layer0_words(text: str) -> "list[str]":
     """The words of ``text`` as Layer 0 reads them, one for one
     (_fixed_word)."""

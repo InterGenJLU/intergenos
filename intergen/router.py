@@ -12106,6 +12106,8 @@ class ConversationRouter(RouterInterface):
         search in it runs only on the person's word for one. The stream's
         calls and a screen's regeneration's call meet this one gate."""
         refused = self._model_call_not_as_typed(call) if checked else None
+        if refused is None:
+            refused = self._model_call_mark_ambiguous(call)
         if refused is not None:
             return refused
         result = self._tools.execute(
@@ -14386,6 +14388,7 @@ class ConversationRouter(RouterInterface):
         local.text = text if isinstance(text, str) else None
         local.read = None
         local.moved = None
+        local.ambiguous = None
 
     def _typed_storage(self):
         local = getattr(self, "_turn_typed", None)
@@ -14442,7 +14445,7 @@ class ConversationRouter(RouterInterface):
         differs, the end moved, and that command is never handed over: it is
         noted for the hand-over's check, which refuses it and says where the
         typed command ends."""
-        from intergen.semantic import typed_command_spans
+        from intergen.semantic import typed_command_spans, typed_final_mark_readings
         typed = self._turn_typed_text
         readings = set()
         moved = None
@@ -14455,9 +14458,17 @@ class ConversationRouter(RouterInterface):
         local = self._typed_storage()
         local.read = (readings, command, clause, typed is not None)
         local.moved = moved
+        local.ambiguous = None
         if moved is not None:
             return command
-        return next(iter(readings)) if len(readings) == 1 else command
+        if len(readings) != 1:
+            return command
+        # A "?" typed right after a last word that holds a pattern character
+        # can be the word's own as well as the question's: the one reading
+        # is noted with the other, and the hand-over's check runs neither.
+        handed = next(iter(readings))
+        local.ambiguous = typed_final_mark_readings(typed, handed)
+        return handed
 
     def _typed_end_moved(self, typed: str, span: str, clause: str,
                          reader: "Callable[[str], str | None]") -> "str | None":
@@ -14708,6 +14719,48 @@ class ConversationRouter(RouterInterface):
             success=False, executed=False, outcome="not_as_typed",
             refusal=words)
 
+    @staticmethod
+    def _final_mark_why(command: str, ambiguous: "tuple[str, str]") -> str:
+        """Why a command whose last word a "?" may belong to is not run, the
+        other reading named (semantic.typed_final_mark_readings): the
+        hand-over's check and the model's route say it in these words."""
+        other = ambiguous[1] if command == ambiguous[0] else ambiguous[0]
+        return (f"the `?` right after its last word can be part of that word as "
+                f"well as end your question, so it can also be read as "
+                f"`{other}`. It runs without a shell, so neither reading's "
+                f"pattern is expanded: the program is handed the words as typed. "
+                f"To say which, quote the last word, with the `?` inside the "
+                f"quotes or after them")
+
+    def _model_call_mark_ambiguous(self, call: ToolCall) -> "ToolResult | None":
+        """THE SAME QUESTION ON THE MODEL'S ROUTE: a run the model made of a
+        command the turn's text as typed holds with a "?" right after a last
+        word that holds a pattern character (semantic.typed_final_mark_readings)
+        is not made, whichever reading the model chose, and the person is told
+        both in the hand-over's words (_final_mark_why). None for every other
+        call, which the registry decides as before."""
+        from intergen.semantic import typed_final_mark_readings
+        arguments = call.arguments if isinstance(call.arguments, dict) else {}
+        command = arguments.get("command")
+        if call.name != "run_command" or not isinstance(command, str):
+            return None
+        ambiguous = typed_final_mark_readings(self._turn_typed_text, command)
+        if ambiguous is None:
+            return None
+        words = (f"I read the command as `{command}`, and "
+                 f"{self._final_mark_why(command, ambiguous)}. Ask for it again "
+                 f"exactly as you want it run")
+        self._trail_note("dispatch", "rejected", tool=call.name,
+                         reason="not_as_typed")
+        glass.emit("decision", "dispatch_declined", detail={
+            "tool": call.name, "reason": "not_as_typed", "path": "llm_tools",
+            "key": "command", "read": command, "typed": list(ambiguous)})
+        return ToolResult(
+            call_id=call.call_id, name=call.name,
+            content="This was not done: " + words + ".",
+            success=False, executed=False, outcome="not_as_typed",
+            refusal=words)
+
     def _not_as_typed(self, tool_name: str, arguments: "dict[str, Any]"
                       ) -> "tuple[ToolCall, ToolResult] | None":
         """THE CHECK AT THE HAND-OVER: a command a typed reader read leaves for
@@ -14720,6 +14773,7 @@ class ConversationRouter(RouterInterface):
         local = self._typed_storage()
         mark, local.read = getattr(local, "read", None), None
         moved, local.moved = getattr(local, "moved", None), None
+        ambiguous, local.ambiguous = getattr(local, "ambiguous", None), None
         if tool_name in self._TYPED_OPERANDS:
             return self._operand_not_as_typed(
                 tool_name, arguments, mark if isinstance(mark, dict) else None)
@@ -14727,7 +14781,7 @@ class ConversationRouter(RouterInterface):
             return None
         readings, read, clause, had_text = mark
         command = str(arguments.get("command") or "")
-        if had_text and readings == {command} and moved is None:
+        if had_text and readings == {command} and moved is None and ambiguous is None:
             return None
         history = list(getattr(self._conv, "history", None) or [])
         shown = {_command_as_request(cmd) for msg in history
@@ -14743,6 +14797,8 @@ class ConversationRouter(RouterInterface):
         elif moved is not None:
             why = ("where it ends moved when I corrected the words you typed: "
                    f"as you typed it, the command reads `{moved}`")
+        elif ambiguous is not None:
+            why = self._final_mark_why(command, ambiguous)
         elif len(readings) > 1:
             why = "your message has it typed more than one way"
         elif readings:
