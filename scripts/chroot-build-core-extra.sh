@@ -1490,7 +1490,7 @@ run_package "lib32-libxcrypt" "lib32-libxcrypt" "4.5.2" \
     "libxcrypt-4.5.2.tar.xz" \
     "Modern password hashing library (32-bit multilib runtime)"
 
-run_package "lib32-systemd-libs" "lib32-systemd-libs" "259.1" \
+run_package "lib32-systemd-libs" "lib32-systemd-libs" "259.11" \
     "systemd-259.1.tar.gz" \
     "systemd shared libraries - libudev + libsystemd (32-bit multilib runtime)"
 
