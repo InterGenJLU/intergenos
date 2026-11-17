@@ -30,6 +30,14 @@ check() {
     # LFS: exclude test that requires curl/wget (not available during core build)
     sed '/test_plugin_glvs/d' -i src/testdir/Make_all.mak
 
+    # Standard input is /dev/null; no terminal input is available. These cases
+    # cannot run as written here; keep their failure names in the summary:
+    # Test_autoindent_no_strip_after_cursorholdi()
+    # Test_normal50_commandline()
+    # Test_ccomplete_no_exec_via_tagfile_name()
+    # Test_helptoc_fuzzy_multibyte()
+    # Test_replay_charsearch_omap()
+    # Test_window_minimal_size()
     # Keep a test from waiting on input, and retain its actual status.
     local test_runtime test_command
     test_runtime=$(mktemp -d /tmp/vim-test.XXXXXX)
