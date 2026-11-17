@@ -144,6 +144,7 @@ R001.4 is a [fix-only point release](https://github.com/InterGenJLU/intergenos/b
 ### Fixed
 
 - Ship libqrencode's shared library alongside its position-independent static archive and retain the qrencode utility.
+- Declare the QR encoder build and runtime dependency in gst-plugins-bad for shared linking.
 
 - **Action follow-ups.** Resolve an action request from the conversation's offered action, named package or preceding command. Recognize package capability questions and typed package commands while retaining negated requests.
 
