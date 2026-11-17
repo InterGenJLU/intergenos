@@ -74,7 +74,9 @@ bus address named nothing of the person's: the suite's own probe
 systemctl --user is-system-running, and the product's command runner reached
 the person's bus with busctl --address=unix:path=/run/user/<uid>/bus. So the
 floor refuses, by name, a start of a manager client given --user (directly or
-after env's assignments), a start whose arguments or handed bus address name
+after env's assignments; a program a case wrote under the run's own temporary
+tree to stand in for one is the case's, not the installed client), a start
+whose arguments or handed bus address name
 the account's session bus or user manager, and a connection this process makes
 to either by its path (connect_refusal). What a child started through a shell
 script does is not read here; the run's trace is the measure of that.
@@ -365,6 +367,30 @@ def _names_the_socket(text: str, sockets: set[str]) -> str | None:
     return None
 
 
+def _value(env, name: str) -> str | None:
+    if env is None:
+        return None
+    return next((os.fsdecode(value) for key, value in env.items()
+                 if os.fsdecode(key) == name), None)
+
+
+def _is_a_stand_in(program: str, env=None) -> bool:
+    """Whether ``program`` is one a case wrote under the run's own temporary
+    tree to stand in for a manager client (measured: a case's held program
+    named systemctl), not the installed client, which reaches the person's
+    manager. Resolved as the start resolves it: an absolute path as given, a
+    bare name on the PATH the start hands on."""
+    path = program if os.path.isabs(program) else shutil.which(
+        program, path=_value(env, "PATH") or os.environ.get("PATH"))
+    if not path:
+        return False
+    real = os.path.realpath(path)
+    roots = {os.path.realpath(tempfile.gettempdir())}
+    if getattr(state_isolation, "ROOT", None):
+        roots.add(os.path.realpath(state_isolation.ROOT))
+    return any(real.startswith(root + os.sep) for root in roots)
+
+
 def _program_at(words: list[str]) -> int:
     """Where the program starts in ``words``: after env's options and
     assignments when the command starts through env, else at the first word."""
@@ -408,12 +434,13 @@ def start_refusal(argv, env=None) -> str | None:
         program = os.path.basename(words[at])
         rest = words[at + 1:]
         options = rest[:rest.index("--")] if "--" in rest else rest
-        if program == "systemd-run" and "--user" in options:
+        stand_in = _is_a_stand_in(words[at], env)
+        if program == "systemd-run" and "--user" in options and not stand_in:
             return (f"{shown} is a real start through the person's user manager: the "
                     f"manager is asked over the account's session bus and runs the "
                     f"program with the account's own home and bus, and this run hands "
                     f"its cases neither" + _WHERE)
-        if program in MANAGER_CLIENTS and "--user" in options:
+        if program in MANAGER_CLIENTS and "--user" in options and not stand_in:
             return (f"{shown} reaches the person's user manager, which its clients "
                     f"find by the runtime directory ({account_manager_socket()}) "
                     f"whatever bus address this run hands on" + _WHERE)
@@ -427,8 +454,7 @@ def start_refusal(argv, env=None) -> str | None:
             return (f"{shown} names the person's user manager, {socket}, which "
                     f"this run does not hand its cases" + _WHERE)
     if env is not None:
-        address = next((os.fsdecode(value) for key, value in env.items()
-                        if os.fsdecode(key) == "DBUS_SESSION_BUS_ADDRESS"), None)
+        address = _value(env, "DBUS_SESSION_BUS_ADDRESS")
         socket = _bus_socket(address)
         if socket is not None and (
                 socket in _account_bus_sockets() | _account_manager_sockets() or (

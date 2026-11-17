@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 import pytest
 
@@ -246,6 +247,22 @@ def test_a_call_to_the_persons_user_manager_is_named():
     named = ["/usr/bin/busctl", f"--address=unix:path={manager}", "list"]
     assert "names the person's user manager" in psb.start_refusal(named)
     assert psb.start_refusal(["/usr/bin/true"], {"DBUS_SESSION_BUS_ADDRESS": f"unix:path={manager}"})
+
+
+def test_a_stand_in_a_case_wrote_for_a_manager_client_is_the_cases_own():
+    # Measured: the floor refused a case's own held program named systemctl,
+    # written under the run's temporary directory, as if it were the installed
+    # client of the person's manager; the installed client is still refused.
+    psb = _module()
+    with tempfile.TemporaryDirectory(prefix="a-stand-in-") as here:
+        stand_in = Path(here) / "systemctl"
+        stand_in.write_text("#!/bin/sh\nexit 0\n")
+        stand_in.chmod(0o755)
+        assert psb.start_refusal([str(stand_in), "--user", "show-environment"]) is None
+        assert psb.start_refusal(["systemctl", "--user", "show-environment"], {"PATH": here}) is None
+        assert psb.start_refusal([str(Path(here) / "systemd-run"), "--user", "--", "x"]) is None
+    refused = psb.start_refusal(["systemctl", "--user", "show-environment"], {"PATH": "/usr/bin:/bin"})
+    assert "reaches the person's user manager" in refused
 
 
 def test_a_connection_this_process_makes_to_the_persons_session_is_refused():
