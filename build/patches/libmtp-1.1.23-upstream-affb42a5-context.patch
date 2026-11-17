@@ -14,6 +14,10 @@ the integer timestamp otherwise.
 
 Fixes: https://github.com/libmtp/libmtp/issues/460
 Reported-By: Lemhub
+
+Backport: ADAPTED for libmtp 1.1.23 type and member spellings.
+Adaptation-Table: evidence/adaptation-table.tsv
+Adaptation-Table-SHA256: 54fbaa641e8c54678caca6e346b6a9df1edd38c275257e7ada3191796ef5800a
 ---
  src/ptp.c | 25 +++++++++++++++++++++++--
  1 file changed, 23 insertions(+), 2 deletions(-)
