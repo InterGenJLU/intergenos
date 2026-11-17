@@ -2862,7 +2862,7 @@ GTK integration for colord
 - License: `LGPL-2.1-or-later`
 - Homepage: https://www.freedesktop.org/software/colord/
 
-### cups (2.4.16)
+### cups (2.4.20)
 
 Common UNIX Printing System
 
