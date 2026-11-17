@@ -5337,7 +5337,7 @@ LADDER_STEPS = (
     "_ladder_opening", "_claim_empty_input", "_ladder_opening_readings",
     "_claim_pending_action_offer", "_claim_pending_ipv6_offer",
     "_claim_pending_search_offer", "_ladder_search_word",
-    "_claim_referent_gap_answer", "_ladder_pro_verb_follow_up",
+    "_claim_referent_gap_answer", "_claim_pro_verb_follow_up",
     "_claim_bare_affirmative_guard", "_ladder_account_place",
     "_ladder_decomposition", "_claim_capability_question",
     "_claim_forget_in_compound", "_ladder_direct_answer",
@@ -5358,7 +5358,7 @@ LADDER_ACTS = (
     "search_offer_run", "bare_reply", "capability_answer", "forget_declined",
     "state_cache_answer", "identity_answer", "current_data_offer_made",
     "explicit_search_run", "action_offer_run", "action_offer_declined",
-    "referent_gap_resolved",
+    "referent_gap_resolved", "pro_verb_resolved",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -6880,8 +6880,7 @@ class ConversationRouter(RouterInterface):
         the code-owned ladder re-entered with the resolved ask, under its
         routes' own gates. Where no route handles it the stage is noted
         declined and nothing is answered: the ladder resumes at the next
-        entry, and the model is never given the resolved text in the person's
-        name."""
+        entry, on the person's own words."""
         _kind, since, resolved = claim.act
         self._conv.pending_referent_gap = None
         answered = self._act_on_resolved(
@@ -6895,9 +6894,14 @@ class ConversationRouter(RouterInterface):
                     reason="the answered ask was not acted on")
         return None
 
-    def _ladder_pro_verb_follow_up(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's pro_verb_follow_up stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_pro_verb_follow_up(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's pro_verb_follow_up entry: "do it" or "go ahead" with a
+        conversation behind it and no action offer staged asks for what the
+        person asked earlier to be done, and is this entry's to act on, by
+        re-entering the code-owned ladder with that ask. The re-entry may
+        handle nothing, so the claim is conditional and the ladder then
+        resumes at the next entry. The claim reads the conversation and
+        changes nothing in it."""
         # "do it", "go ahead", "can YOU do it for me?" with NOTHING staged is
         # the person asking for what they asked last turn to be DONE (turn 7 of
         # the same session, after "please update this system" was only talked
@@ -6905,31 +6909,42 @@ class ConversationRouter(RouterInterface):
         _s = time.monotonic()
         _has_history = bool(self._conv.history)
         _nothing_staged = self._conv.pending_action_offer is None
-        _pro_verb = bool(_has_history and _nothing_staged
-                         and _PRO_VERB_AFFIRMATIVE_RE.match(turn.user_input))
-        if _pro_verb:
-            previous = self._previous_ask_as_action()
-            if previous:
-                done = self._act_on_resolved(
-                    previous, turn.user_input, turn.t0, origin="follow_up:previous_ask",
-                    decide_only=turn.decide_only)
-                if done is not None:
-                    self._stage("pro_verb_follow_up", "matched", _s, done,
-                                pattern="_PRO_VERB_AFFIRMATIVE_RE",
-                                resolved=previous)
-                    return done
-                self._stage("pro_verb_follow_up", "declined", _s,
-                            pattern="_PRO_VERB_AFFIRMATIVE_RE",
-                            reason="the previous ask was not acted on")
-            else:
-                self._stage("pro_verb_follow_up", "declined", _s,
-                            pattern="_PRO_VERB_AFFIRMATIVE_RE",
-                            reason="no previous ask to act on")
-        else:
-            self._stage("pro_verb_follow_up", "skipped", _s, reason=(
+        if not (_has_history and _nothing_staged
+                and _PRO_VERB_AFFIRMATIVE_RE.match(turn.user_input)):
+            return Claim("pro_verb_follow_up", why=("skipped", _s, (("reason", (
                 "no conversation yet" if not _has_history
                 else "an action offer is staged" if not _nothing_staged
-                else "_PRO_VERB_AFFIRMATIVE_RE did not match"))
+                else "_PRO_VERB_AFFIRMATIVE_RE did not match")),)))
+        previous = self._previous_ask_as_action()
+        if not previous:
+            return Claim("pro_verb_follow_up", why=("declined", _s, (
+                ("pattern", "_PRO_VERB_AFFIRMATIVE_RE"),
+                ("reason", "no previous ask to act on"))))
+        # The tool the previous ask reaches is not known before the act: the
+        # re-entered ladder's own routes choose it, and a dispatch there
+        # passes every gate the claim names.
+        return Claim("pro_verb_follow_up", "conditional", answerer="re-entry",
+                     arguments=(("text", previous),), gates=LADDER_GATES,
+                     act=("pro_verb_resolved", _s, previous))
+
+    def _act_pro_verb_resolved(self, turn: "_LadderTurn", claim: "Claim"
+                               ) -> "RouteResult | None":
+        """The pro_verb_follow_up entry's act: the code-owned ladder is
+        re-entered with the previous ask, under its routes' own gates. Where
+        no route handles it the stage is noted declined and nothing is
+        answered: the ladder resumes at the next entry, on the person's own
+        words."""
+        _kind, since, previous = claim.act
+        done = self._act_on_resolved(
+            previous, turn.user_input, turn.t0, origin="follow_up:previous_ask",
+            decide_only=turn.decide_only)
+        if done is not None:
+            self._stage("pro_verb_follow_up", "matched", since, done,
+                        pattern="_PRO_VERB_AFFIRMATIVE_RE", resolved=previous)
+            return done
+        self._stage("pro_verb_follow_up", "declined", since,
+                    pattern="_PRO_VERB_AFFIRMATIVE_RE",
+                    reason="the previous ask was not acted on")
         return None
 
     def _claim_bare_affirmative_guard(self, turn: "_LadderTurn") -> "Claim":

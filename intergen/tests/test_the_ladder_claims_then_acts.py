@@ -47,6 +47,12 @@ What these cases hold:
   turn that forbids tools has the re-entry's dispatch stopped at its own gate; any other reply lets the question
   lapse as the claim's change; a claim that re-enters the ladder names gates of the closed table or its act does not
   run;
+* "do it" after an earlier ask: with a conversation behind it and no action offer staged it is claimed for a re-entry
+  of the ladder with that ask, found past the turns that name no action of their own, and the gates a dispatch there
+  passes; the claim writes nothing; its act re-enters, the ladder's own route dispatches the ask, and where no route
+  handles it the stage is noted declined and the ladder resumes at the entries below; a turn that forbids tools has
+  the re-entry's dispatch stopped at its own gate; with no earlier ask the entry declines and nothing is re-entered,
+  and with no conversation, an offer staged or any other reply it is skipped, each with its note and no change;
 * a declining change names a slot the walk knows, or it is refused: a reading of the turn, a field of the
   conversation, or one of the router's working notes for the turn and no other attribute of the router; an entry that
   does not claim gives its path-stage note;
@@ -1521,3 +1527,154 @@ def test_a_claim_that_re_enters_the_ladder_names_gates_of_the_closed_table_or_it
     del seen[:]
     assert _walk_stand_ins(h, monkeypatch, entries(gates=router_mod.LADDER_GATES), acts).handled
     assert seen == ["claim", "act"]
+
+
+# ----------------------------------------------------------------------------- "do it" after an earlier ask
+
+PRO_VERB = "pro_verb_follow_up"
+PATTERN = "_PRO_VERB_AFFIRMATIVE_RE"
+UPDATE = "please update this system"
+NO_EARLIER_ASK = [("pattern", PATTERN), ("reason", "no previous ask to act on")]
+NOT_A_PRO_VERB = [("reason", "_PRO_VERB_AFFIRMATIVE_RE did not match")]
+
+
+def _after(h, *earlier) -> str:
+    """The conversation after the earlier turns, each routed whole and in order; its digest."""
+    router = h.router
+    router.reset_conversation_state()
+    for said in earlier:
+        router.route(said, decide_only=False)
+    del h.calls[:]
+    return _digest(router)
+
+
+@pytest.mark.parametrize("earlier, reply, ask", [
+    ((UPDATE,), "do it", "update this system"),
+    (("can you start sshd",), "go ahead", "start sshd"),
+    (("pkm install vim",), "run that", "pkm install vim"),
+    (("how do i install htop", NEW_QUESTION), "please do it", "install htop"),
+], ids=["the turn before", "a request frame", "a typed command", "past a turn that names no action"])
+def test_a_pro_verb_after_an_earlier_ask_is_claimed_for_a_re_entry_with_its_gates_and_the_claim_writes_nothing(
+        h, monkeypatch, earlier, reply, ask):
+    router = h.router
+    written: list = []
+    before = _after(h, *earlier)
+    trail, asked = list(router._route_trail), h.model_calls["n"]
+    _trace_writes(monkeypatch, written)
+    claim = router._claim_pro_verb_follow_up(_reply(reply))
+    assert (claim.stage, claim.outcome, claim.answerer, claim.tool) == (PRO_VERB, "conditional", "re-entry", None), claim
+    assert claim.gates == ("turn_forbids_tools", "destructive_barrier", "registry") == router_mod.LADDER_GATES
+    assert claim.arguments == (("text", ask),) and claim.declining == () and claim.notes == () and claim.why == ()
+    assert (claim.act[0], claim.act[2]) == ("pro_verb_resolved", ask), claim.act
+    assert _digest(router) == before and written == [] and h.calls == []   # the claim wrote and dispatched nothing
+    assert list(router._route_trail) == trail and h.model_calls["n"] == asked
+
+
+def test_the_pro_verbs_act_re_enters_with_the_earlier_ask_and_the_ladders_own_route_dispatches_it(h, monkeypatch):
+    router = h.router
+    notes: list = []
+    written: list = []
+    acted: list = []
+    _after(h, UPDATE)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    real_act = router._act_pro_verb_resolved
+    monkeypatch.setattr(router, "_act_pro_verb_resolved",
+                        lambda turn, claim: (acted.append(claim.act[2]), real_act(turn, claim))[1])
+    result = router.route("do it", decide_only=True)
+    assert acted == ["update this system"]                               # the walk ran the act the claim named, once
+    assert result.handled and result.source == "keyword", result
+    assert h.calls == [["manage_packages", {"action": "update"}]], h.calls
+    (note,) = [n for n in notes if n[0] == PRO_VERB]
+    assert note[1] == "matched" and note[2][:2] == [("pattern", PATTERN), ("resolved", "update this system")], note
+    resolved = [w[2] for w in written if w[:2] == ("emit", ("decision", "follow_up_resolved"))]
+    assert resolved == [{"user_msg": "do it", "resolved": "update this system",
+                         "origin": "follow_up:previous_ask"}], resolved
+
+
+def test_an_earlier_ask_no_route_handles_is_noted_declined_and_the_ladder_resumes_at_the_entries_below(
+        h, monkeypatch):
+    router = h.router
+    notes: list = []
+    written: list = []
+    _after(h, "enable dark mode")
+    claim = router._claim_pro_verb_follow_up(_reply("do it"))
+    assert (claim.outcome, claim.act[2]) == ("conditional", "enable dark mode"), claim
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    result = router.route("do it", decide_only=True)
+    assert h.calls == []                                                 # the earlier ask reached no tool
+    stages = [n[0] for n in notes]
+    (note,) = [n for n in notes if n[0] == PRO_VERB]
+    assert note[1] == "declined" and note[2][:2] == [
+        ("pattern", PATTERN), ("reason", "the previous ask was not acted on")], note
+    assert stages.index(PRO_VERB) < stages.index("bare_affirmative_guard")   # the ladder resumed at the next entry
+    assert result.handled and result.source == "affirmative_no_offer", result
+    resolved = [w[2] for w in written if w[:2] == ("emit", ("decision", "follow_up_resolved"))]
+    assert resolved == [{"user_msg": "do it", "resolved": "enable dark mode",
+                         "origin": "follow_up:previous_ask"}], resolved
+
+
+def test_a_turn_that_forbids_tools_has_the_pro_verbs_re_entry_stopped_at_the_dispatchs_own_gate(h, monkeypatch):
+    router = h.router
+    _after(h, UPDATE)
+    steps = list(router_mod.LADDER_STEPS)
+    steps.insert(steps.index("_claim_pro_verb_follow_up"), "_ladder_stand_in")
+    monkeypatch.setattr(router_mod, "LADDER_STEPS", tuple(steps))
+    monkeypatch.setattr(router, "_ladder_stand_in", lambda turn: setattr(router, "_turn_forbids_tools", True),
+                        raising=False)
+    notes: list = []
+    written: list = []
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    router.route("do it", decide_only=True)
+    assert h.calls == []                                                 # nothing dispatched
+    declined = [w[2] for w in written if w[:2] == ("emit", ("decision", "dispatch_declined"))]
+    assert ("manage_packages", "turn_text_forbids_tools") in [(d["tool"], d["reason"]) for d in declined], declined
+    (note,) = [n for n in notes if n[0] == PRO_VERB]
+    assert (note[1], dict(note[2])["reason"]) == ("declined", "the previous ask was not acted on"), note
+
+
+@pytest.mark.parametrize("earlier, staged, reply, word, fields", [
+    ((NEW_QUESTION,), None, "do it", "declined", NO_EARLIER_ASK),
+    (("install it",), None, "go ahead", "declined", NO_EARLIER_ASK),
+    ((), None, "do it", "skipped", [("reason", "no conversation yet")]),
+    ((UPDATE,), ACTION_OFFER, "do it", "skipped", [("reason", "an action offer is staged")]),
+    ((UPDATE,), None, "yes", "skipped", NOT_A_PRO_VERB),
+    ((UPDATE,), None, NEW_QUESTION, "skipped", NOT_A_PRO_VERB),
+], ids=["no turn names an action", "the only ask refers back", "no conversation yet", "an action offer is staged",
+        "a bare yes", "a new question"])
+def test_a_turn_the_pro_verb_entry_does_not_claim_gets_its_note_and_nothing_is_changed(
+        h, monkeypatch, earlier, staged, reply, word, fields):
+    router = h.router
+    written: list = []
+    _after(h, *earlier)
+    if staged is not None:
+        router._conv.pending_action_offer = staged
+    before = _digest(router)
+    _trace_writes(monkeypatch, written)
+    claim = router._claim_pro_verb_follow_up(_reply(reply))
+    assert (claim.stage, claim.outcome, claim.why[0], list(claim.why[2])) == (PRO_VERB, "none", word, fields), claim
+    assert claim.declining == () and claim.notes == () and claim.act is None and claim.gates == ()
+    assert _digest(router) == before and written == [] and h.calls == []
+
+
+def test_a_pro_verb_with_no_earlier_ask_is_noted_declined_by_the_walk_and_the_entries_below_answer(h, monkeypatch):
+    router = h.router
+    notes: list = []
+    written: list = []
+    claims: list = []
+    _after(h, NEW_QUESTION)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    real_claim = router._claim_pro_verb_follow_up
+    monkeypatch.setattr(router, "_claim_pro_verb_follow_up",
+                        lambda turn: (claims.append(real_claim(turn)), claims[-1])[1])
+    asked = h.model_calls["n"]
+    result = router.route("do it", decide_only=True)
+    (claim,) = claims
+    (note,) = [n for n in notes if n[0] == PRO_VERB]
+    assert (claim.outcome, claim.why[0], list(claim.why[2])) == ("none", "declined", NO_EARLIER_ASK), claim
+    assert note[1] == "declined" and note[2][:2] == NO_EARLIER_ASK, note   # the walk wrote the claim's note, in its order
+    assert not [w for w in written if w[:2] == ("emit", ("decision", "follow_up_resolved"))]   # nothing was re-entered
+    assert result.source == "affirmative_no_offer" and h.calls == [] and h.model_calls["n"] == asked, result
