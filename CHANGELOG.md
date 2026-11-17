@@ -22,7 +22,7 @@ landed is in the repository README, not here.
 
 ### Security
 
-- Carry four additional upstream CUPS 2.4.x source patches and refresh the CUPS third-party notice.
+- Carry further upstream CUPS 2.4.x advisory and scheduler fixes as unchanged source patches and correct the CUPS version in the third-party notice.
 - Update CUPS to 2.4.20 and carry the upstream stable-branch advisory fixes as unchanged source patches, retaining the printing defaults and library selections.
 - Build cups-filters without the foomatic-rip filter, which passes a PPD's FoomaticRIPCommandLine to the shell (CVE-2024-47177, no released upstream fix). No PPD, filter rule or driver the system ships uses it.
 - Update libcupsfilters to 2.1.2 and carry upstream corrections for libppd and cups-browsed while preserving shipped build selections.
