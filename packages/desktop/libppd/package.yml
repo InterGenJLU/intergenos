@@ -77,6 +77,9 @@ patches:
   # The project's own change; no upstream commit holds it: the value of a urf-, pwg-raster- or pclm- attribute from a discovered printer is written only as one line of printable ASCII with no double quote, and a language or a finishing template's member name only as a keyword.
   - file: libppd-2.1.1-ppd-attribute-guards.patch
     sha256: b8c6b447cb874abd327047a5d0b58ac47e03f719772fe8766894710805e3cdf7
+  # The project's own change; no upstream commit holds it: a line generated from a discovered printer's values is kept within what the PPD reader accepts (a value shortened, or its line left out, and logged), the mandatory and requested attribute lists and the localized lines of finishing templates and presets are written so the reader keeps every statement, and an output bin without a string is skipped.
+  - file: libppd-2.1.1-ppd-line-checks.patch
+    sha256: 753f8163f85279c6c85e75f99ee620e04395db69aa0848a592bff18fee573639
 dependencies:
   build:
   - libcupsfilters

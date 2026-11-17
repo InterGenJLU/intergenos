@@ -1,0 +1,1071 @@
+Subject: ppd-generator: keep generated lines within what the PPD reader accepts
+
+The project's own change; no upstream commit holds it.
+
+Defects in ppdCreatePPDFromIPP2():
+- libppd's PPD reader refuses a whole PPD file when one physical line is
+  longer than 255 columns, inside a quoted value too, or when a main or
+  option keyword is longer than 40 characters. The generator wrote lines
+  whose length a printer's values decide: translations of up to 255 bytes
+  after their keyword, the make and model, the *cupsLanguages,
+  *cupsMandatory and *cupsRequested lists, five URI lines, the value lists
+  of urf-*, pwg-raster-* and pclm-* attributes with their names as
+  keywords, the member names of a finishing template, the language option
+  keyword of *cupsStringsURI, and the constraint lines a caller passes. One
+  such value made the printer's whole PPD file unreadable.
+- *cupsMandatory and *cupsRequested were written with an opening double
+  quote and a first item prefixed with a second one, so a list with any
+  item left a quote open: the reader continued the value over the rest of
+  the file and dropped every later statement with no error. Their items
+  were separated by commas, although the PPD cache splits the value on
+  spaces.
+- The localized line of a finishing template and of a job preset was
+  written inside the template's or the preset's multi-line quoted value,
+  where the reader takes it as part of the value.
+- An output-bin-supported value without a string (an integer, say) was
+  passed to strcasestr() as a NULL pointer.
+
+Change: a translation that does not fit its line is shortened at a
+character boundary; the make and model are shortened to fit the *NickName
+line; list items and values are kept while their line fits; a URI line, a
+member-name line, a constraint line, or a line whose keyword would be too
+long is left out. Each shortening and each line left out is logged. The two
+list lines are written with one pair of double quotes and their items
+separated by spaces, and the localized lines after the value they used to
+sit in. An output bin without a string is skipped, and no OutputBin option
+is written when none is left.
+
+--- a/ppd/ppd-generator.c
++++ b/ppd/ppd-generator.c
+@@ -77,6 +77,11 @@
+ static int	ppd_is_keyword(const char *s);
+ static int	ppd_keyword_count(ipp_attribute_t *attr);
+ static const char *ppd_text(const char *text, char *buffer, size_t bufsize);
++static void	ppd_text_trim(char *text, size_t len);
++static void	ppd_put_text_line(cups_file_t *fp, char *text, const char *format, ...) _CUPS_FORMAT(3, 4);
++static int	ppd_put_line(cups_file_t *fp, const char *what, const char *format, ...) _CUPS_FORMAT(3, 4);
++static int	ppd_list_add(char *line, size_t linesize, const char *sep, const char *item, size_t reserve);
++static int	ppd_string_count(ipp_attribute_t *attr);
+ static int	ppd_is_uri(ipp_attribute_t *attr);
+ 
+ 
+@@ -275,6 +280,8 @@
+   cups_array_t		*fin_options = NULL;
+ 					// Finishing options
+   char			buf[256];
++  char			listline[PPD_MAX_LINE];
++					// A list line being composed
+   char			*defaultoutbin = NULL;
+   const char		*outbin;
+   char			outbin_properties[1024];
+@@ -422,12 +429,45 @@
+     }
+   }
+ 
+-  cupsFilePrintf(fp, "*Manufacturer: \"%s\"\n", make);
+-  cupsFilePrintf(fp, "*ModelName: \"%s %s\"\n", make, model);
+-  cupsFilePrintf(fp, "*Product: \"(%s %s)\"\n", make, model);
+-  cupsFilePrintf(fp, "*NickName: \"%s %s, %sdriverless, %s\"\n",
+-		 make, model, (is_fax ? "Fax, " : ""), VERSION);
+-  cupsFilePrintf(fp, "*ShortNickName: \"%s %s\"\n", make, model);
++  {
++    // The make and the model are printable ASCII (sanitized above), and the
++    // *NickName line is the longest that holds them.  The PPD reader refuses
++    // a whole PPD file with a line longer than PPD_MAX_LINE - 1 columns, so
++    // when they do not fit that line the longer of the two is shortened (both
++    // to half the room when both are longer than half), and that is logged.
++    int	makelen = (int)strlen(make),	// Bytes of the make written
++	modellen = (int)strlen(model),	// Bytes of the model written
++	room = PPD_MAX_LINE - 1 -	// Room for both on the *NickName line
++	       snprintf(NULL, 0, "*NickName: \" , %sdriverless, %s\"",
++			(is_fax ? "Fax, " : ""), VERSION);
++
++    if (makelen + modellen > room)
++    {
++      fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: make and model shortened "
++	      "from %d to %d bytes: the *NickName line would pass %d columns\n",
++	      makelen + modellen, room, PPD_MAX_LINE - 1);
++      if (makelen > room / 2 && modellen > room / 2)
++      {
++	makelen  = room / 2;
++	modellen = room - makelen;
++      }
++      else if (makelen > modellen)
++	makelen = room - modellen;
++      else
++	modellen = room - makelen;
++    }
++
++    cupsFilePrintf(fp, "*Manufacturer: \"%.*s\"\n", makelen, make);
++    cupsFilePrintf(fp, "*ModelName: \"%.*s %.*s\"\n", makelen, make, modellen,
++		   model);
++    cupsFilePrintf(fp, "*Product: \"(%.*s %.*s)\"\n", makelen, make, modellen,
++		   model);
++    cupsFilePrintf(fp, "*NickName: \"%.*s %.*s, %sdriverless, %s\"\n",
++		   makelen, make, modellen, model, (is_fax ? "Fax, " : ""),
++		   VERSION);
++    cupsFilePrintf(fp, "*ShortNickName: \"%.*s %.*s\"\n", makelen, make,
++		   modellen, model);
++  }
+ 
+   // Which is the default output bin?
+   if ((attr = ippFindAttribute(supported, "output-bin-default",
+@@ -505,7 +545,8 @@
+   cupsFilePrintf(fp, "*cupsVersion: %d.%d\n", CUPS_VERSION_MAJOR,
+ 		 CUPS_VERSION_MINOR);
+   cupsFilePuts(fp, "*cupsSNMPSupplies: False\n");
+-  cupsFilePuts(fp, "*cupsLanguages: \"en");
++  // The languages are kept while the line fits within the PPD reader's limit
++  strlcpy(listline, "*cupsLanguages: \"en", sizeof(listline));
+   if ((lang_supp = ippFindAttribute(supported,
+ 				    "printer-strings-languages-supported",
+ 				    IPP_TAG_LANGUAGE)) != NULL)
+@@ -522,17 +563,23 @@
+         fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: language %d of "
+ 		"printer-strings-languages-supported refused: not a keyword\n",
+ 		i + 1);
+-      else if (strcmp(keyword, "en"))
+-        cupsFilePrintf(fp, " %s", keyword);
++      else if (strcmp(keyword, "en") &&
++	       !ppd_list_add(listline, sizeof(listline), " ", keyword, 1))
++        fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: language %d of "
++		"printer-strings-languages-supported left out: the "
++		"*cupsLanguages line would pass %d columns\n", i + 1,
++		PPD_MAX_LINE - 1);
+     }
+   }
+-  cupsFilePuts(fp, "\"\n");
++  cupsFilePrintf(fp, "%s\"\n", listline);
+ 
+   if ((attr = ippFindAttribute(supported, "printer-more-info", IPP_TAG_URI)) != NULL && ppd_is_uri(attr))
+-    cupsFilePrintf(fp, "*APSupplies: \"%s\"\n", ippGetString(attr, 0, NULL));
++    ppd_put_line(fp, "*APSupplies", "*APSupplies: \"%s\"\n",
++		 ippGetString(attr, 0, NULL));
+ 
+   if ((attr = ippFindAttribute(supported, "printer-charge-info-uri", IPP_TAG_URI)) != NULL && ppd_is_uri(attr))
+-    cupsFilePrintf(fp, "*cupsChargeInfoURI: \"%s\"\n", ippGetString(attr, 0, NULL));
++    ppd_put_line(fp, "*cupsChargeInfoURI", "*cupsChargeInfoURI: \"%s\"\n",
++		 ippGetString(attr, 0, NULL));
+ 
+   // Message catalogs for UI strings
+   lang = cupsLangDefault();
+@@ -561,8 +608,8 @@
+       // instead of this PPD file...
+       //
+ 
+-      cupsFilePrintf(fp, "*cupsStringsURI: \"%s\"\n", ippGetString(attr, 0,
+-								   NULL));
++      ppd_put_line(fp, "*cupsStringsURI", "*cupsStringsURI: \"%s\"\n",
++		   ippGetString(attr, 0, NULL));
+ 
+       if (lang_supp && printer_uri && http_connect(&http, printer_uri,
+ 						   resource, sizeof(resource)))
+@@ -580,6 +627,16 @@
+ 	  if (!ppd_is_keyword(keyword))
+ 	    continue;
+ 
++	  // and the PPD reader refuses a whole PPD file with an option keyword
++	  // longer than PPD_MAX_NAME - 1 characters
++	  if (strlen(keyword) > PPD_MAX_NAME - 1)
++	  {
++	    fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: *cupsStringsURI of "
++		    "language %d left out: its option keyword would pass %d "
++		    "characters\n", i + 1, PPD_MAX_NAME - 1);
++	    continue;
++	  }
++
+ 	  request = ippNew();
+ 	  ippSetOperation(request, IPP_OP_GET_PRINTER_ATTRIBUTES);
+ 	  ippSetRequestId(request, i + 1);
+@@ -599,8 +656,9 @@
+ 
+ 	  if ((attr = ippFindAttribute(response, "printer-strings-uri",
+ 				       IPP_TAG_URI)) != NULL && ppd_is_uri(attr))
+-	    cupsFilePrintf(fp, "*cupsStringsURI %s: \"%s\"\n", keyword,
+-			   ippGetString(attr, 0, NULL));
++	    ppd_put_line(fp, "*cupsStringsURI of a language",
++			 "*cupsStringsURI %s: \"%s\"\n", keyword,
++			 ippGetString(attr, 0, NULL));
+ 
+ 	  ippDelete(response);
+ 	}
+@@ -625,13 +683,17 @@
+     cupsFilePuts(fp, "*cupsJobAccountingUserId: True\n");
+ 
+   if ((attr = ippFindAttribute(supported, "printer-privacy-policy-uri", IPP_TAG_URI)) != NULL && ppd_is_uri(attr))
+-    cupsFilePrintf(fp, "*cupsPrivacyURI: \"%s\"\n", ippGetString(attr, 0, NULL));
++    ppd_put_line(fp, "*cupsPrivacyURI", "*cupsPrivacyURI: \"%s\"\n",
++		 ippGetString(attr, 0, NULL));
+ 
+   if ((attr = ippFindAttribute(supported, "printer-mandatory-job-attributes", IPP_TAG_KEYWORD)) != NULL && ippValidateAttribute(attr))
+   {
+-    char	prefix = '\"';		// Prefix for string
++    const char	*sep = "";		// Separator before the next item
+ 
+-    cupsFilePuts(fp, "*cupsMandatory: \"");
++    // One quoted value: the items are separated by a space, as the PPD
++    // cache reads them (ppdCacheCreateWithPPD()), and kept while the line
++    // fits within the PPD reader's limit
++    strlcpy(listline, "*cupsMandatory: \"", sizeof(listline));
+     for (i = 0, count = ippGetCount(attr); i < count; i ++)
+     {
+       keyword = ippGetString(attr, i, NULL);
+@@ -640,18 +702,25 @@
+ 	  strcmp(keyword, "attributes-natural-language") &&
+ 	  strcmp(keyword, "printer-uri"))
+       {
+-        cupsFilePrintf(fp, "%c%s", prefix, keyword);
+-        prefix = ',';
++        if (ppd_list_add(listline, sizeof(listline), sep, keyword, 1))
++          sep = " ";
++        else
++          fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: item %d of "
++		  "printer-mandatory-job-attributes left out: the *cupsMandatory line would "
++		  "pass %d columns\n", i + 1, PPD_MAX_LINE - 1);
+       }
+     }
+-    cupsFilePuts(fp, "\"\n");
++    cupsFilePrintf(fp, "%s\"\n", listline);
+   }
+ 
+   if ((attr = ippFindAttribute(supported, "printer-requested-job-attributes", IPP_TAG_KEYWORD)) != NULL && ippValidateAttribute(attr))
+   {
+-    char	prefix = '\"';		// Prefix for string
++    const char	*sep = "";		// Separator before the next item
+ 
+-    cupsFilePuts(fp, "*cupsRequested: \"");
++    // One quoted value: the items are separated by a space, as the PPD
++    // cache reads them (ppdCacheCreateWithPPD()), and kept while the line
++    // fits within the PPD reader's limit
++    strlcpy(listline, "*cupsRequested: \"", sizeof(listline));
+     for (i = 0, count = ippGetCount(attr); i < count; i ++)
+     {
+       keyword = ippGetString(attr, i, NULL);
+@@ -660,11 +729,15 @@
+ 	  strcmp(keyword, "attributes-natural-language") &&
+ 	  strcmp(keyword, "printer-uri"))
+       {
+-        cupsFilePrintf(fp, "%c%s", prefix, keyword);
+-        prefix = ',';
++        if (ppd_list_add(listline, sizeof(listline), sep, keyword, 1))
++          sep = " ";
++        else
++          fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: item %d of "
++		  "printer-requested-job-attributes left out: the *cupsRequested line would "
++		  "pass %d columns\n", i + 1, PPD_MAX_LINE - 1);
+       }
+     }
+-    cupsFilePuts(fp, "\"\n");
++    cupsFilePrintf(fp, "%s\"\n", listline);
+   }
+ 
+   //
+@@ -1076,14 +1149,26 @@
+       ipp_tag_t tag = ippGetValueTag(attr);
+       count = ippGetCount(attr);
+ 
+-      if (tag == IPP_TAG_RESOLUTION) // ppdize values of type resolution
++      // The PPD reader refuses a whole PPD file with a main keyword longer
++      // than PPD_MAX_NAME - 1 characters: a longer *cups keyword is left
++      // out and logged
++      if (strlen(ppdname) > PPD_MAX_NAME - 1 - 4)
++	fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: *cups%s left out: its "
++		"keyword would pass %d characters\n", ppdname,
++		PPD_MAX_NAME - 1);
++      else if (tag == IPP_TAG_RESOLUTION) // ppdize values of type resolution
+       {
+-	cupsFilePrintf(fp, "*cups%s: ", ppdname);
++	snprintf(listline, sizeof(listline), "*cups%s: ", ppdname);
+ 	if ((current_res = cfIPPAttrToResolutionArray(attr)) != NULL)
+ 	{
++	  char		res[64];	// One resolution
++	  const char	*sep = "";	// Separator before the next value
++
++	  // The values are kept while the line fits within the PPD reader's
++	  // limit
+ 	  count = cupsArrayGetCount(current_res);
+ 	  if (count > 1)
+-	    cupsFilePuts(fp, "\"");
++	    strlcat(listline, "\"", sizeof(listline));
+ 	  for (i = 0, current_def = cupsArrayGetFirst(current_res);
+ 	       current_def;
+ 	       i ++, current_def = cupsArrayGetNext(current_res))
+@@ -1091,17 +1176,19 @@
+ 	    int x = current_def->x;
+ 	    int y = current_def->y;
+ 	    if (x == y)
+-	      cupsFilePrintf(fp, "%ddpi", x);
++	      snprintf(res, sizeof(res), "%ddpi", x);
+ 	    else
+-	      cupsFilePrintf(fp, "%dx%ddpi", x, y);
+-	    if (i < count - 1)
+-	      cupsFilePuts(fp, ",");
++	      snprintf(res, sizeof(res), "%dx%ddpi", x, y);
++	    if (ppd_list_add(listline, sizeof(listline), sep, res, count > 1))
++	      sep = ",";
++	    else
++	      fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: value %d of "
++		      "*cups%s left out: its line would pass %d columns\n",
++		      i + 1, ppdname, PPD_MAX_LINE - 1);
+ 	  }
+-	  if (count > 1)
+-	    cupsFilePuts(fp, "\"");
+-	  cupsFilePuts(fp, "\n");
++	  cupsFilePrintf(fp, "%s%s\n", listline, count > 1 ? "\"" : "");
+ 	} else
+-	  cupsFilePuts(fp, "\"\"\n");
++	  cupsFilePrintf(fp, "%s\"\"\n", listline);
+ 	cupsArrayDelete(current_res);
+       }
+       else
+@@ -1115,17 +1202,45 @@
+ 	// or the start of a quoted value, so the printer could start a PPD
+ 	// statement of its own. Anything else leaves the line out and is
+ 	// logged.
++	int	quoted = count > 1 || // quotes around multi-valued and
++				      // string attributes
++			 tag == IPP_TAG_STRING ||
++			 tag == IPP_TAG_TEXT ||
++			 tag == IPP_TAG_TEXTLANG;
++	int	room = PPD_MAX_LINE - 1 - (int)strlen(ppdname) -
++		       (quoted ? 9 : 7);// Room for the value on its line
++
+ 	ippAttributeString(attr, buf, sizeof(buf));
++	if ((int)strlen(buf) > room && count > 1)
++	{
++	  // The values are kept while the line fits within the PPD reader's
++	  // limit: a copy of the attribute loses its last value until it does
++	  ipp_t		  *kept = ippNew();	// Holds the copy
++	  ipp_attribute_t *copy = ippCopyAttribute(kept, attr, 0);
++					// Copy of the attribute
++	  int		  n = count;	// Values in the copy
++
++	  while (copy && n > 1 && (int)strlen(buf) > room)
++	  {
++	    ippDeleteValues(kept, &copy, n - 1, 1);
++	    n --;
++	    ippAttributeString(copy, buf, sizeof(buf));
++	  }
++	  ippDelete(kept);
++	  if ((int)strlen(buf) <= room)
++	    fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: *cups%s keeps %d of "
++		    "%d values: its line would pass %d columns\n", ppdname, n,
++		    count, PPD_MAX_LINE - 1);
++	}
+ 	snprintf(value, sizeof(value), "%s\n", buf);
+ 	if (!ppd_is_one_line(value))
+ 	  fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: *cups%s refused: "
+ 		  "not one line of printable ASCII without a double quote\n",
+ 		  ppdname);
+-	else if (count > 1 || // quotes around multi-valued and string
+-			      // attributes
+-		 tag == IPP_TAG_STRING ||
+-		 tag == IPP_TAG_TEXT ||
+-		 tag == IPP_TAG_TEXTLANG)
++	else if ((int)strlen(buf) > room)
++	  fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: *cups%s left out: its "
++		  "line would pass %d columns\n", ppdname, PPD_MAX_LINE - 1);
++	else if (quoted)
+ 	  cupsFilePrintf(fp, "*cups%s: \"%s\"\n", ppdname, buf);
+ 	else
+ 	  cupsFilePrintf(fp, "*cups%s: %s\n", ppdname, buf);
+@@ -1220,7 +1335,7 @@
+ 	  *suffix = '\0';
+       }
+ 
+-      cupsFilePrintf(fp, "*PageSize %s%s%s%s: \"<</PageSize[%s %s]>>setpagedevice\"\n",
++      ppd_put_text_line(fp, text, "*PageSize %s%s%s%s: \"<</PageSize[%s %s]>>setpagedevice\"\n",
+ 		     ppdsizename,
+ 		     (human_readable ? "/" : ""),
+ 		     ppd_text(human_readable, text, sizeof(text)),
+@@ -1269,7 +1384,7 @@
+ 	  *suffix = '\0';
+       }
+ 
+-      cupsFilePrintf(fp, "*PageRegion %s%s%s%s: \"<</PageSize[%s %s]>>setpagedevice\"\n",
++      ppd_put_text_line(fp, text, "*PageRegion %s%s%s%s: \"<</PageSize[%s %s]>>setpagedevice\"\n",
+ 		     ppdsizename,
+ 		     (human_readable ? "/" : ""),
+ 		     ppd_text(human_readable, text, sizeof(text)),
+@@ -1495,7 +1610,7 @@
+ 
+     human_readable = cfCatalogLookUpOption("media-source", opt_strings_catalog,
+ 					   printer_opt_strings_catalog);
+-    cupsFilePrintf(fp, "*OpenUI *InputSlot/%s: PickOne\n"
++    ppd_put_text_line(fp, text, "*OpenUI *InputSlot/%s: PickOne\n"
+ 		   "*OrderDependency: 10 AnySetup *InputSlot\n",
+ 		   ppd_text(human_readable ? human_readable : "Media Source", text, sizeof(text)));
+     if (have_default)
+@@ -1522,7 +1637,7 @@
+       }
+       else
+       {
+-	cupsFilePrintf(fp, "*InputSlot %s%s%s:\"\"\n", ppdname, human_readable ? "/" : "", ppd_text(human_readable, text, sizeof(text)));
++	ppd_put_text_line(fp, text, "*InputSlot %s%s%s:\"\"\n", ppdname, human_readable ? "/" : "", ppd_text(human_readable, text, sizeof(text)));
+ 	ppd_put_string(fp, lang, "InputSlot", ppdname, human_readable);
+       }
+     }
+@@ -1545,7 +1660,7 @@
+   {
+     human_readable = cfCatalogLookUpOption("media-type", opt_strings_catalog,
+ 					   printer_opt_strings_catalog);
+-    cupsFilePrintf(fp, "*OpenUI *MediaType/%s: PickOne\n"
++    ppd_put_text_line(fp, text, "*OpenUI *MediaType/%s: PickOne\n"
+ 		   "*OrderDependency: 10 AnySetup *MediaType\n"
+ 		   "*DefaultMediaType: %s\n",
+ 		   ppd_text(human_readable ? human_readable : "Media Type", text, sizeof(text)),
+@@ -1617,7 +1732,7 @@
+         if (first_choice)
+ 	{
+ 	  first_choice = 0;
+-	  cupsFilePrintf(fp, "*OpenUI *ColorModel/%s: PickOne\n"
++	  ppd_put_text_line(fp, text, "*OpenUI *ColorModel/%s: PickOne\n"
+ 			 "*OrderDependency: 10 AnySetup *ColorModel\n",
+ 			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
+ 	}
+@@ -1625,7 +1740,7 @@
+ 	human_readable2 = cfCatalogLookUpChoice("bi-level", "print-color-mode",
+ 						opt_strings_catalog,
+ 						printer_opt_strings_catalog);
+-        cupsFilePrintf(fp, "*ColorModel FastGray/%s: \"\"\n",
++        ppd_put_text_line(fp, text2, "*ColorModel FastGray/%s: \"\"\n",
+ 		       ppd_text(human_readable2 ? human_readable2 : "Text", text2, sizeof(text2)));
+ 
+         if (!default_color_set && !default_color)
+@@ -1636,7 +1751,7 @@
+         if (first_choice)
+ 	{
+ 	  first_choice = 0;
+-	  cupsFilePrintf(fp, "*OpenUI *ColorModel/%s: PickOne\n"
++	  ppd_put_text_line(fp, text, "*OpenUI *ColorModel/%s: PickOne\n"
+ 			 "*OrderDependency: 10 AnySetup *ColorModel\n",
+ 			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
+ 	}
+@@ -1645,7 +1760,7 @@
+ 						"print-color-mode",
+ 						opt_strings_catalog,
+ 						printer_opt_strings_catalog);
+-        cupsFilePrintf(fp, "*ColorModel ProcessFastGray/%s: \"\"\n",
++        ppd_put_text_line(fp, text2, "*ColorModel ProcessFastGray/%s: \"\"\n",
+ 		       ppd_text(human_readable2 ? human_readable2 : "Process Text", text2, sizeof(text2)));
+       }
+       else if (!strcmp(keyword, "auto-monochrome"))
+@@ -1653,7 +1768,7 @@
+         if (first_choice)
+ 	{
+ 	  first_choice = 0;
+-	  cupsFilePrintf(fp, "*OpenUI *ColorModel/%s: PickOne\n"
++	  ppd_put_text_line(fp, text, "*OpenUI *ColorModel/%s: PickOne\n"
+ 			 "*OrderDependency: 10 AnySetup *ColorModel\n",
+ 			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
+ 	}
+@@ -1662,7 +1777,7 @@
+ 						"print-color-mode",
+ 						opt_strings_catalog,
+ 						printer_opt_strings_catalog);
+-        cupsFilePrintf(fp, "*ColorModel AutoGray/%s: \"\"\n",
++        ppd_put_text_line(fp, text2, "*ColorModel AutoGray/%s: \"\"\n",
+ 		       ppd_text(human_readable2 ? human_readable2 : "Auto Monochrome", text2, sizeof(text2)));
+       }
+       else if (!strcmp(keyword, "monochrome"))
+@@ -1670,7 +1785,7 @@
+         if (first_choice)
+ 	{
+ 	  first_choice = 0;
+-	  cupsFilePrintf(fp, "*OpenUI *ColorModel/%s: PickOne\n"
++	  ppd_put_text_line(fp, text, "*OpenUI *ColorModel/%s: PickOne\n"
+ 			 "*OrderDependency: 10 AnySetup *ColorModel\n",
+ 			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
+ 	}
+@@ -1679,7 +1794,7 @@
+ 						"print-color-mode",
+ 						opt_strings_catalog,
+ 						printer_opt_strings_catalog);
+-        cupsFilePrintf(fp, "*ColorModel Gray/%s: \"\"\n",
++        ppd_put_text_line(fp, text2, "*ColorModel Gray/%s: \"\"\n",
+ 		       ppd_text(human_readable2 ? human_readable2 : "Monochrome", text2, sizeof(text2)));
+ 
+         if (!default_color_set &&
+@@ -1691,7 +1806,7 @@
+         if (first_choice)
+ 	{
+ 	  first_choice = 0;
+-	  cupsFilePrintf(fp, "*OpenUI *ColorModel/%s: PickOne\n"
++	  ppd_put_text_line(fp, text, "*OpenUI *ColorModel/%s: PickOne\n"
+ 			 "*OrderDependency: 10 AnySetup *ColorModel\n",
+ 			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
+ 	}
+@@ -1700,7 +1815,7 @@
+ 						"print-color-mode",
+ 						opt_strings_catalog,
+ 						printer_opt_strings_catalog);
+-        cupsFilePrintf(fp, "*ColorModel ProcessGray/%s: \"\"\n",
++        ppd_put_text_line(fp, text2, "*ColorModel ProcessGray/%s: \"\"\n",
+ 		       ppd_text(human_readable2 ? human_readable2 :
+ 			"Process Monochrome", text2, sizeof(text2)));
+       }
+@@ -1709,7 +1824,7 @@
+         if (first_choice)
+ 	{
+ 	  first_choice = 0;
+-	  cupsFilePrintf(fp, "*OpenUI *ColorModel/%s: PickOne\n"
++	  ppd_put_text_line(fp, text, "*OpenUI *ColorModel/%s: PickOne\n"
+ 			 "*OrderDependency: 10 AnySetup *ColorModel\n",
+ 			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
+ 	}
+@@ -1717,7 +1832,7 @@
+ 	human_readable2 = cfCatalogLookUpChoice("color", "print-color-mode",
+ 						opt_strings_catalog,
+ 						printer_opt_strings_catalog);
+-        cupsFilePrintf(fp, "*ColorModel RGB/%s: \"\"\n",
++        ppd_put_text_line(fp, text2, "*ColorModel RGB/%s: \"\"\n",
+ 		       ppd_text(human_readable2 ? human_readable2 : "Color", text2, sizeof(text2)));
+ 
+         if (!default_color_set)
+@@ -1735,7 +1850,7 @@
+ 						  "print-color-mode",
+ 						  opt_strings_catalog,
+ 						  printer_opt_strings_catalog);
+-	  cupsFilePrintf(fp, "*ColorModel Gray/%s: \"\"\n",
++	  ppd_put_text_line(fp, text2, "*ColorModel Gray/%s: \"\"\n",
+ 			 ppd_text(human_readable2 ? human_readable2 : "Grayscale", text2, sizeof(text2)));
+ 	}
+       }
+@@ -1758,7 +1873,7 @@
+   }
+   else
+   {
+-    cupsFilePrintf(fp, "*OpenUI *ColorModel/%s: PickOne\n"
++    ppd_put_text_line(fp, text, "*OpenUI *ColorModel/%s: PickOne\n"
+ 		   "*OrderDependency: 10 AnySetup *ColorModel\n",
+ 		   ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
+     if (color)
+@@ -1785,24 +1900,24 @@
+   {
+     human_readable = cfCatalogLookUpOption("sides", opt_strings_catalog,
+ 					   printer_opt_strings_catalog);
+-    cupsFilePrintf(fp, "*OpenUI *Duplex/%s: PickOne\n"
++    ppd_put_text_line(fp, text, "*OpenUI *Duplex/%s: PickOne\n"
+ 		   "*OrderDependency: 10 AnySetup *Duplex\n"
+ 		   "*DefaultDuplex: None\n",
+ 		   ppd_text(human_readable ? human_readable : "2-Sided Printing", text, sizeof(text)));
+     human_readable = cfCatalogLookUpChoice("one-sided", "sides",
+ 					   opt_strings_catalog,
+ 					   printer_opt_strings_catalog);
+-    cupsFilePrintf(fp, "*Duplex None/%s: \"<</Duplex false>>setpagedevice\"\n",
++    ppd_put_text_line(fp, text, "*Duplex None/%s: \"<</Duplex false>>setpagedevice\"\n",
+ 		   ppd_text(human_readable ? human_readable : "Off", text, sizeof(text)));
+     human_readable = cfCatalogLookUpChoice("two-sided-long-edge", "sides",
+ 					   opt_strings_catalog,
+ 					   printer_opt_strings_catalog);
+-    cupsFilePrintf(fp, "*Duplex DuplexNoTumble/%s: \"<</Duplex true/Tumble false>>setpagedevice\"\n",
++    ppd_put_text_line(fp, text, "*Duplex DuplexNoTumble/%s: \"<</Duplex true/Tumble false>>setpagedevice\"\n",
+ 		   ppd_text(human_readable ? human_readable : "On (Portrait)", text, sizeof(text)));
+     human_readable = cfCatalogLookUpChoice("two-sided-short-edge", "sides",
+ 					   opt_strings_catalog,
+ 					   printer_opt_strings_catalog);
+-    cupsFilePrintf(fp, "*Duplex DuplexTumble/%s: \"<</Duplex true/Tumble true>>setpagedevice\"\n",
++    ppd_put_text_line(fp, text, "*Duplex DuplexTumble/%s: \"<</Duplex true/Tumble true>>setpagedevice\"\n",
+ 		   ppd_text(human_readable ? human_readable : "On (Landscape)", text, sizeof(text)));
+     cupsFilePrintf(fp, "*CloseUI: *Duplex\n");
+ 
+@@ -1862,13 +1977,15 @@
+   else
+     strlcpy(ppdname, "Unknown", sizeof(ppdname));
+ 
++  // A value without a string (an integer, say) names no bin: it is skipped
++  // below, and with no bin left no OutputBin option is written
+   if ((attr = ippFindAttribute(supported, "output-bin-supported",
+ 			       IPP_TAG_ZERO)) != NULL &&
+-      (count = ippGetCount(attr)) > 0)
++      (count = ippGetCount(attr)) > 0 && ppd_string_count(attr) > 0)
+   {
+     human_readable = cfCatalogLookUpOption("output-bin", opt_strings_catalog,
+ 					   printer_opt_strings_catalog);
+-    cupsFilePrintf(fp, "*OpenUI *OutputBin/%s: PickOne\n"
++    ppd_put_text_line(fp, text, "*OpenUI *OutputBin/%s: PickOne\n"
+ 		   "*OrderDependency: 10 AnySetup *OutputBin\n"
+ 		   "*DefaultOutputBin: %s\n",
+ 		   ppd_text(human_readable ? human_readable : "Output Bin", text, sizeof(text)),
+@@ -1876,7 +1993,8 @@
+     attr2 = ippFindAttribute(supported, "printer-output-tray", IPP_TAG_STRING);
+     for (i = 0; i < count; i ++)
+     {
+-      keyword = ippGetString(attr, i, NULL);
++      if ((keyword = ippGetString(attr, i, NULL)) == NULL)
++        continue;
+ 
+       ppdPwgPpdizeName(keyword, ppdname, sizeof(ppdname));
+ 
+@@ -2019,14 +2137,14 @@
+       human_readable = cfCatalogLookUpChoice("staple", "finishing-template",
+ 					     opt_strings_catalog,
+ 					     printer_opt_strings_catalog);
+-      cupsFilePrintf(fp, "*OpenUI *StapleLocation/%s: PickOne\n",
++      ppd_put_text_line(fp, text, "*OpenUI *StapleLocation/%s: PickOne\n",
+ 		     ppd_text(human_readable ? human_readable : "Staple", text, sizeof(text)));
+       cupsFilePuts(fp, "*OrderDependency: 10 AnySetup *StapleLocation\n");
+       cupsFilePuts(fp, "*DefaultStapleLocation: None\n");
+       human_readable = cfCatalogLookUpChoice("3", "finishings",
+ 					     opt_strings_catalog,
+ 					     printer_opt_strings_catalog);
+-      cupsFilePrintf(fp, "*StapleLocation None/%s: \"\"\n",
++      ppd_put_text_line(fp, text, "*StapleLocation None/%s: \"\"\n",
+ 		     ppd_text(human_readable ? human_readable : "None", text, sizeof(text)));
+ 
+       for (; i < count; i ++)
+@@ -2110,14 +2228,14 @@
+       human_readable = cfCatalogLookUpChoice("fold", "finishing-template",
+ 					     opt_strings_catalog,
+ 					     printer_opt_strings_catalog);
+-      cupsFilePrintf(fp, "*OpenUI *FoldType/%s: PickOne\n",
++      ppd_put_text_line(fp, text, "*OpenUI *FoldType/%s: PickOne\n",
+ 		     ppd_text(human_readable ? human_readable : "Fold", text, sizeof(text)));
+       cupsFilePuts(fp, "*OrderDependency: 10 AnySetup *FoldType\n");
+       cupsFilePuts(fp, "*DefaultFoldType: None\n");
+       human_readable = cfCatalogLookUpChoice("3", "finishings",
+ 					     opt_strings_catalog,
+ 					     printer_opt_strings_catalog);
+-      cupsFilePrintf(fp, "*FoldType None/%s: \"\"\n",
++      ppd_put_text_line(fp, text, "*FoldType None/%s: \"\"\n",
+ 		     ppd_text(human_readable ? human_readable : "None", text, sizeof(text)));
+ 
+       for (; i < count; i ++)
+@@ -2208,14 +2326,14 @@
+       human_readable = cfCatalogLookUpChoice("punch", "finishing-template",
+ 					     opt_strings_catalog,
+ 					     printer_opt_strings_catalog);
+-      cupsFilePrintf(fp, "*OpenUI *PunchMedia/%s: PickOne\n",
++      ppd_put_text_line(fp, text, "*OpenUI *PunchMedia/%s: PickOne\n",
+ 		     ppd_text(human_readable ? human_readable : "Punch", text, sizeof(text)));
+       cupsFilePuts(fp, "*OrderDependency: 10 AnySetup *PunchMedia\n");
+       cupsFilePuts(fp, "*DefaultPunchMedia: None\n");
+       human_readable = cfCatalogLookUpChoice("3", "finishings",
+ 					     opt_strings_catalog,
+ 					     printer_opt_strings_catalog);
+-      cupsFilePrintf(fp, "*PunchMedia None/%s: \"\"\n",
++      ppd_put_text_line(fp, text, "*PunchMedia None/%s: \"\"\n",
+ 		     ppd_text(human_readable ? human_readable : "None", text, sizeof(text)));
+ 
+       for (i = 0; i < count; i ++)
+@@ -2273,7 +2391,7 @@
+ 					     "finishing-template",
+ 					     opt_strings_catalog,
+ 					     printer_opt_strings_catalog);
+-      cupsFilePrintf(fp, "*OpenUI *Booklet/%s: Boolean\n",
++      ppd_put_text_line(fp, text, "*OpenUI *Booklet/%s: Boolean\n",
+ 		     ppd_text(human_readable ? human_readable : "Booklet", text, sizeof(text)));
+       cupsFilePuts(fp, "*OrderDependency: 10 AnySetup *Booklet\n");
+       cupsFilePuts(fp, "*DefaultBooklet: False\n");
+@@ -2312,14 +2430,14 @@
+       human_readable = cfCatalogLookUpChoice("trim", "finishing-template",
+ 					     opt_strings_catalog,
+ 					     printer_opt_strings_catalog);
+-      cupsFilePrintf(fp, "*OpenUI *CutMedia/%s: PickOne\n",
++      ppd_put_text_line(fp, text, "*OpenUI *CutMedia/%s: PickOne\n",
+ 		     ppd_text(human_readable ? human_readable : "Cut", text, sizeof(text)));
+       cupsFilePuts(fp, "*OrderDependency: 10 AnySetup *CutMedia\n");
+       cupsFilePuts(fp, "*DefaultCutMedia: None\n");
+       human_readable = cfCatalogLookUpChoice("3", "finishings",
+ 					     opt_strings_catalog,
+ 					     printer_opt_strings_catalog);
+-      cupsFilePrintf(fp, "*CutMedia None/%s: \"\"\n",
++      ppd_put_text_line(fp, text, "*CutMedia None/%s: \"\"\n",
+ 		     ppd_text(human_readable ? human_readable : "None", text, sizeof(text)));
+ 
+       for (i = 0; i < count; i ++)
+@@ -2366,14 +2484,14 @@
+     human_readable = cfCatalogLookUpOption("finishing-template",
+ 					   opt_strings_catalog,
+ 					   printer_opt_strings_catalog);
+-    cupsFilePrintf(fp, "*OpenUI *cupsFinishingTemplate/%s: PickOne\n",
++    ppd_put_text_line(fp, text, "*OpenUI *cupsFinishingTemplate/%s: PickOne\n",
+ 		   ppd_text(human_readable ? human_readable : "Finishing Template", text, sizeof(text)));
+     cupsFilePuts(fp, "*OrderDependency: 10 AnySetup *cupsFinishingTemplate\n");
+     cupsFilePuts(fp, "*DefaultcupsFinishingTemplate: None\n");
+     human_readable = cfCatalogLookUpChoice("3", "finishings",
+ 					   opt_strings_catalog,
+ 					   printer_opt_strings_catalog);
+-    cupsFilePrintf(fp, "*cupsFinishingTemplate None/%s: \"\"\n",
++    ppd_put_text_line(fp, text, "*cupsFinishingTemplate None/%s: \"\"\n",
+ 		   ppd_text(human_readable ? human_readable : "None", text, sizeof(text)));
+ 
+     templates = cupsArrayNew((cups_array_cb_t)strcmp, NULL, NULL, 0, NULL, NULL);
+@@ -2402,7 +2520,6 @@
+ 	human_readable = (char *)keyword;
+       ppdPwgPpdizeName(keyword, ppdname, sizeof(ppdname));
+       cupsFilePrintf(fp, "*cupsFinishingTemplate %s: \"\n", ppdname);
+-      ppd_put_string(fp, lang, "cupsFinishingTemplate", ppdname, human_readable);
+       for (finishing_attr = ippGetFirstAttribute(finishing_col); finishing_attr;
+ 	   finishing_attr = ippGetNextAttribute(finishing_col)) {
+         if (ippGetValueTag(finishing_attr) == IPP_TAG_BEGIN_COLLECTION) {
+@@ -2416,11 +2533,15 @@
+ 	    fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: a member name of "
+ 		    "finishing template %s refused: not a keyword\n", ppdname);
+ 	  else if (strcmp(name, "media-size"))
+-            cupsFilePrintf(fp, "%% %s\n", name);
++            ppd_put_line(fp, "a member name of a finishing template",
++			 "%% %s\n", name);
+ 	}
+       }
+       cupsFilePuts(fp, "\"\n");
+       cupsFilePuts(fp, "*End\n");
++      // The localized line follows the value: inside the value the PPD
++      // reader would read it as part of the value
++      ppd_put_string(fp, lang, "cupsFinishingTemplate", ppdname, human_readable);
+     }
+ 
+     cupsFilePuts(fp, "*CloseUI: *cupsFinishingTemplate\n");
+@@ -2468,7 +2589,7 @@
+   {
+     human_readable = cfCatalogLookUpOption("print-quality", opt_strings_catalog,
+ 					   printer_opt_strings_catalog);
+-    cupsFilePrintf(fp, "*OpenUI *cupsPrintQuality/%s: PickOne\n"
++    ppd_put_text_line(fp, text, "*OpenUI *cupsPrintQuality/%s: PickOne\n"
+ 		   "*OrderDependency: 10 AnySetup *cupsPrintQuality\n"
+ 		   "*DefaultcupsPrintQuality: Normal\n",
+ 		   ppd_text(human_readable ? human_readable : "Print Quality", text, sizeof(text)));
+@@ -2477,14 +2598,14 @@
+       human_readable = cfCatalogLookUpChoice("3", "print-quality",
+ 					     opt_strings_catalog,
+ 					     printer_opt_strings_catalog);
+-      cupsFilePrintf(fp, "*cupsPrintQuality Draft/%s: \"<</HWResolution[%d %d]>>setpagedevice\"\n",
++      ppd_put_text_line(fp, text, "*cupsPrintQuality Draft/%s: \"<</HWResolution[%d %d]>>setpagedevice\"\n",
+ 		     ppd_text(human_readable ? human_readable : "Draft", text, sizeof(text)),
+ 		     min_res->x, min_res->y);
+     }
+     human_readable = cfCatalogLookUpChoice("4", "print-quality",
+ 					   opt_strings_catalog,
+ 					   printer_opt_strings_catalog);
+-    cupsFilePrintf(fp, "*cupsPrintQuality Normal/%s: \"<</HWResolution[%d %d]>>setpagedevice\"\n",
++    ppd_put_text_line(fp, text, "*cupsPrintQuality Normal/%s: \"<</HWResolution[%d %d]>>setpagedevice\"\n",
+ 		   ppd_text(human_readable ? human_readable : "Normal", text, sizeof(text)),
+ 		   common_def->x, common_def->y);
+     if (ippContainsInteger(quality, IPP_QUALITY_HIGH))
+@@ -2492,7 +2613,7 @@
+       human_readable = cfCatalogLookUpChoice("5", "print-quality",
+ 					     opt_strings_catalog,
+ 					     printer_opt_strings_catalog);
+-      cupsFilePrintf(fp, "*cupsPrintQuality High/%s: \"<</HWResolution[%d %d]>>setpagedevice\"\n",
++      ppd_put_text_line(fp, text, "*cupsPrintQuality High/%s: \"<</HWResolution[%d %d]>>setpagedevice\"\n",
+ 		     ppd_text(human_readable ? human_readable : "High", text, sizeof(text)),
+ 		     max_res->x, max_res->y);
+     }
+@@ -2527,7 +2648,7 @@
+       human_readable = cfCatalogLookUpOption("print-content-optimize",
+ 					     opt_strings_catalog,
+ 					     printer_opt_strings_catalog);
+-      cupsFilePrintf(fp, "*OpenUI *print-content-optimize/%s: PickOne\n"
++      ppd_put_text_line(fp, text, "*OpenUI *print-content-optimize/%s: PickOne\n"
+ 		     "*OrderDependency: 10 AnySetup *print-content-optimize\n"
+ 		     "*Defaultprint-content-optimize: %s\n",
+ 		     ppd_text(human_readable ? human_readable : "Print Optimization", text, sizeof(text)),
+@@ -2543,7 +2664,7 @@
+ 					       "print-content-optimize",
+ 					       opt_strings_catalog,
+ 					       printer_opt_strings_catalog);
+-	cupsFilePrintf(fp, "*print-content-optimize %s%s%s: \"\"\n",
++	ppd_put_text_line(fp, text, "*print-content-optimize %s%s%s: \"\"\n",
+ 		       keyword,
+ 		       (human_readable ? "/" : ""),
+ 		       ppd_text(human_readable, text, sizeof(text)));
+@@ -2573,7 +2694,7 @@
+       human_readable = cfCatalogLookUpOption("print-rendering-intent",
+ 					     opt_strings_catalog,
+ 					     printer_opt_strings_catalog);
+-      cupsFilePrintf(fp, "*OpenUI *cupsRenderingIntent/%s: PickOne\n"
++      ppd_put_text_line(fp, text, "*OpenUI *cupsRenderingIntent/%s: PickOne\n"
+ 		     "*OrderDependency: 10 AnySetup *cupsRenderingIntent\n"
+ 		     "*DefaultcupsRenderingIntent: %s\n",
+ 		     ppd_text(human_readable ? human_readable :
+@@ -2591,7 +2712,7 @@
+ 					       "print-rendering-intent",
+ 					       opt_strings_catalog,
+ 					       printer_opt_strings_catalog);
+-	cupsFilePrintf(fp, "*cupsRenderingIntent %s%s%s: \"<</cupsRenderingIntent (%s)>>setpagedevice\"\n",
++	ppd_put_text_line(fp, text, "*cupsRenderingIntent %s%s%s: \"<</cupsRenderingIntent (%s)>>setpagedevice\"\n",
+ 		       keyword,
+ 		       (human_readable ? "/" : ""),
+ 		       ppd_text(human_readable, text, sizeof(text)),
+@@ -2622,7 +2743,7 @@
+       human_readable = cfCatalogLookUpOption("print-scaling",
+ 					     opt_strings_catalog,
+ 					     printer_opt_strings_catalog);
+-      cupsFilePrintf(fp, "*OpenUI *print-scaling/%s: PickOne\n"
++      ppd_put_text_line(fp, text, "*OpenUI *print-scaling/%s: PickOne\n"
+ 		     "*OrderDependency: 10 AnySetup *print-scaling\n"
+ 		     "*Defaultprint-scaling: %s\n",
+ 		     ppd_text(human_readable ? human_readable : "Print Scaling", text, sizeof(text)),
+@@ -2638,7 +2759,7 @@
+ 	human_readable = cfCatalogLookUpChoice((char *)keyword, "print-scaling",
+ 					       opt_strings_catalog,
+ 					       printer_opt_strings_catalog);
+-	cupsFilePrintf(fp, "*print-scaling %s%s%s: \"\"\n",
++	ppd_put_text_line(fp, text, "*print-scaling %s%s%s: \"\"\n",
+ 		       keyword,
+ 		       (human_readable ? "/" : ""),
+ 		       ppd_text(human_readable, text, sizeof(text)));
+@@ -2656,7 +2777,7 @@
+     human_readable = cfCatalogLookUpOption("Phone", opt_strings_catalog,
+ 					   printer_opt_strings_catalog);
+ 
+-    cupsFilePrintf(fp, "*OpenUI *phone/%s: PickOne\n"
++    ppd_put_text_line(fp, text, "*OpenUI *phone/%s: PickOne\n"
+ 		   "*OrderDependency: 10 AnySetup *phone\n"
+ 		   "*Defaultphone: None\n"
+ 		   "*phone None: \"\"\n"
+@@ -2668,7 +2789,7 @@
+     human_readable = cfCatalogLookUpOption("faxPrefix", opt_strings_catalog,
+ 					   printer_opt_strings_catalog);
+ 
+-    cupsFilePrintf(fp, "*OpenUI *faxPrefix/%s: PickOne\n"
++    ppd_put_text_line(fp, text, "*OpenUI *faxPrefix/%s: PickOne\n"
+ 		   "*OrderDependency: 10 AnySetup *faxPrefix\n"
+ 		   "*DefaultfaxPrefix: None\n"
+ 		   "*faxPrefix None: \"\"\n"
+@@ -2706,7 +2827,6 @@
+ 				 opt_strings_catalog,
+ 				 printer_opt_strings_catalog);
+       cupsFilePrintf(fp, "*APPrinterPreset %s: \"\n", ppdname);
+-      ppd_put_string(fp, lang, "APPrinterPreset", ppdname, localized_name);
+ 
+       for (member = ippGetFirstAttribute(preset); member;
+ 	   member = ippGetNextAttribute(preset))
+@@ -2854,6 +2974,9 @@
+       }
+ 
+       cupsFilePuts(fp, "\"\n*End\n");
++      // The localized line follows the value: inside the value the PPD
++      // reader would read it as part of the value
++      ppd_put_string(fp, lang, "APPrinterPreset", ppdname, localized_name);
+     }
+   }
+ 
+@@ -2875,7 +2998,13 @@
+       // else is refused and logged.
+       constraint_num ++;
+       if (ppd_is_one_line(constraint))
+-        cupsFilePrintf(fp, "%s", constraint);
++      {
++        char	what[64];		// The line, for the log
++
++        snprintf(what, sizeof(what), "constraint %d", constraint_num);
++        if (!ppd_put_line(fp, what, "%s", constraint))
++          constraints_refused ++;
++      }
+       else
+       {
+         constraints_refused ++;
+@@ -3114,6 +3243,190 @@
+ }
+ 
+ 
++//
++// 'ppd_text_trim()' - Shorten a translation from ppd_text() to at most
++//                     "len" bytes.
++//
++// The cut never falls inside a hex substring that ppd_text() wrote, since
++// a "<" in its output always starts one four bytes long, nor inside a
++// UTF-8 character.
++//
++
++static void
++ppd_text_trim(char   *text,		// I - Translation from ppd_text()
++	      size_t len)		// I - Most bytes to keep
++{
++  size_t	cut = len,		// Bytes kept
++		i;			// Bytes looked back
++
++
++  if (strlen(text) <= len)
++    return;
++
++  for (i = 1; i <= 3 && i <= cut; i ++)
++    if (text[cut - i] == '<')
++    {
++      cut -= i;
++      break;
++    }
++
++  while (cut > 0 && (text[cut] & 0xc0) == 0x80)
++    cut --;
++
++  text[cut] = '\0';
++}
++
++
++//
++// 'ppd_put_text_line()' - Write PPD lines that carry one translation.
++//
++// "text" is the translation buffer from ppd_text() that one of the
++// arguments points to.  The PPD reader refuses a whole PPD file with a
++// line longer than PPD_MAX_LINE - 1 columns, so when the longest line
++// formatted would be longer, the translation is shortened by the excess
++// and the lines are formatted again from the same arguments.  The other
++// parts of these lines are names and constants of bounded length.
++//
++
++static void
++ppd_put_text_line(cups_file_t *fp,	// I - PPD file
++		  char        *text,	// I - Translation buffer
++		  const char  *format,	// I - printf-style format
++		  ...)			// I - Arguments
++{
++  va_list	ap,			// Arguments
++		ap2;			// Arguments for one pass
++  char		*lines = NULL,		// Formatted lines
++		*ptr;			// Pointer into lines
++  int		bytes,			// Length of the formatted lines
++		col = 0,		// Column in a line
++		longest = 0,		// Longest line, in columns
++		pass;			// Formatting pass
++  size_t	len;			// Length of the translation
++
++
++  va_start(ap, format);
++  for (pass = 0; pass < 2; pass ++)
++  {
++    va_copy(ap2, ap);
++    bytes = vsnprintf(NULL, 0, format, ap2);
++    va_end(ap2);
++    if (bytes < 0 || (lines = malloc((size_t)bytes + 1)) == NULL)
++      break;
++    va_copy(ap2, ap);
++    vsnprintf(lines, (size_t)bytes + 1, format, ap2);
++    va_end(ap2);
++
++    for (ptr = lines, col = 0, longest = 0; *ptr; ptr ++)
++    {
++      if (*ptr == '\n')
++	col = 0;
++      else if (++ col > longest)
++	longest = col;
++    }
++
++    if (pass || longest <= PPD_MAX_LINE - 1)
++      break;
++
++    len = strlen(text);
++    fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: a translation shortened by "
++	    "at least %d bytes: its line would pass %d columns\n",
++	    longest - (PPD_MAX_LINE - 1), PPD_MAX_LINE - 1);
++    ppd_text_trim(text, len > (size_t)(longest - (PPD_MAX_LINE - 1)) ?
++			len - (size_t)(longest - (PPD_MAX_LINE - 1)) : 0);
++    free(lines);
++    lines = NULL;
++  }
++  va_end(ap);
++
++  if (lines)
++  {
++    cupsFilePuts(fp, lines);
++    free(lines);
++  }
++}
++
++
++//
++// 'ppd_put_line()' - Write one PPD line formatted from its arguments, when it
++//                    fits within the PPD reader's limit.
++//
++// The PPD reader refuses a whole PPD file with a line longer than
++// PPD_MAX_LINE - 1 columns, so a longer line is left out and logged by
++// "what" it holds.  The format writes one line, ending in its newline.
++//
++
++static int				// O - 1 if written, 0 if left out
++ppd_put_line(cups_file_t *fp,		// I - PPD file
++	     const char  *what,		// I - What the line holds, for the log
++	     const char  *format,	// I - printf-style format of one line
++	     ...)			// I - Arguments
++{
++  va_list	ap;			// Arguments
++  char		line[PPD_MAX_LINE + 1];	// Line, its newline and its nul
++  int		bytes;			// Length of the line and its newline
++
++
++  va_start(ap, format);
++  bytes = vsnprintf(line, sizeof(line), format, ap);
++  va_end(ap);
++
++  if (bytes < 1 || bytes > PPD_MAX_LINE)
++  {
++    fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: %s left out: its line "
++	    "would pass %d columns\n", what, PPD_MAX_LINE - 1);
++    return (0);
++  }
++
++  cupsFilePuts(fp, line);
++
++  return (1);
++}
++
++
++//
++// 'ppd_list_add()' - Add an item to a PPD line being composed, when it fits
++//                    within the PPD reader's limit with the "reserve"
++//                    columns that still follow the items on the line.
++//
++
++static int				// O - 1 if added, 0 if left out
++ppd_list_add(char       *line,		// I - Line being composed
++	     size_t     linesize,	// I - Size of line, PPD_MAX_LINE or more
++	     const char *sep,		// I - Separator before the item
++	     const char *item,		// I - Item
++	     size_t     reserve)	// I - Columns that follow the items
++{
++  if (strlen(line) + strlen(sep) + strlen(item) + reserve > PPD_MAX_LINE - 1)
++    return (0);
++
++  strlcat(line, sep, linesize);
++  strlcat(line, item, linesize);
++
++  return (1);
++}
++
++
++//
++// 'ppd_string_count()' - Count the values of an attribute that carry a
++//                        string.
++//
++
++static int				// O - Number of values with a string
++ppd_string_count(ipp_attribute_t *attr)	// I - Attribute
++{
++  int	i,				// Looping var
++	count = 0;			// Number of values with a string
++
++
++  for (i = 0; i < ippGetCount(attr); i ++)
++    if (ippGetString(attr, i, NULL) != NULL)
++      count ++;
++
++  return (count);
++}
++
++
+ /*
+  * 'ppd_put_strings()' - Write localization attributes to a PPD file.
+  */
+@@ -3131,15 +3444,13 @@
+   if (!text)
+     return;
+ 
+-  // Add the first line of localized text...
++  // Add the line of localized text.  Some of these lines sit inside a
++  // quoted value, which a bare double quote would end; ppd_text() escapes
++  // it, and ppd_put_text_line() keeps the line within the reader's limit.
++  ppd_text(text, buffer, sizeof(buffer));
+ #if CUPS_VERSION_MAJOR > 2
+-  cupsFilePrintf(fp, "*%s.%s %s/", cupsLangGetName(lang), ppd_option, ppd_choice);
++  ppd_put_text_line(fp, buffer, "*%s.%s %s/%s: \"\"\n", cupsLangGetName(lang), ppd_option, ppd_choice, buffer);
+ #else
+-  cupsFilePrintf(fp, "*%s.%s %s/", lang->language, ppd_option, ppd_choice);
++  ppd_put_text_line(fp, buffer, "*%s.%s %s/%s: \"\"\n", lang->language, ppd_option, ppd_choice, buffer);
+ #endif // CUPS_VERSION_MAJOR > 2
+-
+-  // Some of these lines sit inside a quoted value, which a bare double
+-  // quote would end; ppd_text() escapes it.
+-  cupsFilePuts(fp, ppd_text(text, buffer, sizeof(buffer)));
+-  cupsFilePuts(fp, ": \"\"\n");
+ }
