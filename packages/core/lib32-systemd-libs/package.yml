@@ -1,5 +1,5 @@
 name: lib32-systemd-libs
-version: '259.1'
+version: '259.11'
 release: 3  # r3: no recipe content changed: the two shared 32-bit build inputs the build style injects — scripts/lib32-env.sh and config/lib32/lib32-cross.ini — now fold into this package's content fingerprint, so a change to either rebuilds it instead of leaving it skipped under an older profile; r2: no built-byte change: the shared 32-bit build profile scripts/lib32-env.sh, declared in this recipe's source_tree, now records what the staging root already held before this package stages into it, so its staged-payload assertion judges what THIS build staged instead of everything in the root
 content_hash: fe1cf466a3f30404
 description: systemd shared libraries — libudev + libsystemd (32-bit multilib runtime)
@@ -23,10 +23,10 @@ tier: core
 # libsystemd.so.0 is a free co-product of the same build and ships for
 # reference-distro parity (Arch ships both).
 #
-# Grounded against the PINNED 259.1 tree (not memory, not Arch's older
-# pin): every -D option in build.sh exists in 259.1's meson_options.txt
+# Grounded against the PINNED 259.11 tree (not memory, not Arch's older
+# pin): every -D option in build.sh exists in 259.11's meson_options.txt
 # with the value kind used (boolean=false / feature=disabled / combo
-# choice); Arch's -Dgnu-efi does NOT exist at 259.1 (efi + bootloader
+# choice); Arch's -Dgnu-efi does NOT exist at 259.11 (efi + bootloader
 # are the real pair). systemd v258+ dropped the libcap dependency
 # entirely (zero libcap references in the pinned tree), so no
 # lib32-libcap is needed. libcrypt is required-false with a find_library
@@ -58,7 +58,7 @@ elf_class: "32"
 iso_include: false
 source:
 - url: https://github.com/systemd/systemd/archive/v${version}/systemd-${version}.tar.gz
-  sha256: 7af4f36db512ad2f0f749a0f9886370edeb2bb5128014fc47cdf73702c7e1911
+  sha256: 916634fd6975f27d1fb20a93756fe9c7107bde31d5c1842f4d3d63183e53f76a
 dependencies:
   build:
   - lib32-glibc

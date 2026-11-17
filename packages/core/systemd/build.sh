@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# Systemd 259.1
+# Systemd 259.11
 # LFS 13.0 Section 8.78
 #
 # Complex meson build. DESTDIR supported.
@@ -72,10 +72,10 @@ configure() {
         -D sbat-distro=intergenos \
         -D sbat-distro-summary="InterGenOS" \
         -D sbat-distro-pkgname=systemd \
-        -D sbat-distro-version=259.1-1 \
+        -D sbat-distro-version=259.11-1 \
         -D sbat-distro-generation=1 \
         -D sbat-distro-url=https://github.com/InterGenJLU/intergenos \
-        -D docdir=/usr/share/doc/systemd-259.1
+        -D docdir=/usr/share/doc/systemd-259.11
 }
 
 build() {
@@ -115,7 +115,7 @@ do_install() {
 
     # Install man pages from separate tarball
     mkdir -pv "${DESTDIR}/usr/share/man"
-    tar -xf ${IGOS_SOURCES}/systemd-man-pages-259.1.tar.xz \
+    tar -xf ${IGOS_SOURCES}/systemd-man-pages-259.5.tar.xz \
         --no-same-owner --strip-components=1                \
         -C "${DESTDIR}/usr/share/man"
 
@@ -133,7 +133,7 @@ do_install() {
     # GBC001.4 shipped tpm2.target.d/10-…-no-device-block.conf with empty
     # `After=`/`Wants=` to RESET the upstream lists. systemd documents
     # empty-string as a list reset, BUT on the GBC001.3 bare-metal boot
-    # (systemd 259.1) the drop-in loaded (visible in `systemctl cat`) yet
+    # (systemd 259.11) the drop-in loaded (visible in `systemctl cat`) yet
     # `systemctl show tpm2.target -p Wants` STILL listed the devices, and
     # the boot still ate the 14s device-wait. Verified live three ways:
     # (a) /usr/lib drop-in empty-reset → ignored; (b) /etc drop-in empty-
