@@ -12,21 +12,29 @@
 #   igos_bus_private_run COMMAND [ARG...]
 #       Runs COMMAND on a session bus of its own that can activate nothing: the
 #       bus daemon gets a scratch HOME and XDG environment, COMMAND gets the
-#       caller's environment and the bus's address. igos_bus_entry_check runs on
-#       that bus first and COMMAND does not start unless it passes (exit 97).
-#       The account's assistant state is read before and after, and the verdict,
+#       caller's environment with the bus's address and no display (DISPLAY and
+#       WAYLAND_SOCKET removed, WAYLAND_DISPLAY naming a path that does not
+#       exist, since an unset WAYLAND_DISPLAY still reaches the person's display
+#       by the default name wayland-0). igos_bus_entry_check runs in COMMAND's
+#       environment first and COMMAND does not start unless it passes (exit 97);
+#       the environment handed on is then printed whole to standard error. The
+#       account's assistant state is read before and after, and the verdict,
 #       UNCHANGED or CHANGED, is written to standard error. Returns COMMAND's
 #       exit status.
 #   igos_bus_entry_check
-#       0 when the bus in DBUS_SESSION_BUS_ADDRESS can activate no name and its
+#       0 when the bus in DBUS_SESSION_BUS_ADDRESS can activate no name, its
 #       daemon runs on scratch bases (neither the account's home nor one of its
-#       XDG bases, nor inside one); otherwise 1, with the reason on standard
-#       error. The bus itself is asked, never a configuration file.
+#       XDG bases, nor inside one), and no display can be reached (DISPLAY names
+#       no X server's socket; WAYLAND_DISPLAY names no socket, and when it is
+#       unset the default wayland-0 does not exist); otherwise 1, with the reason
+#       on standard error. The bus itself is asked, never a configuration file.
 #   igos_bus_positive_control
 #       0 when the entry check refuses a bus on the standard session
 #       configuration, refuses a bus that can activate com.intergenos.InterGen
-#       (a scratch activation file, so the control holds on any machine), and
-#       passes the bus igos_bus_private_run gives; each arm's verdict on stdout.
+#       (a scratch activation file, so the control holds on any machine),
+#       refuses an unset WAYLAND_DISPLAY beside a wayland-0 socket (a scratch
+#       runtime directory), and passes the environment igos_bus_private_run
+#       hands on; each arm's verdict on stdout.
 #   igos_account_state_read FILE [HOME]
 #       Writes a reading of the account's assistant state to FILE: memory.db,
 #       the log, the glass ledger and the dispatch key, each with its sha256,
@@ -126,7 +134,37 @@ igos_bus_entry_check() {
       return 1
     fi
   done
-  echo "igos_bus_entry_check: PASS: the bus at $address can activate nothing, and its daemon (pid $pid) runs on scratch bases" >&2
+  igos_bus__display_check || return 1
+  echo "igos_bus_entry_check: PASS: the bus at $address can activate nothing, its daemon (pid $pid) runs on scratch bases, and no display can be reached" >&2
+  return 0
+}
+
+# 0 when no display can be reached from this environment; otherwise 1 and why.
+igos_bus__display_check() {
+  local runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)} number wayland
+  if [ -n "${DISPLAY:-}" ]; then
+    number=${DISPLAY#*:}; number=${number%%.*}
+    if [ -S "/tmp/.X11-unix/X$number" ] || { command -v ss > /dev/null && ss -xlnH 2>/dev/null | grep -q "@/tmp/.X11-unix/X$number "; }; then
+      echo "igos_bus_entry_check: REFUSED: DISPLAY=$DISPLAY names an X server's socket" >&2
+      return 1
+    fi
+  fi
+  if [ -n "${WAYLAND_SOCKET:-}" ]; then
+    echo "igos_bus_entry_check: REFUSED: WAYLAND_SOCKET=$WAYLAND_SOCKET hands on a display connection" >&2
+    return 1
+  fi
+  if [ -z "${WAYLAND_DISPLAY:-}" ]; then
+    if [ -e "$runtime/wayland-0" ]; then
+      echo "igos_bus_entry_check: REFUSED: WAYLAND_DISPLAY is unset, so the default name reaches $runtime/wayland-0" >&2
+      return 1
+    fi
+  else
+    case $WAYLAND_DISPLAY in /*) wayland=$WAYLAND_DISPLAY ;; *) wayland=$runtime/$WAYLAND_DISPLAY ;; esac
+    if [ -e "$wayland" ]; then
+      echo "igos_bus_entry_check: REFUSED: WAYLAND_DISPLAY=$WAYLAND_DISPLAY names $wayland, which exists" >&2
+      return 1
+    fi
+  fi
   return 0
 }
 
@@ -151,22 +189,24 @@ igos_account_state_compare() {  # igos_account_state_compare BEFORE AFTER
 
 igos_bus_private_run() {
   local sock scratch before after rc variable
-  local -a keep=()
+  local -a keep=() unset=(-u DISPLAY -u WAYLAND_SOCKET)
   sock=$(igos_bus__socket_dir) || return 1
   scratch=$(mktemp -d "${TMPDIR:-/tmp}/igos-bus-scratch-XXXXXXXX") || return 1
   mkdir -m 700 "$scratch/home" "$scratch/config" "$scratch/data" "$scratch/state" "$scratch/cache" || return 1
   igos_bus__config "$sock" > "$sock/session.conf" || return 1
   # COMMAND gets the caller's own bases back; the bus daemon keeps the scratch ones.
   for variable in HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME; do
-    if [ -n "${!variable+set}" ]; then keep+=("$variable=${!variable}"); else keep=(-u "$variable" "${keep[@]}"); fi
+    if [ -n "${!variable+set}" ]; then keep+=("$variable=${!variable}"); else unset+=(-u "$variable"); fi
   done
+  keep+=("WAYLAND_DISPLAY=$scratch/no-display-was-handed-on")
   before=$scratch/account-state-before.txt; after=$scratch/account-state-after.txt
   igos_account_state_read "$before" || return 1
   HOME=$scratch/home XDG_CONFIG_HOME=$scratch/config XDG_DATA_HOME=$scratch/data \
     XDG_STATE_HOME=$scratch/state XDG_CACHE_HOME=$scratch/cache \
     dbus-run-session --config-file="$sock/session.conf" -- \
-    bash -c '. "$1" || exit 97; shift; igos_bus_entry_check || exit 97; exec env "$@"' \
-    igos-bus-entry "$IGOS_BUS_SH" "${keep[@]}" "$@"
+    env "${unset[@]}" "${keep[@]}" bash -c '. "$1" || exit 97; shift; igos_bus_entry_check || exit 97
+      { echo "igos_bus_private_run: environment handed on:"; env | sort; } >&2; exec "$@"' \
+    igos-bus-entry "$IGOS_BUS_SH" "$@"
   rc=$?
   igos_account_state_read "$after" || return 1
   if igos_account_state_compare "$before" "$after" > "$scratch/account-state-diff.txt"; then
@@ -202,9 +242,17 @@ igos_bus_positive_control() {
   fi
   out=$(igos_bus_private_run bash -c '. "$1" && igos_bus_entry_check' igos-bus-control "$IGOS_BUS_SH" 2>&1)
   if [ $? -eq 0 ] && [[ $out == *PASS* ]]; then
-    echo "control 3 PASS: the bus igos_bus_private_run gives is passed: $out"
+    echo "control 3 PASS: the environment igos_bus_private_run hands on is passed: $out"
   else
-    echo "control 3 FAIL: the bus igos_bus_private_run gives was refused: $out"; verdict=1
+    echo "control 3 FAIL: the environment igos_bus_private_run hands on was refused: $out"; verdict=1
+  fi
+  mkdir -m 700 "$scratch/runtime"
+  python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$scratch/runtime/wayland-0"
+  out=$(igos_bus_private_run env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$scratch/runtime" bash -c '. "$1" && igos_bus_entry_check' igos-bus-control "$IGOS_BUS_SH" 2>&1)
+  if [ $? -ne 0 ] && [[ $out == *"default name reaches $scratch/runtime/wayland-0"* ]]; then
+    echo "control 4 PASS: an unset WAYLAND_DISPLAY beside a wayland-0 socket is refused: ${out##*REFUSED: }"
+  else
+    echo "control 4 FAIL: an unset WAYLAND_DISPLAY beside a wayland-0 socket was not refused: $out"; verdict=1
   fi
   rm -rf "$sock" "$scratch"
   return "$verdict"

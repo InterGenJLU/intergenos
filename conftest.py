@@ -117,7 +117,10 @@ from intergen.tests import state_isolation as _state_isolation  # noqa: E402
 # gets ONE private bus here, after the private bases above and before any
 # product import, on a configuration that can activate nothing and with this
 # run's private HOME and XDG bases, and every case and every program a case
-# starts inherits its address. The refusal when no bus can be started, the
+# starts inherits its address. The display is closed the same way: DISPLAY is
+# removed and WAYLAND_DISPLAY names a path that does not exist, since an unset
+# WAYLAND_DISPLAY still reaches the person's display by the library's default
+# name (measured the same day). The refusal when no bus can be started, the
 # per-case check and the installed tier's exception are in
 # intergen/tests/private_session_bus.py.
 from intergen.tests import private_session_bus as _private_session_bus  # noqa: E402
@@ -218,8 +221,14 @@ except ImportError:
 
 
 def pytest_report_header(config):
-    """Which session bus this run's cases reach, beside the run's other facts."""
+    """Which session bus and display this run's cases were handed."""
     return _private_session_bus.header()
+
+
+def pytest_terminal_summary(terminalreporter):
+    """The same line at the end of every run, header or not: a run's log says
+    what environment it handed on."""
+    terminalreporter.write_line(_private_session_bus.header())
 
 
 @pytest.hookimpl(wrapper=True)

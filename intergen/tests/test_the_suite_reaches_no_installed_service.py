@@ -3,11 +3,13 @@
 """The suite's cases reach no installed service through the session bus.
 
 The bus a run's cases reach is asked, by the bus itself, what it can activate
-and whose bases its daemon runs on; the checks that say so are shown to refuse
-a bus that can activate the assistant, on the Python side the conftests use and
-on the shell side a runner sources; and the reading of the account's state a
-runner takes around a run is shown to see a change. The mechanism is in
-intergen/tests/private_session_bus.py and private_session_bus.sh.
+and whose bases its daemon runs on; the display a run's cases are handed is
+shown to be none, the default name included; the checks that say so are shown
+to refuse a bus that can activate the assistant and a display left at its
+default, on the Python side the conftests use and on the shell side a runner
+sources; and the reading of the account's state a runner takes around a run is
+shown to see a change. The mechanism is in intergen/tests/private_session_bus.py
+and private_session_bus.sh.
 """
 
 from __future__ import annotations
@@ -75,6 +77,24 @@ def test_the_session_bus_this_run_reaches_can_activate_nothing():
             f"{environ.get(variable)!r}, the account's state")
 
 
+def test_the_display_this_run_reaches_is_none():
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    display = os.environ.get("DISPLAY")
+    if display:
+        number = display.partition(":")[2].partition(".")[0]
+        assert not os.path.exists(f"/tmp/.X11-unix/X{number}"), (
+            f"DISPLAY={display} names an X server's socket")
+    assert "WAYLAND_SOCKET" not in os.environ
+    wayland = os.environ.get("WAYLAND_DISPLAY")
+    if wayland is None:
+        assert not os.path.exists(os.path.join(runtime, "wayland-0")), (
+            "WAYLAND_DISPLAY is unset, so the Wayland library's default name, "
+            f"{os.path.join(runtime, 'wayland-0')}, reaches the person's display")
+    else:
+        target = wayland if os.path.isabs(wayland) else os.path.join(runtime, wayland)
+        assert not os.path.exists(target), f"WAYLAND_DISPLAY={wayland} names a display"
+
+
 @needs_dbus
 def test_the_bus_a_case_reaches_is_the_runs_own():
     psb = _module()
@@ -82,6 +102,10 @@ def test_the_bus_a_case_reaches_is_the_runs_own():
     assert os.environ["DBUS_SESSION_BUS_ADDRESS"] == psb.ADDRESS
     assert psb.refusal(psb.ADDRESS) is None
     assert "can activate nothing" in psb.header()
+    assert "DISPLAY" not in os.environ
+    assert os.environ["WAYLAND_DISPLAY"] == psb.NO_DISPLAY
+    assert os.path.isabs(psb.NO_DISPLAY) and not os.path.exists(psb.NO_DISPLAY)
+    assert "display: none" in psb.header()
 
 
 def test_the_configuration_names_nothing_to_activate():
@@ -138,16 +162,22 @@ def test_a_bus_that_can_activate_the_assistant_is_refused_by_name(tmp_path):
 def test_the_runner_piece_refuses_a_standard_bus_and_passes_a_private_one():
     done = _shell("igos_bus_positive_control")
     assert done.returncode == 0, done.stdout + done.stderr
-    for arm in ("control 1 PASS", "control 2 PASS", "control 3 PASS"):
+    for arm in ("control 1 PASS", "control 2 PASS", "control 3 PASS", "control 4 PASS"):
         assert arm in done.stdout, done.stdout
     assert ASSISTANT in done.stdout
 
 
 @needs_dbus
 def test_the_runner_piece_runs_a_command_on_a_bus_that_activates_nothing():
-    done = _shell('igos_bus_private_run bash -c \'echo "ADDRESS=$DBUS_SESSION_BUS_ADDRESS HOME=$HOME"\'')
+    done = _shell('igos_bus_private_run bash -c \'echo "ADDRESS=$DBUS_SESSION_BUS_ADDRESS HOME=$HOME"; '
+                  'echo "DISPLAY=${DISPLAY-unset} WAYLAND_DISPLAY=$WAYLAND_DISPLAY"\'',
+                  env={**os.environ, "DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"})
     assert done.returncode == 0, done.stdout + done.stderr
     assert "igos_bus_entry_check: PASS" in done.stderr
+    assert "igos_bus_private_run: environment handed on:" in done.stderr
+    shown = [x for x in done.stdout.splitlines() if x.startswith("DISPLAY=")][0]
+    assert shown.startswith("DISPLAY=unset WAYLAND_DISPLAY=/"), shown
+    assert not os.path.exists(shown.rpartition("=")[2]), shown
     assert re.search(r"account state (UNCHANGED|CHANGED)", done.stderr), done.stderr
     line = [x for x in done.stdout.splitlines() if x.startswith("ADDRESS=")][0]
     address, home = (word.partition("=")[2] for word in line.split(" ", 1))
@@ -201,12 +231,15 @@ sys.path.insert(0, sys.argv[1])
 from intergen.tests import private_session_bus as psb
 psb.establish()
 print(json.dumps({"address": os.environ.get("DBUS_SESSION_BUS_ADDRESS"), "floor": psb.ADDRESS,
-                  "unavailable": psb.UNAVAILABLE, "stood_aside": psb.STOOD_ASIDE}))
+                  "unavailable": psb.UNAVAILABLE, "stood_aside": psb.STOOD_ASIDE,
+                  "display": os.environ.get("DISPLAY"), "wayland": os.environ.get("WAYLAND_DISPLAY"),
+                  "no_display": psb.NO_DISPLAY, "header": psb.header()}))
 """
 
 
 def _establish_in_a_child(**environment) -> dict:
-    env = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/igos-runners-bus"}
+    env = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/igos-runners-bus",
+           "DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"}
     env.update(environment)
     done = subprocess.run([sys.executable, "-c", _CHILD, str(_TREE)], capture_output=True,
                           text=True, timeout=60, env=env)
@@ -220,9 +253,13 @@ def test_without_dbus_daemon_every_connection_is_refused(tmp_path):
     assert reading["address"].startswith("unix:path=")
     assert reading["address"].endswith("/no-private-session-bus-was-started")
     assert not Path(reading["address"].removeprefix("unix:path=")).exists()
+    assert reading["display"] is None and reading["wayland"] == reading["no_display"]
+    assert not Path(reading["wayland"]).exists()
+    assert "DISPLAY=:0, WAYLAND_DISPLAY=wayland-0" in reading["header"]
 
 
 def test_the_installed_tier_keeps_the_runners_bus():
     reading = _establish_in_a_child(INTERGENOS_INSTALLED_GATES="1")
     assert reading["address"] == "unix:path=/tmp/igos-runners-bus"
     assert reading["floor"] is None and "INTERGENOS_INSTALLED_GATES=1" in reading["stood_aside"]
+    assert (reading["display"], reading["wayland"]) == (":0", "wayland-0")

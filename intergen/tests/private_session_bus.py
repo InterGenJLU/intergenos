@@ -32,6 +32,16 @@ state, so every connection is refused; UNAVAILABLE carries the reason, and a
 case marked reaches_the_session_bus fails with it instead of passing on an
 answer from nobody.
 
+THE DISPLAY, THE SAME WAY. A case that loads a toolkit, or starts a program
+that does, reaches the display the run was handed, and an UNSET variable is not
+enough to keep it off: with WAYLAND_DISPLAY unset the Wayland library takes the
+default name, wayland-0 in the runtime directory. Measured 2026-11-17: with
+DISPLAY and WAYLAND_DISPLAY both removed, a run connected at collection to the
+person's Wayland socket that way, and GTK cases had the person's display. So
+the floor removes DISPLAY and WAYLAND_SOCKET and points WAYLAND_DISPLAY at an
+absolute path under the run's private state that does not exist: no case, and
+no program a case starts with the inherited environment, can reach a display.
+
 THE INSTALLED TIER. tests/installed measures the installed system on the
 account's own bus and is collected only with INTERGENOS_INSTALLED_GATES=1
 (tests/installed/conftest.py). In that run the floor stands aside, and the
@@ -281,6 +291,9 @@ class PrivateSessionBus:
 
 
 # The run's floor, once established.
+DISPLAY_VARIABLES = ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET")
+NO_DISPLAY: str | None = None       # the path WAYLAND_DISPLAY names, which does not exist
+RUNNER_DISPLAY: dict = {}           # the display variables the runner handed the run
 ADDRESS: str | None = None          # the run's private bus
 UNAVAILABLE: str | None = None      # why the run has none
 STOOD_ASIDE: str | None = None      # why the floor does not apply to this run
@@ -292,16 +305,22 @@ _ESTABLISHED = False
 def establish() -> None:
     """Give the run its private bus; see the module docstring. Idempotent: the
     project-root conftest and the assistant test directory's both call it."""
-    global ADDRESS, UNAVAILABLE, STOOD_ASIDE, RUNNER_ADDRESS, _FLOOR, _ESTABLISHED
+    global ADDRESS, UNAVAILABLE, STOOD_ASIDE, RUNNER_ADDRESS, NO_DISPLAY, _FLOOR, _ESTABLISHED
     if _ESTABLISHED:
         return
     _ESTABLISHED = True
     RUNNER_ADDRESS = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+    RUNNER_DISPLAY.update({variable: os.environ[variable] for variable in DISPLAY_VARIABLES
+                           if variable in os.environ})
     if os.environ.get(GATE_ENV) == "1":
         STOOD_ASIDE = (f"{GATE_ENV}=1: the installed tier measures the installed "
-                       f"system on the account's own bus")
+                       f"system on the account's own bus and display")
         return
     state_isolation.assert_private_state("the private session bus")
+    for variable in DISPLAY_VARIABLES:
+        os.environ.pop(variable, None)
+    NO_DISPLAY = str(Path(state_isolation.ROOT) / "no-display-was-handed-on")
+    os.environ["WAYLAND_DISPLAY"] = NO_DISPLAY
     # A bus started by activation hands its child these too; a client asking
     # for the starter bus would otherwise still reach the runner's.
     for variable in ("DBUS_STARTER_ADDRESS", "DBUS_STARTER_BUS_TYPE"):
@@ -318,16 +337,20 @@ def establish() -> None:
 
 
 def header() -> str:
-    """One line for the run's header: which session bus the run's cases reach."""
+    """The run's session bus and display, as handed to its cases, in one line:
+    the run's own log says what environment it handed on."""
     if STOOD_ASIDE:
-        return f"session bus: the runner's, unchanged ({STOOD_ASIDE})"
+        return f"session bus and display: the runner's, unchanged ({STOOD_ASIDE})"
+    if not _ESTABLISHED:
+        return "session bus: not established (the project-root conftest did not run)"
+    handed = ", ".join(f"{k}={v}" for k, v in sorted(RUNNER_DISPLAY.items())) or "none"
+    display = (f"display: none (DISPLAY and WAYLAND_SOCKET removed, WAYLAND_DISPLAY="
+               f"{NO_DISPLAY}, which does not exist; the runner handed on {handed})")
     if UNAVAILABLE:
         return (f"session bus: NONE, every connection is refused; cases marked "
-                f"{MARKER} fail ({UNAVAILABLE})")
-    if ADDRESS:
-        return (f"session bus: the suite's own at {ADDRESS}, which can activate "
-                f"nothing (the runner's was not used)")
-    return "session bus: not established (the project-root conftest did not run)"
+                f"{MARKER} fail ({UNAVAILABLE}); {display}")
+    return (f"session bus: the suite's own at {ADDRESS}, which can activate "
+            f"nothing (the runner's was not used); {display}")
 
 
 def check_case(nodeid: str, marked: bool) -> None:
