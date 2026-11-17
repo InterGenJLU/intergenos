@@ -30,12 +30,29 @@ check() {
     # LFS: exclude test that requires curl/wget (not available during core build)
     sed '/test_plugin_glvs/d' -i src/testdir/Make_all.mak
 
-    # Tests must be run as non-root and from a terminal
+    # Keep a test from waiting on input, and retain its actual status.
+    local test_runtime test_command
+    test_runtime=$(mktemp -d /tmp/vim-test.XXXXXX)
+    chmod 700 "$test_runtime"
+    chown tester "$test_runtime"
     chown -R tester .
-    su tester -c "TERM=xterm-256color LANG=en_US.UTF-8 make -j1 test" &> vim-test.log || true
+    printf -v test_command \
+        'env -i PATH=/usr/bin:/bin HOME="$HOME" XDG_RUNTIME_DIR=%q TERM=xterm-256color LANG=en_US.UTF-8 /bin/bash -c %q' \
+        "$test_runtime" 'env; exec make -j1 test'
+    local test_status=0
+    timeout --kill-after=10s 628s \
+        su -s /bin/bash tester -c "$test_command" \
+        </dev/null >vim-test.log 2>&1 || test_status=$?
+    cat vim-test.log
     echo ""
-    echo "=== Vim Test Summary ==="
-    grep -E 'Executed|FAILED|ALL DONE' vim-test.log || true
+    echo "=== Vim Test Summary (exit $test_status) ==="
+    if [ -f src/testdir/test_result.log ]; then
+        cat src/testdir/test_result.log
+    elif [ -f src/testdir/test.log ]; then
+        cat src/testdir/test.log
+    fi
+    rm -rf -- "$test_runtime"
+    return "$test_status"
 }
 
 do_install() {
