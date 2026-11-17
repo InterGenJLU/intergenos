@@ -1,0 +1,136 @@
+Subject: [PATCH] bound the control packet and test every pairing record name
+
+- device_data_input (src/device.c) took a control packet's payload 16
+  bytes into the packet whatever the header's size, and its length as
+  the packet's length less the header's, with no test that the packet
+  holds a header. A protocol 2 packet shorter than its 16-byte header
+  made the length wrap, and the message was then logged from bytes past
+  the packet and past the receive buffer; a protocol 1 packet, whose
+  header is 8 bytes, had its last 8 payload bytes read past the packet.
+  A control packet shorter than its header is now refused, and the
+  payload is taken after the header the device's protocol uses, as the
+  TCP case does.
+- Only config_set_device_record (src/conf.c) tested the identifier that
+  names a pairing record's file. The test (letters, digits and '-') is
+  now one function, called by every function that names a record's file
+  from an identifier: the record's presence, its read, its removal and
+  the read of one of its values, so neither a client's record name nor
+  a device's serial number names a file outside the configuration
+  directory.
+---
+ src/conf.c   | 49 ++++++++++++++++++++++++++++-------
+ src/device.c |  6 ++++-
+ 2 files changed, 45 insertions(+), 10 deletions(-)
+
+diff --git a/src/conf.c b/src/conf.c
+index 2f0968d..042dc68 100644
+--- a/src/conf.c
++++ b/src/conf.c
+@@ -344,6 +344,32 @@ static int config_set_system_buid(const char *system_buid)
+ 	return config_set_value(CONFIG_SYSTEM_BUID_KEY, plist_new_string(system_buid));
+ }
+ 
++/**
++ * Tests a device identifier that names a pairing record's file in the
++ * configuration directory: letters, digits and '-' only, so that no
++ * identifier names a file outside that directory.
++ *
++ * @param udid The device identifier.
++ * @param caller The calling function's name, for the log.
++ *
++ * @return 1 if the identifier may name a record, 0 otherwise.
++ */
++static int config_udid_is_valid(const char *udid, const char *caller)
++{
++	const char* u = udid;
++
++	if (!udid)
++		return 0;
++	while (*u != '\0') {
++		if (!isalnum((unsigned char)*u) && (*u != '-')) {
++			usbmuxd_log(LL_ERROR, "ERROR: %s: udid contains invalid character.\n", caller);
++			return 0;
++		}
++		u++;
++	}
++	return 1;
++}
++
+ /**
+  * Determines whether a pairing record is present for the given device.
+  *
+@@ -354,7 +380,7 @@ static int config_set_system_buid(const char *system_buid)
+ int config_has_device_record(const char *udid)
+ {
+ 	int res = 0;
+-	if (!udid) return 0;
++	if (!config_udid_is_valid(udid, __func__)) return 0;
+ 
+ 	/* ensure config directory exists */
+ 	if (config_create_config_dir() < 0) {
+@@ -427,14 +453,8 @@ int config_set_device_record(const char *udid, char* record_data, uint64_t recor
+ 		return -EINVAL;
+ 
+ 	/* verify udid input */
+-	const char* u = udid;
+-	while (*u != '\0') {
+-		if (!isalnum(*u) && (*u != '-')) {
+-			usbmuxd_log(LL_ERROR, "ERROR: %s: udid contains invalid character.\n", __func__);
+-			return -EINVAL;
+-		}
+-		u++;
+-	}
++	if (!config_udid_is_valid(udid, __func__))
++		return -EINVAL;
+ 
+ 	plist_t plist = NULL;
+ 	plist_from_memory(record_data, record_size, &plist, NULL);
+@@ -484,6 +504,9 @@ int config_get_device_record(const char *udid, char **record_data, uint64_t *rec
+ {
+ 	int res = 0;
+ 
++	if (!config_udid_is_valid(udid, __func__))
++		return -EINVAL;
++
+ 	/* ensure config directory exists */
+ 	if (config_create_config_dir() < 0) {
+ 		usbmuxd_log(LL_ERROR, "ERROR: Failed to create config directory\n");
+@@ -516,6 +539,9 @@ int config_remove_device_record(const char *udid)
+ {
+ 	int res = 0;
+ 
++	if (!config_udid_is_valid(udid, __func__))
++		return -EINVAL;
++
+ 	/* build file path */
+ 	const char *config_path = config_get_config_dir();
+ 	char *device_record_file = string_concat(config_path, DIR_SEP_S, udid, CONFIG_EXT, NULL);
+@@ -536,6 +562,11 @@ static int config_device_record_get_value(const char *udid, const char *key, pli
+ 	const char *config_path = NULL;
+ 	char *config_file = NULL;
+ 
++	if (!config_udid_is_valid(udid, __func__)) {
++		*value = NULL;
++		return -EINVAL;
++	}
++
+ 	config_path = config_get_config_dir();
+ 	config_file = string_concat(config_path, DIR_SEP_S, udid, CONFIG_EXT, NULL);
+ 
+diff --git a/src/device.c b/src/device.c
+index ce73718..69b954e 100644
+--- a/src/device.c
++++ b/src/device.c
+@@ -806,7 +806,11 @@ void device_data_input(struct usb_device *usbdev, unsigned char *buffer, uint32_
+ 			device_version_input(dev, (struct version_header *)((char*)mhdr+mux_header_size));
+ 			break;
+ 		case MUX_PROTO_CONTROL:
+-			payload = (unsigned char *)(mhdr+1);
++			if(length < (uint32_t)mux_header_size) {
++				usbmuxd_log(LL_ERROR, "Incoming control packet is too small (%d)", length);
++				return;
++			}
++			payload = (unsigned char *)((char*)mhdr+mux_header_size);
+ 			payload_length = length - mux_header_size;
+ 			device_control_input(dev, payload, payload_length);
+ 			break;
