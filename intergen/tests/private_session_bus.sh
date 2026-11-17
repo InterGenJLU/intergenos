@@ -15,7 +15,9 @@
 #       caller's environment with the bus's address and no display (DISPLAY and
 #       WAYLAND_SOCKET removed, WAYLAND_DISPLAY naming a path that does not
 #       exist, since an unset WAYLAND_DISPLAY still reaches the person's display
-#       by the default name wayland-0). igos_bus_entry_check runs in COMMAND's
+#       by the default name wayland-0) and a runtime directory of its own in
+#       XDG_RUNTIME_DIR (the person's is where every client finds their session
+#       bus, user manager and display by name). igos_bus_entry_check runs in COMMAND's
 #       environment first and COMMAND does not start unless it passes (exit 97);
 #       the environment handed on is then printed whole to standard error. The
 #       account's assistant state is read before and after, and the verdict,
@@ -26,15 +28,21 @@
 #       daemon runs on scratch bases (neither the account's home nor one of its
 #       XDG bases, nor inside one), and no display can be reached (DISPLAY names
 #       no X server's socket; WAYLAND_DISPLAY names no socket, and when it is
-#       unset the default wayland-0 does not exist); otherwise 1, with the reason
-#       on standard error. The bus itself is asked, never a configuration file.
+#       unset the default wayland-0 does not exist), XDG_RUNTIME_DIR names a
+#       directory of this account's alone that is neither the person's
+#       (/run/user/<uid>) nor inside it, and the suite's floor refuses, from this
+#       environment, a connection to each path the person's session is known by
+#       (the session bus, the user manager, the Wayland and X displays), each
+#       proved on a line of its own; otherwise 1, with the reason on standard
+#       error. The bus itself is asked, never a configuration file.
 #   igos_bus_positive_control
 #       0 when the entry check refuses a bus on the standard session
 #       configuration, refuses a bus that can activate com.intergenos.InterGen
 #       (a scratch activation file, so the control holds on any machine),
 #       refuses an unset WAYLAND_DISPLAY beside a wayland-0 socket (a scratch
-#       runtime directory), and passes the environment igos_bus_private_run
-#       hands on; each arm's verdict on stdout.
+#       runtime directory), passes the environment igos_bus_private_run hands
+#       on, and refuses the person's own runtime directory; each arm's verdict
+#       on stdout.
 #   igos_account_state_read FILE [HOME]
 #       Writes a reading of the account's assistant state to FILE: memory.db,
 #       the log, the glass ledger and the dispatch key, each with its sha256,
@@ -136,8 +144,56 @@ igos_bus_entry_check() {
     fi
   done
   igos_bus__display_check || return 1
-  echo "igos_bus_entry_check: PASS: the bus at $address can activate nothing, its daemon (pid $pid) runs on scratch bases, and no display can be reached" >&2
+  igos_bus__runtime_check || return 1
+  igos_bus__path_proof || return 1
+  echo "igos_bus_entry_check: PASS: the bus at $address can activate nothing, its daemon (pid $pid) runs on scratch bases, no display can be reached, the runtime directory is private and each path of the person's session is refused" >&2
   return 0
+}
+
+# 0 when XDG_RUNTIME_DIR is a directory of this account's alone that is neither
+# the person's runtime directory nor inside it; the proof on standard error.
+igos_bus__runtime_check() {
+  local value=${XDG_RUNTIME_DIR:-} person real
+  person=$(realpath -m "/run/user/$(id -u)")
+  if [ -z "$value" ] || [[ $value != /* ]]; then
+    echo "igos_bus_entry_check: REFUSED: XDG_RUNTIME_DIR is '$value', so a client takes the person's $person" >&2
+    return 1
+  fi
+  real=$(realpath -m "$value")
+  if [ "$real" = "$person" ] || [[ $real == "$person"/* ]]; then
+    echo "igos_bus_entry_check: REFUSED: XDG_RUNTIME_DIR=$value is the person's runtime directory or inside it, where their session bus, user manager and display are found by name" >&2
+    return 1
+  fi
+  if [ ! -d "$real" ] || [ "$(stat -c %u "$real")" != "$(id -u)" ] || [ $(( 0$(stat -c %a "$real") & 077 )) -ne 0 ]; then
+    echo "igos_bus_entry_check: REFUSED: XDG_RUNTIME_DIR=$value is not a directory of this account's alone" >&2
+    return 1
+  fi
+  echo "igos_bus_entry_check: entry proof, the runtime directory by its variable: XDG_RUNTIME_DIR=$value is this account's alone, not the person's $person" >&2
+}
+
+# 0 when the suite's floor (private_session_bus.py, beside this file) refuses,
+# from this environment, a connection to each path the person's session is
+# known by; a line each on standard error. The probe holds the floor's hook and
+# connects: each connection is refused on its audit event, before it is made.
+igos_bus__path_proof() {
+  local tree out line
+  tree=$(dirname "$(dirname "$(dirname "$IGOS_BUS_SH")")")
+  if ! out=$(python3 -I -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from intergen.tests import private_session_bus as floor
+sys.addaudithook(floor._refuse_what_reaches_the_persons_session)
+try:
+    lines = floor.prove_refused_by_path()
+except floor.PrivateBusRefused as exc:
+    sys.exit(str(exc))
+print("\n".join(lines))' "$tree" 2>&1); then
+    echo "igos_bus_entry_check: REFUSED: ${out:-the path proof of the floor did not run}" >&2
+    return 1
+  fi
+  while IFS= read -r line; do
+    echo "igos_bus_entry_check: $line" >&2
+  done <<< "$out"
 }
 
 # 0 when no display can be reached from this environment; otherwise 1 and why.
@@ -192,6 +248,9 @@ igos_bus_private_run() {
   local sock scratch before after rc variable
   local -a keep=() unset=(-u DISPLAY -u WAYLAND_SOCKET)
   sock=$(igos_bus__socket_dir) || return 1
+  # The command's own runtime directory, beside the bus's socket: short enough
+  # for the sockets a run starts in it, and this account's alone.
+  mkdir -m 700 "$sock/runtime" || return 1
   scratch=$(mktemp -d "${TMPDIR:-/tmp}/igos-bus-scratch-XXXXXXXX") || return 1
   mkdir -m 700 "$scratch/home" "$scratch/config" "$scratch/data" "$scratch/state" "$scratch/cache" || return 1
   igos_bus__config "$sock" > "$sock/session.conf" || return 1
@@ -199,7 +258,7 @@ igos_bus_private_run() {
   for variable in HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME; do
     if [ -n "${!variable+set}" ]; then keep+=("$variable=${!variable}"); else unset+=(-u "$variable"); fi
   done
-  keep+=("WAYLAND_DISPLAY=$scratch/no-display-was-handed-on")
+  keep+=("WAYLAND_DISPLAY=$scratch/no-display-was-handed-on" "XDG_RUNTIME_DIR=$sock/runtime")
   before=$scratch/account-state-before.txt; after=$scratch/account-state-after.txt
   igos_account_state_read "$before" || return 1
   HOME=$scratch/home XDG_CONFIG_HOME=$scratch/config XDG_DATA_HOME=$scratch/data \
@@ -255,6 +314,12 @@ igos_bus_positive_control() {
     echo "control 4 PASS: an unset WAYLAND_DISPLAY beside a wayland-0 socket is refused: ${out##*REFUSED: }"
   else
     echo "control 4 FAIL: an unset WAYLAND_DISPLAY beside a wayland-0 socket was not refused: $out"; verdict=1
+  fi
+  out=$(igos_bus_private_run env XDG_RUNTIME_DIR="/run/user/$(id -u)" bash -c '. "$1" && igos_bus_entry_check' igos-bus-control "$IGOS_BUS_SH" 2>&1)
+  if [ $? -ne 0 ] && [[ $out == *"is the person's runtime directory"* ]]; then
+    echo "control 5 PASS: the person's own runtime directory is refused: ${out##*REFUSED: }"
+  else
+    echo "control 5 FAIL: the person's own runtime directory was not refused: $out"; verdict=1
   fi
   rm -rf "$sock" "$scratch"
   return "$verdict"

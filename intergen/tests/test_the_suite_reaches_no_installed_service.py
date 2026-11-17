@@ -167,7 +167,7 @@ def test_a_bus_that_can_activate_the_assistant_is_refused_by_name(tmp_path):
 def test_the_runner_piece_refuses_a_standard_bus_and_passes_a_private_one():
     done = _shell("igos_bus_positive_control")
     assert done.returncode == 0, done.stdout + done.stderr
-    for arm in ("control 1 PASS", "control 2 PASS", "control 3 PASS", "control 4 PASS"):
+    for arm in ("control 1 PASS", "control 2 PASS", "control 3 PASS", "control 4 PASS", "control 5 PASS"):
         assert arm in done.stdout, done.stdout
     assert ASSISTANT in done.stdout
 
@@ -186,12 +186,46 @@ def test_the_runner_piece_refuses_alike_under_a_long_temporary_directory(tmp_pat
 
 
 @needs_dbus
+def test_the_entry_check_refuses_the_persons_runtime_directory():
+    # A run on a private bus with no display variable naming a display, but
+    # handed the person's own runtime directory, where their session bus and
+    # user manager are found by name: the check must not pass it.
+    scratch = Path(tempfile.mkdtemp(prefix="igos-rt-probe-", dir="/tmp"))
+    try:
+        for name in ("home", "config", "data", "state", "cache", "bus"):
+            (scratch / name).mkdir(mode=0o700)
+        (scratch / "session.conf").write_text(_module().config_text(scratch / "bus"))
+        env = {"PATH": os.environ["PATH"], "HOME": str(scratch / "home"),
+               "XDG_CONFIG_HOME": str(scratch / "config"), "XDG_DATA_HOME": str(scratch / "data"),
+               "XDG_STATE_HOME": str(scratch / "state"), "XDG_CACHE_HOME": str(scratch / "cache"),
+               "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}",
+               "WAYLAND_DISPLAY": str(scratch / "no-display")}
+        done = subprocess.run(["dbus-run-session", f"--config-file={scratch / 'session.conf'}", "--",
+                               "bash", "-c", '. "$0" && igos_bus_entry_check', str(_SHELL_PIECE)],
+                              capture_output=True, text=True, timeout=60, env=env)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    assert done.returncode != 0, done.stderr
+    assert "is the person's runtime directory" in done.stderr, done.stderr
+
+
+@needs_dbus
 def test_the_runner_piece_runs_a_command_on_a_bus_that_activates_nothing():
     done = _shell('igos_bus_private_run bash -c \'echo "ADDRESS=$DBUS_SESSION_BUS_ADDRESS HOME=$HOME"; '
-                  'echo "DISPLAY=${DISPLAY-unset} WAYLAND_DISPLAY=$WAYLAND_DISPLAY"\'',
-                  env={**os.environ, "DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"})
+                  'echo "DISPLAY=${DISPLAY-unset} WAYLAND_DISPLAY=$WAYLAND_DISPLAY"; '
+                  'echo "RUNTIME=$XDG_RUNTIME_DIR $(stat -c %a:%u "$XDG_RUNTIME_DIR")"\'',
+                  env={**os.environ, "DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0",
+                       "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"})
     assert done.returncode == 0, done.stdout + done.stderr
     assert "igos_bus_entry_check: PASS" in done.stderr
+    # The command's runtime directory is its own, and the proof says so and
+    # names each path of the person's session refused, a line each.
+    runtime, mode = [x for x in done.stdout.splitlines() if x.startswith("RUNTIME=")][0].partition("=")[2].split(" ")
+    assert mode == f"700:{os.getuid()}", (runtime, mode)
+    assert not runtime.startswith(f"/run/user/{os.getuid()}"), runtime
+    assert "entry proof, the runtime directory by its variable" in done.stderr, done.stderr
+    for what in ("the session bus", "the user manager", "the person's Wayland display", "the person's X display"):
+        assert f"igos_bus_entry_check: entry proof, {what} by its path" in done.stderr, done.stderr
     assert "igos_bus_private_run: environment handed on:" in done.stderr
     shown = [x for x in done.stdout.splitlines() if x.startswith("DISPLAY=")][0]
     assert shown.startswith("DISPLAY=unset WAYLAND_DISPLAY=/"), shown
@@ -333,7 +367,7 @@ def test_this_run_proved_at_entry_its_runtime_directory_and_each_path_refused():
     proof = "\n".join(psb.entry_proof_lines())
     assert "entry proof, the runtime directory by its variable" in proof, proof
     for what in ("the session bus", "the user manager", "the person's Wayland display", "the person's X display",
-                 "the person's X display by its abstract name"):
+                 "the person's X display (its abstract name)"):
         assert f"entry proof, {what} by its path" in proof, proof
     assert psb.runtime_directory_refusal(os.environ["XDG_RUNTIME_DIR"]) is None
 

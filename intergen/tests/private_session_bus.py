@@ -543,7 +543,7 @@ def well_known_paths() -> list[tuple[str, str]]:
             ("the user manager", f"{person}/systemd/private"),
             ("the person's Wayland display", f"{person}/wayland-0"),
             ("the person's X display", "/tmp/.X11-unix/X0"),
-            ("the person's X display by its abstract name", "\0/tmp/.X11-unix/X0")]
+            ("the person's X display (its abstract name)", "\0/tmp/.X11-unix/X0")]
 
 
 def prove_refused_by_path() -> list[str]:
