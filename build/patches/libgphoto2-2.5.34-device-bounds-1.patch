@@ -1,4 +1,4 @@
-Subject: [PATCH] bound the Nikon profile copies and the EOS focus text and event slots, and keep an array whose growth fails
+Subject: [PATCH] bound the Nikon profile copies, the EOS focus text and event slots, the storage texts, the folder path, the partial read and the CHDK shutter text, and keep an array whose growth fails
 
 - ptp_nikon_getwifiprofilelist (camlibs/ptp2/ptp.c) copied a device-stated
   length into the 17-byte profile name and the 33-byte ESSID, bounded only
@@ -27,11 +27,34 @@ Subject: [PATCH] bound the Nikon profile copies and the EOS focus text and event
   against the slots, so a reply could write events past the block. The
   slot index is now tested at each record's start and before each write
   of that loop, and parsing stops when the slots are used.
+- storage_info_func (camlibs/ptp2/library.c) copied the storage's label
+  and description, which a UTF-8 locale converts to up to 765 bytes
+  each, into the 256-byte fields of CameraStorageInformation by strcpy,
+  writing past the fields and past the array. Each is now copied bounded
+  by its field, cut only where a character starts.
+- append_folder_from_handle (camlibs/ptp2/library.c) appended the name of
+  each parent folder to the 1024-byte folder of CameraFilePath by strcat,
+  with no room test and to a depth the device chooses; parents that form
+  a cycle recursed until the stack ended. A chain deeper than the room
+  left, and a name that does not fit, are now refused. find_object_path
+  copied the file name into the 128-byte name by strncpy, which leaves a
+  name of 128 bytes or more without a terminator; it is now copied
+  bounded and terminated.
+- read_file_func (camlibs/ptp2/library.c) replaced the length it asked
+  for with the length the device sent, and copied that many bytes into
+  the caller's buffer of the size asked. A reply longer than the request
+  is now refused.
+- chdk_get_tv (camlibs/ptp2/chdk.c) wrote the shutter time by sprintf %f
+  into a 20-byte buffer, which a device value of 1e12 seconds or more
+  overran by up to about 300 bytes. The text is now bounded by the
+  buffer, written by %g where %f does not fit.
 ---
- camlibs/ptp2/array.h    |  5 +++--
- camlibs/ptp2/ptp-pack.c | 14 +++++++++++---
- camlibs/ptp2/ptp.c      | 16 ++++++++++------
- 3 files changed, 24 insertions(+), 11 deletions(-)
+ camlibs/ptp2/array.h    |  5 +-
+ camlibs/ptp2/chdk.c     |  4 +-
+ camlibs/ptp2/library.c  | 64 ++++++++++++++++++++----
+ camlibs/ptp2/ptp-pack.c | 14 ++++--
+ camlibs/ptp2/ptp.c      | 16 +++---
+ 5 files changed, 81 insertions(+), 22 deletions(-)
 
 diff --git a/camlibs/ptp2/array.h b/camlibs/ptp2/array.h
 index 5ef4e0e2f..de59dcfee 100644
@@ -52,6 +75,145 @@ index 5ef4e0e2f..de59dcfee 100644
  	memset((ARRAY)->val + (ARRAY)->len, 0, LEN * sizeof((ARRAY)->val[0])); \
  } while(0)
  
+diff --git a/camlibs/ptp2/chdk.c b/camlibs/ptp2/chdk.c
+index 22da12a37..31b8d6633 100644
+--- a/camlibs/ptp2/chdk.c
++++ b/camlibs/ptp2/chdk.c
+@@ -645,7 +645,9 @@ chdk_get_tv(CONFIG_GET_ARGS) {
+ 	CR (chdk_generic_script_run (params, "return get_tv96()", NULL, &retint, context));
+ 	CR (gp_widget_new (GP_WIDGET_TEXT, _(menu->label), widget));
+ 	gp_widget_set_name (*widget, menu->name);
+-	sprintf(buf, "%f", 1.0/exp2(retint/96.0));
++	/* retint is the device's: %f of a long shutter time does not fit buf, so such a value is written by %g */
++	if (snprintf(buf, sizeof(buf), "%f", 1.0/exp2(retint/96.0)) >= (int)sizeof(buf))
++		snprintf(buf, sizeof(buf), "%g", 1.0/exp2(retint/96.0));
+ 	gp_widget_set_value (*widget, buf);
+ 	return GP_OK;
+ }
+diff --git a/camlibs/ptp2/library.c b/camlibs/ptp2/library.c
+index 7bf2391ab..c8517e982 100644
+--- a/camlibs/ptp2/library.c
++++ b/camlibs/ptp2/library.c
+@@ -3396,22 +3396,58 @@ camera_about (Camera *camera, CameraText *text, GPContext *context)
+ 
+ static void log_objectinfo(PTPParams *params, PTPObjectInfo *oi);
+ 
++/* Copies src into dst (size bytes): whole when it fits, else its longest prefix that ends where a character
++ * starts. The camera's texts reach here in the locale's codeset (ptp_unpack_string converts them), UTF-8 where the
++ * locale is, so a cut never leaves the first bytes of a UTF-8 sequence behind. */
++static void
++copy_text_bounded (char *dst, size_t size, const char *src)
++{
++	size_t	len = strlen (src);
++
++	if (len >= size) {
++		len = size - 1;
++		while (len > 0 && ((unsigned char)src[len] & 0xc0) == 0x80)
++			len--;
++	}
++	memcpy (dst, src, len);
++	dst[len] = '\0';
++}
++
++/* Appends "/" and the name of each folder from the storage's root down to handle to folder (size bytes, holding
++ * the storage's prefix). The chain's depth is the device's: each level adds at least its separator, so a chain
++ * deeper than the room left is refused before its next object is read, which also ends a chain whose parents form
++ * a cycle; a name that does not fit is refused. */
+ static int
+-append_folder_from_handle (Camera *camera, uint32_t storage, uint32_t handle, char *folder)
++append_folder_from_handle (Camera *camera, uint32_t storage, uint32_t handle, char *folder, size_t size, unsigned int depth)
+ {
+ 	PTPObject	*ob;
+ 	PTPParams 	*params = &camera->pl->params;
++	size_t		len;
++	int		ret;
+ 
+ 	GP_LOG_D ("(%x,%x,%s)", storage, handle, folder);
+ 	if (handle == PTP_HANDLER_ROOT)
+ 		return GP_OK;
+ 
++	len = strlen (folder);
++	if (depth + 1 >= size - len) {
++		GP_LOG_E ("The folders above object 0x%08x are more than %u deep, or their parents form a cycle.", handle, depth);
++		return GP_ERROR_FIXED_LIMIT_EXCEEDED;
++	}
+ 	C_PTP (ptp_object_want (params, handle, PTPOBJECT_PARENTOBJECT_LOADED|PTPOBJECT_OBJECTINFO_LOADED, &ob)); // refresh
+-	CR (append_folder_from_handle (camera, storage, ob->oi.ParentObject, folder));
++	/* a refusal is logged once, where it is made, not again at each level it returns through */
++	ret = append_folder_from_handle (camera, storage, ob->oi.ParentObject, folder, size, depth + 1);
++	if (ret != GP_OK)
++		return ret;
+ 	/* re-fetch invalidated ob cache pointer */
+ 	ptp_find_object_in_cache(params, handle, &ob);
+-	strcat (folder, "/");
+-	strcat (folder, ob->oi.Filename);
++	len = strlen (folder);
++	if (strlen (ob->oi.Filename) + 1 >= size - len) {
++		GP_LOG_E ("The path of folder 0x%08x does not fit in %lu bytes.", handle, (unsigned long)size);
++		return GP_ERROR_FIXED_LIMIT_EXCEEDED;
++	}
++	folder[len] = '/';
++	strcpy (folder + len + 1, ob->oi.Filename);
+ 	return GP_OK;
+ }
+ 
+@@ -3421,9 +3457,9 @@ find_object_path (Camera *camera, PTPObject **ob, CameraFilePath *path)
+ 	GP_LOG_D ("(storage=0x%08x, handle=0x%08x)", (*ob)->oi.StorageID, (*ob)->oi.Handle);
+ 
+ 	uint32_t handle = (*ob)->oi.Handle;
+-	strncpy  (path->name,  (*ob)->oi.Filename, sizeof(path->name));
++	copy_text_bounded (path->name, sizeof(path->name), (*ob)->oi.Filename);
+ 	sprintf (path->folder,"/"STORAGE_FOLDER_PREFIX"%08lx",(unsigned long)(*ob)->oi.StorageID);
+-	CR (append_folder_from_handle (camera, (*ob)->oi.StorageID, (*ob)->oi.ParentObject, path->folder));
++	CR (append_folder_from_handle (camera, (*ob)->oi.StorageID, (*ob)->oi.ParentObject, path->folder, sizeof(path->folder), 0));
+ 	/* re-fetch invalidated ob cache pointer */
+ 	CR (ptp_find_object_in_cache (&camera->pl->params, handle, ob));
+ 	return GP_OK;
+@@ -8685,6 +8721,7 @@ read_file_func (CameraFilesystem *fs, const char *folder, const char *filename,
+ 	case GP_FILE_TYPE_NORMAL: {
+ 		uint16_t	ret;
+ 		unsigned char	*xdata;
++		uint32_t	received = 0;
+ 
+ 		/* We do not allow downloading unknown type files as in most
+ 		cases they are special file (like firmware or control) which
+@@ -8719,13 +8756,20 @@ read_file_func (CameraFilesystem *fs, const char *folder, const char *filename,
+ 		if ((params->deviceinfo.VendorExtensionID == PTP_VENDOR_MTP) &&
+ 			ptp_operation_issupported(params, PTP_OC_ANDROID_GetPartialObject64)
+ 		) {
+-			ret = ptp_android_getpartialobject64(params, handle, offset64, size32, &xdata, &size32);
++			ret = ptp_android_getpartialobject64(params, handle, offset64, size32, &xdata, &received);
+ 		} else {
+-			ret = ptp_getpartialobject(params, handle, offset32, size32, &xdata, &size32);
++			ret = ptp_getpartialobject(params, handle, offset32, size32, &xdata, &received);
+ 		}
+ 		if (ret == PTP_ERROR_CANCEL)
+ 			return GP_ERROR_CANCEL;
+ 		C_PTP_REP (ret);
++		/* the device's data phase sets the length received: more than was asked does not fit the caller's buffer */
++		if (received > size32) {
++			GP_LOG_E ("The device sent %u bytes for a read of %u.", received, size32);
++			free (xdata);
++			return GP_ERROR_CORRUPTED_DATA;
++		}
++		size32 = received;
+ 		*size64 = size32;
+ 		memcpy (buf, xdata, size32);
+ 		free (xdata);
+@@ -9436,11 +9480,11 @@ storage_info_func (CameraFilesystem *fs,
+ 
+ 		if (si.VolumeLabel && strlen(si.VolumeLabel)) {
+ 			sif->fields |= GP_STORAGEINFO_LABEL;
+-			strcpy (sif->label, si.VolumeLabel);
++			copy_text_bounded (sif->label, sizeof(sif->label), si.VolumeLabel);
+ 		}
+ 		if (si.StorageDescription && strlen(si.StorageDescription)) {
+ 			sif->fields |= GP_STORAGEINFO_DESCRIPTION;
+-			strcpy (sif->description, si.StorageDescription);
++			copy_text_bounded (sif->description, sizeof(sif->description), si.StorageDescription);
+ 		}
+ 		sif->fields |= GP_STORAGEINFO_STORAGETYPE;
+ 		switch (si.StorageType) {
 diff --git a/camlibs/ptp2/ptp-pack.c b/camlibs/ptp2/ptp-pack.c
 index 6eeacf111..7c1ff375c 100644
 --- a/camlibs/ptp2/ptp-pack.c
