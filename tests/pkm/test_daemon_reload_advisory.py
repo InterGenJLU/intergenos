@@ -41,6 +41,7 @@ read before the change describes the state before the change.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 
 import pytest
@@ -154,8 +155,14 @@ def test_the_reader_returns_a_real_answer_from_the_running_manager():
 
     A unit the manager certainly knows answers yes or no; a template name
     is refused and comes back unestablished. Skipped where no manager is
-    reachable (a chroot or a container), which is itself the None case.
+    reachable (a chroot or a container), which is itself the None case, and
+    where the run's system bus is the suite's own: its manager there is the
+    stand-in in intergen/tests/system_manager_double.py, not this machine's.
     """
+    from intergen.tests import private_session_bus as floor
+    if floor.SYSTEM_ADDRESS and os.environ.get("DBUS_SYSTEM_BUS_ADDRESS") == floor.SYSTEM_ADDRESS:
+        pytest.skip("the run's system bus is the suite's own, whose manager is the stand-in in "
+                    "intergen/tests/system_manager_double.py, not this machine's")
     answer = services.daemon_reload_needed("systemd-journald.service",
                                            "system")
     if answer is None:

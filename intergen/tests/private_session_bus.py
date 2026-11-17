@@ -81,6 +81,22 @@ the account's session bus or user manager, and a connection this process makes
 to either by its path (connect_refusal). What a child started through a shell
 script does is not read here; the run's trace is the measure of that.
 
+THE SYSTEM BUS, THE SAME WAY. A client finds the machine's system bus at
+/run/dbus/system_bus_socket when DBUS_SYSTEM_BUS_ADDRESS is unset, and there
+the machine's own manager answers. Measured 2026-11-17 by a logging
+pass-through of the system bus: 57 cases ask it questions through systemctl and
+nmcli (the service tool's LoadState and is-active reads, list-units, the
+welcomer's is-enabled, pkm's NeedDaemonReload), every one a read. So the floor
+starts a second bus of the same configuration for DBUS_SYSTEM_BUS_ADDRESS, which
+can activate nothing either, and on it a stand-in for the system manager
+(system_manager_double.py), which answers those reads as systemd does for the
+units it lists and refuses every method that would change state. The machine's
+system bus by its path joins the paths refused in this process and proved at
+entry, and a start handed the machine's system bus, or one naming its socket,
+is refused by name. When no second bus can be started the variable names a
+socket that does not exist; when the stand-in cannot start, the run's system
+bus answers nothing, as a machine with no manager; the header says which.
+
 THE INSTALLED TIER. tests/installed measures the installed system on the
 account's own bus and is collected only with INTERGENOS_INSTALLED_GATES=1
 (tests/installed/conftest.py). In that run the floor stands aside, and the
@@ -344,6 +360,38 @@ class PrivateSessionBus:
         self.close()
 
 
+class SystemManagerStandIn:
+    """The system manager's stand-in (system_manager_double.py), started on the
+    bus at ``address`` and handed out once it owns the manager's name there."""
+
+    PROGRAM = Path(__file__).resolve().with_name("system_manager_double.py")
+
+    def __init__(self, address: str, directory: str) -> None:
+        self.log = Path(directory) / "system-manager-stand-in.log"
+        with open(self.log, "w") as log:
+            self._proc = subprocess.Popen([sys.executable, "-I", str(self.PROGRAM), address],
+                                          stdout=subprocess.PIPE, stderr=log, text=True)
+        selector = selectors.DefaultSelector()
+        selector.register(self._proc.stdout, selectors.EVENT_READ)
+        ready = selector.select(timeout=_START_TIMEOUT_S)
+        selector.close()
+        line = self._proc.stdout.readline().strip() if ready else ""
+        if not line.startswith("READY "):
+            said = self.log.read_text().strip().splitlines()
+            self.close()
+            raise PrivateBusUnavailable(
+                f"the system manager's stand-in did not start within {_START_TIMEOUT_S:g} s: "
+                f"{said[-1] if said else 'it printed nothing'}")
+        self.name = line.removeprefix("READY ")
+
+    def close(self) -> None:
+        if self._proc.poll() is None:
+            self._proc.terminate()
+            self._proc.wait(timeout=_START_TIMEOUT_S)
+        if self._proc.stdout is not None:
+            self._proc.stdout.close()
+
+
 def _account_bus_sockets() -> set[str]:
     return {account_bus_socket(), f"/run/user/{os.getuid()}/bus"}
 
@@ -356,6 +404,15 @@ def account_manager_socket() -> str:
 
 def _account_manager_sockets() -> set[str]:
     return {account_manager_socket(), f"/run/user/{os.getuid()}/systemd/private"}
+
+
+# The machine's system bus, where a client looks when no address is set.
+MACHINE_SYSTEM_BUS = "/run/dbus/system_bus_socket"
+
+
+def _machine_system_bus_sockets() -> set[str]:
+    return {os.path.realpath(MACHINE_SYSTEM_BUS), MACHINE_SYSTEM_BUS,
+            "/var/run/dbus/system_bus_socket"}
 
 
 def person_runtime_directory() -> str:
@@ -497,6 +554,10 @@ def start_refusal(argv, env=None) -> str | None:
         if socket is not None:
             return (f"{shown} names the person's user manager, {socket}, which "
                     f"this run does not hand its cases" + _WHERE)
+        socket = _names_the_socket(word, _machine_system_bus_sockets())
+        if socket is not None:
+            return (f"{shown} names the machine's system bus, {socket}, which "
+                    f"this run does not hand its cases" + _WHERE)
     if env is not None:
         address = _value(env, "DBUS_SESSION_BUS_ADDRESS")
         socket = _bus_socket(address)
@@ -506,12 +567,21 @@ def start_refusal(argv, env=None) -> str | None:
             return (f"{shown} is handed DBUS_SESSION_BUS_ADDRESS={address}, the "
                     f"account's own session bus, the person's user manager or the "
                     f"runner's bus" + _WHERE)
+        address = _value(env, "DBUS_SYSTEM_BUS_ADDRESS")
+        socket = _bus_socket(address)
+        if socket is not None and (
+                socket in _machine_system_bus_sockets() or (
+                    RUNNER_SYSTEM_ADDRESS and socket == _bus_socket(RUNNER_SYSTEM_ADDRESS)
+                    and socket != _bus_socket(SYSTEM_ADDRESS))):
+            return (f"{shown} is handed DBUS_SYSTEM_BUS_ADDRESS={address}, the "
+                    f"machine's system bus or the runner's" + _WHERE)
     return None
 
 
 def connect_refusal(address) -> str | None:
     """Why this process connecting to ``address`` would reach the person's
-    session, or None: the account's session bus or user manager by its path,
+    session or the machine's system bus, or None: the account's session bus, the
+    person's user manager or display, or the machine's system bus, by its path,
     which a program can build from the uid whatever address the run hands on.
     Pure apart from resolving the path, so a case can assert the rule directly."""
     if isinstance(address, (bytes, bytearray)):
@@ -528,6 +598,8 @@ def connect_refusal(address) -> str | None:
             what, own = "the account's own session bus", "the case's own bus is in DBUS_SESSION_BUS_ADDRESS"
         elif path in _account_manager_sockets():
             what, own = "the person's user manager", "the case's own bus is in DBUS_SESSION_BUS_ADDRESS"
+        elif path in _machine_system_bus_sockets():
+            what, own = "the machine's system bus", "the case's own system bus is in DBUS_SYSTEM_BUS_ADDRESS"
         elif _a_persons_display(path):
             what, own = "the person's display", "GTK draws on the run's own display"
         else:
@@ -543,7 +615,8 @@ def well_known_paths() -> list[tuple[str, str]]:
             ("the user manager", f"{person}/systemd/private"),
             ("the person's Wayland display", f"{person}/wayland-0"),
             ("the person's X display", "/tmp/.X11-unix/X0"),
-            ("the person's X display (its abstract name)", "\0/tmp/.X11-unix/X0")]
+            ("the person's X display (its abstract name)", "\0/tmp/.X11-unix/X0"),
+            ("the machine's system bus", MACHINE_SYSTEM_BUS)]
 
 
 def prove_refused_by_path() -> list[str]:
@@ -645,7 +718,13 @@ ADDRESS: str | None = None          # the run's private bus
 UNAVAILABLE: str | None = None      # why the run has none
 STOOD_ASIDE: str | None = None      # why the floor does not apply to this run
 RUNNER_ADDRESS: str | None = None   # the address the runner handed the run
+SYSTEM_ADDRESS: str | None = None   # the run's private system bus
+SYSTEM_UNAVAILABLE: str | None = None   # why the run has none
+SYSTEM_MANAGER_UNAVAILABLE: str | None = None   # why its stand-in for the manager is not answering
+RUNNER_SYSTEM_ADDRESS: str | None = None   # the system bus address the runner handed the run
 _FLOOR: PrivateSessionBus | None = None
+_SYSTEM_FLOOR: PrivateSessionBus | None = None
+_SYSTEM_MANAGER: SystemManagerStandIn | None = None
 _ESTABLISHED = False
 
 
@@ -654,10 +733,13 @@ def establish() -> None:
     project-root conftest and the assistant test directory's both call it."""
     global ADDRESS, UNAVAILABLE, STOOD_ASIDE, RUNNER_ADDRESS, NO_DISPLAY, DISPLAY
     global DISPLAY_UNAVAILABLE, _FLOOR, _ESTABLISHED, RUNNER_RUNTIME
+    global SYSTEM_ADDRESS, SYSTEM_UNAVAILABLE, SYSTEM_MANAGER_UNAVAILABLE, RUNNER_SYSTEM_ADDRESS
+    global _SYSTEM_FLOOR, _SYSTEM_MANAGER
     if _ESTABLISHED:
         return
     _ESTABLISHED = True
     RUNNER_ADDRESS = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+    RUNNER_SYSTEM_ADDRESS = os.environ.get("DBUS_SYSTEM_BUS_ADDRESS")
     RUNNER_DISPLAY.update({variable: os.environ[variable] for variable in DISPLAY_VARIABLES
                            if variable in os.environ})
     if os.environ.get(GATE_ENV) == "1":
@@ -704,6 +786,31 @@ def establish() -> None:
     else:
         atexit.register(_FLOOR.close)
         ADDRESS = os.environ["DBUS_SESSION_BUS_ADDRESS"] = _FLOOR.address
+    # The system bus: a second bus of the same configuration, and on it the
+    # system manager's stand-in, started once the session address is the run's.
+    try:
+        _SYSTEM_FLOOR = PrivateSessionBus()
+    except PrivateBusUnavailable as exc:
+        SYSTEM_UNAVAILABLE = str(exc)
+        refused = Path(state_isolation.ROOT) / "no-private-system-bus-was-started"
+        os.environ["DBUS_SYSTEM_BUS_ADDRESS"] = f"unix:path={refused}"
+    else:
+        atexit.register(_SYSTEM_FLOOR.close)
+        SYSTEM_ADDRESS = os.environ["DBUS_SYSTEM_BUS_ADDRESS"] = _SYSTEM_FLOOR.address
+        try:
+            _SYSTEM_MANAGER = SystemManagerStandIn(SYSTEM_ADDRESS, _SYSTEM_FLOOR._dir)
+        except (PrivateBusUnavailable, OSError) as exc:
+            SYSTEM_MANAGER_UNAVAILABLE = str(exc)
+        else:
+            # Registered after the bus's own close, so it is closed first.
+            atexit.register(_SYSTEM_MANAGER.close)
+    ENTRY_PROOF.append(
+        f"entry proof, the system bus by its variable: DBUS_SYSTEM_BUS_ADDRESS="
+        f"{os.environ['DBUS_SYSTEM_BUS_ADDRESS']} "
+        + (f"names a socket that does not exist ({SYSTEM_UNAVAILABLE})" if SYSTEM_UNAVAILABLE
+           else "is the suite's own")
+        + f", not the machine's {MACHINE_SYSTEM_BUS} (the runner handed "
+        f"{RUNNER_SYSTEM_ADDRESS or 'none'})")
     # The display's daemon starts after the bus address is the run's own, so it
     # is handed nothing of the runner's.
     try:
@@ -730,11 +837,20 @@ def header() -> str:
     display = (f"display: not the person's (DISPLAY and WAYLAND_SOCKET removed, "
                f"WAYLAND_DISPLAY={NO_DISPLAY}, which does not exist; {own}; the "
                f"runner handed on {handed})")
+    if SYSTEM_UNAVAILABLE:
+        system = f"system bus: NONE, every connection is refused ({SYSTEM_UNAVAILABLE})"
+    elif SYSTEM_MANAGER_UNAVAILABLE:
+        system = (f"system bus: the suite's own at {SYSTEM_ADDRESS}, which can activate "
+                  f"nothing, with no manager answering on it ({SYSTEM_MANAGER_UNAVAILABLE})")
+    else:
+        system = (f"system bus: the suite's own at {SYSTEM_ADDRESS}, which can activate "
+                  f"nothing, its manager the stand-in in system_manager_double.py (the "
+                  f"machine's {MACHINE_SYSTEM_BUS} was not used)")
     if UNAVAILABLE:
         return (f"session bus: NONE, every connection is refused; cases marked "
-                f"{MARKER} fail ({UNAVAILABLE}); {display}")
+                f"{MARKER} fail ({UNAVAILABLE}); {system}; {display}")
     return (f"session bus: the suite's own at {ADDRESS}, which can activate "
-            f"nothing (the runner's was not used); {display}")
+            f"nothing (the runner's was not used); {system}; {display}")
 
 
 def entry_proof_lines() -> list[str]:
@@ -773,6 +889,15 @@ def check_case(nodeid: str, marked: bool) -> None:
             f"bus the run was handed or the account's own. Give the case a bus of "
             f"its own (intergen/tests/private_session_bus.py); never put the "
             f"runner's back.")
+    system = os.environ.get("DBUS_SYSTEM_BUS_ADDRESS")
+    socket = _bus_socket(system)
+    if system is None or socket in _machine_system_bus_sockets() or (
+            RUNNER_SYSTEM_ADDRESS and socket == _bus_socket(RUNNER_SYSTEM_ADDRESS)
+            and socket != _bus_socket(SYSTEM_ADDRESS)):
+        raise PrivateBusRefused(
+            f"{nodeid}: DBUS_SYSTEM_BUS_ADDRESS is {system!r}, which reaches the "
+            f"machine's system bus or the runner's. The run's own is in the "
+            f"variable (intergen/tests/private_session_bus.py); never put either back.")
     if marked and UNAVAILABLE:
         import pytest
         pytest.fail(f"{nodeid} reaches the session bus, and the suite could not "

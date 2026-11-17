@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
-"""The suite's cases reach no installed service through the session bus.
+"""The suite's cases reach no installed service through the session bus or
+the system bus.
 
 The bus a run's cases reach is asked, by the bus itself, what it can activate
 and whose bases its daemon runs on; the display a run's cases are handed is
@@ -8,8 +9,10 @@ shown to be none, the default name included; the checks that say so are shown
 to refuse a bus that can activate the assistant and a display left at its
 default, on the Python side the conftests use and on the shell side a runner
 sources; and the reading of the account's state a runner takes around a run is
-shown to see a change. The mechanism is in intergen/tests/private_session_bus.py
-and private_session_bus.sh.
+shown to see a change. The system bus a run's cases reach is the suite's own,
+whose manager is a stand-in that answers reads as systemd does and refuses
+every change. The mechanism is in intergen/tests/private_session_bus.py,
+private_session_bus.sh and system_manager_double.py.
 """
 
 from __future__ import annotations
@@ -167,7 +170,8 @@ def test_a_bus_that_can_activate_the_assistant_is_refused_by_name(tmp_path):
 def test_the_runner_piece_refuses_a_standard_bus_and_passes_a_private_one():
     done = _shell("igos_bus_positive_control")
     assert done.returncode == 0, done.stdout + done.stderr
-    for arm in ("control 1 PASS", "control 2 PASS", "control 3 PASS", "control 4 PASS", "control 5 PASS"):
+    for arm in ("control 1 PASS", "control 2 PASS", "control 3 PASS", "control 4 PASS", "control 5 PASS",
+                "control 6 PASS"):
         assert arm in done.stdout, done.stdout
     assert ASSISTANT in done.stdout
 
@@ -199,7 +203,9 @@ def test_the_entry_check_refuses_the_persons_runtime_directory():
                "XDG_CONFIG_HOME": str(scratch / "config"), "XDG_DATA_HOME": str(scratch / "data"),
                "XDG_STATE_HOME": str(scratch / "state"), "XDG_CACHE_HOME": str(scratch / "cache"),
                "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}",
-               "WAYLAND_DISPLAY": str(scratch / "no-display")}
+               "WAYLAND_DISPLAY": str(scratch / "no-display"),
+               # The run's own system bus, so the runtime directory is the one thing wrong.
+               "DBUS_SYSTEM_BUS_ADDRESS": os.environ["DBUS_SYSTEM_BUS_ADDRESS"]}
         done = subprocess.run(["dbus-run-session", f"--config-file={scratch / 'session.conf'}", "--",
                                "bash", "-c", '. "$0" && igos_bus_entry_check', str(_SHELL_PIECE)],
                               capture_output=True, text=True, timeout=60, env=env)
@@ -367,8 +373,9 @@ def test_this_run_proved_at_entry_its_runtime_directory_and_each_path_refused():
     proof = "\n".join(psb.entry_proof_lines())
     assert "entry proof, the runtime directory by its variable" in proof, proof
     for what in ("the session bus", "the user manager", "the person's Wayland display", "the person's X display",
-                 "the person's X display (its abstract name)"):
+                 "the person's X display (its abstract name)", "the machine's system bus"):
         assert f"entry proof, {what} by its path" in proof, proof
+    assert "entry proof, the system bus by its variable" in proof, proof
     assert psb.runtime_directory_refusal(os.environ["XDG_RUNTIME_DIR"]) is None
 
 
@@ -405,6 +412,19 @@ def test_a_case_on_the_runners_bus_or_on_none_is_refused(monkeypatch):
         psb.check_case("a-case", marked=False)
 
 
+def test_a_case_on_the_machines_system_bus_or_on_none_is_refused(monkeypatch):
+    psb = _module()
+    monkeypatch.setattr(psb, "RUNNER_ADDRESS", None)
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/tmp/igos-bus-a-case/bus")
+    for system in ("unix:path=/run/dbus/system_bus_socket", "unix:path=/var/run/dbus/system_bus_socket"):
+        monkeypatch.setenv("DBUS_SYSTEM_BUS_ADDRESS", system)
+        with pytest.raises(psb.PrivateBusRefused, match="machine's system bus"):
+            psb.check_case("a-case", marked=False)
+    monkeypatch.delenv("DBUS_SYSTEM_BUS_ADDRESS")
+    with pytest.raises(psb.PrivateBusRefused, match="DBUS_SYSTEM_BUS_ADDRESS is None"):
+        psb.check_case("a-case", marked=False)
+
+
 def test_gtk_draws_on_the_runs_own_display():
     psb = _module()
     if psb.DISPLAY is None:
@@ -438,6 +458,71 @@ def test_a_marked_case_fails_by_name_when_the_run_has_no_bus(monkeypatch):
     psb.check_case("an-unmarked-case", marked=False)
 
 
+requires_the_stand_in = pytest.mark.skipif(
+    shutil.which("systemctl") is None or shutil.which("busctl") is None,
+    reason="systemctl and busctl are not installed, so the stand-in has no client to answer")
+
+
+@needs_dbus
+def test_the_system_bus_this_run_reaches_is_its_own():
+    psb = _module()
+    address = os.environ.get("DBUS_SYSTEM_BUS_ADDRESS")
+    assert address and address == psb.SYSTEM_ADDRESS, (address, psb.SYSTEM_ADDRESS, psb.SYSTEM_UNAVAILABLE)
+    socket = address.split("path=", 1)[1].split(",", 1)[0]
+    assert os.path.realpath(socket) != os.path.realpath(psb.MACHINE_SYSTEM_BUS)
+    assert re.findall(r'string "([^"]+)"', _ask(address, "ListActivatableNames")) == ["org.freedesktop.DBus"]
+    for variable, value in ((v, psb.daemon_environment(address).get(v)) for v, _ in state_isolation.PER_USER_BASES):
+        assert state_isolation.base_is_private(value), (variable, value)
+    pid = int(re.findall(r"uint32 (\d+)", _ask(
+        address, "GetConnectionUnixProcessID", "string:org.freedesktop.systemd1"))[0])
+    assert "system_manager_double.py" in Path(f"/proc/{pid}/cmdline").read_bytes().decode(errors="replace")
+
+
+def _systemctl(*argv: str) -> subprocess.CompletedProcess:
+    return subprocess.run(list(argv), capture_output=True, text=True, timeout=30)
+
+
+@needs_dbus
+@requires_the_stand_in
+def test_the_stand_in_answers_reads_as_systemd_does_and_refuses_a_change():
+    # The real clients, on the run's own system bus: the answers the cases read.
+    assert _systemctl("systemctl", "show", "-p", "LoadState", "--value", "sshd.service").stdout.strip() == "loaded"
+    active = _systemctl("systemctl", "is-active", "NetworkManager")
+    assert (active.returncode, active.stdout.strip()) == (0, "active"), active
+    assert _systemctl("systemctl", "show", "-p", "LoadState", "--value", "status.service").stdout.strip() == "not-found"
+    assert _systemctl("systemctl", "is-active", "libvirtd").returncode != 0
+    template = _systemctl("systemctl", "show", "-p", "NeedDaemonReload", "--value", "--", "a-template@.service")
+    assert template.returncode != 0 and "neither a valid invocation ID nor unit name" in template.stderr, template
+    assert _systemctl("systemctl", "show", "-p", "NeedDaemonReload", "--value", "--",
+                      "systemd-journald.service").stdout.strip() == "no"
+    units = _systemctl("systemctl", "list-units", "--no-legend", "--no-pager")
+    assert units.returncode == 0 and "sshd.service" in units.stdout, units
+    assert _systemctl("systemctl", "is-enabled", "sshd.service").stdout.strip() == "enabled"
+    change = _systemctl("busctl", "--system", "call", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+                        "org.freedesktop.systemd1.Manager", "StartUnit", "ss", "sshd.service", "replace")
+    assert change.returncode != 0 and "answers reads only" in change.stderr, change
+
+
+def test_a_connection_to_the_machines_system_bus_is_refused():
+    psb = _module()
+    for path in ("/run/dbus/system_bus_socket", "/var/run/dbus/system_bus_socket"):
+        assert "the machine's system bus" in psb.connect_refusal(path), path
+        with pytest.raises(psb.PrivateBusRefused, match="the machine's system bus by its path"):
+            psb._refuse_what_reaches_the_persons_session("socket.connect", (None, path))
+    assert psb.connect_refusal("/tmp/igos-bus-x/system/dbus-y") is None
+
+
+def test_a_start_handed_the_machines_system_bus_is_refused():
+    psb = _module()
+    machine = "unix:path=/run/dbus/system_bus_socket"
+    assert "names the machine's system bus" in psb.start_refusal(["busctl", f"--address={machine}", "list"])
+    assert "DBUS_SYSTEM_BUS_ADDRESS" in psb.start_refusal(
+        ["systemctl", "is-active", "sshd"], {"PATH": os.environ.get("PATH", ""), "DBUS_SYSTEM_BUS_ADDRESS": machine})
+    assert psb.start_refusal(["systemctl", "is-active", "sshd"],
+                             {"PATH": os.environ.get("PATH", ""),
+                              "DBUS_SYSTEM_BUS_ADDRESS": os.environ["DBUS_SYSTEM_BUS_ADDRESS"]}) is None
+
+
 _CHILD = """
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
@@ -449,6 +534,9 @@ print(json.dumps({"address": os.environ.get("DBUS_SESSION_BUS_ADDRESS"), "floor"
                   "no_display": psb.NO_DISPLAY, "header": psb.header(),
                   "display_unavailable": psb.DISPLAY_UNAVAILABLE,
                   "runtime": os.environ.get("XDG_RUNTIME_DIR"),
+                  "system": os.environ.get("DBUS_SYSTEM_BUS_ADDRESS"),
+                  "system_floor": getattr(psb, "SYSTEM_ADDRESS", None),
+                  "system_unavailable": getattr(psb, "SYSTEM_UNAVAILABLE", None),
                   "runner_runtime": getattr(psb, "RUNNER_RUNTIME", None),
                   "entry_proof": getattr(psb, "ENTRY_PROOF", None),
                   "runtime_refusal": (psb.runtime_directory_refusal(os.environ.get("XDG_RUNTIME_DIR"))
@@ -460,6 +548,7 @@ def _establish_in_a_child(**environment) -> dict:
     env = {key: value for key, value in os.environ.items()
            if key not in ("GDK_BACKEND", "BROADWAY_DISPLAY", "GSK_RENDERER")}
     env.update({"DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/igos-runners-bus",
+                "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/tmp/igos-runners-system-bus",
                 "DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0"})
     env.update(environment)
     done = subprocess.run([sys.executable, "-c", _CHILD, str(_TREE)], capture_output=True,
@@ -474,6 +563,9 @@ def test_without_dbus_daemon_every_connection_is_refused(tmp_path):
     assert reading["address"].startswith("unix:path=")
     assert reading["address"].endswith("/no-private-session-bus-was-started")
     assert not Path(reading["address"].removeprefix("unix:path=")).exists()
+    assert reading["system_floor"] is None and "dbus-daemon is not installed" in reading["system_unavailable"]
+    assert reading["system"].endswith("/no-private-system-bus-was-started")
+    assert not Path(reading["system"].removeprefix("unix:path=")).exists()
     assert reading["display"] is None and reading["wayland"] == reading["no_display"]
     assert not Path(reading["wayland"]).exists()
     assert "DISPLAY=:0, WAYLAND_DISPLAY=wayland-0" in reading["header"]
@@ -514,5 +606,6 @@ def test_a_runtime_directory_too_deep_for_a_socket_gives_way_to_the_runs_own(tmp
 def test_the_installed_tier_keeps_the_runners_bus():
     reading = _establish_in_a_child(INTERGENOS_INSTALLED_GATES="1")
     assert reading["address"] == "unix:path=/tmp/igos-runners-bus"
+    assert reading["system"] == "unix:path=/tmp/igos-runners-system-bus"
     assert reading["floor"] is None and "INTERGENOS_INSTALLED_GATES=1" in reading["stood_aside"]
     assert (reading["display"], reading["wayland"]) == (":0", "wayland-0")

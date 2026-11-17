@@ -17,7 +17,10 @@
 #       exist, since an unset WAYLAND_DISPLAY still reaches the person's display
 #       by the default name wayland-0) and a runtime directory of its own in
 #       XDG_RUNTIME_DIR (the person's is where every client finds their session
-#       bus, user manager and display by name). igos_bus_entry_check runs in COMMAND's
+#       bus, user manager and display by name), and a system bus of its own in
+#       DBUS_SYSTEM_BUS_ADDRESS (a second bus of the same configuration, so no
+#       client finds the machine's at /run/dbus/system_bus_socket; the suite's
+#       floor puts the system manager's stand-in on its own). igos_bus_entry_check runs in COMMAND's
 #       environment first and COMMAND does not start unless it passes (exit 97);
 #       the environment handed on is then printed whole to standard error. The
 #       account's assistant state is read before and after, and the verdict,
@@ -28,11 +31,14 @@
 #       daemon runs on scratch bases (neither the account's home nor one of its
 #       XDG bases, nor inside one), and no display can be reached (DISPLAY names
 #       no X server's socket; WAYLAND_DISPLAY names no socket, and when it is
-#       unset the default wayland-0 does not exist), XDG_RUNTIME_DIR names a
+#       unset the default wayland-0 does not exist), DBUS_SYSTEM_BUS_ADDRESS
+#       names a bus that is not the machine's, can activate nothing and runs
+#       its daemon on scratch bases, XDG_RUNTIME_DIR names a
 #       directory of this account's alone that is neither the person's
 #       (/run/user/<uid>) nor inside it, and the suite's floor refuses, from this
 #       environment, a connection to each path the person's session is known by
-#       (the session bus, the user manager, the Wayland and X displays), each
+#       (the session bus, the user manager, the Wayland and X displays, the
+#       machine's system bus), each
 #       proved on a line of its own; otherwise 1, with the reason on standard
 #       error. The bus itself is asked, never a configuration file.
 #   igos_bus_positive_control
@@ -41,8 +47,8 @@
 #       (a scratch activation file, so the control holds on any machine),
 #       refuses an unset WAYLAND_DISPLAY beside a wayland-0 socket (a scratch
 #       runtime directory), passes the environment igos_bus_private_run hands
-#       on, and refuses the person's own runtime directory; each arm's verdict
-#       on stdout.
+#       on, refuses the person's own runtime directory, and refuses the
+#       machine's own system bus; each arm's verdict on stdout.
 #   igos_account_state_read FILE [HOME]
 #       Writes a reading of the account's assistant state to FILE: memory.db,
 #       the log, the glass ledger and the dispatch key, each with its sha256,
@@ -143,11 +149,51 @@ igos_bus_entry_check() {
       return 1
     fi
   done
+  igos_bus__system_check || return 1
   igos_bus__display_check || return 1
   igos_bus__runtime_check || return 1
   igos_bus__path_proof || return 1
-  echo "igos_bus_entry_check: PASS: the bus at $address can activate nothing, its daemon (pid $pid) runs on scratch bases, no display can be reached, the runtime directory is private and each path of the person's session is refused" >&2
+  echo "igos_bus_entry_check: PASS: the bus at $address can activate nothing, its daemon (pid $pid) runs on scratch bases, the system bus is not the machine's, no display can be reached, the runtime directory is private and each path of the person's session is refused" >&2
   return 0
+}
+
+# 0 when DBUS_SYSTEM_BUS_ADDRESS names a bus that is not the machine's (a
+# client takes /run/dbus/system_bus_socket when it is unset), that can activate
+# nothing and whose daemon runs on scratch bases; the proof on standard error.
+igos_bus__system_check() {
+  local address=${DBUS_SYSTEM_BUS_ADDRESS:-} machine socket reply names pid variable value
+  machine=$(realpath -m /run/dbus/system_bus_socket)
+  if [ -z "$address" ]; then
+    echo "igos_bus_entry_check: REFUSED: no system bus address is set, so a client reads the machine's own system bus at $machine" >&2
+    return 1
+  fi
+  socket=$(printf '%s\n' "$address" | tr ';,' '\n\n' | sed -n 's/^\(unix:\)\{0,1\}path=//p' | head -n 1)
+  if [ -n "$socket" ] && [ "$(realpath -m "$socket")" = "$machine" ]; then
+    echo "igos_bus_entry_check: REFUSED: DBUS_SYSTEM_BUS_ADDRESS=$address is the machine's own system bus" >&2
+    return 1
+  fi
+  if ! reply=$(igos_bus__call "$address" ListActivatableNames 2>&1); then
+    echo "igos_bus_entry_check: REFUSED: the system bus at $address did not say what it can activate: $reply" >&2
+    return 1
+  fi
+  names=$(printf '%s\n' "$reply" | sed -n 's/^ *string "\(.*\)"$/\1/p' | grep -vx 'org.freedesktop.DBus' | sort | tr '\n' ' ')
+  if [ -n "$names" ]; then
+    echo "igos_bus_entry_check: REFUSED: the system bus at $address can activate ${names% }" >&2
+    return 1
+  fi
+  pid=$(igos_bus__call "$address" GetConnectionUnixProcessID string:org.freedesktop.DBus 2>/dev/null | sed -n 's/^ *uint32 \([0-9]*\)$/\1/p')
+  if [ -z "$pid" ] || [ ! -r "/proc/$pid/environ" ]; then
+    echo "igos_bus_entry_check: REFUSED: the environment of the system bus daemon at $address cannot be read" >&2
+    return 1
+  fi
+  for variable in HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME; do
+    value=$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n "s/^$variable=//p" | head -n 1)
+    if ! igos_bus__base_is_private "$value"; then
+      echo "igos_bus_entry_check: REFUSED: the system bus daemon at $address (pid $pid) runs with $variable='$value', which is not scratch state" >&2
+      return 1
+    fi
+  done
+  echo "igos_bus_entry_check: entry proof, the system bus by its variable: DBUS_SYSTEM_BUS_ADDRESS=$address can activate nothing and its daemon (pid $pid) runs on scratch bases, not the machine's $machine" >&2
 }
 
 # 0 when XDG_RUNTIME_DIR is a directory of this account's alone that is neither
@@ -246,7 +292,7 @@ igos_account_state_compare() {  # igos_account_state_compare BEFORE AFTER
 
 igos_bus_private_run() {
   local sock scratch before after rc variable
-  local -a keep=() unset=(-u DISPLAY -u WAYLAND_SOCKET)
+  local -a keep=() unset=(-u DISPLAY -u WAYLAND_SOCKET) system=()
   sock=$(igos_bus__socket_dir) || return 1
   # The command's own runtime directory, beside the bus's socket: short enough
   # for the sockets a run starts in it, and this account's alone.
@@ -254,11 +300,25 @@ igos_bus_private_run() {
   scratch=$(mktemp -d "${TMPDIR:-/tmp}/igos-bus-scratch-XXXXXXXX") || return 1
   mkdir -m 700 "$scratch/home" "$scratch/config" "$scratch/data" "$scratch/state" "$scratch/cache" || return 1
   igos_bus__config "$sock" > "$sock/session.conf" || return 1
+  # The system bus: a second bus of the same configuration, listening beside
+  # the first, on the same scratch bases; its address and pid on two lines.
+  mkdir -m 700 "$sock/system" || return 1
+  igos_bus__config "$sock/system" > "$sock/system.conf" || return 1
+  mapfile -t system < <(HOME=$scratch/home XDG_CONFIG_HOME=$scratch/config XDG_DATA_HOME=$scratch/data \
+    XDG_STATE_HOME=$scratch/state XDG_CACHE_HOME=$scratch/cache \
+    dbus-daemon --config-file="$sock/system.conf" --fork --print-address=1 --print-pid=1)
+  if [ "${#system[@]}" -ne 2 ] || [ -z "${system[0]}" ]; then
+    echo "igos_bus_private_run: the system bus did not start: ${system[*]}" >&2
+    [ -n "${system[1]:-}" ] && kill "${system[1]}" 2>/dev/null
+    rm -rf "$sock" "$scratch"
+    return 1
+  fi
   # COMMAND gets the caller's own bases back; the bus daemon keeps the scratch ones.
   for variable in HOME XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME; do
     if [ -n "${!variable+set}" ]; then keep+=("$variable=${!variable}"); else unset+=(-u "$variable"); fi
   done
-  keep+=("WAYLAND_DISPLAY=$scratch/no-display-was-handed-on" "XDG_RUNTIME_DIR=$sock/runtime")
+  keep+=("WAYLAND_DISPLAY=$scratch/no-display-was-handed-on" "XDG_RUNTIME_DIR=$sock/runtime"
+         "DBUS_SYSTEM_BUS_ADDRESS=${system[0]}")
   before=$scratch/account-state-before.txt; after=$scratch/account-state-after.txt
   igos_account_state_read "$before" || return 1
   HOME=$scratch/home XDG_CONFIG_HOME=$scratch/config XDG_DATA_HOME=$scratch/data \
@@ -275,6 +335,7 @@ igos_bus_private_run() {
     echo "igos_bus_private_run: account state CHANGED around the command (exit $rc):" >&2
     cat "$scratch/account-state-diff.txt" >&2
   fi
+  kill "${system[1]}" 2>/dev/null
   rm -rf "$sock" "$scratch"
   return "$rc"
 }
@@ -320,6 +381,12 @@ igos_bus_positive_control() {
     echo "control 5 PASS: the person's own runtime directory is refused: ${out##*REFUSED: }"
   else
     echo "control 5 FAIL: the person's own runtime directory was not refused: $out"; verdict=1
+  fi
+  out=$(igos_bus_private_run env DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket bash -c '. "$1" && igos_bus_entry_check' igos-bus-control "$IGOS_BUS_SH" 2>&1)
+  if [ $? -ne 0 ] && [[ $out == *"is the machine's own system bus"* ]]; then
+    echo "control 6 PASS: the machine's own system bus is refused: ${out##*REFUSED: }"
+  else
+    echo "control 6 FAIL: the machine's own system bus was not refused: $out"; verdict=1
   fi
   rm -rf "$sock" "$scratch"
   return "$verdict"
