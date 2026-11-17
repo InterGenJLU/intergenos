@@ -59,6 +59,13 @@ What these cases hold:
   attempt ran (nothing, a probe that gave no reading, a class's own verdict) and the ladder resumes at the entries
   below; the attempt's working notes are cleared on both paths; a turn that forbids tools has the attempt's probe
   stopped at the fixed command's own gate; a split request is skipped with its note and nothing is attempted;
+* a command the person typed: a package-manager command, bare or inside a sentence, is claimed for a re-entry of the
+  ladder with the command read without its prefix and the gates a dispatch there passes, conditionally, the same
+  claim whenever it is made, while nothing is written, dispatched or asked; the claim reads the text as the person
+  sent it; its act re-enters once and the ladder's own route dispatches the command, noted matched with the command;
+  where no route handles it the stage is noted declined with the command and the ladder resumes at the entries below;
+  a turn that forbids tools has the re-entry's dispatch stopped at its own gate; a request that carries a forget is
+  skipped and not read for a command, and a turn with no such command is declined, each with its note and no change;
 * a declining change names a slot the walk knows, or it is refused: a reading of the turn, a field of the
   conversation, or one of the router's working notes for the turn and no other attribute of the router; an entry that
   does not claim gives its path-stage note;
@@ -455,6 +462,7 @@ PHRASINGS = (
     ("yes", "affirmative_no_offer", "bare_affirmative_guard", ["bare_affirmative_guard"]),
     ("what time is it", "direct_answer", "direct_answer", ["direct_answer"]),
     ("how much free space is on the disk", "keyword", "keyword", ["direct_answer"]),
+    ("sudo pkm install steam", "keyword", "typed_package_command", ["direct_answer", "typed_package_command"]),
 )
 
 
@@ -1845,6 +1853,232 @@ def test_the_direct_answers_entry_stands_where_its_step_stood_and_the_old_step_i
     _the_direct_entry_is_separated()
     steps = router_mod.LADDER_STEPS
     at = steps.index("_claim_direct_answer")
-    assert steps[at - 1:at + 2] == ("_claim_forget_in_compound", "_claim_direct_answer", "_ladder_typed_package_command")
+    assert steps[at - 1:at + 2] == ("_claim_forget_in_compound", "_claim_direct_answer", "_claim_typed_package_command")
     assert not hasattr(ConversationRouter, "_ladder_direct_answer")
     assert router_mod.LADDER_ACTS.count("direct_answer_attempt") == 1
+
+
+# ----------------------------------------------------------------------------- a command the person typed
+
+TYPED = "typed_package_command"
+INSTALL = "sudo pkm install steam"
+INSTALL_READ = "pkm install steam"
+IN_A_SENTENCE = "I want YOU to run the `sudo pkm install steam` command FOR me"
+INSTALL_CALL = ["manage_packages", {"action": "install", "package": "steam"}]
+A_FORGET_AND_A_COMMAND = "forget my car and run pkm install steam"
+CARRIES_A_FORGET = [("reason", "the request carries a forget")]
+NOT_TYPED = [("reason", "no typed package command")]
+NOT_ACTED_ON = "the typed command was not acted on"
+
+
+def _the_typed_entry_is_separated() -> None:
+    assert "_claim_typed_package_command" in _separated() and "typed_command_re_entry" in router_mod.LADDER_ACTS, (
+        "the tree's typed_package_command entry does not claim, or no act of the table makes its re-entry")
+
+
+def _typed_note(notes: list) -> tuple:
+    """The typed_package_command entry's own path-stage note for the turn: (word, its fields but the time)."""
+    (note,) = [n for n in notes if n[0] == TYPED and dict(n[2]).get("scope") is None]
+    return note[1], [field for field in note[2] if field[0] != "dur_ms"]
+
+
+def _re_entered(written: list) -> list:
+    """The re-entries the turn recorded, in order: the detail of each follow_up_resolved record."""
+    return [w[2] for w in written if w[:2] == ("emit", ("decision", "follow_up_resolved"))]
+
+
+def _reads_by_the_claim(h, monkeypatch) -> list:
+    """Every text the entry's claim hands the reader of a typed command from here on, in order: the reads made while
+    the claim is being made, and no other caller's."""
+    router = h.router
+    reads: list = []
+    inside: list = []
+    real_reader, real_claim = router_mod._typed_package_command, router._claim_typed_package_command
+
+    def reader(text):
+        if inside:
+            reads.append(text)
+        return real_reader(text)
+
+    def claim(turn):
+        inside.append(True)
+        try:
+            return real_claim(turn)
+        finally:
+            inside.pop()
+
+    monkeypatch.setattr(router_mod, "_typed_package_command", reader)
+    monkeypatch.setattr(router, "_claim_typed_package_command", claim)
+    return reads
+
+
+@pytest.mark.parametrize("earlier, text, command", [
+    ((), INSTALL, INSTALL_READ),
+    ((), IN_A_SENTENCE, INSTALL_READ),
+    ((), "pkm update", "pkm update"),
+    ((), "pkm verify", "pkm verify"),
+    ((NEW_QUESTION,), "pkm install steam", INSTALL_READ),
+], ids=["a bare command with its prefix", "a command inside a sentence", "a command with no operand",
+        "a command no route handles", "after an earlier turn"])
+def test_a_typed_command_is_claimed_for_a_re_entry_with_its_gates_and_the_claim_writes_nothing(
+        h, monkeypatch, earlier, text, command):
+    _the_typed_entry_is_separated()
+    router = h.router
+    written: list = []
+    claims: list = []
+    _after(h, *earlier)
+    _trace_writes(monkeypatch, written)
+    _claims_twice(h, monkeypatch, "_claim_typed_package_command", written, claims)
+    router.route(text, decide_only=True)
+    (claim, again, nothing_written), = claims
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.stage, claim.outcome, claim.answerer, claim.tool) == (TYPED, "conditional", "re-entry", None), claim
+    assert claim.gates == ("turn_forbids_tools", "destructive_barrier", "registry") == router_mod.LADDER_GATES
+    assert claim.arguments == (("text", command),) and (claim.intent, claim.decline) == (None, None), claim
+    assert claim.declining == () and claim.notes == () and claim.why == ()
+    assert (claim.act[0], claim.act[2]) == ("typed_command_re_entry", command) and len(claim.act) == 3, claim.act
+    assert dataclasses.replace(again, act=claim.act) == claim           # the same claim whenever it is made
+    assert [d["resolved"] for d in _re_entered(written)] == [command]   # one re-entry, the act's, with the command read
+
+
+def test_the_typed_commands_act_re_enters_once_and_the_ladders_own_route_dispatches_the_command(h, monkeypatch):
+    _the_typed_entry_is_separated()
+    router = h.router
+    notes: list = []
+    written: list = []
+    acted: list = []
+    _after(h)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    real_act = router._act_typed_command_re_entry
+    monkeypatch.setattr(router, "_act_typed_command_re_entry",
+                        lambda turn, claim: (acted.append(claim.act[2]), real_act(turn, claim))[1])
+    result = router.route(INSTALL, decide_only=True)
+    assert acted == [INSTALL_READ]                                      # the walk ran the act the claim named, once
+    assert result.handled and result.source == "keyword", result
+    assert h.calls == [INSTALL_CALL], h.calls
+    word, fields = _typed_note(notes)
+    assert word == "matched" and fields[0] == ("command", INSTALL_READ) and dict(fields)["source"] == "keyword", fields
+    assert _re_entered(written) == [{"user_msg": INSTALL, "resolved": INSTALL_READ, "origin": "typed_command"}]
+    assert [n[0] for n in notes if n[1] == "matched" and dict(n[2]).get("scope") is None] == [TYPED]
+
+
+@pytest.mark.parametrize("text", ["pkm verify", "pkm sync"])
+def test_a_typed_command_no_route_handles_is_noted_declined_with_it_and_the_ladder_resumes_below(h, monkeypatch, text):
+    _the_typed_entry_is_separated()
+    router = h.router
+    notes: list = []
+    written: list = []
+    acted: list = []
+    _after(h)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    real_act = router._act_typed_command_re_entry
+    monkeypatch.setattr(router, "_act_typed_command_re_entry",
+                        lambda turn, claim: (acted.append(real_act(turn, claim)), acted[-1])[1])
+    result = router.route(text, decide_only=True)
+    assert acted == [None]                                              # the act answered nothing
+    assert _typed_note(notes) == ("declined", [("command", text), ("reason", NOT_ACTED_ON)]), notes
+    stages = [n[0] for n in notes if dict(n[2]).get("scope") is None]
+    assert stages.index(TYPED) < stages.index("follow_up_action")       # the ladder resumed at the next entry
+    assert h.calls == [] and not result.handled and result.source == "llm_freeform", result   # the model's turn
+    assert _re_entered(written) == [{"user_msg": text, "resolved": text, "origin": "typed_command"}]
+
+
+def test_a_turn_that_forbids_tools_has_the_typed_commands_dispatch_stopped_at_its_own_gate(h, monkeypatch):
+    _the_typed_entry_is_separated()
+    router = h.router
+    _after(h)
+    steps = list(router_mod.LADDER_STEPS)
+    steps.insert(steps.index("_claim_typed_package_command"), "_ladder_stand_in")
+    monkeypatch.setattr(router_mod, "LADDER_STEPS", tuple(steps))
+    monkeypatch.setattr(router, "_ladder_stand_in", lambda turn: setattr(router, "_turn_forbids_tools", True),
+                        raising=False)
+    notes: list = []
+    written: list = []
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    router.route(INSTALL, decide_only=True)
+    assert h.calls == []                                                 # nothing dispatched
+    declined = [w[2] for w in written if w[:2] == ("emit", ("decision", "dispatch_declined"))]
+    assert ("manage_packages", "turn_text_forbids_tools") in [(d["tool"], d["reason"]) for d in declined], declined
+    assert _typed_note(notes) == ("declined", [("command", INSTALL_READ), ("reason", NOT_ACTED_ON)]), notes
+
+
+@pytest.mark.parametrize("text, forget, word, fields", [
+    (NEW_QUESTION, False, "declined", NOT_TYPED),
+    ("what does pkm install steam do", False, "declined", NOT_TYPED),
+    ("pkm frobnicate steam", False, "declined", NOT_TYPED),
+    ("install steam", False, "declined", NOT_TYPED),
+    (A_FORGET_AND_A_COMMAND, True, "skipped", CARRIES_A_FORGET),
+    (INSTALL, True, "skipped", CARRIES_A_FORGET),
+], ids=["a question", "a question about a command", "a verb the package manager does not have",
+        "an ask with no command typed", "a forget and a command", "a command in a request that carries a forget"])
+def test_a_turn_the_typed_entry_does_not_claim_gets_its_note_and_nothing_is_changed(
+        h, monkeypatch, text, forget, word, fields):
+    _the_typed_entry_is_separated()
+    router = h.router
+    written: list = []
+    before = _after(h)
+    _trace_writes(monkeypatch, written)
+    reads = _reads_by_the_claim(h, monkeypatch)
+    turn = _a_turn(text)
+    turn.forget_in_compound = forget
+    claim = router._claim_typed_package_command(turn)
+    assert (claim.stage, claim.outcome, claim.why[0], list(claim.why[2])) == (TYPED, "none", word, fields), claim
+    assert (claim.answerer, claim.act, claim.arguments, claim.gates) == (None, None, None, ()), claim
+    assert claim.declining == () and claim.notes == ()
+    assert reads == ([] if forget else [text])                          # a request that carries a forget is not read
+    assert _digest(router) == before and written == [] and h.calls == []
+
+
+def test_the_typed_command_is_read_from_the_text_as_the_person_sent_it(h, monkeypatch):
+    _the_typed_entry_is_separated()
+    router = h.router
+    _after(h)
+    reads = _reads_by_the_claim(h, monkeypatch)
+    turn = _a_turn(NEW_QUESTION)
+    turn.original_input = INSTALL                                        # sent as a command, routed as other words
+    claim = router._claim_typed_package_command(turn)
+    assert (claim.outcome, claim.arguments) == ("conditional", (("text", INSTALL_READ),)), claim
+    turn = _a_turn(INSTALL)
+    turn.original_input = NEW_QUESTION                                   # sent as a question, routed as a command
+    claim = router._claim_typed_package_command(turn)
+    assert (claim.outcome, claim.why[0], list(claim.why[2])) == ("none", "declined", NOT_TYPED), claim
+    assert reads == [INSTALL, NEW_QUESTION]
+
+
+@pytest.mark.parametrize("text, word, fields, read", [
+    (NEW_QUESTION, "declined", NOT_TYPED, [NEW_QUESTION]),
+    (A_FORGET_AND_A_COMMAND, "skipped", CARRIES_A_FORGET, []),
+], ids=["no command typed", "a request that carries a forget"])
+def test_a_turn_with_no_typed_command_is_noted_by_the_walk_and_nothing_is_re_entered(
+        h, monkeypatch, text, word, fields, read):
+    _the_typed_entry_is_separated()
+    router = h.router
+    notes: list = []
+    written: list = []
+    claims: list = []
+    _after(h)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    reads = _reads_by_the_claim(h, monkeypatch)
+    _claims_twice(h, monkeypatch, "_claim_typed_package_command", written, claims)
+    result = router.route(text, decide_only=True)
+    (claim, again, nothing_written), = claims
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.outcome, claim.why[0], list(claim.why[2])) == ("none", word, fields), claim
+    assert dataclasses.replace(again, why=claim.why) == claim
+    assert _typed_note(notes) == (word, fields), notes                  # the walk wrote the claim's note
+    assert reads == read * 2                                            # read at each claim; a forget's text, never
+    assert _re_entered(written) == [] and h.calls == []                 # nothing was re-entered or dispatched
+    assert not result.handled and result.source == "llm_freeform", result
+
+
+def test_the_typed_commands_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
+    _the_typed_entry_is_separated()
+    steps = router_mod.LADDER_STEPS
+    at = steps.index("_claim_typed_package_command")
+    assert steps[at - 1:at + 2] == ("_claim_direct_answer", "_claim_typed_package_command", "_ladder_follow_up_action")
+    assert not hasattr(ConversationRouter, "_ladder_typed_package_command")
+    assert router_mod.LADDER_ACTS.count("typed_command_re_entry") == 1

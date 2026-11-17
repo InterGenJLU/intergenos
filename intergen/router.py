@@ -5341,7 +5341,7 @@ LADDER_STEPS = (
     "_claim_bare_affirmative_guard", "_ladder_account_place",
     "_ladder_decomposition", "_claim_capability_question",
     "_claim_forget_in_compound", "_claim_direct_answer",
-    "_ladder_typed_package_command", "_ladder_follow_up_action",
+    "_claim_typed_package_command", "_ladder_follow_up_action",
     "_claim_current_data_offer", "_claim_explicit_web_search",
     "_ladder_explain", "_ladder_ip", "_ladder_decomposed",
     "_claim_state_cache", "_claim_identity", "_ladder_memory",
@@ -5359,6 +5359,7 @@ LADDER_ACTS = (
     "state_cache_answer", "identity_answer", "current_data_offer_made",
     "explicit_search_run", "action_offer_run", "action_offer_declined",
     "referent_gap_resolved", "pro_verb_resolved", "direct_answer_attempt",
+    "typed_command_re_entry",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -7230,9 +7231,14 @@ class ConversationRouter(RouterInterface):
                     **_probe_decline(_da_runs, _da_verdicts))
         return None
 
-    def _ladder_typed_package_command(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's typed_package_command stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_typed_package_command(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's typed_package_command entry: a package-manager command
+        the person typed, bare or inside a sentence, is this entry's to act
+        on, by re-entering the code-owned ladder with the command, read
+        without its prefix. The re-entry may handle nothing, so the claim is
+        conditional and the ladder then resumes at the next entry. A request
+        that carries a forget is skipped and its text is not read for a
+        command. The claim reads the turn and writes nothing."""
         # IS THIS A FOLLOW-UP? Everything above this line either reads the
         # conversation (the ordinal/conversation answers) or is a capability
         # question about the assistant itself, so it keeps its turns. Below it
@@ -7252,24 +7258,37 @@ class ConversationRouter(RouterInterface):
         # 41). Ahead of the explain route, which would teach it, and of the
         # follow-up test, which would stand the code-owned routes aside.
         _s = time.monotonic()
-        typed = (None if turn.forget_in_compound
-                 else _typed_package_command(turn.original_input))
-        if typed is not None:
-            acted = self._act_on_resolved(
-                typed, turn.user_input, turn.t0, origin="typed_command",
-                decide_only=turn.decide_only)
-            if acted is not None:
-                self._stage("typed_package_command", "matched", _s, acted,
-                            command=typed)
-                return acted
-            self._stage("typed_package_command", "declined", _s,
-                        command=typed, reason="the typed command was not acted on")
-        else:
-            self._stage("typed_package_command",
-                        "skipped" if turn.forget_in_compound else "declined", _s,
-                        reason=("the request carries a forget"
-                                if turn.forget_in_compound
-                                else "no typed package command"))
+        if turn.forget_in_compound:
+            return Claim("typed_package_command", why=("skipped", _s, (
+                ("reason", "the request carries a forget"),)))
+        typed = _typed_package_command(turn.original_input)
+        if typed is None:
+            return Claim("typed_package_command", why=("declined", _s, (
+                ("reason", "no typed package command"),)))
+        # The tool the typed command reaches is not known before the act: the
+        # re-entered ladder's own routes choose it, and a dispatch there
+        # passes every gate the claim names.
+        return Claim("typed_package_command", "conditional", answerer="re-entry",
+                     arguments=(("text", typed),), gates=LADDER_GATES,
+                     act=("typed_command_re_entry", _s, typed))
+
+    def _act_typed_command_re_entry(self, turn: "_LadderTurn", claim: "Claim"
+                                    ) -> "RouteResult | None":
+        """The typed_package_command entry's act: the code-owned ladder is
+        re-entered with the command the person typed, under its routes' own
+        gates. Where no route handles it the stage is noted declined with the
+        command and nothing is answered: the ladder resumes at the next
+        entry, on the person's own words."""
+        _kind, since, typed = claim.act
+        acted = self._act_on_resolved(
+            typed, turn.user_input, turn.t0, origin="typed_command",
+            decide_only=turn.decide_only)
+        if acted is not None:
+            self._stage("typed_package_command", "matched", since, acted,
+                        command=typed)
+            return acted
+        self._stage("typed_package_command", "declined", since,
+                    command=typed, reason="the typed command was not acted on")
         return None
 
     def _ladder_follow_up_action(self, turn: "_LadderTurn") -> "RouteResult | None":
