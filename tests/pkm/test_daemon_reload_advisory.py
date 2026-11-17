@@ -30,14 +30,21 @@ rather than assumed, because the first shape of this advisory assumed wrong:
     file's contents byte-identical across the touch (sha256 equal). That is
     why the answer is read from systemd and never computed from contents;
   - a template name (`foo@.service`) is refused outright ("neither a valid
-    invocation ID nor unit name") and comes back as not established.
+    invocation ID nor unit name") and comes back as not established. Asked
+    in its own name, every template an upgrade replaced was listed as
+    "systemd did not answer" whatever the machine's state (seen when an
+    installed root's own pkm upgraded systemd 259.1 to 259.11), so a
+    template is asked through its LOADED INSTANCES instead.
 
 What this pins: which paths are unit definitions and which unit each one
 belongs to; that the reader asks per unit and accepts only yes or no; that
 the line appears only for units systemd says are stale; that an
 unestablished answer is stated as unknown rather than as "nothing owed";
-and that the pre-transaction ESTIMATE never carries it, because a property
-read before the change describes the state before the change.
+that a template is asked through the instances the manager lists, left out
+when none is loaded, and kept on the unknown line when the listing itself
+gives no answer; and that the pre-transaction ESTIMATE never carries it,
+because a property read before the change describes the state before the
+change.
 """
 from __future__ import annotations
 
@@ -273,3 +280,195 @@ def test_each_replaced_unit_is_asked_about_once(monkeypatch):
     assert sorted(asked) == [("system", "one.service"),
                              ("system", "two.timer"),
                              ("user", "three.service")]
+
+
+# --- a template is asked through its loaded instances ---------------------
+
+def _as_systemd(answers, asked):
+    """Stands in for daemon_reload_needed as systemd answers it: a template
+    name is refused outright (None), as measured; any other name answers
+    from `answers`, and a name systemd has never heard of answers no."""
+    def reader(unit, scope):
+        asked.append((scope, unit))
+        if unit.rpartition(".")[0].endswith("@"):
+            return None
+        return answers.get(unit, False)
+    return reader
+
+
+def _listing(names, calls=None):
+    """Stands in for loaded_units: the names the manager lists, or None for a
+    listing that gave no answer."""
+    def lister(scope="system"):
+        if calls is not None:
+            calls.append(scope)
+        return None if names is None else set(names)
+    return lister
+
+
+@pytest.mark.parametrize("unit,expected", [
+    ("getty@.service", True),
+    ("saned@.socket", True),
+    ("getty@tty1.service", False),
+    ("sshd.service", False),
+    ("@.service", False),
+    ("getty@", False),
+])
+def test_a_template_name_is_told_from_an_instance(unit, expected):
+    assert services.is_template_unit(unit) is expected
+
+
+def test_instances_are_matched_exactly_by_prefix_and_type():
+    loaded = {"getty@tty1.service", "getty@a.b.service", "getty@.service",
+              "serial-getty@ttyS0.service", "agetty@x.service",
+              "getty@tty1.socket", "sshd.service"}
+    assert services.template_instances("getty@.service", loaded) == [
+        "getty@a.b.service", "getty@tty1.service"]
+
+
+def test_a_template_is_asked_through_its_loaded_instances(monkeypatch):
+    asked = []
+    monkeypatch.setattr(services, "daemon_reload_needed",
+                        _as_systemd({"getty@tty1.service": True,
+                                     "getty@tty2.service": False}, asked))
+    monkeypatch.setattr(services, "loaded_units", _listing([
+        "getty@tty1.service", "getty@tty2.service",
+        "serial-getty@ttyS0.service", "getty@tty1.socket", "sshd.service"]),
+        raising=False)
+    block = services.format_next_steps(
+        [("systemd", _classification({("system", "getty@.service")}))])
+    assert "RELOAD SYSTEMD" in block
+    assert "    - getty@tty1.service\n" in block
+    assert "getty@tty2.service" not in block
+    assert "did not answer" not in block
+    assert asked == [("system", "getty@tty1.service"),
+                     ("system", "getty@tty2.service")]
+
+
+def test_a_template_with_no_loaded_instance_is_left_out(monkeypatch):
+    asked = []
+    monkeypatch.setattr(services, "daemon_reload_needed",
+                        _as_systemd({}, asked))
+    monkeypatch.setattr(services, "loaded_units",
+                        _listing(["sshd.service"]), raising=False)
+    block = services.format_next_steps(
+        [("systemd", _classification({("system", "getty@.service")}))])
+    assert block == ""
+    assert asked == []
+
+
+def test_a_template_drop_in_is_asked_through_the_same_instances(monkeypatch):
+    drop_in = "usr/lib/systemd/system/saned@.service.d/20-hardening.conf"
+    assert services.unit_definitions([drop_in]) == {
+        ("system", "saned@.service")}
+    asked = []
+    monkeypatch.setattr(services, "daemon_reload_needed",
+                        _as_systemd({"saned@0.service": True}, asked))
+    monkeypatch.setattr(services, "loaded_units",
+                        _listing(["saned@0.service"]), raising=False)
+    block = services.format_next_steps([("sane-backends", _classification(
+        services.unit_definitions([drop_in])))])
+    assert "    - saned@0.service\n" in block
+    assert "did not answer" not in block
+
+
+def test_an_instance_that_gives_no_answer_is_listed_unknown(monkeypatch):
+    def reader(unit, scope):
+        return None
+    monkeypatch.setattr(services, "daemon_reload_needed", reader)
+    monkeypatch.setattr(services, "loaded_units",
+                        _listing(["getty@tty1.service"]), raising=False)
+    block = services.format_next_steps(
+        [("systemd", _classification({("system", "getty@.service")}))])
+    assert ("getty@tty1.service (systemd did not answer; state unknown)"
+            in block)
+    assert "getty@.service (systemd did not answer" not in block
+
+
+def test_a_listing_that_gives_no_answer_keeps_the_template_unknown(
+        monkeypatch):
+    asked = []
+    monkeypatch.setattr(services, "daemon_reload_needed",
+                        _as_systemd({}, asked))
+    monkeypatch.setattr(services, "loaded_units", _listing(None),
+                        raising=False)
+    block = services.format_next_steps(
+        [("systemd", _classification({("system", "getty@.service")}))])
+    assert ("getty@.service (systemd did not answer; state unknown)"
+            in block)
+    assert "sudo systemctl daemon-reload" in block
+    assert asked == []  # never asked in its own name: systemd refuses it
+
+
+def test_an_instance_named_beside_its_template_is_asked_once(monkeypatch):
+    asked = []
+    monkeypatch.setattr(services, "daemon_reload_needed",
+                        _as_systemd({"getty@tty1.service": True}, asked))
+    monkeypatch.setattr(services, "loaded_units",
+                        _listing(["getty@tty1.service"]), raising=False)
+    block = services.format_next_steps([("systemd", _classification({
+        ("system", "getty@.service"), ("system", "getty@tty1.service")}))])
+    assert asked == [("system", "getty@tty1.service")]
+    assert block.count("getty@tty1.service") == 1
+
+
+def test_the_listing_is_asked_once_per_scope(monkeypatch):
+    calls = []
+    monkeypatch.setattr(services, "daemon_reload_needed",
+                        _as_systemd({}, []))
+    monkeypatch.setattr(services, "loaded_units",
+                        _listing(["a@1.service", "b@1.service"], calls),
+                        raising=False)
+    services.format_next_steps([
+        ("a", _classification({("system", "a@.service"),
+                               ("system", "b@.service")})),
+        ("b", _classification({("user", "c@.service"),
+                               ("system", "sshd.service")})),
+    ])
+    assert calls == ["system", "user"]
+
+
+def test_the_listing_is_read_from_systemd(monkeypatch):
+    run = _Run(stdout="getty@tty1.service loaded active running Getty on tty1\n"
+                      "sshd.service       loaded active running OpenSSH\n")
+    monkeypatch.setattr(services.subprocess, "run", run)
+    assert services.loaded_units("system") == {"getty@tty1.service",
+                                               "sshd.service"}
+    for flag in ("list-units", "--all", "--plain", "--no-legend", "--full"):
+        assert flag in run.argv
+    assert "--user" not in run.argv
+    services.loaded_units("user")
+    assert "--user" in run.argv
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"stdout": "", "returncode": 0},          # no running manager lists nothing
+    {"stdout": "", "returncode": 1},
+    {"stdout": "Failed to connect to bus\n", "returncode": 1},
+    {"raises": FileNotFoundError("systemctl")},
+    {"raises": subprocess.TimeoutExpired(cmd="systemctl", timeout=10)},
+    {"raises": OSError("no")},
+])
+def test_a_listing_that_is_not_a_real_answer_is_not_established(
+        monkeypatch, kwargs):
+    monkeypatch.setattr(services.subprocess, "run", _Run(**kwargs))
+    assert services.loaded_units("system") is None
+
+
+def test_the_listing_comes_from_the_running_manager():
+    """Not a mock: the shipped listing against this machine's own systemd.
+
+    The root slice is always loaded, and an instance the manager lists
+    answers yes or no in its own name. Skipped where no manager is reachable
+    (a chroot or a container), which is itself the None case.
+    """
+    loaded = services.loaded_units("system")
+    if loaded is None:
+        pytest.skip("no reachable system manager on this host")
+    assert "-.slice" in loaded
+    instances = sorted(n for n in loaded
+                       if "@" in n and not services.is_template_unit(n))
+    if not instances:
+        pytest.skip("no template instance is loaded on this host")
+    assert services.daemon_reload_needed(instances[0], "system") in (True,
+                                                                     False)
