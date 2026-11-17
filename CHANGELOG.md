@@ -22,6 +22,7 @@ landed is in the repository README, not here.
 
 ### Security
 
+- Update Valkey to 9.0.7 with the upstream advisory fixes.
 - Apply the upstream libmtp date-property compatibility patch for devices that report integer timestamps.
 - Apply the upstream libmtp bounds checks so object, property and camera event data from a device is not read past its end.
 - Update htop to 3.5.3 with the upstream advisory fixes.
