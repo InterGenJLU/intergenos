@@ -70,6 +70,7 @@ dependencies:
   # verified via readelf on the 64-bit sibling) → lib32-libxcrypt added
   # as a build dep, new twin authored same-cycle.
   - lib32-libxcrypt
+  - lib32-zlib
   - gperf
   host:
   - jinja2
