@@ -108,6 +108,9 @@ patches:
 # Upstream 4a565e103c10725598501e064bc60e6e661ea7f0; product hunks unchanged; only CHANGES.md omitted.
 - file: cups-2.4.20-4a565e103c10.patch
   sha256: c103d06fcbffb60c027d5530192a31ff85e6be79ec56929d0f37c880fb972c0e
+# Project patch, not an upstream commit: ppd keyword control characters.
+- file: cups-2.4.20-ppd-keyword-control-characters-1.patch
+  sha256: ec5126c4978fc91a8e3caef99e8cb8b7539a479fe35488466f7ac78cb0d83d65
 dependencies:
   build:
   - openssl
