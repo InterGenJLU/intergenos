@@ -5340,7 +5340,7 @@ LADDER_STEPS = (
     "_claim_referent_gap_answer", "_claim_pro_verb_follow_up",
     "_claim_bare_affirmative_guard", "_ladder_account_place",
     "_ladder_decomposition", "_claim_capability_question",
-    "_claim_forget_in_compound", "_ladder_direct_answer",
+    "_claim_forget_in_compound", "_claim_direct_answer",
     "_ladder_typed_package_command", "_ladder_follow_up_action",
     "_claim_current_data_offer", "_claim_explicit_web_search",
     "_ladder_explain", "_ladder_ip", "_ladder_decomposed",
@@ -5358,7 +5358,7 @@ LADDER_ACTS = (
     "search_offer_run", "bare_reply", "capability_answer", "forget_declined",
     "state_cache_answer", "identity_answer", "current_data_offer_made",
     "explicit_search_run", "action_offer_run", "action_offer_declined",
-    "referent_gap_resolved", "pro_verb_resolved",
+    "referent_gap_resolved", "pro_verb_resolved", "direct_answer_attempt",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -7177,9 +7177,14 @@ class ConversationRouter(RouterInterface):
         self._record(result, turn.t0, "memory")
         return result
 
-    def _ladder_direct_answer(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's direct_answer stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_direct_answer(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's direct_answer entry: a request that is not split is
+        this entry's to attempt, and one act makes the attempt. Which
+        direct-answer class takes the request is not known before the act, so
+        the claim is conditional and names no tool: where no class answers,
+        the ladder resumes at the next entry. A split request is left to the
+        entries below, where each clause routes to its own carrier. The claim
+        reads the turn's split and writes nothing."""
         # DIRECT-ANSWER intent class (ge9b finding #3): an enumerated basic that just
         # needs an ANSWER (current time/date, uptime, hostname, disk-free, battery;
         # and the location-gated external basics — weather/daylight/store-open) is
@@ -7189,19 +7194,33 @@ class ConversationRouter(RouterInterface):
         # (each clause routes to its own carrier), so no clause is answered in
         # isolation and dropped. A teaching/definitional ask fail-safes OUT to explain.
         _s = time.monotonic()
-        if not turn.decomposition.needs_decomposition:
-            _da = self._try_direct_answer(turn.user_input, turn.original_input, turn.t0)
-            _da_runs, self._probe_runs = (self._probe_runs or []), None
-            _da_verdicts, self._direct_verdicts = (self._direct_verdicts or []), None
-            if _da is not None:
-                self._stage("direct_answer", "matched", _s, _da,
-                            **_row_tool_calls(_da))
-                return _da
-            self._stage("direct_answer", "declined", _s,
-                        **_probe_decline(_da_runs, _da_verdicts))
-        else:
-            self._stage("direct_answer", "skipped", _s,
-                        reason="the request is split (needs_decomposition)")
+        if turn.decomposition.needs_decomposition:
+            return Claim("direct_answer", why=("skipped", _s, (
+                ("reason", "the request is split (needs_decomposition)"),)))
+        # No tool is named, so no gate is: a class that runs a fixed command
+        # runs it through _run_fixed_command, which applies the turn's
+        # prohibition of tools and hands the call to the registry's gate.
+        return Claim("direct_answer", "conditional", answerer="probe",
+                     act=("direct_answer_attempt", _s))
+
+    def _act_direct_answer_attempt(self, turn: "_LadderTurn", claim: "Claim"
+                                   ) -> "RouteResult | None":
+        """The direct_answer entry's act: the attempt, made once. An answer
+        is noted matched with the calls it carries. Where no class answers,
+        the stage is noted declined with the probes the attempt ran and the
+        verdict of each class that matched and declined, and nothing is
+        answered: the ladder resumes at the next entry. The attempt's working
+        notes are taken and cleared here on both paths."""
+        _kind, since = claim.act
+        _da = self._try_direct_answer(turn.user_input, turn.original_input, turn.t0)
+        _da_runs, self._probe_runs = (self._probe_runs or []), None
+        _da_verdicts, self._direct_verdicts = (self._direct_verdicts or []), None
+        if _da is not None:
+            self._stage("direct_answer", "matched", since, _da,
+                        **_row_tool_calls(_da))
+            return _da
+        self._stage("direct_answer", "declined", since,
+                    **_probe_decline(_da_runs, _da_verdicts))
         return None
 
     def _ladder_typed_package_command(self, turn: "_LadderTurn") -> "RouteResult | None":

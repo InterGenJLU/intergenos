@@ -252,13 +252,13 @@ def test_the_walk_hands_the_router_back_without_its_steps_and_walks_a_step_the_c
     def boom(_turn):
         raise RuntimeError("the control step raised")
 
-    h.router._ladder_direct_answer = boom
+    h.router._claim_direct_answer = boom
     try:
         walk, _ms = h.walk("what time is it right now?")
-        assert bound() == ["_ladder_direct_answer"]
-        assert h.router._ladder_direct_answer is boom
+        assert bound() == ["_claim_direct_answer"]
+        assert h.router._claim_direct_answer is boom
     finally:
-        del h.router._ladder_direct_answer
+        del h.router._claim_direct_answer
     assert walk["walk_error"] == "RuntimeError: the control step raised"
     assert walk["stages"]["direct_answer"] == {
         "verdict": "ERROR", "error": "not reached: RuntimeError: the control step raised"}

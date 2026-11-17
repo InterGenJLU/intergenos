@@ -42,8 +42,12 @@ class Mutant:
     note: str
 
 
-_DA_GATE = ("        _s = time.monotonic()\n        if not turn.decomposition.needs_decomposition:\n"
-            "            _da = self._try_direct_answer(turn.user_input, turn.original_input, turn.t0)\n")
+# The direct answer's entry is a claim and an act: the act's attempt, and the
+# claim's reading of the split, each found once.
+_DA_ATTEMPT = ("        _kind, since = claim.act\n"
+               "        _da = self._try_direct_answer(turn.user_input, turn.original_input, turn.t0)\n")
+_DA_SPLIT = ("        if turn.decomposition.needs_decomposition:\n"
+             "            return Claim(\"direct_answer\", why=(\"skipped\", _s, (\n")
 _KW_START = "        # P1: Keyword/regex match. Not asked for a request held whole: the\n"
 # The keyword block ends where its declined stage row names the run's reason
 # (_declined_run_reason): the block's last two lines, found once.
@@ -58,16 +62,16 @@ _CONTRACT_2_NEW = ("2\twhat is running\tdeterministic\tkeyword,semantic,system_m
                    "current_data_offer\texplicit_web_search,search_offer_run,llm_freeform,explain,memory,capability_question\t")
 
 MUTANTS = (
-    Mutant("direct_answer_removed", "stage_removed", "router", _DA_GATE,
-           _DA_GATE.replace("_da = self._try_direct_answer(turn.user_input, turn.original_input, turn.t0)",
-                            "_da = None"),
+    Mutant("direct_answer_removed", "stage_removed", "router", _DA_ATTEMPT,
+           _DA_ATTEMPT.replace("_da = self._try_direct_answer(turn.user_input, turn.original_input, turn.t0)",
+                               "_da = None"),
            "the direct-answer stage never answers: its turns fall to the stages below it"),
     Mutant("keyword_and_state_guard_swapped", "stages_swapped", "router", "", "",
            "the keyword stage and the state-question guard exchange places (the guard first, the keyword stage "
            "after the destructive barrier)"),
-    Mutant("direct_answer_gate_inverted", "gate_inverted", "router", _DA_GATE,
-           _DA_GATE.replace("if not turn.decomposition.needs_decomposition:",
-                            "if turn.decomposition.needs_decomposition:"),
+    Mutant("direct_answer_gate_inverted", "gate_inverted", "router", _DA_SPLIT,
+           _DA_SPLIT.replace("if turn.decomposition.needs_decomposition:",
+                             "if not turn.decomposition.needs_decomposition:"),
            "the direct answer runs only for a request the decomposer splits"),
     Mutant("class2_allows_the_current_data_offer", "clause_loosened", "contract", _CONTRACT_2_OLD, _CONTRACT_2_NEW,
            "class 2 moves current_data_offer from its forbidden to its allowed sources"),

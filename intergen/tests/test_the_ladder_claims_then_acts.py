@@ -53,6 +53,12 @@ What these cases hold:
   handles it the stage is noted declined and the ladder resumes at the entries below; a turn that forbids tools has
   the re-entry's dispatch stopped at its own gate; with no earlier ask the entry declines and nothing is re-entered,
   and with no conversation, an offer staged or any other reply it is skipped, each with its note and no change;
+* a request for a direct answer: a request that is not split is claimed for one attempt, conditionally, with no tool
+  and no gate named, the same claim whenever it is made, while nothing is written, dispatched or asked; its act makes
+  the attempt once and an answer is noted matched; where no class answers, the stage is noted declined with what the
+  attempt ran (nothing, a probe that gave no reading, a class's own verdict) and the ladder resumes at the entries
+  below; the attempt's working notes are cleared on both paths; a turn that forbids tools has the attempt's probe
+  stopped at the fixed command's own gate; a split request is skipped with its note and nothing is attempted;
 * a declining change names a slot the walk knows, or it is refused: a reading of the turn, a field of the
   conversation, or one of the router's working notes for the turn and no other attribute of the router; an entry that
   does not claim gives its path-stage note;
@@ -443,17 +449,18 @@ def test_a_claim_the_walk_cannot_read_is_refused_and_nothing_is_acted_on(h, monk
 # ----------------------------------------------------------------------------- the tree's separated entries
 
 PHRASINGS = (
-    ("", "empty_input", "empty_input"),
-    ("who are you?", "identity", "identity"),
-    ("thanks", "gratitude_closure", "bare_affirmative_guard"),
-    ("yes", "affirmative_no_offer", "bare_affirmative_guard"),
-    ("what time is it", None, None),
-    ("how much free space is on the disk", None, None),
+    ("", "empty_input", "empty_input", ["empty_input"]),
+    ("who are you?", "identity", "identity", ["direct_answer", "identity"]),
+    ("thanks", "gratitude_closure", "bare_affirmative_guard", ["bare_affirmative_guard"]),
+    ("yes", "affirmative_no_offer", "bare_affirmative_guard", ["bare_affirmative_guard"]),
+    ("what time is it", "direct_answer", "direct_answer", ["direct_answer"]),
+    ("how much free space is on the disk", "keyword", "keyword", ["direct_answer"]),
 )
 
 
-@pytest.mark.parametrize("text, source, stage", PHRASINGS, ids=[p[0] or "(empty)" for p in PHRASINGS])
-def test_a_separated_entry_claims_without_writing_dispatching_or_asking_the_model(h, monkeypatch, text, source, stage):
+@pytest.mark.parametrize("text, source, stage, claiming", PHRASINGS, ids=[p[0] or "(empty)" for p in PHRASINGS])
+def test_a_separated_entry_claims_without_writing_dispatching_or_asking_the_model(
+        h, monkeypatch, text, source, stage, claiming):
     router = h.router
     faults: list[str] = []
     claimed: list[str] = []
@@ -477,11 +484,8 @@ def test_a_separated_entry_claims_without_writing_dispatching_or_asking_the_mode
     whole, _ms = h.whole(text)
     assert "error" not in whole, whole
     assert faults == []
-    if source is None:
-        assert not set(claimed) & {"empty_input", "identity", "bare_affirmative_guard"}, claimed
-    else:
-        assert whole["source"] == source and whole["winner_stage"] == stage, whole
-        assert claimed == [stage], claimed
+    assert whole["source"] == source and whole["winner_stage"] == stage, whole
+    assert claimed == claiming, claimed                                 # an entry whose act answered nothing, then the winner
 
 
 def test_a_staged_ipv6_offer_is_claimed_on_yes_and_no_and_lapses_on_anything_else(h):
@@ -1678,3 +1682,169 @@ def test_a_pro_verb_with_no_earlier_ask_is_noted_declined_by_the_walk_and_the_en
     assert note[1] == "declined" and note[2][:2] == NO_EARLIER_ASK, note   # the walk wrote the claim's note, in its order
     assert not [w for w in written if w[:2] == ("emit", ("decision", "follow_up_resolved"))]   # nothing was re-entered
     assert result.source == "affirmative_no_offer" and h.calls == [] and h.model_calls["n"] == asked, result
+
+
+# ----------------------------------------------------------------------------- a request for a direct answer
+
+DIRECT = "direct_answer"
+CLOCK = "what time is it"
+CLOCK_PROBE = ["run_command", {"command": "date '+%-I:%M %p %Z'"}]
+DISK = "how much free space is on the disk"
+DISK_PROBE = {"tool": "run_command", "arguments": {"command": "df -h --output=size,avail /"}}
+HOW_TO = "how do i check the time"
+SPLIT = "what time is it and how much memory do i have"
+IS_SPLIT = [("reason", "the request is split (needs_decomposition)")]
+NO_CLASS = [("reason", "no direct-answer class matched")]
+NO_READING = [("tool_calls", [DISK_PROBE]),
+              ("reason", "a direct-answer class ran its probe, and the probe gave no reading to answer with")]
+NO_ANTECEDENT = [("verdicts", [{"class": "local", "intent": "memory_free", "verdict": "declined_no_resource_antecedent"}]),
+                 ("reason", "the local direct-answer class matched memory_free and ran nothing "
+                            "(declined_no_resource_antecedent)")]
+
+
+def _the_direct_entry_is_separated() -> None:
+    assert "_claim_direct_answer" in _separated() and "direct_answer_attempt" in router_mod.LADDER_ACTS, (
+        "the tree's direct_answer entry does not claim, or no act of the table makes its attempt")
+
+
+def _working_notes(router) -> tuple:
+    """The direct answer's two working notes as the router holds them: the probes an attempt ran and the verdicts of the
+    classes that declined, each None between attempts."""
+    return getattr(router, "_probe_runs", None), getattr(router, "_direct_verdicts", None)
+
+
+def _own_note(notes: list) -> tuple:
+    """The direct_answer entry's own path-stage note for the turn (not a re-entry's): (word, its fields but the time)."""
+    (note,) = [n for n in notes if n[0] == DIRECT and dict(n[2]).get("scope") is None]
+    return note[1], [field for field in note[2] if field[0] != "dur_ms"]
+
+
+@pytest.mark.parametrize("earlier, text", [
+    ((), CLOCK), ((), DISK), ((), NEW_QUESTION), ((), HOW_TO), ((), CLOCK + ", without using any tools"),
+    ((NEW_QUESTION,), "and memory?"),
+], ids=["a clock question", "a disk question", "a question no class takes", "a how-to", "a turn that forbids tools",
+        "a follow-up with nothing before it"])
+def test_a_request_that_is_not_split_is_claimed_for_one_attempt_and_the_claim_writes_nothing(
+        h, monkeypatch, earlier, text):
+    _the_direct_entry_is_separated()
+    router = h.router
+    written: list = []
+    claims: list = []
+    attempts: list = []
+    _after(h, *earlier)
+    _trace_writes(monkeypatch, written)
+    _claims_twice(h, monkeypatch, "_claim_direct_answer", written, claims)
+    real_attempt = router._try_direct_answer
+    monkeypatch.setattr(router, "_try_direct_answer",
+                        lambda *given: (attempts.append((len(claims), _working_notes(router))), real_attempt(*given))[1])
+    router.route(text, decide_only=True)
+    (claim, again, nothing_written), = claims
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.stage, claim.outcome, claim.answerer) == (DIRECT, "conditional", "probe"), claim
+    assert (claim.tool, claim.intent, claim.arguments, claim.decline, claim.gates) == (None, None, None, None, ()), claim
+    assert claim.declining == () and claim.notes == () and claim.why == ()
+    assert claim.act[0] == "direct_answer_attempt" and len(claim.act) == 2, claim.act
+    assert dataclasses.replace(again, act=claim.act) == claim           # the same claim whenever it is made
+    assert attempts == [(1, (None, None))]                              # one attempt, the act's, its record not yet opened
+    assert _working_notes(router) == (None, None)                       # and taken and cleared when the act is done
+
+
+def test_the_direct_answers_act_makes_the_attempt_once_and_an_answer_is_noted_matched(h, monkeypatch):
+    _the_direct_entry_is_separated()
+    router = h.router
+    notes: list = []
+    written: list = []
+    acted: list = []
+    _after(h)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    real_act = router._act_direct_answer_attempt
+    monkeypatch.setattr(router, "_act_direct_answer_attempt",
+                        lambda turn, claim: (acted.append(claim.act[0]), real_act(turn, claim))[1])
+    result = router.route(CLOCK, decide_only=True)
+    assert acted == ["direct_answer_attempt"]                           # the walk ran the act the claim named, once
+    assert result.handled and result.source == "direct_answer", result
+    assert h.calls == [CLOCK_PROBE], h.calls
+    word, fields = _own_note(notes)
+    assert word == "matched" and dict(fields)["source"] == "direct_answer", fields
+    answered = [w[2] for w in written if w[:2] == ("emit", ("decision", "direct_answer"))]
+    assert [(d["class"], d["intent"], d["verdict"]) for d in answered] == [("local", "time", "answered")], answered
+    assert [n[0] for n in notes if n[1] == "matched"] == [DIRECT]       # no entry below it was walked to an answer
+    assert _working_notes(router) == (None, None)
+
+
+@pytest.mark.parametrize("earlier, text, fields, ran", [
+    ((), NEW_QUESTION, NO_CLASS, []),
+    ((), HOW_TO, NO_CLASS, []),
+    ((), DISK, NO_READING, [["run_command", DISK_PROBE["arguments"]]]),
+    ((NEW_QUESTION,), "and memory?", NO_ANTECEDENT, []),
+], ids=["no class takes it", "a how-to is left to the entries below", "a probe that gave no reading",
+        "a class that matched and ran nothing"])
+def test_an_attempt_no_class_answers_is_noted_declined_with_what_it_ran_and_the_ladder_resumes_below(
+        h, monkeypatch, earlier, text, fields, ran):
+    _the_direct_entry_is_separated()
+    router = h.router
+    notes: list = []
+    acted: list = []
+    _after(h, *earlier)
+    _path_notes(monkeypatch, notes)
+    real_act = router._act_direct_answer_attempt
+    monkeypatch.setattr(router, "_act_direct_answer_attempt",
+                        lambda turn, claim: (acted.append(real_act(turn, claim)), acted[-1])[1])
+    result = router.route(text, decide_only=True)
+    assert acted == [None]                                              # the act answered nothing
+    assert _own_note(notes) == ("declined", fields), notes
+    stages = [n[0] for n in notes]
+    assert stages.index(DIRECT) < stages.index("typed_package_command")   # the ladder resumed at the next entry
+    assert result.source not in ("direct_answer", "direct_answer_external"), result
+    assert h.calls[:len(ran)] == ran, h.calls                           # the probe the attempt ran, first
+    assert _working_notes(router) == (None, None)                       # the attempt's record, taken for the note and cleared
+
+
+def test_a_turn_that_forbids_tools_has_the_attempts_probe_stopped_at_the_fixed_commands_own_gate(h, monkeypatch):
+    _the_direct_entry_is_separated()
+    router = h.router
+    written: list = []
+    claims: list = []
+    _after(h)
+    _trace_writes(monkeypatch, written)
+    _claims_twice(h, monkeypatch, "_claim_direct_answer", written, claims)
+    router.route(CLOCK + ", without using any tools", decide_only=True)
+    (claim, _again, _nothing_written), = claims
+    assert (claim.outcome, claim.tool, claim.gates) == ("conditional", None, ()), claim   # the claim names no gate
+    assert h.calls == []                                                # nothing dispatched
+    declined = [w[2] for w in written if w[:2] == ("emit", ("decision", "dispatch_declined"))]
+    assert declined == [{"tool": "run_command", "reason": "turn_text_forbids_tools",
+                         "path": "code_owned_fixed_command", "command": CLOCK_PROBE[1]["command"]}], declined
+
+
+def test_a_split_request_is_skipped_with_its_note_and_nothing_is_attempted(h, monkeypatch):
+    _the_direct_entry_is_separated()
+    router = h.router
+    notes: list = []
+    written: list = []
+    claims: list = []
+    attempts: list = []
+    _after(h)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    _claims_twice(h, monkeypatch, "_claim_direct_answer", written, claims)
+    monkeypatch.setattr(router, "_try_direct_answer", lambda *given: attempts.append(given))
+    result = router.route(SPLIT, decide_only=True)
+    (claim, again, nothing_written), = claims
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.stage, claim.outcome, claim.why[0], list(claim.why[2])) == (DIRECT, "none", "skipped", IS_SPLIT), claim
+    assert (claim.answerer, claim.act, claim.declining, claim.notes, claim.gates) == (None, None, (), (), ()), claim
+    assert dataclasses.replace(again, why=claim.why) == claim
+    assert attempts == []                                               # nothing was attempted
+    assert _own_note(notes) == ("skipped", IS_SPLIT), notes             # the walk wrote the claim's note
+    assert result.handled and result.source == "decomposed", result
+
+
+def test_the_direct_answers_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
+    _the_direct_entry_is_separated()
+    steps = router_mod.LADDER_STEPS
+    at = steps.index("_claim_direct_answer")
+    assert steps[at - 1:at + 2] == ("_claim_forget_in_compound", "_claim_direct_answer", "_ladder_typed_package_command")
+    assert not hasattr(ConversationRouter, "_ladder_direct_answer")
+    assert router_mod.LADDER_ACTS.count("direct_answer_attempt") == 1
