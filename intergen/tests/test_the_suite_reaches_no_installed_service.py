@@ -217,7 +217,7 @@ def test_a_start_that_names_the_persons_session_is_named():
     assert psb.start_refusal("systemd-run --user --wait -- printf x") is not None
     for allowed in (["/usr/bin/systemd-run", "--system", "--", "/usr/bin/true"],
                     ["/usr/bin/printf", "--user"], ["/usr/bin/systemd-run", "--", "x", "--user"],
-                    ["systemctl", "--user", "is-active", "x"],
+                    ["systemctl", "is-active", "x"], ["/usr/bin/env", "-i", "A=b", "/usr/bin/true", "--user"],
                     ["/usr/bin/busctl", "--address=unix:path=/tmp/igos-bus-x/dbus-y", "list"]):
         assert psb.start_refusal(allowed) is None, allowed
     account = f"/run/user/{os.getuid()}/bus"
@@ -225,9 +225,47 @@ def test_a_start_that_names_the_persons_session_is_named():
     assert "names the account's own session bus" in psb.start_refusal(named)
     assert psb.start_refusal(["/usr/bin/busctl", f"--address=unix:path={account}y"]) is None
     handed = psb.start_refusal(["/usr/bin/true"], {"DBUS_SESSION_BUS_ADDRESS": f"unix:path={account}"})
-    assert "account's own session bus or the runner's" in handed
+    assert "the account's own session bus, the person's user manager or the runner's bus" in handed
     assert psb.start_refusal(["/usr/bin/true"], {b"DBUS_SESSION_BUS_ADDRESS": f"unix:path={account}".encode()})
     assert psb.start_refusal(["/usr/bin/true"], {"DBUS_SESSION_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"]}) is None
+
+
+def test_a_call_to_the_persons_user_manager_is_named():
+    # Measured: the suite's own probe asked the person's manager with
+    # systemctl --user is-system-running in a run whose bus address and display
+    # variables named nothing of the person's; the manager's clients find it by
+    # the runtime directory.
+    psb = _module()
+    for refused in (["systemctl", "--user", "is-system-running"],
+                    ["/usr/bin/systemctl", "show", "--user", "--property=Version"],
+                    ["/usr/bin/env", "-i", "PATH=/usr/bin", "/usr/bin/systemctl", "--user", "stop", "x"],
+                    ["/usr/bin/env", "-u", "HOME", "systemd-analyze", "--user", "unit-paths"],
+                    "systemctl --user list-units"):
+        assert "reaches the person's user manager" in psb.start_refusal(refused), refused
+    manager = f"/run/user/{os.getuid()}/systemd/private"
+    named = ["/usr/bin/busctl", f"--address=unix:path={manager}", "list"]
+    assert "names the person's user manager" in psb.start_refusal(named)
+    assert psb.start_refusal(["/usr/bin/true"], {"DBUS_SESSION_BUS_ADDRESS": f"unix:path={manager}"})
+
+
+def test_a_connection_this_process_makes_to_the_persons_session_is_refused():
+    # A path built from the uid reaches the person's bus and manager whatever
+    # address the run hands on; the event is raised here without a connection.
+    psb = _module()
+    uid = os.getuid()
+    assert "the account's own session bus" in psb.connect_refusal(f"/run/user/{uid}/bus")
+    assert "the person's user manager" in psb.connect_refusal(f"/run/user/{uid}/systemd/private".encode())
+    for allowed in (("127.0.0.1", 9), "\0an-abstract-name", "/tmp/igos-bus-x/dbus-y", None, ""):
+        assert psb.connect_refusal(allowed) is None, allowed
+    # The floor's own hook, called as the audit event calls it: a runner may
+    # hold a refusal of its own ahead of it for the same path.
+    for path in (f"/run/user/{uid}/bus", f"/run/user/{uid}/systemd/private"):
+        with pytest.raises(psb.PrivateBusRefused, match="by its path"):
+            psb._refuse_what_reaches_the_persons_session("socket.connect", (None, path))
+    # And it is the hook this run holds: the audit event itself is refused by it.
+    with pytest.raises(psb.PrivateBusRefused, match="reaches the person's user manager"):
+        sys.audit("subprocess.Popen", "/usr/bin/systemctl",
+                  ["/usr/bin/systemctl", "--user", "is-system-running"], None, None)
 
 
 def test_a_start_that_names_the_persons_session_is_refused_before_it_is_made():

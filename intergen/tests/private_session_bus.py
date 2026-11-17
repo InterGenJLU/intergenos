@@ -64,6 +64,21 @@ systemd-run (tool_process_fixture) instead, and one that cannot is failed by
 name rather than reaching the person's session or failing on the manager's
 absence on the private bus.
 
+THE PERSON'S USER MANAGER, AND A PATH BUILT FROM THE UID. The manager's own
+clients (systemctl, systemd-run and the rest given --user) find it by the
+runtime directory, $XDG_RUNTIME_DIR/systemd/private, whatever bus address the
+run hands on; and a program can build /run/user/<uid>/bus from the uid alone.
+Measured 2026-11-17 by a syscall trace of a run whose display variables and
+bus address named nothing of the person's: the suite's own probe
+(tool_process_fixture.user_manager_answers) reached the person's manager with
+systemctl --user is-system-running, and the product's command runner reached
+the person's bus with busctl --address=unix:path=/run/user/<uid>/bus. So the
+floor refuses, by name, a start of a manager client given --user (directly or
+after env's assignments), a start whose arguments or handed bus address name
+the account's session bus or user manager, and a connection this process makes
+to either by its path (connect_refusal). What a child started through a shell
+script does is not read here; the run's trace is the measure of that.
+
 THE INSTALLED TIER. tests/installed measures the installed system on the
 account's own bus and is collected only with INTERGENOS_INSTALLED_GATES=1
 (tests/installed/conftest.py). In that run the floor stands aside, and the
@@ -319,6 +334,23 @@ def _account_bus_sockets() -> set[str]:
     return {account_bus_socket(), f"/run/user/{os.getuid()}/bus"}
 
 
+def account_manager_socket() -> str:
+    """The account's own user manager, where its clients look by the runtime directory."""
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return os.path.realpath(os.path.join(runtime, "systemd", "private"))
+
+
+def _account_manager_sockets() -> set[str]:
+    return {account_manager_socket(), f"/run/user/{os.getuid()}/systemd/private"}
+
+
+# The user manager's clients: given --user, each connects to the person's
+# manager by the runtime directory, whatever bus address it is handed.
+MANAGER_CLIENTS = ("systemd-run", "systemctl", "systemd-analyze", "systemd-mount",
+                   "systemd-umount")
+_ENV_TAKES_A_VALUE = ("-u", "--unset", "-C", "--chdir")
+
+
 def _names_the_socket(text: str, sockets: set[str]) -> str | None:
     for socket in sockets:
         if re.search(re.escape(socket) + r"(?=$|[,;\s'\"])", text):
@@ -326,12 +358,34 @@ def _names_the_socket(text: str, sockets: set[str]) -> str | None:
     return None
 
 
+def _program_at(words: list[str]) -> int:
+    """Where the program starts in ``words``: after env's options and
+    assignments when the command starts through env, else at the first word."""
+    if os.path.basename(words[0]) != "env":
+        return 0
+    i = 1
+    while i < len(words):
+        word = words[i]
+        if word in _ENV_TAKES_A_VALUE:
+            i += 2
+        elif word.startswith("-") or ("=" in word and not word.startswith("/")):
+            i += 1
+        else:
+            break
+    return i
+
+
+_WHERE = (" (intergen/tests/private_session_bus.py); a case stands in for the "
+          "program (intergen/tests/tool_process_fixture.py) instead")
+
+
 def start_refusal(argv, env=None) -> str | None:
     """Why starting ``argv`` with ``env`` would reach the person's session, or
-    None: a real start through the user manager, an argument naming the
-    account's session bus, or an environment handing the child that bus or the
-    runner's. Pure apart from reading the environment, so a case can assert
-    the rule directly."""
+    None: a real start through the user manager, a call to the manager by one
+    of its clients given --user, an argument naming the account's session bus
+    or user manager, or an environment handing the child either or the
+    runner's bus. Pure apart from reading the environment, so a case can
+    assert the rule directly."""
     if isinstance(argv, (str, bytes, os.PathLike)):
         try:
             words = shlex.split(os.fsdecode(argv))
@@ -342,35 +396,70 @@ def start_refusal(argv, env=None) -> str | None:
     if not words:
         return None
     shown = f"{shlex.join(words[:8])}{' ...' if len(words) > 8 else ''}"
-    where = (" (intergen/tests/private_session_bus.py); a case stands in for the "
-             "program (intergen/tests/tool_process_fixture.py) instead")
-    options = words[1:words.index("--")] if "--" in words else words[1:]
-    if os.path.basename(words[0]) == "systemd-run" and "--user" in options:
-        return (f"{shown} is a real start through the person's user manager: the "
-                f"manager is asked over the account's session bus and runs the "
-                f"program with the account's own home and bus, and this run hands "
-                f"its cases neither" + where)
+    at = _program_at(words)
+    if at < len(words):
+        program = os.path.basename(words[at])
+        rest = words[at + 1:]
+        options = rest[:rest.index("--")] if "--" in rest else rest
+        if program == "systemd-run" and "--user" in options:
+            return (f"{shown} is a real start through the person's user manager: the "
+                    f"manager is asked over the account's session bus and runs the "
+                    f"program with the account's own home and bus, and this run hands "
+                    f"its cases neither" + _WHERE)
+        if program in MANAGER_CLIENTS and "--user" in options:
+            return (f"{shown} reaches the person's user manager, which its clients "
+                    f"find by the runtime directory ({account_manager_socket()}) "
+                    f"whatever bus address this run hands on" + _WHERE)
     for word in words:
         socket = _names_the_socket(word, _account_bus_sockets())
         if socket is not None:
             return (f"{shown} names the account's own session bus, {socket}, which "
-                    f"this run does not hand its cases" + where)
+                    f"this run does not hand its cases" + _WHERE)
+        socket = _names_the_socket(word, _account_manager_sockets())
+        if socket is not None:
+            return (f"{shown} names the person's user manager, {socket}, which "
+                    f"this run does not hand its cases" + _WHERE)
     if env is not None:
         address = next((os.fsdecode(value) for key, value in env.items()
                         if os.fsdecode(key) == "DBUS_SESSION_BUS_ADDRESS"), None)
         socket = _bus_socket(address)
-        if socket is not None and (socket in _account_bus_sockets() or (
-                RUNNER_ADDRESS and socket == _bus_socket(RUNNER_ADDRESS))):
+        if socket is not None and (
+                socket in _account_bus_sockets() | _account_manager_sockets() or (
+                    RUNNER_ADDRESS and socket == _bus_socket(RUNNER_ADDRESS))):
             return (f"{shown} is handed DBUS_SESSION_BUS_ADDRESS={address}, the "
-                    f"account's own session bus or the runner's" + where)
+                    f"account's own session bus, the person's user manager or the "
+                    f"runner's bus" + _WHERE)
     return None
 
 
-def _refuse_a_start_that_names_the_persons_session(event: str, args) -> None:
+def connect_refusal(address) -> str | None:
+    """Why this process connecting to ``address`` would reach the person's
+    session, or None: the account's session bus or user manager by its path,
+    which a program can build from the uid whatever address the run hands on.
+    Pure apart from resolving the path, so a case can assert the rule directly."""
+    if isinstance(address, (bytes, bytearray)):
+        address = os.fsdecode(bytes(address))
+    if not isinstance(address, str) or not address or address.startswith("\0"):
+        return None
+    path = os.path.realpath(address)
+    if path in _account_bus_sockets():
+        what = "the account's own session bus"
+    elif path in _account_manager_sockets():
+        what = "the person's user manager"
+    else:
+        return None
+    return (f"a connection to {address} reaches {what} by its path, which this run "
+            f"does not hand its cases (intergen/tests/private_session_bus.py); the "
+            f"case's own bus is in DBUS_SESSION_BUS_ADDRESS")
+
+
+def _refuse_what_reaches_the_persons_session(event: str, args) -> None:
     if event == "subprocess.Popen":
         why = start_refusal(args[1], args[3])
     elif event in ("os.posix_spawn", "os.exec"):
         why = start_refusal(args[1], args[2])
+    elif event == "socket.connect":
+        why = connect_refusal(args[1])
     else:
         return
     if why is not None:
@@ -456,7 +545,7 @@ def establish() -> None:
                        f"system on the account's own bus and display")
         return
     state_isolation.assert_private_state("the private session bus")
-    sys.addaudithook(_refuse_a_start_that_names_the_persons_session)
+    sys.addaudithook(_refuse_what_reaches_the_persons_session)
     for variable in DISPLAY_VARIABLES:
         os.environ.pop(variable, None)
     NO_DISPLAY = str(Path(state_isolation.ROOT) / "no-display-was-handed-on")
