@@ -141,6 +141,10 @@ def consent_record_sites(web_text: str, router_text: str) -> tuple[int, int]:
 
 _DISPATCH_FUNC = "_dispatch_via_pkexec"
 _LAUNCHER_LEAF = "systemd-run"
+# The calls that launch the argv they are handed as their first argument:
+# subprocess.run, and the turn's process hand-over (turn_wait.run_process),
+# which hands that argv to subprocess.run or to Popen unchanged.
+_LAUNCH_CALLS = ("run", "run_process")
 
 
 def _module_string_globals(tree: ast.Module) -> dict[str, str]:
@@ -158,7 +162,8 @@ def _module_string_globals(tree: ast.Module) -> dict[str, str]:
 
 
 def _dispatch_argv_first_element(source: str):
-    """The first element of the argv the dispatch hands to subprocess.run.
+    """The first element of the argv the dispatch hands to its launch
+    (subprocess.run, or turn_wait.run_process, which passes it on unchanged).
 
     Returns ("literal", <str>) or ("name", <identifier>), or None when the
     dispatch or its argv cannot be found — which the caller must treat as
@@ -188,8 +193,8 @@ def _dispatch_argv_first_element(source: str):
         if not isinstance(node, ast.Call):
             continue
         f = node.func
-        is_run = (isinstance(f, ast.Attribute) and f.attr == "run") or \
-                 (isinstance(f, ast.Name) and f.id == "run")
+        is_run = (isinstance(f, ast.Attribute) and f.attr in _LAUNCH_CALLS) or \
+                 (isinstance(f, ast.Name) and f.id in _LAUNCH_CALLS)
         if not is_run or not node.args:
             continue
         first = node.args[0]

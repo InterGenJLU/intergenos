@@ -146,6 +146,34 @@ class ToolRegistry:
 '''
 
 
+# The same two shapes handed to the turn's process hand-over rather than to
+# subprocess.run: turn_wait.run_process takes the argv as its first argument and
+# hands it to the launch unchanged, so what it begins with is still the property.
+_HANDOVER_PRIVILEGED = '''
+_PKEXEC_RUNNER_PATH = "/usr/bin/intergen-privileged-runner"
+
+class ToolRegistry:
+    def _dispatch_via_pkexec(call, tool_name, arguments, dispatch_token=None):
+        argv = ["pkexec", _PKEXEC_RUNNER_PATH, tool_name, dispatch_token]
+        completed = turn_wait.run_process(argv, label=tool_name, timeout=60)
+'''
+
+_HANDOVER_TRANSIENT_UNIT = '''
+_SYSTEMD_RUN = "/usr/bin/systemd-run"
+_PKEXEC_RUNNER_PATH = "/usr/bin/intergen-privileged-runner"
+
+class ToolRegistry:
+    def _dispatch_via_pkexec(call, tool_name, arguments, dispatch_token=None):
+        argv = [
+            _SYSTEMD_RUN, "--user", "--quiet", "--collect", "--wait", "--pipe",
+            f"--unit={unit_name}",
+            "--",
+            "pkexec", _PKEXEC_RUNNER_PATH, request_id,
+        ]
+        completed = turn_wait.run_process(argv, label=tool_name, timeout=60)
+'''
+
+
 class TruePositiveControlTests(unittest.TestCase):
     """Every reader must still fail the shape the release actually shipped."""
 
@@ -165,6 +193,13 @@ class TruePositiveControlTests(unittest.TestCase):
         """
         self.assertIn('"pkexec",', _R0011_DISPATCH)
         self.assertIn('"pkexec",', _TRANSIENT_UNIT_DISPATCH)
+
+    def test_the_reader_reports_the_helper_handed_to_the_turns_process_handover(self):
+        """The privileged launcher first, through turn_wait.run_process: reported."""
+        d = _detectors()
+        self.assertTrue(
+            d.daemon_execs_the_setuid_helper_directly(_HANDOVER_PRIVILEGED),
+            "the reader cannot see the helper exec'd through the process hand-over")
 
     def test_the_reader_refuses_a_shape_it_cannot_characterise(self):
         """"I could not tell" must not come back as a comfortable boolean."""
@@ -208,6 +243,41 @@ class ThisTreeTests(unittest.TestCase):
         self.assertFalse(
             d.daemon_execs_the_setuid_helper_directly(_TRANSIENT_UNIT_DISPATCH),
             "the reader still calls the transient-unit shape a direct exec")
+
+    def test_the_dispatch_reader_reads_the_handed_over_transient_unit_shape(self):
+        """The transient-unit launcher first, through turn_wait.run_process: not reported."""
+        d = _detectors()
+        self.assertFalse(
+            d.daemon_execs_the_setuid_helper_directly(_HANDOVER_TRANSIENT_UNIT),
+            "the reader calls the handed-over transient-unit shape a direct exec")
+
+    def test_the_process_handover_hands_its_argv_to_the_launch_unchanged(self):
+        """Why run_process is read as run: on both of its paths the argv it is
+        handed is the first argument of the launch, element for element."""
+        import ast
+        from intergen import turn_wait
+        tree = ast.parse(Path(turn_wait.__file__).read_text(encoding="utf-8"))
+        handover = next(n for n in tree.body
+                        if isinstance(n, ast.FunctionDef) and n.name == "run_process")
+        process = next(n for n in tree.body
+                       if isinstance(n, ast.ClassDef) and n.name == "_Process")
+        launch = next(n for n in process.body
+                      if isinstance(n, ast.FunctionDef) and n.name == "run")
+        self.assertEqual(handover.args.args[0].arg, "argv")
+        self.assertEqual(launch.args.args[1].arg, "argv")
+
+        def calls(func, attr):
+            return [ast.unparse(n.args[0]) if n.args else None for n in ast.walk(func)
+                    if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                    and n.func.attr == attr]
+
+        # Unbound turn: subprocess.run(argv, ...). Bound turn: the worker runs
+        # process.run with tuple(argv), and process.run hands it to Popen.
+        self.assertEqual(calls(handover, "run"), ["argv"])
+        bound = [n for n in ast.walk(handover) if isinstance(n, ast.Call)
+                 and isinstance(n.func, ast.Name) and n.func.id == "run"]
+        self.assertEqual([ast.unparse(n.args[1]) for n in bound], ["tuple(argv)"])
+        self.assertEqual(calls(launch, "Popen"), ["argv"])
 
     def test_the_dispatch_reader_reads_the_real_shipped_module_the_same_way(self):
         """Against the module this tree actually ships, not a stand-in."""
