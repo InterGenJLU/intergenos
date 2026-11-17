@@ -51,10 +51,10 @@ Subject: [PATCH] bound the Nikon profile copies, the EOS focus text and event sl
 ---
  camlibs/ptp2/array.h    |  5 +-
  camlibs/ptp2/chdk.c     |  4 +-
- camlibs/ptp2/library.c  | 64 ++++++++++++++++++++----
- camlibs/ptp2/ptp-pack.c | 14 ++++--
+ camlibs/ptp2/library.c  | 66 ++++++++++++++++++++----
+ camlibs/ptp2/ptp-pack.c | 14 +++--
  camlibs/ptp2/ptp.c      | 16 +++---
- 5 files changed, 81 insertions(+), 22 deletions(-)
+ 5 files changed, 83 insertions(+), 22 deletions(-)
 
 diff --git a/camlibs/ptp2/array.h b/camlibs/ptp2/array.h
 index 5ef4e0e2f..de59dcfee 100644
@@ -91,25 +91,27 @@ index 22da12a37..31b8d6633 100644
  	return GP_OK;
  }
 diff --git a/camlibs/ptp2/library.c b/camlibs/ptp2/library.c
-index 7bf2391ab..c8517e982 100644
+index 7bf2391ab..a06e802be 100644
 --- a/camlibs/ptp2/library.c
 +++ b/camlibs/ptp2/library.c
-@@ -3396,22 +3396,58 @@ camera_about (Camera *camera, CameraText *text, GPContext *context)
+@@ -3396,22 +3396,60 @@ camera_about (Camera *camera, CameraText *text, GPContext *context)
  
  static void log_objectinfo(PTPParams *params, PTPObjectInfo *oi);
  
-+/* Copies src into dst (size bytes): whole when it fits, else its longest prefix that ends where a character
-+ * starts. The camera's texts reach here in the locale's codeset (ptp_unpack_string converts them), UTF-8 where the
-+ * locale is, so a cut never leaves the first bytes of a UTF-8 sequence behind. */
++/* Copies src into dst (size bytes): whole when it fits, else cut to fit. The camera's texts reach here in the
++ * locale's codeset (ptp_unpack_string converts them): the cut moves back over at most three bytes 0x80 to 0xbf, so
++ * in UTF-8 it never leaves the first bytes of a character behind, and in another codeset it costs at most three. */
 +static void
 +copy_text_bounded (char *dst, size_t size, const char *src)
 +{
-+	size_t	len = strlen (src);
++	size_t	len = strlen (src), back = 0;
 +
 +	if (len >= size) {
 +		len = size - 1;
-+		while (len > 0 && ((unsigned char)src[len] & 0xc0) == 0x80)
++		while (len > 0 && back < 3 && ((unsigned char)src[len] & 0xc0) == 0x80) {
 +			len--;
++			back++;
++		}
 +	}
 +	memcpy (dst, src, len);
 +	dst[len] = '\0';
@@ -157,7 +159,7 @@ index 7bf2391ab..c8517e982 100644
  	return GP_OK;
  }
  
-@@ -3421,9 +3457,9 @@ find_object_path (Camera *camera, PTPObject **ob, CameraFilePath *path)
+@@ -3421,9 +3459,9 @@ find_object_path (Camera *camera, PTPObject **ob, CameraFilePath *path)
  	GP_LOG_D ("(storage=0x%08x, handle=0x%08x)", (*ob)->oi.StorageID, (*ob)->oi.Handle);
  
  	uint32_t handle = (*ob)->oi.Handle;
@@ -169,7 +171,7 @@ index 7bf2391ab..c8517e982 100644
  	/* re-fetch invalidated ob cache pointer */
  	CR (ptp_find_object_in_cache (&camera->pl->params, handle, ob));
  	return GP_OK;
-@@ -8685,6 +8721,7 @@ read_file_func (CameraFilesystem *fs, const char *folder, const char *filename,
+@@ -8685,6 +8723,7 @@ read_file_func (CameraFilesystem *fs, const char *folder, const char *filename,
  	case GP_FILE_TYPE_NORMAL: {
  		uint16_t	ret;
  		unsigned char	*xdata;
@@ -177,7 +179,7 @@ index 7bf2391ab..c8517e982 100644
  
  		/* We do not allow downloading unknown type files as in most
  		cases they are special file (like firmware or control) which
-@@ -8719,13 +8756,20 @@ read_file_func (CameraFilesystem *fs, const char *folder, const char *filename,
+@@ -8719,13 +8758,20 @@ read_file_func (CameraFilesystem *fs, const char *folder, const char *filename,
  		if ((params->deviceinfo.VendorExtensionID == PTP_VENDOR_MTP) &&
  			ptp_operation_issupported(params, PTP_OC_ANDROID_GetPartialObject64)
  		) {
@@ -200,7 +202,7 @@ index 7bf2391ab..c8517e982 100644
  		*size64 = size32;
  		memcpy (buf, xdata, size32);
  		free (xdata);
-@@ -9436,11 +9480,11 @@ storage_info_func (CameraFilesystem *fs,
+@@ -9436,11 +9482,11 @@ storage_info_func (CameraFilesystem *fs,
  
  		if (si.VolumeLabel && strlen(si.VolumeLabel)) {
  			sif->fields |= GP_STORAGEINFO_LABEL;

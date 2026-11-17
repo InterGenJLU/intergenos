@@ -20,7 +20,7 @@ patches:
 - file: libgphoto2-2.5.34-upstream-5672d510.patch
   sha256: 56da672e6794f64f4811fe665bde50ed6f3769f34f8e1875ea6c5c38323d2b54
 - file: libgphoto2-2.5.34-device-bounds-1.patch
-  sha256: 74534334ac9be2d571834689cc93c36664f3c68eaa9ccc51db924f0408fadfb6
+  sha256: cd48fb79912ca2343903890daf3d69840a25ea9b82cf3fc628c1493d116200b6
 dependencies:
   build: []
   host: []
