@@ -13,7 +13,7 @@ source:
 patches:
   # The project's own change; no upstream commit holds it: the back side attributes a printer gives the raster header are read only as keywords with a string, and the PCLm filter skips an attribute without a name and a back side without a string.
   - file: libcupsfilters-2.1.2-printer-value-checks.patch
-    sha256: d277b46ca74a7fa9f7d965f59988232cf674489e31478bce73fa9f662e987768
+    sha256: e325e5e94644c915e5f2348702b53b2520f2addaa033fe4779d30b0d62e1239a
 dependencies:
   build:
   - cups

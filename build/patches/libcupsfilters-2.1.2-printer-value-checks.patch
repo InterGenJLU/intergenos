@@ -1,8 +1,9 @@
 Subject: libcupsfilters: check a printer's back side and attribute names before use
 
-The project's own change; no upstream commit holds it (the upstream
-master branch at fab9d52296e14a1d3ab57a61868230c0708dfb57 has the same
-code at each place named below).
+The project's own change; no upstream commit holds it.
+
+The upstream master branch at fab9d52296e14a1d3ab57a61868230c0708dfb57
+has the same code at each place named below.
 
 Defect: raster_base_header() looked up urf-supported,
 pwg-raster-document-sheet-back and pclm-raster-back-side with any value
