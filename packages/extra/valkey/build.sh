@@ -35,7 +35,7 @@ configure() {
 
 build() {
     set -e
-    make -j${IGOS_JOBS:-1} -C src all \
+    make --output-sync=target -j${IGOS_JOBS:-1} -C src all \
         PREFIX=/usr \
         BUILD_TLS=yes
 }
