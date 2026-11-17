@@ -10,8 +10,12 @@ configure() {
     # Fix for GCC 15 — function pointer type mismatch
     sed -i '/proc_func)()/s/()/(FILE*, FILE*, void*)/' filter/foomatic-rip/process.h
 
+    # foomatic-rip is not built: it passes a PPD's FoomaticRIPCommandLine
+    # to the shell (CVE-2024-47177, no released upstream fix), and no PPD,
+    # filter rule or driver the system ships names it.
     ./configure --prefix=/usr \
-                --disable-static
+                --disable-static \
+                --disable-foomatic
 }
 
 build() {
