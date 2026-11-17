@@ -41,5 +41,6 @@ dependencies:
 configure_flags:
 - --prefix=/usr
 - --disable-static
+- --without-jpegxl
 verify_paths:
   - /usr/lib/libcupsfilters.so
