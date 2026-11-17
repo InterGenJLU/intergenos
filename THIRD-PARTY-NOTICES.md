@@ -7338,7 +7338,7 @@ Clean C library for processing UTF-8 Unicode data
 - License: `MIT`
 - Homepage: https://github.com/JuliaStrings/utf8proc
 
-### valkey (9.0.4)
+### valkey (9.0.7)
 
 High-performance in-memory KV store (Redis-wire-compatible)
 
