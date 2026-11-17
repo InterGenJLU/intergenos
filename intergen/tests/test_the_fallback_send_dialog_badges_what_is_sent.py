@@ -84,7 +84,10 @@ class WhatIsShownIsWhatIsSent(unittest.TestCase):
         body, notice = shown("please summarise this\nand that", "frontier", "you asked")
         self.assertIn("model (frontier).", body)
         self.assertIn("Why: you asked", body)
-        self.assertTrue(body.endswith("please summarise this\nand that"), body)
+        # Content of several lines is shown whole, every line behind the
+        # block's mark, so none of its lines can read as the body's own
+        # (test_no_value_forges_a_line_on_a_one_text_card).
+        self.assertTrue(body.endswith("│ please summarise this\n│ and that"), body)
         self.assertIn("send to frontier needs your review", notice)
         self.assertNotIn("〈U+", body + notice)
 

@@ -34,7 +34,7 @@ from typing import Callable
 # Reuse review_modal's session-active probe so the two consent surfaces behave
 # identically about when a GUI modal is reachable vs the console path.
 from intergen import consent_dialog, consent_dialog_proto, eval_consent
-from intergen.consent_dialog_sanitize import sanitize_for_display
+from intergen.consent_dialog_sanitize import sanitize_as_block, sanitize_on_one_line
 from intergen.review_modal import _session_active
 
 logger = logging.getLogger(__name__)
@@ -133,8 +133,18 @@ def _format_body(content: str, provider: str, reason: str) -> str:
     reason, is shown as its 〈U+XXXX〉 badge, so the eye reads every character
     that leaves. Only the rendering changes: what is sent is the caller's
     content, untouched.
+
+    The body is ONE text, so a line break inside a field would start a line
+    of the body's own: a payload, a provider or a reason ending in a line
+    break and "Why:" put a second reason on the dialog. The provider and the
+    reason show their line breaks as the 〈U+000A〉 badge
+    (consent_dialog_sanitize.sanitize_on_one_line); the outbound content, a
+    block under its own heading, shows a value of several lines with every
+    line behind the block's mark (consent_dialog_sanitize.sanitize_as_block),
+    so every line of it is still shown and none can read as the body's own.
+    A value of one line reads as before.
     """
-    shown = sanitize_for_display
+    shown = sanitize_on_one_line
     lines = [
         f"InterGen wants to send the content below to your configured frontier "
         f"model ({shown(str(provider))}).",
@@ -145,7 +155,7 @@ def _format_body(content: str, provider: str, reason: str) -> str:
     if reason:
         lines += [f"Why: {shown(str(reason))}"]
     lines += ["", "──────── Outbound content (exactly what will be sent) ────────", "",
-              shown(content)]
+              sanitize_as_block(content)]
     return "\n".join(lines)
 
 
@@ -264,7 +274,7 @@ def _prompt_consent_libnotify(provider: str) -> bool:
     """
     notify_send = shutil.which("notify-send")
     if notify_send is not None:
-        shown_provider = sanitize_for_display(str(provider))
+        shown_provider = sanitize_on_one_line(str(provider))
         try:
             consent_dialog.run_bounded(
                 [

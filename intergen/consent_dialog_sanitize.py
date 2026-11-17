@@ -75,6 +75,38 @@ def sanitize_for_display(text: str) -> str:
     return sanitize_with_ranges(text)[0]
 
 
+#: How a line break is shown inside a value that sits on its label's own line
+#: in a card rendered as ONE text (sanitize_on_one_line).
+LINE_BREAK_BADGE = "〈U+000A〉"
+#: The mark each line of a value of several lines is shown behind in a card
+#: rendered as ONE text (sanitize_as_block).
+BLOCK_GUTTER = "│ "
+
+
+def sanitize_on_one_line(text: str) -> str:
+    """The display text of a value shown on its label's own line in a card
+    rendered as ONE text: the zenity and notify-send review bodies, the zenity
+    send body and the console card. It is sanitize_for_display's text with the
+    line break, which that function keeps for the payload views, shown as its
+    〈U+000A〉 badge as well: the value cannot begin a line of its own, so it
+    cannot put a line on the card that reads as another field's label."""
+    return sanitize_for_display(text).replace("\n", LINE_BREAK_BADGE)
+
+
+def sanitize_as_block(text: str, indent: str = "") -> str:
+    """The display text of a value shown as a block under its own heading in a
+    card rendered as ONE text: the review card's excerpt and reasoning, and the
+    send body's outbound content. A value of one line is shown as before, after
+    ``indent``. A value of several lines keeps its line breaks, so a long
+    payload stays readable, and every one of its lines, the first included, is
+    shown after ``indent`` behind BLOCK_GUTTER: none of them can read as one of
+    the card's own lines."""
+    lines = sanitize_for_display(text).split("\n")
+    if len(lines) == 1:
+        return f"{indent}{lines[0]}"
+    return "\n".join(f"{indent}{BLOCK_GUTTER}{line}" for line in lines)
+
+
 # Provenance → badge CSS class. The review gate fires precisely when provenance is
 # NOT clean, so the badge must signal the REAL trust level, never a blanket green.
 _PROVENANCE_BADGE = {

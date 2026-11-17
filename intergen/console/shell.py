@@ -52,7 +52,7 @@ from rich.markdown import Markdown
 from rich.markup import escape
 
 from intergen.console.client import ConsoleClient
-from intergen.consent_dialog_sanitize import sanitize_for_display
+from intergen.consent_dialog_sanitize import sanitize_for_display, sanitize_on_one_line
 
 logger = logging.getLogger(__name__)
 
@@ -787,8 +787,10 @@ class ConsoleShell:
             # branded dialog applies (consent_dialog_sanitize.sanitize_for_display):
             # a character that reorders, hides or does not print is shown as its
             # 〈U+XXXX〉 badge. The pane parses ANSI escapes, so an escape left
-            # in a field would be read as one rather than shown.
-            shown = sanitize_for_display
+            # in a field would be read as one rather than shown. The card is one
+            # text, so a line break in a field would start a line of the card's
+            # own: each field shows it as its 〈U+000A〉 badge (sanitize_on_one_line).
+            shown = sanitize_on_one_line
             tool = shown(str(msg.get("tool_name", "?")))
             blocked = shown(str(msg.get("blocked_by", "")))
             governance = msg.get("governance_check")

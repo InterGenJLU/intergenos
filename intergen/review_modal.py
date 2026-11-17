@@ -62,7 +62,8 @@ import time
 from typing import Callable
 
 from intergen import consent_dialog
-from intergen.consent_dialog_sanitize import sanitize_for_display, tier_effect_sentence
+from intergen.consent_dialog_sanitize import (sanitize_as_block, sanitize_on_one_line,
+                                              tier_effect_sentence)
 from intergen.interfaces.provenance import DispatchDecision
 from intergen.interfaces.types import ToolCall
 from intergen.tool_registry import (REVIEW_ENDED, REVIEW_FAILED, REVIEW_TIMED_OUT,
@@ -234,8 +235,18 @@ def _format_modal_body(
     eye reads every character of what is sent. The zenity body and the
     notify-send body are both this text. Only the rendering changes: the call
     itself, and so what runs on an approval, is untouched.
+
+    The card is ONE text, so a line break inside a field would start a line
+    of the card's own: a path ending in a line break and "Gate reason:" put a
+    gate reason on the card that the gate never gave. A field on its label's
+    line shows its line break as its 〈U+000A〉 badge
+    (consent_dialog_sanitize.sanitize_on_one_line); the excerpt and the
+    reasoning, each a block under its own heading, show a value of several
+    lines with every line behind the block's mark
+    (consent_dialog_sanitize.sanitize_as_block). A value of one line reads as
+    before.
     """
-    shown = sanitize_for_display
+    shown = sanitize_on_one_line
     act = describe_call(call)
     lines = [f"Tool:        {shown(str(call.name))}"]
     if act.what:
@@ -262,14 +273,14 @@ def _format_modal_body(
             snippet = snippet[:400] + "..."
         lines.append("")
         lines.append("Excerpt that triggered this action:")
-        lines.append(f"  {shown(snippet)}")
+        lines.append(sanitize_as_block(snippet, indent="  "))
     if reasoning:
         snippet = reasoning.strip()
         if len(snippet) > 400:
             snippet = snippet[:400] + "..."
         lines.append("")
         lines.append("LLM reasoning:")
-        lines.append(f"  {shown(snippet)}")
+        lines.append(sanitize_as_block(snippet, indent="  "))
     return "\n".join(lines)
 
 
