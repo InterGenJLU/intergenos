@@ -5,6 +5,8 @@
 import os
 import socket
 import subprocess
+import sys
+import textwrap
 import threading
 import time
 from unittest import mock
@@ -100,12 +102,29 @@ def test_connecting_to_an_unresponsive_bus_has_the_same_deadline(monkeypatch):
             worker.start()
             monkeypatch.setenv('DBUS_SESSION_BUS_ADDRESS', 'unix:path=' + address)
             try:
-                started = time.monotonic()
-                with pytest.raises(portal.GLib.Error):
-                    ts._session_bus(started + 0.2)
-                elapsed = time.monotonic() - started
+                # Gio caches a shared connection in each process. Use a fresh
+                # interpreter so an earlier case cannot supply that connection.
+                code = textwrap.dedent("""\
+                    import time
+                    from gi.repository import GLib
+                    from intergen.tools import take_screenshot as ts
+
+                    started = time.monotonic()
+                    try:
+                        ts._session_bus(started + 0.2)
+                    except GLib.Error:
+                        elapsed = time.monotonic() - started
+                        assert elapsed < 0.5, elapsed
+                    else:
+                        raise AssertionError('the unresponsive bus connected')
+                """)
+                environment = dict(os.environ)
+                environment['PYTHONPATH'] = str(Path(ts.__file__).resolve().parents[2])
+                result = subprocess.run(
+                    [sys.executable, '-c', code], env=environment,
+                    capture_output=True, text=True, timeout=5)
+                assert result.returncode == 0, result.stdout + result.stderr
                 assert ready.is_set()
-                assert elapsed < 0.5, elapsed
             finally:
                 release.set()
                 worker.join(3)
