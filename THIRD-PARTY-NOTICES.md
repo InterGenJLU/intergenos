@@ -4363,7 +4363,7 @@ Cloud storage integration library
 
 - License: `LGPL-3.0-or-later`
 
-### libcupsfilters (2.1.1)
+### libcupsfilters (2.1.2)
 
 CUPS filters library
 
