@@ -64,6 +64,9 @@ patches:
   # The project's own change; no upstream commit holds it: a finishing template or a print-content-optimize, print-rendering-intent or print-scaling value from a discovered printer is kept only when it is a keyword, so it never carries a line break or a double quote into a cluster's constraint lines.
   - file: cups-browsed-2.1.1-ppd-line-guards.patch
     sha256: 21050ab9242c01a33cf30cb63b1d7d4a11594723393e338a4efc9b7480cf1b79
+  # The project's own change; no upstream commit holds it: the default page size name is held and copied within IPP_MAX_NAME bytes, a notification whose printer name does not fit the handler's buffer is ignored, and three page size copies are bounded by their destination.
+  - file: cups-browsed-2.1.1-name-copy-bounds.patch
+    sha256: 285163a70d7cd2c03e447552b1652062540a1ccd47e91e79c0c5ff1a42bd6812
 dependencies:
   build:
   - cups

@@ -1,0 +1,125 @@
+Subject: cups-browsed: bound the copies of page size and printer names
+
+The project's own change; no upstream commit holds it.
+
+Defect: get_cluster_default_attributes() copied the cluster's default
+page size name with strcpy() into a 32-byte buffer that both of its
+callers allocate, while cfGenerateSizes() writes that name under
+IPP_MAX_NAME; a borderless default such as "<w>x<l>mm.Borderless" needs
+37 bytes. on_printer_state_changed() copied the printer name it reads
+from a notification's text into a 2048-byte stack buffer with strncpy(),
+bounded only by the length of the text, and it takes that text from any
+connection on the system bus. Three copies of a page size name, in
+get_pagesize(), get_cluster_sizes() and generate_cluster_conflicts(),
+used strcpy() into 128-byte buffers; their source is a 128-byte array
+that the library terminates, so they fit, but the copy itself did not
+say so.
+
+Change: the default page size name is held in IPP_MAX_NAME bytes at
+every step and copied with snprintf(); a notification whose printer name
+does not fit the handler's buffer is ignored and logged by its length,
+never by its bytes; the three page size copies are bounded by their
+destination.
+
+--- a/daemon/cups-browsed.c
++++ b/daemon/cups-browsed.c
+@@ -1965,7 +1965,7 @@
+   for (size = (cups_size_t *)cupsArrayFirst(sizes); size;
+        size = (cups_size_t *)cupsArrayNext(sizes))
+   {
+-    strcpy(ppdsizename, size->media);
++    snprintf(ppdsizename, 128, "%s", size->media);
+     if ((ptr = strchr(ppdsizename, ' ')) != NULL)
+       *ptr = '\0';
+     cupsArrayAdd(page_media, ppdsizename);
+@@ -2710,7 +2710,7 @@
+       {
+ 	if (!cupsArrayFind(cluster_sizes, size))
+ 	{
+-	  strcpy(pagesize, size->media);
++	  snprintf(pagesize, sizeof(pagesize), "%s", size->media);
+ 	  if ((first_space = strchr(pagesize, ' ')) != NULL)
+ 	    *first_space = '\0';
+ 	  if (!cupsArrayFind(sizes_ppdname, pagesize))
+@@ -2780,7 +2780,7 @@
+       for (size = (cups_size_t *)cupsArrayFirst(sizes); size;
+ 	   size = (cups_size_t *)cupsArrayNext(sizes))
+       {
+-        strcpy(ppdsizename, size->media);
++        snprintf(ppdsizename, 128, "%s", size->media);
+         if ((temp = strchr(ppdsizename, ' ')) != NULL)
+           *temp = '\0';
+         cupsArrayAdd(pagesizes, ppdsizename);
+@@ -2965,7 +2965,7 @@
+ static void
+ get_cluster_default_attributes(ipp_t** merged_attributes,
+ 			       char* cluster_name,
+-			       char* default_pagesize,
++			       char* default_pagesize, // O - IPP_MAX_NAME bytes
+ 			       const char **default_color)
+ {
+   int                     max_pages_per_min = 0, pages_per_min;
+@@ -2980,7 +2980,7 @@
+   const char              *keyword;
+   cf_res_t                *res;
+   int                     xres, yres;
+-  char                    ppdname[41];
++  char                    ppdname[IPP_MAX_NAME];
+ 
+   // The printer with the maximum Throughtput(pages_per_min) is selected as 
+   // the default printer
+@@ -3031,7 +3031,7 @@
+ 		  NULL, NULL, NULL, NULL, NULL, NULL,
+ 		  NULL, NULL, NULL, NULL, NULL, NULL,
+ 		  ppdname, NULL);
+-  strcpy(default_pagesize, ppdname);
++  snprintf(default_pagesize, IPP_MAX_NAME, "%s", ppdname);
+   debug_printf("Default PageSize : %s\n", default_pagesize);
+ 
+   // Generating the default media-col for the cluster
+@@ -5502,6 +5502,13 @@
+   {
+     // Default printer has changed, we are triggered by the new default
+     // printer
++    if ((size_t)(ptr - text) >= sizeof(buf))
++    {
++      // No printer name is this long; a text that names one is ignored
++      debug_printf("[CUPS Notification] A default printer change naming %ld bytes ignored.\n",
++		   (long)(ptr - text));
++      return;
++    }
+     strncpy(buf, text, ptr - text);
+     buf[ptr - text] = '\0';
+     debug_printf("[CUPS Notification] Default printer changed from %s to %s.\n",
+@@ -5548,6 +5555,13 @@
+   {
+     // Default printer has changed, we are triggered by the former default
+     // printer
++    if ((size_t)(ptr - text) >= sizeof(buf))
++    {
++      // No printer name is this long; a text that names one is ignored
++      debug_printf("[CUPS Notification] A former default printer naming %ld bytes ignored.\n",
++		   (long)(ptr - text));
++      return;
++    }
+     strncpy(buf, text, ptr - text);
+     buf[ptr - text] = '\0';
+     debug_printf("[CUPS Notification] %s not default printer any more.\n", buf);
+@@ -7606,7 +7620,7 @@
+ 	    duplex = 1;
+         }
+       }
+-      default_pagesize = (char *)malloc(sizeof(char)*32);
++      default_pagesize = (char *)malloc(IPP_MAX_NAME);
+       debug_printf("Generated Merged Attributes for local queue %s\n",
+ 		   p->queue_name);
+       conflicts = generate_cluster_conflicts(p->queue_name,
+@@ -7800,7 +7814,7 @@
+ 	      duplex = 1;
+ 	  }
+ 	}
+-	default_pagesize = (char *)malloc(sizeof(char)*32);
++	default_pagesize = (char *)malloc(IPP_MAX_NAME);
+ 	debug_printf("Generated Merged Attributes for local queue %s\n",
+ 		     p->queue_name);
+ 	conflicts = generate_cluster_conflicts(p->queue_name,
