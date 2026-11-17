@@ -140,6 +140,25 @@ class EgressScanTests(_ExternalToolMixin, unittest.TestCase):
         self.assertNotIn("looks like a token", seen["reason"])
         self.assertEqual(self._handler_calls, [])
 
+    def test_the_cards_reason_is_the_holds_and_the_scans_never_execute(self):
+        # The scan reads only what the model derived, and the matrix holds a
+        # derived call that leaves the machine: the card states the matrix's
+        # hold and then the scan's note, and never a cell that names execute.
+        scanner = StubScanner(egress=ScanDisposition.FLAG, reason="looks like a token")
+        reg = self._registry(ScannerPolicy(local_rules=scanner))
+        seen = {}
+
+        def cb(call, decision):
+            seen["reason"] = decision.reason
+            return "deny"
+
+        reg.execute(self._mcp_call(Provenance.USER_IMPLIED), review_callback=cb)
+        hold, _, scan = seen["reason"].partition(" | ")
+        self.assertTrue(hold.startswith("Behavior matrix: network_egress + user_implied requires user review"),
+                        seen["reason"])
+        self.assertTrue(scan.startswith("Sentinel egress scan flagged outbound content: "), seen["reason"])
+        self.assertNotIn("= execute", seen["reason"])
+
     def test_egress_flag_modal_allow_executes(self):
         scanner = StubScanner(egress=ScanDisposition.FLAG)
         reg = self._registry(ScannerPolicy(local_rules=scanner))

@@ -1364,6 +1364,55 @@ NETWORK_EGRESS_HELD = (
     "Held: the call sends a request off this machine, and the person had not "
     "asked for it directly with nothing from outside read in the conversation")
 
+#: What a held act's card says holds it when the behavior matrix would run it
+#: ("= execute") and another rule holds it: that rule, never the matrix's cell
+#: (2026-11-17). A privileged act waits for the person's approval and then for
+#: the administrator password.
+HELD_AS_ADMINISTRATOR = (
+    "Held: this action runs as administrator, so it waits for your approval, "
+    "and then the system asks for your password.")
+#: A held act that runs in the person's own process (_classify_risk_tier:
+#: held_in_person), by tool.
+HELD_IN_PERSON = {
+    "run_command": (
+        "Held: a command that can start a program or change your own files, "
+        "repositories or processes runs only after you see it, and runs as you."),
+    "write_file": (
+        "Held: a change to a file in your own home is made only after you see "
+        "it, and is made as you."),
+    "manage_services": (
+        "Held: a change to your own services is made only after you see it, "
+        "and is made as you."),
+}
+HELD_IN_PERSON_ANY = (
+    "Held: this action changes something in your own account, so it runs "
+    "only after you see it, and runs as you.")
+
+
+def _held_reason(decision: DispatchDecision, tool_name: str, *, privileged: bool,
+                 held_in_person: bool, egress_flag_reason: str | None) -> str:
+    """The reason a held act's card states: the rule that holds it.
+
+    When the matrix holds the act, its own reason stands. When the matrix
+    would run it ("Behavior matrix: ... = execute.") and the act is held
+    anyway, by the privileged review, by the rule that holds an act run in
+    the person's own process, or by the egress scan, the card states that
+    rule and never the matrix's cell, which named execute on a card that
+    holds. An egress scan's note is added after the hold it joins, as one
+    card lists both reasons (one allow, one deny)."""
+    if decision.action != "execute":
+        held = decision.reason
+    elif privileged:
+        held = HELD_AS_ADMINISTRATOR
+    elif held_in_person:
+        held = HELD_IN_PERSON.get(tool_name, HELD_IN_PERSON_ANY)
+    else:
+        held = ""
+    if egress_flag_reason is None:
+        return held
+    scan_note = f"Sentinel egress scan flagged outbound content: {egress_flag_reason}"
+    return f"{held} | {scan_note}" if held else scan_note
+
 
 def _held_summary(decision: DispatchDecision, summary: str) -> str:
     """A held call's audit summary, led by the class it was held for when
@@ -2337,6 +2386,16 @@ class ToolRegistry:
             or egress_flag_reason is not None
         )
         if must_review:
+            # The card, and the result told when no card can be shown, state
+            # the rule that holds the act (_held_reason), never the matrix's
+            # cell when the matrix would run it. Decision #1 — ONE
+            # consolidated modal: when the gate AND the egress scan both want
+            # sign-off on the same call, the human sees a single prompt listing
+            # both reasons, one allow/deny; default-deny is preserved by the
+            # modal. The decision the audit records is the gate's own.
+            review_decision = replace(decision, reason=_held_reason(
+                decision, tool_name, privileged=privileged, held_in_person=held_in_person,
+                egress_flag_reason=egress_flag_reason))
             if review_callback is None:
                 # Per RFC §7.2: no review UI implies implicit refusal rather
                 # than silent execute. The gate's job is intent verification;
@@ -2358,7 +2417,7 @@ class ToolRegistry:
                     name=tool_name,
                     content=(
                         "Tool call held for user review but no review UI is "
-                        f"available in this context. Reason: {decision.reason}"
+                        f"available in this context. Reason: {review_decision.reason}"
                     ),
                     success=False,
                     executed=False,
@@ -2366,18 +2425,6 @@ class ToolRegistry:
                     effective_provenance=decision.effective_provenance.value,
                 )
 
-            # Decision #1 — ONE consolidated modal: when the gate AND the egress
-            # scan both want sign-off on the same call, the human sees a single
-            # prompt listing both reasons, one allow/deny. Fold the scan reason
-            # into the decision the modal renders (its reason field is what
-            # review_modal surfaces); default-deny is preserved by the modal.
-            review_decision = decision
-            if egress_flag_reason is not None:
-                scan_note = f"Sentinel egress scan flagged outbound content: {egress_flag_reason}"
-                review_decision = replace(
-                    decision,
-                    reason=(f"{decision.reason} | {scan_note}" if decision.reason else scan_note),
-                )
             # The review surface lives outside the registry and can fail. A
             # callback that raised decided nothing: nothing runs, the record
             # says the review failed and keeps the exception, and no one is
