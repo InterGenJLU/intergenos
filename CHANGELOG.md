@@ -29,6 +29,7 @@ landed is in the repository README, not here.
 - Apply the upstream libmtp date-property compatibility patch for devices that report integer timestamps.
 - Apply the upstream libmtp bounds checks so object, property and camera event data from a device is not read past its end.
 - Apply the upstream libmtp Sony property-description length test, and bound every write of the EOS focus-info text to its buffer, so a device's data is not read past its end or written past the buffer.
+- Bound libmtp's writes of device-supplied names and sizes to their buffers, and its reads of a device's replies to their length: the USB packet reader, the playlist path builder, the unique file name, the abstract list name, and the Nikon, Sony and CHDK reply parsers.
 - Update htop to 3.5.3 with the upstream advisory fixes.
 - Update soupsieve to 4.1.1 with the upstream advisory fixes.
 - Update c-ares to 1.34.9 with the upstream advisory fixes.
