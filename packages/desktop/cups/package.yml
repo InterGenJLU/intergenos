@@ -156,6 +156,9 @@ patches:
 # Project patch, not an upstream commit: ppd job attribute lists.
 - file: cups-2.4.20-ppd-job-attribute-lists-1.patch
   sha256: d575a38fe6bfe9e6cc52bebbfe93c1e72d529aa19fb4d2765fee757d249bd08b
+# Project patch, not an upstream commit: lpd control file values.
+- file: cups-2.4.20-lpd-control-file-values-1.patch
+  sha256: 146631f40f07cefc122e036d41bcba9dfc491ac3e503972ea569fd2ff1e0b720
 dependencies:
   build:
   - openssl
