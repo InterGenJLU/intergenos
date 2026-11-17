@@ -1,0 +1,31 @@
+From 0875783d30dc7cb7da81da0bddec9db60217a033 Mon Sep 17 00:00:00 2001
+From: Aayush Kumar <166936037+AayushKumar26@users.noreply.github.com>
+Date: Sat, 8 Aug 2026 02:46:22 +0530
+Subject: [PATCH] Reject wrong-tag cluster-merge attributes (OCU-01-012) (#66)
+
+* Reject wrong cluster-merge attributes (OCU-01-012)
+
+add_tagzero_attributes() looked up five capability attributes with
+IPP_TAG_ZERO and passed ippGetString() results into a CUPS array and
+later applied strlen() during merged-attribute construction. A wrong
+attribute value from a remote printer yielded NULL and crashed.
+Skipping NULL results before adding them to the list.
+
+Fixes #65
+---
+ daemon/cups-browsed.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/daemon/cups-browsed.c b/daemon/cups-browsed.c
+index 4c4ff44b..e860c1d4 100644
+--- a/daemon/cups-browsed.c
++++ b/daemon/cups-browsed.c
+@@ -1278,6 +1278,8 @@ add_tagzero_attributes(char* cluster_name,
+ 	{
+ 	  // Pick next format from attribute
+ 	  str = ippGetString(attr, i, NULL);
++	  if (str == NULL)
++	    continue;
+ 	  // Add format to list, skip duplicates
+ 	  if (!cupsArrayFind(list, (void *)str))
+ 	  {

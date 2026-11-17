@@ -37,6 +37,9 @@ patches:
   # Upstream 562ddc14e4a8e5efdc05a86191e7a76a9aa707a4; https://github.com/OpenPrinting/cups-browsed/commit/562ddc14e4a8e5efdc05a86191e7a76a9aa707a4.patch
   - file: cups-browsed-2.1.1-562ddc14e4a8.patch
     sha256: 06b2a8b2592a1f099425bf1d04d89c6c62a5166aa9f8a9c1d1f99ac4e8d3acd8
+  # Upstream 0875783d30dc7cb7da81da0bddec9db60217a033; https://github.com/OpenPrinting/cups-browsed/commit/0875783d30dc7cb7da81da0bddec9db60217a033.patch
+  - file: cups-browsed-2.1.1-0875783d30dc.patch
+    sha256: 878808b59b792097b9235478a7bc6a82a9ad2351524e654e30430e8c9d771efc
 dependencies:
   build:
   - cups
