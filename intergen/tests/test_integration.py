@@ -545,8 +545,37 @@ class TestDBusDaemon(unittest.TestCase):
 
 
 @requires_provisioned_stack
+@pytest.mark.reaches_the_session_bus
 class TestCLI(unittest.TestCase):
     """Test CLI commands work."""
+
+    # The status and tier commands ask the assistant over the session bus. They
+    # ask a bus of this class's own, which can activate nothing, where the
+    # TREE's daemon holds the assistant's name; never the bus the run was
+    # handed, where the installed daemon answered, or was started by the call.
+    # See intergen/tests/private_session_bus.py and
+    # intergen/tests/the_trees_daemon_on_its_bus.py.
+    @classmethod
+    def setUpClass(cls):
+        from unittest import mock
+        from intergen.tests import private_session_bus
+        from intergen.tests.the_trees_daemon_on_its_bus import TheTreesDaemon
+
+        cls._bus = private_session_bus.PrivateSessionBus()
+        try:
+            cls._daemon = TheTreesDaemon(cls._bus)
+        except BaseException:
+            cls._bus.close()
+            raise
+        cls._address = mock.patch.dict(
+            os.environ, {"DBUS_SESSION_BUS_ADDRESS": cls._bus.address})
+        cls._address.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._address.stop()
+        cls._daemon.close()
+        cls._bus.close()
 
     def test_status(self):
         import subprocess
