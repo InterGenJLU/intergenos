@@ -50,6 +50,7 @@ configure() {
         --prefix=/usr             \
         --libdir=/usr/lib         \
         --buildtype=release       \
+        -D bpf-framework=disabled \
         -D default-dnssec=no      \
         -D ntp-servers='0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org 3.pool.ntp.org' \
         -D firstboot=false        \

@@ -86,6 +86,7 @@ landed is in the repository README, not here.
 
 ### Changed
 
+- Preserve the disabled BPF framework selection explicitly in all three systemd recipes.
 - Make the FreeRDP SDL3 native Wayland helpers honor WITH_WAYLAND=OFF while retaining the SDL3 client.
 - Keep the shipped libgphoto2 JPEG selection by setting --without-jpeg explicitly.
 - Remove the Xwayland configure step that matched no top-level manual-page declaration; keep the manual page in the package.

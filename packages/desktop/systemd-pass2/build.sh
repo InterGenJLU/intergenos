@@ -48,6 +48,7 @@ configure() {
         --prefix=/usr                       \
         --libdir=/usr/lib                   \
         --buildtype=release                 \
+        -D bpf-framework=disabled           \
         -D default-dnssec=allow-downgrade   \
         -D firstboot=false                  \
         -D install-tests=false              \

@@ -27,6 +27,7 @@ configure() {
           --prefix=/usr                                               \
           --libdir=/usr/lib32                                         \
           --buildtype=release                                         \
+          -Dbpf-framework=disabled                                    \
           -Dmode=release                                              \
           -Defi=false                                                 \
           -Dbootloader=disabled                                       \
