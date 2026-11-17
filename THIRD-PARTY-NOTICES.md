@@ -3709,7 +3709,7 @@ ICE authority file utility
 
 - License: `MIT`
 
-### imagemagick (7.1.2-35)
+### imagemagick (7.1.2-36)
 
 Image processing and conversion suite
 

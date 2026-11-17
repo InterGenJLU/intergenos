@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# ImageMagick 7.1.2-35 — Image processing and conversion suite
+# ImageMagick 7.1.2-36 — Image processing and conversion suite
 # BLFS 13.0
 
 configure() {
