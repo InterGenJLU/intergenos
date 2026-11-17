@@ -1,0 +1,26 @@
+Upstream-Commit: 0beeb4e78730ab11e975d19eaf6bb53679ec6086
+Upstream-URL: https://github.com/OpenPrinting/cups/commit/0beeb4e78730ab11e975d19eaf6bb53679ec6086
+Scope: Product hunks are unchanged; only the CHANGES.md hunk is omitted.
+
+diff --git a/cups/dest.c b/cups/dest.c
+index 676470e70..83a2521e8 100644
+--- a/cups/dest.c
++++ b/cups/dest.c
+@@ -1449,6 +1449,17 @@ _cupsGetDests(http_t       *http,	/* I  - Connection to server or
+ 
+   if ((response = cupsDoRequest(http, request, "/")) != NULL)
+   {
++   /*
++    * Make sure the server is OK...
++    */
++
++    if (!ippValidateAttributes(response))
++    {
++      // No, don't try to use any of its response...
++      ippDelete(response);
++      return (num_dests);
++    }
++
+     for (attr = response->attrs; attr != NULL; attr = attr->next)
+     {
+      /*
