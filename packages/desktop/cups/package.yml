@@ -150,6 +150,9 @@ patches:
 # Project patch, not an upstream commit: snmp string writers.
 - file: cups-2.4.20-snmp-string-writers-1.patch
   sha256: 100512ef51763ebf664c2667dbe2e0fe922104dbdbb4ff5195a8f69840057ff6
+# Project patch, not an upstream commit: credential name control bytes.
+- file: cups-2.4.20-credential-name-control-bytes-1.patch
+  sha256: af8a677710a93551c243c2498ad59cc1ee96b69c30409a6ac1b8dad1596fc911
 dependencies:
   build:
   - openssl
