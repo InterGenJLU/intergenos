@@ -543,6 +543,8 @@ print(json.dumps({"address": os.environ.get("DBUS_SESSION_BUS_ADDRESS"), "floor"
                   "system_unavailable": getattr(psb, "SYSTEM_UNAVAILABLE", None),
                   "runner_runtime": getattr(psb, "RUNNER_RUNTIME", None),
                   "entry_proof": getattr(psb, "ENTRY_PROOF", None),
+                  "refuses_manager": (psb.refuses(["systemctl", "--user", "is-system-running"])
+                                      if hasattr(psb, "refuses") else "no such rule"),
                   "runtime_refusal": (psb.runtime_directory_refusal(os.environ.get("XDG_RUNTIME_DIR"))
                                       if hasattr(psb, "runtime_directory_refusal") else "no such rule")}))
 """
@@ -612,6 +614,8 @@ def test_the_installed_tier_keeps_the_runners_bus():
     assert reading["address"] == "unix:path=/tmp/igos-runners-bus"
     assert reading["system"] == "unix:path=/tmp/igos-runners-system-bus"
     assert reading["floor"] is None and "INTERGENOS_INSTALLED_GATES=1" in reading["stood_aside"]
+    # A floor that stands aside refuses nothing, so a probe there asks the manager.
+    assert reading["refuses_manager"] is None, reading["refuses_manager"]
     assert (reading["display"], reading["wayland"]) == (":0", "wayland-0")
 
 
@@ -731,3 +735,12 @@ def test_the_runner_piece_hands_a_gnupg_home_of_its_own_and_ends_its_agent(tmp_p
     finally:
         for each in {home, str(callers)} - {""}:
             _end_by_hand(each)
+
+
+def test_a_probe_of_the_persons_manager_is_answered_by_the_floor_without_a_start():
+    # The probe the tool-process cases ask before a real start: under the
+    # floor the answer is no, and no manager client is started to give it.
+    from intergen.tests import tool_process_fixture
+    reason = _module().refuses(["systemctl", "--user", "is-system-running"])
+    assert reason is not None and "user manager" in reason, reason
+    assert tool_process_fixture.user_manager_answers() is False

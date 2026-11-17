@@ -578,6 +578,16 @@ def start_refusal(argv, env=None) -> str | None:
     return None
 
 
+def refuses(argv, env=None) -> str | None:
+    """Why this run's floor refuses starting ``argv``, or None: start_refusal's
+    reason once the floor is established, and None when it stands aside or was
+    not established, where it refuses nothing. A probe asks here first, so a
+    question for the person's session is answered without a start."""
+    if STOOD_ASIDE or not _ESTABLISHED:
+        return None
+    return start_refusal(argv, os.environ if env is None else env)
+
+
 def connect_refusal(address) -> str | None:
     """Why this process connecting to ``address`` would reach the person's
     session or the machine's system bus, or None: the account's session bus, the

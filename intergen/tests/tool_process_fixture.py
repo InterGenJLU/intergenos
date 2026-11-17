@@ -27,17 +27,26 @@ from unittest import mock
 from intergen import dispatch_token as dt
 
 NO_USER_MANAGER = (
-    "no systemd user manager answers in this session, so a tool's process "
-    "cannot be started behind its boundary here"
+    "no systemd user manager answers in this session (under the suite's floor "
+    "the person's is refused, never asked), so a tool's process cannot be "
+    "started behind its boundary here"
 )
 
 
 def user_manager_answers() -> bool:
-    """Whether this session's systemd user manager answers at all."""
+    """Whether this session's systemd user manager answers at all.
+
+    The suite's floor is asked first: it refuses a manager client given --user
+    (intergen/tests/private_session_bus.py), the person's user manager being no
+    run's to reach, so under the floor this answers False without a start.
+    """
+    from intergen.tests import private_session_bus
+    argv = ["systemctl", "--user", "is-system-running"]
+    if private_session_bus.refuses(argv) is not None:
+        return False
     try:
         completed = subprocess.run(
-            ["systemctl", "--user", "is-system-running"],
-            capture_output=True, text=True, timeout=10,
+            argv, capture_output=True, text=True, timeout=10,
             stdin=subprocess.DEVNULL, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return False
