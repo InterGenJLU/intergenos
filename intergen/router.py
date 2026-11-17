@@ -5641,6 +5641,13 @@ class ConversationRouter(RouterInterface):
     # route() hands it on with the turn's result (RouteResult.route_confidence),
     # which is where a frontend reads it.
     _last_semantic_score = _TurnNote(default=None)
+    # The direct answer's working notes for the attempt it is making: every
+    # fixed probe the attempt ran, and the verdict of each class that matched
+    # and declined (_try_direct_answer opens both, and the entry's act takes
+    # and clears them). Until an attempt opens them each reads None, as it
+    # reads between attempts.
+    _probe_runs = _TurnNote(default=None)
+    _direct_verdicts = _TurnNote(default=None)
 
     """Routes user input through a priority chain to produce a response."""
 

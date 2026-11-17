@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
@@ -607,3 +608,103 @@ class AModelCallsNotesAreTheCallsOwnTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+CLOCK_ASK = "what time is it"
+CLOCK_PROBE = "date '+%-I:%M %p %Z'"
+CLOCK_FAILED = "date: the clock could not be read"
+HOST_ASK = "what is my hostname"
+HOST_PRINTED = "standin-host"
+
+
+class TheDirectAnswersWorkingNotesAreItsConversationsOwnTests(unittest.TestCase):
+    """A direct answer keeps the probes its attempt ran, and the verdict of
+    each class that matched and declined, for as long as the attempt is made
+    (_try_direct_answer opens the record; the ladder's act takes and clears
+    it). They were plain attributes of the one router.
+
+    route() serves one turn at a time outside the model's own call, and no
+    model call lies inside an attempt, so two attempts are not made side by
+    side through route(). This cell makes them side by side directly, each
+    under its own conversation's binding and with no turn lock held, and
+    holds the two notes to the rule the other working notes follow: while one
+    conversation's attempt waits on its probe, another's whole attempt, taken
+    and cleared, leaves the first one's record as it was."""
+
+    def test_two_attempts_made_side_by_side_each_keep_their_own_working_notes(self):
+        router = _detached()
+        mine, theirs = router.new_conversation(), router.new_conversation()
+        in_probe, other_done = threading.Event(), threading.Event()
+        held, attempts, ran = {}, {}, []
+
+        def notes():
+            """The two notes as the conversation being served holds them: the
+            commands of the probes run, and the verdicts."""
+            runs = getattr(router, "_probe_runs", None)
+            verdicts = getattr(router, "_direct_verdicts", None)
+            return (None if runs is None else [call.arguments["command"] for call, _result in runs],
+                    None if verdicts is None else [dict(verdict) for verdict in verdicts])
+
+        def execute(call, **_):
+            ran.append((threading.current_thread().name, call.arguments["command"]))
+            if call.arguments["command"] == CLOCK_PROBE:
+                # The first conversation's probe: it is still running while the
+                # other's whole attempt is made, and it fails with something
+                # to say.
+                in_probe.set()
+                other_done.wait(WAIT)
+                held["mine"] = notes()
+                return ToolResult(call_id=call.call_id or "c1", name=call.name,
+                                  success=False, executed=True, content=CLOCK_FAILED)
+            held["theirs"] = notes()
+            return ToolResult(call_id=call.call_id or "c2", name=call.name,
+                              success=True, executed=True, content=HOST_PRINTED)
+
+        router._tools.execute = execute
+
+        def attempt(text):
+            """One attempt, then what the ladder's act does with its record:
+            taken, and cleared."""
+            answer = router._try_direct_answer(text, text, time.monotonic())
+            record = notes()
+            router._probe_runs = router._direct_verdicts = None
+            return answer, record
+
+        def first():
+            with router.bind_conversation(mine):
+                attempts["mine"] = attempt(CLOCK_ASK)
+
+        worker = threading.Thread(target=first, name="the first conversation")
+        worker.start()
+        self.assertTrue(in_probe.wait(WAIT), ran)
+        with router.bind_conversation(theirs):
+            attempts["theirs"] = attempt(HOST_ASK)
+        other_done.set()
+        worker.join(WAIT)
+        self.assertFalse(worker.is_alive(), ran)
+        answer, record = attempts["mine"]
+        # The first conversation's probe ran and failed: its own words are
+        # the answer, read from its own record.
+        self.assertIsNotNone(answer, "the first attempt lost the probe it was waiting on")
+        self.assertIn(CLOCK_FAILED, answer.text)
+        self.assertEqual([call.arguments["command"] for call in answer.tool_calls], [CLOCK_PROBE])
+        self.assertEqual(record, ([CLOCK_PROBE], []))
+        # Each record was open and empty at its own probe: the first one's
+        # still, after the other's whole attempt.
+        self.assertEqual(held, {"mine": ([], []), "theirs": ([], [])}, ran)
+        other, others_record = attempts["theirs"]
+        self.assertIsNotNone(other)
+        self.assertIn(HOST_PRINTED, other.text)
+        self.assertEqual(others_record, (["hostname"], []))
+        for conversation in (mine, theirs):
+            with router.bind_conversation(conversation):
+                self.assertEqual(notes(), (None, None))
+
+    def test_a_record_no_attempt_has_opened_reads_as_none(self):
+        # The ladder's act takes the record after the attempt. Where the
+        # attempt opened none (the routing suite's walk goes on past an attempt
+        # that raised), the act reads None, as it reads between attempts.
+        router = _detached()
+        with router.bind_conversation(router.new_conversation()):
+            self.assertIsNone(router._probe_runs)
+            self.assertIsNone(router._direct_verdicts)
