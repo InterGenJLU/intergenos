@@ -186,6 +186,9 @@ patches:
 # Project patch, not an upstream commit: driverd stderr control bytes.
 - file: cups-2.4.20-driverd-stderr-control-bytes-1.patch
   sha256: 649ca57f87186928ac954150c2982fc661c616f18ade6616a79362fdaaea45fe
+# Project patch, not an upstream commit: event text control bytes.
+- file: cups-2.4.20-event-text-control-bytes-1.patch
+  sha256: fd2bdcc842c1e6fd671ff6a82603e0bbcc77dbd0eeec0aa75f517acbecc42e45
 dependencies:
   build:
   - openssl
