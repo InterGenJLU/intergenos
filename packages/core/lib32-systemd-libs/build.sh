@@ -28,6 +28,8 @@ configure() {
           --libdir=/usr/lib32                                         \
           --buildtype=release                                         \
           -Dbpf-framework=disabled                                    \
+          -Dfdisk=disabled \
+          -Dlibmount=disabled \
           -Dzlib=enabled \
           -Dnspawn=enabled \
           -Dpolkit=enabled \

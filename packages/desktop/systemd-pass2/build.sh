@@ -49,6 +49,8 @@ configure() {
         --libdir=/usr/lib                   \
         --buildtype=release                 \
         -D bpf-framework=disabled           \
+        -Dfdisk=enabled \
+        -Dlibmount=enabled \
         -Dacl=enabled \
         -Dblkid=enabled \
         -Dlibcryptsetup-plugins=enabled \
