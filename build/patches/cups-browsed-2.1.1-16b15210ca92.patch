@@ -1,0 +1,51 @@
+From 16b15210ca92893a7fa983295e3738c89ad13eb2 Mon Sep 17 00:00:00 2001
+From: Aayush Kumar <166936037+AayushKumar26@users.noreply.github.com>
+Date: Tue, 4 Aug 2026 03:50:11 +0530
+Subject: [PATCH] Reject wrong-tag media keywords in get_mediadata (OCU-01-010)
+ (#62)
+
+get_mediadata() looked up media-*-supported with IPP_TAG_ZERO and passed
+the ippGetString() result straight into pwg_ppdize_name(), so a wrong-tag
+attribute from a remote printer yielded NULL and crashed on toupper(*ipp).
+Require IPP_TAG_KEYWORD and skip NULL results. Also guard pwg_ppdize_name()
+against NULL/empty input to cover its other callers, matching
+ppdPwgPpdizeName() in libppd.
+
+Fixes #61
+---
+ daemon/cups-browsed.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/daemon/cups-browsed.c b/daemon/cups-browsed.c
+index 9947f65a..c05a00fe 100644
+--- a/daemon/cups-browsed.c
++++ b/daemon/cups-browsed.c
+@@ -1131,6 +1131,12 @@ pwg_ppdize_name(const char *ipp,      // I - IPP keyword
+   char  *ptr,       // Pointer into name buffer
+         *end;       // End of name buffer
+ 
++  if (ipp == NULL || *ipp == '\0')
++  {
++    *name = '\0';
++    return;
++  }
++
+   *name = (char)toupper(*ipp++);
+ 
+   for (ptr = name + 1, end = name + namesize - 1; *ipp && ptr < end;)
+@@ -2008,12 +2014,14 @@ get_mediadata(ipp_t *printer_attributes,
+ 				  (cups_afree_func_t)free)) == NULL)
+     return (NULL);
+   if ((attr = ippFindAttribute(printer_attributes, requested_option,
+-			       IPP_TAG_ZERO)) != NULL
++			       IPP_TAG_KEYWORD)) != NULL
+       && (count = ippGetCount(attr)) > 1)
+   {
+     for (i = 0, count = ippGetCount(attr); i < count; i ++)
+     {
+       keyword = ippGetString(attr, i, NULL);
++      if (keyword == NULL)
++	continue;
+       pwg_ppdize_name(keyword, ppdname, sizeof(ppdname));
+       cupsArrayAdd(media_data, ppdname);
+     }
