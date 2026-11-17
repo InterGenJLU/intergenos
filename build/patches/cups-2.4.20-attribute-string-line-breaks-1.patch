@@ -1,0 +1,92 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: ippAttributeString wrote a newline or carriage return inside a text or octetString value raw; both are now written as octal escapes. The ipp backend's debug lines for cups-version, document-format-supported, media-col-supported and print-scaling-supported printed the printer's values raw; they are now written through ippAttributeString.
+Scope: cups/ipp-support.c, backend/ipp.c
+
+--- a/cups/ipp-support.c
++++ b/cups/ipp-support.c
+@@ -778,6 +778,21 @@
+ 
+           for (ptr = val->string.text; *ptr; ptr ++)
+           {
++            if (*ptr == '\n' || *ptr == '\r')
++            {
++             /*
++              * A line break is written as its octal escape, never raw, so
++              * the value stays on one line...
++              */
++
++              if (buffer && bufptr < bufend)
++                bufptr += snprintf(bufptr, (size_t)(bufend - bufptr + 1), "\\%03o", *ptr & 255);
++              else
++                bufptr += snprintf(temp, sizeof(temp), "\\%03o", *ptr & 255);
++
++              continue;
++            }
++
+             if (*ptr == '\\' || *ptr == '\"' || *ptr == '[')
+             {
+               if (buffer && bufptr < bufend)
+@@ -821,7 +836,7 @@
+           for (ptr = val->unknown.data, end = ptr + val->unknown.length;
+                ptr < end; ptr ++)
+           {
+-            if (*ptr == '\\' || _cups_isspace(*ptr))
++            if (*ptr == '\\' || (_cups_isspace(*ptr) && *ptr != '\n' && *ptr != '\r'))
+             {
+               if (buffer && bufptr < bufend)
+                 *bufptr = '\\';
+--- a/backend/ipp.c
++++ b/backend/ipp.c
+@@ -218,6 +218,7 @@
+   int		port;			/* Port number (not used) */
+   char		uri[HTTP_MAX_URI];	/* Updated URI without user/pass */
+   char		print_job_name[256];	/* Update job-name for Print-Job */
++  char		attrstr[2048];		/* A printer's value as debug text */
+   http_status_t	http_status;		/* Status of HTTP request */
+   ipp_status_t	ipp_status;		/* Status of IPP request */
+   http_t	*http;			/* HTTP connection */
+@@ -1153,7 +1154,8 @@
+     {
+       const char *val = ippGetString(cups_version, 0, NULL);
+ 
+-      fprintf(stderr, "DEBUG: cups-version = \"%s\"\n", val);
++      ippAttributeString(cups_version, attrstr, sizeof(attrstr));
++      fprintf(stderr, "DEBUG: cups-version = \"%s\"\n", attrstr);
+       if (!strcmp(val, "cups-version"))
+         cups_version = NULL;		/* Bogus cups-version value returned by buggy printers! */
+     }
+@@ -1165,9 +1167,8 @@
+     {
+       fprintf(stderr, "DEBUG: document-format-supported (%d values)\n",
+ 	      format_sup->num_values);
+-      for (i = 0; i < format_sup->num_values; i ++)
+-	fprintf(stderr, "DEBUG: [%d] = \"%s\"\n", i,
+-	        format_sup->values[i].string.text);
++      ippAttributeString(format_sup, attrstr, sizeof(attrstr));
++      fprintf(stderr, "DEBUG: document-format-supported = %s\n", attrstr);
+     }
+ 
+     if ((media_col_sup = ippFindAttribute(supported, "media-col-supported",
+@@ -1175,9 +1176,8 @@
+     {
+       fprintf(stderr, "DEBUG: media-col-supported (%d values)\n",
+ 	      media_col_sup->num_values);
+-      for (i = 0; i < media_col_sup->num_values; i ++)
+-	fprintf(stderr, "DEBUG: [%d] = \"%s\"\n", i,
+-	        media_col_sup->values[i].string.text);
++      ippAttributeString(media_col_sup, attrstr, sizeof(attrstr));
++      fprintf(stderr, "DEBUG: media-col-supported = %s\n", attrstr);
+     }
+ 
+     print_color_mode_sup = ippFindAttribute(supported, "print-color-mode-supported", IPP_TAG_KEYWORD);
+@@ -1187,8 +1187,8 @@
+       int count = ippGetCount(print_scaling_sup);
+ 
+       fprintf(stderr, "DEBUG: print-scaling-supported (%d values)\n", count);
+-      for (i = 0; i < count; i ++)
+-        fprintf(stderr, "DEBUG: [%d] = %s\n", i, ippGetString(print_scaling_sup, i, NULL));
++      ippAttributeString(print_scaling_sup, attrstr, sizeof(attrstr));
++      fprintf(stderr, "DEBUG: print-scaling-supported = %s\n", attrstr);
+     }
+ 
+     if ((operations_sup = ippFindAttribute(supported, "operations-supported",

@@ -111,6 +111,9 @@ patches:
 # Project patch, not an upstream commit: ppd keyword control characters.
 - file: cups-2.4.20-ppd-keyword-control-characters-1.patch
   sha256: ec5126c4978fc91a8e3caef99e8cb8b7539a479fe35488466f7ac78cb0d83d65
+# Project patch, not an upstream commit: attribute string line breaks.
+- file: cups-2.4.20-attribute-string-line-breaks-1.patch
+  sha256: b5be1cba9abf84586d308e371ce589058f618eafaec4a3fd53b291839709619c
 dependencies:
   build:
   - openssl
