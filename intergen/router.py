@@ -13181,11 +13181,17 @@ class ConversationRouter(RouterInterface):
         checks = (
             ("instruction_echo_screen", lambda: screen_instruction_echo(
                 text, instructions, notes)[0] == "clean"),
+            # Each screen is called with every input its delivery call reads:
+            # the record of what ran and the person's turn back a claim here
+            # as they back it in the draft (_screen_and_correct_claim,
+            # _screen_and_correct_local_state).
             ("claim_screen", lambda: screen_execution_claim(
                 text, dispatched=dispatched,
-                executed_outputs=self._conv.executed_outputs)[0] == "clean"),
+                executed_outputs=self._conv.executed_outputs,
+                person_turn=question_text(messages))[0] == "clean"),
             ("state_claim_screen", lambda: screen_local_state_claim(
-                text, dispatched=dispatched, context=context)[0] == "clean"),
+                text, dispatched=dispatched, context=context,
+                executed_outputs=self._conv.executed_outputs)[0] == "clean"),
             ("model_offer_screen", lambda: screen_model_text_offer(
                 text, dispatched=dispatched,
                 code_offer_staged=self._code_offer_staged())[0] == "clean"),
