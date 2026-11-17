@@ -44,6 +44,24 @@ names (both through the router's own seams). The inventory's header names the ma
 command that recorded it, and its sha256 (``--service-inventory-sha256``) is asserted before every run and by every
 shard and named in every summary, so every run of one corpus replays one file. Nothing here changes router.py.
 
+The pinned readings. A value a route reads from the live machine differs between two routes of one phrasing, so two
+trees routed side by side cannot be compared on it. While a harness is open such a reading is answered from ONE fixed
+value, put back when the last open harness closes, so an answer states the same figures at every route, in every
+process and at every tree:
+
+* the filesystem totals: ``os.statvfs`` answers ``FILESYSTEM_READING`` whatever the path (a disk answer's figures);
+* the clock: ``datetime.datetime``, read through the ``datetime`` module at the call, answers ``CLOCK_READING`` from
+  ``now``, ``utcnow`` and ``today`` (the day and the time in the model's prompt); ``time.time``, ``time.strftime`` and
+  a class a module bound at its import are the machine's own;
+* the memory table: the router module's own name ``open`` answers ``/proc/meminfo`` from ``MEMORY_READING`` and
+  opens every other file as it is (the memory summary's figures);
+* the port tables: the router's ``_PROC_NET`` (its own seam) points at the four tables of ``PORT_TABLES``, written
+  under the private state directory (the listening ports, in their own answer and in the posture answer);
+* the update record: the router's ``_PKM_ADVISORY`` (its own seam) points at ``UPDATE_RECORD``, written beside them
+  (the pending updates and the time of the last check, which the machine's daily check moves).
+
+The live reads and their error paths are outside what the suite measures.
+
 Determinism: ``random.seed(348)`` before every route and every walk; the rows carry no wall times
 (the summary does), no reply text (only whether one was given), no per-call identifiers, and the private root and the
 tree's own path are written as <STATE> and <TREE>, so two runs of one corpus at one tree are byte-equal, and so are
@@ -58,6 +76,7 @@ import csv
 import datetime
 import hashlib
 import inspect
+import io
 import json
 import os
 import pwd
@@ -78,6 +97,26 @@ OUTCOME_VERDICT = {"matched": "CLAIMED", "declined": "DECLINED", "skipped": "SKI
 CORPUS_COLUMNS = ("grammar_class", "kind", "label_class", "template_id", "choices", "text",
                   "prior_template_id", "prior_text")   # grammar.py's CORPUS_COLUMNS, read here with csv (the tree rule)
 DISK_USAGE_BUDGET_S = 0.05
+# THE PINNED FILESYSTEM READING, os.statvfs_result's ten fields in their order (f_bsize, f_frsize, f_blocks, f_bfree,
+# f_bavail, f_files, f_ffree, f_favail, f_flag, f_namemax): 4 KiB blocks, 381.5 GiB in all, 152.6 GiB used and
+# 209.8 GiB available to the account.
+FILESYSTEM_READING = (4096, 4096, 100_000_000, 60_000_000, 55_000_000, 25_000_000, 20_000_000, 20_000_000, 4096, 255)
+CLOCK_READING = (2026, 1, 5, 9, 30)   # THE PINNED CLOCK: Monday, January 05, 2026, 9:30 AM (taken as UTC for a zone)
+MEMORY_TABLE = "/proc/meminfo"
+MEMORY_READING = "MemTotal:       32000000 kB\nMemFree:         8000000 kB\nMemAvailable:   19200000 kB\n"
+# THE PINNED PORT TABLES, the kernel's four socket tables by name, each a header line and its rows (the local address
+# and port in hexadecimal, then the state: 0A a listening TCP socket, 07 an unconnected bound UDP socket): TCP 22 on
+# every address (both families), TCP 631 on the loopback, UDP 5353 on every address.
+PORT_TABLES = {
+    "tcp": "sl local_address rem_address st\n0: 00000000:0016 00000000:0000 0A\n1: 0100007F:0277 00000000:0000 0A\n",
+    "tcp6": "sl local_address remote_address st\n"
+            "0: 00000000000000000000000000000000:0016 00000000000000000000000000000000:0000 0A\n",
+    "udp": "sl local_address rem_address st\n0: 00000000:14E9 00000000:0000 07\n",
+    "udp6": "sl local_address remote_address st\n",
+}
+# THE PINNED UPDATE RECORD, the daily check's own shape: nothing pending at 09:30:00 UTC on 2026-01-05.
+UPDATE_RECORD = ('{"checked_at": 1767605400, "count": 0, "packages": [], "skipped": [], "skipped_count": 0, '
+                 '"timestamp": "2026-01-05T09:30:00Z"}\n')
 VOLATILE_KEYS = frozenset({"dur_ms", "t_ms", "trace_id"})   # timings and per-call identifiers never enter a row
 STUBS = {
     "network": "every socket connect refused and counted",
@@ -89,6 +128,24 @@ STUBS = {
     "state_cache": "no state cache: the state_cache and system_map stages skip",
     "disk_usage": f"the router instance's _DISK_USAGE_BUDGET_S lowered to {DISK_USAGE_BUDGET_S} s: the probe still "
                   "runs read-only; the route reads only whether it raised",
+    "filesystem": f"os.statvfs answers ONE fixed reading whatever the path while a harness is open "
+                  f"(FILESYSTEM_READING, {FILESYSTEM_READING}), so the totals a disk answer states are the same at "
+                  "every route, in every process and at every tree; the live read and its error path are not "
+                  "exercised",
+    "clock": f"datetime.datetime, read through the datetime module at the call, answers ONE fixed instant from now, "
+             f"utcnow and today while a harness is open (CLOCK_READING, {CLOCK_READING}), so the day and the time in "
+             "the model's prompt are the same at every route; time.time, time.strftime and a class a module bound at "
+             "its import are not pinned",
+    "memory_table": f"the router module's own name open answers {MEMORY_TABLE} from ONE fixed table while a harness is "
+                    "open (MEMORY_READING) and opens every other file as it is, so the memory summary states the same "
+                    "figures at every route; the live read and its error path are not exercised",
+    "port_tables": "the router's _PROC_NET (its own seam) points at four fixed tables written under the private state "
+                   "directory while a harness is open (PORT_TABLES), so the listening ports are the same at every "
+                   "route; the live read and its error path are not exercised",
+    "update_record": "the router's _PKM_ADVISORY (its own seam) points at one fixed record written under the private "
+                     "state directory while a harness is open (UPDATE_RECORD), so the pending updates and the time "
+                     "of the last check are the same at every route; the live read and its error path are not "
+                     "exercised",
     "random": f"random.seed({SEED}) before every route and every walk",
     "service_manager": "the router instance's _read_service_unit (the router's own seam) answers from a recorded "
                        "inventory of unit names (--service-inventory, recorded once by --record-service-inventory "
@@ -190,9 +247,68 @@ _CONNECTS: list[str] = []
 _OBSERVED = {"installed": False, "path_stage": False}
 # What _install_observers replaced, put back by _remove_observers when the last open harness closes, and the count of
 # open harnesses. The refusal of the network is a harness's own run's: left in place, every case that ran after a
-# harness in the same process had its own loopback server refused.
+# harness in the same process had its own loopback server refused. A pinned reading is its own run's in the same way.
 _REAL: dict = {}
 _OPEN = {"harnesses": 0}
+_REAL_DATETIME = datetime.datetime
+
+
+class _PinnedClockType(type):
+    """A moment made by the real class is still a datetime.datetime while the pinned class stands in for it."""
+
+    def __instancecheck__(cls, obj):  # noqa: ANN001
+        return isinstance(obj, _REAL_DATETIME)
+
+
+class _PinnedDatetime(_REAL_DATETIME, metaclass=_PinnedClockType):
+    """datetime.datetime while a harness is open: now, utcnow and today answer CLOCK_READING (in a named zone, that
+    instant of UTC); everything else is the real class's."""
+
+    @classmethod
+    def now(cls, tz=None):  # noqa: ANN001, ANN206
+        if tz is None:
+            return _REAL_DATETIME(*CLOCK_READING)
+        return _REAL_DATETIME(*CLOCK_READING, tzinfo=datetime.timezone.utc).astimezone(tz)
+
+    @classmethod
+    def utcnow(cls):  # noqa: ANN206
+        return _REAL_DATETIME(*CLOCK_READING)
+
+    @classmethod
+    def today(cls):  # noqa: ANN206
+        return _REAL_DATETIME(*CLOCK_READING)
+
+
+def _pinned_open(file, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+    """The router module's own name ``open`` while a harness is open: the memory table is the pinned one, every other
+    file is opened as it is."""
+    if isinstance(file, (str, os.PathLike)) and os.fspath(file) == MEMORY_TABLE:
+        return io.StringIO(MEMORY_READING)
+    return open(file, *args, **kwargs)
+
+
+def _pin_router_readings(router_module) -> dict[str, bool]:  # noqa: ANN001
+    """Pin what the router module itself reads (the memory table, the port tables, the update record), once for the
+    open harnesses; _remove_observers puts them back. Answers which of the router's own seams the tree has."""
+    seams = {"port_tables": hasattr(router_module, "_PROC_NET"),
+             "update_record": hasattr(router_module, "_PKM_ADVISORY")}
+    if "router_module" in _REAL:
+        return seams
+    _REAL.update(router_module=router_module, router_open=vars(router_module).get("open"),
+                 proc_net=getattr(router_module, "_PROC_NET", None),
+                 advisory=getattr(router_module, "_PKM_ADVISORY", None))
+    router_module.open = _pinned_open
+    pinned = Path(os.environ["XDG_STATE_HOME"]) / "routing-suite-pinned-readings"
+    if seams["port_tables"]:
+        (pinned / "port-tables").mkdir(parents=True, exist_ok=True)
+        for name, text in PORT_TABLES.items():
+            (pinned / "port-tables" / name).write_text(text, encoding="utf-8")
+        router_module._PROC_NET = pinned / "port-tables"
+    if seams["update_record"]:
+        pinned.mkdir(parents=True, exist_ok=True)
+        (pinned / "available-updates.json").write_text(UPDATE_RECORD, encoding="utf-8")
+        router_module._PKM_ADVISORY = pinned / "available-updates.json"
+    return seams
 _SCRUB: list[tuple[str, str]] = []  # (path, placeholder): the private root and the tree never enter a row
 
 
@@ -220,7 +336,9 @@ def _install_observers(glass) -> None:
     if _OBSERVED["installed"]:
         return
     _REAL.update(connect=socket.socket.connect, connect_ex=socket.socket.connect_ex, glass=glass,
-                 path_stage=getattr(glass, "path_stage", None), emit=glass.emit)
+                 path_stage=getattr(glass, "path_stage", None), emit=glass.emit, statvfs=os.statvfs)
+    os.statvfs = lambda path: os.statvfs_result(FILESYSTEM_READING)   # the pinned filesystem reading
+    datetime.datetime = _PinnedDatetime                               # the pinned clock
     real_connect = socket.socket.connect
 
     def refuse(self, address):  # noqa: ANN001
@@ -263,10 +381,24 @@ def _clear_observers() -> None:
 
 
 def _remove_observers() -> None:
-    """Put back what _install_observers replaced: the process's socket connect and connect_ex, and glass's path_stage
-    and emit. The connects the harness refused stay on record (_CONNECTS) for the run's summary."""
+    """Put back what _install_observers and _pin_router_readings replaced: the process's socket connect and
+    connect_ex, its os.statvfs and its datetime.datetime, the router module's name open, its _PROC_NET and its
+    _PKM_ADVISORY, and glass's path_stage and emit. The connects the harness refused stay on record (_CONNECTS) for
+    the run's summary."""
     if not _OBSERVED["installed"]:
         return
+    os.statvfs = _REAL["statvfs"]
+    datetime.datetime = _REAL_DATETIME
+    router_module = _REAL.get("router_module")
+    if router_module is not None:
+        if _REAL["router_open"] is None:
+            del router_module.open
+        else:
+            router_module.open = _REAL["router_open"]
+        if _REAL["proc_net"] is not None:
+            router_module._PROC_NET = _REAL["proc_net"]
+        if _REAL["advisory"] is not None:
+            router_module._PKM_ADVISORY = _REAL["advisory"]
     socket.socket.connect = _REAL["connect"]  # type: ignore[method-assign]
     socket.socket.connect_ex = _REAL["connect_ex"]  # type: ignore[method-assign]
     glass = _REAL["glass"]
@@ -310,7 +442,7 @@ def record_service_inventory(path: Path) -> tuple[int, str]:
     if not names:
         raise HarnessError("the service manager listed no unit")
     sha = write_service_inventory(path, names, machine=socket.gethostname(),
-                                  recorded=datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+                                  recorded=_REAL_DATETIME.now().astimezone().isoformat(timespec="seconds"),
                                   tree=f"{OWN_TREE} HEAD {_tree_head(OWN_TREE)}", command=shlex.join(sys.orig_argv))
     return len(names), sha
 
@@ -381,6 +513,8 @@ class Harness:
         _OPEN["harnesses"] += 1
         self._closed = False
         try:
+            seams = _pin_router_readings(router_module)
+            self.port_tables_seam, self.update_record_seam = seams["port_tables"], seams["update_record"]
             _SCRUB[:] = [(str(Path(os.environ["HOME"]).resolve().parent), "<STATE>"), (str(tree.resolve()), "<TREE>")]
             self.tree, self.floor = tree, floor
             self.router_module, self.RouteResult = router_module, RouteResult
@@ -740,7 +874,9 @@ def summarize(rows: list[dict], h: Harness | None, extra: dict) -> dict:
             "connects": _CONNECTS[:5], "stubs": STUBS,
             "tree_records_ladder_stages": h.records_stages if h else None,
             "tree_has_disk_budget_seam": h.disk_budget_seam if h else None,
-            "tree_has_service_seam": h.service_seam if h else None, **extra}
+            "tree_has_service_seam": h.service_seam if h else None,
+            "tree_has_port_tables_seam": h.port_tables_seam if h else None,
+            "tree_has_update_record_seam": h.update_record_seam if h else None, **extra}
 
 
 def _shard(rows: list[dict], spec: str | None) -> list[dict]:
@@ -794,6 +930,8 @@ def merge_shards(args, replay: dict, given: dict) -> int:  # noqa: ANN001
     summary["tree_records_ladder_stages"] = sorted({s["tree_records_ladder_stages"] for s in summaries}, key=str)
     summary["tree_has_disk_budget_seam"] = sorted({s["tree_has_disk_budget_seam"] for s in summaries}, key=str)
     summary["tree_has_service_seam"] = sorted({s["tree_has_service_seam"] for s in summaries}, key=str)
+    summary["tree_has_port_tables_seam"] = sorted({s["tree_has_port_tables_seam"] for s in summaries}, key=str)
+    summary["tree_has_update_record_seam"] = sorted({s["tree_has_update_record_seam"] for s in summaries}, key=str)
     Path(f"{out}.summary.json").write_text(json.dumps(summary, sort_keys=True, indent=1) + "\n", encoding="utf-8")
     print(json.dumps({k: summary[k] for k in ("rows", "whole_errors", "walk_errors", "connect_attempts",
                                               "service_inventory_sha256")}), file=sys.stderr)

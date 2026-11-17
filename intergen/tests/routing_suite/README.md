@@ -83,7 +83,15 @@ replays it, and its sha256, `--service-inventory-sha256`, is asserted before eve
 run and by every shard and named in every summary), so no route depends on the
 machine that replays it, and every run of a corpus replays one file. The inventory
 answers at one router seam (`_read_service_unit`): the live service-manager read
-and its timeout path are outside what the suite measures. `STUBS` names every stub, and every summary
+and its timeout path are outside what the suite measures. A value a route reads from
+the live machine is pinned while a harness is open: the filesystem totals
+(`os.statvfs`), the clock as `datetime.datetime` gives it at the call, the memory
+table (`/proc/meminfo`, through the router module's own name `open`), the port
+tables (the router's `_PROC_NET`) and the daily update check's record (the router's
+`_PKM_ADVISORY`) each answer one fixed reading, put back when the
+last open harness closes, so an answer states the same figures at every route, in
+every process and at every tree; the live reads are outside what the suite
+measures. `STUBS` names every stub, and every summary
 carries it. Each phrasing gives one JSON row per floor (`lock_dispatch` True, the
 locked 2B floor, and False, the native floors) with two runs:
 

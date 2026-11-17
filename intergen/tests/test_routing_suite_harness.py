@@ -12,6 +12,10 @@ command that recorded it, replayed only at its asserted sha256, by the run and b
 turn that was handled with a text is written back to the conversation through the router's own writer, as the
 delivering service writes a delivered turn: once where the route wrote no exchange, a no-op where it wrote its own,
 nothing where the turn was not handled or has no text, and refused on a tree whose router has no such writer.
+A value a route reads from the live machine is pinned while a harness is open: a disk answer states the one fixed
+filesystem reading whatever the machine holds, the model's prompt states the one fixed day and time, the memory summary
+states the one fixed table, and the listening ports and the pending updates are read from the fixed tables and the
+fixed record; the machine's own reads are back when the last open harness closes.
 """
 from __future__ import annotations
 
@@ -23,6 +27,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -485,3 +490,98 @@ def test_a_tree_whose_router_has_no_history_writer_is_refused_at_the_write_back(
     monkeypatch.setattr(h, "router", types.SimpleNamespace())
     with pytest.raises(harness.HarnessError, match="no _append_history"):
         h._write_back("a prior turn", types.SimpleNamespace(handled=True, text="an answer"))
+
+
+# ----------------------------------------------------------------------------- the pinned readings
+
+# THE TESTS THAT FIND THIS CLASS: a value a route reads from the live machine moves between two routes of one phrasing,
+# so two trees routed side by side differed on it (the filesystem's used bytes, the minute of the clock, the memory in
+# use, a socket opened or closed, the daily update check's record). Under an open harness each such reading is one
+# fixed value.
+
+def test_a_disk_answer_states_the_pinned_filesystem_reading_whatever_the_machine_holds(harnesses):
+    for floor, h in harnesses.items():
+        h.router.reset_conversation_state()
+        said = h.router.route("why is the disk full", decide_only=False)
+        assert said.source == "direct_answer", (floor, said.source)
+        assert "Your root filesystem (/) has 152.6 GiB used of 381.5 GiB, with 209.8 GiB free." in said.text, (
+            floor, said.text)
+    frsize, blocks, bfree, bavail = harness.FILESYSTEM_READING[1:5]
+    assert (frsize * blocks, frsize * (blocks - bfree), frsize * bavail) == (409_600_000_000, 163_840_000_000,
+                                                                              225_280_000_000)
+
+
+def test_the_models_prompt_states_the_pinned_day_and_time(harnesses):
+    from intergen.llm import build_system_prompt
+    for with_tools in (False, True):
+        prompt = build_system_prompt("general", with_tools=with_tools)
+        assert prompt.endswith("Today is Monday, January 05, 2026. Time: 9:30 AM."), prompt[-80:]
+    assert harness.CLOCK_READING == (2026, 1, 5, 9, 30)
+
+
+def test_the_memory_summary_states_the_pinned_table(harnesses):
+    summary = harnesses["locked"].router_module.ConversationRouter._summarize_memory("ok")
+    assert summary == "RAM: 33 GB total, 13 GB used, 20 GB available (40% used).", summary
+
+
+def test_the_listening_ports_are_read_from_the_pinned_tables(harnesses):
+    h = harnesses["native"]
+    assert h.router_module._read_listeners() == [("TCP", 22, True), ("TCP", 631, False), ("TCP", 22, True),
+                                                 ("UDP", 5353, True)]
+    assert h.port_tables_seam is True
+
+
+def test_the_pending_updates_are_read_from_the_pinned_record(harnesses):
+    h = harnesses["locked"]
+    when = time.strftime("%Y-%m-%d %H:%M", time.localtime(1767605400))
+    said = h.router_module._posture_pending_updates()
+    assert said.startswith(f"No updates were pending at the last update check ({when})."), said
+    assert h.update_record_seam is True
+
+
+# Read in a fresh process (nothing of this one's harnesses in it): with two harnesses opened and one of them closed every
+# reading is still the pinned one (the filesystem's for a path that exists and for one that does not), and a moment the
+# real class made is still a datetime.datetime; after the last one closes each reading is the process's own again.
+_PINNED_ONLY_INSIDE_THE_RUN = r"""
+import datetime, os, sys
+sys.path.insert(0, sys.argv[1])
+from intergen.tests.routing_suite import harness
+from intergen import router
+real = {"statvfs": os.statvfs, "datetime": datetime.datetime, "tables": router._PROC_NET,
+        "record": router._PKM_ADVISORY}
+units = frozenset({"sshd.service"})
+
+def state():
+    try:
+        disk = [tuple(os.statvfs(path)) for path in ("/", "/no/such/path")]
+    except OSError as exc:
+        disk = [type(exc).__name__]
+    wanted = getattr(harness, "FILESYSTEM_READING", None)
+    return ", ".join(f"{name} {'pinned' if pinned else 'live'}" for name, pinned in (
+        ("filesystem", disk == [wanted, wanted] and os.statvfs is not real["statvfs"]),
+        ("clock", datetime.datetime is not real["datetime"]
+         and datetime.datetime.now() == real["datetime"](2026, 1, 5, 9, 30)),
+        ("memory table", "open" in vars(router)),
+        ("port tables", router._PROC_NET != real["tables"]),
+        ("update record", router._PKM_ADVISORY != real["record"])))
+
+with harness.Harness(harness.OWN_TREE, "locked", units):
+    with harness.Harness(harness.OWN_TREE, "native", units):
+        pass
+    print("inside the run:", state())
+    print("inside the run: a moment the real class made is a datetime.datetime:",
+          isinstance(real["datetime"](2020, 2, 2), datetime.datetime))
+print("after the run:", state())
+"""
+
+
+def test_the_readings_are_pinned_only_inside_the_harnesss_run():
+    done = subprocess.run([sys.executable, "-I", "-c", _PINNED_ONLY_INSIDE_THE_RUN, str(harness.OWN_TREE)],
+                          capture_output=True, text=True, timeout=600, env=dict(os.environ))
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert done.stdout.splitlines() == [
+        "inside the run: filesystem pinned, clock pinned, memory table pinned, port tables pinned, "
+        "update record pinned",
+        "inside the run: a moment the real class made is a datetime.datetime: True",
+        "after the run: filesystem live, clock live, memory table live, port tables live, update record live"], \
+        done.stdout
