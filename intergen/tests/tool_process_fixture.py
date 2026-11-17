@@ -93,6 +93,24 @@ def unit_search_path_is(*directories: Path | str):
                              return_value=[str(d) for d in directories])
 
 
+def on_the_runs_own_bus(environment: dict[str, str]) -> dict[str, str]:
+    """`environment` with the run's own session bus in place of the account's.
+
+    The launcher writes the account's own bus into a command's environment
+    (DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus), as it writes the
+    account's own home. A cell that runs the launcher's program for real hands
+    it the run's bus instead, as it hands it the case's home: the suite's floor
+    refuses a start that hands a child the account's bus
+    (intergen/tests/private_session_bus.py).
+    """
+    address = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+    if not address:
+        raise AssertionError(
+            "the run has no session bus address of its own to hand the launcher's "
+            "program (intergen/tests/private_session_bus.py)")
+    return dict(environment, DBUS_SESSION_BUS_ADDRESS=address)
+
+
 def written_environment_and_program(argv: list[str]) -> tuple[dict[str, str], list[str]]:
     """Split a launch's command after its "--" into env -i's assignments and the program's argv.
 
