@@ -32,6 +32,7 @@ import shlex
 import shutil
 import stat as stat_module
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -1754,6 +1755,14 @@ class ToolRegistry:
         # calls. Only the tool layer populates it (Zone 3).
         from intergen.tool_cache import ToolCache
         self._cache = ToolCache()
+        # A read is cached only after its checks pass (THE READ IS CACHED ONLY
+        # NOW, below the ingress check), so a write may finish between the read
+        # and its caching. The count of finished calls that are not cached reads
+        # (every write among them) is taken before the read runs, and its caching
+        # and every such call's flush of cached reads hold this one lock: a read
+        # that such a call finished during is not cached, whatever the threading.
+        self._cache_fill_lock = threading.Lock()
+        self._cache_writes = 0
         # Per-tool invocation tally (Usage tab → Top Tools). Plain dict to avoid
         # a new import; dispatch is single-threaded so no lock is needed.
         self._tool_call_counts: dict[str, int] = {}
@@ -2578,6 +2587,10 @@ class ToolRegistry:
         # the longest its own limits let it run. A surface that bounds the turn
         # by its own working time reads the mark and does not charge the turn
         # for it.
+        # A fresh read to cache once its checks pass: (uid, the count of writes
+        # before it ran, a copy of the tool's own result). Set by the read-through
+        # branch below on a miss; a served copy and every other call leave it None.
+        cache_fill = None
         with turn_work.under_way(tool_name,
                                  self._run_bound_s(tool, arguments, decision)):
             if tool is not None:
@@ -2630,10 +2643,16 @@ class ToolRegistry:
                                         content=words, success=False, executed=False,
                                         outcome="policy_unavailable", refusal=words,
                                         effective_provenance=decision.effective_provenance.value)
+                            writes_before = self._cache_writes
                             result = turn_wait.run(
                                 tool.execute, deepcopy(arguments),
                                 label=tool_name, may_complete=True)
-                            self._cache.put(tool_name, arguments, _uid, result)
+                            # Not cached here: the read is cached only once its
+                            # checks below pass, as this copy of what the tool
+                            # returned, taken before any check or marker touches it.
+                            if (self._cache.is_cacheable(tool_name, arguments)
+                                    and getattr(result, "success", False)):
+                                cache_fill = (_uid, writes_before, replace(result))
                     # THE CALL'S ID ON ITS RESULT. A tool is handed the arguments,
                     # never the call, so every built-in tool builds its result with
                     # an empty call_id, and a cached read is a copy of an earlier
@@ -2649,9 +2668,14 @@ class ToolRegistry:
                         exit_code = 0 if result.success else 1
                     # Invalidate cached reads after a successful state-changing call
                     # (no-op for read-only tools). Covers both dispatch paths above.
+                    # Any call that is not a cached read counts as a write for a
+                    # read under way (over-counting costs only a later re-read).
                     if result.success:
-                        self._cache.invalidate_for_write(
-                            tool_name, arguments, os.getuid())
+                        with self._cache_fill_lock:
+                            if not self._cache.is_cacheable(tool_name, arguments):
+                                self._cache_writes += 1
+                            self._cache.invalidate_for_write(
+                                tool_name, arguments, os.getuid())
                 except Exception as e:  # noqa: BLE001 — wrap into ToolResult
                     elapsed_ms = (time.monotonic() - t0) * 1000
                     logger.error(
@@ -2831,6 +2855,21 @@ class ToolRegistry:
                         f"{ingress_shown}; content admitted to context"
                     )
 
+        # THE READ IS CACHED ONLY NOW, its checks passed: still a success after
+        # the picture gate, not withheld, and allowed outright by the content
+        # check where one applies (a flagged read the person admitted is not
+        # cached: the next ask reads again and is checked again). A check that
+        # refused it, or that the turn's bound ended (that ends the turn before
+        # this line), leaves nothing cached; so does a write that finished while
+        # the read was under way, since its words may predate the write.
+        if (cache_fill is not None and result.success and not content_withheld
+                and (not scan_ingress
+                     or ingress_verdict.disposition is ScanDisposition.ALLOW)):
+            fill_uid, writes_before, unchecked_copy = cache_fill
+            with self._cache_fill_lock:
+                if self._cache_writes == writes_before:
+                    self._cache.put(tool_name, arguments, fill_uid, unchecked_copy)
+
         # Audit-log the dispatch decision + execution outcome (+ scan verdict).
         self._audit_log_decision(
             call, decision, ingress_tracker,
@@ -2877,8 +2916,8 @@ class ToolRegistry:
             # wrap it with the same markers — the model must see the trust
             # boundary on whichever field it synthesizes from. The is_wrapped
             # guards keep this idempotent if a cached result is re-served (the
-            # ToolCache stores the result before this point, so a cache hit can
-            # re-enter already-wrapped; do not double-wrap).
+            # ToolCache keeps the copy taken before the checks and this wrapping,
+            # so a hit enters unwrapped; whatever enters, do not double-wrap).
             if (result.model_summary is not None
                     and not is_wrapped(result.model_summary)):
                 result.model_summary = wrap_ingress_content(
