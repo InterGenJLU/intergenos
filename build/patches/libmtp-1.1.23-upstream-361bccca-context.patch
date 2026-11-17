@@ -1,0 +1,87 @@
+From 361bcccad8df8de4d54241062a8d308608c58330 Mon Sep 17 00:00:00 2001
+From: Marcus Meissner <marcus@jet.franken.de>
+Date: Thu, 16 Apr 2026 16:26:01 +0200
+Subject: [PATCH] merge in ptp from libgphoto2
+
+Backport: ADAPTED for libmtp 1.1.23, two guards of this upstream re-sync:
+ptp_unpack_Sony_DPD tests the description's length before it reads the
+six-byte header, upstream's test verbatim but for 1.1.23's name of the
+same offset (PTP_dpd_Sony_FactoryDefaultValue for PTP_dpd_Sony_DefaultValue);
+ptp_unpack_EOS_FocusInfoEx keeps 1.1.23's text and bounds every write by
+the room left. BEYOND UPSTREAM: a write that would exactly fill the room
+stops too; upstream stops only a longer one, so its closing write can
+land past the end.
+Adaptation-Table: table-050.tsv
+Adaptation-Table-SHA256: e23c3e623e66723f06355f9a503c2243ddf639dbff3950e08ddbee341fd74210
+---
+ src/ptp-pack.c | 33 +++++++++++++++++++++++++--------
+ 1 file changed, 25 insertions(+), 8 deletions(-)
+
+diff --git a/src/ptp-pack.c b/src/ptp-pack.c
+index c3b1251..c389527 100644
+--- a/src/ptp-pack.c
++++ b/src/ptp-pack.c
+@@ -1029,6 +1029,9 @@ ptp_unpack_Sony_DPD (PTPParams *params, unsigned char* data, PTPDevicePropDesc *
+ 	unsigned int ret;
+ 	unsigned int changemethod, getset;
+ 
++	if (!data || dpdlen < PTP_dpd_Sony_FactoryDefaultValue)
++		return 0;
++
+ 	memset (dpd, 0, sizeof(*dpd));
+ 	dpd->DevicePropertyCode=dtoh16a(&data[PTP_dpd_Sony_DevicePropertyCode]);
+ 	dpd->DataType=dtoh16a(&data[PTP_dpd_Sony_DataType]);
+@@ -1914,31 +1917,45 @@ ptp_unpack_EOS_FocusInfoEx (PTPParams* params, unsigned char** data, uint32_t da
+ 		return NULL;
+ 	p = str;
+ 
+-	p += sprintf(p,"eosversion=%u,size=%ux%u,size2=%ux%u,points={", version, sizeX, sizeY, size2X, size2Y);
++	/* Every write is bounded by the room left in str. A write that would fill
++	 * the room (its terminator would not fit) or pass it is not made: the text
++	 * ends where it is and is returned as it stands. */
++#define FOCUSINFO_PUT(...) do {								\
++		int n_ = snprintf(p, maxlen - (p - str), __VA_ARGS__);			\
++		if (n_ < 0 || (uint32_t)n_ >= maxlen - (uint32_t)(p - str)) {		\
++			ptp_error(params, "FocusInfoEx text does not fit in %u bytes", maxlen);	\
++			*p = '\0';							\
++			return str;							\
++		}									\
++		p += n_;								\
++	} while (0)
++
++	FOCUSINFO_PUT("eosversion=%u,size=%ux%u,size2=%ux%u,points={", version, sizeX, sizeY, size2X, size2Y);
+ 	for (i=0;i<focus_points_in_use;i++) {
+ 		int16_t x = dtoh16a((*data) + focus_points_in_struct*4 + 20 + 2*i);
+ 		int16_t y = dtoh16a((*data) + focus_points_in_struct*6 + 20 + 2*i);
+ 		int16_t w = dtoh16a((*data) + focus_points_in_struct*2 + 20 + 2*i);
+ 		int16_t h = dtoh16a((*data) + focus_points_in_struct*0 + 20 + 2*i);
+ 
+-		p += sprintf(p,"{%d,%d,%d,%d}",x,y,w,h);
++		FOCUSINFO_PUT("{%d,%d,%d,%d}",x,y,w,h);
+ 
+ 		if (i<focus_points_in_use-1)
+-			p += sprintf(p,",");
++			FOCUSINFO_PUT(",");
+ 	}
+-	p += sprintf(p,"},select={");
++	FOCUSINFO_PUT("},select={");
+ 	for (i=0;i<focus_points_in_use;i++) {
+ 		if ((1<<(i%8)) & ((*data)[focus_points_in_struct*8+20+i/8]))
+-			p+=sprintf(p,"%u,", i);
++			FOCUSINFO_PUT("%u,", i);
+ 	}
+ 
+-	p += sprintf(p,"},unknown={");
++	FOCUSINFO_PUT("},unknown={");
+ 	for (i=focus_points_in_struct*8+(focus_points_in_struct+7)/8+20;i<size;i++) {
+ 		if ((p-str) > maxlen - 4)
+ 			break;
+-		p+=sprintf(p,"%02x", (*data)[i]);
++		FOCUSINFO_PUT("%02x", (*data)[i]);
+ 	}
+-	p += sprintf(p,"}");
++	FOCUSINFO_PUT("}");
++#undef FOCUSINFO_PUT
+ 	return str;
+ }
+ 
