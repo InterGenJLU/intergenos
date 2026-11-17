@@ -43,6 +43,9 @@ patches:
   # Upstream 04b26c8b34407b6ba4631d755d56643d71d057ab; https://github.com/OpenPrinting/cups-browsed/commit/04b26c8b34407b6ba4631d755d56643d71d057ab.patch
   - file: cups-browsed-2.1.1-04b26c8b3440.patch
     sha256: 83aad78694bce70d15c6e42796ccf6f438c4f9063c028d64f9ec40f3cb1e21de
+  # The project's own change; no upstream commit holds it: a finishing template or a print-content-optimize, print-rendering-intent or print-scaling value from a discovered printer is kept only when it is a keyword, so it never carries a line break or a double quote into a cluster's constraint lines.
+  - file: cups-browsed-2.1.1-ppd-line-guards.patch
+    sha256: 21050ab9242c01a33cf30cb63b1d7d4a11594723393e338a4efc9b7480cf1b79
 dependencies:
   build:
   - cups
