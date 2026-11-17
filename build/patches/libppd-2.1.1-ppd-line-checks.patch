@@ -24,6 +24,16 @@ Defects in ppdCreatePPDFromIPP2():
   where the reader takes it as part of the value.
 - An output-bin-supported value without a string (an integer, say) was
   passed to strcasestr() as a NULL pointer.
+- The loop over the urf-*, pwg-raster-* and pclm-* attributes compared
+  each attribute's name with strncasecmp() without checking that it had
+  one. libcups' reader adds an attribute without a name, a separator,
+  when a message repeats a group tag, so such a response from a printer
+  made the generator read address 0.
+- The default page size name was written by cfGenerateSizes(), which
+  bounds it by IPP_MAX_NAME, or copied with strcpy() from the caller's
+  default_pagesize, into a buffer of PPD_MAX_NAME bytes; and each size's
+  choice keyword was written at the full length of the size's name, past
+  the reader's limit of 40 characters.
 
 Change: a translation that does not fit its line is shortened at a
 character boundary; the make and model are shortened to fit the *NickName
@@ -33,7 +43,10 @@ long is left out. Each shortening and each line left out is logged. The two
 list lines are written with one pair of double quotes and their items
 separated by spaces, and the localized lines after the value they used to
 sit in. An output bin without a string is skipped, and no OutputBin option
-is written when none is left.
+is written when none is left. An attribute without a name is skipped. The default
+page size name is taken into IPP_MAX_NAME bytes and bounded to 40
+characters, as each size's choice keyword is, so a default that is
+truncated still names the choice truncated with it.
 
 --- a/ppd/ppd-generator.c
 +++ b/ppd/ppd-generator.c
@@ -260,7 +273,19 @@ is written when none is left.
    }
  
    //
-@@ -1076,14 +1149,26 @@
+@@ -1068,22 +1141,35 @@
+   attr = ippGetFirstAttribute(supported); // first attribute
+   while (attr)                        // loop through all the attributes
+   {
+-    if ((is_apple && strncasecmp(ippGetName(attr), "urf-", 4) == 0) ||
+-	(is_pwg && strncasecmp(ippGetName(attr), "pwg-raster-", 11) == 0) ||
+-	(is_pclm && strncasecmp(ippGetName(attr), "pclm-", 5) == 0))
++    if (ippGetName(attr) &&		// A separator has no name
++	((is_apple && strncasecmp(ippGetName(attr), "urf-", 4) == 0) ||
++	 (is_pwg && strncasecmp(ippGetName(attr), "pwg-raster-", 11) == 0) ||
++	 (is_pclm && strncasecmp(ippGetName(attr), "pclm-", 5) == 0)))
+     {
+       ppdPwgPpdizeName(ippGetName(attr), ppdname, sizeof(ppdname));
        ipp_tag_t tag = ippGetValueTag(attr);
        count = ippGetCount(attr);
  
@@ -290,7 +315,7 @@ is written when none is left.
  	  for (i = 0, current_def = cupsArrayGetFirst(current_res);
  	       current_def;
  	       i ++, current_def = cupsArrayGetNext(current_res))
-@@ -1091,17 +1176,19 @@
+@@ -1091,17 +1177,19 @@
  	    int x = current_def->x;
  	    int y = current_def->y;
  	    if (x == y)
@@ -318,7 +343,7 @@ is written when none is left.
  	cupsArrayDelete(current_res);
        }
        else
-@@ -1115,17 +1202,45 @@
+@@ -1115,17 +1203,45 @@
  	// or the start of a quoted value, so the printer could start a PPD
  	// statement of its own. Anything else leaves the line out and is
  	// logged.
@@ -369,7 +394,42 @@ is written when none is left.
  	  cupsFilePrintf(fp, "*cups%s: \"%s\"\n", ppdname, buf);
  	else
  	  cupsFilePrintf(fp, "*cups%s: %s\n", ppdname, buf);
-@@ -1220,7 +1335,7 @@
+@@ -1138,15 +1254,22 @@
+   // PageSize/PageRegion/ImageableArea/PaperDimension
+   //
+ 
++  char defsize[IPP_MAX_NAME];		// Default size name, in the bound
++					// cfGenerateSizes() writes it under
++
+   cfGenerateSizes(supported, CF_GEN_SIZES_DEFAULT, &printer_sizes, &defattr,
+ 		  NULL, NULL, NULL, NULL, NULL, NULL,
+ 		  &min_width, &min_length,
+ 		  &max_width, &max_length,
+-		  &left, &bottom, &right, &top, ppdname, NULL);
++		  &left, &bottom, &right, &top, defsize, NULL);
+   if (sizes == NULL)
+     sizes = printer_sizes;
+-  else
+-    strcpy(ppdname, default_pagesize);
++  else if (default_pagesize)
++    snprintf(defsize, sizeof(defsize), "%s", default_pagesize);
++
++  // The default names a size choice: it is bounded to PPD_MAX_NAME - 1
++  // characters exactly as each size's choice keyword is below
++  strlcpy(ppdname, defsize, sizeof(ppdname));
+ 
+   if (cupsArrayGetCount(sizes) > 0)
+   {
+@@ -1197,6 +1320,8 @@
+ 	*ippsizename = '\0';
+ 	ippsizename ++;
+       }
++      if (strlen(ppdsizename) > PPD_MAX_NAME - 1)
++	ppdsizename[PPD_MAX_NAME - 1] = '\0';	// A choice keyword's limit
+ 
+       if (ippsizename)
+ 	human_readable = cfCatalogLookUpChoice(ippsizename, "media",
+@@ -1220,7 +1345,7 @@
  	  *suffix = '\0';
        }
  
@@ -378,7 +438,16 @@ is written when none is left.
  		     ppdsizename,
  		     (human_readable ? "/" : ""),
  		     ppd_text(human_readable, text, sizeof(text)),
-@@ -1269,7 +1384,7 @@
+@@ -1246,6 +1371,8 @@
+ 	*ippsizename = '\0';
+ 	ippsizename ++;
+       }
++      if (strlen(ppdsizename) > PPD_MAX_NAME - 1)
++	ppdsizename[PPD_MAX_NAME - 1] = '\0';	// A choice keyword's limit
+ 
+       if (ippsizename)
+ 	human_readable = cfCatalogLookUpChoice(ippsizename, "media",
+@@ -1269,7 +1396,7 @@
  	  *suffix = '\0';
        }
  
@@ -387,7 +456,16 @@ is written when none is left.
  		     ppdsizename,
  		     (human_readable ? "/" : ""),
  		     ppd_text(human_readable, text, sizeof(text)),
-@@ -1495,7 +1610,7 @@
+@@ -1300,6 +1427,8 @@
+       strlcpy(ppdsizename, size->media, sizeof(ppdsizename));
+       if ((ippsizename = strchr(ppdsizename, ' ')) != NULL)
+ 	*ippsizename = '\0';
++      if (strlen(ppdsizename) > PPD_MAX_NAME - 1)
++	ppdsizename[PPD_MAX_NAME - 1] = '\0';	// A choice keyword's limit
+ 
+       if (all_borderless)
+       {
+@@ -1495,7 +1624,7 @@
  
      human_readable = cfCatalogLookUpOption("media-source", opt_strings_catalog,
  					   printer_opt_strings_catalog);
@@ -396,7 +474,7 @@ is written when none is left.
  		   "*OrderDependency: 10 AnySetup *InputSlot\n",
  		   ppd_text(human_readable ? human_readable : "Media Source", text, sizeof(text)));
      if (have_default)
-@@ -1522,7 +1637,7 @@
+@@ -1522,7 +1651,7 @@
        }
        else
        {
@@ -405,7 +483,7 @@ is written when none is left.
  	ppd_put_string(fp, lang, "InputSlot", ppdname, human_readable);
        }
      }
-@@ -1545,7 +1660,7 @@
+@@ -1545,7 +1674,7 @@
    {
      human_readable = cfCatalogLookUpOption("media-type", opt_strings_catalog,
  					   printer_opt_strings_catalog);
@@ -414,7 +492,7 @@ is written when none is left.
  		   "*OrderDependency: 10 AnySetup *MediaType\n"
  		   "*DefaultMediaType: %s\n",
  		   ppd_text(human_readable ? human_readable : "Media Type", text, sizeof(text)),
-@@ -1617,7 +1732,7 @@
+@@ -1617,7 +1746,7 @@
          if (first_choice)
  	{
  	  first_choice = 0;
@@ -423,7 +501,7 @@ is written when none is left.
  			 "*OrderDependency: 10 AnySetup *ColorModel\n",
  			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
  	}
-@@ -1625,7 +1740,7 @@
+@@ -1625,7 +1754,7 @@
  	human_readable2 = cfCatalogLookUpChoice("bi-level", "print-color-mode",
  						opt_strings_catalog,
  						printer_opt_strings_catalog);
@@ -432,7 +510,7 @@ is written when none is left.
  		       ppd_text(human_readable2 ? human_readable2 : "Text", text2, sizeof(text2)));
  
          if (!default_color_set && !default_color)
-@@ -1636,7 +1751,7 @@
+@@ -1636,7 +1765,7 @@
          if (first_choice)
  	{
  	  first_choice = 0;
@@ -441,7 +519,7 @@ is written when none is left.
  			 "*OrderDependency: 10 AnySetup *ColorModel\n",
  			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
  	}
-@@ -1645,7 +1760,7 @@
+@@ -1645,7 +1774,7 @@
  						"print-color-mode",
  						opt_strings_catalog,
  						printer_opt_strings_catalog);
@@ -450,7 +528,7 @@ is written when none is left.
  		       ppd_text(human_readable2 ? human_readable2 : "Process Text", text2, sizeof(text2)));
        }
        else if (!strcmp(keyword, "auto-monochrome"))
-@@ -1653,7 +1768,7 @@
+@@ -1653,7 +1782,7 @@
          if (first_choice)
  	{
  	  first_choice = 0;
@@ -459,7 +537,7 @@ is written when none is left.
  			 "*OrderDependency: 10 AnySetup *ColorModel\n",
  			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
  	}
-@@ -1662,7 +1777,7 @@
+@@ -1662,7 +1791,7 @@
  						"print-color-mode",
  						opt_strings_catalog,
  						printer_opt_strings_catalog);
@@ -468,7 +546,7 @@ is written when none is left.
  		       ppd_text(human_readable2 ? human_readable2 : "Auto Monochrome", text2, sizeof(text2)));
        }
        else if (!strcmp(keyword, "monochrome"))
-@@ -1670,7 +1785,7 @@
+@@ -1670,7 +1799,7 @@
          if (first_choice)
  	{
  	  first_choice = 0;
@@ -477,7 +555,7 @@ is written when none is left.
  			 "*OrderDependency: 10 AnySetup *ColorModel\n",
  			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
  	}
-@@ -1679,7 +1794,7 @@
+@@ -1679,7 +1808,7 @@
  						"print-color-mode",
  						opt_strings_catalog,
  						printer_opt_strings_catalog);
@@ -486,7 +564,7 @@ is written when none is left.
  		       ppd_text(human_readable2 ? human_readable2 : "Monochrome", text2, sizeof(text2)));
  
          if (!default_color_set &&
-@@ -1691,7 +1806,7 @@
+@@ -1691,7 +1820,7 @@
          if (first_choice)
  	{
  	  first_choice = 0;
@@ -495,7 +573,7 @@ is written when none is left.
  			 "*OrderDependency: 10 AnySetup *ColorModel\n",
  			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
  	}
-@@ -1700,7 +1815,7 @@
+@@ -1700,7 +1829,7 @@
  						"print-color-mode",
  						opt_strings_catalog,
  						printer_opt_strings_catalog);
@@ -504,7 +582,7 @@ is written when none is left.
  		       ppd_text(human_readable2 ? human_readable2 :
  			"Process Monochrome", text2, sizeof(text2)));
        }
-@@ -1709,7 +1824,7 @@
+@@ -1709,7 +1838,7 @@
          if (first_choice)
  	{
  	  first_choice = 0;
@@ -513,7 +591,7 @@ is written when none is left.
  			 "*OrderDependency: 10 AnySetup *ColorModel\n",
  			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
  	}
-@@ -1717,7 +1832,7 @@
+@@ -1717,7 +1846,7 @@
  	human_readable2 = cfCatalogLookUpChoice("color", "print-color-mode",
  						opt_strings_catalog,
  						printer_opt_strings_catalog);
@@ -522,7 +600,7 @@ is written when none is left.
  		       ppd_text(human_readable2 ? human_readable2 : "Color", text2, sizeof(text2)));
  
          if (!default_color_set)
-@@ -1735,7 +1850,7 @@
+@@ -1735,7 +1864,7 @@
  						  "print-color-mode",
  						  opt_strings_catalog,
  						  printer_opt_strings_catalog);
@@ -531,7 +609,7 @@ is written when none is left.
  			 ppd_text(human_readable2 ? human_readable2 : "Grayscale", text2, sizeof(text2)));
  	}
        }
-@@ -1758,7 +1873,7 @@
+@@ -1758,7 +1887,7 @@
    }
    else
    {
@@ -540,7 +618,7 @@ is written when none is left.
  		   "*OrderDependency: 10 AnySetup *ColorModel\n",
  		   ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
      if (color)
-@@ -1785,24 +1900,24 @@
+@@ -1785,24 +1914,24 @@
    {
      human_readable = cfCatalogLookUpOption("sides", opt_strings_catalog,
  					   printer_opt_strings_catalog);
@@ -569,7 +647,7 @@ is written when none is left.
  		   ppd_text(human_readable ? human_readable : "On (Landscape)", text, sizeof(text)));
      cupsFilePrintf(fp, "*CloseUI: *Duplex\n");
  
-@@ -1862,13 +1977,15 @@
+@@ -1862,13 +1991,15 @@
    else
      strlcpy(ppdname, "Unknown", sizeof(ppdname));
  
@@ -587,7 +665,7 @@ is written when none is left.
  		   "*OrderDependency: 10 AnySetup *OutputBin\n"
  		   "*DefaultOutputBin: %s\n",
  		   ppd_text(human_readable ? human_readable : "Output Bin", text, sizeof(text)),
-@@ -1876,7 +1993,8 @@
+@@ -1876,7 +2007,8 @@
      attr2 = ippFindAttribute(supported, "printer-output-tray", IPP_TAG_STRING);
      for (i = 0; i < count; i ++)
      {
@@ -597,7 +675,7 @@ is written when none is left.
  
        ppdPwgPpdizeName(keyword, ppdname, sizeof(ppdname));
  
-@@ -2019,14 +2137,14 @@
+@@ -2019,14 +2151,14 @@
        human_readable = cfCatalogLookUpChoice("staple", "finishing-template",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -614,7 +692,7 @@ is written when none is left.
  		     ppd_text(human_readable ? human_readable : "None", text, sizeof(text)));
  
        for (; i < count; i ++)
-@@ -2110,14 +2228,14 @@
+@@ -2110,14 +2242,14 @@
        human_readable = cfCatalogLookUpChoice("fold", "finishing-template",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -631,7 +709,7 @@ is written when none is left.
  		     ppd_text(human_readable ? human_readable : "None", text, sizeof(text)));
  
        for (; i < count; i ++)
-@@ -2208,14 +2326,14 @@
+@@ -2208,14 +2340,14 @@
        human_readable = cfCatalogLookUpChoice("punch", "finishing-template",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -648,7 +726,7 @@ is written when none is left.
  		     ppd_text(human_readable ? human_readable : "None", text, sizeof(text)));
  
        for (i = 0; i < count; i ++)
-@@ -2273,7 +2391,7 @@
+@@ -2273,7 +2405,7 @@
  					     "finishing-template",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -657,7 +735,7 @@ is written when none is left.
  		     ppd_text(human_readable ? human_readable : "Booklet", text, sizeof(text)));
        cupsFilePuts(fp, "*OrderDependency: 10 AnySetup *Booklet\n");
        cupsFilePuts(fp, "*DefaultBooklet: False\n");
-@@ -2312,14 +2430,14 @@
+@@ -2312,14 +2444,14 @@
        human_readable = cfCatalogLookUpChoice("trim", "finishing-template",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -674,7 +752,7 @@ is written when none is left.
  		     ppd_text(human_readable ? human_readable : "None", text, sizeof(text)));
  
        for (i = 0; i < count; i ++)
-@@ -2366,14 +2484,14 @@
+@@ -2366,14 +2498,14 @@
      human_readable = cfCatalogLookUpOption("finishing-template",
  					   opt_strings_catalog,
  					   printer_opt_strings_catalog);
@@ -691,7 +769,7 @@ is written when none is left.
  		   ppd_text(human_readable ? human_readable : "None", text, sizeof(text)));
  
      templates = cupsArrayNew((cups_array_cb_t)strcmp, NULL, NULL, 0, NULL, NULL);
-@@ -2402,7 +2520,6 @@
+@@ -2402,7 +2534,6 @@
  	human_readable = (char *)keyword;
        ppdPwgPpdizeName(keyword, ppdname, sizeof(ppdname));
        cupsFilePrintf(fp, "*cupsFinishingTemplate %s: \"\n", ppdname);
@@ -699,7 +777,7 @@ is written when none is left.
        for (finishing_attr = ippGetFirstAttribute(finishing_col); finishing_attr;
  	   finishing_attr = ippGetNextAttribute(finishing_col)) {
          if (ippGetValueTag(finishing_attr) == IPP_TAG_BEGIN_COLLECTION) {
-@@ -2416,11 +2533,15 @@
+@@ -2416,11 +2547,15 @@
  	    fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: a member name of "
  		    "finishing template %s refused: not a keyword\n", ppdname);
  	  else if (strcmp(name, "media-size"))
@@ -716,7 +794,7 @@ is written when none is left.
      }
  
      cupsFilePuts(fp, "*CloseUI: *cupsFinishingTemplate\n");
-@@ -2468,7 +2589,7 @@
+@@ -2468,7 +2603,7 @@
    {
      human_readable = cfCatalogLookUpOption("print-quality", opt_strings_catalog,
  					   printer_opt_strings_catalog);
@@ -725,7 +803,7 @@ is written when none is left.
  		   "*OrderDependency: 10 AnySetup *cupsPrintQuality\n"
  		   "*DefaultcupsPrintQuality: Normal\n",
  		   ppd_text(human_readable ? human_readable : "Print Quality", text, sizeof(text)));
-@@ -2477,14 +2598,14 @@
+@@ -2477,14 +2612,14 @@
        human_readable = cfCatalogLookUpChoice("3", "print-quality",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -742,7 +820,7 @@ is written when none is left.
  		   ppd_text(human_readable ? human_readable : "Normal", text, sizeof(text)),
  		   common_def->x, common_def->y);
      if (ippContainsInteger(quality, IPP_QUALITY_HIGH))
-@@ -2492,7 +2613,7 @@
+@@ -2492,7 +2627,7 @@
        human_readable = cfCatalogLookUpChoice("5", "print-quality",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -751,7 +829,7 @@ is written when none is left.
  		     ppd_text(human_readable ? human_readable : "High", text, sizeof(text)),
  		     max_res->x, max_res->y);
      }
-@@ -2527,7 +2648,7 @@
+@@ -2527,7 +2662,7 @@
        human_readable = cfCatalogLookUpOption("print-content-optimize",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -760,7 +838,7 @@ is written when none is left.
  		     "*OrderDependency: 10 AnySetup *print-content-optimize\n"
  		     "*Defaultprint-content-optimize: %s\n",
  		     ppd_text(human_readable ? human_readable : "Print Optimization", text, sizeof(text)),
-@@ -2543,7 +2664,7 @@
+@@ -2543,7 +2678,7 @@
  					       "print-content-optimize",
  					       opt_strings_catalog,
  					       printer_opt_strings_catalog);
@@ -769,7 +847,7 @@ is written when none is left.
  		       keyword,
  		       (human_readable ? "/" : ""),
  		       ppd_text(human_readable, text, sizeof(text)));
-@@ -2573,7 +2694,7 @@
+@@ -2573,7 +2708,7 @@
        human_readable = cfCatalogLookUpOption("print-rendering-intent",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -778,7 +856,7 @@ is written when none is left.
  		     "*OrderDependency: 10 AnySetup *cupsRenderingIntent\n"
  		     "*DefaultcupsRenderingIntent: %s\n",
  		     ppd_text(human_readable ? human_readable :
-@@ -2591,7 +2712,7 @@
+@@ -2591,7 +2726,7 @@
  					       "print-rendering-intent",
  					       opt_strings_catalog,
  					       printer_opt_strings_catalog);
@@ -787,7 +865,7 @@ is written when none is left.
  		       keyword,
  		       (human_readable ? "/" : ""),
  		       ppd_text(human_readable, text, sizeof(text)),
-@@ -2622,7 +2743,7 @@
+@@ -2622,7 +2757,7 @@
        human_readable = cfCatalogLookUpOption("print-scaling",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -796,7 +874,7 @@ is written when none is left.
  		     "*OrderDependency: 10 AnySetup *print-scaling\n"
  		     "*Defaultprint-scaling: %s\n",
  		     ppd_text(human_readable ? human_readable : "Print Scaling", text, sizeof(text)),
-@@ -2638,7 +2759,7 @@
+@@ -2638,7 +2773,7 @@
  	human_readable = cfCatalogLookUpChoice((char *)keyword, "print-scaling",
  					       opt_strings_catalog,
  					       printer_opt_strings_catalog);
@@ -805,7 +883,7 @@ is written when none is left.
  		       keyword,
  		       (human_readable ? "/" : ""),
  		       ppd_text(human_readable, text, sizeof(text)));
-@@ -2656,7 +2777,7 @@
+@@ -2656,7 +2791,7 @@
      human_readable = cfCatalogLookUpOption("Phone", opt_strings_catalog,
  					   printer_opt_strings_catalog);
  
@@ -814,7 +892,7 @@ is written when none is left.
  		   "*OrderDependency: 10 AnySetup *phone\n"
  		   "*Defaultphone: None\n"
  		   "*phone None: \"\"\n"
-@@ -2668,7 +2789,7 @@
+@@ -2668,7 +2803,7 @@
      human_readable = cfCatalogLookUpOption("faxPrefix", opt_strings_catalog,
  					   printer_opt_strings_catalog);
  
@@ -823,7 +901,7 @@ is written when none is left.
  		   "*OrderDependency: 10 AnySetup *faxPrefix\n"
  		   "*DefaultfaxPrefix: None\n"
  		   "*faxPrefix None: \"\"\n"
-@@ -2706,7 +2827,6 @@
+@@ -2706,7 +2841,6 @@
  				 opt_strings_catalog,
  				 printer_opt_strings_catalog);
        cupsFilePrintf(fp, "*APPrinterPreset %s: \"\n", ppdname);
@@ -831,7 +909,7 @@ is written when none is left.
  
        for (member = ippGetFirstAttribute(preset); member;
  	   member = ippGetNextAttribute(preset))
-@@ -2854,6 +2974,9 @@
+@@ -2854,6 +2988,9 @@
        }
  
        cupsFilePuts(fp, "\"\n*End\n");
@@ -841,7 +919,7 @@ is written when none is left.
      }
    }
  
-@@ -2875,7 +2998,13 @@
+@@ -2875,7 +3012,13 @@
        // else is refused and logged.
        constraint_num ++;
        if (ppd_is_one_line(constraint))
@@ -856,7 +934,7 @@ is written when none is left.
        else
        {
          constraints_refused ++;
-@@ -3114,6 +3243,190 @@
+@@ -3114,6 +3257,190 @@
  }
  
  
@@ -1047,7 +1125,7 @@ is written when none is left.
  /*
   * 'ppd_put_strings()' - Write localization attributes to a PPD file.
   */
-@@ -3131,15 +3444,13 @@
+@@ -3131,15 +3458,13 @@
    if (!text)
      return;
  
