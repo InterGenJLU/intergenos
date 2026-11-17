@@ -1,0 +1,26 @@
+From 40ce1513c6a883bc2b96d33d968013b89dfe76af Mon Sep 17 00:00:00 2001
+From: Michael Niedermayer <michael@niedermayer.cc>
+Date: Sun, 5 Jul 2026 01:43:49 +0200
+Subject: [PATCH] avcodec/mjpegdec: reject flipping of bayer images
+
+Fixes: assertion failure
+Fixes: 523522308/clusterfuzz-testcase-minimized-ffmpeg_AV_CODEC_ID_TIFF_DEC_fuzzer-4771843818192896
+Found-by: continuous fuzzing process https://github.com/google/oss-fuzz/tree/master/projects/ffmpeg
+Signed-off-by: Michael Niedermayer <michael@niedermayer.cc>
+---
+ libavcodec/mjpegdec.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/libavcodec/mjpegdec.c b/libavcodec/mjpegdec.c
+index 0853d76372a8..d8430a260b1e 100644
+--- a/libavcodec/mjpegdec.c
++++ b/libavcodec/mjpegdec.c
+@@ -2750,7 +2750,7 @@ the_end:
+             }
+         }
+     }
+-    if (s->flipped && !s->rgb) {
++    if (s->flipped && !s->rgb && !s->bayer) {
+         ret = av_pix_fmt_get_chroma_sub_sample(avctx->pix_fmt, &hshift, &vshift);
+         if (ret)
+             return ret;

@@ -25,7 +25,7 @@ Out of array read Replicated through UnModified FFmpeg with ASAN
 +        frame->crop_top = frame->height - avctx->height;
 +    }
 +
-     if (s->flipped && !s->rgb) {
+     if (s->flipped && !s->rgb && !s->bayer) {
          ret = av_pix_fmt_get_chroma_sub_sample(avctx->pix_fmt, &hshift, &vshift);
          if (ret)
 @@ -2924,14 +2932,6 @@
