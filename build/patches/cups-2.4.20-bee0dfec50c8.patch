@@ -1,0 +1,17 @@
+Upstream-Commit: bee0dfec50c8bde319b884d9567f6b5e2f0457f8
+Upstream-URL: https://github.com/OpenPrinting/cups/commit/bee0dfec50c8bde319b884d9567f6b5e2f0457f8.patch
+Scope: Upstream hunks unchanged; only the CHANGES.md file diff is omitted.
+
+diff --git a/cups/http-support.c b/cups/http-support.c
+index 6e0ec6e4a..cf038dc76 100644
+--- a/cups/http-support.c
++++ b/cups/http-support.c
+@@ -1206,7 +1206,7 @@ httpSeparateURI(
+       uri = http_copy_decode(host, uri, hostlen, ":?/",
+                              decoding & HTTP_URI_CODING_HOSTNAME);
+ 
+-      if (!uri)
++      if (!uri || *host == '/')
+       {
+         *host = '\0';
+         return (HTTP_URI_STATUS_BAD_HOSTNAME);
