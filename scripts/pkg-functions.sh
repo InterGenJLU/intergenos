@@ -1328,6 +1328,34 @@ pkg_archive() {
         return 1
     fi
 
+    # Root-member gate (2026-11-17), the twin of igos-build/tracker.py
+    # _refuse_root_member_files: no regular file with no directory part may
+    # be archived, other than .PKGINFO, the archive's own metadata member.
+    # Extracted on an installed system such a member lands at the filesystem
+    # root, outside every directory a package owns, and pkm's remover refuses
+    # every single-segment path, so no upgrade or removal ever takes it away.
+    # Symlinks and directories at the top are not regular files and pass.
+    # Shell builtins only (this step also runs in the pre-python bootstrap
+    # window, on a bare PATH); a top that cannot be listed is a refusal.
+    if [ ! -r "$dest" ] || [ ! -x "$dest" ]; then
+        pkg_error "root-member gate: cannot list the top of ${dest} for ${name}-${version}"
+        return 1
+    fi
+    local _globs _top _stray=""
+    _globs=$(shopt -p nullglob dotglob failglob)
+    shopt -s nullglob dotglob
+    shopt -u failglob
+    for _top in "$dest"/*; do
+        if [ -f "$_top" ] && [ ! -L "$_top" ] && [ "${_top##*/}" != ".PKGINFO" ]; then
+            _stray="${_stray} /${_top##*/}"
+        fi
+    done
+    eval "$_globs"
+    if [ -n "$_stray" ]; then
+        pkg_error "root-member gate: ${name}-${version} stages${_stray} at the archive root — a regular file with no directory part lands at / on every install and pkm never removes it; install it at its own path"
+        return 1
+    fi
+
     # Create the archive — rooted at the staging directory so paths are relative
     # This means extracting to / will put files in the right place
     tar -C "$dest" -czf "$archive" .

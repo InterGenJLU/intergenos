@@ -8,7 +8,7 @@
 MM_RECIPE_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 
 install_activation_policy() {
-    install -Dm644 "$MM_RECIPE_DIR/files/10-dbus-activation.conf" \
+    install -Dm644 "$MM_RECIPE_DIR/files/usr/lib/systemd/system/ModemManager.service.d/10-dbus-activation.conf" \
         "$DESTDIR/usr/lib/systemd/system/ModemManager.service.d/10-dbus-activation.conf"
 }
 

@@ -295,6 +295,55 @@ class PackageTracker:
             pass
         return []
 
+    def _refuse_root_member_files(self, pkg: Package,
+                                  archive_path: Path) -> bool:
+        """Root-member gate: a sealed archive must hold no regular file with
+        no directory part, other than ./.PKGINFO, its own metadata member.
+
+        Extracted on an installed system such a member lands at the
+        filesystem root, outside every directory a package owns, and pkm's
+        remover refuses every single-segment path (its FHS-skeleton guard),
+        so no upgrade or removal ever takes it away. First seen 2026-11-17: a
+        recipe kept a drop-in at the top of its files/ overlay, which the
+        builder deploys rooted at /, so the archive carried a second copy at
+        /<name> beside the one its install step put in place.
+
+        Runs at the seal point shared by both archive flows (pkg_archive and
+        pkg_archive_from_files), reading the sealed archive itself, so what
+        is refused is exactly what would ship. A refused archive is renamed
+        to <archive>.failed so nothing later finds it under its real name.
+        Symlinks and directories at the top are not regular files and pass
+        (the merged-usr compat links base-files ships are symlinks).
+        """
+        stray = []
+        try:
+            with tarfile.open(archive_path, "r:gz") as tf:
+                for m in tf.getmembers():
+                    n = m.name[2:] if m.name.startswith("./") else m.name
+                    n = n.strip("/")
+                    if n and "/" not in n and m.isreg() and n != ".PKGINFO":
+                        stray.append(n)
+        except (tarfile.TarError, OSError) as e:
+            self.logger.error(
+                f"{pkg.name}-{pkg.version}: cannot read sealed archive "
+                f"{archive_path} for the root-member gate: {e}")
+            return False
+        if not stray:
+            return True
+        self.logger.error(
+            f"root-member gate: {pkg.name}-{pkg.version} archive holds "
+            f"{', '.join('/' + n for n in sorted(stray))} at the archive root "
+            f"— a regular file with no directory part lands at / on every "
+            f"install and pkm never removes it; install it at its own path")
+        try:
+            archive_path.rename(archive_path.with_suffix(
+                archive_path.suffix + ".failed"))
+        except OSError as e:
+            self.logger.error(
+                f"root-member gate: could not set the refused archive "
+                f"{archive_path} aside: {e}")
+        return False
+
     def _enforce_mirror_archive_verify_paths(self, pkg: Package,
                                              archive_path: Path) -> bool:
         """Archive-level verify_paths gate for mirror-only (iso_include:false)
@@ -467,6 +516,8 @@ class PackageTracker:
         archive_size = archive_path.stat().st_size
         human = f"{archive_size / 1024 / 1024:.1f}M" if archive_size > 1024*1024 else f"{archive_size / 1024:.0f}K"
         self.logger.info(f"Archive: {archive_path} ({human})")
+        if not self._refuse_root_member_files(pkg, archive_path):
+            return False
         if not self._enforce_mirror_archive_verify_paths(pkg, archive_path):
             return False
         return True
@@ -1569,6 +1620,8 @@ class PackageTracker:
                 pass
             return False
 
+        if not self._refuse_root_member_files(pkg, archive_path):
+            return False
         if not self._enforce_mirror_archive_verify_paths(pkg, archive_path):
             return False
         return True
