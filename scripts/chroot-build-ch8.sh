@@ -933,7 +933,7 @@ run_package "pyelftools" "pyelftools" "0.32" \
     "Pure-Python ELF + DWARF parser (build-time dep for systemd sd-boot)"
 
 run_package "systemd" "systemd" "259.11" \
-    "systemd-259.1.tar.gz" \
+    "systemd-259.11.tar.gz" \
     "System and service manager"
 
 run_package "dbus" "dbus" "1.16.2" \

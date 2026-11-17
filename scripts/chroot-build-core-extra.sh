@@ -1491,7 +1491,7 @@ run_package "lib32-libxcrypt" "lib32-libxcrypt" "4.5.2" \
     "Modern password hashing library (32-bit multilib runtime)"
 
 run_package "lib32-systemd-libs" "lib32-systemd-libs" "259.11" \
-    "systemd-259.1.tar.gz" \
+    "systemd-259.11.tar.gz" \
     "systemd shared libraries - libudev + libsystemd (32-bit multilib runtime)"
 
 # lib32-dbus AFTER lib32-systemd-libs: the 32-bit libdbus-1.so.3 links
