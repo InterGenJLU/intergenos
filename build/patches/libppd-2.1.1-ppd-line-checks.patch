@@ -23,7 +23,10 @@ Defects in ppdCreatePPDFromIPP2():
   written inside the template's or the preset's multi-line quoted value,
   where the reader takes it as part of the value.
 - An output-bin-supported value without a string (an integer, say) was
-  passed to strcasestr() as a NULL pointer.
+  passed to strcasestr() as a NULL pointer; a media-type-supported value
+  without a string was written as a MediaType choice without a name, and
+  a default media type or output bin, or a preset's output bin, without
+  a string was written without a name.
 - The loop over the urf-*, pwg-raster-* and pclm-* attributes compared
   each attribute's name with strncasecmp() without checking that it had
   one. libcups' reader adds an attribute without a name, a separator,
@@ -42,8 +45,10 @@ member-name line, a constraint line, or a line whose keyword would be too
 long is left out. Each shortening and each line left out is logged. The two
 list lines are written with one pair of double quotes and their items
 separated by spaces, and the localized lines after the value they used to
-sit in. An output bin without a string is skipped, and no OutputBin option
-is written when none is left. An attribute without a name is skipped. The default
+sit in. An output bin or a media type without a string is skipped, and no
+OutputBin or MediaType option is written when none is left; a default
+without a string is written as Unknown, and a preset's output bin without
+a string is left out. An attribute without a name is skipped. The default
 page size name is taken into IPP_MAX_NAME bytes and bounded to 40
 characters, as each size's choice keyword is, so a default that is
 truncated still names the choice truncated with it.
@@ -321,14 +326,14 @@ truncated still names the choice truncated with it.
  	    if (x == y)
 -	      cupsFilePrintf(fp, "%ddpi", x);
 +	      snprintf(res, sizeof(res), "%ddpi", x);
++	    else
++	      snprintf(res, sizeof(res), "%dx%ddpi", x, y);
++	    if (ppd_list_add(listline, sizeof(listline), sep, res, count > 1))
++	      sep = ",";
  	    else
 -	      cupsFilePrintf(fp, "%dx%ddpi", x, y);
 -	    if (i < count - 1)
 -	      cupsFilePuts(fp, ",");
-+	      snprintf(res, sizeof(res), "%dx%ddpi", x, y);
-+	    if (ppd_list_add(listline, sizeof(listline), sep, res, count > 1))
-+	      sep = ",";
-+	    else
 +	      fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: value %d of "
 +		      "*cups%s left out: its line would pass %d columns\n",
 +		      i + 1, ppdname, PPD_MAX_LINE - 1);
@@ -483,7 +488,23 @@ truncated still names the choice truncated with it.
  	ppd_put_string(fp, lang, "InputSlot", ppdname, human_readable);
        }
      }
-@@ -1545,7 +1674,7 @@
+@@ -1534,25 +1663,29 @@
+   //
+ 
+   if ((attr = ippFindAttribute(ippGetCollection(defattr, 0), "media-type",
+-			       IPP_TAG_ZERO)) != NULL)
++			       IPP_TAG_ZERO)) != NULL &&
++      ippGetString(attr, 0, NULL) != NULL)
+     ppdPwgPpdizeName(ippGetString(attr, 0, NULL), ppdname, sizeof(ppdname));
+   else
+     strlcpy(ppdname, "Unknown", sizeof(ppdname));
+ 
++  // A value without a string (an integer, say) names no media type: it is
++  // skipped below, and with none left no MediaType option is written
+   if ((attr = ippFindAttribute(supported, "media-type-supported",
+ 			       IPP_TAG_ZERO)) != NULL &&
+-      (count = ippGetCount(attr)) > 1)
++      (count = ippGetCount(attr)) > 1 && ppd_string_count(attr) > 0)
    {
      human_readable = cfCatalogLookUpOption("media-type", opt_strings_catalog,
  					   printer_opt_strings_catalog);
@@ -492,7 +513,16 @@ truncated still names the choice truncated with it.
  		   "*OrderDependency: 10 AnySetup *MediaType\n"
  		   "*DefaultMediaType: %s\n",
  		   ppd_text(human_readable ? human_readable : "Media Type", text, sizeof(text)),
-@@ -1617,7 +1746,7 @@
+ 		   ppdname);
+     for (i = 0; i < count; i ++)
+     {
+-      keyword = ippGetString(attr, i, NULL);
++      if ((keyword = ippGetString(attr, i, NULL)) == NULL)
++        continue;
+ 
+       ppdPwgPpdizeName(keyword, ppdname, sizeof(ppdname));
+ 
+@@ -1617,7 +1750,7 @@
          if (first_choice)
  	{
  	  first_choice = 0;
@@ -501,7 +531,7 @@ truncated still names the choice truncated with it.
  			 "*OrderDependency: 10 AnySetup *ColorModel\n",
  			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
  	}
-@@ -1625,7 +1754,7 @@
+@@ -1625,7 +1758,7 @@
  	human_readable2 = cfCatalogLookUpChoice("bi-level", "print-color-mode",
  						opt_strings_catalog,
  						printer_opt_strings_catalog);
@@ -510,7 +540,7 @@ truncated still names the choice truncated with it.
  		       ppd_text(human_readable2 ? human_readable2 : "Text", text2, sizeof(text2)));
  
          if (!default_color_set && !default_color)
-@@ -1636,7 +1765,7 @@
+@@ -1636,7 +1769,7 @@
          if (first_choice)
  	{
  	  first_choice = 0;
@@ -519,7 +549,7 @@ truncated still names the choice truncated with it.
  			 "*OrderDependency: 10 AnySetup *ColorModel\n",
  			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
  	}
-@@ -1645,7 +1774,7 @@
+@@ -1645,7 +1778,7 @@
  						"print-color-mode",
  						opt_strings_catalog,
  						printer_opt_strings_catalog);
@@ -528,7 +558,7 @@ truncated still names the choice truncated with it.
  		       ppd_text(human_readable2 ? human_readable2 : "Process Text", text2, sizeof(text2)));
        }
        else if (!strcmp(keyword, "auto-monochrome"))
-@@ -1653,7 +1782,7 @@
+@@ -1653,7 +1786,7 @@
          if (first_choice)
  	{
  	  first_choice = 0;
@@ -537,7 +567,7 @@ truncated still names the choice truncated with it.
  			 "*OrderDependency: 10 AnySetup *ColorModel\n",
  			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
  	}
-@@ -1662,7 +1791,7 @@
+@@ -1662,7 +1795,7 @@
  						"print-color-mode",
  						opt_strings_catalog,
  						printer_opt_strings_catalog);
@@ -546,7 +576,7 @@ truncated still names the choice truncated with it.
  		       ppd_text(human_readable2 ? human_readable2 : "Auto Monochrome", text2, sizeof(text2)));
        }
        else if (!strcmp(keyword, "monochrome"))
-@@ -1670,7 +1799,7 @@
+@@ -1670,7 +1803,7 @@
          if (first_choice)
  	{
  	  first_choice = 0;
@@ -555,7 +585,7 @@ truncated still names the choice truncated with it.
  			 "*OrderDependency: 10 AnySetup *ColorModel\n",
  			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
  	}
-@@ -1679,7 +1808,7 @@
+@@ -1679,7 +1812,7 @@
  						"print-color-mode",
  						opt_strings_catalog,
  						printer_opt_strings_catalog);
@@ -564,7 +594,7 @@ truncated still names the choice truncated with it.
  		       ppd_text(human_readable2 ? human_readable2 : "Monochrome", text2, sizeof(text2)));
  
          if (!default_color_set &&
-@@ -1691,7 +1820,7 @@
+@@ -1691,7 +1824,7 @@
          if (first_choice)
  	{
  	  first_choice = 0;
@@ -573,7 +603,7 @@ truncated still names the choice truncated with it.
  			 "*OrderDependency: 10 AnySetup *ColorModel\n",
  			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
  	}
-@@ -1700,7 +1829,7 @@
+@@ -1700,7 +1833,7 @@
  						"print-color-mode",
  						opt_strings_catalog,
  						printer_opt_strings_catalog);
@@ -582,7 +612,7 @@ truncated still names the choice truncated with it.
  		       ppd_text(human_readable2 ? human_readable2 :
  			"Process Monochrome", text2, sizeof(text2)));
        }
-@@ -1709,7 +1838,7 @@
+@@ -1709,7 +1842,7 @@
          if (first_choice)
  	{
  	  first_choice = 0;
@@ -591,7 +621,7 @@ truncated still names the choice truncated with it.
  			 "*OrderDependency: 10 AnySetup *ColorModel\n",
  			 ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
  	}
-@@ -1717,7 +1846,7 @@
+@@ -1717,7 +1850,7 @@
  	human_readable2 = cfCatalogLookUpChoice("color", "print-color-mode",
  						opt_strings_catalog,
  						printer_opt_strings_catalog);
@@ -600,7 +630,7 @@ truncated still names the choice truncated with it.
  		       ppd_text(human_readable2 ? human_readable2 : "Color", text2, sizeof(text2)));
  
          if (!default_color_set)
-@@ -1735,7 +1864,7 @@
+@@ -1735,7 +1868,7 @@
  						  "print-color-mode",
  						  opt_strings_catalog,
  						  printer_opt_strings_catalog);
@@ -609,7 +639,7 @@ truncated still names the choice truncated with it.
  			 ppd_text(human_readable2 ? human_readable2 : "Grayscale", text2, sizeof(text2)));
  	}
        }
-@@ -1758,7 +1887,7 @@
+@@ -1758,7 +1891,7 @@
    }
    else
    {
@@ -618,7 +648,7 @@ truncated still names the choice truncated with it.
  		   "*OrderDependency: 10 AnySetup *ColorModel\n",
  		   ppd_text(human_readable ? human_readable : "Color Mode", text, sizeof(text)));
      if (color)
-@@ -1785,24 +1914,24 @@
+@@ -1785,24 +1918,24 @@
    {
      human_readable = cfCatalogLookUpOption("sides", opt_strings_catalog,
  					   printer_opt_strings_catalog);
@@ -647,7 +677,14 @@ truncated still names the choice truncated with it.
  		   ppd_text(human_readable ? human_readable : "On (Landscape)", text, sizeof(text)));
      cupsFilePrintf(fp, "*CloseUI: *Duplex\n");
  
-@@ -1862,13 +1991,15 @@
+@@ -1857,18 +1990,21 @@
+   //
+ 
+   if ((attr = ippFindAttribute(supported, "output-bin-default",
+-			       IPP_TAG_ZERO)) != NULL)
++			       IPP_TAG_ZERO)) != NULL &&
++      ippGetString(attr, 0, NULL) != NULL)
+     ppdPwgPpdizeName(ippGetString(attr, 0, NULL), ppdname, sizeof(ppdname));
    else
      strlcpy(ppdname, "Unknown", sizeof(ppdname));
  
@@ -665,7 +702,7 @@ truncated still names the choice truncated with it.
  		   "*OrderDependency: 10 AnySetup *OutputBin\n"
  		   "*DefaultOutputBin: %s\n",
  		   ppd_text(human_readable ? human_readable : "Output Bin", text, sizeof(text)),
-@@ -1876,7 +2007,8 @@
+@@ -1876,7 +2012,8 @@
      attr2 = ippFindAttribute(supported, "printer-output-tray", IPP_TAG_STRING);
      for (i = 0; i < count; i ++)
      {
@@ -675,7 +712,7 @@ truncated still names the choice truncated with it.
  
        ppdPwgPpdizeName(keyword, ppdname, sizeof(ppdname));
  
-@@ -2019,14 +2151,14 @@
+@@ -2019,14 +2156,14 @@
        human_readable = cfCatalogLookUpChoice("staple", "finishing-template",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -692,7 +729,7 @@ truncated still names the choice truncated with it.
  		     ppd_text(human_readable ? human_readable : "None", text, sizeof(text)));
  
        for (; i < count; i ++)
-@@ -2110,14 +2242,14 @@
+@@ -2110,14 +2247,14 @@
        human_readable = cfCatalogLookUpChoice("fold", "finishing-template",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -709,7 +746,7 @@ truncated still names the choice truncated with it.
  		     ppd_text(human_readable ? human_readable : "None", text, sizeof(text)));
  
        for (; i < count; i ++)
-@@ -2208,14 +2340,14 @@
+@@ -2208,14 +2345,14 @@
        human_readable = cfCatalogLookUpChoice("punch", "finishing-template",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -726,7 +763,7 @@ truncated still names the choice truncated with it.
  		     ppd_text(human_readable ? human_readable : "None", text, sizeof(text)));
  
        for (i = 0; i < count; i ++)
-@@ -2273,7 +2405,7 @@
+@@ -2273,7 +2410,7 @@
  					     "finishing-template",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -735,7 +772,7 @@ truncated still names the choice truncated with it.
  		     ppd_text(human_readable ? human_readable : "Booklet", text, sizeof(text)));
        cupsFilePuts(fp, "*OrderDependency: 10 AnySetup *Booklet\n");
        cupsFilePuts(fp, "*DefaultBooklet: False\n");
-@@ -2312,14 +2444,14 @@
+@@ -2312,14 +2449,14 @@
        human_readable = cfCatalogLookUpChoice("trim", "finishing-template",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -752,7 +789,7 @@ truncated still names the choice truncated with it.
  		     ppd_text(human_readable ? human_readable : "None", text, sizeof(text)));
  
        for (i = 0; i < count; i ++)
-@@ -2366,14 +2498,14 @@
+@@ -2366,14 +2503,14 @@
      human_readable = cfCatalogLookUpOption("finishing-template",
  					   opt_strings_catalog,
  					   printer_opt_strings_catalog);
@@ -769,7 +806,7 @@ truncated still names the choice truncated with it.
  		   ppd_text(human_readable ? human_readable : "None", text, sizeof(text)));
  
      templates = cupsArrayNew((cups_array_cb_t)strcmp, NULL, NULL, 0, NULL, NULL);
-@@ -2402,7 +2534,6 @@
+@@ -2402,7 +2539,6 @@
  	human_readable = (char *)keyword;
        ppdPwgPpdizeName(keyword, ppdname, sizeof(ppdname));
        cupsFilePrintf(fp, "*cupsFinishingTemplate %s: \"\n", ppdname);
@@ -777,7 +814,7 @@ truncated still names the choice truncated with it.
        for (finishing_attr = ippGetFirstAttribute(finishing_col); finishing_attr;
  	   finishing_attr = ippGetNextAttribute(finishing_col)) {
          if (ippGetValueTag(finishing_attr) == IPP_TAG_BEGIN_COLLECTION) {
-@@ -2416,11 +2547,15 @@
+@@ -2416,11 +2552,15 @@
  	    fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: a member name of "
  		    "finishing template %s refused: not a keyword\n", ppdname);
  	  else if (strcmp(name, "media-size"))
@@ -794,7 +831,7 @@ truncated still names the choice truncated with it.
      }
  
      cupsFilePuts(fp, "*CloseUI: *cupsFinishingTemplate\n");
-@@ -2468,7 +2603,7 @@
+@@ -2468,7 +2608,7 @@
    {
      human_readable = cfCatalogLookUpOption("print-quality", opt_strings_catalog,
  					   printer_opt_strings_catalog);
@@ -803,7 +840,7 @@ truncated still names the choice truncated with it.
  		   "*OrderDependency: 10 AnySetup *cupsPrintQuality\n"
  		   "*DefaultcupsPrintQuality: Normal\n",
  		   ppd_text(human_readable ? human_readable : "Print Quality", text, sizeof(text)));
-@@ -2477,14 +2612,14 @@
+@@ -2477,14 +2617,14 @@
        human_readable = cfCatalogLookUpChoice("3", "print-quality",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -820,7 +857,7 @@ truncated still names the choice truncated with it.
  		   ppd_text(human_readable ? human_readable : "Normal", text, sizeof(text)),
  		   common_def->x, common_def->y);
      if (ippContainsInteger(quality, IPP_QUALITY_HIGH))
-@@ -2492,7 +2627,7 @@
+@@ -2492,7 +2632,7 @@
        human_readable = cfCatalogLookUpChoice("5", "print-quality",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -829,7 +866,7 @@ truncated still names the choice truncated with it.
  		     ppd_text(human_readable ? human_readable : "High", text, sizeof(text)),
  		     max_res->x, max_res->y);
      }
-@@ -2527,7 +2662,7 @@
+@@ -2527,7 +2667,7 @@
        human_readable = cfCatalogLookUpOption("print-content-optimize",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -838,7 +875,7 @@ truncated still names the choice truncated with it.
  		     "*OrderDependency: 10 AnySetup *print-content-optimize\n"
  		     "*Defaultprint-content-optimize: %s\n",
  		     ppd_text(human_readable ? human_readable : "Print Optimization", text, sizeof(text)),
-@@ -2543,7 +2678,7 @@
+@@ -2543,7 +2683,7 @@
  					       "print-content-optimize",
  					       opt_strings_catalog,
  					       printer_opt_strings_catalog);
@@ -847,7 +884,7 @@ truncated still names the choice truncated with it.
  		       keyword,
  		       (human_readable ? "/" : ""),
  		       ppd_text(human_readable, text, sizeof(text)));
-@@ -2573,7 +2708,7 @@
+@@ -2573,7 +2713,7 @@
        human_readable = cfCatalogLookUpOption("print-rendering-intent",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -856,7 +893,7 @@ truncated still names the choice truncated with it.
  		     "*OrderDependency: 10 AnySetup *cupsRenderingIntent\n"
  		     "*DefaultcupsRenderingIntent: %s\n",
  		     ppd_text(human_readable ? human_readable :
-@@ -2591,7 +2726,7 @@
+@@ -2591,7 +2731,7 @@
  					       "print-rendering-intent",
  					       opt_strings_catalog,
  					       printer_opt_strings_catalog);
@@ -865,7 +902,7 @@ truncated still names the choice truncated with it.
  		       keyword,
  		       (human_readable ? "/" : ""),
  		       ppd_text(human_readable, text, sizeof(text)),
-@@ -2622,7 +2757,7 @@
+@@ -2622,7 +2762,7 @@
        human_readable = cfCatalogLookUpOption("print-scaling",
  					     opt_strings_catalog,
  					     printer_opt_strings_catalog);
@@ -874,7 +911,7 @@ truncated still names the choice truncated with it.
  		     "*OrderDependency: 10 AnySetup *print-scaling\n"
  		     "*Defaultprint-scaling: %s\n",
  		     ppd_text(human_readable ? human_readable : "Print Scaling", text, sizeof(text)),
-@@ -2638,7 +2773,7 @@
+@@ -2638,7 +2778,7 @@
  	human_readable = cfCatalogLookUpChoice((char *)keyword, "print-scaling",
  					       opt_strings_catalog,
  					       printer_opt_strings_catalog);
@@ -883,7 +920,7 @@ truncated still names the choice truncated with it.
  		       keyword,
  		       (human_readable ? "/" : ""),
  		       ppd_text(human_readable, text, sizeof(text)));
-@@ -2656,7 +2791,7 @@
+@@ -2656,7 +2796,7 @@
      human_readable = cfCatalogLookUpOption("Phone", opt_strings_catalog,
  					   printer_opt_strings_catalog);
  
@@ -892,7 +929,7 @@ truncated still names the choice truncated with it.
  		   "*OrderDependency: 10 AnySetup *phone\n"
  		   "*Defaultphone: None\n"
  		   "*phone None: \"\"\n"
-@@ -2668,7 +2803,7 @@
+@@ -2668,7 +2808,7 @@
      human_readable = cfCatalogLookUpOption("faxPrefix", opt_strings_catalog,
  					   printer_opt_strings_catalog);
  
@@ -901,7 +938,7 @@ truncated still names the choice truncated with it.
  		   "*OrderDependency: 10 AnySetup *faxPrefix\n"
  		   "*DefaultfaxPrefix: None\n"
  		   "*faxPrefix None: \"\"\n"
-@@ -2706,7 +2841,6 @@
+@@ -2706,7 +2846,6 @@
  				 opt_strings_catalog,
  				 printer_opt_strings_catalog);
        cupsFilePrintf(fp, "*APPrinterPreset %s: \"\n", ppdname);
@@ -909,7 +946,23 @@ truncated still names the choice truncated with it.
  
        for (member = ippGetFirstAttribute(preset); member;
  	   member = ippGetNextAttribute(preset))
-@@ -2854,6 +2988,9 @@
+@@ -2825,9 +2964,12 @@
+         }
+ 	else if (!strcmp(member_name, "output-bin"))
+ 	{
+-          ppdPwgPpdizeName(ippGetString(member, 0, NULL), ppdname,
+-			   sizeof(ppdname));
+-          cupsFilePrintf(fp, "*OutputBin %s\n", ppdname);
++	  if (ippGetString(member, 0, NULL) != NULL)
++	  {
++            ppdPwgPpdizeName(ippGetString(member, 0, NULL), ppdname,
++			     sizeof(ppdname));
++            cupsFilePrintf(fp, "*OutputBin %s\n", ppdname);
++	  }
+         }
+ 	else if (!strcmp(member_name, "sides"))
+ 	{
+@@ -2854,6 +2996,9 @@
        }
  
        cupsFilePuts(fp, "\"\n*End\n");
@@ -919,7 +972,7 @@ truncated still names the choice truncated with it.
      }
    }
  
-@@ -2875,7 +3012,13 @@
+@@ -2875,7 +3020,13 @@
        // else is refused and logged.
        constraint_num ++;
        if (ppd_is_one_line(constraint))
@@ -934,7 +987,7 @@ truncated still names the choice truncated with it.
        else
        {
          constraints_refused ++;
-@@ -3114,6 +3257,190 @@
+@@ -3114,6 +3265,190 @@
  }
  
  
@@ -1125,7 +1178,7 @@ truncated still names the choice truncated with it.
  /*
   * 'ppd_put_strings()' - Write localization attributes to a PPD file.
   */
-@@ -3131,15 +3458,13 @@
+@@ -3131,15 +3466,13 @@
    if (!text)
      return;
  
