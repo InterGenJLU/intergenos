@@ -75,6 +75,9 @@ patches:
 # Upstream fad13709d0f93f4d8876249d97cd66c7b83fcb0b; product hunks unchanged; only CHANGES.md omitted.
 - file: cups-2.4.20-fad13709d0f9.patch
   sha256: 33b883fe7bd1ccb9c09136f62e0cb2dfc4c322d79627c34e2d8093f1d9a6af70
+# Upstream 6327a1572fcd62ab66aaaae8fa1c69fc022d459b; carried whole (the commit changes no CHANGES.md).
+- file: cups-2.4.20-6327a1572fcd.patch
+  sha256: b29019eb49c4214067fbf61278b339acba27d02b14807bcdca63762cfe14d09d
 dependencies:
   build:
   - openssl
