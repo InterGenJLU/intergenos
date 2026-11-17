@@ -18,7 +18,7 @@ patches:
   - file: ffmpeg-8.0.3-v4l2-alignment.patch
     sha256: c596a4eb8e7b9726086d76ec55a33f2b953e3177d5108ee1d877687bdcf58e9c
   - file: ffmpeg-8.0.3-mjpeg-cropping.patch
-    sha256: fd41c1bc961e4bfe9ebd51971fe7fedb3daa4fb75f5d11b27a4d06e001c4cfa7
+    sha256: 8c43f506520e457bf2d2ba6e5e37b9ef8bda4eda598d61c5a4aca09334468049
   - file: ffmpeg-8.0.3-prores-size-prerequisite.patch  # upstream 96eea3824100b195294ebba9570c6a66427a4920
     sha256: ce4b0b6dcb79bb80d95e104e3b1846ae5e370add3572b5d5556700ce435e4cd6
   - file: ffmpeg-8.0.3-prores-size.patch

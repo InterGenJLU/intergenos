@@ -8,7 +8,6 @@ Fixes: heap-buffer-overflow (read)
 Fixes: NzELYSvufGfQ
 Fixes: ANT-2026-324B3XNF
 Fixes: ant-324b3xnf-avrn-64x32-flipped.avi
-Found-by: Claude and Ada Logics
 
 Out of array read Replicated through UnModified FFmpeg with ASAN
 
