@@ -129,6 +129,9 @@ patches:
 # Project patch, not an upstream commit: ppd uri double quote.
 - file: cups-2.4.20-ppd-uri-double-quote-1.patch
   sha256: 8c57f6decd9cfa72c2ebc4f6356f594547946482c523437b5c63e12161050411
+# Project patch, not an upstream commit: status message control bytes.
+- file: cups-2.4.20-status-message-control-bytes-1.patch
+  sha256: 832a4008e2a5ca2b157e7305d0687c83a5327ceb9921d18c16a687243e1befec
 dependencies:
   build:
   - openssl
