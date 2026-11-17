@@ -273,6 +273,12 @@ _RUN_DESCRIPTION_LEADERS = frozenset({
     "the", "a", "an", "my", "this", "that", "your", "our", "their", "its",
     "some", "any",
 })
+# The label a request to run can put before its command ("execute this:
+# uname -r", "run the following command: df -h"): the command is what follows
+# it. Only a label that ends in a colon, at the command's start.
+_RUN_COMMAND_LABEL_RE = re.compile(
+    r"^(?:this|the\s+following|(?:this|the|the\s+following)\s+command)\s*:\s+",
+    re.IGNORECASE)
 
 # A request that is only the name of a system_info command (the intent's own
 # pattern claims it) runs that command, in the form the phrase map uses for
@@ -15004,7 +15010,11 @@ class ConversationRouter(RouterInterface):
             # This reader owns every typed command's extent, including
             # quoted operands whose words describe its own reading.
             # The sentence's splitting decision stays independent.
-            rest = command_before_purpose(raw_match.group(1))
+            # A label before it names the command after it: "please execute
+            # this: uname -r" handed over "this: uname -r", and the command
+            # starts where the typed command starts.
+            rest = command_before_purpose(
+                _RUN_COMMAND_LABEL_RE.sub("", raw_match.group(1), count=1))
             # Only dispatch the remainder when it actually looks like a command.
             # "run the disk check" / "run my backup" are natural-language
             # DESCRIPTIONS — dispatching the literal text yields a nonsense
