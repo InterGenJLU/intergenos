@@ -472,3 +472,60 @@ def test_the_listing_comes_from_the_running_manager():
         pytest.skip("no template instance is loaded on this host")
     assert services.daemon_reload_needed(instances[0], "system") in (True,
                                                                      False)
+
+
+# --- the restart scan asks a template through its loaded instances too ----
+
+class _IsActive:
+    """Stands in for subprocess.run under query_active_services: is-active
+    answers 0 for a name in `running` and 3 otherwise; every name asked is
+    recorded."""
+
+    def __init__(self, running):
+        self.running, self.asked = set(running), []
+
+    def __call__(self, argv, *a, **kw):
+        self.asked.append(argv[-1])
+        return subprocess.CompletedProcess(
+            argv, 0 if argv[-1] in self.running else 3)
+
+
+def test_a_running_instance_of_a_template_is_named_for_restart(monkeypatch):
+    run = _IsActive({"openvpn-server@a.service"})
+    monkeypatch.setattr(services, "_TRACE_AVAILABLE", False)
+    monkeypatch.setattr(services.subprocess, "run", run)
+    monkeypatch.setattr(services, "loaded_units", _listing([
+        "openvpn-server@a.service", "openvpn-server@b.service",
+        "sshd.service"]), raising=False)
+    assert services.query_active_services(
+        ["openvpn-server@.service", "sshd.service"]) == [
+        "openvpn-server@a.service"]
+    assert run.asked == ["openvpn-server@a.service",
+                         "openvpn-server@b.service", "sshd.service"]
+
+
+def test_a_template_whose_listing_gives_no_answer_is_warned_and_skipped(
+        monkeypatch, capsys):
+    run = _IsActive({"sshd.service"})
+    monkeypatch.setattr(services, "_TRACE_AVAILABLE", False)
+    monkeypatch.setattr(services.subprocess, "run", run)
+    monkeypatch.setattr(services, "loaded_units", _listing(None),
+                        raising=False)
+    monkeypatch.setattr(services, "_systemctl_present", lambda: True,
+                        raising=False)
+    assert services.query_active_services(
+        ["openvpn-server@.service", "sshd.service"]) == ["sshd.service"]
+    assert ("could not list the loaded instances of openvpn-server@.service"
+            in capsys.readouterr().err)
+    assert run.asked == ["sshd.service"]
+
+
+def test_absent_systemctl_still_abandons_the_scan(monkeypatch, capsys):
+    monkeypatch.setattr(services, "_TRACE_AVAILABLE", False)
+    monkeypatch.setattr(services.subprocess, "run", _IsActive(set()))
+    monkeypatch.setattr(services, "loaded_units", _listing(None),
+                        raising=False)
+    monkeypatch.setattr(services, "_systemctl_present", lambda: False,
+                        raising=False)
+    assert services.query_active_services(["openvpn-server@.service"]) == []
+    assert "WARNING" not in capsys.readouterr().err

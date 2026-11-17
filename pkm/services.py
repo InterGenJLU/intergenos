@@ -37,6 +37,7 @@ in-place), and initramfs-related packages (changes only take effect on
 next boot's early boot path).
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -437,42 +438,73 @@ def query_active_services(unit_names):
 
     Returns:
         list[str] — unit names that are currently active. Each returned
-        name matches its input form (no normalization).
+        name matches its input form (no normalization), except that a
+        TEMPLATE is answered by its running instances, each in its own name.
+
+    A template (`openvpn-server@.service`) is never active itself; its
+    instances are. Asked in its own name it could never be named here, so a
+    running instance of an upgraded templated service was never flagged for
+    restart. It is asked instead through the instances the manager has
+    loaded, the rule reload_owed follows. When that listing gives no answer
+    the template is skipped with a warning, like any unit whose state could
+    not be read, unless systemctl is absent altogether.
     """
     if not unit_names:
         return []
     active = []
+    loaded, listed = None, False
     for unit in unit_names:
-        try:
-            if _TRACE_AVAILABLE:
-                result = _trace.traced_run(
-                    [SYSTEMCTL, "is-active", "--quiet", unit],
-                    timeout=10, phase="pkm_service_query",
-                    intent=f"is-active check for {unit}",
+        names = [unit]
+        if is_template_unit(unit):
+            if not listed:
+                loaded, listed = loaded_units("system"), True
+            if loaded is None:
+                if not _systemctl_present():
+                    return []
+                sys.stderr.write(
+                    f"  WARNING: could not list the loaded instances of "
+                    f"{unit}; skipping it (a running instance may still "
+                    f"need a restart).\n"
                 )
-            else:
-                result = subprocess.run(  # trace-coverage: allow — _trace shim unavailable fallback
-                    [SYSTEMCTL, "is-active", "--quiet", unit],
-                    capture_output=True, timeout=10,
+                continue
+            names = template_instances(unit, loaded)
+        for name in names:
+            try:
+                if _TRACE_AVAILABLE:
+                    result = _trace.traced_run(
+                        [SYSTEMCTL, "is-active", "--quiet", name],
+                        timeout=10, phase="pkm_service_query",
+                        intent=f"is-active check for {name}",
+                    )
+                else:
+                    result = subprocess.run(  # trace-coverage: allow — _trace shim unavailable fallback
+                        [SYSTEMCTL, "is-active", "--quiet", name],
+                        capture_output=True, timeout=10,
+                    )
+                if result.returncode == 0:
+                    active.append(name)
+            except FileNotFoundError:
+                # systemctl genuinely absent (chroot / container / non-systemd
+                # init) — nothing is running to flag for restart. This is the
+                # ONLY condition that justifies abandoning the whole scan.
+                return []
+            except (subprocess.TimeoutExpired, OSError) as e:
+                # PKM-A12: a single flaky/slow unit must NOT mask every other
+                # active service. Returning [] here told the user "no restart
+                # needed" while running daemons had been upgraded (stale
+                # daemon code). Skip this one unit (state unknown) and keep
+                # scanning.
+                sys.stderr.write(
+                    f"  WARNING: could not query service state for {name}: "
+                    f"{e}; skipping it (it may still need a restart).\n"
                 )
-            if result.returncode == 0:
-                active.append(unit)
-        except FileNotFoundError:
-            # systemctl genuinely absent (chroot / container / non-systemd
-            # init) — nothing is running to flag for restart. This is the ONLY
-            # condition that justifies abandoning the whole scan.
-            return []
-        except (subprocess.TimeoutExpired, OSError) as e:
-            # PKM-A12: a single flaky/slow unit must NOT mask every other
-            # active service. Returning [] here told the user "no restart
-            # needed" while running daemons had been upgraded (stale daemon
-            # code). Skip this one unit (state unknown) and keep scanning.
-            sys.stderr.write(
-                f"  WARNING: could not query service state for {unit}: {e}; "
-                f"skipping it (it may still need a restart).\n"
-            )
-            continue
+                continue
     return active
+
+
+def _systemctl_present():
+    """Whether systemctl exists at all (a chroot or a container has none)."""
+    return os.path.exists(SYSTEMCTL)
 
 
 def classify_restart_requirement(package_name, file_list,
