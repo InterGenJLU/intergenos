@@ -2,7 +2,7 @@ Subject: ppd-generator: keep generated lines within what the PPD reader accepts
 
 The project's own change; no upstream commit holds it.
 
-Defects in ppdCreatePPDFromIPP2():
+Defect: in ppdCreatePPDFromIPP2(), each of these:
 - libppd's PPD reader refuses a whole PPD file when one physical line is
   longer than 255 columns, inside a quoted value too, or when a main or
   option keyword is longer than 40 characters. The generator wrote lines

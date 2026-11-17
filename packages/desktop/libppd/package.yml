@@ -79,7 +79,7 @@ patches:
     sha256: b8c6b447cb874abd327047a5d0b58ac47e03f719772fe8766894710805e3cdf7
   # The project's own change; no upstream commit holds it: a line generated from a discovered printer's values is kept within what the PPD reader accepts (a value shortened, or its line left out, and logged), the mandatory and requested attribute lists and the localized lines of finishing templates and presets are written so the reader keeps every statement, an output bin or a media type without a string and an attribute without a name are skipped, a default without a string is written as Unknown, and the default page size name is bounded as its choice keyword is.
   - file: libppd-2.1.1-ppd-line-checks.patch
-    sha256: 64644995c23985a9d0f576ca014d9112c4ed6ef0ab1a949a773650d0731cc9db
+    sha256: a15ab241d1741f69ecebd6553709d4d38d369f560d113ef47343537ae58603ee
 dependencies:
   build:
   - libcupsfilters
