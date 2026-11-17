@@ -252,9 +252,20 @@ def _bus_stop_scenario(client_key=False, phase='headers'):
             assert not dispatch.is_alive() and all(not w.is_alive() for w in workers)
 
 
+def _a_bus_that_activates_nothing():
+    """dbus-run-session's option for a bus of the scenario's own that can
+    activate nothing: on the default session configuration a call to the
+    assistant's name before the scenario's daemon owns it would start the
+    installed one. Imported here, in the case's process only: the scenario's
+    own child never builds a command."""
+    from intergen.tests import private_session_bus
+    return f'--config-file={private_session_bus.config_file()}'
+
+
 @pytest.mark.parametrize('phase', ['headers', 'stream'])
 def test_stop_crosses_a_second_bus_connection_and_names_only_its_ask(phase):
-    command = ['/usr/bin/dbus-run-session', '--', sys.executable, '-u', '-m',
+    command = ['/usr/bin/dbus-run-session', _a_bus_that_activates_nothing(), '--',
+               sys.executable, '-u', '-m',
                'intergen.tests.test_turn_budget_and_stop',
                '--bus-stream-stop-scenario' if phase == 'stream' else '--bus-stop-scenario']
     result = subprocess.run(command, cwd=Path(__file__).resolve().parents[2],
@@ -268,7 +279,8 @@ def test_stop_crosses_a_second_bus_connection_and_names_only_its_ask(phase):
 
 
 def test_cli_control_c_reaches_stop_over_a_second_bus_connection():
-    command = ['/usr/bin/dbus-run-session', '--', sys.executable, '-u', '-m',
+    command = ['/usr/bin/dbus-run-session', _a_bus_that_activates_nothing(), '--',
+               sys.executable, '-u', '-m',
                'intergen.tests.test_turn_budget_and_stop', '--cli-stop-scenario']
     result = subprocess.run(command, cwd=Path(__file__).resolve().parents[2],
                             env={**os.environ, 'TURN_STOP_PRIVATE_BUS': '1'},
