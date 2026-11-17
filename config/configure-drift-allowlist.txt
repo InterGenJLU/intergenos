@@ -107,3 +107,4 @@ vim	transcript: archive-only	The base and candidate configure transcripts first 
 libqrencode	archive-member: added usr/lib/libqrencode.so	r2 ships the linker name for the shared library alongside the position-independent static archive.
 libqrencode	archive-member: added usr/lib/libqrencode.so.4	r2 ships the SONAME link requested by the existing systemd QR encoder loader; the static archive stays available.
 libqrencode	archive-member: added usr/lib/libqrencode.so.4.1.1	r2 ships the shared library implementation with SONAME libqrencode.so.4 and retains the static archive and utility.
+systemd-pass2	transcript: Run-time dependency libdw :: no -> yes	The recipe explicitly enables elfutils since 2c23f8559 of 2026-08-19, after the reference transcript of 2026-08-15; the released build of 2026-10-24 answered yes.
