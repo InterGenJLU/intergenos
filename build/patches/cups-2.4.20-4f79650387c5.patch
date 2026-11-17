@@ -1,0 +1,17 @@
+Upstream-Commit: 4f79650387c5e1fed0573b7b1c549815c82df726
+Upstream-URL: https://github.com/OpenPrinting/cups/commit/4f79650387c5e1fed0573b7b1c549815c82df726
+Scope: Product hunks are unchanged; only the CHANGES.md hunk is omitted.
+
+diff --git a/cups/auth.c b/cups/auth.c
+index c18bf4bd4..88873114a 100644
+--- a/cups/auth.c
++++ b/cups/auth.c
+@@ -988,7 +988,7 @@ cups_local_auth(http_t *http)		/* I - HTTP connection to server */
+   * See if we are accessing localhost...
+   */
+ 
+-  if (httpAddrFamily(httpGetAddress(http)) != AF_LOCAL)
++  if (httpAddrFamily(httpGetAddress(http)) != AF_LOCAL || strcmp(http->hostname, cg->server))
+   {
+     DEBUG_puts("8cups_local_auth: Not a local connection!");
+     return (1);
