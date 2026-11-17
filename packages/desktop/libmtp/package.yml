@@ -17,6 +17,8 @@ patches:
   sha256: ae5d234d434515cbc69169ff579f6aa113e6e372dd94159e6c7537b649aa0fca
 - file: libmtp-1.1.23-upstream-affb42a5-context.patch
   sha256: 51966b29f442a29c3a58c758f0f6d20ca75333d4cdbb4a2c643627923bd97177
+- file: libmtp-1.1.23-upstream-dec6cef2-context.patch
+  sha256: 4db0239ad6f8440df3f47de9c1cd0c0609cdfc2d20b1958d5596c8cb96edca62
 dependencies:
   build:
   - libusb
