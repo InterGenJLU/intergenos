@@ -10,6 +10,9 @@ install_func: do_install
 source:
 - url: https://github.com/libimobiledevice/libplist/releases/download/${version}/libplist-${version}.tar.bz2
   sha256: 7ac42301e896b1ebe3c654634780c82baa7cb70df8554e683ff89f7c2643eb8b
+patches:
+  - file: libplist-2.7.0-device-bounds-1.patch
+    sha256: fff1a47496fad8e26d4eaf9f752fa3a9c613598351c61aa13dae1d8c2c09700a
 dependencies:
   build: []
   host: []
