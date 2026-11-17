@@ -14379,6 +14379,7 @@ class ConversationRouter(RouterInterface):
         local = self._typed_storage()
         local.text = text if isinstance(text, str) else None
         local.read = None
+        local.moved = None
 
     def _typed_storage(self):
         local = getattr(self, "_turn_typed", None)
@@ -14421,16 +14422,76 @@ class ConversationRouter(RouterInterface):
         A typed clause the reader cannot read as it stands (an output request's
         frame reads one line, and Layer 0 had made a quoted newline a space) is
         read by the command's own words within it. What was read and the
-        readings are noted for the hand-over's check."""
+        readings are noted for the hand-over's check.
+
+        WHERE THE COMMAND ENDS IS READ OVER THE TEXT AS TYPED TOO. The clause
+        was cut, and the command's extent read, over Layer 0's text, and an
+        edit of Layer 0's can move that end: an apostrophe it inserts ("dont"
+        read as "don't") opens a quote the readers read through the next
+        request ("run touch im and then list the files" ran touch with the
+        request as its operands), a newline it collapses no longer ends the
+        command's line, and a word it corrects ("whats" read as "what's") can
+        make a boundary the person did not type. So the same cut is made
+        over both texts (_typed_end_moved), and where the command it reads
+        differs, the end moved, and that command is never handed over: it is
+        noted for the hand-over's check, which refuses it and says where the
+        typed command ends."""
         from intergen.semantic import typed_command_spans
         typed = self._turn_typed_text
         readings = set()
+        moved = None
         for span in (typed_command_spans(clause, typed) if typed is not None else ()):
             read = reader(span)
             readings.update({read} if read else typed_command_spans(command, span))
+            if read and moved is None:
+                moved = self._typed_end_moved(typed, span, clause, reader)
         readings = frozenset(readings)
-        self._typed_storage().read = (readings, command, clause, typed is not None)
+        local = self._typed_storage()
+        local.read = (readings, command, clause, typed is not None)
+        local.moved = moved
+        if moved is not None:
+            return command
         return next(iter(readings)) if len(readings) == 1 else command
+
+    def _typed_end_moved(self, typed: str, span: str, clause: str,
+                         reader: "Callable[[str], str | None]") -> "str | None":
+        """The command as typed when Layer 0 moved where it ends, else None.
+
+        The same cut is made over both texts: the splitter's first request,
+        read by the same reader, over the turn as typed from where ``span``
+        begins and over Layer 0's text of the turn from where ``clause``
+        begins. Only an edit of Layer 0's makes the two differ, so a cut the
+        builder did not make (an output request's frame is read whole, and
+        the splitter cuts inside its quote: "summarize the output of echo
+        'x and then y'") moves nothing. The splitter cuts first because it
+        cuts where the run grammar does not (its last resort, a "then"
+        alone). Neither cut is the turn's decision, so neither is recorded.
+
+        The courtesy that closes the request is no request: where Layer 0's
+        command runs on over it alone ("please run echo x whats y for me",
+        its apostrophe opening a quote through "for me"), nothing is lost
+        and the command as typed stands. Any other word Layer 0's command
+        holds past the typed one, and any typed word past Layer 0's, moved
+        its end."""
+        from intergen.semantic import layer0_words
+        tier = getattr(self, "_hardware_tier", HardwareTierLevel.TIER_2)
+
+        def first(text: str) -> "str | None":
+            split = analyze_query(text, tier, record=False)
+            return reader(split.sub_queries[0] if split.needs_decomposition else text)
+
+        as_typed = first(typed[typed.find(span):])
+        if as_typed is None:
+            return None
+        normalized = SemanticMatcher._normalize_input(typed)
+        at = normalized.find(clause)
+        as_read = first(normalized[at:] if at >= 0 else clause)
+        typed_words, read_words = layer0_words(as_typed), layer0_words(as_read or "")
+        tail = read_words[len(typed_words):]
+        if read_words[:len(typed_words)] == typed_words and (
+                not tail or _COURTESY_TAIL_RE.fullmatch(" " + " ".join(tail))):
+            return None
+        return as_typed
 
     # A TYPED OPERAND IS HANDED OVER AS TYPED, ON EVERY TOOL (2026-11-16). The
     # tools below take an operand the person typed, and their builders cut it
@@ -14644,6 +14705,7 @@ class ConversationRouter(RouterInterface):
         no typed reader read (the selector's, a fixed probe) is not its own."""
         local = self._typed_storage()
         mark, local.read = getattr(local, "read", None), None
+        moved, local.moved = getattr(local, "moved", None), None
         if tool_name in self._TYPED_OPERANDS:
             return self._operand_not_as_typed(
                 tool_name, arguments, mark if isinstance(mark, dict) else None)
@@ -14651,7 +14713,7 @@ class ConversationRouter(RouterInterface):
             return None
         readings, read, clause, had_text = mark
         command = str(arguments.get("command") or "")
-        if had_text and readings == {command}:
+        if had_text and readings == {command} and moved is None:
             return None
         history = list(getattr(self._conv, "history", None) or [])
         shown = {_command_as_request(cmd) for msg in history
@@ -14659,10 +14721,14 @@ class ConversationRouter(RouterInterface):
         lapsed = getattr(self._conv, "last_lapsed_offer", None)
         if lapsed:
             shown.add(_command_as_request(lapsed[0]))
-        if had_text and not readings and command == read and clause in shown:
+        if (had_text and not readings and command == read and clause in shown
+                and moved is None):
             return None
         if not had_text:
             why = "there was no text as you typed it to check it against"
+        elif moved is not None:
+            why = ("where it ends moved when I corrected the words you typed: "
+                   f"as you typed it, the command reads `{moved}`")
         elif len(readings) > 1:
             why = "your message has it typed more than one way"
         elif readings:
@@ -14953,9 +15019,14 @@ class ConversationRouter(RouterInterface):
 
     @staticmethod
     def _typed_kill_read(text: str) -> "str | None":
-        """"kill 4242" as typed: the kill pattern's own command, or None."""
+        """"kill 4242" as typed: the kill pattern's own command, or None. It
+        ends where a command to run ends (command_before_purpose): at its
+        line's end, and before a request of its own ("kill 4242, what time is
+        it?" handed kill the question as process ids)."""
         text = strip_command_frame(_without_courtesy(text))
-        return text if re.match(r"^kill\s+\S", text, re.IGNORECASE) else None
+        if not re.match(r"^kill\s+\S", text, re.IGNORECASE):
+            return None
+        return command_before_purpose(text)
 
     def _build_arguments(self, tool_name: str,
                            user_input: str) -> dict[str, Any] | None:
@@ -15035,7 +15106,7 @@ class ConversationRouter(RouterInterface):
             # "kill 4242" is itself the command its keyword pattern claims.
             if re.match(r"^kill\s+\S", text, re.IGNORECASE):
                 return {"command": self._typed_command(
-                    text, request_text,
+                    command_before_purpose(text), request_text,
                     lambda typed: self._typed_kill_read(as_read(typed)))}
             return None
         if tool_name == "read_file":

@@ -182,6 +182,13 @@ def _word_in_typed(typed: str, word: str, *, first: bool, last: bool
     return None
 
 
+def layer0_words(text: str) -> "list[str]":
+    """The words of ``text`` as Layer 0 reads them, one for one
+    (_fixed_word): how a command read from the text as typed is compared,
+    word for word, with the command a reader cut from Layer 0's text."""
+    return [_fixed_word(word) for word in re.findall(r"\S+", text or "")]
+
+
 def typed_command_spans(command: str, typed: str) -> "frozenset[str]":
     """Every span of ``typed`` that Layer 0 and the command readers read as
     ``command``: the command as the person typed it.

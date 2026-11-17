@@ -637,20 +637,26 @@ def count_actions(query: str) -> int:
     return max(1, len(set(m.group(0).lower() for m in matches)))
 
 
-def analyze_query(query: str, tier: HardwareTierLevel) -> DecomposedQuery:
+def analyze_query(query: str, tier: HardwareTierLevel, *,
+                  record: bool = True) -> DecomposedQuery:
     """Analyze a query for compound actions and determine if decomposition is needed.
 
     Args:
         query: User's input text.
         tier: Current hardware tier level.
+        record: Whether the verdict is the turn's decision, written to the
+            turn's record (glass) and the log. A reader that only asks where
+            a request ends passes False: its verdict decides nothing, and
+            written down it read as a decomposition the turn never made.
 
     Returns:
         DecomposedQuery with analysis results.
     """
     is_compound = detect_compound(query)
     if not is_compound:
-        glass.emit("decision", "decompose", detail={
-            "is_compound": False, "needs_decomposition": False})
+        if record:
+            glass.emit("decision", "decompose", detail={
+                "is_compound": False, "needs_decomposition": False})
         return DecomposedQuery(
             is_compound=False, action_count=1, needs_decomposition=False,
         )
@@ -696,6 +702,9 @@ def analyze_query(query: str, tier: HardwareTierLevel) -> DecomposedQuery:
 
     if needs_decomposition:
         result.response_prefix = decomposition_preface(result.sub_queries)
+    if not record:
+        return result
+    if needs_decomposition:
         # Log the REAL gate (M5): strong multi-action signals AND >=2 substantive
         # sub-queries. The hardware-tier threshold gates nothing — it is named as
         # diagnostic-only, never as the reason for the split.
