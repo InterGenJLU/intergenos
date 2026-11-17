@@ -1,0 +1,17 @@
+Upstream-Commit: e11ff1a9e8c6ec71edbaac5d5e5590d11aff64ef
+Upstream-URL: https://github.com/OpenPrinting/cups/commit/e11ff1a9e8c6ec71edbaac5d5e5590d11aff64ef.patch
+Scope: Upstream commit carried whole; it changes no CHANGES.md.
+
+diff --git a/scheduler/ipp.c b/scheduler/ipp.c
+index f0ff27b54..a923b2245 100644
+--- a/scheduler/ipp.c
++++ b/scheduler/ipp.c
+@@ -5832,7 +5832,7 @@ create_local_printer(
+     cupsdSetDeviceURI(printer, uri);
+   }
+   else
+-    cupsdSetDeviceURI(printer, ptr);
++    cupsdSetDeviceURI(printer, device_uri_ptr);
+ 
+   if (printer_geo_location)
+     cupsdSetString(&printer->geo_location, ippGetString(printer_geo_location, 0, NULL));
