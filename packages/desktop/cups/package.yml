@@ -168,6 +168,9 @@ patches:
 # Project patch, not an upstream commit: job option octets hex.
 - file: cups-2.4.20-job-option-octets-hex-1.patch
   sha256: 5067b2d187a8ecb2bef60eb1220102dcc432c79a8353d3c8fdef67f0060c7531
+# Project patch, not an upstream commit: ipp file octets hex.
+- file: cups-2.4.20-ipp-file-octets-hex-1.patch
+  sha256: 161696c67339922dd7244af37f51d7503af5a598d151d57dfac3f26602b2b9c3
 dependencies:
   build:
   - openssl
