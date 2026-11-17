@@ -165,6 +165,9 @@ patches:
 # Project patch, not an upstream commit: filter outside directory.
 - file: cups-2.4.20-filter-outside-directory-1.patch
   sha256: 97fba567d7d9b3e995d4813d185ebb2b20a92ebb665356681604496def4d044c
+# Project patch, not an upstream commit: job option octets hex.
+- file: cups-2.4.20-job-option-octets-hex-1.patch
+  sha256: 5067b2d187a8ecb2bef60eb1220102dcc432c79a8353d3c8fdef67f0060c7531
 dependencies:
   build:
   - openssl

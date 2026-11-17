@@ -1,0 +1,15 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: get_options wrote an octetString job attribute that holds a control byte in its hex form with a loop that never advanced its pointer, so every byte was written as the first one (01 41 42 43 reached the job's filters as <01010101>); the loop now advances by one byte each step.
+Scope: scheduler/job.c
+
+--- a/scheduler/job.c
++++ b/scheduler/job.c
+@@ -4146,7 +4146,7 @@
+ 
+                   *optptr++ = '<';
+ 
+-		  for (valptr = attr->values[i].unknown.data, length = attr->values[i].unknown.length; length > 0; length --)
++		  for (valptr = attr->values[i].unknown.data, length = attr->values[i].unknown.length; length > 0; valptr ++, length --)
+ 		  {
+ 		    snprintf(optptr, optlength - (size_t)(optptr - options) - 1, "%02X", *valptr & 255);
+ 		    optptr += 2;
