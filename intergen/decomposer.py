@@ -598,14 +598,24 @@ def analyze_query(query: str, tier: HardwareTierLevel) -> DecomposedQuery:
 
     Returns:
         DecomposedQuery with analysis results.
+
+    The analysis is analysis_and_record's; this writes its decision record.
     """
+    result, record = analysis_and_record(query, tier)
+    glass.emit("decision", "decompose", detail=record)
+    return result
+
+
+def analysis_and_record(query: str, tier: HardwareTierLevel
+                        ) -> "tuple[DecomposedQuery, dict]":
+    """The analysis analyze_query returns and the decision record it writes for
+    it, with nothing written to the trace: for a caller that decides before
+    anything is recorded."""
     is_compound = detect_compound(query)
     if not is_compound:
-        glass.emit("decision", "decompose", detail={
-            "is_compound": False, "needs_decomposition": False})
         return DecomposedQuery(
             is_compound=False, action_count=1, needs_decomposition=False,
-        )
+        ), {"is_compound": False, "needs_decomposition": False}
 
     sub_queries = split_compound(query)
     # Real distinct-action count: verb counting can underestimate
@@ -663,7 +673,7 @@ def analyze_query(query: str, tier: HardwareTierLevel) -> DecomposedQuery:
     # change nothing about the split decision. The seam lets the caps be validated
     # against real traces before any decision to make them enforcing.
     cap_check = validate_decomposition_cap(sub_queries, tier)
-    glass.emit("decision", "decompose", detail={
+    return result, {
         "is_compound": True, "matched_signals": matched,
         "sub_queries": sub_queries, "action_count": action_count,
         "gate": "strong_signals+substance",
@@ -671,9 +681,7 @@ def analyze_query(query: str, tier: HardwareTierLevel) -> DecomposedQuery:
         "tier_cap": cap_check.tier_cap,
         "split_over_tier_cap": cap_check.over_cap,
         "cap_enforcing": cap_check.enforcing,
-        "needs_decomposition": needs_decomposition})
-
-    return result
+        "needs_decomposition": needs_decomposition}
 
 
 def split_compound(query: str) -> list[str]:

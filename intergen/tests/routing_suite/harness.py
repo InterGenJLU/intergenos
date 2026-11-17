@@ -107,7 +107,8 @@ _OTHER_METHODS = frozenset({"_resolve_pending_action_offer", "_resolve_pending_i
                             "_pending_ipv6_reply", "_bare_reply", "_pending_search_reply",
                             "_state_cache_reading", "_own_privilege_reading",
                             "_web_capability_reading", "_command_capability_reading",
-                            "_tool_capability_reading"})
+                            "_tool_capability_reading", "_current_data_reading",
+                            "_explicit_search_reading"})
 
 HERE = Path(__file__).resolve().parent
 OWN_TREE = HERE.parents[2]

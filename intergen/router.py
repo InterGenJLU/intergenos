@@ -44,7 +44,7 @@ from intergen.conversation_state import (
     ConversationState, new_conversation_state,
 )
 from intergen.dispatch_policy import is_system_category_conversation
-from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analyze_query, command_before_purpose,
+from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analysis_and_record, analyze_query, command_before_purpose,
                                  DecomposedQuery, decomposition_preface,
                                  refers_back, turn_forbids_tools)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
@@ -5342,7 +5342,7 @@ LADDER_STEPS = (
     "_ladder_decomposition", "_claim_capability_question",
     "_claim_forget_in_compound", "_ladder_direct_answer",
     "_ladder_typed_package_command", "_ladder_follow_up_action",
-    "_ladder_current_data_offer", "_ladder_explicit_web_search",
+    "_claim_current_data_offer", "_claim_explicit_web_search",
     "_ladder_explain", "_ladder_ip", "_ladder_decomposed",
     "_claim_state_cache", "_claim_identity", "_ladder_memory",
     "_ladder_keyword", "_ladder_semantic", "_ladder_system_map",
@@ -5356,8 +5356,18 @@ LADDER_STEPS = (
 LADDER_ACTS = (
     "empty_input_prompt", "ipv6_offer_reply", "search_offer_declined",
     "search_offer_run", "bare_reply", "capability_answer", "forget_declined",
-    "state_cache_answer", "identity_answer",
+    "state_cache_answer", "identity_answer", "current_data_offer_made",
+    "explicit_search_run",
 )
+
+# THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
+# turn's own prohibition of tools, the destructive barrier, and the registry's
+# gate at execute (consent, provenance, review). A claim that names a tool
+# names the gates its act passes, and a name outside this table stops the walk
+# before the act. Each gate is evaluated where the dispatch the act calls
+# evaluates it, at every act: nothing a gate said for one entry's act is
+# carried to the act of the next.
+LADDER_GATES = ("turn_forbids_tools", "destructive_barrier", "registry")
 
 # THE WRITERS A CLAIM'S NOTES MAY NAME, each with the function the walk calls
 # for it. The table is closed and holds trace writers only: the route trail,
@@ -5394,7 +5404,7 @@ class Claim:
                the call the entry built from the text, where one is known
                before the act.
     decline    a decline the entry already makes before any dispatch.
-    gates      the gates its act must pass, by name.
+    gates      the gates its act must pass, by name (LADDER_GATES).
     declining  the changes the entry makes when it does NOT win, as
                (slot, value) pairs the walk commits in order: "turn:NAME" is a
                reading the later entries share, "conv:NAME" a field of the
@@ -5437,13 +5447,30 @@ def _fields(**named: "Any") -> "_Fields":
     return _Fields(named.items())
 
 
+class _Listed(tuple):
+    """A list held in a claim: its items, in order and immutable. The walk
+    hands it to a note's writer as the list it stands for."""
+
+    __slots__ = ()
+
+
+def _held(value: "Any") -> "Any":
+    """A trace record's value as a claim holds it: a dict as _Fields and a list
+    as _Listed (their own values the same way), anything else as it is."""
+    if isinstance(value, dict):
+        return _Fields((name, _held(item)) for name, item in value.items())
+    if isinstance(value, list):
+        return _Listed(_held(item) for item in value)
+    return value
+
+
 def _require_immutable(value: "Any") -> None:
     """Raise unless `value` is immutable data: None, a bool, a number, a
-    string, or a tuple, frozenset or _Fields of such. A claim's notes hold
-    nothing else: no callable and no live object."""
+    string, or a tuple, frozenset, _Fields or _Listed of such. A claim's notes
+    hold nothing else: no callable and no live object."""
     if value is None or type(value) in (bool, int, float, str):
         return
-    if type(value) in (tuple, frozenset, _Fields):
+    if type(value) in (tuple, frozenset, _Fields, _Listed):
         for item in value:
             _require_immutable(item)
         return
@@ -5453,10 +5480,12 @@ def _require_immutable(value: "Any") -> None:
 
 def _as_written(value: "Any") -> "Any":
     """A note's value as the walk hands it to the note's writer: a _Fields as
-    the dict it stands for (its own values the same way), anything else as it
-    is."""
+    the dict it stands for and a _Listed as the list it stands for (their own
+    values the same way), anything else as it is."""
     if type(value) is _Fields:
         return {name: _as_written(item) for name, item in value}
+    if type(value) is _Listed:
+        return [_as_written(item) for item in value]
     return value
 
 
@@ -6421,7 +6450,8 @@ class ConversationRouter(RouterInterface):
             raise ValueError(
                 f"the ladder's entry {claim.stage!r} does not claim the turn "
                 f"and its path-stage note says {word!r}")
-        self._stage(claim.stage, word, since, **dict(fields))
+        self._stage(claim.stage, word, since,
+                    **{name: _as_written(value) for name, value in fields})
 
     def _commit_declining(self, turn: "_LadderTurn", claim: "Claim") -> None:
         """Make the changes an entry makes when it does not win, in its order:
@@ -6453,6 +6483,12 @@ class ConversationRouter(RouterInterface):
             raise ValueError(
                 f"the ladder's entry {claim.stage!r} names an act outside the "
                 f"table: {kind!r}")
+        outside = [gate for gate in claim.gates if gate not in LADDER_GATES]
+        if outside or (claim.tool is not None and not claim.gates):
+            raise ValueError(
+                f"the ladder's entry {claim.stage!r} names a tool and "
+                + (f"a gate outside the table: {outside[0]!r}" if outside
+                   else "no gate its act passes"))
         result = getattr(self, f"_act_{kind}")(turn, claim)
         if result is None and claim.outcome != "conditional":
             raise RuntimeError(
@@ -6684,6 +6720,7 @@ class ConversationRouter(RouterInterface):
         if how == "accepted":
             return Claim("pending_search_offer", "firm", answerer="tool",
                          tool="web_search", arguments=(("query", more),),
+                         gates=("turn_forbids_tools", "registry"),
                          act=("search_offer_run", _s, offered, more))
         return Claim(
             "pending_search_offer",
@@ -7152,46 +7189,120 @@ class ConversationRouter(RouterInterface):
                                    "semantic"]})
         return None
 
-    def _ladder_current_data_offer(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's current_data_offer stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_current_data_offer(self, turn: "_LadderTurn", *,
+                                  since: "float | None" = None,
+                                  embedding_says: "bool | None" = None) -> "Claim":
+        """The current_data_offer entry's claim: whether the turn asks for current
+        external data, and the offer that answers it — its words and what the offer
+        slot then holds. An entry that does not claim gives its reason as its
+        path-stage note; where it steps aside for an explicit search it owes that
+        decision's record, which is the claim's note.
+
+        One question can stay open while the entry claims: whether the request names
+        a search, where the keyword table finds no intent for what it names. Only the
+        embedding can say, and asking it is an act. The claim is then conditional, and
+        its act asks and evaluates the claim again with the answer (`embedding_says`)
+        and the entry's own start (`since`)."""
         # 2B-LANE (operator-found live, 2026-07-09): a CURRENT external-live-data ask
         # ("dow jones right now", "weather right now") on every floor gets an
         # honest web-search offer instead of a fabricated/denied freeform answer.
         # Pre-model, after the capability intercepts (it is not a capability
         # question); the high-precision gate and its fail-outs keep system asks
         # and non-live asks out.
-        _s = time.monotonic()
-        _cd = (None if turn.forget_in_compound or turn.web_clauses
-               else self._try_current_data_offer(turn.original_input, turn.t0))
-        if _cd is not None:
-            self._won("current_data_offer", source=_cd.source)
-            self._stage("current_data_offer", "matched", _s, _cd)
-            return _cd
+        _s = time.monotonic() if since is None else since
         if turn.forget_in_compound or turn.web_clauses:
-            self._stage("current_data_offer", "skipped", _s, reason=(
+            return Claim("current_data_offer", why=("skipped", _s, (("reason", (
                 "the request carries a forget" if turn.forget_in_compound
-                else "the turn asks for a web search"))
-        else:
-            self._stage("current_data_offer", "declined", _s)
-        return None
+                else "the turn asks for a web search")),)))
+        reading = self._current_data_reading(turn.original_input, embedding_says)
+        if reading is None:
+            return Claim("current_data_offer", why=("declined", _s, ()))
+        if reading[0] == "unsettled":
+            return Claim("current_data_offer", "conditional", answerer="offer",
+                         act=("current_data_offer_made", _s, reading))
+        if reading[0] == "declines":
+            return Claim("current_data_offer", notes=reading[2],
+                         why=("declined", _s, reading[1]))
+        return Claim("current_data_offer", "firm", answerer="offer",
+                     act=("current_data_offer_made", _s, reading))
 
-    def _ladder_explicit_web_search(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's explicit_web_search stage: its answer, or None when the stage does not
-        answer the turn."""
-        _s = time.monotonic()
-        if not turn.forget_in_compound:
-            explicit_search = self._try_explicit_web_search(turn.original_input, turn.t0)
-            if explicit_search is not None:
-                self._stage("explicit_web_search", "matched", _s,
-                            explicit_search)
-                return explicit_search
-            self._stage("explicit_web_search", "declined", _s,
-                        reason="no explicit web-search ask")
-        else:
-            self._stage("explicit_web_search", "skipped", _s,
-                        reason="the request carries a forget")
-        return None
+    def _act_current_data_offer_made(self, turn: "_LadderTurn", claim: "Claim"
+                                     ) -> "RouteResult | None":
+        """The current_data_offer entry's act: make the offer the claim holds — the
+        offer slot, its decision record, the exchange, the turn's record — and note
+        the stage with the claim's reason. Where the claim left open whether the
+        request names a search, ask the embedding first, evaluate the claim again
+        with what it said, and write that claim's notes here; it may then answer
+        nothing, and the ladder resumes at the next entry."""
+        _kind, since, reading = claim.act
+        if reading[0] == "unsettled":
+            settled = self._claim_current_data_offer(
+                turn, since=since,
+                embedding_says=self._embedding_says_web_search(reading[1]))
+            self._note_claim(turn, settled)
+            if settled.outcome != "firm":
+                return None
+            _kind, since, reading = settled.act
+        result = self._make_current_data_offer(turn.original_input, reading, turn.t0)
+        self._won("current_data_offer", source=result.source)
+        self._stage("current_data_offer", "matched", since, result,
+                    **_as_written(reading[1]))
+        return result
+
+    def _claim_explicit_web_search(self, turn: "_LadderTurn", *,
+                                   since: "float | None" = None,
+                                   embedding_says: "bool | None" = None) -> "Claim":
+        """The explicit_web_search entry's claim: the search the turn asks for in so
+        many words — a target the recogniser names that is not a compound — which the
+        entry's act runs through the tool's own gates. The target's analysis is read as
+        a value, and the decision record that analysis owes is the claim's note.
+
+        One question can stay open while the entry claims: whether the request names
+        a search, where the keyword table finds no intent for what it names. Only the
+        embedding can say, and asking it is an act. The claim is then conditional, and
+        its act asks and evaluates the claim again with the answer (`embedding_says`)
+        and the entry's own start (`since`)."""
+        _s = time.monotonic() if since is None else since
+        if turn.forget_in_compound:
+            return Claim("explicit_web_search", why=("skipped", _s, (
+                ("reason", "the request carries a forget"),)))
+        reading = self._explicit_search_reading(turn.original_input, embedding_says)
+        if reading is None or reading[0] == "splits":
+            return Claim("explicit_web_search",
+                         notes=reading[2] if reading is not None else (),
+                         why=("declined", _s, (
+                             ("reason", "no explicit web-search ask"),)))
+        unsettled = reading[0] == "unsettled"
+        return Claim("explicit_web_search", "conditional" if unsettled else "firm",
+                     answerer="tool", tool="web_search",
+                     arguments=(("query", reading[1]),),
+                     gates=("turn_forbids_tools", "registry"),
+                     notes=() if unsettled else reading[2],
+                     act=("explicit_search_run", _s, reading))
+
+    def _act_explicit_search_run(self, turn: "_LadderTurn", claim: "Claim"
+                                 ) -> "RouteResult | None":
+        """The explicit_web_search entry's act: run the search the claim names through
+        the staged dispatch, where the turn's prohibition and the registry's gate are
+        passed, then write the turn's record and note the stage. Where the claim left
+        open whether the request names a search, ask the embedding first, evaluate the
+        claim again with what it said, and write that claim's notes here; it may then
+        answer nothing, and the ladder resumes at the next entry."""
+        _kind, since, reading = claim.act
+        if reading[0] == "unsettled":
+            settled = self._claim_explicit_web_search(
+                turn, since=since,
+                embedding_says=self._embedding_says_web_search(reading[1]))
+            self._note_claim(turn, settled)
+            if settled.outcome != "firm":
+                return None
+            _kind, since, reading = settled.act
+        target = reading[1]
+        result = self._run_staged_action(target, "web_search", {"query": target})
+        result.source = "explicit_web_search"
+        self._record(result, turn.t0, "explicit_web_search")
+        self._stage("explicit_web_search", "matched", since, result)
+        return result
 
     def _ladder_explain(self, turn: "_LadderTurn") -> "RouteResult | None":
         """The ladder's explain stage: its answer, or None when the stage does not
@@ -8165,16 +8276,27 @@ class ConversationRouter(RouterInterface):
                 return ""
         return ""
 
-    def _try_explicit_web_search(self, user_input: str, t0: float
-                                 ) -> "RouteResult | None":
-        """Run a complete explicit lookup through the existing tool dispatcher."""
-        target = self._recognised_web_dispatch(user_input)
-        if not target or analyze_query(target, self._hardware_tier).needs_decomposition:
+    def _explicit_search_reading(self, user_input: str,
+                                 embedding_says: "bool | None" = None
+                                 ) -> "tuple | None":
+        """What the explicit-search entry knows about a request, read without writing
+        anything: None where it names no search; ("unsettled", target) where the
+        keyword table finds no intent for the target, so only the embedding can say
+        (`embedding_says` is its answer, once asked); ("runs", target, notes) for a
+        recognised target that is not a compound; ("splits", target, notes) for one
+        that is, which the entry leaves to the entries below it. `notes` holds the
+        decision record of the target's analysis."""
+        target, settled = self._web_dispatch_by_keywords(user_input)
+        if not settled:
+            if embedding_says is None:
+                return ("unsettled", target)
+            if not embedding_says:
+                return None
+        if not target:
             return None
-        result = self._run_staged_action(target, "web_search", {"query": target})
-        result.source = "explicit_web_search"
-        self._record(result, t0, "explicit_web_search")
-        return result
+        analysis, record = analysis_and_record(target, self._hardware_tier)
+        return ("splits" if analysis.needs_decomposition else "runs", target,
+                (("emit", ("decision", "decompose"), _fields(detail=_held(record))),))
 
     def _recognised_web_dispatch(self, user_input: str) -> "str | None":
         """The search target when this sentence is an EXPLICIT, recognised web search.
@@ -8390,6 +8512,37 @@ class ConversationRouter(RouterInterface):
         task over supplied text, a sum over a stated price, a machine-state question,
         a past-dated result and a question about the person's own account.
         Returns a handled RouteResult, or None to route on."""
+        reading = self._current_data_reading(user_input)
+        if reading[0] == "unsettled":
+            reading = self._current_data_reading(
+                user_input, self._embedding_says_web_search(reading[1]))
+        if reading[0] == "declines":
+            for _writer, arguments, fields in reading[2]:
+                glass.emit(*arguments, **{name: _as_written(value)
+                                          for name, value in fields})
+            glass.path_why(**_as_written(reading[1]))
+            return None
+        glass.path_why(**_as_written(reading[1]))
+        return self._make_current_data_offer(user_input, reading, t0)
+
+    def _current_data_reading(self, user_input: str,
+                              embedding_says: "bool | None" = None) -> tuple:
+        """What the current-data entry knows about a request, read without writing
+        anything. One of:
+
+          ("declines", why, notes)   not an offer: `why` is the reason its path-stage
+                                     note carries, and `notes` holds the decision
+                                     record it owes where an explicit search is run,
+                                     not offered;
+          ("unsettled", target)      the keyword table finds no intent for the target
+                                     the request names, so only the embedding can say
+                                     whether it is a search (`embedding_says` is its
+                                     answer, once asked);
+          ("offers", why, answer, staged, detail)
+                                     the offer: its words, what the offer slot then
+                                     holds (`staged`: one value, or empty where the
+                                     slot is left as it is) and the detail of its
+                                     decision record."""
         text = user_input or ""
         # Fail OUT: the model answers these honestly itself — an offer would wrongly
         # imply it can't (static knowledge / recommendation / explicit dispatch), or
@@ -8404,10 +8557,10 @@ class ConversationRouter(RouterInterface):
             ("_SYSTEM_SCOPE_RE", _SYSTEM_SCOPE_RE))
         _out = _first_named(text, _fail_outs)
         if _out:
-            glass.path_why(failed_out=_out[0], matched_text=_out[1],
-                           reason="a fail-out shape: not an external "
-                                  "live-data question")
-            return None
+            return ("declines", _fields(
+                failed_out=_out[0], matched_text=_out[1],
+                reason="a fail-out shape: not an external "
+                       "live-data question"), ())
         # Fail OUT as well: the machine answers these itself, so an offer would be a
         # deflection (the shapes are listed above _UNIT_WORD).
         _machine_outs = (
@@ -8420,57 +8573,60 @@ class ConversationRouter(RouterInterface):
             ("_asks_about_the_own_account", _asks_about_the_own_account))
         _out = _first_named(text, _machine_outs)
         if _out:
-            glass.path_why(failed_out=_out[0], matched_text=_out[1],
-                           reason="a shape the machine answers itself")
-            return None
-        _tested = [name for name, _ in _fail_outs + _machine_outs]
+            return ("declines", _fields(
+                failed_out=_out[0], matched_text=_out[1],
+                reason="a shape the machine answers itself"), ())
+        _tested = _Listed(name for name, _ in _fail_outs + _machine_outs)
         # AN EXPLICIT SEARCH IS RUN, NOT OFFERED. _WEB_DISPATCH_RE above fails out on
         # two literal phrasings ("search the web for", "recipe for"); the field user's
         # other three word orders — "web search for X", "do a web search for X", "yes,
         # do a web search for X" — reached this gate and were answered with an offer to
         # do the thing she had just asked for. The matcher recognises all of them.
-        # Asking it here replaces a two-phrase guess with the product's own recognition.
-        _target = self._recognised_web_dispatch(text)
+        # Asking it here replaces a two-phrase guess with the product's own recognition
+        # (the keyword table first; where it finds no intent, the embedding's answer).
+        _target, settled = self._web_dispatch_by_keywords(text)
+        if not settled:
+            if embedding_says is None:
+                return ("unsettled", _target)
+            if not embedding_says:
+                _target = None
         if _target:
-            glass.emit("decision", "current_data_offer_declined_for_dispatch",
-                       detail={"target": _target})
-            glass.path_why(failed_out="_recognised_web_dispatch",
-                           target=_target, fail_outs_tested=_tested,
-                           reason="an explicit search is run, not offered")
-            return None
+            return ("declines", _fields(
+                failed_out="_recognised_web_dispatch", target=_target,
+                fail_outs_tested=_tested,
+                reason="an explicit search is run, not offered"),
+                (("emit", ("decision", "current_data_offer_declined_for_dispatch"),
+                  _fields(detail=_fields(target=_target))),))
         # OC-1: a definitional "what is <market subject>" with no value cue → the model
         # explains it; only the value form is live data (keeps the r59 "what's the dow at").
         if (_DEFINITIONAL_MARKET_RE.search(text)
                 and not _MARKET_VALUE_CUE_RE.search(text)):
-            glass.path_why(failed_out="_DEFINITIONAL_MARKET_RE",
-                           fail_outs_tested=_tested,
-                           reason="a definitional market question with no "
-                                  "value cue (_MARKET_VALUE_CUE_RE)")
-            return None
+            return ("declines", _fields(
+                failed_out="_DEFINITIONAL_MARKET_RE", fail_outs_tested=_tested,
+                reason="a definitional market question with no "
+                       "value cue (_MARKET_VALUE_CUE_RE)"), ())
         if not _asks_for_external_data(text):
-            glass.path_why(failed_out="_asks_for_external_data",
-                           fail_outs_tested=_tested,
-                           reason="no question for a named external datum")
-            return None
+            return ("declines", _fields(
+                failed_out="_asks_for_external_data", fail_outs_tested=_tested,
+                reason="no question for a named external datum"), ())
         _subject = _first_named(text, (
             ("_EXTERNAL_LIVE_SUBJECT_RE", _EXTERNAL_LIVE_SUBJECT_RE),
             ("_CURRENCY_CONVERT_RE", _CURRENCY_CONVERT_RE),
             ("_IMPLICIT_LIVE_RE", _IMPLICIT_LIVE_RE)))
         if not _subject:
-            glass.path_why(fail_outs_tested=_tested,
-                           reason="no live-data subject matched "
-                                  "(_EXTERNAL_LIVE_SUBJECT_RE, "
-                                  "_CURRENCY_CONVERT_RE, _IMPLICIT_LIVE_RE)")
-            return None
-        glass.path_why(pattern=_subject[0], matched_text=_subject[1],
-                       fail_outs_tested=_tested,
-                       reason="a live-data subject matched and no fail-out did")
+            return ("declines", _fields(
+                fail_outs_tested=_tested,
+                reason="no live-data subject matched "
+                       "(_EXTERNAL_LIVE_SUBJECT_RE, "
+                       "_CURRENCY_CONVERT_RE, _IMPLICIT_LIVE_RE)"), ())
+        why = _fields(pattern=_subject[0], matched_text=_subject[1],
+                      fail_outs_tested=_tested,
+                      reason="a live-data subject matched and no fail-out did")
         reg = getattr(self, "_tools", None)
         has_web = bool(reg is not None and "web_search" in reg.get_all_names())
         route_notice = web_search_route_notice() if has_web else None
         if route_notice:
-            answer = route_notice
-            self._conv.pending_search_offer = None
+            answer, staged = route_notice, (None,)
         elif has_web:
             answer = ("That's live data I can't know from memory — but I can search "
                       "the web for it right now. Want me to look it up?")
@@ -8480,14 +8636,24 @@ class ConversationRouter(RouterInterface):
             # why three accepted offers in one person's first three days ran no
             # search. Only staged when web_search is actually registered — an
             # offer that cannot be made must not leave something to accept.
-            self._conv.pending_search_offer = text.strip()
+            staged = (text.strip(),)
         else:
             answer = ("That's real-time information I don't have, and web search "
                       "isn't available on this system — so I can't look it up rather "
                       "than guess at a number.")
-        glass.emit("decision", "current_data_offer", detail={
-            "web_available": has_web and route_notice is None,
-            "web_registered": has_web})
+            staged = ()
+        return ("offers", why, answer, staged, _fields(
+            web_available=has_web and route_notice is None,
+            web_registered=has_web))
+
+    def _make_current_data_offer(self, user_input: str, reading: tuple, t0: float
+                                 ) -> "RouteResult":
+        """Make the offer a current-data reading holds: the offer slot, the decision
+        record, the exchange and the turn's record, in that order."""
+        _word, _why, answer, staged, detail = reading
+        if staged:
+            self._conv.pending_search_offer = staged[0]
+        glass.emit("decision", "current_data_offer", detail=_as_written(detail))
         result = RouteResult(text=answer, source="current_data_offer", handled=True,
                              answer_linkage=AnswerLinkage(
                                  kind="code", renderer="current_data_offer"))

@@ -26,6 +26,16 @@ What these cases hold:
   this machine and about another place, while the cache, the conversation and the trace stay unwritten; the entry
   says a probe answers exactly when the place's clock must be read; the parts of a question about another place are
   read apart from their answer, in the order they are answered;
+* the current-data offer: the entry claims its offer from a reading (the words, what the offer slot then holds, the
+  record's detail) while nothing is written, and its act makes the offer once; an entry that does not claim hands its
+  reason to its path-stage note in the order it was given, a list still a list; where the request names a search the
+  record of stepping aside is the claim's note; where only the embedding can say, the act asks it once and the claim is
+  made again with what it said;
+* an explicit web search: the entry claims the search a recognised target names, with the gates its act passes; the
+  target's analysis is read as a value and its decision record is the claim's note, written once and before the
+  search is dispatched, a list in it still a list; a target that splits is left to the entries below; where only the
+  embedding can say, the act asks it once; a turn that forbids tools has the search stopped at the act's own gate,
+  also when an earlier entry's act answered nothing first; a claim that names a tool names gates of a closed table;
 * a declining change names a slot the walk knows, or it is refused; an entry that does not claim gives its path-stage
   note;
 * every separated entry of the tree's own table, on phrasings that reach each of them both ways: while the entry
@@ -240,6 +250,22 @@ def test_an_act_outside_the_table_of_acts_is_refused_and_does_not_run(h, monkeyp
     with pytest.raises(ValueError, match="names an act outside the table"):
         _walk_stand_ins(h, monkeypatch, entries, acts, table=("another_kind",))
     assert seen == ["claim"], seen
+
+
+@pytest.mark.parametrize("fields, said", [
+    ({"tool": "web_search", "gates": ("turn_forbids_tools", "the_weather")}, "a gate outside the table: 'the_weather'"),
+    ({"tool": "web_search"}, "no gate its act passes"),
+], ids=["a gate outside the table", "a tool and no gate"])
+def test_a_claim_that_names_a_tool_names_gates_of_the_closed_table_or_its_act_does_not_run(h, monkeypatch, fields, said):
+    assert router_mod.LADDER_GATES == ("turn_forbids_tools", "destructive_barrier", "registry")
+    seen: list = []
+    entries, acts = _one_claiming_entry(seen, **fields)
+    with pytest.raises(ValueError, match=said):
+        _walk_stand_ins(h, monkeypatch, entries, acts)
+    assert seen == ["claim"]                                         # refused before the act
+    del seen[:]
+    entries, acts = _one_claiming_entry(seen, tool="web_search", gates=router_mod.LADDER_GATES)
+    assert _walk_stand_ins(h, monkeypatch, entries, acts).handled and seen == ["claim", "act"]
 
 
 def test_a_firm_claim_whose_act_answers_nothing_is_an_error_and_the_ladder_does_not_walk_on(h, monkeypatch):
@@ -502,6 +528,7 @@ def test_a_standing_search_offer_is_claimed_on_a_no_or_a_consenting_yes_and_its_
     before = staged()
     claim = router._claim_pending_search_offer(turn("yes please"))
     assert (claim.outcome, claim.act[0], claim.tool) == ("firm", "search_offer_run", "web_search"), claim
+    assert claim.gates == ("turn_forbids_tools", "registry"), claim    # a claim that names a tool names its gates
     assert claim.act[3] and claim.arguments == (("query", claim.act[3]),) and _digest(router) == before
 
     for reply, more in (("what is the capital of peru", {}),
@@ -791,9 +818,9 @@ def test_the_capability_entry_claims_from_its_readings_and_writes_nothing(h, mon
     assert [w[2] for w in answers] == [dict(detail)], written                     # one decision record, the act's
 
 
-def _a_web_question_the_keyword_table_cannot_settle(h, monkeypatch, says_search: bool):
-    """A web capability question that names something to look up, on a keyword table that finds no intent for it:
-    the turn's result, what it added to the conversation, and its trace writes and embedding calls in order."""
+def _a_web_question_the_keyword_table_cannot_settle(h, monkeypatch, says_search: bool, text: "str | None" = None):
+    """A web capability question that names something to look up (or `text`), on a keyword table that finds no intent
+    for it: the turn's result, what it added to the conversation, and its trace writes and embedding calls in order."""
     router = h.router
     matcher = router._semantic
     real_keywords = matcher._match_keywords
@@ -813,7 +840,7 @@ def _a_web_question_the_keyword_table_cannot_settle(h, monkeypatch, says_search:
     monkeypatch.setattr(matcher, "_match_embeddings", embedding)
     h._fresh("")
     before = len(router._conv.history)
-    result = router.route(UNSETTLED, decide_only=True)
+    result = router.route(text or UNSETTLED, decide_only=True)
     return result, [m.content for m in router._conv.history[before:]], events
 
 
@@ -881,3 +908,333 @@ def test_the_capability_claim_leaves_the_embedding_to_its_act_and_is_made_again_
     assert second.outcome == ("none" if says_search else "firm"), second
     in_the_entry = [who for who, _target in asked if who]
     assert in_the_entry == [["act"]], asked                         # the act asks once; no claim ever asks
+
+
+# ----------------------------------------------------------------------------- the current-data offer
+
+DOW = "what is the dow trading at right now?"
+NO_ROUTE = "a stand-in notice: this machine has no route to the internet"
+SEARCH_NAMED = "web search for the weather in paris"
+OFFER_MADE = ("emit", ("decision", "current_data_offer"))
+RUN_NOT_OFFERED = ("emit", ("decision", "current_data_offer_declined_for_dispatch"))
+CHECKS_TESTED = 12                                                   # the fail-out checks an offer's reason names
+
+
+def _path_notes(monkeypatch, notes: list) -> None:
+    """Every path-stage note the router writes, onto `notes`: (stage, word, its fields in the order given)."""
+    real = router_mod.glass.path_stage
+
+    def spy(stage, outcome, **why):
+        notes.append((stage, outcome, list(why.items())))
+        return real(stage, outcome, **why)
+
+    monkeypatch.setattr(router_mod.glass, "path_stage", spy)
+
+
+def _claims_twice(h, monkeypatch, name: str, written: list, claims: list) -> None:
+    """The entry `name` made twice wherever the walk makes it: (the claim, the claim again, whether nothing was written
+    between the two — the conversation, the route trail, the trace, a dispatch, the model)."""
+    router = h.router
+    real_claim = getattr(router, name)
+
+    def state():
+        return _digest(router), list(router._route_trail), len(written), len(h.calls), h.model_calls["n"]
+
+    def spied(turn, **given):
+        before = state()
+        first, second = real_claim(turn, **given), real_claim(turn, **given)
+        claims.append((first, second, before == state()))
+        return first
+
+    monkeypatch.setattr(router, name, spied)
+
+
+def _a_turn(text: str):
+    made = router_mod._LadderTurn(text, decide_only=True, review_callback=None)
+    made.original_input, made.forget_in_compound, made.web_clauses = text, False, ()
+    return made
+
+
+@pytest.mark.parametrize("notice, registered", [(None, True), (NO_ROUTE, True), (None, False)],
+                         ids=["a search can be offered", "no route to the internet", "no web search is registered"])
+def test_the_current_data_entry_claims_its_offer_and_the_act_makes_it_once(h, monkeypatch, notice, registered):
+    router = h.router
+    monkeypatch.setattr(router_mod, "web_search_route_notice", lambda: notice)
+    if not registered:
+        names = router._tools.get_all_names
+        monkeypatch.setattr(router._tools, "get_all_names", lambda: [n for n in names() if n != "web_search"])
+    written, notes, claims = [], [], []
+    _trace_writes(monkeypatch, written)
+    _path_notes(monkeypatch, notes)
+    _claims_twice(h, monkeypatch, "_claim_current_data_offer", written, claims)
+    whole, _ms = h.whole(DOW)
+    assert "error" not in whole, whole
+    (claim, again, nothing_written), = claims
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.stage, claim.outcome, claim.answerer, claim.notes, claim.declining) == (
+        "current_data_offer", "firm", "offer", (), ()), claim
+    assert again.act[2] == claim.act[2], (claim, again)              # the same reading whenever it is made
+    kind, _since, (word, _why, answer, staged, _detail) = claim.act
+    assert (kind, word) == ("current_data_offer_made", "offers"), claim
+    offers_a_search = registered and notice is None
+    assert staged == (((DOW,) if offers_a_search else (None,)) if registered else ()), staged
+    assert ("Want me to look it up?" in answer) == offers_a_search and (answer == notice) == bool(notice), answer
+    assert router._conv.pending_search_offer == (DOW if offers_a_search else None)       # staged by the act alone
+    assert (whole["source"], whole["winner_stage"], whole["linkage"]["kind"]) == (
+        "current_data_offer", "current_data_offer", "code"), whole
+    assert whole["dispatched"] == [] and whole["model_calls"] == 0, whole
+    assert [m.content for m in router._conv.history] == [DOW, answer], router._conv.history    # one exchange
+    assert [w[2] for w in written if w[:2] == OFFER_MADE] == [
+        {"web_available": offers_a_search, "web_registered": registered}], written       # one decision record
+    (_stage, said, fields), = [n for n in notes if n[0] == "current_data_offer"]
+    assert said == "matched", notes
+    assert [name for name, _value in fields] == [
+        "pattern", "matched_text", "fail_outs_tested", "reason", "dur_ms", "source", "linkage"], fields
+    tested = dict(fields)["fail_outs_tested"]
+    assert type(tested) is list and len(tested) == CHECKS_TESTED, tested                 # a list is written as a list
+
+
+def test_a_request_the_current_data_entry_does_not_claim_hands_its_reason_to_the_path_note(h, monkeypatch):
+    router = h.router
+    h._fresh("")
+    before = _digest(router)
+    named = router._claim_current_data_offer(_a_turn(SEARCH_NAMED))
+    assert (named.outcome, named.why[0], named.act, named.declining) == ("none", "declined", None, ()), named
+    assert router_mod._as_written(named.why[2]) == {
+        "failed_out": "_recognised_web_dispatch", "target": "the weather in paris",
+        "fail_outs_tested": router_mod._as_written(dict(named.why[2])["fail_outs_tested"]),
+        "reason": "an explicit search is run, not offered"}, named.why
+    assert [name for name, _value in named.why[2]] == ["failed_out", "target", "fail_outs_tested", "reason"]
+    (writer, arguments, fields), = named.notes                       # the record of stepping aside is the claim's note
+    assert (writer, arguments) == RUN_NOT_OFFERED and router_mod._as_written(dict(fields)["detail"]) == {
+        "target": "the weather in paris"}, named.notes
+    for skipped, reason in ((("forget_in_compound", True), "the request carries a forget"),
+                            (("web_clauses", ("a clause",)), "the turn asks for a web search")):
+        turn = _a_turn(DOW)
+        setattr(turn, *skipped)
+        claim = router._claim_current_data_offer(turn)
+        assert (claim.outcome, claim.why[0], dict(claim.why[2]), claim.notes) == (
+            "none", "skipped", {"reason": reason}, ()), claim
+    assert _digest(router) == before                                 # none of the claims wrote the conversation
+
+    written, notes, claims = [], [], []
+    _trace_writes(monkeypatch, written)
+    _path_notes(monkeypatch, notes)
+    _claims_twice(h, monkeypatch, "_claim_current_data_offer", written, claims)
+    whole, _ms = h.whole("what is the capital of peru")
+    assert "error" not in whole and whole["source"] != "current_data_offer", whole
+    (claim, again, nothing_written), = claims
+    assert nothing_written and (claim.outcome, claim.why[0], claim.notes) == ("none", "declined", ()), claim
+    assert again.why[2] == claim.why[2] and dict(claim.why[2])["reason"], claim
+    (_stage, said, fields), = [n for n in notes if n[0] == "current_data_offer"]
+    assert said == "declined", notes
+    assert [name for name, _value in fields] == [name for name, _value in claim.why[2]] + ["dur_ms"], fields
+    assert dict(fields)["reason"] == dict(claim.why[2])["reason"], fields
+    assert [w for w in written if w[:2] in (OFFER_MADE, RUN_NOT_OFFERED)] == [], written
+
+
+@SAYS
+def test_the_current_data_claim_leaves_the_embedding_to_its_act_and_is_made_again_with_what_it_said(
+        h, monkeypatch, says_search):
+    router = h.router
+    real_claim, real_act = router._claim_current_data_offer, router._act_current_data_offer_made
+    claims: list = []
+    asking: list = []
+
+    def spied(turn, **given):
+        asking.append("claim")
+        try:
+            claim = real_claim(turn, **given)
+        finally:
+            asking.pop()
+        claims.append((given, claim))
+        return claim
+
+    def act(turn, claim):
+        asking.append("act")
+        try:
+            return real_act(turn, claim)
+        finally:
+            asking.pop()
+
+    monkeypatch.setattr(router, "_claim_current_data_offer", spied)
+    monkeypatch.setattr(router, "_act_current_data_offer_made", act)
+    monkeypatch.setattr(router_mod, "web_search_route_notice", lambda: None)
+    real_says = router._embedding_says_web_search
+    asked: list = []
+    monkeypatch.setattr(router, "_embedding_says_web_search",
+                        lambda target: (asked.append((list(asking), target)), real_says(target))[1])
+    _result, _said, events = _a_web_question_the_keyword_table_cannot_settle(h, monkeypatch, says_search, SEARCH_NAMED)
+    (first_given, first), (second_given, second) = claims
+    assert first_given == {} and (first.outcome, first.notes) == ("conditional", ()), first
+    assert first.act[0] == "current_data_offer_made" and first.act[2] == ("unsettled", "the weather in paris"), first
+    assert second_given == {"since": first.act[1], "embedding_says": says_search}, second_given
+    assert [who for who, _target in asked if who] == [["act"]], asked                    # the act asks once; no claim does
+    noted = [i for i, e in enumerate(events) if e[0] == "path_stage" and e[1][0] == "current_data_offer"]
+    assert len(noted) == 1, events
+    entry = events[:noted[0] + 1]                                    # everything up to the entry's own path note
+    asked_at = entry.index(("embedding", "web search for the weather in paris"))
+    aside = [i for i, e in enumerate(entry) if e[:2] == RUN_NOT_OFFERED]
+    if says_search:                                                  # a search: it is run, not offered
+        assert second.outcome == "none" and events[noted[0]][1] == ("current_data_offer", "declined"), second
+        assert len(aside) == 1 and aside[0] > asked_at and entry[aside[0]][2] == {"target": "the weather in paris"}, entry
+    else:                                                            # no search named: the entry goes on to its own reasons
+        assert aside == [] and second.outcome in ("firm", "none") and second.notes == (), second
+        assert events[noted[0]][1][1] == ("matched" if second.outcome == "firm" else "declined"), events[noted[0]]
+
+
+# ----------------------------------------------------------------------------- the explicit web search
+
+TARGET = "the weather in paris"
+SPLITS = "web search for the weather in paris and what is the news in london"
+FORBIDS = "web search for the weather in paris, without using any tools"
+ANALYSED = ("emit", ("decision", "decompose"))
+SIMPLE = {"is_compound": False, "needs_decomposition": False}
+
+
+def _entry_window(events: list, stage: str, after: str) -> list:
+    """The trace writes between the path note of the entry `after` and the path note of `stage`, the latter included."""
+    def noted(name):
+        (at,) = [i for i, e in enumerate(events) if e[0] == "path_stage" and e[1][0] == name]
+        return at
+    return events[noted(after) + 1:noted(stage) + 1]
+
+
+def test_the_explicit_search_entry_claims_the_search_and_owes_the_record_of_its_targets_analysis(h, monkeypatch):
+    router = h.router
+    written, claims = [], []
+    _trace_writes(monkeypatch, written)
+    _claims_twice(h, monkeypatch, "_claim_explicit_web_search", written, claims)
+    whole, _ms = h.whole(SEARCH_NAMED)
+    assert "error" not in whole, whole
+    (claim, again, nothing_written), = claims
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.stage, claim.outcome, claim.answerer, claim.tool, claim.arguments, claim.gates, claim.declining) == (
+        "explicit_web_search", "firm", "tool", "web_search", (("query", TARGET),),
+        ("turn_forbids_tools", "registry"), ()), claim
+    assert claim.act[0] == "explicit_search_run" and again.act[2] == claim.act[2] == ("runs", TARGET, claim.notes), claim
+    (writer, arguments, fields), = claim.notes
+    assert (writer, arguments) == ANALYSED and router_mod._as_written(dict(fields)["detail"]) == SIMPLE, claim.notes
+    assert (whole["source"], whole["winner_stage"]) == ("explicit_web_search", "explicit_web_search"), whole
+    assert whole["dispatched"] == [["web_search", {"query": TARGET}]], whole          # the act's one dispatch
+    entry = _entry_window(written, "explicit_web_search", "current_data_offer")
+    assert [e[2] for e in entry if e[:2] == ANALYSED] == [SIMPLE], entry             # written once, by the walk
+    assert entry[-1][1] == ("explicit_web_search", "matched"), entry
+
+
+def test_a_search_target_that_splits_is_left_to_the_entries_below_and_its_record_holds_lists(h, monkeypatch):
+    router = h.router
+    h._fresh("")
+    before = _digest(router)
+    claim = router._claim_explicit_web_search(_a_turn(SPLITS))
+    assert (claim.outcome, claim.why[0], dict(claim.why[2]), claim.act) == (
+        "none", "declined", {"reason": "no explicit web-search ask"}, None), claim
+    (writer, arguments, fields), = claim.notes
+    detail = dict(fields)["detail"]
+    assert (writer, arguments) == ANALYSED and type(dict(detail)["sub_queries"]) is router_mod._Listed, claim.notes
+    record = router_mod._as_written(detail)
+    assert record["needs_decomposition"] is True and type(record["sub_queries"]) is list, record
+    assert type(record["matched_signals"]) is list and len(record["sub_queries"]) >= 2, record
+    router_mod._require_immutable(claim.notes)                       # held as immutable data
+    emitted: list = []
+    monkeypatch.setattr(router_mod.glass, "emit", lambda *args, **given: emitted.append((args, given)))
+    target = router._explicit_search_reading(SPLITS)[1]
+    assert emitted == []                                             # the reading wrote nothing
+    from intergen import decomposer
+    monkeypatch.setattr(decomposer.glass, "emit", lambda *args, **given: emitted.append((args, given)))
+    decomposer.analyze_query(target, router._hardware_tier)
+    assert emitted == [(("decision", "decompose"), {"detail": record})], emitted     # the record analyze_query writes
+    turn = _a_turn(SEARCH_NAMED)
+    turn.forget_in_compound = True
+    claim = router._claim_explicit_web_search(turn)
+    assert (claim.outcome, claim.why[0], dict(claim.why[2]), claim.notes) == (
+        "none", "skipped", {"reason": "the request carries a forget"}, ()), claim
+    claim = router._claim_explicit_web_search(_a_turn("what is the capital of peru"))
+    assert (claim.outcome, claim.why[0], claim.notes) == ("none", "declined", ()), claim
+    assert _digest(router) == before
+
+
+@SAYS
+def test_the_explicit_search_claim_leaves_the_embedding_to_its_act_and_is_made_again_with_what_it_said(
+        h, monkeypatch, says_search):
+    router = h.router
+    real_claim, real_act = router._claim_explicit_web_search, router._act_explicit_search_run
+    claims: list = []
+    asking: list = []
+
+    def spied(turn, **given):
+        asking.append("claim")
+        try:
+            claim = real_claim(turn, **given)
+        finally:
+            asking.pop()
+        claims.append((given, claim))
+        return claim
+
+    def act(turn, claim):
+        asking.append("act")
+        try:
+            return real_act(turn, claim)
+        finally:
+            asking.pop()
+
+    monkeypatch.setattr(router, "_claim_explicit_web_search", spied)
+    monkeypatch.setattr(router, "_act_explicit_search_run", act)
+    monkeypatch.setattr(router, "_claim_current_data_offer", lambda turn, **given: Claim(
+        "current_data_offer", why=("declined", None, (("reason", "a stand-in: this entry steps aside"),))))
+    real_says = router._embedding_says_web_search
+    asked: list = []
+    monkeypatch.setattr(router, "_embedding_says_web_search",
+                        lambda target: (asked.append((list(asking), target)), real_says(target))[1])
+    result, _said, events = _a_web_question_the_keyword_table_cannot_settle(h, monkeypatch, says_search, SEARCH_NAMED)
+    (first_given, first), (second_given, second) = claims
+    assert first_given == {} and (first.outcome, first.notes, first.tool) == ("conditional", (), "web_search"), first
+    assert first.act[0] == "explicit_search_run" and first.act[2] == ("unsettled", TARGET), first
+    assert first.gates == ("turn_forbids_tools", "registry"), first
+    assert second_given == {"since": first.act[1], "embedding_says": says_search}, second_given
+    assert [who for who, _target in asked if who] == [["act"]], asked                    # the act asks once; no claim does
+    entry = _entry_window(events, "explicit_web_search", "current_data_offer")
+    assert [e for e in entry if e[0] == "embedding"] == [("embedding", "web search for " + TARGET)], entry
+    asked_at = entry.index(("embedding", "web search for " + TARGET))
+    analysed = [i for i, e in enumerate(entry) if e[:2] == ANALYSED]
+    if says_search:                                                  # a search: analysed, then run
+        assert second.outcome == "firm" and len(analysed) == 1 and analysed[0] > asked_at, (second, entry)
+        assert entry[-1][1] == ("explicit_web_search", "matched") and result.source == "explicit_web_search", entry
+        assert h.calls == [["web_search", {"query": TARGET}]], h.calls
+    else:                                                            # no search named: nothing analysed, nothing run
+        assert second.outcome == "none" and second.notes == () and analysed == [], (second, entry)
+        assert entry[-1][1] == ("explicit_web_search", "declined") and result.source != "explicit_web_search", entry
+        assert [c for c in h.calls if c[0] == "web_search"] == [], h.calls
+
+
+def test_a_turn_that_forbids_tools_has_its_search_stopped_at_the_acts_gate_after_an_earlier_act_answered_nothing(
+        h, monkeypatch):
+    router = h.router
+    seen: list = []
+    steps = list(router_mod.LADDER_STEPS)
+    steps.insert(steps.index("_claim_explicit_web_search"), "_claim_stand_in")
+    monkeypatch.setattr(router_mod, "LADDER_STEPS", tuple(steps))
+    monkeypatch.setattr(router_mod, "LADDER_ACTS", router_mod.LADDER_ACTS + ("stand_in",))
+    monkeypatch.setattr(router, "_claim_stand_in", lambda turn: (seen.append("an earlier claim"), Claim(
+        None, "conditional", answerer="code", act=("stand_in",)))[1], raising=False)
+    monkeypatch.setattr(router, "_act_stand_in", lambda turn, claim: seen.append("its act answers nothing"),
+                        raising=False)
+    real_claim, real_act = router._claim_explicit_web_search, router._act_explicit_search_run
+    claims: list = []
+    monkeypatch.setattr(router, "_claim_explicit_web_search",
+                        lambda turn, **given: (seen.append("the search's claim"), claims.append(real_claim(turn, **given)),
+                                               claims[-1])[2])
+    monkeypatch.setattr(router, "_act_explicit_search_run",
+                        lambda turn, claim: (seen.append("the search's act"), real_act(turn, claim))[1])
+    written: list = []
+    _trace_writes(monkeypatch, written)
+    h._fresh("")
+    result = router.route(FORBIDS, decide_only=True)
+    assert seen == ["an earlier claim", "its act answers nothing", "the search's claim", "the search's act"], seen
+    (claim,) = claims
+    assert (claim.outcome, claim.tool, claim.gates) == ("firm", "web_search", ("turn_forbids_tools", "registry")), claim
+    assert h.calls == [], h.calls                                    # the gate stopped the dispatch
+    assert result.handled and result.text.startswith("I did not run it"), result
+    assert result.source == "explicit_web_search", result.source
+    declined = [w[2] for w in written if w[:2] == ("emit", ("decision", "dispatch_declined"))]
+    assert [(d["tool"], d["reason"]) for d in declined] == [("web_search", "turn_text_forbids_tools")], declined
