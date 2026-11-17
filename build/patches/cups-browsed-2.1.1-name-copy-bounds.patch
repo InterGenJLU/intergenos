@@ -13,13 +13,18 @@ connection on the system bus. Three copies of a page size name, in
 get_pagesize(), get_cluster_sizes() and generate_cluster_conflicts(),
 used strcpy() into 128-byte buffers; their source is a 128-byte array
 that the library terminates, so they fit, but the copy itself did not
-say so.
+say so. Two other places would use an IPP accessor's NULL result as
+a string: queue_overwritten() compared the name of every attribute of the
+scheduler's reply without skipping a separator, which has no name, and a
+branch of create_remote_printer_entry() passed ippGetString() of a
+resolution value, which is NULL, to strncpy() and strlen().
 
 Change: the default page size name is held in IPP_MAX_NAME bytes at
 every step and copied with snprintf(); a notification whose printer name
 does not fit the handler's buffer is ignored and logged by its length,
 never by its bytes; the three page size copies are bounded by their
-destination.
+destination; an attribute without a name and a value without a string
+are skipped at those two places.
 
 --- a/daemon/cups-browsed.c
 +++ b/daemon/cups-browsed.c
@@ -105,7 +110,25 @@ destination.
      strncpy(buf, text, ptr - text);
      buf[ptr - text] = '\0';
      debug_printf("[CUPS Notification] %s not default printer any more.\n", buf);
-@@ -7606,7 +7620,7 @@
+@@ -6282,7 +6296,7 @@
+     for (attr = ippFirstAttribute(response); attr != NULL;
+ 	 attr = ippNextAttribute(response))
+     {
+-      if (!strcmp(ippGetName(attr), "printer-name") &&
++      if (ippGetName(attr) && !strcmp(ippGetName(attr), "printer-name") &&
+ 	  ippGetValueTag(attr) == IPP_TAG_NAME)
+ 	printername = ippGetString(attr, 0, NULL);
+       if (!strcmp(ippGetName(attr), "printer-uri-supported") &&
+@@ -6966,6 +6980,8 @@
+ 	{
+ 	  for (i = 0; i < ippGetCount(attr); i ++)
+ 	  {
++	    if (!ippGetString(attr, i, NULL))
++	      continue;		// A value without a string
+ 	    strncpy(valuebuffer, ippGetString(attr, i, NULL),
+ 		    sizeof(valuebuffer) - 1);
+ 	    if (strlen(ippGetString(attr, i, NULL)) > 65535)
+@@ -7606,7 +7622,7 @@
  	    duplex = 1;
          }
        }
@@ -114,7 +137,7 @@ destination.
        debug_printf("Generated Merged Attributes for local queue %s\n",
  		   p->queue_name);
        conflicts = generate_cluster_conflicts(p->queue_name,
-@@ -7800,7 +7814,7 @@
+@@ -7800,7 +7816,7 @@
  	      duplex = 1;
  	  }
  	}
