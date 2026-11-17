@@ -14,6 +14,9 @@ patches:
   # Upstream 522af8dd135f4dde66b1aac8b9d067808bbe122d; https://github.com/OpenPrinting/libppd/commit/522af8dd135f4dde66b1aac8b9d067808bbe122d.patch
   - file: libppd-2.1.1-522af8dd135f.patch
     sha256: d2a1ca139ffe8fc92df98bc05968c58e67bb40cad28ddacac3d1a6ae4ef65876
+  # Upstream 39cfb282cf7b2c6d513c3cbd059ae5340a42de9d; https://github.com/OpenPrinting/libppd/commit/39cfb282cf7b2c6d513c3cbd059ae5340a42de9d.patch
+  - file: libppd-2.1.1-39cfb282cf7b.patch
+    sha256: f8671f8ca58d5c1d4066d66964729bd565aefec0b703191c942baa3150c33e55
 dependencies:
   build:
   - libcupsfilters
