@@ -2286,7 +2286,7 @@ Easy VCS-based management of project version strings
 - License: `Unlicense`
 - Homepage: https://github.com/python-versioneer/python-versioneer
 
-### vim (9.2.0078)
+### vim (9.2.1355)
 
 Vi IMproved text editor
 
