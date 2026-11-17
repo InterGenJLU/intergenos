@@ -195,6 +195,9 @@ patches:
 # Project patch, not an upstream commit: refused job name delete.
 - file: cups-2.4.20-refused-job-name-delete-1.patch
   sha256: 3b4e10b81ced766ecf7bb5d678399334d56efc3e71bd180eb3c57c4662566909
+# Project patch, not an upstream commit: snmp supply name control bytes.
+- file: cups-2.4.20-snmp-supply-name-control-bytes-1.patch
+  sha256: 082cdee4f24b2609b552e02f7faf4d49d189690779b3c5ab3d0794f1d54e7308
 dependencies:
   build:
   - openssl
