@@ -134,6 +134,7 @@ class AFinalMarkAfterATypedPatternIsAsked(unittest.TestCase):
                 ("can you run ls *.tx? please", "ls *.tx", ("ls *.tx?", "ls *.tx")),
                 ("run ls *.tx?", "ls *.tx?", ("ls *.tx?", "ls *.tx")),
                 ("run ls *.tx?x", "ls *.tx?x", None),
+                ("can you run ls *.tx?x", "ls *.tx", None),
                 ('run ls "*.tx?"', 'ls "*.tx?"', None),
                 ("can you run tools *.tx?", "ls *.tx", None),
                 ("I need the output of `ls *.tx?`", "ls *.tx?", None),
