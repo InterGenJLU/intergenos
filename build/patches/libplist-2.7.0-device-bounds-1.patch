@@ -1,4 +1,4 @@
-Subject: [PATCH] bound the binary parser's nesting depth
+Subject: [PATCH] bound the binary parser's nesting depth and node count
 
 - parse_bin_node_at_index (src/bplist.c) recursed once for every level of
   nesting in a binary property list, and its only test on the path was
@@ -6,15 +6,39 @@ Subject: [PATCH] bound the binary parser's nesting depth
   the stack of the thread parsing it. An object nested more than 512
   levels below the root is now refused before the parser recurses; 512
   levels take about 57 KB of stack at -O2 on x86_64.
+- The same function parsed a container again at every reference to it,
+  so a list whose containers each refer several times to the next made
+  a node for every path through them: a list of 304 bytes made 2,396,745
+  nodes, and one a few levels deeper exhausts memory. A parse now makes
+  no more nodes than the list has bytes, and the whole parse is refused
+  when it would make more. A list laid out as a writer lays it out, each
+  object in bytes of its own, in which no container is reached twice,
+  makes one node for the root and one for each reference, and each
+  reference takes at least one byte of its own, so such a list is never
+  refused.
+- Upstream's master (b3f14c22, 2026-11-16) bounds the nesting at 512
+  levels (e45099fb) and the node count at num_objects * 16 + 65536
+  (2b3cc554). The node bound here is the list's own length, the tighter
+  figure: upstream's lets a list of a few hundred bytes make more than
+  65,536 nodes, and a list of n bytes up to about 16n + 65,536.
 ---
- src/bplist.c | 11 +++++++++++
- 1 file changed, 11 insertions(+)
+ src/bplist.c | 24 ++++++++++++++++++++++++
+ 1 file changed, 24 insertions(+)
 
 diff --git a/src/bplist.c b/src/bplist.c
-index 85e55e2..9b70001 100644
+index 85e55e2..8e1f283 100644
 --- a/src/bplist.c
 +++ b/src/bplist.c
-@@ -271,6 +271,11 @@ void plist_bin_set_debug(int debug)
+@@ -238,6 +238,8 @@ struct bplist_data {
+     uint8_t offset_size;
+     const char* offset_table;
+     uint32_t level;
++    uint64_t nodes_parsed;
++    uint64_t max_nodes;
+     ptrarray_t* used_indexes;
+ };
+ 
+@@ -271,6 +273,11 @@ void plist_bin_set_debug(int debug)
  #endif
  }
  
@@ -26,10 +50,19 @@ index 85e55e2..9b70001 100644
  static plist_t parse_bin_node_at_index(struct bplist_data *bplist, uint32_t node_index);
  
  static plist_t parse_int_node(const char **bnode, uint8_t size)
-@@ -802,6 +807,12 @@ static plist_t parse_bin_node_at_index(struct bplist_data *bplist, uint32_t node
+@@ -802,6 +809,21 @@ static plist_t parse_bin_node_at_index(struct bplist_data *bplist, uint32_t node
          return NULL;
      }
  
++    /* A container is parsed again at every reference to it, so a parse
++     * makes no more nodes than the list has bytes: a list in which no
++     * container is reached twice makes one node for the root and one for
++     * each reference, and every reference takes at least one byte. */
++    if (++bplist->nodes_parsed > bplist->max_nodes) {
++        PLIST_BIN_ERR("node index %u: more nodes than the list's %" PRIu64 " bytes\n", node_index, bplist->max_nodes);
++        return NULL;
++    }
++
 +    /* the parse recurses once per level: refuse a list nested deeper than the bound */
 +    if (bplist->level > BPLIST_MAX_NESTING_DEPTH) {
 +        PLIST_BIN_ERR("node index %u is nested more than %d levels deep\n", node_index, BPLIST_MAX_NESTING_DEPTH);
@@ -39,3 +72,12 @@ index 85e55e2..9b70001 100644
      /* store node_index for current recursion level */
      if ((uint32_t)ptr_array_size(bplist->used_indexes) < bplist->level+1) {
          while ((uint32_t)ptr_array_size(bplist->used_indexes) < bplist->level+1) {
+@@ -921,6 +943,8 @@ plist_err_t plist_from_bin(const char *plist_bin, uint32_t length, plist_t * pli
+     bplist.offset_size = offset_size;
+     bplist.offset_table = offset_table;
+     bplist.level = 0;
++    bplist.nodes_parsed = 0;
++    bplist.max_nodes = length;
+     bplist.used_indexes = ptr_array_new(16);
+ 
+     if (!bplist.used_indexes) {
