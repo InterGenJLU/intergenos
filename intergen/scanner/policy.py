@@ -13,6 +13,9 @@ The composition rule:
        (security-only-alignment rule #10). A scanner that errors fails CLOSED to FLAG
        (we could not confirm the content safe -> hold for a human), never to
        a silent ALLOW.
+    6. A scanner whose wait outlasts the turn's bound ends the turn
+       (ScanEnded): what the scan was gating is refused, never passed
+       unscanned, and the person is told in plain words what was not used.
 
 The deeper scanner is optional and is None until the Local-Qwen / Cloud
 scanners land (build sequence step 4). Until then a FLAG from the floor
@@ -25,9 +28,11 @@ from __future__ import annotations
 import logging
 from enum import Enum
 
+from intergen import turn_wait
 from intergen.interfaces.scanner import (
     Scanner,
     ScanContext,
+    ScanDirection,
     ScanDisposition,
     ScanVerdict,
     most_severe,
@@ -35,6 +40,47 @@ from intergen.interfaces.scanner import (
 from intergen.scanner.local_rules import LocalRulesScanner
 
 logger = logging.getLogger(__name__)
+
+
+def refused_on_expiry(ended: turn_wait.WaitEnded, ctx: ScanContext) -> str:
+    """The plain words for a check that did not answer in time: what it was
+    checking, why it stopped, and that the content was not used."""
+    if ended.capacity:
+        why = "could not start because earlier checks are still finishing"
+    elif ended.timed_out and ended.bound_s is not None:
+        why = f"did not finish within its own limit of {ended.bound_s:g} seconds"
+    elif ended.timed_out:
+        why = "did not finish within this turn's time limit"
+    else:
+        why = "did not finish before this turn was stopped"
+    tool = ctx.tool_name or "the tool"
+    if ctx.direction is ScanDirection.INGRESS and ctx.surface.startswith("image:"):
+        return (f"The safety check of the picture {why}, so the picture was refused: "
+                "it was not shown to the model, and this turn stopped waiting.")
+    if ctx.direction is ScanDirection.INGRESS:
+        return (f"The safety check of what {tool} returned {why}, so that result was "
+                "withheld and not used, and this turn stopped waiting.")
+    if ctx.surface.startswith("escalation:"):
+        return (f"The safety check of the message for your frontier model {why}, "
+                "so nothing was sent, and this turn stopped waiting.")
+    return (f"The safety check of what {tool} would send {why}, so the call was not "
+            "made and nothing was sent, and this turn stopped waiting.")
+
+
+class ScanEnded(turn_wait.WaitEnded):
+    """A content check whose wait the turn's bound ended: what it gates is refused.
+
+    Raised in place of the lower wait's own ending, with the same cause, so the
+    surface that owns the turn closes it and tells the person what was not used.
+    Like every WaitEnded it crosses the scan sites' Exception handlers: no site
+    can fall back to passing the content unscanned."""
+
+    def __init__(self, ended: turn_wait.WaitEnded, ctx: ScanContext):
+        super().__init__(ended.label, capacity=ended.capacity,
+                         timed_out=ended.timed_out, bound_s=ended.bound_s)
+        self.text = refused_on_expiry(ended, ctx)
+        self.args = (self.text,)
+        self.tool_results = ended.tool_results
 
 
 class ScanDepth(Enum):
@@ -90,9 +136,14 @@ class ScannerPolicy:
 
     @staticmethod
     def _run(scanner: Scanner, content: str, ctx: ScanContext) -> ScanVerdict:
-        """Run one scanner, failing CLOSED to FLAG on any error (HG #10)."""
+        """Run one scanner, failing CLOSED to FLAG on any error (HG #10); a wait
+        the turn's bound ended ends the turn, refusing the content (rule 6)."""
         try:
             return scanner.scan(content, ctx)
+        except ScanEnded:
+            raise
+        except turn_wait.WaitEnded as ended:
+            raise ScanEnded(ended, ctx) from ended
         except Exception as exc:  # noqa: BLE001 — fail closed, never silently allow
             logger.warning(
                 "Scanner %s raised %s during scan; failing closed to FLAG",
