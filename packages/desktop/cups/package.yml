@@ -147,6 +147,9 @@ patches:
 # Project patch, not an upstream commit: usb device id debug.
 - file: cups-2.4.20-usb-device-id-debug-1.patch
   sha256: 417068f93fa09bfda288934a25860114b8a7c84b896093d5cd416f6c09da7913
+# Project patch, not an upstream commit: snmp string writers.
+- file: cups-2.4.20-snmp-string-writers-1.patch
+  sha256: 100512ef51763ebf664c2667dbe2e0fe922104dbdbb4ff5195a8f69840057ff6
 dependencies:
   build:
   - openssl
