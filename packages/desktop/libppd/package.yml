@@ -23,6 +23,9 @@ patches:
   # The project's own change; no upstream commit holds it: a constraint line or a translation from a discovered printer is written as one line, so a line break or a double quote in a printer's value never starts or ends a PPD statement.
   - file: libppd-2.1.1-ppd-line-guards.patch
     sha256: 581420ac70fa0a3f17871a5657ab2225b63573c1044bd4ae9885e1f0784ca76e
+  # The project's own change; no upstream commit holds it: a choice name or default from a discovered printer is written only as a keyword, a translation only as escaped text on one line, and a URI only when it holds no space or double quote.
+  - file: libppd-2.1.1-ppd-value-guards.patch
+    sha256: efde0d791956e360df7bf680563bf9b70ced22a09e4bd569540575cff835ca16
 dependencies:
   build:
   - libcupsfilters
