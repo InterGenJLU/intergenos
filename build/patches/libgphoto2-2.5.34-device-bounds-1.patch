@@ -1,4 +1,4 @@
-Subject: [PATCH] bound the Nikon profile copies and keep an array whose growth fails
+Subject: [PATCH] bound the Nikon profile copies and the EOS focus text and event slots, and keep an array whose growth fails
 
 - ptp_nikon_getwifiprofilelist (camlibs/ptp2/ptp.c) copied a device-stated
   length into the 17-byte profile name and the 33-byte ESSID, bounded only
@@ -13,10 +13,25 @@ Subject: [PATCH] bound the Nikon profile copies and keep an array whose growth f
   with its old length, which its readers then walk. The result is now
   stored only when the allocation succeeded; on failure the array is left
   as it was.
+- ptp_unpack_EOS_FocusInfoEx (camlibs/ptp2/ptp-pack.c) sized its text at
+  26 bytes a focus point while an entry of four 16-bit values runs to 30,
+  and its room test passed an entry that exactly fills the room, after
+  which the closing brace and terminator were written 2 bytes past the
+  block. Each entry is now sized at 30 bytes, and an entry that would
+  fill the room is not kept.
+- ptp_unpack_EOS_events (camlibs/ptp2/ptp-pack.c) allotted its events by
+  a first pass and filled them by a second that counts some records
+  differently: an OLCInfoChanged record with a mask of 0 and an unexpected
+  blob length takes a slot the first pass did not count, and the record's
+  loop over its mask bits wrote an event for each set bit with no test
+  against the slots, so a reply could write events past the block. The
+  slot index is now tested at each record's start and before each write
+  of that loop, and parsing stops when the slots are used.
 ---
- camlibs/ptp2/array.h |  5 +++--
- camlibs/ptp2/ptp.c   | 16 ++++++++++------
- 2 files changed, 13 insertions(+), 8 deletions(-)
+ camlibs/ptp2/array.h    |  5 +++--
+ camlibs/ptp2/ptp-pack.c | 14 +++++++++++---
+ camlibs/ptp2/ptp.c      | 16 ++++++++++------
+ 3 files changed, 24 insertions(+), 11 deletions(-)
 
 diff --git a/camlibs/ptp2/array.h b/camlibs/ptp2/array.h
 index 5ef4e0e2f..de59dcfee 100644
@@ -37,6 +52,52 @@ index 5ef4e0e2f..de59dcfee 100644
  	memset((ARRAY)->val + (ARRAY)->len, 0, LEN * sizeof((ARRAY)->val[0])); \
  } while(0)
  
+diff --git a/camlibs/ptp2/ptp-pack.c b/camlibs/ptp2/ptp-pack.c
+index 6eeacf111..7c1ff375c 100644
+--- a/camlibs/ptp2/ptp-pack.c
++++ b/camlibs/ptp2/ptp-pack.c
+@@ -1697,8 +1697,8 @@ ptp_unpack_EOS_FocusInfoEx (PTPParams* params, const unsigned char** data, uint3
+ 	ptp_debug_data(params, *data, datasize);
+ #endif
+ 
+-	/* every selected focus_point gets an entry like "{N,N,N,N}," where N can be 5 chars long */
+-	maxlen = 1 + focus_points_in_use * 26 + 2;
++	/* every selected focus_point gets an entry like "{N,N,N,N}," where N can be 6 chars long (-32768), 30 in all */
++	maxlen = 1 + focus_points_in_use * 30 + 2;
+ 	str = (char*)malloc( maxlen );
+ 	if (!str)
+ 		return NULL;
+@@ -1715,7 +1715,7 @@ ptp_unpack_EOS_FocusInfoEx (PTPParams* params, const unsigned char** data, uint3
+ 		int16_t h = dtoh16a((*data) + focus_points_in_struct*0 + 20 + 2*i);
+ 
+ 		int n = snprintf(p, maxlen - (p - str), "{%d,%d,%d,%d},", x, y, w, h);
+-		if (n < 0 || n > maxlen - (p - str)) {
++		if (n < 0 || n >= maxlen - (p - str)) {
+ 			ptp_error(params, "snprintf buffer overflow in %s", __func__);
+ 			break;
+ 		}
+@@ -1923,6 +1923,10 @@ ptp_unpack_EOS_events (PTPParams *params, const unsigned char* data, unsigned in
+ 			break;
+ 		}
+ 
++		if (i >= event_count + 1) {
++			ptp_debug (params, "BAD: no slot left of the %d allotted for EOS events", event_count + 1);
++			break;
++		}
+ 		snprintf(prefix, sizeof(prefix), "event %3d:%04x:", i, ec);
+ 		#define INDENT "                "
+ 
+@@ -2462,6 +2466,10 @@ static unsigned int olcsizes[0x15][13] = {
+ 					break;
+ 				if (!(mask & curmask))
+ 					continue;
++				if (i >= event_count + 1) {
++					ptp_debug (params, "%s BAD: no slot left of the %d allotted for EOS events", prefix, event_count + 1);
++					break;
++				}
+ 				if (olcsizes[olcver][j] != cursize) {
+ 					ptp_debug (params, "%s mask 0x%04x entry truncated (%d bytes), olcsizes table (%d bytes) wrong?",
+ 					           prefix, curmask, cursize, olcsizes[olcver][j]);
 diff --git a/camlibs/ptp2/ptp.c b/camlibs/ptp2/ptp.c
 index da8a3393a..3b442069f 100644
 --- a/camlibs/ptp2/ptp.c
