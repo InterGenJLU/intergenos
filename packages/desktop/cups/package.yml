@@ -123,6 +123,9 @@ patches:
 # Project patch, not an upstream commit: job language lookup check.
 - file: cups-2.4.20-job-language-lookup-check-1.patch
   sha256: c0a47199160e266f20468891e8053ab159038b2169982590a1b3ff18c3e5eff8
+# Project patch, not an upstream commit: prefilter document format.
+- file: cups-2.4.20-prefilter-document-format-1.patch
+  sha256: 11031a279aa14598700d866573124234ad08213eff0f015d4ea66afd160cd2d6
 dependencies:
   build:
   - openssl
