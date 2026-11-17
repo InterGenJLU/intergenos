@@ -114,6 +114,9 @@ patches:
 # Project patch, not an upstream commit: attribute string line breaks.
 - file: cups-2.4.20-attribute-string-line-breaks-1.patch
   sha256: b5be1cba9abf84586d308e371ce589058f618eafaec4a3fd53b291839709619c
+# Project patch, not an upstream commit: subscription language check.
+- file: cups-2.4.20-subscription-language-check-1.patch
+  sha256: cdd2e629c2a12244587a5a98634ecc20f4488aa7bb15806342f2be6df1d2660b
 dependencies:
   build:
   - openssl
