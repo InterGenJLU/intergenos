@@ -16,7 +16,8 @@ configure() {
         --without-x \
         --without-wayland \
         --disable-canberra \
-        --disable-libsodium
+        --disable-libsodium \
+        --disable-pixman
 }
 
 build() {
