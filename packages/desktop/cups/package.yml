@@ -135,6 +135,9 @@ patches:
 # Project patch, not an upstream commit: uri decode control bytes.
 - file: cups-2.4.20-uri-decode-control-bytes-1.patch
   sha256: 7a5e065711e460924a0b6c56d061b50c3863ea54cb047ae94f11678e842b3af4
+# Project patch, not an upstream commit: validate job document format.
+- file: cups-2.4.20-validate-job-document-format-1.patch
+  sha256: b3ea9a6ffd4b663b5b22ba0b87c91a333693b25633e6092aea3f914906a79cc6
 dependencies:
   build:
   - openssl
