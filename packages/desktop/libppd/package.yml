@@ -56,6 +56,9 @@ patches:
   # Upstream 47aa1b4b3eaa8c01abbad02cae9e8974fc0a4527; https://github.com/OpenPrinting/libppd/commit/47aa1b4b3eaa8c01abbad02cae9e8974fc0a4527.patch, adapted: the hunks for ppd/test_ppd_filter.c, a file the 2.1.1 release does not ship, are dropped; the patch's header names each hunk
   - file: libppd-2.1.1-47aa1b4b3eaa.patch
     sha256: 734fed1b9538bcaf12ac20aef49c1f66a08642cbfae8813954e9a7265fb9eaf8
+  # Upstream 9cf7a3e62129ef58480d85ce5210f87b21326208; https://github.com/OpenPrinting/libppd/commit/9cf7a3e62129ef58480d85ce5210f87b21326208.patch
+  - file: libppd-2.1.1-9cf7a3e62129.patch
+    sha256: 0c4c2a6f4e7344a738c813c0fc550ba42324a1636c27c5968d39f1be04065913
   # The project's own change; no upstream commit holds it: a constraint line or a translation from a discovered printer is written as one line, so a line break or a double quote in a printer's value never starts or ends a PPD statement.
   - file: libppd-2.1.1-ppd-line-guards.patch
     sha256: 581420ac70fa0a3f17871a5657ab2225b63573c1044bd4ae9885e1f0784ca76e
