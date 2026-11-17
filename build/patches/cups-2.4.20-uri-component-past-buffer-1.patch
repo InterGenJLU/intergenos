@@ -1,0 +1,42 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: http_copy_decode checked only the bytes it stored: once the caller's buffer for a URI component was full it skipped the rest of the component unchecked, so httpSeparateURI answered OK for a URI whose user name or host held a line break past the end of that buffer, and a caller that keeps the URI as written (the snmp backend's device URI, a subscription's notify-recipient-uri) passed the line break on; every byte of the component is now checked, the bytes past the buffer included, and only the store is bounded by the buffer.
+Scope: cups/http-support.c
+
+--- a/cups/http-support.c
++++ b/cups/http-support.c
+@@ -2183,13 +2183,14 @@
+ 
+  /*
+   * Copy the src to the destination until we hit a terminating character
+-  * or the end of the string.
++  * or the end of the string.  Every byte of the component is checked, the
++  * bytes past the end of the destination buffer included; only the store
++  * is bounded by the buffer.
+   */
+ 
+   for (ptr = dst, end = dst + dstsize - 1;
+        *src && (!term || !strchr(term, *src));
+        src ++)
+-    if (ptr < end)
+     {
+       if (*src == '%' && decode)
+       {
+@@ -2221,7 +2222,8 @@
+ 	    return (NULL);
+ 	  }
+ 
+-          *ptr++ = (char)quoted;
++          if (ptr < end)
++            *ptr++ = (char)quoted;
+ 	}
+ 	else
+ 	{
+@@ -2238,7 +2240,7 @@
+         *ptr = '\0';
+         return (NULL);
+       }
+-      else
++      else if (ptr < end)
+ 	*ptr++ = *src;
+     }
+ 

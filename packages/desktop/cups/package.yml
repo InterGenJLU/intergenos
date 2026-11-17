@@ -171,6 +171,9 @@ patches:
 # Project patch, not an upstream commit: ipp file octets hex.
 - file: cups-2.4.20-ipp-file-octets-hex-1.patch
   sha256: 161696c67339922dd7244af37f51d7503af5a598d151d57dfac3f26602b2b9c3
+# Project patch, not an upstream commit: uri component past buffer.
+- file: cups-2.4.20-uri-component-past-buffer-1.patch
+  sha256: d4f772f57c678157dd437330f5d3b782a2b6dafb65f1cc009a7745abe9579cc0
 dependencies:
   build:
   - openssl
