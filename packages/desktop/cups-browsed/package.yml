@@ -87,3 +87,4 @@ verify_paths:
   - /usr/lib/systemd/system/cups-browsed.service
   - /usr/lib/systemd/system/cups-browsed.service.d/20-hardening.conf
   - /etc/cups/cups-browsed.conf
+  - /usr/share/dbus-1/system.d/org.cups.cupsd.Notifier.conf
