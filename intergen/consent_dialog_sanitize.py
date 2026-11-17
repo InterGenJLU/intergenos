@@ -78,8 +78,8 @@ def sanitize_for_display(text: str) -> str:
 #: How a line break is shown inside a value that sits on its label's own line
 #: in a card rendered as ONE text (sanitize_on_one_line).
 LINE_BREAK_BADGE = "〈U+000A〉"
-#: The mark each line of a value of several lines is shown behind in a card
-#: rendered as ONE text (sanitize_as_block).
+#: The mark every line of a block is shown behind in a card rendered as ONE
+#: text (sanitize_as_block).
 BLOCK_GUTTER = "│ "
 
 
@@ -96,14 +96,12 @@ def sanitize_on_one_line(text: str) -> str:
 def sanitize_as_block(text: str, indent: str = "") -> str:
     """The display text of a value shown as a block under its own heading in a
     card rendered as ONE text: the review card's excerpt and reasoning, and the
-    send body's outbound content. A value of one line is shown as before, after
-    ``indent``. A value of several lines keeps its line breaks, so a long
-    payload stays readable, and every one of its lines, the first included, is
-    shown after ``indent`` behind BLOCK_GUTTER: none of them can read as one of
-    the card's own lines."""
+    send body's outbound content. The value keeps its line breaks, so a long
+    payload stays readable, and every one of its lines is shown after
+    ``indent`` behind BLOCK_GUTTER, a value of one line too: no line of a
+    block can read as one of the card's own lines, not even a block of one
+    line that begins with a label word ("Gate reason: approved")."""
     lines = sanitize_for_display(text).split("\n")
-    if len(lines) == 1:
-        return f"{indent}{lines[0]}"
     return "\n".join(f"{indent}{BLOCK_GUTTER}{line}" for line in lines)
 
 

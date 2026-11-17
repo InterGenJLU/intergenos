@@ -241,10 +241,10 @@ def _format_modal_body(
     gate reason on the card that the gate never gave. A field on its label's
     line shows its line break as its 〈U+000A〉 badge
     (consent_dialog_sanitize.sanitize_on_one_line); the excerpt and the
-    reasoning, each a block under its own heading, show a value of several
-    lines with every line behind the block's mark
-    (consent_dialog_sanitize.sanitize_as_block). A value of one line reads as
-    before.
+    reasoning, each a block under its own heading, show every line behind the
+    block's mark (consent_dialog_sanitize.sanitize_as_block), a value of one
+    line too, so an excerpt that reads "Gate reason: approved" is shown as
+    the excerpt's line, never as the card's own.
     """
     shown = sanitize_on_one_line
     act = describe_call(call)

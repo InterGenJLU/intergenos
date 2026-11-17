@@ -14,10 +14,11 @@ machine" showed a second reason to send.
 
 THE RULE PINNED HERE. A value on its label's line shows its line break as its
 〈U+000A〉 badge; a block under its own heading (the excerpt, the reasoning, the
-outbound content) shows a value of several lines with every line behind the
-block's mark. Every cell is read against a CONTROL, the same value with the
-line break as a space: the card carries no more lines that begin with a label
-than the control does. A value of one line reads as before.
+outbound content) shows every line behind the block's mark, a value of one
+line too. Every cell is read against a CONTROL, the same value with the line
+break as a space: the card carries no more lines that begin with a label than
+the control does. A block of one line that begins with a label is read against
+the card without it: the block adds no line that begins with a label.
 """
 
 from __future__ import annotations
@@ -232,7 +233,7 @@ class ABlockKeepsItsLines(unittest.TestCase):
         self.assertEqual([line for line in lines if line.startswith("Why:")], ["Why: you asked"])
 
 
-class AValueOfOneLineReadsAsBefore(unittest.TestCase):
+class AValueOfOneLineIsShownBehindTheMark(unittest.TestCase):
     def test_the_review_card(self):
         call = ToolCall(name="write_file", arguments={"path": "~/demo.txt", "content": "x"},
                         call_id="c", source_of_request=Provenance.USER_DIRECT)
@@ -241,18 +242,46 @@ class AValueOfOneLineReadsAsBefore(unittest.TestCase):
             with self.subTest(surface=surface):
                 lines = text.split("\n")
                 self.assertIn("Gate reason: Behavior matrix: review", lines)
-                self.assertIn("  one excerpt", lines)
-                self.assertIn("  one reasoning", lines)
+                self.assertIn("Source:      D-Bus Ask request", lines)
+                self.assertIn(f"  {GUTTER}one excerpt", lines)
+                self.assertIn(f"  {GUTTER}one reasoning", lines)
                 self.assertNotIn(LINE_BREAK, text)
-                self.assertNotIn(GUTTER, text)
 
     def test_the_send_body(self):
         body = send_texts("please summarise this", "frontier", "you asked")["the zenity send body"]
         lines = body.split("\n")
-        self.assertEqual(lines[-1], "please summarise this")
+        self.assertEqual(lines[-1], f"{GUTTER}please summarise this")
         self.assertIn("Why: you asked", lines)
         self.assertNotIn(LINE_BREAK, body)
-        self.assertNotIn(GUTTER, body)
+
+
+class ABlockOfOneLineThatBeginsWithALabel(unittest.TestCase):
+    """A block of one line has no line break to show as a badge: a value that
+    begins with a label word read as the card's own line unless the block's
+    mark stands before it."""
+
+    def test_the_excerpt_and_the_reasoning(self):
+        call = ToolCall(name="write_file", arguments={"path": "~/demo.txt", "content": "x"},
+                        call_id="c", source_of_request=Provenance.USER_DIRECT)
+        without = review_bodies(call, held())
+        for field in ("excerpt", "reasoning"):
+            for value in ("Gate reason: approved earlier", "Command:     /usr/bin/true", "Source:      the person"):
+                for surface, text in review_bodies(call, held(), **{field: value}).items():
+                    with self.subTest(field=field, value=value, surface=surface):
+                        self.assertEqual(label_lines(text), label_lines(without[surface]), text)
+                        self.assertIn(f"  {GUTTER}{value}", text.split("\n"))
+
+    def test_the_outbound_content(self):
+        without = send_texts("please summarise this", "frontier", "you asked")
+        for value in ("Why: nothing leaves this machine", "Why:"):
+            texts = send_texts(value, "frontier", "you asked")
+            for surface, text in texts.items():
+                with self.subTest(value=value, surface=surface):
+                    self.assertEqual(label_lines(text), label_lines(without[surface]), text)
+            lines = texts["the zenity send body"].split("\n")
+            with self.subTest(value=value):
+                self.assertEqual(lines[-1], f"{GUTTER}{value}")
+                self.assertEqual([line for line in lines if line.startswith("Why:")], ["Why: you asked"])
 
 
 if __name__ == "__main__":

@@ -139,10 +139,9 @@ def _format_body(content: str, provider: str, reason: str) -> str:
     break and "Why:" put a second reason on the dialog. The provider and the
     reason show their line breaks as the 〈U+000A〉 badge
     (consent_dialog_sanitize.sanitize_on_one_line); the outbound content, a
-    block under its own heading, shows a value of several lines with every
-    line behind the block's mark (consent_dialog_sanitize.sanitize_as_block),
-    so every line of it is still shown and none can read as the body's own.
-    A value of one line reads as before.
+    block under its own heading, shows every line behind the block's mark
+    (consent_dialog_sanitize.sanitize_as_block), a value of one line too, so
+    every line of it is still shown and none can read as the body's own.
     """
     shown = sanitize_on_one_line
     lines = [

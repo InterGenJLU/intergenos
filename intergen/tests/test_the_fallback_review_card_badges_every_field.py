@@ -137,7 +137,10 @@ class WhatIsShownIsWhatIsSent(unittest.TestCase):
                 self.assertIn("Command:     /usr/bin/touch notes", lines)
                 self.assertIn("Source:      D-Bus Ask request", lines)
                 self.assertIn("Gate reason: Behavior matrix: review", lines)
-                self.assertIn("  Requested while handling: touch notes", lines)
+                # Every line of a block stands behind the block's mark, a
+                # reasoning of one line too, so none of its lines can read as
+                # the card's own (test_no_value_forges_a_line_on_a_one_text_card).
+                self.assertIn("  │ Requested while handling: touch notes", lines)
                 self.assertNotIn("〈U+", text)
 
     def test_showing_the_card_leaves_the_call_as_asked(self):
