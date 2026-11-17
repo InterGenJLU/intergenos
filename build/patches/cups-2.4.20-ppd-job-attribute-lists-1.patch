@@ -1,0 +1,46 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: _ppdCreateFromIPP wrote *cupsMandatory and *cupsRequested as an opening quote, then the first item after a second quote and the later items after commas, so a list with any item left a quote open: the PPD reader ran the value over the following lines, the *cupsRequested line was lost into *cupsMandatory's value and the mandatory list read back empty; each list is now written as one quoted value, its items separated by a space, the form the reader splits.
+Scope: cups/ppd-cache.c
+
+--- a/cups/ppd-cache.c
++++ b/cups/ppd-cache.c
+@@ -3506,7 +3506,7 @@
+ 
+   if ((attr = ippFindAttribute(supported, "printer-mandatory-job-attributes", IPP_TAG_KEYWORD)) != NULL && ippValidateAttribute(attr))
+   {
+-    char	prefix = '\"';		// Prefix for string
++    const char	*prefix = "";		// Separator before the next item
+ 
+     cupsFilePuts(fp, "*cupsMandatory: \"");
+     for (i = 0, count = ippGetCount(attr); i < count; i ++)
+@@ -3515,8 +3515,8 @@
+ 
+       if (strcmp(keyword, "attributes-charset") && strcmp(keyword, "attributes-natural-language") && strcmp(keyword, "printer-uri"))
+       {
+-        cupsFilePrintf(fp, "%c%s", prefix, keyword);
+-        prefix = ',';
++        cupsFilePrintf(fp, "%s%s", prefix, keyword);
++        prefix = " ";
+       }
+     }
+     cupsFilePuts(fp, "\"\n");
+@@ -3524,7 +3524,7 @@
+ 
+   if ((attr = ippFindAttribute(supported, "printer-requested-job-attributes", IPP_TAG_KEYWORD)) != NULL && ippValidateAttribute(attr))
+   {
+-    char	prefix = '\"';		// Prefix for string
++    const char	*prefix = "";		// Separator before the next item
+ 
+     cupsFilePuts(fp, "*cupsRequested: \"");
+     for (i = 0, count = ippGetCount(attr); i < count; i ++)
+@@ -3533,8 +3533,8 @@
+ 
+       if (strcmp(keyword, "attributes-charset") && strcmp(keyword, "attributes-natural-language") && strcmp(keyword, "printer-uri"))
+       {
+-        cupsFilePrintf(fp, "%c%s", prefix, keyword);
+-        prefix = ',';
++        cupsFilePrintf(fp, "%s%s", prefix, keyword);
++        prefix = " ";
+       }
+     }
+     cupsFilePuts(fp, "\"\n");
