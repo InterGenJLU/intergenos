@@ -1142,7 +1142,7 @@ SQL database engine (32-bit multilib runtime)
 - License: `LicenseRef-Public-Domain`
 - Homepage: https://sqlite.org/
 
-### lib32-systemd-libs (259.1)
+### lib32-systemd-libs (259.11)
 
 systemd shared libraries — libudev + libsystemd (32-bit multilib runtime)
 
@@ -2194,7 +2194,7 @@ Execute commands as another user
 - License: `ISC`
 - Homepage: https://www.sudo.ws/
 
-### systemd (259.1)
+### systemd (259.11)
 
 System and service manager
 
@@ -5487,7 +5487,7 @@ System-wide profiler for Linux — capture library for GTK/GNOME profiling suppo
 - License: `GPL-3.0-or-later`
 - Homepage: https://www.sysprof.com/
 
-### systemd-pass2 (259.1)
+### systemd-pass2 (259.11)
 
 Systemd (pass 2 — rebuild with PAM support for GNOME/GDM)
 
