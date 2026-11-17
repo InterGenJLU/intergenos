@@ -32,7 +32,7 @@ from intergen.interfaces.types import HardwareTierLevel, ToolCall, ToolResult
 from intergen.intents import register_all_intents
 from intergen.llm import LLMRouter
 from intergen.router import ConversationRouter
-from intergen.semantic import SemanticMatcher
+from intergen.semantic import SemanticMatcher, typed_command_read_as
 from intergen.tool_registry import ToolRegistry
 
 FRAMES = ("try running {c}", "what is the output of {c}", "show me what {c} prints",
@@ -274,7 +274,10 @@ class TheTypedCutsTwoRulesEachHoldACell(unittest.TestCase):
     """Two rules of the typed command cut that no case held: the marks a
     reader strips beside the command's edge words are read beside them, and a
     hand-over clears the note before its builder, so a note left by a read that
-    was not handed over decides no later hand-over."""
+    was not handed over decides no later hand-over. The first holds beside the
+    check of where the command ends: a closing mark beside a command moves no
+    end, and a command whose end a correction moved is not run with a closing
+    mark beside it either."""
 
     def setUp(self):
         patcher = mock.patch("intergen.wiki_retrieval.WikiRetrieval", lambda *a, **k: None)
@@ -288,6 +291,31 @@ class TheTypedCutsTwoRulesEachHoldACell(unittest.TestCase):
                     turns = _Turns(locked=locked)
                     turns.route(f"can you run {command}?")
                     self.assertEqual(turns.runs, [command])
+
+    def test_a_closing_mark_beside_a_command_whose_end_moved_does_not_run_it(self):
+        # A word past either end moves it: "whats" read as "what's" ends Layer
+        # 0's command before the typed one, whose last word carries the mark;
+        # "im" read as "i'm" opens a quote that runs Layer 0's command past the
+        # mark into the next request.
+        for locked in (False, True):
+            for ask in ("can you run echo hello, whats up?",
+                        "can you run touch im? and then list the files"):
+                with self.subTest(locked=locked, ask=ask):
+                    turns = _Turns(locked=locked)
+                    said = turns.route(ask).text or ""
+                    self.assertEqual(turns.runs, [])
+                    self.assertIn("where it ends moved", said)
+        # The check compares the words as the typed cut reads them, and only a
+        # mark beside the command's first or last word is not the command's:
+        # with the closing mark present, a word Layer 0 reads otherwise, a mark
+        # inside a word and a mark beside a word within the command still differ.
+        for typed, made, same in (("ls  -la?", "ls -la", True),
+                                  ("echo dont stop?", "echo don't stop", True),
+                                  ("echo stop?", "echo halt", False),
+                                  ("ls -l?a?", "ls -la", False),
+                                  ("echo a? b?", "echo a b", False)):
+            with self.subTest(typed=typed, made=made):
+                self.assertIs(typed_command_read_as(typed, made), same)
 
     def test_a_note_left_by_a_read_not_handed_over_decides_no_later_hand_over(self):
         for locked in (False, True):

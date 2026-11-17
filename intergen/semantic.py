@@ -184,9 +184,23 @@ def _word_in_typed(typed: str, word: str, *, first: bool, last: bool
 
 def layer0_words(text: str) -> "list[str]":
     """The words of ``text`` as Layer 0 reads them, one for one
-    (_fixed_word): how a command read from the text as typed is compared,
-    word for word, with the command a reader cut from Layer 0's text."""
+    (_fixed_word)."""
     return [_fixed_word(word) for word in re.findall(r"\S+", text or "")]
+
+
+def typed_command_read_as(typed: str, command: str) -> bool:
+    """Whether ``typed``, a command a reader cut from the text as typed, is,
+    word for word, ``command``, the command the same reader cut from Layer
+    0's text: each typed word as Layer 0 reads it (_fixed_word), or as the
+    typed cut reads it (typed_command_spans, _word_in_typed). So a mark
+    beside the command's first or last word that a reader strips from a
+    request around its command (a closing "?", a quote or a backtick) is not
+    the command's: "ls  -la?" as typed is Layer 0's "ls -la"."""
+    have, want = re.findall(r"\S+", typed or ""), re.findall(r"\S+", command or "")
+    return len(have) == len(want) and all(
+        _fixed_word(word) == _fixed_word(made)
+        or _word_in_typed(word, made, first=k == 0, last=k == len(want) - 1) is not None
+        for k, (word, made) in enumerate(zip(have, want)))
 
 
 def typed_command_spans(command: str, typed: str) -> "frozenset[str]":

@@ -14478,8 +14478,15 @@ class ConversationRouter(RouterInterface):
         its apostrophe opening a quote through "for me"), nothing is lost
         and the command as typed stands. Any other word Layer 0's command
         holds past the typed one, and any typed word past Layer 0's, moved
-        its end."""
-        from intergen.semantic import layer0_words
+        its end.
+
+        The words are compared as the typed cut reads them
+        (typed_command_read_as): the typed cut is read from the rest of the
+        turn, so a closing mark beside the command ("can you run ls  -la?")
+        is still on its last word there, where Layer 0's text has none. It
+        is not the command's, the typed cut left it out, and it moves no
+        end."""
+        from intergen.semantic import layer0_words, typed_command_read_as
         tier = getattr(self, "_hardware_tier", HardwareTierLevel.TIER_2)
 
         def first(text: str) -> "str | None":
@@ -14492,9 +14499,10 @@ class ConversationRouter(RouterInterface):
         normalized = SemanticMatcher._normalize_input(typed)
         at = normalized.find(clause)
         as_read = first(normalized[at:] if at >= 0 else clause)
-        typed_words, read_words = layer0_words(as_typed), layer0_words(as_read or "")
-        tail = read_words[len(typed_words):]
-        if read_words[:len(typed_words)] == typed_words and (
+        read_words = re.findall(r"\S+", as_read or "")
+        count = len(re.findall(r"\S+", as_typed))
+        tail = layer0_words(" ".join(read_words[count:]))
+        if typed_command_read_as(as_typed, " ".join(read_words[:count])) and (
                 not tail or _COURTESY_TAIL_RE.fullmatch(" " + " ".join(tail))):
             return None
         return as_typed
