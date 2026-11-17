@@ -22,6 +22,7 @@ landed is in the repository README, not here.
 
 ### Security
 
+- Apply the upstream libmtp date-property compatibility patch for devices that report integer timestamps.
 - Update htop to 3.5.3 with the upstream advisory fixes.
 - Update soupsieve to 4.1.1 with the upstream advisory fixes.
 - Update c-ares to 1.34.9 with the upstream advisory fixes.
