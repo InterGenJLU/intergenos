@@ -206,6 +206,36 @@ def test_the_account_state_reading_sees_a_change(tmp_path):
     assert "intergen.log" in compared.stdout and "lines=2" in compared.stdout
 
 
+def test_a_start_that_names_the_persons_session_is_named():
+    psb = _module()
+    refused = ["/usr/bin/systemd-run", "--user", "--wait", "--quiet", "--", "/usr/bin/printf", "x"]
+    assert "a real start through the person's user manager" in psb.start_refusal(refused)
+    assert psb.start_refusal("systemd-run --user --wait -- printf x") is not None
+    for allowed in (["/usr/bin/systemd-run", "--system", "--", "/usr/bin/true"],
+                    ["/usr/bin/printf", "--user"], ["/usr/bin/systemd-run", "--", "x", "--user"],
+                    ["systemctl", "--user", "is-active", "x"],
+                    ["/usr/bin/busctl", "--address=unix:path=/tmp/igos-bus-x/dbus-y", "list"]):
+        assert psb.start_refusal(allowed) is None, allowed
+    account = f"/run/user/{os.getuid()}/bus"
+    named = ["/usr/bin/busctl", f"--address=unix:path={account}", "get-property", "x"]
+    assert "names the account's own session bus" in psb.start_refusal(named)
+    assert psb.start_refusal(["/usr/bin/busctl", f"--address=unix:path={account}y"]) is None
+    handed = psb.start_refusal(["/usr/bin/true"], {"DBUS_SESSION_BUS_ADDRESS": f"unix:path={account}"})
+    assert "account's own session bus or the runner's" in handed
+    assert psb.start_refusal(["/usr/bin/true"], {b"DBUS_SESSION_BUS_ADDRESS": f"unix:path={account}".encode()})
+    assert psb.start_refusal(["/usr/bin/true"], {"DBUS_SESSION_BUS_ADDRESS": os.environ["DBUS_SESSION_BUS_ADDRESS"]}) is None
+
+
+def test_a_start_that_names_the_persons_session_is_refused_before_it_is_made():
+    psb = _module()
+    with pytest.raises(psb.PrivateBusRefused, match="real start through the person's user manager"):
+        subprocess.run(["/usr/bin/systemd-run", "--user", "--wait", "--", "/usr/bin/true"],
+                       capture_output=True, timeout=10)
+    with pytest.raises(psb.PrivateBusRefused, match="names the account's own session bus"):
+        subprocess.run(["/usr/bin/busctl", f"--address=unix:path=/run/user/{os.getuid()}/bus", "list"],
+                       capture_output=True, timeout=10)
+
+
 def test_a_case_on_the_runners_bus_or_on_none_is_refused(monkeypatch):
     psb = _module()
     monkeypatch.setattr(psb, "RUNNER_ADDRESS", "unix:path=/tmp/igos-runners-bus,guid=0")

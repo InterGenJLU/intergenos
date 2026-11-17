@@ -42,6 +42,20 @@ the floor removes DISPLAY and WAYLAND_SOCKET and points WAYLAND_DISPLAY at an
 absolute path under the run's private state that does not exist: no case, and
 no program a case starts with the inherited environment, can reach a display.
 
+A START THAT NAMES THE PERSON'S SESSION IS REFUSED BY NAME. Some programs are
+started with the account's bus written out rather than inherited: the product
+hands busctl --address=unix:path=/run/user/<uid>/bus, and hands the programs
+its command runner starts an environment naming that bus (measured: a case's
+busctl child connected to the account's bus that way). And a real start
+through systemd-run --user reaches the person's session however it is
+started: with --wait the user manager is asked over the session bus, and it
+runs the program with the account's own home and bus. No address the run
+hands on can redirect either, so the floor refuses such a start in the run's
+own process before it is made, in words (start_refusal): a case stands in for
+systemd-run (tool_process_fixture) instead, and one that cannot is failed by
+name rather than reaching the person's session or failing on the manager's
+absence on the private bus.
+
 THE INSTALLED TIER. tests/installed measures the installed system on the
 account's own bus and is collected only with INTERGENOS_INSTALLED_GATES=1
 (tests/installed/conftest.py). In that run the floor stands aside, and the
@@ -58,8 +72,10 @@ import os
 from pathlib import Path
 import re
 import selectors
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from intergen.tests import state_isolation
@@ -290,6 +306,68 @@ class PrivateSessionBus:
         self.close()
 
 
+def _account_bus_sockets() -> set[str]:
+    return {account_bus_socket(), f"/run/user/{os.getuid()}/bus"}
+
+
+def _names_the_socket(text: str, sockets: set[str]) -> str | None:
+    for socket in sockets:
+        if re.search(re.escape(socket) + r"(?=$|[,;\s'\"])", text):
+            return socket
+    return None
+
+
+def start_refusal(argv, env=None) -> str | None:
+    """Why starting ``argv`` with ``env`` would reach the person's session, or
+    None: a real start through the user manager, an argument naming the
+    account's session bus, or an environment handing the child that bus or the
+    runner's. Pure apart from reading the environment, so a case can assert
+    the rule directly."""
+    if isinstance(argv, (str, bytes, os.PathLike)):
+        try:
+            words = shlex.split(os.fsdecode(argv))
+        except ValueError:
+            words = [os.fsdecode(argv)]
+    else:
+        words = [os.fsdecode(word) for word in argv]
+    if not words:
+        return None
+    shown = f"{shlex.join(words[:8])}{' ...' if len(words) > 8 else ''}"
+    where = (" (intergen/tests/private_session_bus.py); a case stands in for the "
+             "program (intergen/tests/tool_process_fixture.py) instead")
+    options = words[1:words.index("--")] if "--" in words else words[1:]
+    if os.path.basename(words[0]) == "systemd-run" and "--user" in options:
+        return (f"{shown} is a real start through the person's user manager: the "
+                f"manager is asked over the account's session bus and runs the "
+                f"program with the account's own home and bus, and this run hands "
+                f"its cases neither" + where)
+    for word in words:
+        socket = _names_the_socket(word, _account_bus_sockets())
+        if socket is not None:
+            return (f"{shown} names the account's own session bus, {socket}, which "
+                    f"this run does not hand its cases" + where)
+    if env is not None:
+        address = next((os.fsdecode(value) for key, value in env.items()
+                        if os.fsdecode(key) == "DBUS_SESSION_BUS_ADDRESS"), None)
+        socket = _bus_socket(address)
+        if socket is not None and (socket in _account_bus_sockets() or (
+                RUNNER_ADDRESS and socket == _bus_socket(RUNNER_ADDRESS))):
+            return (f"{shown} is handed DBUS_SESSION_BUS_ADDRESS={address}, the "
+                    f"account's own session bus or the runner's" + where)
+    return None
+
+
+def _refuse_a_start_that_names_the_persons_session(event: str, args) -> None:
+    if event == "subprocess.Popen":
+        why = start_refusal(args[1], args[3])
+    elif event in ("os.posix_spawn", "os.exec"):
+        why = start_refusal(args[1], args[2])
+    else:
+        return
+    if why is not None:
+        raise PrivateBusRefused(why)
+
+
 # The run's floor, once established.
 DISPLAY_VARIABLES = ("DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET")
 NO_DISPLAY: str | None = None       # the path WAYLAND_DISPLAY names, which does not exist
@@ -317,6 +395,7 @@ def establish() -> None:
                        f"system on the account's own bus and display")
         return
     state_isolation.assert_private_state("the private session bus")
+    sys.addaudithook(_refuse_a_start_that_names_the_persons_session)
     for variable in DISPLAY_VARIABLES:
         os.environ.pop(variable, None)
     NO_DISPLAY = str(Path(state_isolation.ROOT) / "no-display-was-handed-on")
