@@ -22,6 +22,7 @@ landed is in the repository README, not here.
 
 ### Security
 
+- Update libcupsfilters to 2.1.2 and carry upstream corrections for libppd and cups-browsed while preserving shipped build selections.
 - Update the three systemd recipes together to 259.11 for the upstream advisory fixes in the 259 release line. The core recipe uses the publisher's 259.5 manual pages alongside the 259.11 binaries.
 - Update Valkey to 9.0.7 with the upstream advisory fixes.
 - Apply the upstream libmtp date-property compatibility patch for devices that report integer timestamps.
