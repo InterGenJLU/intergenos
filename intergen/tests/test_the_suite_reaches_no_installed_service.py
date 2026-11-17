@@ -278,6 +278,18 @@ def test_a_start_that_names_the_persons_session_is_refused_before_it_is_made():
                        capture_output=True, timeout=10)
 
 
+def test_a_refusal_is_a_failure_pytest_names_for_every_case_it_stops():
+    # Measured: raised as a bare BaseException in a unittest class's setUpClass,
+    # the refusal named the first case of the class only, and pytest reported
+    # every later case with an AssertionError of its own. As pytest's failure
+    # outcome it is kept and re-raised for each case; it is still no Exception,
+    # so a product's broad handler cannot turn it into an ordinary result.
+    psb = _module()
+    assert issubclass(psb.PrivateBusRefused, pytest.fail.Exception)
+    assert not issubclass(psb.PrivateBusRefused, Exception)
+    assert str(psb.PrivateBusRefused("a reason")) == "a reason"
+
+
 def test_a_case_on_the_runners_bus_or_on_none_is_refused(monkeypatch):
     psb = _module()
     monkeypatch.setattr(psb, "RUNNER_ADDRESS", "unix:path=/tmp/igos-runners-bus,guid=0")

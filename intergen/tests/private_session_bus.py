@@ -102,6 +102,8 @@ import sys
 import tempfile
 import time
 
+import pytest
+
 from intergen.tests import state_isolation
 
 # The bus's own name. ListActivatableNames always lists it: the bus itself is
@@ -141,11 +143,16 @@ class PrivateBusUnavailable(Exception):
     """No private bus could be started on this machine; the reason, in words."""
 
 
-class PrivateBusRefused(BaseException):
+class PrivateBusRefused(pytest.fail.Exception):
     """A bus a case would reach is not one that activates nothing.
 
     Deliberately not an Exception, as state_isolation's refusal is not: a
     product's broad error handler must not turn it into an ordinary result.
+    It is pytest's own failure outcome, so pytest reports it by name wherever
+    it is raised: measured 2026-11-17, raised as a bare BaseException in a
+    unittest class's setUpClass it named the first case of the class only,
+    and pytest reported every later case with an AssertionError of its own
+    (its fixture cache keeps a failure outcome and re-raises it per case).
     """
 
 
