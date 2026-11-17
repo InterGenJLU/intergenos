@@ -175,7 +175,7 @@ do_install() {
     # GBC001.4 shipped tpm2.target.d/10-…-no-device-block.conf with empty
     # `After=`/`Wants=` to RESET the upstream lists. systemd documents
     # empty-string as a list reset, BUT on the GBC001.3 bare-metal boot
-    # (systemd 259.11) the drop-in loaded (visible in `systemctl cat`) yet
+    # (systemd 259.1) the drop-in loaded (visible in `systemctl cat`) yet
     # `systemctl show tpm2.target -p Wants` STILL listed the devices, and
     # the boot still ate the 14s device-wait. Verified live three ways:
     # (a) /usr/lib drop-in empty-reset → ignored; (b) /etc drop-in empty-
