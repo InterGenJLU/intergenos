@@ -14367,8 +14367,10 @@ class ConversationRouter(RouterInterface):
         """THIS turn's text as typed, before Layer 0: written once at the top
         of _route_impl beside _turn_forbids_tools, with its lifetime (per
         thread, rewritten by every turn before any stage reads it), and read
-        only by the typed readers' cut (_typed_command) and the hand-over's
-        check (_not_as_typed). None on a thread that has routed no turn."""
+        only by the typed readers' cut (_typed_command), the hand-over's
+        check (_not_as_typed) and the model route (the question _route_impl
+        hands the model, _text_as_typed and _model_call_not_as_typed). None
+        on a thread that has routed no turn."""
         local = getattr(self, "_turn_typed", None)
         return getattr(local, "text", None) if local is not None else None
 

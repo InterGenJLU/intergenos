@@ -159,8 +159,10 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
         other.join()
         self.assertEqual(seen, [None])
 
-    def test_the_text_as_typed_is_read_only_by_the_cut_and_written_once(self):
-        # The turn's text as typed is read by the typed readers' cut alone and
+    def test_the_text_as_typed_is_read_only_by_the_cut_and_the_model_route_and_written_once(self):
+        # The turn's text as typed is read by the typed readers' cut and by the
+        # model route (the question _route_impl hands the model, a clause's or a
+        # reply tail's run of it, and the check on the model's call), and
         # written at the top of the turn alone; the hand-over's check reads the
         # cut's note of it.
         source = inspect.getsource(router_module)
@@ -171,8 +173,10 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
                     if isinstance(inner, ast.Attribute) and inner.attr == "_turn_typed_text":
                         kind = "write" if isinstance(inner.ctx, ast.Store) else "read"
                         uses.setdefault(node.name, set()).add(kind)
-        self.assertEqual(uses, {"_route_impl": {"write"}, "_typed_command": {"read"},
-                                "_typed_arguments": {"read"}, "_typed_search": {"read"}})
+        self.assertEqual(uses, {"_route_impl": {"read", "write"}, "_typed_command": {"read"},
+                                "_typed_arguments": {"read"}, "_typed_search": {"read"},
+                                "_text_as_typed": {"read"},
+                                "_model_call_not_as_typed": {"read"}})
 
     def test_layer_0_is_read_word_for_word_by_the_cut(self):
         # Every text Layer 0 normalizes is found again in the text as typed:
