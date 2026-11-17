@@ -1,0 +1,35 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: ipp_read_io stored the language part of a textWithLanguage or nameWithLanguage value with length checks only, so a line break in a peer's language reached every reader of the value (ippAttributeString writes it after the text, raw) and began a line of the peer's choosing on the ipp backend's debug lines and its cups-version line; a language part holding a control byte (below 0x20, or 0x7f) is now refused as a bad attribute name is.
+Scope: cups/ipp.c
+
+--- a/cups/ipp.c
++++ b/cups/ipp.c
+@@ -6600,6 +6600,28 @@
+ 		memcpy(string, bufptr + 2, (size_t)n);
+ 		string[n] = '\0';
+ 
++               /*
++	        * The language part is a naturalLanguage value: refuse a control
++		* byte (below 0x20, or 0x7f) in it, as a bad attribute name is
++		* refused, so that no reader of the value is handed one...
++		*/
++
++		{
++		  int	j;			/* Looping var */
++
++		  for (j = 0; j < n; j ++)
++		    if (string[j] < ' ' || string[j] == 0x7f)
++		      break;
++
++		  if (j < n)
++		  {
++		    _cupsSetError(IPP_STATUS_ERROR_INTERNAL,
++		                  _("IPP language value holds a control character."), 1);
++		    DEBUG_puts("1ipp_read_io: bad language value: control character.");
++		    goto rollback;
++		  }
++		}
++
+ 		value->string.language = _cupsStrAlloc((char *)string);
+ 
+                 bufptr += 2 + n;
