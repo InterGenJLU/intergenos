@@ -1,0 +1,86 @@
+Subject: [PATCH] bound the Nikon profile copies and keep an array whose growth fails
+
+- ptp_nikon_getwifiprofilelist (camlibs/ptp2/ptp.c) copied a device-stated
+  length into the 17-byte profile name and the 33-byte ESSID, bounded only
+  by the reply's size, after length tests that wrap for a length near
+  2^32. Each copy is now bounded by its array and each test is made
+  without the wrap. The creation and last usage dates were copied into
+  their 16-byte arrays bounded by the whole array, leaving a date of 16
+  characters or more without a terminator; each copy now leaves room for
+  the terminator and sets it.
+- array_extend_capacity (camlibs/ptp2/array.h) stored the realloc result
+  before testing it, so a failed growth left the array's pointer NULL
+  with its old length, which its readers then walk. The result is now
+  stored only when the allocation succeeded; on failure the array is left
+  as it was.
+---
+ camlibs/ptp2/array.h |  5 +++--
+ camlibs/ptp2/ptp.c   | 16 ++++++++++------
+ 2 files changed, 13 insertions(+), 8 deletions(-)
+
+diff --git a/camlibs/ptp2/array.h b/camlibs/ptp2/array.h
+index 5ef4e0e2f..de59dcfee 100644
+--- a/camlibs/ptp2/array.h
++++ b/camlibs/ptp2/array.h
+@@ -77,11 +77,12 @@
+ } while (0)
+ 
+ #define array_extend_capacity(ARRAY, LEN) do { \
+-	(ARRAY)->val = realloc((ARRAY)->val, ((ARRAY)->len + (LEN)) * sizeof((ARRAY)->val[0])); \
+-	if (!(ARRAY)->val) { \
++	void *_extended = realloc((ARRAY)->val, ((ARRAY)->len + (LEN)) * sizeof((ARRAY)->val[0])); \
++	if (!_extended) { \
+ 		GP_LOG_E ("Out of memory: 'realloc' of %ld bytes failed.", ((ARRAY)->len + (LEN)) * sizeof((ARRAY)->val[0])); \
+ 		return GP_ERROR_NO_MEMORY; \
+ 	} \
++	(ARRAY)->val = _extended; \
+ 	memset((ARRAY)->val + (ARRAY)->len, 0, LEN * sizeof((ARRAY)->val[0])); \
+ } while(0)
+ 
+diff --git a/camlibs/ptp2/ptp.c b/camlibs/ptp2/ptp.c
+index da8a3393a..3b442069f 100644
+--- a/camlibs/ptp2/ptp.c
++++ b/camlibs/ptp2/ptp.c
+@@ -5072,9 +5072,10 @@ ptp_nikon_getwifiprofilelist (PTPParams* params)
+ 		params->wifi_profiles[profn].valid = dtoh8o(data, pos);
+ 
+ 		n = dtoh32o(data, pos);
+-		if (pos+n+4 >= size)
++		if (n >= size - pos || pos+n+4 >= size)
+ 			goto error;
+-		strncpy(params->wifi_profiles[profn].profile_name, (char*)&data[pos], n);
++		strncpy(params->wifi_profiles[profn].profile_name, (char*)&data[pos],
++			n < sizeof(params->wifi_profiles[profn].profile_name) ? n : sizeof(params->wifi_profiles[profn].profile_name));
+ 		params->wifi_profiles[profn].profile_name[16] = '\0';
+ 		pos += n;
+ 
+@@ -5084,22 +5085,25 @@ ptp_nikon_getwifiprofilelist (PTPParams* params)
+ 
+ 		if (!ptp_unpack_string(params, data, &pos, size, &buffer))
+ 			goto error;
+-		strncpy(params->wifi_profiles[profn].creation_date, buffer, sizeof(params->wifi_profiles[profn].creation_date));
++		strncpy(params->wifi_profiles[profn].creation_date, buffer, sizeof(params->wifi_profiles[profn].creation_date) - 1);
++		params->wifi_profiles[profn].creation_date[sizeof(params->wifi_profiles[profn].creation_date) - 1] = '\0';
+ 		free (buffer);
+ 		if (pos+1 >= size)
+ 			goto error;
+ 		/* FIXME: check if it is really last usage date */
+ 		if (!ptp_unpack_string(params, data, &pos, size, &buffer))
+ 			goto error;
+-		strncpy(params->wifi_profiles[profn].lastusage_date, buffer, sizeof(params->wifi_profiles[profn].lastusage_date));
++		strncpy(params->wifi_profiles[profn].lastusage_date, buffer, sizeof(params->wifi_profiles[profn].lastusage_date) - 1);
++		params->wifi_profiles[profn].lastusage_date[sizeof(params->wifi_profiles[profn].lastusage_date) - 1] = '\0';
+ 		free (buffer);
+ 		if (pos+5 >= size)
+ 			goto error;
+ 
+ 		n = dtoh32o(data, pos);
+-		if (pos+n >= size)
++		if (n >= size - pos)
+ 			goto error;
+-		strncpy(params->wifi_profiles[profn].essid, (char*)data + pos, n);
++		strncpy(params->wifi_profiles[profn].essid, (char*)data + pos,
++			n < sizeof(params->wifi_profiles[profn].essid) ? n : sizeof(params->wifi_profiles[profn].essid));
+ 		params->wifi_profiles[profn].essid[32] = '\0';
+ 		pos += n;
+ 		pos += 1;
