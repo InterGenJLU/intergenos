@@ -3064,8 +3064,9 @@ _BARE_PROGRAM_CAP_GENERIC = frozenset({
 def _expand_named_list(spec: str) -> list[str] | None:
     """Expand a 'named' clause into concrete directory names: a month/weekday
     RANGE ('january through december'), or a comma/and list ('foo, bar and baz').
-    Returns None when it can't resolve a clean list (→ the belt declines, the ask
-    falls through to the model rather than staging a wrong mkdir)."""
+    A listed name keeps the case it was typed in, and its 'and' is read in any
+    case. Returns None when it can't resolve a clean list (→ the belt declines,
+    the ask falls through to the model rather than staging a wrong mkdir)."""
     spec = spec.strip().rstrip(".").strip()
     m = re.match(r"(.+?)\s+(?:through|thru|to|-|–)\s+(.+)", spec, re.IGNORECASE)
     if m:
@@ -3074,7 +3075,8 @@ def _expand_named_list(spec: str) -> list[str] | None:
             if a in seq and b in seq and seq.index(a) <= seq.index(b):
                 return [s.capitalize() for s in seq[seq.index(a):seq.index(b) + 1]]
         return None
-    parts = [p.strip() for p in re.split(r"\s*,\s*|\s+and\s+", spec)]
+    parts = [p.strip() for p in re.split(r"\s*,\s*|\s+and\s+", spec,
+                                         flags=re.IGNORECASE)]
     parts = [p for p in parts if p and re.fullmatch(r"[\w.-]+", p)]
     return parts or None
 
@@ -3225,11 +3227,13 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
     # person already has (branch 3) is a request about that draft.
     ability_question = bool(_ABILITY_QUESTION_RE.match(user_input))
 
-    # 1) DIRECTORY create → a gated mkdir -p offer.
-    dm = _DIR_CREATE_RE.search(low)
+    # 1) DIRECTORY create → a gated mkdir -p offer. The names are read from
+    #    the ask as typed, so a name keeps its case: "a folder called
+    #    MyProject" is ~/MyProject, never ~/myproject.
+    dm = _DIR_CREATE_RE.search(user_input.strip())
     if dm:
         rest = dm.group(3) or ""
-        nm = re.search(r"\b(?:named?|called)\s+(.+)", rest)
+        nm = re.search(r"\b(?:named?|called)\s+(.+)", rest, re.IGNORECASE)
         names: list[str] | None = None
         parent = home
         if nm:
@@ -3237,7 +3241,8 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
             # where the directories go, never dropped: "a folder called work in
             # /tmp" is /tmp/work. It is read from the ask as typed, so a path
             # keeps its case.
-            listspec = re.split(r"\s+in\s+(?:my\s+)?(?:home|~|/)", nm.group(1))[0]
+            listspec = re.split(r"\s+in\s+(?:my\s+)?(?:home|~|/)", nm.group(1),
+                                flags=re.IGNORECASE)[0]
             names = _expand_named_list(listspec)
             tail = re.search(r"\b(?:named?|called)\s+.+?(\s+in\s+(?:my\s+)?"
                              r"(?:home|~|/).*)$", user_input, re.IGNORECASE)

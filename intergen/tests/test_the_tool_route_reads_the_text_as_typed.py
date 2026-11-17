@@ -309,7 +309,9 @@ class AnOffersOperandIsTheWordAsTyped(unittest.TestCase):
     from Layer 0's text: "make a directory named memroy" offered and, on a yes,
     ran mkdir -p ~/memory, and "how do I install hostnam?" taught and carded
     hostname. The operand is now the word as typed, or the offer is not
-    staged."""
+    staged. A directory's name was also read in lower case: "make a
+    directory named MyProject" made ~/myproject. It keeps the case it was
+    typed in."""
 
     def setUp(self):
         patcher = mock.patch("intergen.wiki_retrieval.WikiRetrieval", lambda *a, **k: None)
@@ -329,6 +331,30 @@ class AnOffersOperandIsTheWordAsTyped(unittest.TestCase):
                     path = os.path.join(os.path.expanduser("~"), name)
                     self.assertIn(path, offered)
                     self.assertEqual(turns.runs, ["mkdir -p " + shlex.quote(path)])
+
+    def test_a_directory_keeps_the_case_it_was_typed_in(self):
+        import shlex
+        for locked in (False, True):
+            for ask, name in (("make a directory named MyProject", "MyProject"),
+                              ("create a folder called Kernal", "Kernal"),
+                              ("Make A Directory Named Notes", "Notes")):
+                with self.subTest(locked=locked, ask=ask):
+                    turns = _Turns(locked=locked)
+                    offered = turns.route(ask).text
+                    turns.route("yes")
+                    path = os.path.join(os.path.expanduser("~"), name)
+                    self.assertIn(path, offered)
+                    self.assertEqual(turns.runs, ["mkdir -p " + shlex.quote(path)])
+
+    def test_a_list_of_directories_keeps_the_case_it_was_typed_in(self):
+        from intergen.router import detect_file_lifecycle_intent
+        home = os.path.expanduser("~")
+        for ask, names in (("make folders named Alpha And Beta", ["Alpha", "Beta"]),
+                           ("create a folder called Work In My Home folder", ["Work"])):
+            with self.subTest(ask=ask):
+                spec = detect_file_lifecycle_intent(ask, home=home)
+                self.assertEqual(spec["display"], "mkdir -p " + " ".join(
+                    os.path.join(home, name) for name in names))
 
     def test_an_offer_the_text_as_typed_does_not_make_is_not_staged(self):
         for locked in (False, True):
