@@ -104,6 +104,9 @@ class EphemeralKey:
     def close(self) -> None:
         subprocess.run(["gpgconf", "--homedir", str(self.home), "--kill", "all"],
                        capture_output=True, timeout=60, check=False)
+        # GnuPG keeps a home's sockets under /run/user/<uid>/gnupg, and that directory outlives the home.
+        subprocess.run(["gpgconf", "--homedir", str(self.home), "--remove-socketdir"],
+                       capture_output=True, timeout=60, check=True)
         self.tmp.cleanup()
 
 

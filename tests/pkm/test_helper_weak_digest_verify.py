@@ -117,6 +117,12 @@ class WeakDigestScopedVerifyTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.httpd.shutdown()
         cls.httpd.server_close()
+        # The key's home has its agent ended and its socket directory removed:
+        # GnuPG keeps a home's sockets under /run/user/<uid>/gnupg, and that
+        # directory outlives the home.
+        for verb in (("--kill", "all"), ("--remove-socketdir",)):
+            subprocess.run(["gpgconf", "--homedir", str(cls.gnupghome), *verb],
+                           capture_output=True, timeout=60, check=True)
         cls._tmpdir.cleanup()
 
     # ---- helpers ----

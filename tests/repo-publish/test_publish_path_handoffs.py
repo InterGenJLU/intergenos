@@ -49,6 +49,8 @@ def signing_key(tmp_path_factory):
         yield env, fingerprint
     finally:
         subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "all"], check=True)
+        # GnuPG keeps a home's sockets under /run/user/<uid>/gnupg, and that directory outlives the home.
+        subprocess.run(["gpgconf", "--homedir", str(home), "--remove-socketdir"], check=True)
 
 
 @pytest.mark.parametrize("directory", PATHS)

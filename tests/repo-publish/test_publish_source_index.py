@@ -156,6 +156,10 @@ def run_rehearsal(directory, arguments, sources_env=None):
         if keyring.exists():
             subprocess.run(["gpgconf", "--homedir", str(keyring), "--kill", "all"],
                            check=True, capture_output=True)
+        # GnuPG keeps a home's sockets under /run/user/<uid>/gnupg, and that directory outlives the home.
+        # Removed by the home's name, which needs no home to be there.
+        subprocess.run(["gpgconf", "--homedir", str(keyring), "--remove-socketdir"],
+                       check=True, capture_output=True)
 
 
 @pytest.mark.parametrize("mode", ["absent", "zero"])
