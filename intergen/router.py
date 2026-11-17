@@ -12105,9 +12105,7 @@ class ConversationRouter(RouterInterface):
         and per-conversation trust state. The model built this call, and a
         search in it runs only on the person's word for one. The stream's
         calls and a screen's regeneration's call meet this one gate."""
-        refused = self._model_call_not_as_typed(call) if checked else None
-        if refused is None:
-            refused = self._model_call_mark_ambiguous(call)
+        refused = self._model_call_not_as_typed(call, checked=checked)
         if refused is not None:
             return refused
         result = self._tools.execute(
@@ -12121,18 +12119,22 @@ class ConversationRouter(RouterInterface):
         self._conv.record_execution(result, call)
         return result
 
-    def _model_call_not_as_typed(self, call: ToolCall) -> "ToolResult | None":
+    def _model_call_not_as_typed(self, call: ToolCall, *, checked: bool = True
+                                 ) -> "ToolResult | None":
         """THE CHECK ON A CALL THE MODEL MADE FROM A TEXT NOT TYPED: a string
         the call carries that the turn's text as typed holds only as another
         reading (Layer 0 corrected a word of it or collapsed its blanks) is not
         handed to the tool. None to dispatch the call; else the call not made,
         its refusal in words that say what was read and what was typed. A
         string no run of the typed words reads is the model's own, and the
-        registry decides it as before."""
+        registry decides it as before. ``checked`` false (the model was handed
+        the turn as typed): only the question every run of the model's meets
+        is asked, whether a "?" after the last word of a typed command can be
+        that word's own (_model_call_mark_ambiguous)."""
         from intergen.semantic import typed_command_spans
         typed = self._turn_typed_text
         arguments = call.arguments if isinstance(call.arguments, dict) else {}
-        for key, value in (arguments.items() if typed is not None else ()):
+        for key, value in (arguments.items() if typed is not None and checked else ()):
             if not isinstance(value, str) or not value.strip():
                 continue
             spans = typed_command_spans(value, typed)
@@ -12152,7 +12154,7 @@ class ConversationRouter(RouterInterface):
                 content="This was not done: " + words + ".",
                 success=False, executed=False, outcome="not_as_typed",
                 refusal=words)
-        return None
+        return self._model_call_mark_ambiguous(call, typed)
 
     def _answer_from_the_dispatch(self, user_input: str,
                                   messages: "list[Message]",
@@ -14732,19 +14734,22 @@ class ConversationRouter(RouterInterface):
                 f"To say which, quote the last word, with the `?` inside the "
                 f"quotes or after them")
 
-    def _model_call_mark_ambiguous(self, call: ToolCall) -> "ToolResult | None":
+    def _model_call_mark_ambiguous(self, call: ToolCall, typed: "str | None"
+                                   ) -> "ToolResult | None":
         """THE SAME QUESTION ON THE MODEL'S ROUTE: a run the model made of a
         command the turn's text as typed holds with a "?" right after a last
         word that holds a pattern character (semantic.typed_final_mark_readings)
         is not made, whichever reading the model chose, and the person is told
         both in the hand-over's words (_final_mark_why). None for every other
-        call, which the registry decides as before."""
+        call, which the registry decides as before. ``typed`` is the turn's
+        text as typed, which the model route's check reads
+        (_model_call_not_as_typed)."""
         from intergen.semantic import typed_final_mark_readings
         arguments = call.arguments if isinstance(call.arguments, dict) else {}
         command = arguments.get("command")
         if call.name != "run_command" or not isinstance(command, str):
             return None
-        ambiguous = typed_final_mark_readings(self._turn_typed_text, command)
+        ambiguous = typed_final_mark_readings(typed, command)
         if ambiguous is None:
             return None
         words = (f"I read the command as `{command}`, and "
