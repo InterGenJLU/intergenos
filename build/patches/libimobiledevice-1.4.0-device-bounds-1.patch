@@ -1,0 +1,44 @@
+Subject: [PATCH] bound a property list message before its allocation
+
+- internal_plist_receive_timeout (src/property_list_service.c) read the
+  message length the device sends before each property list and
+  allocated that many bytes with no bound, so the device decided an
+  allocation of up to 4 GiB in every process that reads a service's
+  messages. A length above 64 MiB is now refused before the allocation,
+  with the error the failed allocation returned. The bound leaves room
+  above an uncompressed screenshot of a 2752x2064 display (about 23 MB),
+  which screenshotr can send inside one message.
+---
+ src/property_list_service.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/src/property_list_service.c b/src/property_list_service.c
+index 2fca4e7..7658d77 100644
+--- a/src/property_list_service.c
++++ b/src/property_list_service.c
+@@ -28,6 +28,14 @@
+ #include "common/debug.h"
+ #include "endianness.h"
+ 
++/* The largest property list message accepted from a device. Its length is
++ * a 32-bit word the device sends before the message, and the message is
++ * read into one allocation of that size, so without a bound the device
++ * decides an allocation of up to 4 GiB. The bound leaves room above an
++ * uncompressed screenshot of a 2752x2064 display (about 23 MB), which
++ * screenshotr can send inside one message. */
++#define PROPERTY_LIST_SERVICE_MAX_PACKET_SIZE (64 * 1024 * 1024)
++
+ /**
+  * Convert a service_error_t value to a property_list_service_error_t value.
+  * Used internally to get correct error codes.
+@@ -209,6 +217,10 @@ static property_list_service_error_t internal_plist_receive_timeout(property_lis
+ 
+ 	pktlen = be32toh(pktlen);
+ 	debug_info("%d bytes following", pktlen);
++	if (pktlen > PROPERTY_LIST_SERVICE_MAX_PACKET_SIZE) {
++		debug_info("refusing a message of %u bytes, more than %u", pktlen, PROPERTY_LIST_SERVICE_MAX_PACKET_SIZE);
++		return PROPERTY_LIST_SERVICE_E_UNKNOWN_ERROR;
++	}
+ 	content = (char*)malloc(pktlen);
+ 	if (!content) {
+ 		debug_info("out of memory when allocating %d bytes", pktlen);
