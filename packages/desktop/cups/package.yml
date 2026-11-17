@@ -120,6 +120,9 @@ patches:
 # Project patch, not an upstream commit: job printer state read only.
 - file: cups-2.4.20-job-printer-state-read-only-1.patch
   sha256: 4386070e0787ebe54b55dde73943c5f08f6b51750cc9813d44d8493996703092
+# Project patch, not an upstream commit: job language lookup check.
+- file: cups-2.4.20-job-language-lookup-check-1.patch
+  sha256: c0a47199160e266f20468891e8053ab159038b2169982590a1b3ff18c3e5eff8
 dependencies:
   build:
   - openssl
