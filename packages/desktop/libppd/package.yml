@@ -74,6 +74,9 @@ patches:
   # The project's own change; no upstream commit holds it: a choice name or default from a discovered printer is written only as a keyword, a translation only as escaped text on one line, and a URI only when it holds no space or double quote.
   - file: libppd-2.1.1-ppd-value-guards.patch
     sha256: efde0d791956e360df7bf680563bf9b70ced22a09e4bd569540575cff835ca16
+  # The project's own change; no upstream commit holds it: the value of a urf-, pwg-raster- or pclm- attribute from a discovered printer is written only as one line of printable ASCII with no double quote, and a language or a finishing template's member name only as a keyword.
+  - file: libppd-2.1.1-ppd-attribute-guards.patch
+    sha256: b8c6b447cb874abd327047a5d0b58ac47e03f719772fe8766894710805e3cdf7
 dependencies:
   build:
   - libcupsfilters
