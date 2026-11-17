@@ -133,7 +133,7 @@ def _check(work: turn_work.TurnWork, label: str, may_complete: bool) -> None:
                           bound_s=bound_s,
                           timed_out=(remaining is not None and remaining <= 0
                                      or getattr(work._wait_stop, "reason", "") == "timeout"))
-        work.close_wait(ended.text)
+        work.close_wait(ended.text, expired_mark=mark if bound_s is not None else None)
         raise ended
 
 

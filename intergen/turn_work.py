@@ -85,6 +85,7 @@ class TurnWork:
         self._wait_grace_s = 15.0
         self._owned_waits = 0
         self._closing_wait = False
+        self._expired_wait_mark: WorkUnderWay | None = None
         self.wait_text = ""
 
     def configure_waits(self, stop, budget: "TurnBudget", grace_s: float = 15.0) -> None:
@@ -116,15 +117,23 @@ class TurnWork:
         with self._lock:
             self._owned_waits -= 1
 
-    def close_wait(self, text: str = "", reason: str = "timeout") -> None:
+    def close_wait(self, text: str = "", reason: str = "timeout", *,
+                   expired_mark: WorkUnderWay | None = None) -> None:
         """Called by the owner before unwinding its ordinary cleanup path."""
         with self._lock:
             self._closing_wait = True
+            if self._expired_wait_mark is None:
+                self._expired_wait_mark = expired_mark
             if text and not self.wait_text:
                 self.wait_text = text
         stop = self._wait_stop
         if stop is not None and not stop.is_set():
             stop.cancel(reason)
+
+    def expired_wait_mark(self) -> WorkUnderWay | None:
+        """Keep the owner's expired part available after its marks unwind."""
+        with self._lock:
+            return self._expired_wait_mark
 
     def owns_wait_closure(self) -> bool:
         """The surface waits for this owner's unwind before its terminal reply."""

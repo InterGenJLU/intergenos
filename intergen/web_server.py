@@ -1864,18 +1864,30 @@ class WebServer:
         charged = 0.0
         declared = None
         declared_at = 0.0
+        holder = self._route_holder
         try:
             while True:
                 done, _pending = await asyncio.wait(
                     {acquiring}, timeout=_ROUTE_DEADLINE_TICK_S)
+                # Keep the observed owner across progress sends too: cleanup
+                # can release the lock while a send yields to the event loop.
+                owned_expiry = (holder[1].expired_wait_mark()
+                                if holder is not None else None)
                 if done:
                     acquiring.result()
+                if owned_expiry is not None:
+                    mark = owned_expiry
+                elif done:
                     acquired = True
                     return charged
-                holder = self._route_holder
-                mark = holder[1].current() if holder is not None else None
+                else:
+                    holder = self._route_holder
+                    owned_expiry = (holder[1].expired_wait_mark()
+                                    if holder is not None else None)
+                    mark = owned_expiry or (holder[1].current()
+                                            if holder is not None else None)
                 if mark is not None and mark.bound_s is not None:
-                    if mark.past_its_bound(_WORK_GRACE_S):
+                    if owned_expiry is not None or mark.past_its_bound(_WORK_GRACE_S):
                         await self._end_queued_turn(
                             ctx, "work_past_its_limit", mark,
                             "Your message is waiting behind another request "

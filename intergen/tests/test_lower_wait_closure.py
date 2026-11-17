@@ -362,3 +362,62 @@ def test_synchronous_execution_does_not_add_a_worker_policy_preflight(tmp_path, 
                     call_id='owner-only', source_of_request=Provenance.USER_DIRECT)
     assert registry.execute(call, origin=CallOrigin.CODE).success
     assert calls == [owner_id]
+
+
+@pytest.mark.parametrize("release_during_notice", [False, True])
+def test_a_queued_expiry_is_retained_when_owner_cleanup_releases_the_lock(
+        monkeypatch, release_during_notice):
+    from intergen import web_server
+    frames = []
+
+    class Socket:
+        async def send_json(self, frame):
+            frames.append(frame)
+
+    async def scenario():
+        server = web_server.WebServer()
+        server._route_lock = asyncio.Lock()
+        await server._route_lock.acquire()
+        ctx = web_server.ConnectionContext(client_id='queued', source_interface='web', ws=Socket())
+        acquiring = asyncio.Event()
+        original_acquire = server._route_lock.acquire
+
+        async def announced_acquire():
+            acquiring.set()
+            return await original_acquire()
+
+        monkeypatch.setattr(server._route_lock, 'acquire', announced_acquire)
+        notice_started = asyncio.Event()
+        notice_released = asyncio.Event()
+        original_send = server._send_work_under_way
+
+        async def hold_notice(*args, **kwargs):
+            await original_send(*args, **kwargs)
+            notice_started.set()
+            await notice_released.wait()
+
+        if release_during_notice:
+            monkeypatch.setattr(server, '_send_work_under_way', hold_notice)
+        monkeypatch.setattr(web_server, '_ROUTE_DEADLINE_TICK_S',
+                            0.001 if release_during_notice else 1.0)
+        with owner(1, grace=0.01) as work:
+            with turn_work.under_way('held', 0.01):
+                server._route_holder = (ctx, work)
+                queued = asyncio.create_task(server._acquire_route_lock_within_deadline(ctx, 'queued'))
+                await acquiring.wait()
+                if release_during_notice:
+                    await notice_started.wait()
+                await asyncio.sleep(0.03)
+                with pytest.raises(turn_wait.WaitEnded):
+                    turn_wait.check('held')
+            server._route_holder = None
+            server._route_lock.release()
+            notice_released.set()
+            charged = await queued
+        assert charged is None
+        assert [frame.get('code') for frame in frames if frame.get('type') == 'error'] == ['queued_timeout']
+        assert not server._route_lock.locked()
+        assert await server._acquire_route_lock_within_deadline(ctx, 'next') == 0
+        server._route_lock.release()
+
+    asyncio.run(scenario())
