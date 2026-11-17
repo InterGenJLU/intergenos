@@ -27,6 +27,10 @@ install_func: do_install
 source:
 - url: https://github.com/OpenPrinting/cups-browsed/releases/download/${version}/cups-browsed-${version}.tar.xz
   sha256: d185169a74e6a5731b6bd74cba8d269f34e5c71cb71ef1841f2fa91637ba1d58
+patches:
+  # Upstream 1a8c873b994cacc00576942bc130adb90cd5b0de; https://github.com/OpenPrinting/cups-browsed/commit/1a8c873b994cacc00576942bc130adb90cd5b0de.patch
+  - file: cups-browsed-2.1.1-1a8c873b994c.patch
+    sha256: 281469c917480b30ba3e5fb421f3e4a8cb30f73be8f755c71f8067c7da2514de
 dependencies:
   build:
   - cups

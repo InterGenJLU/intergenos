@@ -1,0 +1,38 @@
+From 1a8c873b994cacc00576942bc130adb90cd5b0de Mon Sep 17 00:00:00 2001
+From: Aayush Kumar <166936037+AayushKumar26@users.noreply.github.com>
+Date: Tue, 28 Jul 2026 01:14:48 +0530
+Subject: [PATCH] Bound UIConstraints formatting to fix stack overflow
+ (OCU-01-007) (#60)
+
+generate_cluster_conflicts() formatted *UIConstraints lines into a fixed
+char[100] with sprintf and no length check. A remote printer advertising
+long but valid capability keywords could produce option names long enough
+to overflow the buffer during clustered queue generation. Use snprintf
+with sizeof(constraint) at both call sites.
+
+Fixes #59
+---
+ daemon/cups-browsed.c | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/daemon/cups-browsed.c b/daemon/cups-browsed.c
+index 9299971a..9947f65a 100644
+--- a/daemon/cups-browsed.c
++++ b/daemon/cups-browsed.c
+@@ -2803,12 +2803,14 @@ generate_cluster_conflicts(char *cluster_name,
+ 		continue;
+ 	      if (!strcmp(opt1, "Gray") || !strcmp(opt2, "Gray"))
+ 		continue;
+-	      sprintf(constraint, "*UIConstraints: *%s %s *%s %s\n",
++	      snprintf(constraint, sizeof(constraint),
++		      "*UIConstraints: *%s %s *%s %s\n",
+ 		      ppd_keywords[i],
+ 		      opt1,ppd_keywords[k], opt2);
+ 	      if (!cupsArrayFind(conflict_pairs, constraint))
+ 		cupsArrayAdd(conflict_pairs, constraint);
+-	      sprintf(constraint, "*UIConstraints: *%s %s *%s %s\n",
++	      snprintf(constraint, sizeof(constraint),
++		      "*UIConstraints: *%s %s *%s %s\n",
+ 		      ppd_keywords[k],
+ 		      opt2, ppd_keywords[i], opt1);
+ 	      if (!cupsArrayFind(conflict_pairs, constraint))
