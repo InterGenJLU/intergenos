@@ -11,7 +11,12 @@ configure() {
     echo '#define SYS_VIMRC_FILE "/etc/vimrc"' >> src/feature.h
 
     ./configure --prefix=/usr \
-        --with-tlib=ncursesw
+        --with-tlib=ncursesw \
+        --enable-gui=no \
+        --without-x \
+        --without-wayland \
+        --disable-canberra \
+        --disable-libsodium
 }
 
 build() {
