@@ -1,0 +1,65 @@
+From affb42a501b9418ee44099d56e4829a9f1d81ce0 Mon Sep 17 00:00:00 2001
+From: liujinchang <liujinchang@uniontech.com>
+Date: Fri, 6 Nov 2026 15:34:45 +0800
+Subject: [PATCH] ptp: handle date properties with non-string datatypes
+
+Some Samsung devices, e.g. the Galaxy A30, send DateCreated and
+DateModified as PTP_DTC_UINT64 instead of the string the MTP
+specification asks for.  ptp_object_want() passed the numeric value
+stored in the union to ptp_unpack_PTPTIME() as a pointer, which made
+every client crash in strlen() while listing files.
+
+Only treat the value as a string when the datatype says so, and use
+the integer timestamp otherwise.
+
+Fixes: https://github.com/libmtp/libmtp/issues/460
+Reported-By: Lemhub
+---
+ src/ptp.c | 25 +++++++++++++++++++++++--
+ 1 file changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/src/ptp.c b/src/ptp.c
+index ac03b866..510cd39f 100644
+--- a/src/ptp.c
++++ b/src/ptp.c
+@@ -9571,6 +9571,27 @@ ptp_find_or_insert_object_in_cache (PTPParams *params, uint32_t handle, PTPObjec
+ 	return PTP_RC_OK;
+ }
+ 
++/*
++ * Date properties are defined as strings in the MTP specification, but some
++ * devices (e.g. the Samsung Galaxy A30) send them as integer timestamps.
++ * Only dereference the string member when the datatype really is a string,
++ * otherwise the numeric value in the union is used as a pointer.
++ */
++static time_t
++ptp_unpack_objectprop_date (const MTPProperties *prop)
++{
++	switch (prop->datatype) {
++	case PTP_DTC_STR:
++		return ptp_unpack_PTPTIME (prop->propval.str);
++	case PTP_DTC_UINT32:
++		return (time_t) prop->propval.u32;
++	case PTP_DTC_UINT64:
++		return (time_t) prop->propval.u64;
++	default:
++		return 0;
++	}
++}
++
+ uint16_t
+ ptp_object_want (PTPParams *params, uint32_t handle, unsigned int want, PTPObject **retob)
+ {
+@@ -9716,10 +9737,10 @@ ptp_object_want (PTPParams *params, uint32_t handle, unsigned int want, PTPObjec
+ 					}
+ 					break;
+ 				case PTP_OPC_DateCreated:
+-					ob->oi.CaptureDate = ptp_unpack_PTPTIME(prop->propval.str);
++					ob->oi.CaptureDate = ptp_unpack_objectprop_date (prop);
+ 					break;
+ 				case PTP_OPC_DateModified:
+-					ob->oi.ModificationDate = ptp_unpack_PTPTIME(prop->propval.str);
++					ob->oi.ModificationDate = ptp_unpack_objectprop_date (prop);
+ 					break;
+ 				case PTP_OPC_Keywords:
+ 					if (prop->propval.str) {
