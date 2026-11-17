@@ -1,0 +1,23 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: http_copy_decode refused a raw control byte in a URI but decoded a percent-encoded one (%00 to %1F, %7F) into the user name, host, resource or query, so httpSeparateURI handed backends values holding line breaks (a resolved DNS-SD host target among them); an encoded control byte is now refused as the raw one is.
+Scope: cups/http-support.c
+
+--- a/cups/http-support.c
++++ b/cups/http-support.c
+@@ -2211,6 +2211,16 @@
+ 	  else
+ 	    quoted |= *src - '0';
+ 
++          if (quoted < ' ' || quoted == 0x7f)
++	  {
++	   /*
++	    * A hex-encoded control character is refused as the raw one is...
++	    */
++
++	    *ptr = '\0';
++	    return (NULL);
++	  }
++
+           *ptr++ = (char)quoted;
+ 	}
+ 	else

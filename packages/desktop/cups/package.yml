@@ -132,6 +132,9 @@ patches:
 # Project patch, not an upstream commit: status message control bytes.
 - file: cups-2.4.20-status-message-control-bytes-1.patch
   sha256: 832a4008e2a5ca2b157e7305d0687c83a5327ceb9921d18c16a687243e1befec
+# Project patch, not an upstream commit: uri decode control bytes.
+- file: cups-2.4.20-uri-decode-control-bytes-1.patch
+  sha256: 7a5e065711e460924a0b6c56d061b50c3863ea54cb047ae94f11678e842b3af4
 dependencies:
   build:
   - openssl
