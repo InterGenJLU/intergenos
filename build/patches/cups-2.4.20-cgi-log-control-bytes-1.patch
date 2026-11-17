@@ -1,0 +1,373 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: the cgi programs wrote strings derived from a client (every form variable the cgi library stores, the session cookie, the request's query and path, the Host and Accept-Language headers through SERVER_NAME and LANG, an uploaded file's names and type, template values and the comparisons built from them, IPP attribute names and values from the scheduler's answers, and the password prompt's user name) raw on standard error, which the scheduler logs line by line at the level each line names; a percent-encoded line break in a form value began a line of the requester's choosing in the scheduler's log, before any refusal or authorization; each such line is now written by one library writer, cgiLogPrintf, with every control byte (below 0x20, or 0x7f) but its final line feed replaced by a question mark, the stored values unchanged.
+Scope: cgi-bin/admin.c, cgi-bin/cgi.h, cgi-bin/help.c, cgi-bin/html.c, cgi-bin/ipp-var.c, cgi-bin/printers.c, cgi-bin/template.c, cgi-bin/var.c
+
+--- a/cgi-bin/admin.c
++++ b/cgi-bin/admin.c
+@@ -106,7 +106,7 @@
+     * Do the operation...
+     */
+ 
+-    fprintf(stderr, "DEBUG: op=\"%s\"...\n", op);
++    cgiLogPrintf("DEBUG: op=\"%s\"...\n", op);
+ 
+     if (!*op)
+     {
+@@ -180,7 +180,7 @@
+       snprintf(prefix, sizeof(prefix), "http://%s:%s",
+ 	       getenv("SERVER_NAME"), getenv("SERVER_PORT"));
+ 
+-    fprintf(stderr, "DEBUG: redirecting with prefix %s!\n", prefix);
++    cgiLogPrintf("DEBUG: redirecting with prefix %s!\n", prefix);
+ 
+     if ((url = cgiGetVariable("URL")) != NULL)
+     {
+@@ -637,7 +637,7 @@
+ 
+ 
+   ptr = cgiGetVariable("DEVICE_URI");
+-  fprintf(stderr, "DEBUG: do_am_printer: DEVICE_URI=\"%s\"\n",
++  cgiLogPrintf("DEBUG: do_am_printer: DEVICE_URI=\"%s\"\n",
+           ptr ? ptr : "(null)");
+ 
+   title = cgiText(modify ? _("Modify Printer") : _("Add Printer"));
+@@ -675,9 +675,9 @@
+   if (file)
+   {
+     fprintf(stderr, "DEBUG: file->tempfile=%s\n", file->tempfile);
+-    fprintf(stderr, "DEBUG: file->name=%s\n", file->name);
+-    fprintf(stderr, "DEBUG: file->filename=%s\n", file->filename);
+-    fprintf(stderr, "DEBUG: file->mimetype=%s\n", file->mimetype);
++    cgiLogPrintf("DEBUG: file->name=%s\n", file->name);
++    cgiLogPrintf("DEBUG: file->filename=%s\n", file->filename);
++    cgiLogPrintf("DEBUG: file->mimetype=%s\n", file->mimetype);
+   }
+ 
+   if ((name = cgiGetTextfield("PRINTER_NAME")) != NULL)
+@@ -955,7 +955,7 @@
+       {
+         httpFlush(http);
+ 
+-        fprintf(stderr, "ERROR: Unable to get PPD file %s: %d - %s\n",
++        cgiLogPrintf("ERROR: Unable to get PPD file %s: %d - %s\n",
+ 	        uri, get_status, httpStatus(get_status));
+       }
+       else if ((fd = cupsTempFd(filename, sizeof(filename))) >= 0)
+@@ -2675,7 +2675,7 @@
+     return;
+   }
+ 
+-  fprintf(stderr, "DEBUG: printer=\"%s\", uri=\"%s\"...\n", printer, uri);
++  cgiLogPrintf("DEBUG: printer=\"%s\", uri=\"%s\"...\n", printer, uri);
+ 
+  /*
+   * If the user clicks on the Auto-Configure button, send an AutoConfigure
+@@ -2735,7 +2735,7 @@
+       {
+ 	have_options = 1;
+ 	ppdMarkOption(ppd, option->keyword, var);
+-	fprintf(stderr, "DEBUG: Set %s to %s...\n", option->keyword, var);
++	cgiLogPrintf("DEBUG: Set %s to %s...\n", option->keyword, var);
+       }
+       else
+         fprintf(stderr, "DEBUG: Didn't find %s...\n", option->keyword);
+--- a/cgi-bin/cgi.h
++++ b/cgi-bin/cgi.h
+@@ -80,6 +80,7 @@
+ extern char		*cgiGetVariable(const char *name);
+ extern int		cgiInitialize(void);
+ extern int		cgiIsPOST(void);
++extern void		cgiLogPrintf(const char *format, ...) _CUPS_FORMAT(1, 2);
+ extern void		cgiMoveJobs(http_t *http, const char *dest, int job_id);
+ extern void		cgiPrintCommand(http_t *http, const char *dest,
+ 			                const char *command, const char *title);
+--- a/cgi-bin/help.c
++++ b/cgi-bin/help.c
+@@ -96,7 +96,7 @@
+   */
+ 
+   for (i = 0; i < argc; i ++)
+-    fprintf(stderr, "DEBUG: argv[%d]=\"%s\"\n", i, argv[i]);
++    cgiLogPrintf("DEBUG: argv[%d]=\"%s\"\n", i, argv[i]);
+ 
+   if ((helpfile = getenv("PATH_INFO")) != NULL)
+   {
+@@ -114,12 +114,12 @@
+ 
+     snprintf(filename, sizeof(filename), "%s/help/%s", docroot, helpfile);
+ 
+-    fprintf(stderr, "DEBUG: helpfile=\"%s\", filename=\"%s\"\n",
++    cgiLogPrintf("DEBUG: helpfile=\"%s\", filename=\"%s\"\n",
+             helpfile, filename);
+ 
+     if (access(filename, R_OK))
+     {
+-      perror(filename);
++      cgiLogPrintf("%s: %s\n", filename, strerror(errno));
+ 
+       cgiStartHTML(cgiText(_("Online Help")));
+       cgiSetVariable("ERROR", cgiText(_("Unable to access help file.")));
+@@ -187,8 +187,8 @@
+   if (helptitle)
+     cgiSetVariable("HELPTITLE", helptitle);
+ 
+-  fprintf(stderr, "DEBUG: query=\"%s\", topic=\"%s\"\n",
+-          query ? query : "(null)", topic ? topic : "(null)");
++  cgiLogPrintf("DEBUG: query=\"%s\", topic=\"%s\"\n",
++               query ? query : "(null)", topic ? topic : "(null)");
+ 
+   if (si)
+   {
+@@ -355,7 +355,7 @@
+     }
+     else
+     {
+-      perror(filename);
++      cgiLogPrintf("%s: %s\n", filename, strerror(errno));
+       cgiSetVariable("ERROR", cgiText(_("Unable to open help file.")));
+       cgiCopyTemplateLang("error.tmpl");
+     }
+--- a/cgi-bin/html.c
++++ b/cgi-bin/html.c
+@@ -211,7 +211,7 @@
+ {
+   (void)prompt;
+ 
+-  fprintf(stderr, "DEBUG: cgi_null_passwd(prompt=\"%s\") called!\n",
++  cgiLogPrintf("DEBUG: cgi_null_passwd(prompt=\"%s\") called!\n",
+           prompt ? prompt : "(null)");
+ 
+   return (NULL);
+--- a/cgi-bin/ipp-var.c
++++ b/cgi-bin/ipp-var.c
+@@ -945,7 +945,7 @@
+ 			*valptr;	/* Pointer into value */
+ 
+ 
+-  fprintf(stderr, "DEBUG2: cgiSetIPPObjectVars(obj=%p, prefix=\"%s\", "
++  cgiLogPrintf("DEBUG2: cgiSetIPPObjectVars(obj=%p, prefix=\"%s\", "
+                   "element=%d)\n",
+           obj, prefix ? prefix : "(null)", element);
+ 
+@@ -1240,7 +1240,7 @@
+     {
+       cgiSetArray(name, element, value);
+ 
+-      fprintf(stderr, "DEBUG2: %s[%d]=\"%s\"\n", name, element, value);
++      cgiLogPrintf("DEBUG2: %s[%d]=\"%s\"\n", name, element, value);
+     }
+   }
+ 
+@@ -1264,7 +1264,7 @@
+ 			*filter;	/* Filtering attribute */
+ 
+ 
+-  fprintf(stderr, "DEBUG2: cgiSetIPPVars(response=%p, filter_name=\"%s\", "
++  cgiLogPrintf("DEBUG2: cgiSetIPPVars(response=%p, filter_name=\"%s\", "
+                   "filter_value=\"%s\", prefix=\"%s\", parent_el=%d)\n",
+           response, filter_name ? filter_name : "(null)",
+ 	  filter_value ? filter_value : "(null)",
+--- a/cgi-bin/printers.c
++++ b/cgi-bin/printers.c
+@@ -309,8 +309,8 @@
+   char			val[1024];	/* Form variable */
+ 
+ 
+-  fprintf(stderr, "DEBUG: show_all_printers(http=%p, user=\"%s\")\n",
+-          http, user ? user : "(null)");
++  cgiLogPrintf("DEBUG: show_all_printers(http=%p, user=\"%s\")\n",
++               http, user ? user : "(null)");
+ 
+  /*
+   * Show the standard header...
+@@ -464,8 +464,8 @@
+   char		refresh[1024];		/* Refresh URL */
+ 
+ 
+-  fprintf(stderr, "DEBUG: show_printer(http=%p, printer=\"%s\")\n",
+-          http, printer ? printer : "(null)");
++  cgiLogPrintf("DEBUG: show_printer(http=%p, printer=\"%s\")\n",
++               http, printer ? printer : "(null)");
+ 
+  /*
+   * Build an IPP_GET_PRINTER_ATTRIBUTES request, which requires the following
+--- a/cgi-bin/template.c
++++ b/cgi-bin/template.c
+@@ -105,7 +105,7 @@
+     locale[0] = '\0';
+   }
+ 
+-  fprintf(stderr, "DEBUG2: lang=\"%s\", locale=\"%s\"...\n",
++  cgiLogPrintf("DEBUG2: lang=\"%s\", locale=\"%s\"...\n",
+           lang ? lang : "(null)", locale);
+ 
+  /*
+@@ -127,7 +127,7 @@
+     }
+   }
+ 
+-  fprintf(stderr, "DEBUG2: Template file is \"%s\"...\n", filename);
++  cgiLogPrintf("DEBUG2: Template file is \"%s\"...\n", filename);
+ 
+  /*
+   * Open the template file...
+@@ -135,7 +135,7 @@
+ 
+   if (!in)
+   {
+-    fprintf(stderr, "ERROR: Unable to open template file \"%s\" - %s\n",
++    cgiLogPrintf("ERROR: Unable to open template file \"%s\" - %s\n",
+             filename, strerror(errno));
+     return;
+   }
+@@ -399,7 +399,7 @@
+       * See if the terminating character requires another test...
+       */
+ 
+-      fprintf(stderr, "DEBUG2: %*s\"{%s}\"  mapped to \"%s\"...\n", indent, "", name, outptr);
++      cgiLogPrintf("DEBUG2: %*s\"{%s}\"  mapped to \"%s\"...\n", indent, "", name, outptr);
+ 
+       if (ch == '}')
+       {
+@@ -536,11 +536,11 @@
+ 	      result = _cups_strcasecmp(outptr, compare) != 0;
+ 	      break;
+ 	  case '~' :
+-	      fprintf(stderr, "DEBUG: Regular expression \"%s\"\n", compare);
++	      cgiLogPrintf("DEBUG: Regular expression \"%s\"\n", compare);
+ 
+ 	      if (regcomp(&re, compare, REG_EXTENDED | REG_ICASE))
+ 	      {
+-	        fprintf(stderr,
++	        cgiLogPrintf(
+ 		        "ERROR: Unable to compile regular expression \"%s\"!\n",
+ 			compare);
+ 		result = 0;
+@@ -574,7 +574,7 @@
+ 	}
+       }
+ 
+-      fprintf(stderr,
++      cgiLogPrintf(
+               "DEBUG2: %*sStarting \"{%s%c%s\" at %ld, result=%d...\n",
+ 	      indent, "", name, op, compare, ftell(in), result);
+ 
+@@ -603,7 +603,7 @@
+ 	cgi_copy(out, in, element, '}', indent + 2);
+       }
+ 
+-      fprintf(stderr, "DEBUG2: %*sFinished \"{%s%c%s\", out=%p...\n", indent, "",
++      cgiLogPrintf("DEBUG2: %*sFinished \"{%s%c%s\", out=%p...\n", indent, "",
+               name, op, compare, out);
+     }
+     else if (ch == '\\')	/* Quoted char */
+--- a/cgi-bin/var.c
++++ b/cgi-bin/var.c
+@@ -359,7 +359,7 @@
+     cups_sid_cookie = cgi_set_sid();
+   }
+ 
+-  fprintf(stderr, "DEBUG: " CUPS_SID " cookie is \"%s\"\n", cups_sid_cookie);
++  cgiLogPrintf("DEBUG: " CUPS_SID " cookie is \"%s\"\n", cups_sid_cookie);
+ 
+  /*
+   * Get the request method (GET or POST)...
+@@ -395,8 +395,8 @@
+ 	strcmp(cups_sid_cookie, cups_sid_form))
+     {
+       if (cups_sid_form)
+-	fprintf(stderr, "DEBUG: " CUPS_SID " form variable is \"%s\"\n",
+-	        cups_sid_form);
++	cgiLogPrintf("DEBUG: " CUPS_SID " form variable is \"%s\"\n",
++	             cups_sid_form);
+       else
+ 	fputs("DEBUG: " CUPS_SID " form variable is not present.\n", stderr);
+ 
+@@ -436,6 +436,60 @@
+ 
+ 
+ /*
++ * 'cgiLogPrintf()' - Write a formatted line on standard error with every
++ *                    control byte replaced.
++ *
++ * Each byte below 0x20 and the byte 0x7f in the formatted line, but the
++ * line's final line feed, is written as a question mark, so a value from a
++ * client never begins a line of its own where the scheduler logs the line.
++ * The values themselves are not changed.
++ */
++
++void
++cgiLogPrintf(const char *format,	/* I - printf-style format string */
++             ...)			/* I - Additional arguments as needed */
++{
++  va_list	ap;			/* Pointer to additional arguments */
++  char		buffer[8192],		/* Line buffer */
++		*line = buffer,		/* Formatted line */
++		*ptr;			/* Pointer into line */
++  int		bytes;			/* Length of formatted line */
++
++
++  va_start(ap, format);
++  bytes = vsnprintf(buffer, sizeof(buffer), format, ap);
++  va_end(ap);
++
++  if (bytes < 0)
++    return;
++
++  if ((size_t)bytes >= sizeof(buffer))
++  {
++    if ((line = malloc((size_t)bytes + 1)) != NULL)
++    {
++      va_start(ap, format);
++      vsnprintf(line, (size_t)bytes + 1, format, ap);
++      va_end(ap);
++    }
++    else
++    {
++      line                       = buffer;
++      buffer[sizeof(buffer) - 2] = '\n';
++    }
++  }
++
++  for (ptr = line; *ptr; ptr ++)
++    if (((*ptr & 255) < ' ' || *ptr == 0x7f) && !(*ptr == '\n' && !ptr[1]))
++      *ptr = '?';
++
++  fputs(line, stderr);
++
++  if (line != buffer)
++    free(line);
++}
++
++
++/*
+  * 'cgiSetArray()' - Set array element N to the specified string.
+  *
+  * If the variable array is smaller than (element + 1), the intervening
+@@ -454,7 +508,7 @@
+   if (name == NULL || value == NULL || element < 0 || element >= CUPS_MAX_ARRAY)
+     return;
+ 
+-  fprintf(stderr, "DEBUG: cgiSetArray: %s[%d]=\"%s\"\n", name, element, value);
++  cgiLogPrintf("DEBUG: cgiSetArray: %s[%d]=\"%s\"\n", name, element, value);
+ 
+   if ((var = cgi_find_variable(name)) == NULL)
+   {
+@@ -585,7 +639,7 @@
+   if (name == NULL || value == NULL)
+     return;
+ 
+-  fprintf(stderr, "cgiSetVariable: %s=\"%s\"\n", name, value);
++  cgiLogPrintf("cgiSetVariable: %s=\"%s\"\n", name, value);
+ 
+   if ((var = cgi_find_variable(name)) == NULL)
+   {
+@@ -1282,7 +1336,7 @@
+ {
+   (void)prompt;
+ 
+-  fprintf(stderr, "DEBUG: cgi_passwd(prompt=\"%s\") called!\n",
++  cgiLogPrintf("DEBUG: cgi_passwd(prompt=\"%s\") called!\n",
+           prompt ? prompt : "(null)");
+ 
+  /*

@@ -189,6 +189,9 @@ patches:
 # Project patch, not an upstream commit: event text control bytes.
 - file: cups-2.4.20-event-text-control-bytes-1.patch
   sha256: fd2bdcc842c1e6fd671ff6a82603e0bbcc77dbd0eeec0aa75f517acbecc42e45
+# Project patch, not an upstream commit: cgi log control bytes.
+- file: cups-2.4.20-cgi-log-control-bytes-1.patch
+  sha256: 97e812396403be2b7dc3f3233d500122c0a2785d21d0f26e3f849c08585a8ac5
 dependencies:
   build:
   - openssl
