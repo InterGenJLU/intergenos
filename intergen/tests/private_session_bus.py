@@ -99,6 +99,8 @@ import re
 import selectors
 import shlex
 import shutil
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -115,6 +117,9 @@ BUS_PATH = "/org/freedesktop/DBus"
 GATE_ENV = "INTERGENOS_INSTALLED_GATES"
 MARKER = "reaches_the_session_bus"
 _START_TIMEOUT_S = 10.0
+# The deepest runtime directory the run's own sockets fit in (a unix socket's
+# path is limited to 107 bytes; the display's is broadway<N>.socket inside it).
+_RUNTIME_DEPTH = 80
 
 _CONFIG = """<!DOCTYPE busconfig PUBLIC
  "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
@@ -168,7 +173,7 @@ def config_activates(text: str) -> bool:
     return _ACTIVATING.search(text) is not None
 
 
-def _socket_directory() -> str:
+def _socket_directory(prefix: str = "igos-bus-") -> str:
     """A new private directory with room for a bus's socket in it.
 
     A unix socket's path is limited to 107 bytes, and a run's temporary
@@ -180,7 +185,7 @@ def _socket_directory() -> str:
     parent = tempfile.gettempdir()
     if len(parent) > 48:
         parent = "/tmp"
-    return tempfile.mkdtemp(prefix="igos-bus-", dir=parent)
+    return tempfile.mkdtemp(prefix=prefix, dir=parent)
 
 
 def config_file(directory: str | os.PathLike | None = None) -> Path:
@@ -353,6 +358,45 @@ def _account_manager_sockets() -> set[str]:
     return {account_manager_socket(), f"/run/user/{os.getuid()}/systemd/private"}
 
 
+def person_runtime_directory() -> str:
+    """The person's runtime directory, where every client finds their session
+    bus, user manager and display by names it knows."""
+    return os.path.realpath(f"/run/user/{os.getuid()}")
+
+
+# An X server's socket, a file or the same name in the abstract namespace. The
+# run's own display is a broadway one in its runtime directory, never an X server.
+_X_SOCKET = re.compile(r"/tmp/\.X11-unix/X\d+")
+
+
+def _a_persons_display(path: str) -> bool:
+    """True for an X server's socket or a Wayland display in the person's runtime directory."""
+    if _X_SOCKET.fullmatch(path):
+        return True
+    return (os.path.dirname(path) == person_runtime_directory()
+            and os.path.basename(path).startswith("wayland-"))
+
+
+def runtime_directory_refusal(value: str | None) -> str | None:
+    """Why ``value`` is no private runtime directory for a run, or None: unset
+    (a client then takes the person's), the person's own or inside it, or not
+    a directory of this account's alone. Pure apart from reading the directory."""
+    person = person_runtime_directory()
+    if not value or not os.path.isabs(value):
+        return f"XDG_RUNTIME_DIR is {value!r}, so a client takes the person's {person}"
+    real = os.path.realpath(value)
+    if real == person or real.startswith(person + os.sep):
+        return f"XDG_RUNTIME_DIR={value} is the person's runtime directory or inside it"
+    try:
+        info = os.stat(real)
+    except OSError as exc:
+        return f"XDG_RUNTIME_DIR={value} cannot be read ({exc.strerror})"
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        return (f"XDG_RUNTIME_DIR={value} is not a directory of this account's alone "
+                f"(mode {stat.S_IMODE(info.st_mode):o}, owner {info.st_uid})")
+    return None
+
+
 # The user manager's clients: given --user, each connects to the person's
 # manager by the runtime directory, whatever bus address it is handed.
 MANAGER_CLIENTS = ("systemd-run", "systemctl", "systemd-analyze", "systemd-mount",
@@ -472,18 +516,59 @@ def connect_refusal(address) -> str | None:
     Pure apart from resolving the path, so a case can assert the rule directly."""
     if isinstance(address, (bytes, bytearray)):
         address = os.fsdecode(bytes(address))
-    if not isinstance(address, str) or not address or address.startswith("\0"):
+    if not isinstance(address, str) or not address:
         return None
-    path = os.path.realpath(address)
-    if path in _account_bus_sockets():
-        what = "the account's own session bus"
-    elif path in _account_manager_sockets():
-        what = "the person's user manager"
+    if address.startswith("\0"):
+        if not _X_SOCKET.fullmatch(address[1:]):
+            return None
+        what, own = "the person's display", "GTK draws on the run's own display"
     else:
-        return None
-    return (f"a connection to {address} reaches {what} by its path, which this run "
-            f"does not hand its cases (intergen/tests/private_session_bus.py); the "
-            f"case's own bus is in DBUS_SESSION_BUS_ADDRESS")
+        path = os.path.realpath(address)
+        if path in _account_bus_sockets():
+            what, own = "the account's own session bus", "the case's own bus is in DBUS_SESSION_BUS_ADDRESS"
+        elif path in _account_manager_sockets():
+            what, own = "the person's user manager", "the case's own bus is in DBUS_SESSION_BUS_ADDRESS"
+        elif _a_persons_display(path):
+            what, own = "the person's display", "GTK draws on the run's own display"
+        else:
+            return None
+    return (f"a connection to {address!r} reaches {what} by its path, which this run "
+            f"does not hand its cases (intergen/tests/private_session_bus.py); {own}")
+
+
+def well_known_paths() -> list[tuple[str, str]]:
+    """The paths every client knows the person's session by, each proved refused at entry."""
+    person = f"/run/user/{os.getuid()}"
+    return [("the session bus", f"{person}/bus"),
+            ("the user manager", f"{person}/systemd/private"),
+            ("the person's Wayland display", f"{person}/wayland-0"),
+            ("the person's X display", "/tmp/.X11-unix/X0"),
+            ("the person's X display by its abstract name", "\0/tmp/.X11-unix/X0")]
+
+
+def prove_refused_by_path() -> list[str]:
+    """Connect to each well-known path from this process and show it refused
+    before any connection is made: the rule names it, and a hook this process
+    holds raises on the audit event, so the connect never starts. A line each;
+    PrivateBusRefused names a path that is not refused."""
+    lines = []
+    for what, path in well_known_paths():
+        if connect_refusal(path) is None:
+            raise PrivateBusRefused(f"entry proof failed: the floor's rule does not refuse {what} at {path!r}")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+            try:
+                probe.connect(path)
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except OSError as exc:
+                raise PrivateBusRefused(f"entry proof failed: {what} at {path!r} was not refused before "
+                                        f"the connection was made ({exc.strerror})") from None
+            except BaseException as exc:  # a hook's refusal on the audit event: no connection was made
+                lines.append(f"entry proof, {what} by its path: {path!r} refused before any "
+                             f"connection ({type(exc).__name__})")
+            else:
+                raise PrivateBusRefused(f"entry proof failed: {what} at {path!r} was connected")
+    return lines
 
 
 def _refuse_what_reaches_the_persons_session(event: str, args) -> None:
@@ -550,6 +635,8 @@ class PrivateDisplay:
         shutil.rmtree(self._dir, ignore_errors=True)
 
 
+ENTRY_PROOF: list[str] = []         # what the floor proved at entry, a line each
+RUNNER_RUNTIME: str | None = None   # the runtime directory the runner handed, when refused
 DISPLAY: PrivateDisplay | None = None   # the run's own display, once started
 DISPLAY_UNAVAILABLE: str | None = None  # why the run has none
 NO_DISPLAY: str | None = None       # the path WAYLAND_DISPLAY names, which does not exist
@@ -566,7 +653,7 @@ def establish() -> None:
     """Give the run its private bus; see the module docstring. Idempotent: the
     project-root conftest and the assistant test directory's both call it."""
     global ADDRESS, UNAVAILABLE, STOOD_ASIDE, RUNNER_ADDRESS, NO_DISPLAY, DISPLAY
-    global DISPLAY_UNAVAILABLE, _FLOOR, _ESTABLISHED
+    global DISPLAY_UNAVAILABLE, _FLOOR, _ESTABLISHED, RUNNER_RUNTIME
     if _ESTABLISHED:
         return
     _ESTABLISHED = True
@@ -579,6 +666,27 @@ def establish() -> None:
         return
     state_isolation.assert_private_state("the private session bus")
     sys.addaudithook(_refuse_what_reaches_the_persons_session)
+    # The runtime directory, where every client finds the person's session by
+    # name: the runner's when it is private, else one of the run's own; then
+    # each well-known path, refused in this process before a connection.
+    handed = os.environ.get("XDG_RUNTIME_DIR")
+    why = runtime_directory_refusal(handed)
+    if why is None and len(os.path.realpath(handed)) > _RUNTIME_DEPTH:
+        # Measured: the display's socket did not fit, and its start waited out
+        # every display number in turn, minutes before the first case.
+        why = (f"XDG_RUNTIME_DIR={handed} is private but too deep for the run's own sockets "
+               f"(a unix socket's path is limited to 107 bytes)")
+    if why is None:
+        ENTRY_PROOF.append(f"entry proof, the runtime directory by its variable: XDG_RUNTIME_DIR={handed} "
+                           f"is this account's alone, not the person's {person_runtime_directory()}")
+    else:
+        RUNNER_RUNTIME = handed
+        own = _socket_directory("igos-runtime-")
+        atexit.register(shutil.rmtree, own, ignore_errors=True)
+        os.environ["XDG_RUNTIME_DIR"] = own
+        ENTRY_PROOF.append(f"entry proof, the runtime directory by its variable: the runner's was "
+                           f"refused ({why}); the run's own is {own}, this account's alone")
+    ENTRY_PROOF.extend(prove_refused_by_path())
     for variable in DISPLAY_VARIABLES:
         os.environ.pop(variable, None)
     NO_DISPLAY = str(Path(state_isolation.ROOT) / "no-display-was-handed-on")
@@ -627,6 +735,15 @@ def header() -> str:
                 f"{MARKER} fail ({UNAVAILABLE}); {display}")
     return (f"session bus: the suite's own at {ADDRESS}, which can activate "
             f"nothing (the runner's was not used); {display}")
+
+
+def entry_proof_lines() -> list[str]:
+    """The floor's proof at entry, a line each, for the head of the run's log."""
+    if STOOD_ASIDE:
+        return [f"entry proof: none, the floor stands aside ({STOOD_ASIDE})"]
+    if not _ESTABLISHED:
+        return ["entry proof: none, the floor was not established (the project-root conftest did not run)"]
+    return list(ENTRY_PROOF)
 
 
 def display_refusal(nodeid: str, module) -> str | None:

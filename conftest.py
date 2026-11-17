@@ -226,6 +226,16 @@ def pytest_report_header(config):
     return _private_session_bus.header()
 
 
+def pytest_sessionstart(session):
+    """The floor's proof at entry, a line each, at the head of the run's log:
+    the runtime directory private, and the person's session bus, user manager
+    and display refused by their well-known paths."""
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if reporter is not None:
+        for line in _private_session_bus.entry_proof_lines():
+            reporter.write_line(line)
+
+
 def pytest_terminal_summary(terminalreporter):
     """The same line at the end of every run, header or not: a run's log says
     what environment it handed on."""

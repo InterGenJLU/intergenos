@@ -298,6 +298,46 @@ def test_a_connection_this_process_makes_to_the_persons_session_is_refused():
                   ["/usr/bin/systemctl", "--user", "is-system-running"], None, None)
 
 
+def test_a_connection_to_the_persons_display_is_refused():
+    # The person's Wayland display in their runtime directory, and any X
+    # server's socket, as a file or by its abstract name: the run's own display
+    # is a broadway one in its own runtime directory.
+    psb = _module()
+    uid = os.getuid()
+    for path in (f"/run/user/{uid}/wayland-0", f"/run/user/{uid}/wayland-1", "/tmp/.X11-unix/X0",
+                 "/tmp/.X11-unix/X12", "\0/tmp/.X11-unix/X0"):
+        assert "reaches the person's display by its path" in (psb.connect_refusal(path) or ""), path
+    for allowed in (f"/run/user/{uid}/pipewire-0", "/tmp/.X11-unix", "/tmp/igos-runtime-x/wayland-0",
+                    "\0/tmp/.X11-unix/X0x", "\0an-abstract-name"):
+        assert psb.connect_refusal(allowed) is None, allowed
+
+
+def test_the_runtime_directory_rule(tmp_path):
+    psb = _module()
+    uid = os.getuid()
+    assert "is the person's runtime directory" in psb.runtime_directory_refusal(f"/run/user/{uid}")
+    assert "is the person's runtime directory" in psb.runtime_directory_refusal(f"/run/user/{uid}/inside")
+    assert "so a client takes the person's" in psb.runtime_directory_refusal(None)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o755)
+    assert "not a directory of this account's alone" in psb.runtime_directory_refusal(str(shared))
+    own = tmp_path / "own"
+    own.mkdir()
+    own.chmod(0o700)
+    assert psb.runtime_directory_refusal(str(own)) is None
+
+
+def test_this_run_proved_at_entry_its_runtime_directory_and_each_path_refused():
+    psb = _module()
+    proof = "\n".join(psb.entry_proof_lines())
+    assert "entry proof, the runtime directory by its variable" in proof, proof
+    for what in ("the session bus", "the user manager", "the person's Wayland display", "the person's X display",
+                 "the person's X display by its abstract name"):
+        assert f"entry proof, {what} by its path" in proof, proof
+    assert psb.runtime_directory_refusal(os.environ["XDG_RUNTIME_DIR"]) is None
+
+
 def test_a_start_that_names_the_persons_session_is_refused_before_it_is_made():
     psb = _module()
     with pytest.raises(psb.PrivateBusRefused, match="real start through the person's user manager"):
@@ -373,7 +413,12 @@ print(json.dumps({"address": os.environ.get("DBUS_SESSION_BUS_ADDRESS"), "floor"
                   "unavailable": psb.UNAVAILABLE, "stood_aside": psb.STOOD_ASIDE,
                   "display": os.environ.get("DISPLAY"), "wayland": os.environ.get("WAYLAND_DISPLAY"),
                   "no_display": psb.NO_DISPLAY, "header": psb.header(),
-                  "display_unavailable": psb.DISPLAY_UNAVAILABLE}))
+                  "display_unavailable": psb.DISPLAY_UNAVAILABLE,
+                  "runtime": os.environ.get("XDG_RUNTIME_DIR"),
+                  "runner_runtime": getattr(psb, "RUNNER_RUNTIME", None),
+                  "entry_proof": getattr(psb, "ENTRY_PROOF", None),
+                  "runtime_refusal": (psb.runtime_directory_refusal(os.environ.get("XDG_RUNTIME_DIR"))
+                                      if hasattr(psb, "runtime_directory_refusal") else "no such rule")}))
 """
 
 
@@ -400,6 +445,36 @@ def test_without_dbus_daemon_every_connection_is_refused(tmp_path):
     assert "DISPLAY=:0, WAYLAND_DISPLAY=wayland-0" in reading["header"]
     assert "gtk4-broadwayd is not installed" in reading["display_unavailable"]
     assert "no display for GTK, whose cases fail by name" in reading["header"]
+
+
+def test_the_persons_runtime_directory_gives_way_to_the_runs_own():
+    person = f"/run/user/{os.getuid()}"
+    reading = _establish_in_a_child(XDG_RUNTIME_DIR=person)
+    assert reading["runner_runtime"] == person
+    assert reading["runtime"] != person and reading["runtime_refusal"] is None, reading
+    assert "the runner's was refused" in reading["entry_proof"][0], reading["entry_proof"]
+    proved = "\n".join(reading["entry_proof"])
+    for what in ("the session bus", "the user manager", "the person's Wayland display", "the person's X display"):
+        assert f"entry proof, {what} by its path" in proved, proved
+
+
+def test_a_private_runtime_directory_the_runner_hands_is_kept():
+    own = tempfile.mkdtemp(prefix="igos-rt-", dir="/tmp")
+    try:
+        reading = _establish_in_a_child(XDG_RUNTIME_DIR=own)
+    finally:
+        shutil.rmtree(own, ignore_errors=True)
+    assert reading["runtime"] == own and reading["runner_runtime"] is None, reading
+    assert "is this account's alone" in reading["entry_proof"][0], reading["entry_proof"]
+
+
+def test_a_runtime_directory_too_deep_for_a_socket_gives_way_to_the_runs_own(tmp_path):
+    deep = tmp_path / ("d" * max(1, 90 - len(str(tmp_path))))
+    deep.mkdir()
+    deep.chmod(0o700)
+    reading = _establish_in_a_child(XDG_RUNTIME_DIR=str(deep))
+    assert reading["runner_runtime"] == str(deep) and reading["runtime"] != str(deep), reading
+    assert "too deep for the run's own sockets" in reading["entry_proof"][0], reading["entry_proof"]
 
 
 def test_the_installed_tier_keeps_the_runners_bus():
