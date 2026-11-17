@@ -1,0 +1,151 @@
+Subject: [PATCH] test allocation results and terminate the profile dates
+
+- parse_9301_prop_tree, _ptp_sony_getalldevicepropdesc and
+  ptp_generic_getdevicepropdesc (src/ptp.c) grew the property cache with
+  realloc and wrote into it without testing the result; ptp_add_event and
+  ptp_check_event did the same for the event queue. A failed allocation
+  now leaves the cache or the queue as it was, and the call returns an
+  error. parse_9301_prop_tree is compiled only with libxml2.
+- ptp_remove_object_from_cache (src/ptp.c) stored the result of the
+  shrinking realloc unconditionally, so a call that gave no smaller block
+  lost the object cache while objects remained. The larger block is now
+  kept in that case.
+- ptp_nikon_getwifiprofilelist (src/ptp.c) copied the creation and last
+  usage dates into their 16-byte arrays bounded by the whole array, so a
+  date of 16 characters or more was left without a terminator. Each copy
+  now leaves room for the terminator and sets it.
+---
+ src/ptp.c | 60 +++++++++++++++++++++++++++++++++++-------
+ 1 file changed, 50 insertions(+), 10 deletions(-)
+
+diff --git a/src/ptp.c b/src/ptp.c
+index 1e1867301..6ad32455e 100644
+--- a/src/ptp.c
++++ b/src/ptp.c
+@@ -823,7 +823,14 @@ parse_9301_prop_tree (PTPParams *params, xmlNodePtr node, PTPDeviceInfo *di)
+ 			if (params->deviceproperties[i].desc.DevicePropertyCode == p)
+ 				break;
+ 		if (i == params->nrofdeviceproperties) {
+-			params->deviceproperties = realloc(params->deviceproperties,(i+1)*sizeof(params->deviceproperties[0]));
++			PTPDeviceProperty *newprops = realloc(params->deviceproperties,(i+1)*sizeof(params->deviceproperties[0]));
++
++			if (!newprops) {
++				ptp_free_devicepropdesc (&dpd);
++				di->DevicePropertiesSupported_len = cnt;
++				return PTP_RC_GeneralError;
++			}
++			params->deviceproperties = newprops;
+ 			memset(&params->deviceproperties[i],0,sizeof(params->deviceproperties[0]));
+ 			params->nrofdeviceproperties++;
+ 		} else {
+@@ -2637,7 +2644,11 @@ ptp_canon_checkevent (PTPParams* params, PTPContainer* event, int* isevent)
+ uint16_t
+ ptp_add_event (PTPParams *params, PTPContainer *evt)
+ {
+-	params->events = realloc(params->events, sizeof(PTPContainer)*(params->nrofevents+1));
++	PTPContainer *events = realloc(params->events, sizeof(PTPContainer)*(params->nrofevents+1));
++
++	if (!events)
++		return PTP_RC_GeneralError;
++	params->events = events;
+ 	memcpy (&params->events[params->nrofevents],evt,1*sizeof(PTPContainer));
+ 	params->nrofevents += 1;
+ 	return PTP_RC_OK;
+@@ -3040,9 +3051,16 @@ ptp_check_event (PTPParams *params)
+ 				CHECK_PTP_RC(ret);
+ 
+ 			if (evtcnt) {
++				PTPContainer *events;
++
+ 				for (i = 0; i < evtcnt; i++)
+ 					handle_event_internal (params, &xevent[i]);
+-				params->events = realloc(params->events, sizeof(PTPContainer)*(evtcnt+params->nrofevents));
++				events = realloc(params->events, sizeof(PTPContainer)*(evtcnt+params->nrofevents));
++				if (!events) {
++					free (xevent);
++					return PTP_RC_GeneralError;
++				}
++				params->events = events;
+ 				memcpy (&params->events[params->nrofevents],xevent,evtcnt*sizeof(PTPContainer));
+ 				params->nrofevents += evtcnt;
+ 				params->event90c7works = 1;
+@@ -3064,9 +3082,16 @@ ptp_check_event (PTPParams *params)
+ 					CHECK_PTP_RC(ret);
+ 
+ 				if (evtcnt) {
++					PTPContainer *events;
++
+ 					for (i = 0; i < evtcnt; i++)
+ 						handle_event_internal (params, &xevent[i]);
+-					params->events = realloc(params->events, sizeof(PTPContainer)*(evtcnt+params->nrofevents));
++					events = realloc(params->events, sizeof(PTPContainer)*(evtcnt+params->nrofevents));
++					if (!events) {
++						free (xevent);
++						return PTP_RC_GeneralError;
++					}
++					params->events = events;
+ 					memcpy (&params->events[params->nrofevents],xevent,evtcnt*sizeof(PTPContainer));
+ 					params->nrofevents += evtcnt;
+ 					params->event90c7works = 1;
+@@ -4042,7 +4067,14 @@ _ptp_sony_getalldevicepropdesc (PTPParams* params, uint16_t opcode)
+ 		}
+ 
+ 		if (i == params->nrofdeviceproperties) {
+-			params->deviceproperties = realloc(params->deviceproperties,(i+1)*sizeof(params->deviceproperties[0]));
++			PTPDeviceProperty *newprops = realloc(params->deviceproperties,(i+1)*sizeof(params->deviceproperties[0]));
++
++			if (!newprops) {
++				ptp_free_devicepropdesc (&dpd);
++				free (data);
++				return PTP_RC_GeneralError;
++			}
++			params->deviceproperties = newprops;
+ 			memset(&params->deviceproperties[i],0,sizeof(params->deviceproperties[0]));
+ 			params->nrofdeviceproperties++;
+ 		} else {
+@@ -4222,7 +4254,11 @@ ptp_generic_getdevicepropdesc (PTPParams *params, uint16_t propcode, PTPDevicePr
+ 		if (params->deviceproperties[i].desc.DevicePropertyCode == propcode)
+ 			break;
+ 	if (i == params->nrofdeviceproperties) {
+-		params->deviceproperties = realloc(params->deviceproperties,(i+1)*sizeof(params->deviceproperties[0]));
++		PTPDeviceProperty *newprops = realloc(params->deviceproperties,(i+1)*sizeof(params->deviceproperties[0]));
++
++		if (!newprops)
++			return PTP_RC_GeneralError;
++		params->deviceproperties = newprops;
+ 		memset(&params->deviceproperties[i],0,sizeof(params->deviceproperties[0]));
+ 		params->nrofdeviceproperties++;
+ 	}
+@@ -4609,7 +4645,8 @@ ptp_nikon_getwifiprofilelist (PTPParams* params)
+ 
+ 		if (!ptp_unpack_string(params, data, pos, size, &len, &buffer))
+ 			goto exit;
+-		strncpy(params->wifi_profiles[profn].creation_date, buffer, sizeof(params->wifi_profiles[profn].creation_date));
++		strncpy(params->wifi_profiles[profn].creation_date, buffer, sizeof(params->wifi_profiles[profn].creation_date) - 1);
++		params->wifi_profiles[profn].creation_date[sizeof(params->wifi_profiles[profn].creation_date) - 1] = '\0';
+ 		free (buffer);
+ 		pos += (len*2+1);
+ 		if (pos+1 >= size)
+@@ -4617,7 +4654,8 @@ ptp_nikon_getwifiprofilelist (PTPParams* params)
+ 		/* FIXME: check if it is really last usage date */
+ 		if (!ptp_unpack_string(params, data, pos, size, &len, &buffer))
+ 			goto exit;
+-		strncpy(params->wifi_profiles[profn].lastusage_date, buffer, sizeof(params->wifi_profiles[profn].lastusage_date));
++		strncpy(params->wifi_profiles[profn].lastusage_date, buffer, sizeof(params->wifi_profiles[profn].lastusage_date) - 1);
++		params->wifi_profiles[profn].lastusage_date[sizeof(params->wifi_profiles[profn].lastusage_date) - 1] = '\0';
+ 		free (buffer);
+ 		pos += (len*2+1);
+ 		if (pos+5 >= size)
+@@ -8857,8 +8895,10 @@ ptp_remove_object_from_cache(PTPParams *params, uint32_t handle)
+ 	if (i < params->nrofobjects-1)
+ 		memmove (ob,ob+1,(params->nrofobjects-1-i)*sizeof(PTPObject));
+ 	params->nrofobjects--;
+-	/* We use less memory than before so this shouldn't fail */
+-	params->objects = realloc(params->objects, sizeof(PTPObject)*params->nrofobjects);
++	/* the block shrinks; when no smaller block is given, the larger one still holds every object */
++	ob = realloc(params->objects, sizeof(PTPObject)*params->nrofobjects);
++	if (ob || !params->nrofobjects)
++		params->objects = ob;
+ 	return PTP_RC_OK;
+ }
+ 
