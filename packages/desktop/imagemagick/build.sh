@@ -7,12 +7,50 @@
 
 configure() {
     set -e
-    ./configure --prefix=/usr     \
-                --sysconfdir=/etc \
-                --enable-hdri     \
-                --with-modules    \
-                --with-perl=no    \
-                --disable-static
+    # Each delegate is named on or off. configure turns a delegate on when its
+    # library is found, so an unnamed one would follow the build root's contents.
+    # On: the libraries declared in package.yml. Off: every other delegate.
+    ./configure --prefix=/usr          \
+                --sysconfdir=/etc      \
+                --enable-hdri          \
+                --with-modules         \
+                --with-perl=no         \
+                --disable-static       \
+                --with-bzlib           \
+                --with-fontconfig      \
+                --with-freetype        \
+                --with-jpeg            \
+                --with-jxl             \
+                --with-lcms            \
+                --with-lzma            \
+                --with-openjp2         \
+                --with-png             \
+                --with-tiff            \
+                --with-webp            \
+                --with-x               \
+                --with-xml             \
+                --with-zlib            \
+                --without-autotrace    \
+                --without-djvu         \
+                --without-dmr          \
+                --without-dps          \
+                --without-fftw         \
+                --without-flif         \
+                --without-fpx          \
+                --without-gslib        \
+                --without-gvc          \
+                --without-heic         \
+                --without-jbig         \
+                --without-lqr          \
+                --without-openexr      \
+                --without-pango        \
+                --without-raqm         \
+                --without-raw          \
+                --without-rsvg         \
+                --without-uhdr         \
+                --without-wmf          \
+                --without-zip          \
+                --without-zstd
 }
 
 build() {

@@ -10,20 +10,62 @@ install_func: do_install
 source:
 - url: https://github.com/ImageMagick/ImageMagick/releases/download/${version}/ImageMagick-${version}.tar.xz
   sha256: 410cab5ed416329290e77cbd7833a76502671ea25a42d1cfe010f9067b27c2d6
+# Every library the build links is declared here, and build.sh names each delegate
+# on or off, so the build root's contents never decide which decoders ship.
+# libICE, libxcb, libXau, libXdmcp and util-linux (libuuid) are linked through
+# the X libraries' own .la files; expat through fontconfig's.
 dependencies:
   build:
+  - bzip2
+  - expat
+  - fontconfig
   - freetype2
+  - lcms2
+  - libICE
   - libjpeg-turbo
+  - libjxl
   - libpng
+  - libSM
   - libtiff
+  - libtool
   - libwebp
+  - libX11
+  - libXau
+  - libxcb
+  - libXdmcp
+  - libXext
+  - libxml2
+  - libXt
+  - openjpeg2
+  - util-linux-core
+  - xz
+  - zlib
   host: []
   runtime:
+  - bzip2
+  - expat
+  - fontconfig
   - freetype2
+  - lcms2
+  - libICE
   - libjpeg-turbo
+  - libjxl
   - libpng
+  - libSM
   - libtiff
+  - libtool
   - libwebp
+  - libX11
+  - libXau
+  - libxcb
+  - libXdmcp
+  - libXext
+  - libxml2
+  - libXt
+  - openjpeg2
+  - util-linux
+  - xz
+  - zlib
 
 tests:
   enabled: true
