@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# Vim 9.2.0078
+# Vim 9.2.1355
 # LFS 13.0 Section 8.75
 
 configure() {
@@ -46,7 +46,7 @@ do_install() {
     # so in DESTDIR staging the symlink's parent is absent — create it first
     # (on a live system it already exists; under staging it does not).
     mkdir -pv "${DESTDIR}/usr/share/doc"
-    ln -sv ../vim/vim92/doc "${DESTDIR}/usr/share/doc/vim-9.2.0078"
+    ln -sv ../vim/vim92/doc "${DESTDIR}/usr/share/doc/vim-9.2.1355"
 
     # Create system-wide vimrc
     mkdir -pv "${DESTDIR}/etc"

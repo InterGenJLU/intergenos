@@ -1,11 +1,11 @@
 name: vim
-version: "9.2.0078"
+version: "9.2.1355"
 release: 2  # r2: runtime deps renamed to shipped namespace (F25 gate wave 2026-07-21)
 description: Vi IMproved text editor
 license: Vim
 source:
 - url: https://github.com/vim/vim/archive/v${version}/vim-${version}.tar.gz
-  sha256: 031e56ccc745fd2db2464dbde1e232cde6ec45251a6f7253ef34deca7faed887
+  sha256: 4290f6ca08613564329d8e384ab2406d75ba5dca3971b824238967c4e0090665
 dependencies:
   build: []
   host: []
