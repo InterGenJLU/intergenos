@@ -13,116 +13,87 @@ that does not match the medium did not stop at veritysetup open at all: the
 verified device failed to mount, and the line said "cannot mount verified
 squashfs".
 
-WHAT THIS MEASURES. The script's own top level - the code PID 1 runs, outside
-every function body - is read line by line: it runs no `set -e`, no `exit`, and
-no `exec` but the last one, the switch to the root; the boot steps run in a
-child under `set -e`; the recovery shell is started as a child, never exec'd;
-every stop the steps make says what typing exit does; the four verity refusals
-(no hash tree, veritysetup open failing, the verified device not mounting, no
-root hash) refuse, say the medium is not started, and PID 1 never runs the
-steps again after one; each run takes down what an earlier run left before it
-verifies, /newroot lazily and first; the moves into the root come last; and
-the root's init is checked (busybox run-init -n) before switch_root empties the
-initramfs, with the applets the recovery runs linked into the image the builder
-packs. A parser that found no function or no top level would make these checks
-vacuous, so it is checked first.
+WHAT THIS MEASURES. The code PID 1's own process runs - the script's top level
+outside every ( ) and $( ), and the bodies of the functions it calls there,
+followed through the functions they call - is read command by command with
+tests/init_pid1_reader.py, the reader this test shares with the unlock init's:
+it runs no `set -e`, no `exit`, and no `exec` but the last one, the switch to
+the root; the boot steps run in a child under `set -e`; the recovery shell is
+started as a child, never exec'd; every stop the steps make says what typing
+exit does, and the stops read are as many as the script writes; the four verity
+refusals (no hash tree, veritysetup open failing, the verified device not
+mounting, no root hash) refuse, say the medium is not started, and PID 1 never
+runs the steps again after one; each run takes down what an earlier run left
+before it verifies, /newroot lazily and first; the moves into the root come
+last; and the root's init is checked (busybox run-init -n) before switch_root
+empties the initramfs, with the applets the recovery runs linked into the image
+the builder packs. A parser that found no function, no top level or no function
+PID 1 calls would make these checks vacuous, so it is checked first; and each
+shape a reader once missed is fired at the checks as a case, a mutation of the
+real script, so a check that stops seeing it fails.
 """
 
 import re
 from pathlib import Path
 
+import pytest
+
+from tests.init_pid1_reader import (ERREXIT, commands, masked, pid1_commands, pid1_runs, split,
+                                    stops_that_do_not_say_what_exit_does)
+
 ROOT = Path(__file__).resolve().parents[1]
 LIVE_INIT = ROOT / "installer" / "init" / "init.sh"
 LIVE_BUILDER = ROOT / "installer" / "init" / "build-initramfs.sh"
 
-# The line reader of tests/test_fde_init_never_ends_pid_1.py, the same code but
-# for _calls, which here also reads a call made in a case arm ("*) stop_with"):
-# pytest runs this tree with --import-mode=importlib, so one test file cannot
-# import another by name.
-FUNC_OPEN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\(\) \{$")
-FUNC_ONE_LINE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\(\) \{.*\}$")
 
-
-def _split(text):
-    """(functions, top) of a shell script written with column-0 function
-    definitions: functions maps a name to its body lines; top is the list of
-    (line number, line) outside every body, comments and blanks left out."""
-    functions, top, current = {}, [], None
-    for number, line in enumerate(text.splitlines(), 1):
-        if current is not None:
-            if line == "}":
-                current = None
-            else:
-                functions[current].append(line)
-            continue
-        m = FUNC_OPEN.match(line)
-        if m:
-            current = m.group(1)
-            functions[current] = []
-            continue
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or FUNC_ONE_LINE.match(line):
-            continue
-        top.append((number, line))
-    assert current is None, f"the body of {current}() never closes"
-    return functions, top
-
-
-def _calls(text, name):
-    """The full text of every call of the function name, continuation lines
-    joined."""
-    joined = re.sub(r"\\\n\s*", " ", text)
-    return [m.group(0) for m in re.finditer(
-        rf"^[^\S\n]*(?:[^\n#()]*\)[^\S\n]*)?{name}\b[^\n]*", joined, re.MULTILINE)]
-
-
-def _unquoted(line):
-    """The line with its quoted text taken out: words inside a string are
-    printed, not run."""
-    return re.sub(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'", "''", line)
+def _exits(text):
+    return pid1_runs(text, "exit")
 
 
 def _top():
-    return _split(LIVE_INIT.read_text())[1]
+    return split(LIVE_INIT.read_text())[1]
 
 
 def _body(name):
-    functions, _ = _split(LIVE_INIT.read_text())
+    functions, _ = split(LIVE_INIT.read_text())
     assert name in functions, sorted(functions)
     return "\n".join(functions[name])
 
 
 def test_the_parser_sees_the_functions_and_the_top_level():
-    functions, top = _split(LIVE_INIT.read_text())
+    text = LIVE_INIT.read_text()
+    functions, top = split(text)
     for name in ("find_live_device", "verify_and_mount_squashfs", "write_scaffold", "boot_live"):
         assert name in functions, sorted(functions)
     assert top, "no top-level code found"
     assert top[-1][1] == "exec switch_root /newroot /sbin/init", top[-1]
+    assert "info()" in {where for where, _, _ in pid1_commands(text)}, (
+        "the reader does not follow the top level into the functions it calls")
 
 
 def test_pid_1_runs_no_set_e():
-    errexit = [(n, l) for n, l in _top() if re.match(r"\s*set\s+-[A-Za-z]*e", l)]
+    errexit = [(where, call) for where, call in pid1_runs(LIVE_INIT.read_text(), "set")
+               if ERREXIT.match(call)]
     assert errexit == [], (
         f"PID 1 runs `set -e` at {errexit}: any command that fails then ends "
         "PID 1 and the kernel panics")
 
 
 def test_pid_1_execs_only_the_switch_to_the_root():
-    execs = [(n, l.strip()) for n, l in _top() if re.match(r"\s*exec\b", l)]
-    assert [l for _, l in execs] == ["exec switch_root /newroot /sbin/init"], (
+    execs = pid1_runs(LIVE_INIT.read_text(), "exec")
+    assert [call for _, call in execs] == ["exec switch_root /newroot /sbin/init"], (
         f"PID 1 hands itself to another program at {execs}: when that program "
         "ends, PID 1 ends")
 
 
 def test_pid_1_never_exits():
-    exits = [(n, l) for n, l in _top()
-             if re.search(r"(^|[;&|]\s*)exit\b", _unquoted(l).strip())]
+    exits = _exits(LIVE_INIT.read_text())
     assert exits == [], f"PID 1 exits at {exits}: the kernel panics"
 
 
 def test_no_shell_replaces_the_process_that_started_it():
-    exec_shell = [l for l in LIVE_INIT.read_text().splitlines()
-                  if re.match(r"\s*exec\s+(/bin/)?(ba|a|da)?sh\b", l)]
+    exec_shell = [call for call in commands(LIVE_INIT.read_text(), "exec")
+                  if re.match(r"exec\s+(/bin/)?(ba|a|da)?sh\b", call)]
     assert exec_shell == [], f"a recovery shell is exec'd: {exec_shell}"
 
 
@@ -138,18 +109,15 @@ def test_the_recovery_shell_is_a_child_of_pid_1():
 
 
 def test_every_stop_says_what_typing_exit_does():
-    stops = [c for c in _calls(LIVE_INIT.read_text(), "stop_with") if c.strip() != "stop_with() {"]
-    text = LIVE_INIT.read_text()
-    assert stops and len(stops) == len(re.findall(r"\bstop_with \\$", text, re.MULTILINE)), stops
-    for call in stops:
-        assert "type exit" in call or "Typing exit" in call, (
-            "a recovery shell is started without saying how the boot goes on "
-            f"when it ends: {call}")
+    found = stops_that_do_not_say_what_exit_does(LIVE_INIT.read_text())
+    assert found == [], (
+        "a recovery shell is started without saying how the boot goes on "
+        f"when it ends: {found}")
 
 
 def test_the_four_verity_refusals_refuse_and_say_the_medium_is_not_started():
     body = _body("verify_and_mount_squashfs")
-    refusals = [c for c in _calls(body, "refuse")]
+    refusals = commands(body, "refuse")
     assert len(refusals) == 4, refusals
     for needle in ("$VERITY_HASHTREE", "veritysetup open", "did not mount", "no igos.verity.roothash="):
         assert sum(needle in c for c in refusals) == 1, (needle, refusals)
@@ -170,8 +138,8 @@ def test_the_four_verity_refusals_refuse_and_say_the_medium_is_not_started():
         "a command line with no root hash and no dev marker is not a refusal")
 
 
-def _refused_branch():
-    lines = [l for _, l in _top()]
+def _refused_branch(text):
+    lines = [l for _, l in split(text)[1]]
     start = next(i for i, l in enumerate(lines) if l.strip() == 'if [ -s "$STATE.refused" ]; then')
     indent = len(lines[start]) - len(lines[start].lstrip())
     end = next(i for i in range(start + 1, len(lines))
@@ -179,10 +147,18 @@ def _refused_branch():
     return [l.strip() for l in lines[start + 1:end]]
 
 
+def _ways_on_after_a_refusal(text):
+    """The refusal branch's lines that leave its loop or run the steps again:
+    break, continue (with a count it runs the outer loop's steps) or the steps
+    themselves."""
+    return [l for l in _refused_branch(text) if re.search(r"\b(break|continue|boot_live)\b", masked(l))]
+
+
 def test_after_a_refusal_pid_1_never_runs_the_steps_again():
-    branch = _refused_branch()
+    text = LIVE_INIT.read_text()
+    branch = _refused_branch(text)
     assert "while :; do" in branch and "/bin/sh" in branch, branch
-    assert not [l for l in branch if re.search(r"\b(break|boot_live)\b", _unquoted(l))], (
+    assert _ways_on_after_a_refusal(text) == [], (
         f"the refusal's loop can leave or run the steps again: {branch}")
     assert any("The boot stops here" in l for l in branch), branch
 
@@ -227,3 +203,23 @@ def test_the_root_is_checked_before_the_switch_and_the_recovery_applets_are_pack
     for applet in ("run-init", "mountpoint", "rm", "umount"):
         assert applet in applets.group(1).split(), (
             f"the builder does not link {applet} into the image /init runs it from")
+
+
+CHILD = "    ( set -e; boot_live )\n"
+SHAPES = (
+    # (the shape, the check that must find it, the line it is written after, the lines written)
+    ("an exit in a one-line if at the top level", _exits, CHILD,
+     '    if [ "$rc" -eq 99 ]; then exit 1; fi\n'),
+    ("continue 2 in the refusal loop", _ways_on_after_a_refusal, "            /bin/sh\n",
+     "            continue 2\n"),
+    ("a stop after ||", stops_that_do_not_say_what_exit_does, '    step "read the boot mode"\n',
+     '    [ -r /proc/cmdline ] || stop_with "No command line."\n'),
+)
+
+
+@pytest.mark.parametrize("shape, check, after, written", SHAPES, ids=[s[0] for s in SHAPES])
+def test_each_shape_a_reader_once_missed_is_found(shape, check, after, written):
+    text = LIVE_INIT.read_text()
+    assert text.count(after) == 1, f"the case's anchor is not in the script once: {after!r}"
+    assert check(text) == [], "the script itself shows the shape"
+    assert check(text.replace(after, after + written)), f"{shape} is not found"

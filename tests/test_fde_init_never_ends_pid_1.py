@@ -12,128 +12,98 @@ failing command panicked it the same way, and after the passphrase prompts the
 line told the person to open the volume by hand while nothing then continued
 the boot.
 
-WHAT THIS MEASURES. The script's own top level - the code PID 1 runs, outside
-every function body - is read line by line: it runs no `set -e`, no `exit`, and
-no `exec` but the last one, the switch to the root; the unlock steps run in a
-child under `set -e`; the recovery shell is started as a child, never exec'd;
-every stop the steps make says what typing exit does; and the root's init is
-checked (busybox run-init -n) before switch_root empties the initramfs, with
-run-init linked into the image the builder packs. A parser that found no
-function or no top level would make these checks vacuous, so it is checked
-first.
+WHAT THIS MEASURES. The code PID 1's own process runs - the script's top level
+outside every ( ) and $( ), and the bodies of the functions it calls there,
+followed through the functions they call - is read command by command with
+tests/init_pid1_reader.py, the reader this test shares with the live init's: it
+runs no `set -e`, no `exit`, and no `exec` but the last one, the switch to the
+root; the unlock steps run in a child under `set -e`; the recovery shell is
+started as a child, never exec'd; every stop the steps make says what typing
+exit does, and the stops read are as many as the script writes; and the root's
+init is checked (busybox run-init -n) before switch_root empties the initramfs,
+with run-init linked into the image the builder packs. A parser that found no
+function, no top level or no function PID 1 calls would make these checks
+vacuous, so it is checked first; and each shape a reader once missed is fired
+at the checks as a case, a mutation of the real script, so a check that stops
+seeing it fails.
 """
 
 import re
 from pathlib import Path
 
+import pytest
+
+from tests.init_pid1_reader import (ERREXIT, commands, pid1_commands, pid1_runs, split,
+                                    stops_that_do_not_say_what_exit_does)
+
 ROOT = Path(__file__).resolve().parents[1]
 FDE_INIT = ROOT / "installer" / "init" / "fde-init.sh"
 FDE_BUILDER = ROOT / "installer" / "init" / "build-fde-initramfs.sh"
 
-FUNC_OPEN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\(\) \{$")
-FUNC_ONE_LINE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\(\) \{.*\}$")
 
-
-def _split(text):
-    """(functions, top) of a shell script written with column-0 function
-    definitions: functions maps a name to its body lines; top is the list of
-    (line number, line) outside every body, comments and blanks left out."""
-    functions, top, current = {}, [], None
-    for number, line in enumerate(text.splitlines(), 1):
-        if current is not None:
-            if line == "}":
-                current = None
-            else:
-                functions[current].append(line)
-            continue
-        m = FUNC_OPEN.match(line)
-        if m:
-            current = m.group(1)
-            functions[current] = []
-            continue
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#") or FUNC_ONE_LINE.match(line):
-            continue
-        top.append((number, line))
-    assert current is None, f"the body of {current}() never closes"
-    return functions, top
-
-
-def _calls(text, name):
-    """The full text of every call of the function name, continuation lines
-    joined."""
-    joined = re.sub(r"\\\n\s*", " ", text)
-    return [m.group(0) for m in re.finditer(rf"^\s*{name}\b[^\n]*", joined, re.MULTILINE)]
+def _exits(text):
+    return pid1_runs(text, "exit")
 
 
 def test_the_parser_sees_the_functions_and_the_top_level():
-    functions, top = _split(FDE_INIT.read_text())
+    text = FDE_INIT.read_text()
+    functions, top = split(text)
     for name in ("resolve_crypt_dev", "try_tpm2_unlock", "try_fido2_unlock"):
         assert name in functions, sorted(functions)
     assert top, "no top-level code found"
     assert top[-1][1] == "exec switch_root /newroot /sbin/init", top[-1]
+    assert "restore_console()" in {where for where, _, _ in pid1_commands(text)}, (
+        "the reader does not follow the top level into the functions it calls")
 
 
 def test_pid_1_runs_no_set_e():
-    _, top = _split(FDE_INIT.read_text())
-    errexit = [(n, l) for n, l in top if re.match(r"\s*set\s+-[A-Za-z]*e", l)]
+    errexit = [(where, call) for where, call in pid1_runs(FDE_INIT.read_text(), "set")
+               if ERREXIT.match(call)]
     assert errexit == [], (
         f"PID 1 runs `set -e` at {errexit}: any command that fails then ends "
         "PID 1 and the kernel panics")
 
 
 def test_pid_1_execs_only_the_switch_to_the_root():
-    _, top = _split(FDE_INIT.read_text())
-    execs = [(n, l.strip()) for n, l in top if re.match(r"\s*exec\b", l)]
-    assert [l for _, l in execs] == ["exec switch_root /newroot /sbin/init"], (
+    execs = pid1_runs(FDE_INIT.read_text(), "exec")
+    assert [call for _, call in execs] == ["exec switch_root /newroot /sbin/init"], (
         f"PID 1 hands itself to another program at {execs}: when that program "
         "ends, PID 1 ends")
 
 
-def _unquoted(line):
-    """The line with its quoted text taken out: words inside a string are
-    printed, not run."""
-    return re.sub(r"\"(?:[^\"\\]|\\.)*\"|'[^']*'", "''", line)
-
-
 def test_pid_1_never_exits():
-    _, top = _split(FDE_INIT.read_text())
-    exits = [(n, l) for n, l in top
-             if re.search(r"(^|[;&|]\s*)exit\b", _unquoted(l).strip())]
+    exits = _exits(FDE_INIT.read_text())
     assert exits == [], f"PID 1 exits at {exits}: the kernel panics"
 
 
 def test_no_shell_replaces_the_process_that_started_it():
-    exec_shell = [l for l in FDE_INIT.read_text().splitlines()
-                  if re.match(r"\s*exec\s+(/bin/)?(ba|a|da)?sh\b", l)]
+    exec_shell = [call for call in commands(FDE_INIT.read_text(), "exec")
+                  if re.match(r"exec\s+(/bin/)?(ba|a|da)?sh\b", call)]
     assert exec_shell == [], f"a recovery shell is exec'd: {exec_shell}"
 
 
 def test_the_steps_run_in_a_child_under_set_e():
-    _, top = _split(FDE_INIT.read_text())
+    _, top = split(FDE_INIT.read_text())
     assert "( set -e; unlock_and_mount )" in [l.strip() for _, l in top], (
         "PID 1 does not run the unlock steps as a child under set -e, so a "
         "failing command is either fatal to PID 1 or not noticed at all")
 
 
 def test_the_recovery_shell_is_a_child_of_pid_1():
-    _, top = _split(FDE_INIT.read_text())
+    _, top = split(FDE_INIT.read_text())
     assert "/bin/sh" in [l.strip() for _, l in top], (
         "PID 1 starts no recovery shell of its own")
 
 
 def test_every_stop_says_what_typing_exit_does():
-    text = FDE_INIT.read_text()
-    stops = [c for c in _calls(text, "stop_with") if c.strip() != "stop_with() {"]
-    assert len(stops) >= 5, stops
-    for call in stops:
-        assert "type exit" in call or "Typing exit" in call, (
-            "a recovery shell is started without saying how the boot goes on "
-            f"when it ends: {call}")
+    found = stops_that_do_not_say_what_exit_does(FDE_INIT.read_text())
+    assert found == [], (
+        "a recovery shell is started without saying how the boot goes on "
+        f"when it ends: {found}")
 
 
 def test_the_root_is_checked_before_the_switch_and_run_init_is_packed():
-    functions, _ = _split(FDE_INIT.read_text())
+    functions, _ = split(FDE_INIT.read_text())
     body = "\n".join(functions["mount_root"])
     assert "run-init -n /newroot /sbin/init" in body, (
         "switch_root is reached without a dry run: an init it cannot start "
@@ -141,3 +111,26 @@ def test_the_root_is_checked_before_the_switch_and_run_init_is_packed():
     applets = re.search(r'^APPLETS="([^"]*)"', FDE_BUILDER.read_text(), re.MULTILINE)
     assert applets and "run-init" in applets.group(1).split(), (
         "the builder does not link run-init into the image /init runs it from")
+
+
+CHILD = "    ( set -e; unlock_and_mount )\n"
+FIND = '    step "find the encrypted volume"\n'
+SHAPES = (
+    # (the shape, the check that must find it, the line it is written after, the lines written)
+    ("an exit in a one-line if at the top level", _exits, CHILD,
+     '    if [ "$rc" -eq 99 ]; then exit 1; fi\n'),
+    ("an exit in a function PID 1 calls", _exits, "restore_console() {\n",
+     "    [ -e /nonexistent ] || exit 1\n"),
+    ("a stop in a case arm", stops_that_do_not_say_what_exit_does, FIND,
+     '    case "$CRYPT_NAME" in\n        "") stop_with "No name is set." ;;\n    esac\n'),
+    ("a stop after ||", stops_that_do_not_say_what_exit_does, FIND,
+     '    [ -n "$CRYPT_NAME" ] || stop_with "No name is set."\n'),
+)
+
+
+@pytest.mark.parametrize("shape, check, after, written", SHAPES, ids=[s[0] for s in SHAPES])
+def test_each_shape_a_reader_once_missed_is_found(shape, check, after, written):
+    text = FDE_INIT.read_text()
+    assert text.count(after) == 1, f"the case's anchor is not in the script once: {after!r}"
+    assert check(text) == [], "the script itself shows the shape"
+    assert check(text.replace(after, after + written)), f"{shape} is not found"
