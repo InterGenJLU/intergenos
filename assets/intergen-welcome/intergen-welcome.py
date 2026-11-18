@@ -511,6 +511,15 @@ def apply_theme(combo):
     except Exception:
         pass
 
+    # The shell theme is drawn by the user-theme extension, so choosing a
+    # look turns that extension on when it is off.
+    enabled = _enabled_extensions_list()
+    if USER_THEME_EXTENSION not in enabled:
+        set_enabled_extensions(enabled + [USER_THEME_EXTENSION])
+
+
+USER_THEME_EXTENSION = 'user-theme@gnome-shell-extensions.gcampax.github.com'
+
 
 def get_enabled_extensions():
     """Get the current list of enabled extensions."""
@@ -546,10 +555,14 @@ def set_enabled_extensions(uuids):
     """Set the list of enabled extensions, keeping the order it is given in.
 
     Every writer of the list goes through here, so none of them can move
-    intergen-no-overview from the front.
+    intergen-no-overview from the front. A list equal to the machine's own
+    writes nothing.
     """
     settings = Gio.Settings.new('org.gnome.shell')
-    settings.set_strv('enabled-extensions', _ordered_extensions(uuids))
+    wanted = list(uuids)
+    if wanted == list(settings.get_strv('enabled-extensions')):
+        return
+    settings.set_strv('enabled-extensions', _ordered_extensions(wanted))
 
 
 # ---------------------------------------------------------------------------
@@ -1448,6 +1461,10 @@ def build_extensions_page():
 
     enabled = get_enabled_extensions()
     switches = {}
+    # The state each switch was last drawn in from the machine. A switch the
+    # person changed is one that differs from it, and those are the only
+    # extensions this page's Next writes.
+    drawn_state = {}
 
     for category, extensions in EXTENSION_GROUPS.items():
         group = Adw.PreferencesGroup()
@@ -1460,31 +1477,39 @@ def build_extensions_page():
             row.set_subtitle(description)
             row.set_active(uuid in enabled)
             switches[uuid] = row
+            drawn_state[uuid] = uuid in enabled
             group.add(row)
 
-    # Extensions this page shows a toggle for. Everything else that is
-    # currently enabled (the InterGenOS infrastructure extensions — the
-    # intergen AI panel, intergen-no-overview, intergen-firstboot,
-    # pkm-notifier, appindicator — none of which appear on this page) must be
-    # PRESERVED, not wiped by replacing the whole enabled-extensions list with
-    # only this page's picks.
-    managed = {uuid for _cat, _exts in EXTENSION_GROUPS.items()
-               for (uuid, _n, _d) in _exts}
+    def refresh_from_machine(*_args):
+        # Every page is built when the Welcomer starts, and the Layout page
+        # before this one changes the same list, so each time this page is
+        # shown it draws the machine again. A switch the person changed here
+        # and has not applied yet keeps the person's setting.
+        live = get_enabled_extensions()
+        for uuid, row in switches.items():
+            changed = row.get_active() != drawn_state[uuid]
+            drawn_state[uuid] = uuid in live
+            if not changed:
+                row.set_active(drawn_state[uuid])
+
+    box.connect('map', refresh_from_machine)
 
     def collect_extensions():
-        # Base = every currently-enabled extension this page does not manage,
-        # so a user's theme/appearance choices here never disable the AI panel
-        # or the other infra extensions enabled elsewhere. The list keeps the
-        # order the machine has it in: a switch turned off leaves its place,
-        # a switch turned on joins the end.
-        live = _enabled_extensions_list()
-        result = [e for e in live
-                  if e not in managed or switches[e].get_active()]
-        if 'user-theme@gnome-shell-extensions.gcampax.github.com' not in result:
-            result.append('user-theme@gnome-shell-extensions.gcampax.github.com')
+        # The machine's own list, in its order, with only the switches the
+        # person changed on this page applied to it: a switch turned off
+        # leaves its place, a switch turned on joins the end. Everything else
+        # in the list (the InterGenOS infrastructure extensions, the AI panel,
+        # a layout chosen on the Layout page) is left exactly as it is, and
+        # when the person changed nothing the list comes back unchanged.
+        result = _enabled_extensions_list()
         for uuid, row in switches.items():
-            if row.get_active() and uuid not in result:
-                result.append(uuid)
+            on = row.get_active()
+            if on != drawn_state[uuid]:
+                if on and uuid not in result:
+                    result.append(uuid)
+                elif not on and uuid in result:
+                    result.remove(uuid)
+            drawn_state[uuid] = on
         return result
 
     box._collect_extensions = collect_extensions

@@ -498,6 +498,17 @@ OUT["shell"] = UT.get_string("name")
 ''')
         self.assertEqual((out["gtk"], out["shell"]), ("InterGenOS", "InterGenOS"))
 
+    def test_choosing_a_look_turns_the_user_theme_extension_on(self):
+        out = _run('''
+SHELL.set_strv("enabled-extensions",
+               [u for u in enabled() if u != "user-theme@gnome-shell-extensions.gcampax.github.com"])
+page = w.build_appearance_page()
+choose(page, "Orchis Dark")
+OUT["enabled"] = enabled()
+''')
+        self.assertIn("user-theme@gnome-shell-extensions.gcampax.github.com", out["enabled"])
+        self.assertEqual(out["enabled"][0], NO_OVERVIEW)
+
     def test_a_look_that_is_no_row_draws_none_chosen(self):
         out = _run('''
 IFACE.set_string("gtk-theme", "Adwaita")
