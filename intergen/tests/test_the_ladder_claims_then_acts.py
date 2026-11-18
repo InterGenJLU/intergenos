@@ -478,6 +478,11 @@ PHRASINGS = (
     ("install it", "keyword", "follow_up_action", ["direct_answer", "direct_answer", "follow_up_action"], "hello there"),
     ("what is my ip", "ip_answer", "ip", ["direct_answer", "ip"], ""),
     ("what's my ip on that server?", "ip_answer", "ip", ["direct_answer", "ip"], ""),
+    ("how do i take a screenshot", "explain", "explain", ["direct_answer", "explain"], ""),
+    ("how do i fold a paper crane", "llm_freeform", "explain", ["direct_answer", "explain"], ""),
+    ("what can you do", "identity", "identity", ["direct_answer", "explain"], ""),
+    ("take a screenshot", "keyword", "keyword", ["direct_answer"], ""),
+    ("is sshd running on the server", "keyword", "keyword", ["direct_answer"], ""),
 )
 
 
@@ -2625,7 +2630,7 @@ def test_the_ip_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
     _the_ip_entry_is_separated()
     steps = router_mod.LADDER_STEPS
     at = steps.index("_claim_ip")
-    assert steps[at - 1:at + 2] == ("_ladder_explain", "_claim_ip", "_ladder_decomposed")
+    assert steps[at - 1:at + 2] == ("_claim_explain", "_claim_ip", "_ladder_decomposed")
     assert not hasattr(ConversationRouter, "_ladder_ip")
     assert router_mod.LADDER_ACTS.count("ip_answer") == 1
 
@@ -2921,3 +2926,271 @@ def test_the_memory_entry_stands_where_its_step_stood_and_the_old_step_is_gone()
     assert steps[at - 1:at + 2] == ("_claim_identity", "_claim_memory", "_ladder_keyword")
     assert not hasattr(ConversationRouter, "_ladder_memory")
     assert router_mod.LADDER_ACTS.count("memory_operation") == 1
+
+
+# ----------------------------------------------------------------------------- the explain entry
+
+EXPLAIN = "explain"
+A_HOW_TO = "how do i take a screenshot"
+A_TAUGHT_HOW_TO = "how do i install htop"
+AN_UNCOVERED_HOW_TO = "how do i fold a paper crane"
+WHAT_THE_ASSISTANT_DOES = "how do you update the system when i ask you to"
+WHAT_THE_ASSISTANT_IS = "what can you do"
+A_CARRIED_REQUEST = "take a screenshot"
+ASKED_OF_ANOTHER_PLACE = "is sshd running on the server"
+A_COMPOUND_HOW_TO = "how do i update the system and list installed packages"
+A_HOW_TO_WITH_A_FORGET = "forget my name and how do i take a screenshot"
+EXPLAIN_ACTS = ("how_to_answer", "model_explanation", "assistant_template_answer")
+REJECTED = ("trail", ("dispatch", "rejected"))
+DECLINED_ELSEWHERE = ("emit", ("decision", "dispatch_declined"))
+RETRIEVED = ("path_entry", ("retrieval",))
+LADDER_ENTRY = ("path_entry", ("ladder",))                     # the entry a path-stage note leaves on the path
+EXPLAIN_TURNS = [
+    (A_HOW_TO, ("firm", "code", "how_to_answer")),
+    (A_TAUGHT_HOW_TO, ("firm", "code", "how_to_answer")),
+    (AN_UNCOVERED_HOW_TO, ("firm", "model", "model_explanation")),
+    (WHAT_THE_ASSISTANT_DOES, ("firm", "model", "model_explanation")),
+    (WHAT_THE_ASSISTANT_IS, ("firm", "code", "assistant_template_answer")),
+    (NEW_QUESTION, ("none", None, "declined")),
+    (A_CARRIED_REQUEST, ("none", None, "declined")),
+    (ASKED_OF_ANOTHER_PLACE, ("none", None, "declined")),
+    (A_COMPOUND_HOW_TO, ("none", None, "skipped")),
+    (A_HOW_TO_WITH_A_FORGET, ("none", None, "skipped")),
+]
+
+
+def _the_explain_entry_is_separated() -> None:
+    assert "_claim_explain" in _separated() and set(EXPLAIN_ACTS) <= set(router_mod.LADDER_ACTS), \
+        "the tree's explain entry does not claim, or the table lacks its acts"
+
+
+def _timeless(claim):
+    """A claim without the clock: its act and its path-stage note hold the entry's start."""
+    return dataclasses.replace(claim, act=claim.act and claim.act[:1] + claim.act[2:],
+                               why=claim.why and claim.why[:1] + claim.why[2:])
+
+
+def _the_walk_at_explain(h, monkeypatch, written: list, claims: list, after: list) -> None:
+    """The explain entry asked twice where the walk asks it, onto `claims`: (the claim, the claim again, whether
+    nothing was written between the two, how many writes stood before it). Every trail step WRITTEN, onto `written`
+    with the trace writes in the order made (a step held while a question is asked as a reading is not written).
+    And where the walk reaches the next entry, onto `after`: (how many writes stood, the turn's notes, the turn)."""
+    router = h.router
+    real_trail, real_claim, real_next = router._trail_note, router._claim_explain, router._claim_ip
+
+    def trail(stage, what, **why):
+        if router._held_records is None:
+            written.append(("trail", (stage, what), dict(why)))
+        return real_trail(stage, what, **why)
+
+    def state():
+        return _digest(router), len(written), len(h.calls), h.model_calls["n"]
+
+    def asked(turn):
+        before = state()
+        first, second = real_claim(turn), real_claim(turn)
+        claims.append((first, second, before == state(), len(written)))
+        return first
+
+    def next_entry(turn):
+        after.append((len(written), dict(router._conv.turn), turn))
+        return real_next(turn)
+
+    _trace_writes(monkeypatch, written)
+    monkeypatch.setattr(router, "_trail_note", trail)
+    monkeypatch.setattr(router, "_claim_explain", asked)
+    monkeypatch.setattr(router, "_claim_ip", next_entry)
+
+
+@pytest.mark.parametrize("text, shape", EXPLAIN_TURNS, ids=[t[0] for t in EXPLAIN_TURNS])
+def test_the_explain_entry_claims_from_its_readings_and_writes_nothing(h, monkeypatch, text, shape):
+    _the_explain_entry_is_separated()
+    written, claims, after = [], [], []
+    _said_before(h)
+    _the_walk_at_explain(h, monkeypatch, written, claims, after)
+    h.router.route(text, decide_only=True)
+    claim, again, nothing_written, _stood = claims[0]
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.stage, claim.outcome, claim.answerer, (claim.act or claim.why)[0]) == (EXPLAIN,) + shape, claim
+    assert _timeless(again) == _timeless(claim)
+    assert (claim.tool, claim.arguments, claim.gates, claim.decline, claim.after_why) == (None, None, (), None, ())
+    assert bool(claim.why and claim.declining) == (claim.outcome == "none") == (claim.act is None), claim
+    assert all(note[0] in ("trail", "emit", "path_entry", "span") for note in claim.notes), claim.notes
+
+
+def test_what_the_keyword_question_owes_is_written_by_the_walk_where_the_entry_stands(h, monkeypatch):
+    _the_explain_entry_is_separated()
+    written, claims, after = [], [], []
+    _said_before(h)
+    _the_walk_at_explain(h, monkeypatch, written, claims, after)
+    h.router.route(ASKED_OF_ANOTHER_PLACE, decide_only=True)
+    claim, _again, nothing_written, stood = claims[0]
+    reached, notes, _turn = after[0]
+    assert nothing_written, "the entry wrote while it claimed"
+    own = [w for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
+    assert [w[:2] for w in own] == [REJECTED, DECLINED_ELSEWHERE, ("path_stage", (EXPLAIN, "declined"))], own
+    assert own[0][2]["reason"] == own[1][2]["reason"] == "another_place", own
+    assert [n[:2] for n in claim.notes] == [REJECTED, DECLINED_ELSEWHERE, ("span", ("explain_prior", False))], claim.notes
+    assert dict(claim.declining)["note:_last_dispatch_decline_reason"] == "another_place", claim.declining
+    assert notes["_last_dispatch_decline_reason"] == "another_place" and notes["_referent_gap"] == "", notes
+    assert "_held_records" not in notes
+
+
+def test_the_explain_reading_writes_nothing_and_the_kept_helper_writes_what_the_reading_owed(h, monkeypatch):
+    _the_explain_entry_is_separated()
+    router = h.router
+    written, claims, after = [], [], []
+    before = _said_before(h)
+    _the_walk_at_explain(h, monkeypatch, written, claims, after)
+    prior, records, notes, answer = router._explain_reading(ASKED_OF_ANOTHER_PLACE)
+    assert (prior, answer) == (False, None) and [r[:2] for r in records] == [REJECTED, DECLINED_ELSEWHERE], records
+    assert dict(notes) == {"_last_dispatch_decline_reason": "another_place", "_referent_gap": ""}, notes
+    assert _digest(router) == before and written == []
+    assert router._try_explain(ASKED_OF_ANOTHER_PLACE) == (None, False)
+    assert [w[:2] for w in written] == [REJECTED, DECLINED_ELSEWHERE], written
+    assert (router._last_dispatch_decline_reason, router._referent_gap) == ("another_place", "")
+    assert router._held_records is None
+
+
+def test_a_question_asked_as_a_reading_that_removes_a_note_is_refused_and_the_notes_stand(h):
+    router = h.router
+    _said_before(h)
+    router._referent_gap = "package"
+    before = _digest(router)
+
+    def removes():
+        del router._referent_gap
+
+    with pytest.raises(RuntimeError, match="removed the turn's notes"):
+        router._asked_as_a_reading(removes)
+    assert _digest(router) == before and router._referent_gap == "package" and router._held_records is None
+
+
+@pytest.mark.parametrize("text, kind, renderer", [
+    (A_HOW_TO, "entry", "howto_corpus"), (A_TAUGHT_HOW_TO, "taught", "package_action_teach"),
+], ids=["a curated entry", "a taught package action"])
+def test_the_how_to_act_delivers_the_answer_then_notes_the_winner_and_the_stage(h, monkeypatch, text, kind, renderer):
+    _the_explain_entry_is_separated()
+    written, claims, after = [], [], []
+    _said_before(h)
+    _the_walk_at_explain(h, monkeypatch, written, claims, after)
+    result = h.router.route(text, decide_only=True)
+    (claim, _again, nothing_written, stood), = claims
+    assert nothing_written and after == [], "the entry wrote while it claimed, or the walk went on"
+    assert claim.act[4][0] == kind and claim.act[2] is True and claim.act[3] == (), claim.act
+    assert (result.source, result.handled, result.answer_linkage.renderer) == (EXPLAIN, True, renderer), result
+    own = [w[:2] for w in written[stood:]]
+    assert own[0] == RETRIEVED and own.count(RETRIEVED) == 1, own    # the claim's note, written by the walk first
+    marks = [own.index(mark) for mark in (RETRIEVED, ("emit", ("decision", "history_write")),
+                                          ("trail", (EXPLAIN, "won")), ("path_stage", (EXPLAIN, "matched")))]
+    assert marks == sorted(marks), own
+
+
+@pytest.mark.parametrize("text, won, first_field", [
+    (AN_UNCOVERED_HOW_TO, {"explain_prior": True}, "pattern"),
+    (WHAT_THE_ASSISTANT_DOES, {"assistant_actor": True}, "reason"),
+], ids=["an instruction the corpus does not cover", "what the assistant itself does"])
+def test_the_model_explanation_act_notes_the_stage_then_asks_the_model_once_and_notes_the_winner(
+        h, monkeypatch, text, won, first_field):
+    _the_explain_entry_is_separated()
+    notes: list = []
+    written, claims, after = [], [], []
+    _said_before(h)
+    _path_notes(monkeypatch, notes)
+    _the_walk_at_explain(h, monkeypatch, written, claims, after)
+    asked = h.model_calls["n"]
+    result = h.router.route(text, decide_only=False)
+    (claim, _again, nothing_written, stood), = claims
+    assert nothing_written and after == [], "the entry wrote while it claimed, or the walk went on"
+    assert (result.source, result.handled) == ("llm_freeform", True) and h.calls == [], result
+    assert h.model_calls["n"] == asked + 1
+    own = written[stood:]
+    assert [w[:2] for w in own].index(("path_stage", (EXPLAIN, "matched"))) < own.index(
+        ("trail", ("llm_freeform", "won"), won)), own
+    (note,) = [n for n in notes if n[0] == EXPLAIN]
+    fields = [field for field in note[2] if field[0] != "dur_ms"]
+    assert note[1] == "matched" and fields[0][0] == first_field and fields[-1] == ("answered_by", "llm_freeform"), note
+
+
+def test_a_streamed_model_explanation_is_decided_by_the_act_before_any_winner_is_noted(h, monkeypatch):
+    _the_explain_entry_is_separated()
+    written, claims, after = [], [], []
+    _said_before(h)
+    _the_walk_at_explain(h, monkeypatch, written, claims, after)
+    result = h.router.route(AN_UNCOVERED_HOW_TO, decide_only=True)
+    (_claim, _again, nothing_written, stood), = claims
+    own = [w[:2] for w in written[stood:]]
+    assert nothing_written and result.source == "llm_freeform", result
+    noted, decided = own.index(("path_stage", (EXPLAIN, "matched"))), own.index(("emit", ("route", "decided")))
+    assert noted < decided and ("trail", ("llm_freeform", "won")) not in own[:decided], own
+
+
+def test_the_template_act_notes_the_entry_skipped_then_the_identity_winner_and_answers(h, monkeypatch):
+    _the_explain_entry_is_separated()
+    written, claims, after = [], [], []
+    _said_before(h)
+    _the_walk_at_explain(h, monkeypatch, written, claims, after)
+    result = h.router.route(WHAT_THE_ASSISTANT_IS, decide_only=True)
+    (claim, _again, nothing_written, stood), = claims
+    assert nothing_written and after == [], "the entry wrote while it claimed, or the walk went on"
+    own = [w[:2] for w in written[stood:] if w[:2] != LADDER_ENTRY]
+    assert own[:3] == [("path_stage", (EXPLAIN, "skipped")), ("trail", ("identity", "won")),
+                       ("path_stage", ("identity", "matched"))], own
+    assert (result.source, result.handled, result.text) == ("identity", True, claim.act[3]) and h.calls == []
+    assert result.answer_linkage.renderer == "self_awareness_template"
+
+
+def test_the_entrys_shared_readings_reach_the_turn_where_it_does_not_claim(h, monkeypatch):
+    _the_explain_entry_is_separated()
+    written, claims, after = [], [], []
+    _said_before(h)
+    _the_walk_at_explain(h, monkeypatch, written, claims, after)
+    h.router.route(A_COMPOUND_HOW_TO, decide_only=True)
+    claim, _again, nothing_written, _stood = claims[0]
+    _reached, _notes, turn = after[0]
+    changes = dict(claim.declining)
+    assert nothing_written, "the entry wrote while it claimed"
+    assert list(changes) == ["turn:instructional_compound", "turn:decomposition", "turn:explain_prior"], claim.declining
+    assert (turn.instructional_compound, turn.explain_prior) == (True, False)
+    assert turn.decomposition is changes["turn:decomposition"]
+    assert turn.decomposition.sub_queries[1].startswith("how do I "), turn.decomposition.sub_queries
+
+
+def _writers_reached(entry: str) -> list[str]:
+    """By the syntax tree: every write the router's method `entry` can reach through its own methods (self.NAME
+    calls; a call through another object is not followed): a field of the router or of the conversation stored or
+    deleted, or a record written on the glass trace. A question handed to _asked_as_a_reading is not followed."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(ConversationRouter)))
+    methods = {f.name: f for f in tree.body[0].body if isinstance(f, ast.FunctionDef)}
+    reached, queue, writers = {entry}, [entry], set()
+    while queue:
+        name = queue.pop()
+        for node in ast.walk(methods[name]):
+            if isinstance(node, ast.Attribute) and isinstance(node.ctx, (ast.Store, ast.Del)) \
+                    and ast.unparse(node.value) in ("self", "self._conv", "conv"):
+                writers.add(f"{name} stores {ast.unparse(node)}")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                    and isinstance(node.func.value, ast.Name):
+                owner, called = node.func.value.id, node.func.attr
+                if owner == "glass" and called in ("emit", "path_entry", "path_stage", "path_why"):
+                    writers.add(f"{name} calls glass.{called}")
+                if owner == "self" and called in methods and called not in reached \
+                        and called != "_asked_as_a_reading":
+                    reached.add(called)
+                    queue.append(called)
+    return sorted(writers)
+
+
+def test_the_explain_entry_reaches_no_writer_but_through_a_question_asked_as_a_reading():
+    _the_explain_entry_is_separated()
+    assert _writers_reached("_claim_explain") == []
+    assert _writers_reached("_keyword_stage_carries") != []         # the reach finds the question's own writers
+
+
+def test_the_explain_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
+    _the_explain_entry_is_separated()
+    steps = router_mod.LADDER_STEPS
+    at = steps.index("_claim_explain")
+    assert steps[at - 1:at + 2] == ("_claim_explicit_web_search", "_claim_explain", "_claim_ip")
+    assert not hasattr(ConversationRouter, "_ladder_explain")
+    assert [router_mod.LADDER_ACTS.count(kind) for kind in EXPLAIN_ACTS] == [1, 1, 1]
