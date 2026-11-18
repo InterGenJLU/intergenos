@@ -1,4 +1,4 @@
-Subject: [PATCH] bound the Nikon profile copies, the EOS focus text and event slots, the storage texts, the folder path, the partial read, the CHDK shutter text and the translated setting texts, and keep an array whose growth fails
+Subject: [PATCH] bound the Nikon profile copies, the EOS focus text and event slots, the storage texts, the folder path, the partial read, the CHDK shutter text, the translated setting texts and the reads of ten more reply parsers, and keep an array whose growth fails
 
 - ptp_nikon_getwifiprofilelist (camlibs/ptp2/ptp.c) copied a device-stated
   length into the 17-byte profile name and the 33-byte ESSID, bounded only
@@ -60,14 +60,74 @@ Subject: [PATCH] bound the Nikon profile copies, the EOS focus text and event sl
   back; the other translations are passed to the widget whole instead
   of being copied, and the remaining translated writes into those
   buffers are bounded by their size.
+- ptp_sigma_fp_parse_ifdlist (camlibs/ptp2/ptp.c) tested its entry count
+  by a sum that wraps in 32 bits, read the count from a reply of 5 to 7
+  bytes, and logged an ASCII entry by %s at a device-stated offset with no
+  test against the reply. The count is now tested against the room without
+  the wrap, a reply shorter than its count field is refused, and each
+  ASCII entry is logged bounded by the reply.
+- ptp_sigma_fp_getpictfileinfo2 (camlibs/ptp2/ptp.c) copied 9 bytes of the
+  path and of the name from a device-stated offset tested only against the
+  reply's end; each copy is now bounded by the bytes left in the reply.
+- ptp_panasonic_9414_0d800012 (camlibs/ptp2/ptp.c) tested its entries
+  against the blob without the blob's own 4 header bytes, so the last
+  entry was read up to 4 bytes past the reply; the test now counts them.
+- ptp_panasonic_getdevicepropertydesc (camlibs/ptp2/ptp.c) stepped through
+  the reply by a device-stated length that can wrap to the same offset,
+  tested its header and list offsets in 32 bits while its reads used them
+  unwrapped, read the property code and the value count up to 4 bytes past
+  the reply, did not test its allocation, and kept the reply on every
+  error. Each step now advances, the offsets are tested in 64 bits, every
+  read is inside the reply, the allocation is tested, and the reply is
+  freed on every error.
+- ptp_chdk_read_script_msg (camlibs/ptp2/ptp.c) copied the length the
+  response states from a reply whose length it did not ask for, into an
+  allocation it did not test. It now copies the bytes received, at most
+  the stated length, into a tested allocation zero-filled to at least the
+  4 bytes an integer message is read as.
+- ptp_fuji_getdeviceinfo (camlibs/ptp2/ptp.c) read each entry's length
+  with no test against the reply and handed it to ptp_unpack_DPD, which
+  reads from the reply's start up to that length. The length field is now
+  read only inside the reply, and a length past the reply ends the list.
+- ptp_object_want (camlibs/ptp2/ptp.c) read the file name, the two dates
+  and the keywords of a property list as text whatever the property's data
+  type, so a numeric value was read as an address. Each is now read only
+  when the property is a string.
+- ptp_unpack_EOS_events (camlibs/ptp2/ptp-pack.c) copied an object's name
+  by strdup, which reads past the record and the reply when the device
+  sends no terminator; each name is now copied bounded by its record. An
+  OLCInfoChanged entry cut short by its record was still decoded at its
+  table size, reading up to 9 bytes past the record; a cut entry now ends
+  the record.
+- ptp_pack_DPV (camlibs/ptp2/ptp-pack.c) computed an array's packed size
+  in 32 bits, which truncates for 2^29 elements or more, then wrote every
+  element; it did not test its allocations. An array whose size does not
+  fit is now not packed, and a failed allocation returns no value instead
+  of being written through.
+- Three XML transfers in camlibs/ptp2/olympus-wrap.c (olympus_xml_transfer
+  twice, ums_wrap2_event_check) copied the object's stated size from
+  object data fetched without its length; each now copies the bytes
+  received, at most the stated size, into a tested allocation.
+- Two capture paths of camera_wait_for_event (camlibs/ptp2/library.c)
+  wrote "capt_" and the device's file name into the 128-byte name of
+  CameraFilePath by sprintf, running on into its folder; the name is now
+  copied bounded by the field, cut only where a character starts.
+  mtp_get_playlist_string passed the format as the destination of its
+  sprintf, writing into a string literal with a format read from
+  uninitialized memory; each line is now written into the room allocated
+  for it.
+- _parse_Sony_ISO (camlibs/ptp2/config.c) tested sscanf's result for 0,
+  but an empty or all-space value returns EOF and left the parsed length
+  unset; any result but one converted number is now read as the Auto text.
 ---
- camlibs/ptp2/array.h    |  5 +-
- camlibs/ptp2/chdk.c     |  4 +-
- camlibs/ptp2/config.c   | 78 +++++++++++++-----------
- camlibs/ptp2/library.c  | 65 +++++++++++++++++---
- camlibs/ptp2/ptp-pack.c | 14 ++++-
- camlibs/ptp2/ptp.c      | 16 +++--
- 6 files changed, 123 insertions(+), 59 deletions(-)
+ camlibs/ptp2/array.h        |  5 +-
+ camlibs/ptp2/chdk.c         |  4 +-
+ camlibs/ptp2/config.c       | 80 +++++++++--------
+ camlibs/ptp2/library.c      | 76 +++++++++++++---
+ camlibs/ptp2/olympus-wrap.c | 44 ++++++---
+ camlibs/ptp2/ptp-pack.c     | 71 +++++++++++++--
+ camlibs/ptp2/ptp.c          | 93 +++++++++++++-------
+ 7 files changed, 268 insertions(+), 105 deletions(-)
 
 diff --git a/camlibs/ptp2/array.h b/camlibs/ptp2/array.h
 index 5ef4e0e2f..de59dcfee 100644
@@ -104,7 +164,7 @@ index 22da12a37..31b8d6633 100644
  	return GP_OK;
  }
 diff --git a/camlibs/ptp2/config.c b/camlibs/ptp2/config.c
-index 94c499530..702979368 100644
+index 94c499530..bfa875c40 100644
 --- a/camlibs/ptp2/config.c
 +++ b/camlibs/ptp2/config.c
 @@ -3031,13 +3031,14 @@ _get_Olympus_ISO(CONFIG_GET_ARGS) {
@@ -126,7 +186,7 @@ index 94c499530..702979368 100644
  	}
  	return GP_OK;
  }
-@@ -3341,25 +3342,25 @@ _put_Fuji_Bulb(CONFIG_PUT_ARGS)
+@@ -3341,32 +3342,32 @@ _put_Fuji_Bulb(CONFIG_PUT_ARGS)
  #define SONY_ISO_MASK 0x00ffffffU
  #define SONY_ISO_NR_SHIFT 24
  
@@ -167,6 +227,14 @@ index 94c499530..702979368 100644
  }
  
  static int _parse_Sony_ISO(const char *buf, uint32_t *raw_iso) {
+ 	const char *s;
+ 	int len;
+ 
+-	if (sscanf(buf, "%d%n", raw_iso, &len) == 0) {
++	if (sscanf(buf, "%d%n", raw_iso, &len) != 1) {
+ 		s = _("Auto ISO");
+ 		len = strlen(s);
+ 
 @@ -3412,7 +3413,7 @@ static int _parse_Sony_ISO(const char *buf, uint32_t *raw_iso) {
  static int
  _get_Sony_ISO(CONFIG_GET_ARGS) {
@@ -300,7 +368,7 @@ index 94c499530..702979368 100644
  	}
  	return GP_OK;
 diff --git a/camlibs/ptp2/library.c b/camlibs/ptp2/library.c
-index 7bf2391ab..c1c21dee9 100644
+index 7bf2391ab..f2f758176 100644
 --- a/camlibs/ptp2/library.c
 +++ b/camlibs/ptp2/library.c
 @@ -3396,22 +3396,60 @@ camera_about (Camera *camera, CameraText *text, GPContext *context)
@@ -380,7 +448,38 @@ index 7bf2391ab..c1c21dee9 100644
  	/* re-fetch invalidated ob cache pointer */
  	CR (ptp_find_object_in_cache (&camera->pl->params, handle, ob));
  	return GP_OK;
-@@ -8685,6 +8723,7 @@ read_file_func (CameraFilesystem *fs, const char *folder, const char *filename,
+@@ -7115,14 +7153,16 @@ downloadnow:
+ 				if (oi.ObjectFormat != PTP_OFC_EXIF_JPEG) {
+ 					GP_LOG_D ("raw? ofc is 0x%04x, name is %s", oi.ObjectFormat,oi.Filename);
+ 					if (oi.Filename && strlen(oi.Filename) > 4) {
+-						sprintf (path->name, "capt_%s", oi.Filename);  // capt prefix is mandatory when deleting file
++						strcpy (path->name, "capt_");
++						copy_text_bounded (path->name + 5, sizeof(path->name) - 5, oi.Filename);  // capt prefix is mandatory when deleting file
+ 					} else {
+ 						sprintf (path->name, "capt%04d.arw", params->capcnt++);
+ 					}
+ 					gp_file_set_mime_type (file, "image/x-sony-arw"); /* FIXME */
+ 				} else {
+ 					if (oi.Filename && strlen(oi.Filename) > 4) {
+-						sprintf (path->name, "capt_%s", oi.Filename);  // capt prefix is mandatory when deleting file
++						strcpy (path->name, "capt_");
++						copy_text_bounded (path->name + 5, sizeof(path->name) - 5, oi.Filename);  // capt prefix is mandatory when deleting file
+ 					} else {
+ 						sprintf (path->name, "capt%04d.jpg", params->capcnt++);
+ 					}
+@@ -8494,8 +8534,9 @@ mtp_get_playlist_string(
+ 		CameraFilePath path;
+ 		find_object_path(camera, &ob, &path);
+ 
+-		C_MEM (content = realloc (content, contentlen + strlen(path.folder) + 1 + strlen(path.name) + 1 + 1));
+-		int len = sprintf("%s/%s\n", content + contentlen, path.folder, path.name);
++		size_t need = strlen(path.folder) + 1 + strlen(path.name) + 1 + 1;
++		C_MEM (content = realloc (content, contentlen + need));
++		int len = snprintf(content + contentlen, need, "%s/%s\n", path.folder, path.name);
+ 		if (len < 0)
+ 			return GP_ERROR;
+ 		contentlen += len;
+@@ -8685,6 +8726,7 @@ read_file_func (CameraFilesystem *fs, const char *folder, const char *filename,
  	case GP_FILE_TYPE_NORMAL: {
  		uint16_t	ret;
  		unsigned char	*xdata;
@@ -388,7 +487,7 @@ index 7bf2391ab..c1c21dee9 100644
  
  		/* We do not allow downloading unknown type files as in most
  		cases they are special file (like firmware or control) which
-@@ -8719,13 +8758,19 @@ read_file_func (CameraFilesystem *fs, const char *folder, const char *filename,
+@@ -8719,13 +8761,19 @@ read_file_func (CameraFilesystem *fs, const char *folder, const char *filename,
  		if ((params->deviceinfo.VendorExtensionID == PTP_VENDOR_MTP) &&
  			ptp_operation_issupported(params, PTP_OC_ANDROID_GetPartialObject64)
  		) {
@@ -410,7 +509,7 @@ index 7bf2391ab..c1c21dee9 100644
  		*size64 = size32;
  		memcpy (buf, xdata, size32);
  		free (xdata);
-@@ -9436,11 +9481,11 @@ storage_info_func (CameraFilesystem *fs,
+@@ -9436,11 +9484,11 @@ storage_info_func (CameraFilesystem *fs,
  
  		if (si.VolumeLabel && strlen(si.VolumeLabel)) {
  			sif->fields |= GP_STORAGEINFO_LABEL;
@@ -424,11 +523,253 @@ index 7bf2391ab..c1c21dee9 100644
  		}
  		sif->fields |= GP_STORAGEINFO_STORAGETYPE;
  		switch (si.StorageType) {
+diff --git a/camlibs/ptp2/olympus-wrap.c b/camlibs/ptp2/olympus-wrap.c
+index f4c0706e6..3f5cc435a 100644
+--- a/camlibs/ptp2/olympus-wrap.c
++++ b/camlibs/ptp2/olympus-wrap.c
+@@ -400,6 +400,7 @@ olympus_xml_transfer (PTPParams *params,
+ 	int		res;
+ 	PTPObjectInfo	oi;
+ 	unsigned char	*resxml, *oidata = NULL;
++	unsigned int	resxmlsize = 0;
+ 	uint32_t	size, newhandle;
+ 	uint16_t	ret;
+ 	PTPParams	*outerparams = params->outer_params;
+@@ -431,12 +432,18 @@ olympus_xml_transfer (PTPParams *params,
+ 				return ret;
+ 	eventhandler:
+ 			GP_LOG_D ("event xml transfer: got new file: %s", oi.Filename);
+-			ret = ptp_getobject (outerparams, newhandle, (unsigned char**)&resxml);
++			ret = ptp_getobject_with_size (outerparams, newhandle, (unsigned char**)&resxml, &resxmlsize);
+ 			if (ret != PTP_RC_OK)
+ 				return ret;
+-			evxml = malloc (oi.ObjectSize + 1);
+-			memcpy (evxml, resxml, oi.ObjectSize);
+-			evxml[oi.ObjectSize] = 0x00;
++			if (resxmlsize > oi.ObjectSize)
++				resxmlsize = oi.ObjectSize;
++			evxml = malloc (resxmlsize + 1);
++			if (!evxml) {
++				free (resxml);
++				return PTP_RC_GeneralError;
++			}
++			memcpy (evxml, resxml, resxmlsize);
++			evxml[resxmlsize] = 0x00;
+ 
+ 			GP_LOG_D ("file content: %s", evxml);
+ 
+@@ -522,12 +529,18 @@ redo:
+ 			GP_LOG_E ("FIXME: regular xml transfer: got new file: %s", oi.Filename);
+ 			goto eventhandler;
+ 		}
+-		ret = ptp_getobject (outerparams, newhandle, (unsigned char**)&resxml);
++		ret = ptp_getobject_with_size (outerparams, newhandle, (unsigned char**)&resxml, &resxmlsize);
+ 		if (ret != PTP_RC_OK)
+ 			return ret;
+-		*inxml = malloc (oi.ObjectSize + 1);
+-		memcpy (*inxml, resxml, oi.ObjectSize);
+-		(*inxml)[oi.ObjectSize] = 0x00;
++		if (resxmlsize > oi.ObjectSize)
++			resxmlsize = oi.ObjectSize;
++		*inxml = malloc (resxmlsize + 1);
++		if (!*inxml) {
++			free (resxml);
++			return PTP_RC_GeneralError;
++		}
++		memcpy (*inxml, resxml, resxmlsize);
++		(*inxml)[resxmlsize] = 0x00;
+ 
+ 		GP_LOG_D ("file content: %s", *inxml);
+ 		/* parse it */
+@@ -1212,6 +1225,7 @@ ums_wrap2_event_check (PTPParams* params, PTPContainer* req)
+ 	int		res;
+ 	PTPObjectInfo	oi;
+ 	unsigned char	*resxml, *oidata = NULL;
++	unsigned int	resxmlsize = 0;
+ 	uint32_t	size, newhandle;
+ 	uint16_t	ret;
+ 	PTPParams	*outerparams = params->outer_params;
+@@ -1249,12 +1263,18 @@ ums_wrap2_event_check (PTPParams* params, PTPContainer* req)
+ 			memcpy (req, &ptp2, sizeof(ptp2));
+ 			return PTP_RC_OK;
+ 		}
+-		ret = ptp_getobject (outerparams, newhandle, (unsigned char**)&resxml);
++		ret = ptp_getobject_with_size (outerparams, newhandle, (unsigned char**)&resxml, &resxmlsize);
+ 		if (ret != PTP_RC_OK)
+ 			return ret;
+-		evxml = malloc (oi.ObjectSize + 1);
+-		memcpy (evxml, resxml, oi.ObjectSize);
+-		evxml[oi.ObjectSize] = 0x00;
++		if (resxmlsize > oi.ObjectSize)
++			resxmlsize = oi.ObjectSize;
++		evxml = malloc (resxmlsize + 1);
++		if (!evxml) {
++			free (resxml);
++			return PTP_RC_GeneralError;
++		}
++		memcpy (evxml, resxml, resxmlsize);
++		evxml[resxmlsize] = 0x00;
+ 
+ 		GP_LOG_D ("file content: %s", evxml);
+ 
 diff --git a/camlibs/ptp2/ptp-pack.c b/camlibs/ptp2/ptp-pack.c
-index 6eeacf111..7c1ff375c 100644
+index 6eeacf111..300edc106 100644
 --- a/camlibs/ptp2/ptp-pack.c
 +++ b/camlibs/ptp2/ptp-pack.c
-@@ -1697,8 +1697,8 @@ ptp_unpack_EOS_FocusInfoEx (PTPParams* params, const unsigned char** data, uint3
+@@ -1091,95 +1091,143 @@ ptp_pack_DPV (PTPParams *params, PTPPropValue* value, unsigned char** dpvptr, ui
+ 	case PTP_DTC_INT8:
+ 		size=sizeof(int8_t);
+ 		dpv=malloc(size);
++		if (!dpv)
++			break;
+ 		htod8a(dpv,value->i8);
+ 		break;
+ 	case PTP_DTC_UINT8:
+ 		size=sizeof(uint8_t);
+ 		dpv=malloc(size);
++		if (!dpv)
++			break;
+ 		htod8a(dpv,value->u8);
+ 		break;
+ 	case PTP_DTC_INT16:
+ 		size=sizeof(int16_t);
+ 		dpv=malloc(size);
++		if (!dpv)
++			break;
+ 		htod16a(dpv,value->i16);
+ 		break;
+ 	case PTP_DTC_UINT16:
+ 		size=sizeof(uint16_t);
+ 		dpv=malloc(size);
++		if (!dpv)
++			break;
+ 		htod16a(dpv,value->u16);
+ 		break;
+ 	case PTP_DTC_INT32:
+ 		size=sizeof(int32_t);
+ 		dpv=malloc(size);
++		if (!dpv)
++			break;
+ 		htod32a(dpv,value->i32);
+ 		break;
+ 	case PTP_DTC_UINT32:
+ 		size=sizeof(uint32_t);
+ 		dpv=malloc(size);
++		if (!dpv)
++			break;
+ 		htod32a(dpv,value->u32);
+ 		break;
+ 	case PTP_DTC_INT64:
+ 		size=sizeof(int64_t);
+ 		dpv=malloc(size);
++		if (!dpv)
++			break;
+ 		htod64a(dpv,value->i64);
+ 		break;
+ 	case PTP_DTC_UINT64:
+ 		size=sizeof(uint64_t);
+ 		dpv=malloc(size);
++		if (!dpv)
++			break;
+ 		htod64a(dpv,value->u64);
+ 		break;
+ 	case PTP_DTC_AUINT8:
++		if (value->a.count > (UINT32_MAX - sizeof(uint32_t)) / sizeof(uint8_t))
++			break;
+ 		size=sizeof(uint32_t)+value->a.count*sizeof(uint8_t);
+ 		dpv=malloc(size);
++		if (!dpv)
++			break;
+ 		htod32a(dpv,value->a.count);
+ 		for (i=0;i<value->a.count;i++)
+ 			htod8a(&dpv[sizeof(uint32_t)+i*sizeof(uint8_t)],value->a.v[i].u8);
+ 		break;
+ 	case PTP_DTC_AINT8:
++		if (value->a.count > (UINT32_MAX - sizeof(uint32_t)) / sizeof(int8_t))
++			break;
+ 		size=sizeof(uint32_t)+value->a.count*sizeof(int8_t);
+ 		dpv=malloc(size);
++		if (!dpv)
++			break;
+ 		htod32a(dpv,value->a.count);
+ 		for (i=0;i<value->a.count;i++)
+ 			htod8a(&dpv[sizeof(uint32_t)+i*sizeof(int8_t)],value->a.v[i].i8);
+ 		break;
+ 	case PTP_DTC_AUINT16:
++		if (value->a.count > (UINT32_MAX - sizeof(uint32_t)) / sizeof(uint16_t))
++			break;
+ 		size=sizeof(uint32_t)+value->a.count*sizeof(uint16_t);
+ 		dpv=malloc(size);
++		if (!dpv)
++			break;
+ 		htod32a(dpv,value->a.count);
+ 		for (i=0;i<value->a.count;i++)
+ 			htod16a(&dpv[sizeof(uint32_t)+i*sizeof(uint16_t)],value->a.v[i].u16);
+ 		break;
+ 	case PTP_DTC_AINT16:
++		if (value->a.count > (UINT32_MAX - sizeof(uint32_t)) / sizeof(int16_t))
++			break;
+ 		size=sizeof(uint32_t)+value->a.count*sizeof(int16_t);
+ 		dpv=malloc(size);
++		if (!dpv)
++			break;
+ 		htod32a(dpv,value->a.count);
+ 		for (i=0;i<value->a.count;i++)
+ 			htod16a(&dpv[sizeof(uint32_t)+i*sizeof(int16_t)],value->a.v[i].i16);
+ 		break;
+ 	case PTP_DTC_AUINT32:
++		if (value->a.count > (UINT32_MAX - sizeof(uint32_t)) / sizeof(uint32_t))
++			break;
+ 		size=sizeof(uint32_t)+value->a.count*sizeof(uint32_t);
+ 		dpv=malloc(size);
++		if (!dpv)
++			break;
+ 		htod32a(dpv,value->a.count);
+ 		for (i=0;i<value->a.count;i++)
+ 			htod32a(&dpv[sizeof(uint32_t)+i*sizeof(uint32_t)],value->a.v[i].u32);
+ 		break;
+ 	case PTP_DTC_AINT32:
++		if (value->a.count > (UINT32_MAX - sizeof(uint32_t)) / sizeof(int32_t))
++			break;
+ 		size=sizeof(uint32_t)+value->a.count*sizeof(int32_t);
+ 		dpv=malloc(size);
++		if (!dpv)
++			break;
+ 		htod32a(dpv,value->a.count);
+ 		for (i=0;i<value->a.count;i++)
+ 			htod32a(&dpv[sizeof(uint32_t)+i*sizeof(int32_t)],value->a.v[i].i32);
+ 		break;
+ 	case PTP_DTC_AUINT64:
++		if (value->a.count > (UINT32_MAX - sizeof(uint32_t)) / sizeof(uint64_t))
++			break;
+ 		size=sizeof(uint32_t)+value->a.count*sizeof(uint64_t);
+ 		dpv=malloc(size);
++		if (!dpv)
++			break;
+ 		htod32a(dpv,value->a.count);
+ 		for (i=0;i<value->a.count;i++)
+ 			htod64a(&dpv[sizeof(uint32_t)+i*sizeof(uint64_t)],value->a.v[i].u64);
+ 		break;
+ 	case PTP_DTC_AINT64:
++		if (value->a.count > (UINT32_MAX - sizeof(uint32_t)) / sizeof(int64_t))
++			break;
+ 		size=sizeof(uint32_t)+value->a.count*sizeof(int64_t);
+ 		dpv=malloc(size);
++		if (!dpv)
++			break;
+ 		htod32a(dpv,value->a.count);
+ 		for (i=0;i<value->a.count;i++)
+ 			htod64a(&dpv[sizeof(uint32_t)+i*sizeof(int64_t)],value->a.v[i].i64);
+@@ -1190,6 +1238,8 @@ ptp_pack_DPV (PTPParams *params, PTPPropValue* value, unsigned char** dpvptr, ui
+ 		break;
+ 	}
+ 	}
++	if (!dpv)
++		size = 0;
+ 	*dpvptr=dpv;
+ 	return size;
+ }
+@@ -1697,8 +1747,8 @@ ptp_unpack_EOS_FocusInfoEx (PTPParams* params, const unsigned char** data, uint3
  	ptp_debug_data(params, *data, datasize);
  #endif
  
@@ -439,7 +780,7 @@ index 6eeacf111..7c1ff375c 100644
  	str = (char*)malloc( maxlen );
  	if (!str)
  		return NULL;
-@@ -1715,7 +1715,7 @@ ptp_unpack_EOS_FocusInfoEx (PTPParams* params, const unsigned char** data, uint3
+@@ -1715,7 +1765,7 @@ ptp_unpack_EOS_FocusInfoEx (PTPParams* params, const unsigned char** data, uint3
  		int16_t h = dtoh16a((*data) + focus_points_in_struct*0 + 20 + 2*i);
  
  		int n = snprintf(p, maxlen - (p - str), "{%d,%d,%d,%d},", x, y, w, h);
@@ -448,7 +789,7 @@ index 6eeacf111..7c1ff375c 100644
  			ptp_error(params, "snprintf buffer overflow in %s", __func__);
  			break;
  		}
-@@ -1923,6 +1923,10 @@ ptp_unpack_EOS_events (PTPParams *params, const unsigned char* data, unsigned in
+@@ -1923,6 +1973,10 @@ ptp_unpack_EOS_events (PTPParams *params, const unsigned char* data, unsigned in
  			break;
  		}
  
@@ -459,7 +800,34 @@ index 6eeacf111..7c1ff375c 100644
  		snprintf(prefix, sizeof(prefix), "event %3d:%04x:", i, ec);
  		#define INDENT "                "
  
-@@ -2462,6 +2466,10 @@ static unsigned int olcsizes[0x15][13] = {
+@@ -1949,7 +2003,7 @@ ptp_unpack_EOS_events (PTPParams *params, const unsigned char* data, unsigned in
+ 			e[i].u.object.ParentObject  = dtoh32a(curdata + PTP_cee_OA_Parent);
+ 			e[i].u.object.ObjectFormat  = dtoh16a(curdata + PTP_cee_OA_OFC);
+ 			e[i].u.object.ObjectSize    = dtoh32a(curdata + PTP_cee_OA_Size);
+-			e[i].u.object.Filename      = strdup(((char*)curdata + PTP_cee_OA_Name));
++			e[i].u.object.Filename      = strndup(((char*)curdata + PTP_cee_OA_Name), size - PTP_cee_OA_Name);
+ 
+ 			ptp_debug (params, "%s objectinfo %s: handle %08x, parent %08x, ofc %04x, size %ld, filename %s",
+ 			           prefix, ec == PTP_EC_CANON_EOS_ObjectAddedEx ? "added" : "changed",
+@@ -1967,7 +2021,7 @@ ptp_unpack_EOS_events (PTPParams *params, const unsigned char* data, unsigned in
+ 			e[i].u.object.ParentObject  = dtoh32a(curdata + PTP_cee_OA64_Parent);
+ 			e[i].u.object.ObjectFormat  = dtoh16a(curdata + PTP_cee_OA64_OFC);
+ 			e[i].u.object.ObjectSize    = dtoh32a(curdata + PTP_cee_OA64_Size);	/* FIXME: might be 64bit now */
+-			e[i].u.object.Filename      = strdup(((char*)curdata + PTP_cee_OA64_Name));
++			e[i].u.object.Filename      = strndup(((char*)curdata + PTP_cee_OA64_Name), size - PTP_cee_OA64_Name);
+ 			ptp_debug (params, "%s objectinfo added: handle %08x, parent %08x, ofc %04x, size %ld, filename %s",
+ 			           prefix, e[i].u.object.Handle, e[i].u.object.ParentObject, e[i].u.object.ObjectFormat,
+ 			           e[i].u.object.ObjectSize, e[i].u.object.Filename);
+@@ -1984,7 +2038,7 @@ ptp_unpack_EOS_events (PTPParams *params, const unsigned char* data, unsigned in
+ 			e[i].u.object.ObjectFormat  = dtoh16a(curdata + PTP_cee_OI_OFC);
+ 			e[i].u.object.ParentObject  = 0; /* check, but use as marker */
+ 			e[i].u.object.ObjectSize    = dtoh32a(curdata + PTP_cee_OI_Size);
+-			e[i].u.object.Filename      = strdup(((char*)curdata + PTP_cee_OI_Name));
++			e[i].u.object.Filename      = strndup(((char*)curdata + PTP_cee_OI_Name), size - PTP_cee_OI_Name);
+ 
+ 			ptp_debug (params, "%s request object transfer: handle %08x, ofc %04x, size %ld, filename %s",
+ 			           prefix, e[i].u.object.Handle, e[i].u.object.ObjectFormat,
+@@ -2462,9 +2516,14 @@ static unsigned int olcsizes[0x15][13] = {
  					break;
  				if (!(mask & curmask))
  					continue;
@@ -470,11 +838,143 @@ index 6eeacf111..7c1ff375c 100644
  				if (olcsizes[olcver][j] != cursize) {
  					ptp_debug (params, "%s mask 0x%04x entry truncated (%d bytes), olcsizes table (%d bytes) wrong?",
  					           prefix, curmask, cursize, olcsizes[olcver][j]);
++					break;	/* its handler reads the table's size */
+ 				}
+ 				ptp_debug (params, "event %3d:%04x: (olcmask) %d bytes: %s", i, curmask, cursize,
+ 				           ptp_bytes2str(curdata + curoff, cursize, "%02x "));
 diff --git a/camlibs/ptp2/ptp.c b/camlibs/ptp2/ptp.c
-index da8a3393a..3b442069f 100644
+index da8a3393a..c7ab08669 100644
 --- a/camlibs/ptp2/ptp.c
 +++ b/camlibs/ptp2/ptp.c
-@@ -5072,9 +5072,10 @@ ptp_nikon_getwifiprofilelist (PTPParams* params)
+@@ -994,8 +994,8 @@ ptp_sigma_fp_parse_ifdlist (PTPParams* params, unsigned char *data, unsigned int
+ 	uint32_t	datalen, entrycount, offset;
+ 	unsigned int	i;
+ 
+-	if (size < 5) {
+-		ptp_debug (params, "size %d is less than 5", size);
++	if (size < 8) {
++		ptp_debug (params, "size %d is less than 8", size);
+ 		return PTP_RC_GeneralError;
+ 	}
+ 	datalen = dtoh32a(data);
+@@ -1006,7 +1006,7 @@ ptp_sigma_fp_parse_ifdlist (PTPParams* params, unsigned char *data, unsigned int
+ 
+ 	entrycount = dtoh32a(data+4);
+ 	offset = 8;
+-	if (8 + 12*entrycount > size) {
++	if (entrycount > (size - 8) / 12) {
+ 		ptp_debug (params, "count %d entries do not fit size %d", entrycount, size);
+ 		return PTP_RC_GeneralError;
+ 	}
+@@ -1018,9 +1018,10 @@ ptp_sigma_fp_parse_ifdlist (PTPParams* params, unsigned char *data, unsigned int
+ 		switch (dtoh16a(data+offset+i*12+2)) {
+ 		case 0x2: /* ASCII */
+ 			if (count > 4) {
+-				ptp_debug (params, "ascii: %s", &data[dtoh32a(data+offset+i*12+8)]);
++				if (value < size)
++					ptp_debug (params, "ascii: %.*s", (int)MIN(size - value, (unsigned int)INT_MAX), &data[value]);
+ 			} else {
+-				ptp_debug (params, "ascii: %s", data+offset+i*12+8);
++				ptp_debug (params, "ascii: %.*s", 4, data+offset+i*12+8);
+ 			}
+ 			break;
+ 		case 0xb: /* 32bit ieee float */
+@@ -1227,13 +1228,13 @@ ptp_sigma_fp_getpictfileinfo2 (PTPParams* params, SIGMAFP_PictFileInfo2Ex *picti
+ 		ptp_debug (params, "off %d is larger than size %d", off, size);
+ 		goto error;
+ 	}
+-	strncpy(pictinfo->path, (char*)data+off, 9);
++	strncpy(pictinfo->path, (char*)data+off, MIN(9, size - off));
+ 	off = dtoh32a(&data[24]);
+ 	if (off > size) {
+ 		ptp_debug (params, "off %d is larger than size %d", off, size);
+ 		goto error;
+ 	}
+-	strncpy(pictinfo->name, (char*)data+off, 9);
++	strncpy(pictinfo->name, (char*)data+off, MIN(9, size - off));
+ 
+ #if 0
+ uint16_t        pictureformat;	/* ? */
+@@ -1420,7 +1421,7 @@ c0 03 00 05 bc 02 1e 00
+ 		ptp_debug (params, "structsize expected 8, but is %d", structsize);
+ 		goto error;
+ 	}
+-	if (count * structsize > blobsize) {
++	if (4 + (uint32_t)count * structsize > blobsize) {
+ 		ptp_debug (params, "%d * %d = %d is larger than %d", count, structsize, count * structsize, blobsize);
+ 		goto error;
+ 	}
+@@ -1653,22 +1654,26 @@ ptp_panasonic_getdevicepropertydesc (PTPParams *params, uint32_t propcode, uint1
+ 	PTP_CNT_INIT(ptp, PTP_OC_PANASONIC_ListProperty, propcode, 0, 0);
+ 	CHECK_PTP_RC(ptp_transaction(params, &ptp, PTP_DP_GETDATA, 0, &data, &size));
+ 	if (size < 8)
+-		return PTP_RC_GeneralError;
++		goto error;
+ 
+ 	ptp_debug (params, "ptp_panasonic_getdevicepropertydesc 0x%08x", propcode);
+ 	while (off < size) {
+ 		if (off >= size-8) break;
+ 		ptp_debug (params, "propcode 0x%08x, size %d", dtoh32a(data+off), dtoh32a(data+off+4));
+-		off += dtoh32a(data+off+4)+8;
++		uint64_t next = (uint64_t)off + dtoh32a(data+off+4) + 8;	/* always past off */
++		if (next >= size)
++			break;
++		off = (unsigned int)next;
+ 	}
+ 
+ 	headerLength = dtoh32a( (data) + 4 );
+-	if (size < 4 + 6 * 4)
+-		return PTP_RC_GeneralError;
++	if (size < 4 + 7 * 4)
++		goto error;
+ 
+ 	propertyCode = dtoh32a( (data) + 4 + 6 * 4 );
+-	if (size < headerLength * 4 + 2 * 4)
+-		return PTP_RC_GeneralError;
++	/* the current value and the count, in 64 bits: headerLength * 4 below then does not wrap */
++	if (size < (uint64_t)headerLength * 4 + 2 * 4 + valuesize + 4)
++		goto error;
+ 
+ 	if(valuesize == 2) {
+ 		*currentValue 		= (uint32_t) dtoh16a( (data) + headerLength * 4 + 2 * 4 );
+@@ -1676,20 +1681,22 @@ ptp_panasonic_getdevicepropertydesc (PTPParams *params, uint32_t propcode, uint1
+ 		*currentValue 		= dtoh32a( (data) + headerLength * 4 + 2 * 4 );
+ 	} else {
+ 		ptp_debug (params, "unexpected valuesize %d", valuesize);
+-		return PTP_RC_GeneralError;
++		goto error;
+ 	}
+ 	/* Marcus: where is 4*headerLenght coming from ? */
+-	if (size < headerLength * 4 + 2 * 4 + valuesize) return PTP_RC_GeneralError;
++	if (size < headerLength * 4 + 2 * 4 + valuesize) goto error;
+ 	*propertyValueListLength 		= dtoh32a( (data) + headerLength * 4 + 2 * 4 + valuesize);
+ 
+ 	ptp_debug(params, "header: %u, code: 0x%x, value: %u, count: %u", headerLength, propertyCode, *currentValue, *propertyValueListLength);
+ 
+-	if (size < headerLength * 4 + 3 * 4 + valuesize + (*propertyValueListLength) * valuesize) {
++	if ((size - (headerLength * 4 + 3 * 4 + valuesize)) / valuesize < *propertyValueListLength) {
+ 		ptp_debug (params, "size %d vs expected size %d", size, headerLength * 4 + 3 * 4 + valuesize + (*propertyValueListLength) * valuesize);
+-		return PTP_RC_GeneralError;
++		goto error;
+ 	}
+ 
+ 	*propertyValueList = calloc(*propertyValueListLength, sizeof(uint32_t));
++	if (!*propertyValueList && *propertyValueListLength)
++		goto error;
+ 
+ 	for(i = 0; i < *propertyValueListLength; i++) {
+ 		if(valuesize == 2) {
+@@ -1702,6 +1709,9 @@ ptp_panasonic_getdevicepropertydesc (PTPParams *params, uint32_t propcode, uint1
+ 
+ 	free (data);
+ 	return ret;
++error:
++	free (data);
++	return PTP_RC_GeneralError;
+ }
+ 
+ uint16_t
+@@ -5072,9 +5082,10 @@ ptp_nikon_getwifiprofilelist (PTPParams* params)
  		params->wifi_profiles[profn].valid = dtoh8o(data, pos);
  
  		n = dtoh32o(data, pos);
@@ -487,7 +987,7 @@ index da8a3393a..3b442069f 100644
  		params->wifi_profiles[profn].profile_name[16] = '\0';
  		pos += n;
  
-@@ -5084,22 +5085,25 @@ ptp_nikon_getwifiprofilelist (PTPParams* params)
+@@ -5084,22 +5095,25 @@ ptp_nikon_getwifiprofilelist (PTPParams* params)
  
  		if (!ptp_unpack_string(params, data, &pos, size, &buffer))
  			goto error;
@@ -517,3 +1017,80 @@ index da8a3393a..3b442069f 100644
  		params->wifi_profiles[profn].essid[32] = '\0';
  		pos += n;
  		pos += 1;
+@@ -5659,24 +5673,32 @@ ptp_chdk_read_script_msg(PTPParams* params, ptp_chdk_script_msg **msg)
+ {
+ 	PTPContainer	ptp;
+ 	unsigned char	*data = NULL;
++	unsigned int	size = 0, n;
+ 
+ 	PTP_CNT_INIT(ptp, PTP_OC_CHDK, PTP_CHDK_ReadScriptMsg);
+ 
+ 	*msg = NULL;
+ 
+ 	/* camera will always send data, otherwise getdata will cause problems */
+-	CHECK_PTP_RC(ptp_transaction(params, &ptp, PTP_DP_GETDATA, 0, &data, NULL));
++	CHECK_PTP_RC(ptp_transaction(params, &ptp, PTP_DP_GETDATA, 0, &data, &size));
+ 	if (!data) {
+ 		ptp_error(params,"no data received");
+ 		return PTP_ERROR_BADPARAM;
+ 	}
+ 
+ 	/* for convenience, always allocate an extra byte and null it*/
+-	*msg = malloc(sizeof(ptp_chdk_script_msg) + ptp.Param4 + 1);
++	/* the bytes received, at most the size the response states; the data zero-filled to at least the 4 bytes
++	 * an integer message is read as */
++	n = MIN(ptp.Param4, size);
++	*msg = calloc(1, sizeof(ptp_chdk_script_msg) + (n < 4 ? 4 : n) + 1);
++	if (!*msg) {
++		free(data);
++		return PTP_RC_GeneralError;
++	}
+ 	(*msg)->type = ptp.Param1;
+ 	(*msg)->subtype = ptp.Param2;
+ 	(*msg)->script_id = ptp.Param3;
+-	(*msg)->size = ptp.Param4;
++	(*msg)->size = n;
+ 	memcpy((*msg)->data,data,(*msg)->size);
+ 	(*msg)->data[(*msg)->size] = 0;
+ 	free(data);
+@@ -5806,8 +5828,13 @@ ptp_fuji_getdeviceinfo (PTPParams* params, uint16_t **props, unsigned int *numpr
+ 	*numprops = nums;
+ 	for (i=0;i<nums;i++) {
+ 		PTPDevicePropDesc	dpd;
+-		unsigned int		dsize = dtoh32o(data, offset);
++		unsigned int		dsize;
+ 
++		if (offset > size || size - offset < 4)
++			break;
++		dsize = dtoh32o(data, offset);
++		if (dsize > size)	/* ptp_unpack_DPD reads from data + 0 up to dsize */
++			break;
+ 		if (!ptp_unpack_DPD(params, data, &dpd, dsize, &offset))
+ 			break;
+ 		(*props)[i] = dpd.DevicePropCode;
+@@ -9746,19 +9773,21 @@ ptp_object_want (PTPParams *params, uint32_t handle, unsigned int want, PTPObjec
+ 					ob->oi.AssociationDesc = prop->Value.u32;
+ 					break;
+ 				case PTP_OPC_ObjectFileName:
+-					if (prop->Value.str) {
++					if (prop->DataType == PTP_DTC_STR && prop->Value.str) {
+ 						free(ob->oi.Filename);
+ 						ob->oi.Filename = strdup(prop->Value.str);
+ 					}
+ 					break;
+ 				case PTP_OPC_DateCreated:
+-					ob->oi.CaptureDate = ptp_unpack_PTPTIME(prop->Value.str);
++					if (prop->DataType == PTP_DTC_STR)
++						ob->oi.CaptureDate = ptp_unpack_PTPTIME(prop->Value.str);
+ 					break;
+ 				case PTP_OPC_DateModified:
+-					ob->oi.ModificationDate = ptp_unpack_PTPTIME(prop->Value.str);
++					if (prop->DataType == PTP_DTC_STR)
++						ob->oi.ModificationDate = ptp_unpack_PTPTIME(prop->Value.str);
+ 					break;
+ 				case PTP_OPC_Keywords:
+-					if (prop->Value.str) {
++					if (prop->DataType == PTP_DTC_STR && prop->Value.str) {
+ 						free(ob->oi.Keywords);
+ 						ob->oi.Keywords = strdup(prop->Value.str);
+ 					}
