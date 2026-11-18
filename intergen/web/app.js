@@ -949,17 +949,34 @@
   }
 
   // ── Governance card builder ─────────────────────────────────────────────
+  // Each governance field is read by its type. A report from a server with no
+  // governance engine has no tier, hash or cooldown field: an absent one reads
+  // as not available, in the words of /tier, and the alarm is drawn only for a
+  // mismatch the daemon states (false).
   function buildGovernanceCard(msg) {
-    const tier = msg.autonomy_tier_name || '?';
+    const noEngine = 'not available: no governance engine is running.';
+    const name = msg.autonomy_tier_name;
     const hashOk = msg.hash_verified;
-    const cooldowns = msg.active_cooldowns || 0;
+    const cooldowns = msg.active_cooldowns;
     const cmds = msg.commandments || [];
-    const hashColor = hashOk ? 'var(--success)' : 'var(--destructive)';
-    const hashText = hashOk ? '✓ VERIFIED' : '✗ UNVERIFIED — TAMPER DETECTED';
 
-    let html = `<p style="font-weight:600;color:var(--accent)">Tier: ${escapeHTML(tier)}</p>`;
-    html += `<p style="color:${hashColor}">Hash: ${hashText}</p>`;
-    html += `<p style="color:var(--text-dim)">Active cooldowns: ${cooldowns}</p>`;
+    let html;
+    if (typeof msg.autonomy_tier === 'number') {
+      const tier = typeof name === 'string' && name !== '' ? name : '?';
+      html = `<p style="font-weight:600;color:var(--accent)">Tier: ${escapeHTML(tier)}</p>`;
+    } else {
+      html = `<p style="color:var(--text-dim)">The autonomy tier is ${noEngine}</p>`;
+    }
+    if (hashOk === true) {
+      html += `<p style="color:var(--success)">Hash: ✓ VERIFIED</p>`;
+    } else if (hashOk === false) {
+      html += `<p style="color:var(--destructive)">Hash: ✗ UNVERIFIED — TAMPER DETECTED</p>`;
+    } else {
+      html += `<p style="color:var(--text-dim)">The hash check is ${noEngine}</p>`;
+    }
+    html += typeof cooldowns === 'number'
+      ? `<p style="color:var(--text-dim)">Active cooldowns: ${cooldowns}</p>`
+      : `<p style="color:var(--text-dim)">Cooldowns are ${noEngine}</p>`;
     html += '<p style="font-weight:600;color:var(--accent);margin-top:8px">The Ten Commandments:</p>';
     for (const c of cmds) {
       const enf = c.enforcement === 'code_enforced' ? '[code]' : '[prompt]';
