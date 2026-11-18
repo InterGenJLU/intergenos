@@ -1,4 +1,4 @@
-Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, trace, reverse proxy and web inspector messages' lengths, a backup's file reads, and a crash report's listed names
+Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, trace, reverse proxy and web inspector messages' lengths, a backup's file reads, a backup session's paths, and a crash report's listed names
 
 - internal_plist_receive_timeout (src/property_list_service.c) read the
   message length the device sends before each property list and
@@ -59,16 +59,30 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
   whatever was left, so a longer answer wrote past the allocation, which
   was never tested. Each read now asks for no more than is left, and a
   failed allocation returns with the file closed.
+- mb2_handle_send_file, mb2_handle_receive_files,
+  mb2_handle_list_directory, mb2_handle_make_directory and the move,
+  remove and copy handlers (tools/idevicebackup2.c) joined each path
+  the device sends in a backup session onto the backup directory and
+  sent, wrote, listed, made, moved, removed or copied what it named,
+  refusing no absolute path and no .. part: a DownloadFiles of ../
+  sent a file of the person's to the device, and an UploadFiles of ../
+  made a file outside the directory. A path that is empty or absolute,
+  or that holds an empty, . or .. part, is now refused before every
+  join by a check in a new header, tools/device_path.h, and the device
+  is answered with an error. The device identifier, which the tool
+  joins as the backup's own directory, is refused unless it is a
+  plain name.
 ---
- src/afc.c                   | 33 +++++++++++++--
- src/lockdown-cu.c           |  2 +-
- src/ostrace.c               | 42 +++++++++++++++++++-
- src/property_list_service.c | 12 ++++++
- src/reverse_proxy.c         | 10 +++++
- src/webinspector.c          | 25 +++++++++++-
- tools/idevicebackup2.c      |  8 +++-
- tools/idevicecrashreport.c  | 41 ++++++++++++++++---
- 8 files changed, 158 insertions(+), 15 deletions(-)
+ src/afc.c                   |  33 +++++-
+ src/lockdown-cu.c           |   2 +-
+ src/ostrace.c               |  42 +++++++-
+ src/property_list_service.c |  12 +++
+ src/reverse_proxy.c         |  10 ++
+ src/webinspector.c          |  25 ++++-
+ tools/device_path.h     |  59 +++++++++++
+ tools/idevicebackup2.c      | 106 +++++++++++++++++--
+ tools/idevicecrashreport.c  |  41 +++++--
+ 9 files changed, 309 insertions(+), 21 deletions(-)
 
 diff --git a/src/afc.c b/src/afc.c
 index c7eed5c..6a79b18 100644
@@ -399,11 +413,85 @@ index f960fcc..d7cbb14 100644
  
  		/* copy partial data into final packet data */
  		memcpy(packet + packet_length, buffer, length);
+diff --git a/tools/device_path.h b/tools/device_path.h
+new file mode 100644
+index 0000000..10dc979
+--- /dev/null
++++ b/tools/device_path.h
+@@ -0,0 +1,59 @@
++/*
++ * device_path.h
++ * Checks a name or path that a device sends before a tool joins it onto
++ * a directory on the host
++ *
++ * Distributed under the terms of the rest of libimobiledevice: the GNU
++ * Lesser General Public License, version 2.1 or (at your option) any
++ * later version.
++ */
++
++#ifndef DEVICE_PATH_H
++#define DEVICE_PATH_H
++
++#include <string.h>
++
++/*
++ * Whether the len bytes at name, a name a device sent, name an entry
++ * inside the directory they are joined onto: they are not empty, "." or
++ * "..", and they hold no '/'. Returns 1 when they do, 0 when they do not.
++ */
++static inline int device_name_is_plain(const char *name, size_t len)
++{
++	if (!name || len == 0)
++		return 0;
++	if (len == 1 && name[0] == '.')
++		return 0;
++	if (len == 2 && name[0] == '.' && name[1] == '.')
++		return 0;
++	if (memchr(name, '/', len))
++		return 0;
++	return 1;
++}
++
++/*
++ * Whether path, a path a device sent, stays inside the directory it is
++ * joined onto: it is not empty or absolute, and each of its parts between
++ * the '/' separators is a plain name (device_name_is_plain), so a path
++ * holding an empty part ("a//b", "a/"), "." or ".." is refused. Returns 1
++ * when it does, 0 when it does not.
++ */
++static inline int device_path_is_inside(const char *path)
++{
++	const char *part;
++	const char *end;
++
++	if (!path || path[0] == '\0' || path[0] == '/')
++		return 0;
++	part = path;
++	while (1) {
++		end = strchr(part, '/');
++		if (!device_name_is_plain(part, end ? (size_t)(end - part) : strlen(part)))
++			return 0;
++		if (!end)
++			return 1;
++		part = end + 1;
++	}
++}
++
++#endif
 diff --git a/tools/idevicebackup2.c b/tools/idevicebackup2.c
-index 12d6083..a79b8e9 100644
+index 12d6083..9e5edeb 100644
 --- a/tools/idevicebackup2.c
 +++ b/tools/idevicebackup2.c
-@@ -151,10 +151,16 @@ static void mobilebackup_afc_get_file_contents(afc_client_t afc, const char *fil
+@@ -51,6 +51,8 @@
+ 
+ #include <endianness.h>
+ 
++#include "device_path.h"
++
+ #define LOCK_ATTEMPTS 50
+ #define LOCK_WAIT 200000
+ 
+@@ -151,10 +153,16 @@ static void mobilebackup_afc_get_file_contents(afc_client_t afc, const char *fil
  		return;
  	}
  	char *buf = (char*)malloc((uint32_t)fsize);
@@ -421,6 +509,186 @@ index 12d6083..a79b8e9 100644
  		if (bread > 0) {
  			done += bread;
  		} else {
+@@ -771,7 +779,7 @@ static int mb2_handle_send_file(mobilebackup2_client_t mobilebackup2, const char
+ 	uint32_t nlen = 0;
+ 	uint32_t pathlen = strlen(path);
+ 	uint32_t bytes = 0;
+-	char *localfile = string_build_path(backup_dir, path, NULL);
++	char *localfile = NULL;
+ 	char buf[32768];
+ #ifdef _WIN32
+ 	struct _stati64 fst;
+@@ -815,6 +823,15 @@ static int mb2_handle_send_file(mobilebackup2_client_t mobilebackup2, const char
+ 		goto leave_proto_err;
+ 	}
+ 
++	/* the path is the device's: one that leaves the backup directory is
++	 * answered with an error, and nothing is read */
++	if (!device_path_is_inside(path)) {
++		printf("%s: Refusing a path that leaves the backup directory: '%s'\n", __func__, path);
++		errcode = EPERM;
++		goto leave;
++	}
++	localfile = string_build_path(backup_dir, path, NULL);
++
+ #ifdef _WIN32
+ 	if (_stati64(localfile, &fst) < 0)
+ #else
+@@ -1062,7 +1079,13 @@ static int mb2_handle_receive_files(mobilebackup2_client_t mobilebackup2, plist_
+ 			bname = NULL;
+ 		}
+ 
+-		bname = string_build_path(backup_dir, fname, NULL);
++		/* the name is the device's: one that leaves the backup directory
++		 * is answered with an error, and nothing is written for it */
++		if (device_path_is_inside(fname)) {
++			bname = string_build_path(backup_dir, fname, NULL);
++		} else {
++			printf("ERROR: %s: Refusing a file name that leaves the backup directory: '%s'\n", __func__, fname);
++		}
+ 
+ 		if (fname != NULL) {
+ 			free(fname);
+@@ -1092,8 +1115,11 @@ static int mb2_handle_receive_files(mobilebackup2_client_t mobilebackup2, plist_
+ 			PRINT_VERBOSE(1, "Found new flag %02x\n", code);
+ 		}
+ 
+-		remove_file(bname);
+-		f = fopen(bname, "wb");
++		f = NULL;
++		if (bname) {
++			remove_file(bname);
++			f = fopen(bname, "wb");
++		}
+ 		while (f && (code == CODE_FILE_DATA)) {
+ 			blocksize = nlen-1;
+ 			bdone = 0;
+@@ -1132,6 +1158,10 @@ static int mb2_handle_receive_files(mobilebackup2_client_t mobilebackup2, plist_
+ 		if (f) {
+ 			fclose(f);
+ 			file_count++;
++		} else if (!bname) {
++			errcode = errno_to_device_error(EPERM);
++			errdesc = strerror(EPERM);
++			break;
+ 		} else {
+ 			errcode = errno_to_device_error(errno);
+ 			errdesc = strerror(errno);
+@@ -1165,7 +1195,8 @@ static int mb2_handle_receive_files(mobilebackup2_client_t mobilebackup2, plist_
+ 		fname = (char*)malloc(nlen-1);
+ 		mobilebackup2_receive_raw(mobilebackup2, fname, nlen-1, &r);
+ 		free(fname);
+-		remove_file(bname);
++		if (bname)
++			remove_file(bname);
+ 	}
+ 
+ 	/* clean up */
+@@ -1197,6 +1228,19 @@ static void mb2_handle_list_directory(mobilebackup2_client_t mobilebackup2, plis
+ 		return;
+ 	}
+ 
++	/* the path is the device's: a directory outside the backup directory
++	 * is not listed, and the device is answered with an error */
++	if (!device_path_is_inside(str)) {
++		printf("ERROR: Refusing to list a directory that leaves the backup directory: '%s'\n", str);
++		free(str);
++		plist_t empty_dict = plist_new_dict();
++		mobilebackup2_error_t err = mobilebackup2_send_status_response(mobilebackup2, errno_to_device_error(EPERM), strerror(EPERM), empty_dict);
++		plist_free(empty_dict);
++		if (err != MOBILEBACKUP2_E_SUCCESS) {
++			printf("Could not send status response, error %d\n", err);
++		}
++		return;
++	}
+ 	char *path = string_build_path(backup_dir, str, NULL);
+ 	free(str);
+ 
+@@ -1256,6 +1300,18 @@ static void mb2_handle_make_directory(mobilebackup2_client_t mobilebackup2, plis
+ 	char *errdesc = NULL;
+ 	plist_get_string_val(dir, &str);
+ 
++	/* the path is the device's: a directory outside the backup directory
++	 * is not made, and the device is answered with an error */
++	if (!device_path_is_inside(str)) {
++		printf("ERROR: Refusing to make a directory that leaves the backup directory: '%s'\n", str ? str : "");
++		free(str);
++		mobilebackup2_error_t err = mobilebackup2_send_status_response(mobilebackup2, errno_to_device_error(EPERM), strerror(EPERM), NULL);
++		if (err != MOBILEBACKUP2_E_SUCCESS) {
++			printf("Could not send status response, error %d\n", err);
++		}
++		return;
++	}
++
+ 	char *newpath = string_build_path(backup_dir, str, NULL);
+ 	free(str);
+ 
+@@ -1752,6 +1808,16 @@ int main(int argc, char *argv[])
+ 		source_udid = strdup(udid);
+ 	}
+ 
++	/* each identifier names a directory inside the backup directory: the
++	 * device's, as the device reports it, or one the person named */
++	if (!udid || !device_name_is_plain(udid, strlen(udid)) || !source_udid || !device_name_is_plain(source_udid, strlen(source_udid))) {
++		printf("ERROR: The device identifier '%s' (source '%s') cannot name a directory inside the backup directory; refusing it.\n", udid ? udid : "", source_udid ? source_udid : "");
++		idevice_free(device);
++		free(udid);
++		free(source_udid);
++		return -1;
++	}
++
+ 	uint8_t is_encrypted = 0;
+ 	char *info_path = NULL;
+ 	if (cmd == CMD_CHANGEPW) {
+@@ -2356,6 +2422,17 @@ checkpoint:
+ 								char *str = NULL;
+ 								plist_get_string_val(val, &str);
+ 								if (str) {
++									/* both paths are the device's: a move from or to outside the
++									 * backup directory is refused */
++									if (!device_path_is_inside(key) || !device_path_is_inside(str)) {
++										printf("Refusing to move '%s' to '%s': a path leaves the backup directory\n", key, str);
++										errcode = errno_to_device_error(EPERM);
++										errdesc = strerror(EPERM);
++										free(str);
++										free(key);
++										key = NULL;
++										break;
++									}
+ 									char *newpath = string_build_path(backup_directory, str, NULL);
+ 									free(str);
+ 									char *oldpath = string_build_path(backup_directory, key, NULL);
+@@ -2410,6 +2487,15 @@ checkpoint:
+ 										suppress_warning = 1;
+ 									}
+ 								}
++								/* the path is the device's: nothing outside the backup
++								 * directory is removed */
++								if (!device_path_is_inside(str)) {
++									printf("Refusing to remove '%s': the path leaves the backup directory\n", str);
++									errcode = errno_to_device_error(EPERM);
++									errdesc = strerror(EPERM);
++									free(str);
++									continue;
++								}
+ 								char *newpath = string_build_path(backup_directory, str, NULL);
+ 								free(str);
+ 								int res = 0;
+@@ -2444,7 +2530,13 @@ checkpoint:
+ 						char *dst = NULL;
+ 						plist_get_string_val(srcpath, &src);
+ 						plist_get_string_val(dstpath, &dst);
+-						if (src && dst) {
++						if (src && dst && (!device_path_is_inside(src) || !device_path_is_inside(dst))) {
++							/* both paths are the device's: a copy from or to outside the
++							 * backup directory is refused */
++							printf("Refusing to copy '%s' to '%s': a path leaves the backup directory\n", src, dst);
++							errcode = errno_to_device_error(EPERM);
++							errdesc = strerror(EPERM);
++						} else if (src && dst) {
+ 							char *oldpath = string_build_path(backup_directory, src, NULL);
+ 							char *newpath = string_build_path(backup_directory, dst, NULL);
+ 
 diff --git a/tools/idevicecrashreport.c b/tools/idevicecrashreport.c
 index b9869ae..8e1c163 100644
 --- a/tools/idevicecrashreport.c
