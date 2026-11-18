@@ -1,0 +1,553 @@
+"""The Welcomer's choice pages draw the state the machine is in.
+
+A choice page draws one of its rows as chosen. Each case here holds the page to
+the machine it runs on:
+
+  1. the row drawn chosen is the one the machine is in, on a first run (the
+     image's own defaults) and on a re-run after another choice, and no row is
+     drawn chosen when the machine is in none of them;
+  2. choosing a row the machine is not in applies it, and choosing the row
+     drawn chosen writes nothing, because the machine is already in it;
+  3. the Layout page offers the stock GNOME layout the image ships, and the
+     Layout and Extensions pages, which change the same enabled-extensions
+     list, draw that list again each time they are shown, without applying
+     anything while they do;
+  4. the Extensions page's Next writes only the switches the person changed,
+     and nothing at all when the person changed nothing;
+  5. every write of the enabled list keeps its order, with
+     intergen-no-overview first (the 91 override says why that order is
+     load-bearing), and the override's comment states the number of
+     extensions its list holds.
+
+The pages are built for real, in a subprocess, on a display this run starts
+for itself with no network listener (the private display of
+test_welcomer_after_the_driver_leg.py). The settings they read and write are
+real GSettings on the in-memory backend, over schemas this run compiles with
+the image's own overrides (config/gsettings/90 and 91), so a first run reads
+exactly the defaults the image ships. The prompt page reads and writes a
+.bashrc in a home directory this run creates. Nothing on the machine running
+the tests is read or changed.
+
+The person's choice is the check button's own activation, the path a click on
+the row's check takes; the Extensions page's Next is the two calls the
+Welcomer's Next handler makes (asserted against its source below).
+"""
+
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+SCRIPT = REPO / "assets" / "intergen-welcome" / "intergen-welcome.py"
+GSETTINGS = REPO / "config" / "gsettings"
+OVERRIDE_91 = GSETTINGS / "91_intergenos-extensions.gschema.override"
+
+_dspec = importlib.util.spec_from_file_location(
+    "welcome_choice_display", HERE / "test_welcomer_after_the_driver_leg.py")
+_display = importlib.util.module_from_spec(_dspec)
+_dspec.loader.exec_module(_display)
+
+DTP = "dash-to-panel@jderose9.github.com"
+ARCMENU = "arcmenu@arcmenu.com"
+DTD = "dash-to-dock@micxgx.gmail.com"
+CAFFEINE = "caffeine@patapon.info"
+BLUR = "blur-my-shell@aunetx"
+NO_OVERVIEW = "intergen-no-overview@intergenos.org"
+
+STOCK_ROW = "GNOME top bar"
+TASKBAR_ROW = "Windows-style taskbar"
+DOCK_ROW = "GNOME top bar + dock"
+
+STARSHIP_BLOCK = ("\n\n# >>> intergen-welcome: starship >>>\n"
+                  'eval "$(starship init bash)"\n'
+                  "# <<< intergen-welcome: starship <<<\n")
+
+# The keys the pages read and write, with the types of the schemas they come
+# from (gsettings-desktop-schemas, gnome-shell, the user-theme extension). The
+# image's overrides set the defaults; keys of theirs not declared here are
+# ignored by the compiler.
+_SCHEMAS = """<schemalist>
+  <enum id="org.gnome.desktop.GDesktopColorScheme">
+    <value nick="default" value="0"/>
+    <value nick="prefer-dark" value="1"/>
+    <value nick="prefer-light" value="2"/>
+  </enum>
+  <schema id="org.gnome.desktop.interface" path="/org/gnome/desktop/interface/">
+    <key name="gtk-theme" type="s"><default>'Adwaita'</default></key>
+    <key name="icon-theme" type="s"><default>'Adwaita'</default></key>
+    <key name="cursor-theme" type="s"><default>'Adwaita'</default></key>
+    <key name="color-scheme" enum="org.gnome.desktop.GDesktopColorScheme"><default>'default'</default></key>
+  </schema>
+  <schema id="org.gnome.shell" path="/org/gnome/shell/">
+    <key name="enabled-extensions" type="as"><default>[]</default></key>
+  </schema>
+  <schema id="org.gnome.shell.extensions.user-theme" path="/org/gnome/shell/extensions/user-theme/">
+    <key name="name" type="s"><default>''</default></key>
+  </schema>
+</schemalist>
+"""
+
+
+def _image_default_list():
+    """The enabled-extensions list the image ships, read from the 91 override."""
+    for line in OVERRIDE_91.read_text().splitlines():
+        if line.startswith("enabled-extensions="):
+            return re.findall(r"'([^']+)'", line.split("=", 1)[1])
+    raise AssertionError("the 91 override carries no enabled-extensions line")
+
+
+# Runs in the child: the helpers every scenario uses, then the scenario, which
+# leaves what it found in OUT; OUT is printed as one JSON line.
+_PRELUDE = r'''
+import importlib.util, json, os, time
+from pathlib import Path
+import gi
+gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")
+from gi.repository import Gtk, Adw, GLib, Gio
+spec = importlib.util.spec_from_file_location("w", os.environ["IGOS_WELCOMER_SRC"])
+w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
+Adw.init()
+SHELL = Gio.Settings.new("org.gnome.shell")
+IFACE = Gio.Settings.new("org.gnome.desktop.interface")
+UT = Gio.Settings.new("org.gnome.shell.extensions.user-theme")
+WRITES = []
+SHELL.connect("changed::enabled-extensions",
+              lambda s, k: WRITES.append(list(s.get_strv(k))))
+SHELL.get_strv("enabled-extensions")
+OUT = {}
+
+
+def walk(widget):
+    yield widget
+    child = widget.get_first_child()
+    while child is not None:
+        yield from walk(child)
+        child = child.get_next_sibling()
+
+
+def rows(page):
+    """Each choice row as drawn: its heading and its check."""
+    found = []
+    for wdg in walk(page):
+        if isinstance(wdg, Gtk.Frame) and wdg.has_css_class("transparent-group"):
+            check = next((x for x in walk(wdg) if isinstance(x, Gtk.CheckButton)), None)
+            head = next((x for x in walk(wdg) if isinstance(x, Gtk.Label)
+                         and x.has_css_class("heading")), None)
+            if check is not None and head is not None:
+                found.append((head.get_label(), check))
+    return found
+
+
+def drawn(page):
+    return [name for name, check in rows(page) if check.get_active()]
+
+
+def choose(page, name):
+    for row_name, check in rows(page):
+        if row_name == name:
+            check.activate()
+            settle()
+            return
+    raise SystemExit("the page draws no row named %r: %r" % (name, [n for n, _ in rows(page)]))
+
+
+def switches(page):
+    return {r.get_title(): r for r in walk(page) if isinstance(r, Adw.SwitchRow)}
+
+
+def press_next(page):
+    """The Welcomer's Next handler on leaving this page."""
+    if hasattr(page, "_collect_extensions"):
+        w.set_enabled_extensions(page._collect_extensions())
+    settle()
+
+
+def enabled():
+    return list(SHELL.get_strv("enabled-extensions"))
+
+
+def settle(seconds=0.3):
+    ctx = GLib.MainContext.default()
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        while ctx.pending():
+            ctx.iteration(False)
+        time.sleep(0.01)
+
+
+WIN = Gtk.Window()
+NAV = Adw.NavigationView()
+NAV.set_animate_transitions(False)
+WIN.set_child(NAV)
+WIN.set_default_size(760, 720)
+WIN.present()
+settle()
+NAV_PAGES = {}
+
+
+def show(page, title):
+    """Navigate to the page, as the Welcomer's Next does."""
+    if page not in NAV_PAGES:
+        NAV_PAGES[page] = Adw.NavigationPage(title=title, child=page)
+    NAV.push(NAV_PAGES[page])
+    settle()
+
+
+def back():
+    NAV.pop()
+    settle()
+'''
+
+
+class _ChoiceRun:
+    """A private display, a home directory and compiled schemas for one scenario."""
+
+    def __init__(self):
+        if shutil.which("glib-compile-schemas") is None:
+            raise unittest.SkipTest("glib-compile-schemas is not installed here")
+
+    def run(self, scenario, bashrc=None, timeout=60):
+        with tempfile.TemporaryDirectory(prefix="igos-choice-") as tmp:
+            schemas = Path(tmp) / "schemas"
+            schemas.mkdir()
+            (schemas / "igos-choice-test.gschema.xml").write_text(_SCHEMAS)
+            for name in ("90_intergenos.gschema.override",
+                         "91_intergenos-extensions.gschema.override"):
+                shutil.copy(GSETTINGS / name, schemas / name)
+            compiled = subprocess.run(["glib-compile-schemas", str(schemas)],
+                                      capture_output=True, text=True)
+            if compiled.returncode != 0:
+                raise AssertionError("the test schemas did not compile: "
+                                     + compiled.stderr)
+            home = Path(tmp) / "home"
+            home.mkdir()
+            if bashrc is not None:
+                (home / ".bashrc").write_text(bashrc)
+            code = _PRELUDE + scenario + "\nprint(json.dumps(OUT))\n"
+            with _display._Broadway() as bw:
+                env = bw.env()
+                env.update({"GSETTINGS_BACKEND": "memory",
+                            "GSETTINGS_SCHEMA_DIR": str(schemas),
+                            "HOME": str(home)})
+                try:
+                    r = subprocess.run([sys.executable, "-c", code], env=env,
+                                       capture_output=True, text=True,
+                                       timeout=timeout)
+                except subprocess.TimeoutExpired as exc:
+                    raise AssertionError("the scenario did not finish: %s"
+                                         % (exc.stderr or b"").decode(errors="replace"))
+            lines = [ln for ln in r.stdout.splitlines() if ln.startswith("{")]
+            if r.returncode != 0 or not lines:
+                raise AssertionError("the scenario failed (status %s):\n%s"
+                                     % (r.returncode, r.stderr[-3000:]))
+            out = json.loads(lines[-1])
+            out["bashrc_after"] = ((home / ".bashrc").read_text()
+                                   if (home / ".bashrc").exists() else None)
+            return out
+
+
+def _run(scenario, **kw):
+    return _ChoiceRun().run(scenario, **kw)
+
+
+# ---------------------------------------------------------------------------
+# The Layout page
+# ---------------------------------------------------------------------------
+
+class TheLayoutPageDrawsTheLayoutTheMachineIsIn(unittest.TestCase):
+
+    def test_a_first_run_draws_the_stock_layout_the_image_ships(self):
+        out = _run('''
+page = w.build_layout_page()
+OUT["enabled"] = enabled()
+OUT["drawn"] = drawn(page)
+OUT["rows"] = [n for n, _ in rows(page)]
+''')
+        for uuid in (DTP, ARCMENU, DTD):
+            self.assertNotIn(uuid, out["enabled"], "the image's default list holds a layout extension")
+        self.assertIn(STOCK_ROW, out["rows"], "the page offers no row for the stock layout")
+        self.assertEqual(out["drawn"], [STOCK_ROW])
+
+    def test_each_layout_the_machine_is_in_is_drawn_chosen(self):
+        out = _run('''
+base = enabled()
+for label, extra in (("taskbar", [w.LAYOUT_DTP, w.LAYOUT_ARCMENU]),
+                     ("dock", [w.LAYOUT_DTD]),
+                     ("mixed", [w.LAYOUT_DTP])):
+    SHELL.set_strv("enabled-extensions", base + extra)
+    OUT[label] = drawn(w.build_layout_page())
+''')
+        self.assertEqual(out["taskbar"], [TASKBAR_ROW])
+        self.assertEqual(out["dock"], [DOCK_ROW])
+        self.assertEqual(out["mixed"], [], "a machine in neither layout has one drawn chosen")
+
+    def test_choosing_the_taskbar_on_a_first_run_applies_it(self):
+        out = _run('''
+page = w.build_layout_page()
+choose(page, "Windows-style taskbar")
+OUT["enabled"] = enabled()
+OUT["drawn"] = drawn(page)
+''')
+        self.assertIn(DTP, out["enabled"])
+        self.assertIn(ARCMENU, out["enabled"])
+        self.assertNotIn(DTD, out["enabled"])
+        self.assertEqual(out["drawn"], [TASKBAR_ROW])
+
+    def test_choosing_the_stock_layout_takes_the_taskbar_off(self):
+        out = _run('''
+SHELL.set_strv("enabled-extensions", enabled() + [w.LAYOUT_DTP, w.LAYOUT_ARCMENU])
+page = w.build_layout_page()
+choose(page, "GNOME top bar")
+OUT["enabled"] = enabled()
+''')
+        self.assertEqual(out["enabled"], _image_default_list())
+
+    def test_the_row_drawn_chosen_chosen_again_writes_nothing(self):
+        out = _run('''
+SHELL.set_strv("enabled-extensions", enabled() + [w.LAYOUT_DTD])
+settle()
+WRITES.clear()
+page = w.build_layout_page()
+OUT["drawn_before"] = drawn(page)
+choose(page, "GNOME top bar + dock")
+OUT["writes"] = WRITES
+OUT["drawn"] = drawn(page)
+''')
+        self.assertEqual(out["drawn_before"], [DOCK_ROW])
+        self.assertEqual(out["writes"], [])
+        self.assertEqual(out["drawn"], [DOCK_ROW])
+
+    def test_shown_again_after_the_extensions_page_it_draws_the_new_layout(self):
+        out = _run('''
+layout = w.build_layout_page()
+extensions = w.build_extensions_page()
+show(layout, "Layout")
+show(extensions, "Extensions")
+switches(extensions)["Dash to Dock"].set_active(True)
+press_next(extensions)
+after_next = enabled()
+WRITES.clear()
+back()
+OUT["drawn"] = drawn(layout)
+OUT["writes_while_shown"] = WRITES
+OUT["after_next"] = after_next
+''')
+        self.assertIn(DTD, out["after_next"])
+        self.assertEqual(out["drawn"], [DOCK_ROW])
+        self.assertEqual(out["writes_while_shown"], [], "showing the page applied a layout")
+
+
+# ---------------------------------------------------------------------------
+# The Extensions page
+# ---------------------------------------------------------------------------
+
+class TheExtensionsPageWritesOnlyWhatThePersonChanged(unittest.TestCase):
+
+    def test_next_keeps_the_layout_chosen_on_the_layout_page(self):
+        out = _run('''
+layout = w.build_layout_page()
+extensions = w.build_extensions_page()
+show(layout, "Layout")
+choose(layout, "GNOME top bar + dock")
+show(extensions, "Extensions")
+press_next(extensions)
+OUT["enabled"] = enabled()
+''')
+        self.assertIn(DTD, out["enabled"], "the Extensions page's Next undid the layout choice")
+
+    def test_next_with_nothing_changed_writes_nothing(self):
+        out = _run('''
+extensions = w.build_extensions_page()
+show(extensions, "Extensions")
+WRITES.clear()
+press_next(extensions)
+OUT["writes"] = WRITES
+''')
+        self.assertEqual(out["writes"], [])
+
+    def test_shown_after_a_layout_choice_it_draws_the_machine(self):
+        out = _run('''
+layout = w.build_layout_page()
+extensions = w.build_extensions_page()
+show(layout, "Layout")
+choose(layout, "GNOME top bar + dock")
+show(extensions, "Extensions")
+OUT["dock_switch"] = switches(extensions)["Dash to Dock"].get_active()
+OUT["enabled"] = enabled()
+''')
+        self.assertIn(DTD, out["enabled"])
+        self.assertTrue(out["dock_switch"], "the Dash to Dock switch is drawn off while it is on")
+
+    def test_a_switch_changed_and_not_applied_survives_going_back(self):
+        out = _run('''
+layout = w.build_layout_page()
+extensions = w.build_extensions_page()
+show(layout, "Layout")
+show(extensions, "Extensions")
+switches(extensions)["Caffeine"].set_active(True)
+back()
+show(extensions, "Extensions")
+OUT["caffeine"] = switches(extensions)["Caffeine"].get_active()
+press_next(extensions)
+OUT["enabled"] = enabled()
+''')
+        self.assertTrue(out["caffeine"])
+        self.assertIn(CAFFEINE, out["enabled"])
+
+    def test_a_switch_turned_off_is_written_off(self):
+        out = _run('''
+extensions = w.build_extensions_page()
+show(extensions, "Extensions")
+switches(extensions)["Blur my Shell"].set_active(False)
+press_next(extensions)
+OUT["enabled"] = enabled()
+''')
+        expected = [u for u in _image_default_list() if u != BLUR]
+        self.assertEqual(out["enabled"], expected)
+
+    def test_the_next_handler_makes_the_two_calls_these_cases_make(self):
+        src = SCRIPT.read_text()
+        body = src[src.index("def on_next(btn, idx=i):"):]
+        body = body[:body.index("next_btn.connect('clicked', on_next)")]
+        code = "\n".join(ln.split("#", 1)[0] for ln in body.splitlines())
+        self.assertRegex(code, r"set_enabled_extensions\(\s*leaving_widget\._collect_extensions\(\)\)")
+
+
+# ---------------------------------------------------------------------------
+# The order of the enabled list
+# ---------------------------------------------------------------------------
+
+class EveryWriteKeepsTheListsOrder(unittest.TestCase):
+
+    def test_next_appends_a_switch_turned_on_and_keeps_the_rest_in_order(self):
+        out = _run('''
+extensions = w.build_extensions_page()
+show(extensions, "Extensions")
+switches(extensions)["Caffeine"].set_active(True)
+press_next(extensions)
+OUT["enabled"] = enabled()
+''')
+        self.assertEqual(out["enabled"], _image_default_list() + [CAFFEINE])
+        self.assertEqual(out["enabled"][0], NO_OVERVIEW)
+
+    def test_a_layout_choice_appends_its_extension_in_order(self):
+        out = _run('''
+page = w.build_layout_page()
+choose(page, "GNOME top bar + dock")
+OUT["enabled"] = enabled()
+''')
+        self.assertEqual(out["enabled"], _image_default_list() + [DTD])
+
+    def test_a_write_puts_intergen_no_overview_first(self):
+        out = _run('''
+moved = [u for u in enabled() if u != "intergen-no-overview@intergenos.org"]
+SHELL.set_strv("enabled-extensions", moved + ["intergen-no-overview@intergenos.org"])
+extensions = w.build_extensions_page()
+show(extensions, "Extensions")
+switches(extensions)["Caffeine"].set_active(True)
+press_next(extensions)
+OUT["enabled"] = enabled()
+''')
+        self.assertEqual(out["enabled"][0], NO_OVERVIEW)
+        self.assertEqual(out["enabled"], _image_default_list() + [CAFFEINE])
+
+
+# ---------------------------------------------------------------------------
+# The Appearance page
+# ---------------------------------------------------------------------------
+
+def _set_look(name):
+    return '''
+combo = next(c for c in w.THEME_COMBOS if c["name"] == %r)
+IFACE.set_string("gtk-theme", combo["gtk_theme"])
+IFACE.set_string("icon-theme", combo["icon_theme"])
+IFACE.set_string("cursor-theme", combo["cursor_theme"])
+IFACE.set_string("color-scheme", combo["color_scheme"])
+UT.set_string("name", combo["shell_theme"])
+''' % name
+
+
+class TheAppearancePageDrawsTheLookTheMachineIsIn(unittest.TestCase):
+
+    def test_a_first_run_draws_the_image_look(self):
+        out = _run('''
+OUT["drawn"] = drawn(w.build_appearance_page())
+''')
+        self.assertEqual(out["drawn"], ["InterGenOS"])
+
+    def test_a_re_run_draws_the_look_chosen_before(self):
+        out = _run(_set_look("Orchis Dark") + '''
+OUT["drawn"] = drawn(w.build_appearance_page())
+''')
+        self.assertEqual(out["drawn"], ["Orchis Dark"])
+
+    def test_choosing_the_image_look_on_that_re_run_applies_it(self):
+        out = _run(_set_look("Orchis Dark") + '''
+page = w.build_appearance_page()
+choose(page, "InterGenOS")
+OUT["gtk"] = IFACE.get_string("gtk-theme")
+OUT["shell"] = UT.get_string("name")
+''')
+        self.assertEqual((out["gtk"], out["shell"]), ("InterGenOS", "InterGenOS"))
+
+    def test_a_look_that_is_no_row_draws_none_chosen(self):
+        out = _run('''
+IFACE.set_string("gtk-theme", "Adwaita")
+IFACE.set_string("icon-theme", "Adwaita")
+OUT["drawn"] = drawn(w.build_appearance_page())
+''')
+        self.assertEqual(out["drawn"], [])
+
+
+# ---------------------------------------------------------------------------
+# The Prompt page
+# ---------------------------------------------------------------------------
+
+class ThePromptPageDrawsThePromptTheMachineHas(unittest.TestCase):
+
+    def test_a_first_run_draws_stock(self):
+        out = _run('''
+OUT["drawn"] = drawn(w.build_prompt_page())
+''')
+        self.assertEqual(out["drawn"], ["Stock"])
+
+    def test_a_re_run_after_starship_draws_starship(self):
+        out = _run('''
+OUT["drawn"] = drawn(w.build_prompt_page())
+''', bashrc="# the person's own lines\nalias ll='ls -l'" + STARSHIP_BLOCK)
+        self.assertEqual(out["drawn"], ["Starship"])
+
+    def test_choosing_stock_on_that_re_run_takes_starship_out(self):
+        out = _run('''
+page = w.build_prompt_page()
+choose(page, "Stock")
+OUT["drawn"] = drawn(page)
+''', bashrc="# the person's own lines\nalias ll='ls -l'" + STARSHIP_BLOCK)
+        self.assertNotIn("starship", out["bashrc_after"])
+        self.assertIn("alias ll='ls -l'", out["bashrc_after"])
+        self.assertEqual(out["drawn"], ["Stock"])
+
+
+# ---------------------------------------------------------------------------
+# The override's comment
+# ---------------------------------------------------------------------------
+
+class TheOverrideCommentCountsItsList(unittest.TestCase):
+
+    def test_the_comment_states_the_number_the_list_holds(self):
+        text = OVERRIDE_91.read_text()
+        stated = re.search(r"currently (\d+) enabled", text)
+        self.assertIsNotNone(stated, "the comment no longer states a count")
+        self.assertEqual(int(stated.group(1)), len(_image_default_list()))
+
+
+if __name__ == "__main__":
+    unittest.main()
