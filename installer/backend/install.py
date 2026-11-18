@@ -1193,8 +1193,9 @@ def run_install(yaml_path, install_io, archive_dir, packages_dir=None,
                            "be enabled (systemctl --global enable "
                            f"intergen.service rc={rc}: {err.strip()}); the "
                            "assistant will not start at first login. Enable it "
-                           "from the session with: systemctl --user enable "
-                           "--now intergen.service")
+                           "from the session with: "
+                           "systemctl --user unmask intergen.service, then "
+                           "systemctl --user enable --now intergen.service")
                     result.warnings.append(msg)
                     _emit(PHASE_SERVICES, 11, f"warning: {msg}")
                 else:
@@ -1205,8 +1206,9 @@ def run_install(yaml_path, install_io, archive_dir, packages_dir=None,
                                "enable exited 0, but the target does not read "
                                f"it as enabled ({said}); the assistant will not "
                                "start at first login. Enable it from the "
-                               "session with: systemctl --user enable --now "
-                               "intergen.service")
+                               "session with: "
+                               "systemctl --user unmask intergen.service, then "
+                               "systemctl --user enable --now intergen.service")
                         result.warnings.append(msg)
                         _emit(PHASE_SERVICES, 11, f"warning: {msg}")
                 # Opt-in (D-010): enable the AI panel GNOME extension so the
