@@ -221,7 +221,8 @@ systemctl --user enable --now intergen.service
 ```
 
 To turn it off for your account, even when Forge enabled the unit globally
-(the Enable InterGen AI application's OFF runs the same command):
+(the Enable InterGen AI application's OFF has the same effect and does not
+wait for the stop):
 
 ```
 systemctl --user mask --now intergen.service

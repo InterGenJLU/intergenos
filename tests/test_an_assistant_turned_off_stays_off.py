@@ -13,7 +13,8 @@ Welcomer's engine probe while its InterGen page is open.
 
 The off now holds:
 
-- the toggle's OFF masks the unit (``systemctl --user mask --now``), which
+- the toggle's OFF masks the unit (``systemctl --user mask``, read back, then
+  a stop it does not wait for), which
   closes every start of it, its activation and the installer's global
   enablement among them; its ON unmasks before it enables or hands over to
   setup, and says so when the unmask fails; its status read reads a masked
@@ -107,7 +108,9 @@ class TheTogglesOffHolds(unittest.TestCase):
 
         def systemctl_user(*args):
             calls.append(args)
-            return (1, "", f"{args[0]} refused for this test") if args[0] in fail else (0, "", "")
+            if args[0] in fail:
+                return (1, "", f"{args[0]} refused for this test")
+            return (1, "masked\n", "") if args[0] == "is-enabled" else (0, "", "")
 
         def spawn():
             handed.append(list(calls))
@@ -123,7 +126,7 @@ class TheTogglesOffHolds(unittest.TestCase):
 
     def test_the_off_masks_the_unit_and_stops_it(self):
         calls, _handed, errors = self.toggled(False, model=True)
-        self.assertEqual(calls, [("mask", "--now", UNIT)])
+        self.assertEqual(calls, [("mask", UNIT), ("is-enabled", UNIT), ("stop", "--no-block", UNIT)])
         self.assertEqual(errors, [])
 
     def test_an_on_unmasks_before_it_enables(self):
@@ -157,6 +160,84 @@ class TheTogglesOffHolds(unittest.TestCase):
 
         with mock.patch.object(toggle.subprocess, "run", run):
             self.assertEqual(toggle.service_status(), ("disabled", False))
+
+
+class _SlowStopManager:
+    """subprocess.run for the toggle's systemctl calls, against a manager whose
+    stop outlasts the toggle's wait: a daemon stopped while it loads its model
+    took 24 s and 33 s to stop in a real firing. The mask's unit-file change is
+    made at once, as systemd makes it; a call that waits for the stop job (mask
+    --now, a plain stop) runs into the caller's timeout; a --no-block stop
+    queues the job and returns."""
+
+    def __init__(self, *, mask_rc=0, mask_takes=True):
+        self.mask_rc, self.mask_takes = mask_rc, mask_takes
+        self.masked = self.stop_queued = False
+        self.calls = []
+
+    def run(self, argv, timeout=None, **_kwargs):
+        args = tuple(argv[2:])
+        self.calls.append(args)
+        if args[0] == "mask":
+            if self.mask_rc:
+                return subprocess.CompletedProcess(argv, self.mask_rc, "", "mask refused for this test")
+            self.masked = self.mask_takes
+            if "--now" in args:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if args == ("is-enabled", UNIT):
+            word = "masked" if self.masked else "enabled"
+            return subprocess.CompletedProcess(argv, 1 if self.masked else 0, word + "\n", "")
+        if args[0] == "stop":
+            if "--no-block" not in args:
+                raise subprocess.TimeoutExpired(argv, timeout)
+            self.stop_queued = True
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        raise AssertionError(f"not modelled by the stand-in manager: {argv}")
+
+
+class TheTogglesOffNeverReadsAsAFailure(unittest.TestCase):
+    """An OFF that took effect never reads as a failure: the toggle applies the
+    mask and reads it back, which is instant, and queues the stop without
+    waiting for it; the error path names only a mask that failed."""
+
+    def off(self, manager):
+        window = _Window()
+        with mock.patch.object(toggle.subprocess, "run", manager.run), \
+                mock.patch.object(toggle.GLib, "timeout_add_seconds", lambda *a, **k: 0):
+            toggle.IntergenToggleApp._on_toggled(window, _Switch(False), None)
+        return window.errors
+
+    def test_the_stand_in_s_waiting_stop_runs_into_the_toggle_s_wait(self):
+        # The instrument: through the toggle's own helper, a waiting stop
+        # answers as the real firing did (-1, timed out after 15 seconds).
+        manager = _SlowStopManager()
+        with mock.patch.object(toggle.subprocess, "run", manager.run):
+            rc, _out, err = toggle.systemctl_user("mask", "--now", UNIT)
+        self.assertEqual(rc, -1)
+        self.assertIn("timed out after 15 seconds", err)
+        self.assertTrue(manager.masked)
+
+    def test_an_off_whose_stop_outlasts_the_wait_reads_as_done(self):
+        manager = _SlowStopManager()
+        errors = self.off(manager)
+        self.assertEqual(errors, [])
+        self.assertTrue(manager.masked)
+        self.assertTrue(manager.stop_queued, manager.calls)
+
+    def test_a_mask_that_fails_is_told_as_the_mask_and_nothing_is_stopped(self):
+        manager = _SlowStopManager(mask_rc=1)
+        errors = self.off(manager)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("mask", errors[0])
+        self.assertFalse(manager.stop_queued)
+
+    def test_a_mask_that_does_not_read_back_is_told_as_the_mask(self):
+        manager = _SlowStopManager(mask_takes=False)
+        errors = self.off(manager)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("mask", errors[0])
+        self.assertFalse(manager.stop_queued)
 
 
 class _Setup:

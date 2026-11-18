@@ -17,9 +17,12 @@
 #                            downloads the model and starts the service
 #                            (the user closes the terminal window; we
 #                            re-check on focus and re-evaluate).
-#   OFF -> systemctl --user mask --now intergen.service: a mask, not a
+#   OFF -> systemctl --user mask intergen.service, read back as masked, then
+#          systemctl --user stop --no-block intergen.service: a mask, not a
 #          disable, so nothing starts the service again (its D-Bus
-#          activation and a global enablement among them) until an ON.
+#          activation and a global enablement among them) until an ON; the
+#          stop is queued, not waited for, so a slow stop never reads as a
+#          failed OFF.
 
 import os
 import subprocess
@@ -305,11 +308,31 @@ class IntergenToggleApp(Adw.Application):
             # A mask, not a disable: a disabled unit is started again by its
             # D-Bus activation (any status read of its name) and by a global
             # enablement; a masked one by nothing until the person's ON.
-            rc, _, err = systemctl_user(
-                'mask', '--now', 'intergen.service'
-            )
+            # The mask is applied and read back first, which is instant; the
+            # stop is queued without waiting for it (--no-block): a daemon
+            # stopped while it loads its model can take longer to stop than
+            # this call waits, and an OFF that took effect must not read as a
+            # failure. The error path names only a mask that failed.
+            rc, _, err = systemctl_user('mask', 'intergen.service')
             if rc != 0:
                 self._show_error(f'systemctl mask failed: {err.strip()}')
+            else:
+                _rc, word, _err = systemctl_user('is-enabled', 'intergen.service')
+                if word.strip() != 'masked':
+                    self._show_error(
+                        'systemctl mask did not take: is-enabled reads '
+                        f'{word.strip() or "nothing"}'
+                    )
+                else:
+                    rc, _, err = systemctl_user(
+                        'stop', '--no-block', 'intergen.service'
+                    )
+                    if rc != 0:
+                        self._show_error(
+                            'InterGen is turned off and will not start again, '
+                            'but its running service could not be stopped: '
+                            f'{err.strip()}'
+                        )
             GLib.timeout_add_seconds(1, self._refresh_status_once)
 
     def _refresh_status_once(self):
