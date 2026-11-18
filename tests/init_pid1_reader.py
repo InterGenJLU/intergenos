@@ -11,6 +11,10 @@ from its top level (the unlock init's restore_console); with a stop made after
 `||` or in a case arm, which neither the call reader nor the count saw (the
 unlock init's count was "at least five", not tied to its stop lines); and with
 `continue 2` in the live init's refusal loop, which runs the steps again.
+Read again by firing busybox sh, more commands end its script without the
+word exit: a return outside every function, set -u at an unset expansion, an
+eval that carries an exit, and a redirection that fails on a special built-in
+(pid1_ends_without_exit).
 
 WHAT IT READS. A shell script written with column-0 function definitions, the
 way both inits are. Continuation lines are joined first. A line is read with
@@ -185,6 +189,39 @@ def pid1_runs(text, word):
 
 # A `set` call that turns errexit on: -e among its single-letter options, or -o errexit.
 ERREXIT = re.compile(r"^set\b.*\s(-[A-Za-z]*e[A-Za-z]*|-o\s+errexit)\b")
+
+# A `set` call that turns nounset on: -u among its single-letter options, or -o nounset.
+NOUNSET = re.compile(r"^set\b.*\s(-[A-Za-z]*u[A-Za-z]*|-o\s+nounset)\b")
+
+# The special built-ins (POSIX 2.14): a redirection on one of them that fails
+# ends a non-interactive shell, where the same failure on any other command, a
+# compound one included, does not.
+SPECIAL_BUILTINS = frozenset({"break", ":", "continue", ".", "eval", "exec", "exit",
+                              "export", "readonly", "return", "set", "shift", "times",
+                              "trap", "unset"})
+
+
+def pid1_ends_without_exit(text):
+    """(where, call text, why) of every command PID 1's own process runs that
+    can end busybox sh's script, and so PID 1, without the word exit: a return
+    outside every function; set -u or -o nounset, at the first unset
+    expansion; eval and trap, whose text runs as commands this reader does not
+    read (eval 'exit 3' ends the script); . and source, which run another
+    file's commands in PID 1; and a redirection on a special built-in."""
+    found = []
+    for where, word, call in pid1_commands(text):
+        if word == "return" and where == "the top level":
+            found.append((where, call, "a return outside every function ends the script"))
+        if word == "set" and NOUNSET.match(call):
+            found.append((where, call, "set -u ends the script at the first unset expansion"))
+        if word in ("eval", "trap"):
+            found.append((where, call, f"{word} runs text this reader does not read as commands"))
+        if word in (".", "source"):
+            found.append((where, call, f"{word} runs another file's commands in PID 1"))
+        if word in SPECIAL_BUILTINS and re.search(r"[<>]", masked(call)[len(word):]):
+            found.append((where, call,
+                          "a redirection on a special built-in that fails ends the script"))
+    return found
 
 
 def stops_that_do_not_say_what_exit_does(text, name="stop_with"):

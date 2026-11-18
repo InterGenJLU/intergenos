@@ -17,8 +17,10 @@ WHAT THIS MEASURES. The code PID 1's own process runs - the script's top level
 outside every ( ) and $( ), and the bodies of the functions it calls there,
 followed through the functions they call - is read command by command with
 tests/init_pid1_reader.py, the reader this test shares with the unlock init's:
-it runs no `set -e`, no `exit`, and no `exec` but the last one, the switch to
-the root; the boot steps run in a child under `set -e`; the recovery shell is
+it runs no `set -e`, no `exit`, no other command that can end its script (a
+return outside every function, set -u, eval, trap, . or source, a redirection
+on a special built-in), and no `exec` but the last one, the switch to the root;
+the boot steps run in a child under `set -e`; the recovery shell is
 started as a child, never exec'd; every stop the steps make says what typing
 exit does, and the stops read are as many as the script writes; the four verity
 refusals (no hash tree, veritysetup open failing, the verified device not
@@ -38,7 +40,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.init_pid1_reader import (ERREXIT, commands, masked, pid1_commands, pid1_runs, split,
+from tests.init_pid1_reader import (ERREXIT, commands, masked, pid1_commands,
+                                    pid1_ends_without_exit, pid1_runs, split,
                                     stops_that_do_not_say_what_exit_does)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,6 +92,13 @@ def test_pid_1_execs_only_the_switch_to_the_root():
 def test_pid_1_never_exits():
     exits = _exits(LIVE_INIT.read_text())
     assert exits == [], f"PID 1 exits at {exits}: the kernel panics"
+
+
+def test_pid_1_runs_nothing_else_that_ends_its_script():
+    found = pid1_ends_without_exit(LIVE_INIT.read_text())
+    assert found == [], (
+        f"PID 1 runs {found}: each can end busybox sh's script, and so PID 1, "
+        "without the word exit, and the kernel panics")
 
 
 def test_no_shell_replaces_the_process_that_started_it():
@@ -214,6 +224,16 @@ SHAPES = (
      "            continue 2\n"),
     ("a stop after ||", stops_that_do_not_say_what_exit_does, '    step "read the boot mode"\n',
      '    [ -r /proc/cmdline ] || stop_with "No command line."\n'),
+    ("a return outside every function", pid1_ends_without_exit, CHILD,
+     '    [ "$rc" -eq 0 ] || return 1\n'),
+    ("set -u", pid1_ends_without_exit, CHILD, "    set -u\n"),
+    ("set -o nounset", pid1_ends_without_exit, CHILD, "    set -o nounset\n"),
+    ("eval", pid1_ends_without_exit, CHILD, '    eval "$STEP_HOOK"\n'),
+    ("trap", pid1_ends_without_exit, CHILD, "    trap 'exit 1' TERM\n"),
+    (". (dot)", pid1_ends_without_exit, CHILD, "    . /run/boot.conf\n"),
+    ("source", pid1_ends_without_exit, CHILD, "    source /run/boot.conf\n"),
+    ("a redirection on a special built-in", pid1_ends_without_exit, CHILD,
+     "    : > /run/no-such-dir/boot.mark\n"),
 )
 
 
