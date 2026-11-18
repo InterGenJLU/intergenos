@@ -570,7 +570,36 @@ OUT["drawn"] = drawn(w.build_appearance_page())
 # The Prompt page
 # ---------------------------------------------------------------------------
 
+PROMPT_SH = (REPO / "packages" / "core" / "intergenos-base-files" / "files"
+             / "etc" / "profile.d" / "prompt.sh")
+
+
+def _image_prompt(user, host, path):
+    """What the image's prompt.sh draws for a person's account (its PS1 for a
+    uid other than 0, which /etc/skel/.bashrc reaches through /etc/bashrc), as
+    text: the non-printing colour sequences removed, the escapes filled in."""
+    lines = PROMPT_SH.read_text().splitlines()
+    ps1 = next(ln.strip() for ln in lines[lines.index("else"):]
+               if ln.strip().startswith("PS1='"))
+    text = re.sub(r"\\\[.*?\\\]", "", ps1[len("PS1='"):-1])
+    text = text.replace("\\u", user).replace("\\H", host).replace("\\w", path)
+    if "\\" in text:
+        raise AssertionError("prompt.sh's PS1 holds an escape this case does not draw: " + text)
+    return text
+
+
 class ThePromptPageDrawsThePromptTheMachineHas(unittest.TestCase):
+
+    def test_the_stock_example_is_the_prompt_the_image_draws(self):
+        out = _run('''
+for frame in walk(w.build_prompt_page()):
+    if isinstance(frame, Gtk.Frame) and frame.has_css_class("transparent-group"):
+        labels = [x for x in walk(frame) if isinstance(x, Gtk.Label)]
+        if any(x.has_css_class("heading") and x.get_label() == "Stock" for x in labels):
+            OUT["example"] = next(x.get_label() for x in labels
+                                  if x.has_css_class("prompt-example-text"))
+''')
+        self.assertEqual(out["example"], _image_prompt("user", "intergenos", "~/projects"))
 
     def test_a_first_run_draws_stock(self):
         out = _run('''

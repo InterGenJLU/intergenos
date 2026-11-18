@@ -1598,7 +1598,7 @@ PROMPT_OPTIONS = [
         'name': 'Stock',
         'description': 'Clean classic bash prompt — minimal, universal, '
                        'no extra processing on each line.',
-        'example': 'user@intergenos:~/projects$ ',
+        'example': '[user@intergenos][<~/projects>]:$ ',
     },
     {
         'id': 'starship',
