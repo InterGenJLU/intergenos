@@ -1,4 +1,4 @@
-Subject: [PATCH] bound a property list message before its allocation
+Subject: [PATCH] bound a property list message before its allocation, and an AFC answer's lengths, handle and position
 
 - internal_plist_receive_timeout (src/property_list_service.c) read the
   message length the device sends before each property list and
@@ -8,10 +8,121 @@ Subject: [PATCH] bound a property list message before its allocation
   with the error the failed allocation returned. The bound leaves room
   above an uncompressed screenshot of a 2752x2064 display (about 23 MB),
   which screenshotr can send inside one message.
+- afc_receive_data (src/afc.c) allocated an answer's whole length less
+  its 40-byte header and received into it the part the header says comes
+  first, with no test that the part fits the whole: a device stating a
+  whole of 41 bytes and a first part of 104 wrote 64 bytes past a 1-byte
+  block, a whole below 40 wrapped the size, and the allocation was never
+  tested. A header whose whole is below 40 bytes or above 64 MiB and 40,
+  or whose first part is longer than the whole, is now refused before
+  anything is allocated or read, and a failed allocation is an error.
+  An answer that stopped before the whole its header states was returned
+  as if whole, and a header without the AFC magic was used, each with
+  only a debug message, which a build without debug output leaves out;
+  both are now errors. afc_file_open and afc_file_tell copied an 8-byte
+  handle or position from an answer of any length above 0; an answer
+  shorter than 8 bytes is now an error.
 ---
- src/property_list_service.c | 12 ++++++++++++
- 1 file changed, 12 insertions(+)
+ src/afc.c                   | 33 ++++++++++++++++++--
+ src/property_list_service.c | 12 +++++++
+ 2 files changed, 42 insertions(+), 3 deletions(-)
 
+diff --git a/src/afc.c b/src/afc.c
+index c7eed5c..6a79b18 100644
+--- a/src/afc.c
++++ b/src/afc.c
+@@ -34,6 +34,11 @@
+ 
+ #include "idevice.h"
+ #include "afc.h"
++
++/* The largest AFC packet accepted from a device, its 40-byte header
++ * included: the bound this patch sets on a property list message,
++ * 64 MiB, and the header. */
++#define AFC_MAX_PACKET_LENGTH ((uint64_t)64 * 1024 * 1024 + sizeof(AFCPacket))
+ #include "common/debug.h"
+ #include "endianness.h"
+ 
+@@ -242,6 +247,7 @@ static afc_error_t afc_receive_data(afc_client_t client, char **bytes, uint32_t
+ 	/* check if it's a valid AFC header */
+ 	if (strncmp(header.magic, AFC_MAGIC, AFC_MAGIC_LEN) != 0) {
+ 		debug_info("Invalid AFC packet received (magic != " AFC_MAGIC ")!");
++		return AFC_E_UNKNOWN_PACKET_TYPE;
+ 	}
+ 
+ 	/* check if it has the correct packet number */
+@@ -256,6 +262,15 @@ static afc_error_t afc_receive_data(afc_client_t client, char **bytes, uint32_t
+ 		debug_info("Invalid AFCPacket header received!");
+ 		return AFC_E_OP_HEADER_INVALID;
+ 	}
++	/* Both lengths are the device's: the whole must hold the header and stay
++	 * within AFC_MAX_PACKET_LENGTH, and the part received first must fit in
++	 * the whole, before anything is allocated or read. */
++	if (header.entire_length < sizeof(AFCPacket) || header.entire_length > AFC_MAX_PACKET_LENGTH
++		|| header.this_length > header.entire_length) {
++		debug_info("Invalid AFCPacket lengths received (entire %llu, this %llu)!",
++			(unsigned long long)header.entire_length, (unsigned long long)header.this_length);
++		return AFC_E_OP_HEADER_INVALID;
++	}
+ 	if ((header.this_length == header.entire_length)
+ 		&& header.entire_length == sizeof(AFCPacket)) {
+ 		debug_info("Empty AFCPacket received!");
+@@ -271,6 +286,10 @@ static afc_error_t afc_receive_data(afc_client_t client, char **bytes, uint32_t
+ 	this_len = (uint32_t)header.this_length - sizeof(AFCPacket);
+ 
+ 	buf = (char*)malloc(entire_len);
++	if (!buf) {
++		debug_info("Could not allocate %u bytes", entire_len);
++		return AFC_E_NO_MEM;
++	}
+ 	if (this_len > 0) {
+ 		recv_len = 0;
+ 		service_receive(client->parent, buf, this_len, &recv_len);
+@@ -299,7 +318,11 @@ static afc_error_t afc_receive_data(afc_client_t client, char **bytes, uint32_t
+ 			current_count += recv_len;
+ 		}
+ 		if (current_count < entire_len) {
+-			debug_info("WARNING: could not receive full packet (read %s, size %d)", current_count, entire_len);
++			/* The device stopped before the whole its header states: the
++			 * part received is not the answer. */
++			free(buf);
++			debug_info("Could not receive the whole packet (read %u of %u bytes)", current_count, entire_len);
++			return AFC_E_NOT_ENOUGH_DATA;
+ 		}
+ 	}
+ 
+@@ -817,7 +840,7 @@ afc_error_t afc_file_open(afc_client_t client, const char *filename, afc_file_mo
+ 	/* Receive the data */
+ 	char* data = NULL;
+ 	ret = afc_receive_data(client, &data, &bytes);
+-	if ((ret == AFC_E_SUCCESS) && (bytes > 0) && data) {
++	if ((ret == AFC_E_SUCCESS) && (bytes >= sizeof(uint64_t)) && data) {
+ 		afc_unlock(client);
+ 
+ 		/* Get the file handle */
+@@ -827,6 +850,8 @@ afc_error_t afc_file_open(afc_client_t client, const char *filename, afc_file_mo
+ 	}
+ 	/* in case memory was allocated but no data received or an error occurred */
+ 	free(data);
++	if (ret == AFC_E_SUCCESS)
++		ret = AFC_E_NOT_ENOUGH_DATA;	/* an answer shorter than the 8-byte handle */
+ 
+ 	debug_info("Didn't get any further data");
+ 
+@@ -1048,10 +1073,12 @@ afc_error_t afc_file_tell(afc_client_t client, uint64_t handle, uint64_t *positi
+ 
+ 	/* Receive the data */
+ 	ret = afc_receive_data(client, &buffer, &bytes);
+-	if (bytes > 0 && buffer) {
++	if (bytes >= sizeof(uint64_t) && buffer) {
+ 		/* Get the position */
+ 		memcpy(position, buffer, sizeof(uint64_t));
+ 		*position = le64toh(*position);
++	} else if (ret == AFC_E_SUCCESS) {
++		ret = AFC_E_NOT_ENOUGH_DATA;	/* an answer shorter than the 8-byte position */
+ 	}
+ 	free(buffer);
+ 
 diff --git a/src/property_list_service.c b/src/property_list_service.c
 index 2fca4e7..7658d77 100644
 --- a/src/property_list_service.c
