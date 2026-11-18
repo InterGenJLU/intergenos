@@ -945,22 +945,43 @@ class ConsoleShell:
                     r.print(Text(f"  {dot} {name}: {summary}", style=style))
         return cap.get()
 
+    # Each governance field is read by its type. A report from a server with no
+    # governance engine has no tier, hash or cooldown field: an absent one is
+    # printed as not available, in the words the chat page uses for /tier, and
+    # the alarm is printed only for a mismatch the daemon states (false).
     def _format_governance_report(self, msg: dict) -> str:
         r = self._rich
         shown = sanitize_for_display
-        tier_name = shown(str(msg.get("autonomy_tier_name", "?")))
-        hash_ok = msg.get("hash_verified", False)
-        active_cooldowns = shown(str(msg.get("active_cooldowns", 0)))
-        commandments = msg.get("commandments", [])
+        no_engine = "not available: no governance engine is running."
 
-        hash_status = "✓ VERIFIED" if hash_ok else "✗ UNVERIFIED — TAMPER DETECTED"
-        hash_style = ACCENT if hash_ok else "#ef4444"
+        def is_number(value: object) -> bool:
+            return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+        name = msg.get("autonomy_tier_name")
+        if is_number(msg.get("autonomy_tier")):
+            tier_name = shown(name) if isinstance(name, str) and name != "" else "?"
+            tier_line = Text(f"Tier: {tier_name}", style=f"bold {ACCENT}")
+        else:
+            tier_line = Text(f"The autonomy tier is {no_engine}", style=TEXT_DIM)
+        hash_ok = msg.get("hash_verified")
+        if hash_ok is True:
+            hash_line = Text("Hash: ✓ VERIFIED", style=ACCENT)
+        elif hash_ok is False:
+            hash_line = Text("Hash: ✗ UNVERIFIED — TAMPER DETECTED", style="#ef4444")
+        else:
+            hash_line = Text(f"The hash check is {no_engine}", style=TEXT_DIM)
+        cooldowns = msg.get("active_cooldowns")
+        if is_number(cooldowns):
+            cooldown_line = Text(f"Active cooldowns: {shown(str(cooldowns))}")
+        else:
+            cooldown_line = Text(f"Cooldowns are {no_engine}", style=TEXT_DIM)
+        commandments = msg.get("commandments", [])
 
         with r.capture() as cap:
             r.print(Panel("GOVERNANCE DASHBOARD", border_style=ACCENT, style="bold"))
-            r.print(Text(f"Tier: {tier_name}", style=f"bold {ACCENT}"))
-            r.print(Text(f"Hash: {hash_status}", style=hash_style))
-            r.print(Text(f"Active cooldowns: {active_cooldowns}"))
+            r.print(tier_line)
+            r.print(hash_line)
+            r.print(cooldown_line)
             r.print(Text("\nTHE TEN COMMANDMENTS:", style=f"bold {ACCENT}"))
             for c in commandments:
                 enf = c.get("enforcement", "prompt_anchored")
