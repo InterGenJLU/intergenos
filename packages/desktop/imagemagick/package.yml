@@ -70,7 +70,7 @@ dependencies:
 tests:
   enabled: true
   failure_policy: known_failures
-  reason: "chroot environment limits — ImageMagick test suite expects fonts, display, and external test data not available in the build chroot."
+  reason: "the limited security policy refuses SVG, TXT and MSL reads that upstream's suite makes; fonts, display and test data are not in the build chroot"
 
 verify_paths:
   - /usr/bin/magick
