@@ -35,7 +35,8 @@ ROOT = Path(__file__).resolve().parents[1]
 LIVE_INIT = ROOT / "installer" / "init" / "init.sh"
 LIVE_BUILDER = ROOT / "installer" / "init" / "build-initramfs.sh"
 
-# The line reader of tests/test_fde_init_never_ends_pid_1.py, the same code:
+# The line reader of tests/test_fde_init_never_ends_pid_1.py, the same code but
+# for _calls, which here also reads a call made in a case arm ("*) stop_with"):
 # pytest runs this tree with --import-mode=importlib, so one test file cannot
 # import another by name.
 FUNC_OPEN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\(\) \{$")
@@ -71,7 +72,8 @@ def _calls(text, name):
     """The full text of every call of the function name, continuation lines
     joined."""
     joined = re.sub(r"\\\n\s*", " ", text)
-    return [m.group(0) for m in re.finditer(rf"^\s*{name}\b[^\n]*", joined, re.MULTILINE)]
+    return [m.group(0) for m in re.finditer(
+        rf"^[^\S\n]*(?:[^\n#()]*\)[^\S\n]*)?{name}\b[^\n]*", joined, re.MULTILINE)]
 
 
 def _unquoted(line):
@@ -137,7 +139,8 @@ def test_the_recovery_shell_is_a_child_of_pid_1():
 
 def test_every_stop_says_what_typing_exit_does():
     stops = [c for c in _calls(LIVE_INIT.read_text(), "stop_with") if c.strip() != "stop_with() {"]
-    assert len(stops) >= 8, stops
+    text = LIVE_INIT.read_text()
+    assert stops and len(stops) == len(re.findall(r"\bstop_with \\$", text, re.MULTILINE)), stops
     for call in stops:
         assert "type exit" in call or "Typing exit" in call, (
             "a recovery shell is started without saying how the boot goes on "
