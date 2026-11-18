@@ -700,13 +700,17 @@ echo "$MODE" > /newroot/run/intergenos/boot-mode
 # switch_root empties this initramfs before it starts the root's init, so an
 # init it cannot start would end PID 1 with nothing left to recover with.
 # run-init -n is the same busybox code as switch_root, run as a dry run in a
-# child: the same checks, and whether /sbin/init inside the root can run.
+# child: the same checks, and that /sbin/init inside the root has its execute
+# permission. It does not start the init: one that has the bit and still cannot
+# be executed (an empty or truncated file, a missing interpreter) passes, and
+# switch_root then ends PID 1.
 check_root_init() {
     step "check the root's /sbin/init"
     if ! run-init -n /newroot /sbin/init; then
         stop_with \
             "/newroot holds no /sbin/init that can run (run-init's message is above), and switching to it would end the boot." \
-            "To go on, put right what the root needs, then type exit: the boot verifies the medium again, builds the root again and continues."
+            "To go on, restart the machine from another medium: the root is built afresh from this verified medium at every run, so a change made under /newroot is not kept." \
+            "Typing exit checks the same root again."
     fi
 }
 

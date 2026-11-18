@@ -347,9 +347,11 @@ _EXEMPT_SPAN_PATTERNS_BY_PATH = [
     # term on the private list. A program's name cannot be reworded, and moving
     # it off the line to get past the gate would hide it, not answer it. The
     # carve covers that one word in that one line of that one file, and the
-    # line is spelled out whole around it: an edit of the line, before or after
-    # the word, ends the carve and the word blocks again until this entry is
-    # written for the new line. The word anywhere else in the file, and the
+    # line is spelled out whole around it: an edit of the line's text, before
+    # or after the word, ends the carve (the scan strips the line's leading and
+    # trailing whitespace first, so indenting the line or trailing spaces does
+    # not) and the word blocks again until this entry is written for the new
+    # line. The word anywhere else in the file, and the
     # same line under any other path, still block. The term is assembled from
     # pieces (the same self-reference discipline as the entries above).
     ("fde-initramfs-builder-applet-name",

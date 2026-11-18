@@ -522,7 +522,10 @@ mount_root() {
     # switch_root empties this initramfs before it starts the root's init, so
     # an init it cannot start would end PID 1 with nothing left to recover with.
     # run-init -n is the same busybox code as switch_root, run as a dry run in
-    # a child: the same checks, and whether /sbin/init inside the root can run.
+    # a child: the same checks, and that /sbin/init inside the root has its
+    # execute permission. It does not start the init: one that has the bit and
+    # still cannot be executed (an empty or truncated file, a missing
+    # interpreter) passes, and switch_root then ends PID 1.
     step "check the root's /sbin/init"
     if ! run-init -n /newroot /sbin/init; then
         stop_with \
