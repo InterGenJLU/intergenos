@@ -3216,6 +3216,32 @@ _WEB_SEARCH_SENTENCE_RE = re.compile(
     re.IGNORECASE)
 
 
+# A NEGATED TURN OFFERS THE MODEL NOTHING THAT LEAVES THE MACHINE (2026-11-18).
+# A prohibition the no-tools reader does not read leaves the turn eligible for
+# tools, so the model was offered web_search on a turn whose words said nothing
+# should leave the machine. The registry declares no tool as one that leaves, so
+# the rule is built from what it can tell: the tools whose every call sends a
+# request off the machine are web_search (its query goes to the search engine)
+# and every external handler (its server is not this machine), and they are not
+# offered; a tool that leaves only by its arguments (run_command) stays on
+# offer, and its call that leaves is refused at the model's dispatch
+# (ConversationRouter._model_call_held_to).
+def offered_tool_schemas(registry, typed: "str | None") -> list:
+    """The tool schemas the model is offered on a turn whose text as typed is
+    ``typed``: the registry's (none while its offering is locked), less
+    web_search and every external handler when the turn holds a negator the
+    no-tools reader did not read as its prohibition
+    (decomposer.unattached_negator). The router's request and the panel's
+    stream both ask this."""
+    if registry is None:
+        return []
+    schemas = registry.get_tool_schemas()
+    if unattached_negator(typed or "") is None:
+        return schemas
+    external = set(getattr(registry, "_external_handlers", None) or ())
+    return [s for s in schemas if s.name != "web_search" and s.name not in external]
+
+
 def web_search_route_notice() -> str | None:
     """State a missing route before offering a search, without sending a packet.
 
@@ -11314,7 +11340,8 @@ class ConversationRouter(RouterInterface):
         # own offering-lock backstop, so glass shows what the model will really
         # see, not an intent). Empty on the locked floor.
         tool_schemas_offered = (
-            [s.name for s in self._tools.get_tool_schemas()]
+            [s.name for s in offered_tool_schemas(
+                self._tools, self._turn_typed_text or user_input)]
             if (eligible_for_tools
                 and getattr(self, "_tools", None) is not None) else [])
         _score, _query_type = self._last_semantic_score, self._current_query_type
@@ -17525,7 +17552,8 @@ class ConversationRouter(RouterInterface):
         asked = question if question is not None else self._text_as_typed(user_input)
         messages = self._build_messages(
             asked if asked is not None else user_input, grounding=grounding)
-        tool_schema_objs = self._tools.get_tool_schemas()
+        tool_schema_objs = offered_tool_schemas(
+            self._tools, self._turn_typed_text or user_input)
         if not tool_schema_objs:
             return RouteResult(handled=False)
 
@@ -17809,8 +17837,13 @@ class ConversationRouter(RouterInterface):
                             checked: bool) -> "ToolResult | None":
         """The gate of _model_call_not_as_typed, asked with ``typed``, the
         turn's text as typed, by the model stage of this router and by the
-        panel (model_call_refused)."""
+        panel (model_call_refused). A call that leaves the machine on a turn
+        holding an unread negator is refused first
+        (_model_call_leaves_on_a_negator)."""
         from intergen.semantic import typed_command_spans
+        leaving = self._model_call_leaves_on_a_negator(call, typed)
+        if leaving is not None:
+            return leaving
         arguments = call.arguments if isinstance(call.arguments, dict) else {}
         for key, value in (arguments.items() if typed is not None and checked else ()):
             if not isinstance(value, str) or not value.strip():
@@ -17833,6 +17866,48 @@ class ConversationRouter(RouterInterface):
                 success=False, executed=False, outcome="not_as_typed",
                 refusal=words)
         return self._model_call_mark_ambiguous(call, typed)
+
+    def _model_call_leaves_on_a_negator(self, call: ToolCall, typed: "str | None"
+                                        ) -> "ToolResult | None":
+        """A CALL THE MODEL MADE THAT LEAVES THE MACHINE, ON A TURN HOLDING AN
+        UNREAD NEGATOR, IS NOT MADE (offered_tool_schemas, the offer's half of
+        the rule). It leaves when it is a search, or when the registry tiers it
+        NETWORK_EGRESS (tool_registry._classify_risk_tier: a command line that
+        sends a request off the machine, or an external handler); a tier that
+        cannot be read counts as leaving. None to go on to the other checks;
+        else the call not made, its refusal naming what it did not run."""
+        word = unattached_negator(typed or "")
+        if word is None:
+            return None
+        arguments = call.arguments if isinstance(call.arguments, dict) else {}
+        leaves = call.name == "web_search"
+        if not leaves:
+            from intergen.interfaces.provenance import ToolRiskTier
+            from intergen.tool_registry import _classify_risk_tier
+            registry = getattr(self, "_tools", None)
+            try:
+                tool = registry.get_tool(call.name) if registry is not None else None
+                leaves = (_classify_risk_tier(tool, arguments, call.name)
+                          is ToolRiskTier.NETWORK_EGRESS)
+            except Exception:  # noqa: BLE001 — an unread tier is a call that may leave
+                leaves = True
+        if not leaves:
+            return None
+        what = (f"the search for \"{arguments.get('query', '')}\"" if call.name == "web_search"
+                else f"the command {arguments.get('command')}" if call.name == "run_command"
+                else f"the call {call.name}")
+        words = (f"{what} sends a request off this machine, and your message says "
+                 f"\"{word}\", which I could not read for certain as allowing that")
+        self._trail_note("dispatch", "rejected", tool=call.name,
+                         reason="turn_holds_an_unread_negator", negator=word)
+        glass.emit("decision", "dispatch_declined", detail={
+            "tool": call.name, "reason": "turn_holds_an_unread_negator",
+            "path": "llm_tools", "negator": word})
+        return ToolResult(
+            call_id=call.call_id, name=call.name,
+            content="This was not done: " + words + ".",
+            success=False, executed=False, outcome="unread_negator",
+            refusal=words)
 
     def _answer_from_the_dispatch(self, user_input: str,
                                   messages: "list[Message]",
@@ -19805,7 +19880,7 @@ class ConversationRouter(RouterInterface):
         whether this machine has a default route, read now."""
         reg = getattr(self, "_tools", None)
         if offered is None:
-            offered = ([s.name for s in reg.get_tool_schemas()]
+            offered = ([s.name for s in offered_tool_schemas(reg, self._turn_typed_text)]
                        if reg is not None and source == "llm_tools" else [])
         return TurnReach(
             offered=frozenset(offered),

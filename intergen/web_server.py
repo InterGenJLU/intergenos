@@ -63,7 +63,7 @@ from intergen.llm import (
     bound_turn_stop, question_text, turn_ended, unbind_turn_stop)
 from intergen.router import (
     ConversationRouter, RegenerationCalledATool, correct_identity_collision,
-    pattern_note_on_decision, regenerations_offered, render_system_reading,
+    offered_tool_schemas, pattern_note_on_decision, regenerations_offered, render_system_reading,
     unexpanded_pattern_note, web_search_route_notice,
 )
 from intergen.session_manager import SessionManager
@@ -3415,7 +3415,10 @@ class WebServer:
             # stream(). (Root cause: the WS path had drifted from router.py's
             # validated tools-only-when-needed gate; see the tool-routing-
             # classification research.)
-            tool_schemas = (self._tools.get_tool_schemas()
+            # The schemas the router's own request offers for this text: on a
+            # turn holding a negator the no-tools reader did not read, none
+            # whose every call leaves the machine (offered_tool_schemas).
+            tool_schemas = (offered_tool_schemas(self._tools, user_msg)
                             if (self._tools and route_result.source == "llm_tools")
                             else [])
 
