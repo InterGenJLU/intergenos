@@ -147,7 +147,10 @@ def test_every_declared_stage_is_recorded_somewhere_in_the_ladder():
             if (isinstance(node.func, ast.Attribute)
                     and node.func.attr == "_stage"):
                 called.add(node.args[0].value)
-            elif isinstance(node.func, ast.Name) and node.func.id == "Claim":
+            elif (isinstance(node.func, ast.Name) and node.func.id == "Claim"
+                  and node.args[0].value is not None):
+                # Claim(None, ...) is an entry the decision path does not
+                # record (a reading the later entries share): it names no stage.
                 claimed.add(node.args[0].value)
     assert set(stages) == called | claimed, (set(stages) ^ (called | claimed))
     # An entry that claims records its own win: every stage a Claim names is

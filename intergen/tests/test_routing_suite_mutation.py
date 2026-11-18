@@ -17,7 +17,7 @@ import pytest
 
 from intergen.tests.routing_suite import harness
 from intergen.tests.routing_suite.contract import CONTRACT_TSV, load_contract
-from intergen.tests.routing_suite.mutate import MUTANTS, TREE, _swap_blocks, apply_mutant, compare, main
+from intergen.tests.routing_suite.mutate import MUTANTS, TREE, apply_mutant, compare, main
 
 ROUTER = (TREE / "intergen" / "router.py").read_text(encoding="utf-8")
 CONTRACT = CONTRACT_TSV.read_text(encoding="utf-8")
@@ -38,12 +38,24 @@ def test_every_mutant_applies_once_changes_its_target_and_compiles(mutant):
     ast.parse(router)
 
 
-def test_the_swap_exchanges_the_two_blocks_whole():
-    swapped = _swap_blocks(ROUTER)
-    assert sorted(swapped.splitlines()) == sorted(ROUTER.splitlines())
-    keyword, guard = "self._try_keyword_match(turn.user_input))", "guard = self._try_deterministic_fallback"
-    assert swapped.index(guard) < swapped.index(keyword)
-    assert ROUTER.index(keyword) < ROUTER.index(guard)
+def _the_steps(router_text: str) -> list[str]:
+    (table,) = [node.value for node in ast.parse(router_text).body if isinstance(node, ast.Assign)
+                and any(getattr(target, "id", None) == "LADDER_STEPS" for target in node.targets)]
+    return [entry.value for entry in table.elts]
+
+
+def test_the_swap_exchanges_the_two_entries_in_the_table_of_steps_and_nothing_else():
+    mutant = next(m for m in MUTANTS if m.kind == "stages_swapped")
+    swapped, _contract = apply_mutant(mutant, ROUTER, CONTRACT)
+    assert sorted(swapped.split()) == sorted(ROUTER.split())
+    before, after = _the_steps(ROUTER), _the_steps(swapped)
+    keyword, guard = before.index("_claim_keyword"), before.index("_ladder_state_question_guard")
+    assert keyword < guard
+    assert (after[keyword], after[guard]) == ("_ladder_state_question_guard", "_claim_keyword")
+    assert [name for at, name in enumerate(after) if at not in (keyword, guard)] == [
+        name for at, name in enumerate(before) if at not in (keyword, guard)]
+    # The reading the entries between the two read is committed above both, in the swapped table too.
+    assert after.index("_claim_system_noun_teach") < min(after.index("_ladder_semantic"), after.index("_ladder_system_map"))
 
 
 def test_the_loosened_contract_loads_and_keeps_its_invariants(tmp_path):

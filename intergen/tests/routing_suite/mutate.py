@@ -48,14 +48,16 @@ _DA_ATTEMPT = ("        _kind, since = claim.act\n"
                "        _da = self._try_direct_answer(turn.user_input, turn.original_input, turn.t0)\n")
 _DA_SPLIT = ("        if turn.decomposition.needs_decomposition:\n"
              "            return Claim(\"direct_answer\", why=(\"skipped\", _s, (\n")
-_KW_START = "        # P1: Keyword/regex match. Not asked for a request held whole: the\n"
-# The keyword block ends where its declined stage row names the run's reason
-# (_declined_run_reason): the block's last two lines, found once.
-_KW_END = ("                        reason=_declined_run_reason(\n"
-           "                            result, \"no keyword rule answered\"))\n")
-_GUARD_START = "        # ROUTE-TO-TOOLS GUARD (pre-P3): a DIRECT system-state question that P1/P2\n"
-_GUARD_END = ("                            else \"held whole for the model \"\n"
-              "                                 \"(route_compound_whole)\"))\n")
+# The keyword entry and the state-question guard stand in the ladder's table of
+# steps: the three lines that hold both, found once. The teaching reading the
+# entries between them read is an entry of its own above both, so exchanging
+# the two leaves every reading committed before it is read.
+_STEPS = ("    \"_claim_system_noun_teach\", \"_claim_keyword\", \"_ladder_semantic\",\n"
+          "    \"_ladder_system_map\", \"_ladder_destructive_decline\",\n"
+          "    \"_ladder_state_question_guard\", \"_ladder_file_lifecycle\",\n")
+_STEPS_SWAPPED = ("    \"_claim_system_noun_teach\", \"_ladder_state_question_guard\", \"_ladder_semantic\",\n"
+                  "    \"_ladder_system_map\", \"_ladder_destructive_decline\",\n"
+                  "    \"_claim_keyword\", \"_ladder_file_lifecycle\",\n")
 _CONTRACT_2_OLD = ("2\twhat is running\tdeterministic\tkeyword,semantic,system_map,llm_tools,direct_answer,cache,decomposed\t"
                    "current_data_offer,explicit_web_search,search_offer_run,llm_freeform,explain,memory,capability_question\t")
 _CONTRACT_2_NEW = ("2\twhat is running\tdeterministic\tkeyword,semantic,system_map,llm_tools,direct_answer,cache,decomposed,"
@@ -66,7 +68,7 @@ MUTANTS = (
            _DA_ATTEMPT.replace("_da = self._try_direct_answer(turn.user_input, turn.original_input, turn.t0)",
                                "_da = None"),
            "the direct-answer stage never answers: its turns fall to the stages below it"),
-    Mutant("keyword_and_state_guard_swapped", "stages_swapped", "router", "", "",
+    Mutant("keyword_and_state_guard_swapped", "stages_swapped", "router", _STEPS, _STEPS_SWAPPED,
            "the keyword stage and the state-question guard exchange places (the guard first, the keyword stage "
            "after the destructive barrier)"),
     Mutant("direct_answer_gate_inverted", "gate_inverted", "router", _DA_SPLIT,
@@ -78,33 +80,8 @@ MUTANTS = (
 )
 
 
-def _block(text: str, start: str, end: str) -> tuple[int, int]:
-    """The span of the block that opens with `start` and closes with `end`, each
-    found EXACTLY once; an anchor found 0 or 2 or more times fails by its first
-    line and its count."""
-    for anchor in (start, end):
-        found = text.count(anchor)
-        if found != 1:
-            raise ValueError(f"a block is not where the mutant expects it, once: "
-                             f"{anchor.strip().splitlines()[0]!r} found {found} times")
-    a = text.index(start)
-    b = text.index(end, a) + len(end)
-    return a, b
-
-
-def _swap_blocks(text: str) -> str:
-    """Exchange the keyword block with the state-question-guard block below it (each found once, whole)."""
-    a0, a1 = _block(text, _KW_START, _KW_END)
-    b0, b1 = _block(text, _GUARD_START, _GUARD_END)
-    if not a1 <= b0:
-        raise ValueError("the keyword block does not come before the guard block")
-    return text[:a0] + text[b0:b1] + text[a1:b0] + text[a0:a1] + text[b1:]
-
-
 def apply_mutant(m: Mutant, router_text: str, contract_text: str) -> tuple[str, str]:
     """The mutated (router.py, contract.tsv) texts; an edit that does not apply exactly once raises."""
-    if m.kind == "stages_swapped":
-        return _swap_blocks(router_text), contract_text
     source = router_text if m.target == "router" else contract_text
     if source.count(m.old) != 1:
         raise ValueError(f"mutant {m.name}: its edit applies {source.count(m.old)} times, not once")

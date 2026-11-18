@@ -5345,9 +5345,10 @@ LADDER_STEPS = (
     "_claim_current_data_offer", "_claim_explicit_web_search",
     "_claim_explain", "_claim_ip", "_claim_decomposed",
     "_claim_state_cache", "_claim_identity", "_claim_memory",
-    "_ladder_keyword", "_ladder_semantic", "_ladder_system_map",
-    "_ladder_destructive_decline", "_ladder_state_question_guard",
-    "_ladder_file_lifecycle", "_ladder_llm_tools", "_ladder_llm_freeform",
+    "_claim_system_noun_teach", "_claim_keyword", "_ladder_semantic",
+    "_ladder_system_map", "_ladder_destructive_decline",
+    "_ladder_state_question_guard", "_ladder_file_lifecycle",
+    "_ladder_llm_tools", "_ladder_llm_freeform",
 )
 
 # THE KINDS OF ACT the walk's one call site runs (ConversationRouter._act). A
@@ -5361,7 +5362,7 @@ LADDER_ACTS = (
     "referent_gap_resolved", "pro_verb_resolved", "direct_answer_attempt",
     "typed_command_re_entry", "follow_up_re_entry", "follow_up_question",
     "ip_answer", "memory_operation", "how_to_answer", "model_explanation",
-    "assistant_template_answer", "clause_re_entry",
+    "assistant_template_answer", "clause_re_entry", "keyword_route",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -8107,9 +8108,12 @@ class ConversationRouter(RouterInterface):
                     reason="not a memory request")
         return None
 
-    def _ladder_keyword(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's keyword stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_system_noun_teach(self, turn: "_LadderTurn") -> "Claim":
+        """The teaching reading the keyword, semantic and system-map entries
+        share, as an entry of its own on the ladder: it claims no turn and
+        the decision path does not record it. The walk commits the reading
+        where the keyword step took it, above the keyword entry, so the
+        entries that read it do not lean on the keyword entry's place."""
         # LEG 1 (wave-7): a DEFINITIONAL / how-to ask about a dual-reading system noun
         # ("what is a kernel", "how do kernels work", "what is memory") is a TEACH ask —
         # it must NOT be captured by the system_info keyword/semantic dispatch or the
@@ -8117,8 +8121,26 @@ class ConversationRouter(RouterInterface):
         # so it falls through to the model's teaching answer. The live-state reading
         # ("what kernel am I running", "how much memory", "what is MY disk usage") carries
         # a possessive/quantity/running signal and is unaffected — recall is not regressed.
-        turn.system_noun_teach = self._is_system_noun_teach(turn.user_input)
+        return Claim(None, declining=((
+            "turn:system_noun_teach", self._is_system_noun_teach(turn.user_input)),))
 
+    def _claim_keyword(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's keyword entry: a request a rule of the keyword layer
+        claims is this entry's. The claim names the rule's intent, its tool
+        and the gates the dispatch passes; its act runs the keyword route,
+        which may answer nothing (a dispatch a gate refuses, a call the
+        builder cannot build), so the claim is conditional and the ladder
+        then resumes at the next entry. The call's arguments are not named:
+        the argument builder reads the machine (the service manager's units
+        among them), and it is asked once, where the dispatch is made, past
+        the gates. A rule that names no tool is declined where the route
+        runs, and the claim names that decline. A request that carries an
+        earlier subject, one held whole for the model and a teaching question
+        about a system noun are not asked of the route: the entry is skipped.
+        A request no rule claims is declined here, with what the reading owed
+        the trace. The rule is asked as a reading; where the route runs it
+        asks the rule again and keeps the turn's notes and records itself.
+        The claim reads the turn and writes nothing."""
         # P1: Keyword/regex match. Not asked for a request held whole: the
         # keyword route dispatches its tool and writes its answer to the
         # conversation before it returns, so asking it and setting the answer
@@ -8130,32 +8152,70 @@ class ConversationRouter(RouterInterface):
         # a question asking to be taught, wrote that answer to the conversation,
         # and the handled result was set aside, so a command ran that nothing
         # used and the turn's record named no call for it.
-        result = (RouteResult(handled=False)
-                  if turn.carried_subject or turn.route_compound_whole or turn.system_noun_teach
-                  else self._try_keyword_match(turn.user_input))
-        if result.handled and not turn.route_compound_whole and not turn.system_noun_teach:
-            self._stage("keyword", "matched", _s, result,
+        if turn.carried_subject or turn.route_compound_whole or turn.system_noun_teach:
+            return Claim(
+                "keyword",
+                notes=(("trail", ("keyword", "rejected"), (
+                    ("held_whole", True) if turn.route_compound_whole
+                    else ("matched", False),)),),
+                why=("skipped", _s, (("reason", (
+                    "the message carries an earlier subject" if turn.carried_subject
+                    else "held whole for the model (route_compound_whole)"
+                    if turn.route_compound_whole
+                    else "a teaching question about a system noun "
+                         "(system_noun_teach)")),)))
+        # The rule is read for the request's plain form, as the route reads
+        # it (_try_keyword_match).
+        plain = self._status_ask_plain_form(turn.user_input)
+        read = turn.user_input if plain is None else plain
+        match, owed, notes = self._asked_as_a_reading(self._keyword_claim, read)
+        if match.intent_id is None:
+            # No rule claims the request, so the route is not run: what it
+            # would have written for the plain form, what the rule's reading
+            # owed and the entry's own notes ride the claim, in that order.
+            aside = () if plain is None else (
+                ("emit", ("decision", "urgency_and_tone_set_aside"),
+                 _fields(detail=_fields(asked=turn.user_input, plain=plain))),
+                ("trail", ("keyword", "info"),
+                 (("set_aside", "urgency_and_tone"), ("plain", plain))))
+            return Claim(
+                "keyword",
+                declining=tuple(("note:" + name, value) for name, value in notes),
+                notes=aside + owed + (
+                    ("trail", ("keyword", "rejected"), (("matched", False),)),),
+                why=("declined", _s, (("decline_reason", "no_intent"),
+                                      ("reason", "no keyword rule answered"))))
+        if not match.tool_name:
+            return Claim("keyword", "conditional", answerer="decline",
+                         intent=match.intent_id, decline="intent_without_tool",
+                         act=("keyword_route", _s))
+        return Claim("keyword", "conditional", answerer="tool",
+                     intent=match.intent_id, tool=match.tool_name,
+                     gates=LADDER_GATES, act=("keyword_route", _s))
+
+    def _act_keyword_route(self, turn: "_LadderTurn", claim: "Claim"
+                           ) -> "RouteResult | None":
+        """The keyword entry's act: the request is handed to the keyword route
+        (_try_keyword_match), which reads the rule, builds the call, passes
+        the dispatch's gates and answers from the tool's result or in code.
+        Where it answers, the answer is the turn's and the turn is recorded.
+        Where it answers nothing the stage is noted declined, with the call it
+        made and why the run did not answer, and nothing is answered: the
+        ladder resumes at the next entry."""
+        _kind, since = claim.act
+        result = self._try_keyword_match(turn.user_input)
+        if result.handled:
+            self._stage("keyword", "matched", since, result,
                         tool_calls=[{"tool": tc.name, "arguments": tc.arguments}
                                     for tc in result.tool_calls])
             self._record(result, turn.t0, "keyword")
             return result
-        if turn.route_compound_whole:
-            self._trail_note("keyword", "rejected", held_whole=True)
-        else:
-            self._trail_note("keyword", "rejected", matched=result.handled)
-        if turn.carried_subject or turn.route_compound_whole or turn.system_noun_teach:
-            self._stage("keyword", "skipped", _s, reason=(
-                "the message carries an earlier subject" if turn.carried_subject
-                else "held whole for the model (route_compound_whole)"
-                if turn.route_compound_whole
-                else "a teaching question about a system noun "
-                     "(system_noun_teach)"))
-        else:
-            self._stage("keyword", "declined", _s,
-                        decline_reason=getattr(result, "decline_reason", None),
-                        **_row_tool_calls(result),
-                        reason=_declined_run_reason(
-                            result, "no keyword rule answered"))
+        self._trail_note("keyword", "rejected", matched=False)
+        self._stage("keyword", "declined", since,
+                    decline_reason=getattr(result, "decline_reason", None),
+                    **_row_tool_calls(result),
+                    reason=_declined_run_reason(
+                        result, "no keyword rule answered"))
         return None
 
     def _ladder_semantic(self, turn: "_LadderTurn") -> "RouteResult | None":

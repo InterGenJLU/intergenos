@@ -97,6 +97,7 @@ import types
 import pytest
 
 from intergen import router as router_mod
+from intergen.interfaces.semantic import MatchResult
 from intergen.interfaces.types import RouteResult
 from intergen.router import Claim, ConversationRouter
 from intergen.tests.routing_suite import harness
@@ -471,7 +472,7 @@ PHRASINGS = (
     ("thanks", "gratitude_closure", "bare_affirmative_guard", ["bare_affirmative_guard"], ""),
     ("yes", "affirmative_no_offer", "bare_affirmative_guard", ["bare_affirmative_guard"], ""),
     ("what time is it", "direct_answer", "direct_answer", ["direct_answer"], ""),
-    ("how much free space is on the disk", "keyword", "keyword", ["direct_answer"], ""),
+    ("how much free space is on the disk", "keyword", "keyword", ["direct_answer", "keyword"], ""),
     ("sudo pkm install steam", "keyword", "typed_package_command", ["direct_answer", "typed_package_command"], ""),
     ("open the application calculator", "keyword", "follow_up_action",
      ["direct_answer", "direct_answer", "follow_up_action"], "what is the capital of peru"),
@@ -481,9 +482,9 @@ PHRASINGS = (
     ("how do i take a screenshot", "explain", "explain", ["direct_answer", "explain"], ""),
     ("how do i fold a paper crane", "llm_freeform", "explain", ["direct_answer", "explain"], ""),
     ("what can you do", "identity", "identity", ["direct_answer", "explain"], ""),
-    ("take a screenshot", "keyword", "keyword", ["direct_answer"], ""),
-    ("is sshd running on the server", "keyword", "keyword", ["direct_answer"], ""),
-    ("can you take a screenshot?", "keyword", "keyword", ["direct_answer"], ""),
+    ("take a screenshot", "keyword", "keyword", ["direct_answer", "keyword"], ""),
+    ("is sshd running on the server", "keyword", "keyword", ["direct_answer", "keyword"], ""),
+    ("can you take a screenshot?", "keyword", "keyword", ["direct_answer", "keyword"], ""),
     ("can you restart the bluetooth service?", "capability_question", "capability_question",
      ["capability_question"], ""),
     ("what time is it and how much memory do i have", "decomposed", "decomposed", ["decomposed"], ""),
@@ -2929,7 +2930,7 @@ def test_the_memory_entry_stands_where_its_step_stood_and_the_old_step_is_gone()
     _the_memory_entry_is_separated()
     steps = router_mod.LADDER_STEPS
     at = steps.index("_claim_memory")
-    assert steps[at - 1:at + 2] == ("_claim_identity", "_claim_memory", "_ladder_keyword")
+    assert steps[at - 1:at + 2] == ("_claim_identity", "_claim_memory", "_claim_system_noun_teach")
     assert not hasattr(ConversationRouter, "_ladder_memory")
     assert router_mod.LADDER_ACTS.count("memory_operation") == 1
 
@@ -3742,3 +3743,328 @@ def test_the_decomposed_entry_stands_where_its_step_stood_and_the_old_step_is_go
     assert steps[at - 1:at + 2] == ("_claim_ip", "_claim_decomposed", "_claim_state_cache")
     assert not hasattr(ConversationRouter, "_ladder_decomposed")
     assert router_mod.LADDER_ACTS.count("clause_re_entry") == 1
+
+
+# ---------------------------------------------------------------------------------------------- the keyword entry
+
+KEYWORD = "keyword"
+A_RULES_REQUEST = "how much free space is on the disk"
+NO_RULES_REQUEST = "tell me a joke"
+A_TEACHING_QUESTION = "what is a kernel"
+FORBIDS_TOOLS = "without searching the web, what services are running now"
+LEANS_ON_NOTHING = "install it"
+URGENT = "check nginx immediately"
+KEYWORD_REJECTED = ("trail", (KEYWORD, "rejected"))
+NOT_MATCHED = KEYWORD_REJECTED + ({"matched": False},)
+KEYWORD_DECLINED = ("path_stage", (KEYWORD, "declined"), None)
+SET_ASIDE = ("emit", ("decision", "urgency_and_tone_set_aside"))
+NO_RULE_ANSWERED = "no keyword rule answered"
+
+
+def _the_keyword_route_spied(h, monkeypatch, written: list, handed: list, returned: list, answer=None) -> None:
+    """The keyword route as the entry's act calls it: onto `handed` where it is entered (how many writes stood, the
+    request, the turn's referent-gap note) and onto `returned` where it returns (how many writes stood, that note).
+    With `answer`, a stand-in that returns it. The turn's record goes onto `written`."""
+    router = h.router
+    real, real_record = router._try_keyword_match, router._record
+
+    def route(text, **more):
+        handed.append((len(written), text, dict(router._conv.turn).get("_referent_gap")))
+        result = real(text, **more) if answer is None else answer
+        returned.append((len(written), dict(router._conv.turn).get("_referent_gap")))
+        return result
+
+    monkeypatch.setattr(router, "_try_keyword_match", route)
+    monkeypatch.setattr(router, "_record", lambda result, t0, source: (
+        written.append(("record", (source,))), real_record(result, t0, source))[1])
+
+
+def _the_keyword_note(notes: list) -> tuple:
+    (word, fields), = [(note[1], note[2]) for note in notes if note[0] == KEYWORD]
+    return word, fields
+
+
+@pytest.mark.parametrize("text, teach", [(A_TEACHING_QUESTION, True), (A_RULES_REQUEST, False)])
+def test_the_teaching_reading_is_an_entry_of_its_own_that_claims_nothing_and_the_walk_commits_it(
+        h, monkeypatch, text, teach):
+    """The reading the keyword, semantic and system-map entries share: an entry the decision path does not record.
+    It owes the trace nothing and names no act; the walk commits its one reading before the keyword entry is asked."""
+    written, claims, after = [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_system_noun_teach", written, claims, after)
+    h.router.route(text, decide_only=True)
+    claim, again, nothing_written, stood = claims[0]
+    reached, _notes, turn = after[0]
+    assert nothing_written and again == claim
+    assert claim == Claim(None, declining=(("turn:system_noun_teach", teach),)), claim
+    assert written[stood:reached] == [] and turn.system_noun_teach is teach    # committed where the next entry is asked
+
+
+@pytest.mark.parametrize("said, text, teach, noted, reason", [
+    ((), A_TEACHING_QUESTION, True, ("matched", False), "a teaching question about a system noun (system_noun_teach)"),
+    ((), HELD_WHOLE, False, ("held_whole", True), "held whole for the model (route_compound_whole)"),
+    ((GREETING,), TELL_ME_MORE, False, ("matched", False), "the message carries an earlier subject"),
+])
+def test_a_request_the_keyword_route_is_not_asked_is_skipped_with_the_route_trails_note(
+        h, monkeypatch, said, text, teach, noted, reason):
+    written, claims, after, handed, returned = [], [], [], [], []
+    _said_before(h, *said)
+    _the_walk_at(h, monkeypatch, "_claim_keyword", written, claims, after)
+    _the_keyword_route_spied(h, monkeypatch, written, handed, returned)
+    h.router.route(text, decide_only=True)
+    claim, again, nothing_written, stood = claims[0]
+    reached, _notes, turn = after[0]
+    assert nothing_written and handed == [], "the entry wrote while it claimed, or the route was asked"
+    assert (claim.stage, claim.outcome, claim.answerer, claim.tool, claim.act, claim.gates) == (
+        KEYWORD, "none", None, None, None, ()), claim
+    assert (claim.why[0], claim.why[2]) == ("skipped", (("reason", reason),)), claim.why
+    assert _timeless(again) == _timeless(claim)
+    assert claim.notes == (KEYWORD_REJECTED + ((noted,),),), claim.notes
+    assert claim.declining == () and turn.system_noun_teach is teach    # the reading: the entry above committed it
+    own = [w for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
+    assert own == [KEYWORD_REJECTED + (dict([noted]),), ("path_stage", (KEYWORD, "skipped"), None)], own
+
+
+def test_a_request_no_keyword_rule_claims_is_declined_by_the_claim_and_the_route_is_not_run(h, monkeypatch):
+    written, claims, after, handed, returned, notes = [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_keyword", written, claims, after)
+    _the_keyword_route_spied(h, monkeypatch, written, handed, returned)
+    _path_notes(monkeypatch, notes)
+    h.router.route(NO_RULES_REQUEST, decide_only=True)
+    claim, again, nothing_written, stood = claims[0]
+    reached, _turn_notes, turn = after[0]
+    assert nothing_written and handed == [], "the entry wrote while it claimed, or the route was asked"
+    assert (claim.outcome, claim.answerer, claim.intent, claim.tool, claim.act, claim.gates) == (
+        "none", None, None, None, None, ()), claim
+    assert (claim.why[0], claim.why[2]) == (
+        "declined", (("decline_reason", "no_intent"), ("reason", NO_RULE_ANSWERED))), claim.why
+    assert _timeless(again) == _timeless(claim)
+    assert claim.notes == (KEYWORD_REJECTED + ((("matched", False),),),), claim.notes
+    assert claim.declining == () and turn.system_noun_teach is False, claim.declining
+    own = [w for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
+    assert own == [NOT_MATCHED, KEYWORD_DECLINED], own
+    word, fields = _the_keyword_note(notes)
+    assert word == "declined" and [name for name, _value in fields] == ["decline_reason", "reason", "dur_ms"], fields
+
+
+def test_a_plain_form_no_rule_claims_rides_the_claim_with_the_two_records_the_route_writes_for_it(h, monkeypatch):
+    """Constructed: a request is given a plain form no rule claims. The route is not run, so the two records it
+    writes for a plain form ride the claim's notes ahead of the entry's own, and the walk writes them: the same two
+    the route writes where it is asked."""
+    router = h.router
+    written, claims, after = [], [], []
+    asked = "oh great, " + NO_RULES_REQUEST
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_keyword", written, claims, after)
+    monkeypatch.setattr(router, "_status_ask_plain_form", lambda text: NO_RULES_REQUEST)
+    router.route(asked, decide_only=True)
+    claim, again, nothing_written, stood = claims[0]
+    assert nothing_written and (claim.outcome, claim.why[0]) == ("none", "declined"), claim
+    assert _timeless(again) == _timeless(claim)
+    assert [n[:2] for n in claim.notes] == [SET_ASIDE, ("trail", (KEYWORD, "info")), KEYWORD_REJECTED], claim.notes
+    aside = [SET_ASIDE + ({"asked": asked, "plain": NO_RULES_REQUEST},),
+             ("trail", (KEYWORD, "info"), {"set_aside": "urgency_and_tone", "plain": NO_RULES_REQUEST})]
+    own = [w for w in written[stood:after[0][0]] if w[:2] != LADDER_ENTRY]
+    assert own == aside + [NOT_MATCHED, KEYWORD_DECLINED], own
+    del written[:]
+    assert not router._try_keyword_match(asked).handled
+    assert written == aside, written                                    # the route's own two, where it is asked
+
+
+def test_a_rule_is_read_for_the_plain_form_and_the_route_it_claims_writes_the_two_records_itself(h, monkeypatch):
+    """A status question asked with an urgency word: the rule and the arguments are read for its plain form, the
+    claim owes nothing, and the two records of the plain form are written by the route, under the act."""
+    router = h.router
+    written, claims, after, handed, returned = [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_keyword", written, claims, after)
+    _the_keyword_route_spied(h, monkeypatch, written, handed, returned)
+    result = router.route(URGENT, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written and _timeless(again) == _timeless(claim)
+    assert (claim.outcome, claim.intent, claim.tool, claim.arguments, claim.notes) == (
+        "conditional", "service_status", "manage_services", None, ()), claim
+    (at_the_act, _text, _gap), = handed
+    assert written[stood:at_the_act] == [] and written[at_the_act:at_the_act + 2] == [
+        SET_ASIDE + ({"asked": URGENT, "plain": "check nginx"},),
+        ("trail", (KEYWORD, "info"), {"set_aside": "urgency_and_tone", "plain": "check nginx"})], written[stood:]
+    assert result.handled and result.source == KEYWORD, result
+
+
+def test_what_the_rule_reading_owed_and_set_rides_a_declining_claim_and_the_walk_writes_and_commits_it(h, monkeypatch):
+    """Constructed: for this entry's asking alone, the rule's reading is made to keep a working note of the turn, to
+    owe a decision record and to name no rule. Asked as a reading it writes neither. Both ride the claim, the record
+    ahead of the entry's own note, and the walk writes the record and commits the note."""
+    router = h.router
+    written, claims, after = [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_keyword", written, claims, after)
+    spied = router._claim_keyword
+
+    def no_rule(text):
+        router._referent_gap = "package"
+        router._decision("stand_in", {"asked": text})
+        return MatchResult(intent_id=None, score=0.0, layer=1)
+
+    def with_the_stand_in(turn):
+        with monkeypatch.context() as patch:
+            patch.setattr(router, "_keyword_claim", no_rule)
+            return spied(turn)
+
+    monkeypatch.setattr(router, "_claim_keyword", with_the_stand_in)
+    router.route(NO_RULES_REQUEST, decide_only=True)
+    claim, again, nothing_written, stood = claims[0]
+    reached, turn_notes, _turn = after[0]
+    owed = ("emit", ("decision", "stand_in"))
+    assert nothing_written and claim.outcome == "none", claim
+    assert _timeless(again) == _timeless(claim)
+    assert [n[:2] for n in claim.notes] == [owed, KEYWORD_REJECTED], claim.notes
+    assert claim.declining == (("note:_referent_gap", "package"),), claim.declining
+    own = [w for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
+    assert own == [owed + ({"asked": NO_RULES_REQUEST},), NOT_MATCHED, KEYWORD_DECLINED], own
+    assert turn_notes.get("_referent_gap") == "package"                 # the walk committed the note
+
+
+def test_a_request_a_rule_claims_is_claimed_conditionally_with_its_tool_and_the_act_runs_the_keyword_route(
+        h, monkeypatch):
+    router = h.router
+    written, claims, after, handed, returned, notes = [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_keyword", written, claims, after)
+    _the_keyword_route_spied(h, monkeypatch, written, handed, returned)
+    _path_notes(monkeypatch, notes)
+    result = router.route(A_RULES_REQUEST, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written and after == [], "the entry wrote while it claimed, or the walk went on"
+    assert (claim.stage, claim.outcome, claim.answerer, claim.intent, claim.tool, claim.gates) == (
+        KEYWORD, "conditional", "tool", "system_info", "run_command", router_mod.LADDER_GATES), claim
+    assert (claim.act[0], claim.act[2:], claim.arguments, claim.decline, claim.declining, claim.notes) == (
+        "keyword_route", (), None, None, (), ()), claim
+    assert _timeless(again) == _timeless(claim)
+    (at_the_act, text, _gap), = handed
+    assert (written[stood:at_the_act], text) == ([], A_RULES_REQUEST)   # nothing is written before the route is asked
+    tool, arguments = h.calls[-1]
+    assert [(call.name, call.arguments) for call in result.tool_calls] == [(tool, arguments)], result.tool_calls
+    assert claim.tool == tool                                           # the tool the dispatch called
+    assert result.handled and result.source == KEYWORD, result
+    ending = [w[:2] for w in written[returned[0][0]:] if w[:2] != LADDER_ENTRY]
+    assert ending[:2] == [("path_stage", (KEYWORD, "matched")), ("record", (KEYWORD,))], ending
+    word, fields = _the_keyword_note(notes)
+    assert word == "matched" and fields[0] == ("tool_calls", [{"tool": tool, "arguments": arguments}]), fields
+
+
+def test_where_a_gate_refuses_the_dispatch_the_act_notes_the_run_declined_and_the_ladder_resumes(h, monkeypatch):
+    """The claim names the tool the rule reads. The turn's own words forbid tools, and that gate is asked where the
+    dispatch is made, under the act: the route answers nothing, the stage is noted declined with what happened to
+    the run, and the ladder resumes."""
+    router = h.router
+    written, claims, after, handed, returned, notes = [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_keyword", written, claims, after)
+    _the_keyword_route_spied(h, monkeypatch, written, handed, returned)
+    _path_notes(monkeypatch, notes)
+    router.route(FORBIDS_TOOLS, decide_only=True)
+    (claim, _again, nothing_written, _stood), = claims
+    assert nothing_written and (claim.outcome, claim.answerer, claim.tool, claim.gates) == (
+        "conditional", "tool", "manage_services", router_mod.LADDER_GATES), claim
+    assert claim.arguments is None and h.calls == [] and len(handed) == 1, (claim, h.calls)
+    reached, _turn_notes, _turn = after[0]
+    ending = [w for w in written[returned[0][0]:reached] if w[:2] != LADDER_ENTRY]
+    assert ending == [NOT_MATCHED, KEYWORD_DECLINED], ending            # the act's own writes, in the step's order
+    word, fields = _the_keyword_note(notes)
+    assert word == "declined" and fields[:2] == [
+        ("decline_reason", "turn_text_forbids_tools"), ("reason", "the turn's own text forbids running tools")], fields
+
+
+@pytest.mark.parametrize("answer, fields", [
+    ({"decline_reason": "dispatch_failed",
+      "tool_calls": [types.SimpleNamespace(name="run_command", arguments={"command": "true"})]},
+     [("decline_reason", "dispatch_failed"),
+      ("tool_calls", [{"tool": "run_command", "arguments": {"command": "true"}}]),
+      ("reason", "the tool ran and failed with no output")]),
+    ({}, [("decline_reason", ""), ("reason", NO_RULE_ANSWERED)]),
+], ids=["a run that failed", "nothing said"])
+def test_a_run_that_did_not_answer_is_noted_with_the_call_it_made_and_what_happened_to_it(
+        h, monkeypatch, answer, fields):
+    """Constructed: the route is made to return a run that did not answer. The act notes the stage declined with the
+    run's own reason, the call it carries and what that reason means, in the step's order."""
+    router = h.router
+    written, claims, after, handed, returned, notes = [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_keyword", written, claims, after)
+    _the_keyword_route_spied(h, monkeypatch, written, handed, returned,
+                             answer=RouteResult(handled=False, **answer))
+    _path_notes(monkeypatch, notes)
+    router.route(A_RULES_REQUEST, decide_only=True)
+    assert claims[0][0].outcome == "conditional" and len(handed) == 1, claims[0][0]
+    ending = [w for w in written[returned[0][0]:after[0][0]] if w[:2] != LADDER_ENTRY]
+    assert ending == [NOT_MATCHED, KEYWORD_DECLINED], ending
+    word, noted = _the_keyword_note(notes)
+    assert (word, noted[:len(fields)]) == ("declined", fields), noted
+
+
+def test_a_rule_that_names_no_tool_is_claimed_as_the_decline_the_route_makes_and_no_gate_is_named(h, monkeypatch):
+    """Constructed: the rule's reading names an intent and no tool. The claim names the decline the route makes for
+    it, no tool and no gate; the act runs the route, which records that decline, and the ladder resumes."""
+    router = h.router
+    written, claims, after, handed, returned = [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_keyword", written, claims, after)
+    _the_keyword_route_spied(h, monkeypatch, written, handed, returned)
+    monkeypatch.setattr(router, "_keyword_claim", lambda text: MatchResult(intent_id="stand_in", score=1.0, layer=1))
+    router.route(NO_RULES_REQUEST, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written and _timeless(again) == _timeless(claim)
+    assert (claim.outcome, claim.answerer, claim.intent, claim.tool, claim.arguments, claim.gates, claim.decline) == (
+        "conditional", "decline", "stand_in", None, None, (), "intent_without_tool"), claim
+    (at_the_act, _text, _gap), = handed
+    under_the_act = written[at_the_act:after[0][0]]
+    declined = {"tool": "", "intent": "stand_in", "reason": "intent_without_tool"}
+    assert written[stood:at_the_act] == [] and under_the_act[:2] == [
+        ("emit", ("decision", "keyword_dispatch_declined"), declined),
+        KEYWORD_REJECTED + ({"tool": "", "reason": "intent_without_tool"},)], under_the_act
+    assert [w for w in under_the_act[2:] if w[:2] != LADDER_ENTRY] == [NOT_MATCHED, KEYWORD_DECLINED], under_the_act
+
+
+def test_the_claim_does_not_ask_the_argument_builder_and_the_dispatch_asks_it_once(h, monkeypatch):
+    """A package request that leans on a subject the conversation does not hold: the builder builds no call for it
+    and keeps a working note of the turn. The builder reads the machine, so the claim does not ask it and names no
+    arguments: it is asked once, where the dispatch is made, the note is set there, and the route's question answers
+    the turn."""
+    router = h.router
+    written, claims, after, handed, returned, built, inside = [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_keyword", written, claims, after)
+    _the_keyword_route_spied(h, monkeypatch, written, handed, returned)
+    real, spied = router._extract_arguments, router._claim_keyword
+    monkeypatch.setattr(router, "_extract_arguments", lambda tool, text: (
+        built.append((tool, len(handed))), real(tool, text))[1])
+
+    def claiming(turn):
+        inside.append(len(built))
+        try:
+            return spied(turn)
+        finally:
+            inside.append(len(built))
+
+    monkeypatch.setattr(router, "_claim_keyword", claiming)
+    result = router.route(LEANS_ON_NOTHING, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written and _timeless(again) == _timeless(claim)
+    assert (claim.outcome, claim.tool, claim.arguments, claim.declining) == (
+        "conditional", "manage_packages", None, ()), claim
+    assert inside[0] == inside[1], "the claim asked the argument builder"
+    assert [tool for tool, entered in built if entered] == ["manage_packages"], built    # once, under the route
+    (at_the_act, _text, gap_before), = handed
+    assert written[stood:at_the_act] == [] and not gap_before           # the claim wrote nothing and set nothing
+    assert returned[0][1] == "package" and h.calls == []                # the builder's note, set at the dispatch
+    assert result.handled and result.source == KEYWORD, result
+
+
+def test_the_keyword_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
+    steps = router_mod.LADDER_STEPS
+    at = steps.index("_claim_keyword")
+    assert steps[at - 2:at + 2] == ("_claim_memory", "_claim_system_noun_teach", "_claim_keyword", "_ladder_semantic")
+    assert not hasattr(ConversationRouter, "_ladder_keyword")
+    assert router_mod.LADDER_ACTS.count("keyword_route") == 1
