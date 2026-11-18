@@ -1,4 +1,4 @@
-Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, trace and reverse proxy messages' lengths, and a crash report's listed names
+Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, trace, reverse proxy and web inspector messages' lengths, and a crash report's listed names
 
 - internal_plist_receive_timeout (src/property_list_service.c) read the
   message length the device sends before each property list and
@@ -45,13 +45,20 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
   4-byte length the device sends and allocated that many bytes before
   receiving into them, up to 4 GiB; a length above 64 MiB is now
   refused before the allocation.
+- webinspector_receive_with_timeout (src/webinspector.c) grew one packet
+  by every partial message the device sends, with no bound on the total,
+  and never tested the allocation: a failed realloc lost the packet and
+  the copy wrote through NULL. A total above 64 MiB is now refused before
+  it is allocated, a failed allocation is an error, and the message is
+  freed on every error path.
 ---
  src/afc.c                   | 33 +++++++++++++--
  src/ostrace.c               | 42 +++++++++++++++++++-
  src/property_list_service.c | 12 ++++++
  src/reverse_proxy.c         | 10 +++++
+ src/webinspector.c          | 25 +++++++++++-
  tools/idevicecrashreport.c  | 41 ++++++++++++++++---
- 5 files changed, 127 insertions(+), 11 deletions(-)
+ 6 files changed, 150 insertions(+), 13 deletions(-)
 
 diff --git a/src/afc.c b/src/afc.c
 index c7eed5c..6a79b18 100644
@@ -318,6 +325,57 @@ index 2fcfdd1..9ea6764 100644
  	char* buf = calloc(1, len);
  	if (!buf) {
  		debug_info("ERROR: Out of memory");
+diff --git a/src/webinspector.c b/src/webinspector.c
+index f960fcc..d7cbb14 100644
+--- a/src/webinspector.c
++++ b/src/webinspector.c
+@@ -30,6 +30,11 @@
+ #include "lockdown.h"
+ #include "common/debug.h"
+ 
++/* The largest message accepted from the device once its partial
++ * messages are joined: the bound this patch sets on a property list
++ * message. */
++#define WEBINSPECTOR_MAX_PACKET_SIZE ((uint64_t)64 * 1024 * 1024)
++
+ /**
+  * Convert a property_list_service_error_t value to a webinspector_error_t value.
+  * Used internally to get correct error codes.
+@@ -215,16 +220,32 @@ webinspector_error_t webinspector_receive_with_timeout(webinspector_client_t cli
+ 			debug_info("ERROR: Unable to get the inner plist binary data.");
+ 			free(packet);
+ 			free(buffer);
++			plist_free(message);
++			return WEBINSPECTOR_E_PLIST_ERROR;
++		}
++		/* the partial messages joined must stay within the bound */
++		if (length > WEBINSPECTOR_MAX_PACKET_SIZE - packet_length) {
++			debug_info("ERROR: refusing a message of more than %llu bytes", (unsigned long long)WEBINSPECTOR_MAX_PACKET_SIZE);
++			free(packet);
++			free(buffer);
++			plist_free(message);
+ 			return WEBINSPECTOR_E_PLIST_ERROR;
+ 		}
+ 
+ 		/* (re)allocate packet data */
+ 		if (!packet) {
+-			packet = (char*)malloc(length * sizeof(char));
++			newpacket = (char*)malloc(length * sizeof(char));
+ 		} else {
+ 			newpacket = (char*)realloc(packet, (packet_length + length) * sizeof(char));
+-			packet = newpacket;
+ 		}
++		if (!newpacket) {
++			debug_info("ERROR: Could not allocate %llu bytes", (unsigned long long)(packet_length + length));
++			free(packet);
++			free(buffer);
++			plist_free(message);
++			return WEBINSPECTOR_E_UNKNOWN_ERROR;
++		}
++		packet = newpacket;
+ 
+ 		/* copy partial data into final packet data */
+ 		memcpy(packet + packet_length, buffer, length);
 diff --git a/tools/idevicecrashreport.c b/tools/idevicecrashreport.c
 index b9869ae..8e1c163 100644
 --- a/tools/idevicecrashreport.c
