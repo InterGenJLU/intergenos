@@ -945,24 +945,22 @@ class ConsoleShell:
                     r.print(Text(f"  {dot} {name}: {summary}", style=style))
         return cap.get()
 
-    # Each governance field is read by its type. A report from a server with no
-    # governance engine has no tier, hash or cooldown field: an absent one is
-    # printed as not available, in the words the chat page uses for /tier, and
-    # the alarm is printed only for a mismatch the daemon states (false).
+    # A report from a server with no governance engine has no tier, hash or
+    # cooldown field: an absent one is printed as not available, in the words
+    # the chat page uses for /tier, and a present one as it was sent, through
+    # the display sanitizer. The hash state is read by its type: the alarm is
+    # printed only for a mismatch the daemon states (False).
     def _format_governance_report(self, msg: dict) -> str:
         r = self._rich
         shown = sanitize_for_display
         no_engine = "not available: no governance engine is running."
 
-        def is_number(value: object) -> bool:
-            return isinstance(value, (int, float)) and not isinstance(value, bool)
-
         name = msg.get("autonomy_tier_name")
-        if is_number(msg.get("autonomy_tier")):
+        if name is None:
+            tier_line = Text(f"The autonomy tier is {no_engine}", style=TEXT_DIM)
+        else:
             tier_name = shown(name) if isinstance(name, str) and name != "" else "?"
             tier_line = Text(f"Tier: {tier_name}", style=f"bold {ACCENT}")
-        else:
-            tier_line = Text(f"The autonomy tier is {no_engine}", style=TEXT_DIM)
         hash_ok = msg.get("hash_verified")
         if hash_ok is True:
             hash_line = Text("Hash: ✓ VERIFIED", style=ACCENT)
@@ -971,10 +969,10 @@ class ConsoleShell:
         else:
             hash_line = Text(f"The hash check is {no_engine}", style=TEXT_DIM)
         cooldowns = msg.get("active_cooldowns")
-        if is_number(cooldowns):
-            cooldown_line = Text(f"Active cooldowns: {shown(str(cooldowns))}")
-        else:
+        if cooldowns is None:
             cooldown_line = Text(f"Cooldowns are {no_engine}", style=TEXT_DIM)
+        else:
+            cooldown_line = Text(f"Active cooldowns: {shown(str(cooldowns))}")
         commandments = msg.get("commandments", [])
 
         with r.capture() as cap:
