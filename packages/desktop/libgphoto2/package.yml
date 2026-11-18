@@ -35,3 +35,5 @@ configure_flags:
 
 verify_paths:
   - /usr/lib/libgphoto2.so
+  - /usr/lib/libgphoto2/print-camera-list
+  - /usr/share/libgphoto2/udev/60-libgphoto2-ptp.rules
