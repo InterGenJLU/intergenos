@@ -213,7 +213,7 @@ verify_and_mount_squashfs() {
     if mountpoint -q /newroot && ! umount -l /newroot; then
         stop_with \
             "umount -l /newroot failed (its message is above): the boot takes down what an earlier run left there before it verifies the medium again." \
-            "To go on, take it down by hand (umount -l /newroot), then type exit: the boot verifies the medium again and continues." \
+            "To go on, put right what its message above names (mountpoint /newroot; cat /proc/mounts), then type exit: the boot verifies the medium again and continues." \
             "Typing exit alone tries the umount again."
     fi
     for m in /run/overlay /run/squashfs; do
