@@ -376,9 +376,14 @@ def negated_spans(query: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     for m in _NEGATION_GOVERNOR.finditer(query):
         if m.group(0).lower() == "without":
-            end_m = _WITHOUT_SCOPE_END.search(query, m.end())
-        else:
-            end_m = _SENTENCE_END.search(query, m.end())
+            # Its phrase ends at a comma or a conjunction, and at the end of
+            # its sentence at the latest.
+            ends = [e.start() for e in (_WITHOUT_SCOPE_END.search(query, m.end()),
+                                        _SENTENCE_END.search(query, m.end())) if e]
+            end = min(ends) if ends else len(query)
+            spans.append((m.start(), end))
+            continue
+        end_m = _SENTENCE_END.search(query, m.end())
         end = end_m.start() if end_m else len(query)
         spans.append((m.start(), end))
     return spans
@@ -440,9 +445,12 @@ _TOOL_PROHIBITION_AT_CLAUSE_END = re.compile(
 # answers a question and describes a machine ("no, what is my ip"; "why is
 # there no internet"), so a "no" reads only where its clause begins.
 _CLAUSE_START = r"(?:^|[,.;:!?(\[–—-]|\b(?:please|just|and|but|so|also|then|kindly)\b)\s*"
+# A negator directly before "avoid" or "refrain from" governs that governor,
+# not the act: "never avoid using tools" invites them (_NEGATED_FRAME).
+_NOT_NEGATED = (r"(?<!\bnot\s)(?<!\bnever\s)(?<!\bever\s)(?<!n't\s)(?<!n’t\s)(?<!\bdont\s)")
 _GOVERNED_PROHIBITION = re.compile(
     r"(?:" + _CLAUSE_START + r"(?:with\s+)?no\s+"
-    r"|\b(?:avoid|avoiding|refrain\s+from|refraining\s+from)\s+(?:ever\s+)?)"
+    r"|" + _NOT_NEGATED + r"\b(?:avoid|avoiding|refrain\s+from|refraining\s+from)\s+(?:ever\s+)?)"
     r"(?:" + _PROHIBITED_ACTS + r"|" + _PROHIBITED_OBJECTS + r")" + _CLAUSE_END, re.IGNORECASE)
 
 # THE NOUN FORMS: "no commands", "with no tools", "without any tools", "no
@@ -508,6 +516,26 @@ _RESTRICTION_PHRASE = re.compile(
     r"|(?:skip|forget)\s+(?:the\s+|any\s+)?(?:tools?|internet|network|terminal|shell|lookups?|commands?|web))"
     + _CLAUSE_END, re.IGNORECASE)
 
+# THE NEGATED FRAME AND THE WITHOUT PHRASE'S OBJECT (2026-11-18). A turn that
+# invites tools is never read as forbidding them:
+# - a negation followed directly by a hesitation, a fear or a governor of its
+#   own governs that word, not the act after it: "do not hesitate to use
+#   tools", "never hesitate to run commands", "don't be afraid to search the
+#   web", "don't stop using tools" and "never avoid using the internet" invite
+#   the act, so such a span reads no prohibition;
+# - "without" reads an act only as its own object ("without using any tools",
+#   "without running commands"); "without a doubt use the tools" is read for
+#   what follows its phrase, and the phrase ends at its sentence's end at the
+#   latest (negated_spans), so "Without a doubt. Use the tools." reads nothing.
+_NEGATED_FRAME = re.compile(
+    r"(?:do\s+not|don[’']?t|never)\s+(?:ever\s+)?"
+    r"(?:hesitat\w*|be\s+(?:afraid|shy|scared|reluctant|hesitant|worried|nervous)\b"
+    r"|fear\w*|worry\w*|think\s+twice|wait\w*|stop\w*|quit\w*|skip\w*|avoid\w*"
+    r"|refrain\w*|abstain\w*|hold\s+(?:off|back)|feel\s+(?:bad|shy))", re.IGNORECASE)
+_WITHOUT_ITS_OBJECT = re.compile(
+    r"without\s+(?:ever\s+)?(?:(?:" + _PROHIBITED_ACTS + r")\b|(?:" + _PROHIBITED_OBJECTS + r")"
+    + _CLAUSE_END + r")", re.IGNORECASE)
+
 
 def turn_forbids_tools(query: str) -> bool:
     """Whether the turn's OWN TEXT explicitly forbids the assistant using tools.
@@ -519,7 +547,11 @@ def turn_forbids_tools(query: str) -> bool:
     "avoid", "refrain from"), or when it is one of the noun forms and phrases
     that govern themselves ("no commands", "without any tools", "run
     nothing"). The phrase alone is not enough — "should I use tools for
-    this?" asks about tools and forbids nothing.
+    this?" asks about tools and forbids nothing — and a negation that governs
+    a hesitation, a fear or a governor of its own ("do not hesitate to use
+    tools", "never avoid using the internet") invites the act, while
+    "without" reads an act only as its own object (_NEGATED_FRAME,
+    _WITHOUT_ITS_OBJECT).
 
     WHY THIS EXISTS. Tool SCHEMAS are offered to the model on eligible turns.
     When the person has written "Do not use tools, run commands, access files,
@@ -535,6 +567,12 @@ def turn_forbids_tools(query: str) -> bool:
     """
     for start, end in negated_spans(query):
         span = query[start:end]
+        if _NEGATED_FRAME.match(span):
+            continue
+        if span[:7].lower() == "without":
+            if _WITHOUT_ITS_OBJECT.match(span):
+                return True
+            continue
         if _TOOL_PROHIBITION.search(span) or _TOOL_PROHIBITION_AT_CLAUSE_END.search(span):
             return True
     return bool(_GOVERNED_PROHIBITION.search(query) or _NOUN_PROHIBITION.search(query)
