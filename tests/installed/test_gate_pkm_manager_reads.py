@@ -11,7 +11,9 @@ says which bus it was handed.
 
 conftest.py here takes the checkout's pkm off the import path as it does the
 checkout's intergen, and the module fails if pkm resolved anywhere but the
-installed package.
+installed package. It also points the installed pkm at an empty
+pre-transaction handler directory, and the first case asserts that on any bus,
+before anything reads a manager.
 """
 
 import os
@@ -20,6 +22,28 @@ from pathlib import Path
 import pytest
 
 MACHINE_SYSTEM_BUS = "unix:path=/run/dbus/system_bus_socket"
+
+# The machine's own pre-transaction handlers, the backup engine's restore point
+# among them. No run of this tier may execute them.
+LIVE_HANDLER_DIR = Path("/usr/lib/pkm/pre-transaction.d")
+
+
+@pytest.mark.usefixtures("require_installed_intergenos")
+def test_the_installed_pkm_runs_none_of_the_machines_pre_transaction_handlers():
+    from pkm import pretxn
+    where = str(Path(pretxn.__file__).resolve())
+    if not (where.startswith("/usr/lib/") and "/site-packages/pkm/" in where):
+        pytest.fail(f"pkm.pretxn resolved to {where}, not the installed package")
+    resolved = {"PRETXN_HANDLER_DIR": Path(pretxn.PRETXN_HANDLER_DIR)}
+    if hasattr(pretxn, "handler_directory"):  # R001.3 and later
+        resolved["handler_directory()"] = Path(pretxn.handler_directory())
+        resolved["handler_directory('/')"] = Path(pretxn.handler_directory("/"))
+    for name, directory in resolved.items():
+        assert directory != LIVE_HANDLER_DIR, (
+            f"the installed {where} resolves {name} to the live {directory}")
+        assert directory.is_dir() and not any(directory.iterdir()), (
+            f"the installed {where} resolves {name} to {directory}, "
+            "which is not an empty directory")
 
 
 @pytest.fixture(scope="module")
