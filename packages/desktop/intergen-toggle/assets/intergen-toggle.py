@@ -9,12 +9,17 @@
 # (theming-arc Walk #24).
 #
 # UX flow:
-#   ON  -> if model present: systemctl --user enable --now intergen.service
-#          if model absent : spawn `gnome-terminal -- intergen setup`,
-#                            then enable+start on completion (user closes
-#                            the terminal window; we re-check on focus
-#                            and re-evaluate).
-#   OFF -> systemctl --user disable --now intergen.service
+#   ON  -> systemctl --user unmask intergen.service (the OFF masks it), then
+#          if model present: systemctl --user enable --now intergen.service
+#          if model absent : systemctl --user enable intergen.service, so the
+#                            on holds past this session, then spawn
+#                            `gnome-terminal -- intergen setup`, which
+#                            downloads the model and starts the service
+#                            (the user closes the terminal window; we
+#                            re-check on focus and re-evaluate).
+#   OFF -> systemctl --user mask --now intergen.service: a mask, not a
+#          disable, so nothing starts the service again (its D-Bus
+#          activation and a global enablement among them) until an ON.
 
 import os
 import subprocess
@@ -53,6 +58,9 @@ def service_status():
             capture_output=True, text=True, timeout=5
         )
         enabled = out.stdout.strip()
+        # A masked unit is off: the toggle's OFF masks it.
+        if enabled in ('masked', 'masked-runtime'):
+            enabled = 'disabled'
         if enabled not in ('enabled', 'disabled'):
             enabled = 'unknown'
     except Exception:
@@ -266,7 +274,12 @@ class IntergenToggleApp(Adw.Application):
     def _on_toggled(self, switch_row, _param):
         want_on = switch_row.get_active()
         if want_on:
-            if model_present():
+            # The OFF masks the unit, so every ON unmasks it first; an unmask
+            # that fails is told, and nothing is enabled.
+            rc, _, err = systemctl_user('unmask', 'intergen.service')
+            if rc != 0:
+                self._show_error(f'systemctl unmask failed: {err.strip()}')
+            elif model_present():
                 # Model already there -- enable + start.
                 rc, _, err = systemctl_user(
                     'enable', '--now', 'intergen.service'
@@ -274,10 +287,13 @@ class IntergenToggleApp(Adw.Application):
                 if rc != 0:
                     self._show_error(f'systemctl enable failed: {err.strip()}')
             else:
-                # Model absent -- spawn `gnome-terminal -- intergen setup`.
-                # `intergen setup` enables the service itself once the model
-                # is downloaded; we just need to surface the terminal.
-                if not spawn_setup_in_terminal():
+                # Model absent -- enable the unit so the on holds past this
+                # session, then spawn `gnome-terminal -- intergen setup`,
+                # which downloads the model and starts the service.
+                rc, _, err = systemctl_user('enable', 'intergen.service')
+                if rc != 0:
+                    self._show_error(f'systemctl enable failed: {err.strip()}')
+                elif not spawn_setup_in_terminal():
                     self._show_error(
                         'Could not launch gnome-terminal. Open a terminal '
                         'manually and run `intergen setup`.'
@@ -285,11 +301,14 @@ class IntergenToggleApp(Adw.Application):
             # Optimistic UI; real state refresh on window focus return.
             GLib.timeout_add_seconds(1, self._refresh_status_once)
         else:
+            # A mask, not a disable: a disabled unit is started again by its
+            # D-Bus activation (any status read of its name) and by a global
+            # enablement; a masked one by nothing until the person's ON.
             rc, _, err = systemctl_user(
-                'disable', '--now', 'intergen.service'
+                'mask', '--now', 'intergen.service'
             )
             if rc != 0:
-                self._show_error(f'systemctl disable failed: {err.strip()}')
+                self._show_error(f'systemctl mask failed: {err.strip()}')
             GLib.timeout_add_seconds(1, self._refresh_status_once)
 
     def _refresh_status_once(self):
