@@ -5341,7 +5341,7 @@ LADDER_STEPS = (
     "_claim_bare_affirmative_guard", "_ladder_account_place",
     "_ladder_decomposition", "_claim_capability_question",
     "_claim_forget_in_compound", "_claim_direct_answer",
-    "_claim_typed_package_command", "_ladder_follow_up_action",
+    "_claim_typed_package_command", "_claim_follow_up_action",
     "_claim_current_data_offer", "_claim_explicit_web_search",
     "_ladder_explain", "_ladder_ip", "_ladder_decomposed",
     "_claim_state_cache", "_claim_identity", "_ladder_memory",
@@ -5359,7 +5359,7 @@ LADDER_ACTS = (
     "state_cache_answer", "identity_answer", "current_data_offer_made",
     "explicit_search_run", "action_offer_run", "action_offer_declined",
     "referent_gap_resolved", "pro_verb_resolved", "direct_answer_attempt",
-    "typed_command_re_entry",
+    "typed_command_re_entry", "follow_up_re_entry", "follow_up_question",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -5426,6 +5426,10 @@ class Claim:
                before the entry's act, and one that cannot be written stops it.
     act        (kind, *inputs): the act the one place runs for this claim, the
                kind one of LADDER_ACTS.
+    after_why  the trace notes an entry that does not claim owes AFTER its
+               path-stage note, in order: the shape of `notes`, and checked
+               with them before the first write. A claim that gives no
+               path-stage note names none.
     """
 
     stage: "str | None"
@@ -5440,6 +5444,7 @@ class Claim:
     why: tuple = ()
     notes: tuple = ()
     act: "tuple | None" = None
+    after_why: tuple = ()
 
 
 class _Fields(tuple):
@@ -6426,19 +6431,25 @@ class ConversationRouter(RouterInterface):
 
     def _note_claim(self, turn: "_LadderTurn", claim: "Claim") -> None:
         """Write what an entry's claim owes the trace: its notes, in its
-        order, then the path-stage note of an entry that does not claim.
+        order, then the path-stage note of an entry that does not claim, then
+        the notes that entry owes after it (after_why), in their order.
 
         A claim writes nothing itself. Every note is checked before the first
         one is written: its writer is one of CLAIM_NOTE_WRITERS and its
         arguments are immutable data. A note that fails the check, or that its
         writer cannot write, raises here, before the entry's act, which then
-        does not run."""
+        does not run. Notes named after a path-stage note the claim does not
+        give are refused the same way."""
         if claim.outcome not in _CLAIM_OUTCOMES:
             raise ValueError(
                 f"the ladder's entry {claim.stage!r} returned an outcome the "
                 f"walk does not know: {claim.outcome!r}")
+        if claim.after_why and (claim.outcome != "none" or not claim.why):
+            raise ValueError(
+                f"the ladder's entry {claim.stage!r} names notes after a "
+                f"path-stage note it does not give")
         writes = []
-        for writer, arguments, fields in claim.notes:
+        for writer, arguments, fields in claim.notes + claim.after_why:
             resolve = CLAIM_NOTE_WRITERS.get(writer)
             if resolve is None:
                 raise ValueError(
@@ -6449,7 +6460,7 @@ class ConversationRouter(RouterInterface):
             writes.append((resolve(self, turn),
                            [_as_written(value) for value in arguments],
                            {name: _as_written(value) for name, value in fields}))
-        for write, arguments, fields in writes:
+        for write, arguments, fields in writes[:len(claim.notes)]:
             write(*arguments, **fields)
         if claim.outcome != "none":
             return
@@ -6466,6 +6477,8 @@ class ConversationRouter(RouterInterface):
                 f"and its path-stage note says {word!r}")
         self._stage(claim.stage, word, since,
                     **{name: _as_written(value) for name, value in fields})
+        for write, arguments, fields in writes[len(claim.notes):]:
+            write(*arguments, **fields)
 
     def _commit_declining(self, turn: "_LadderTurn", claim: "Claim") -> None:
         """Make the changes an entry makes when it does not win, in its order:
@@ -7291,41 +7304,123 @@ class ConversationRouter(RouterInterface):
                     command=typed, reason="the typed command was not acted on")
         return None
 
-    def _ladder_follow_up_action(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's follow_up_action stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_follow_up_action(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's follow_up_action entry: a follow-up that asks for an
+        ACTION on something already named is this entry's to act on. Where the
+        turn or the conversation names what it refers to, the claim is a
+        re-entry of the code-owned ladder with the resolved text: the re-entry
+        may handle nothing, so the claim is conditional and the ladder then
+        resumes at the next entry. Where nothing names it and the action's
+        kind has a question, the claim is firm: its act asks ONE question. A
+        follow-up that asks for no action is declined and goes on with its
+        subject carried. Whether the message carries an earlier subject is a
+        reading the later entries share: the walk commits it for an entry
+        that does not claim, and the entry's act sets it otherwise. The claim
+        reads the turn and the conversation and writes nothing."""
         _s = time.monotonic()
-        turn.carried_subject = bool(self._conv.history) and depends_on_an_earlier_turn(
+        carried = bool(self._conv.history) and depends_on_an_earlier_turn(
             turn.user_input)
-        _referent_act = bool(not turn.carried_subject and self._conv.history
-                             and _acts_on_a_referent(turn.user_input))
-        if turn.carried_subject or _referent_act:
-            # THE FOLLOW-UP ACTION PATH: a follow-up that asks for an ACTION on
-            # something the conversation already named resolves what it refers
-            # to and re-enters the code-owned ladder with the resolved text;
-            # with nothing to resolve it asks ONE question. Only a follow-up
-            # that asks for no action still goes to the model with its subject
-            # carried.
-            acted = self._try_follow_up_action(
-                turn.user_input, turn.t0, decide_only=turn.decide_only)
-            if acted is not None:
-                self._stage("follow_up_action", "matched", _s, acted,
-                            carried_subject=turn.carried_subject)
-                return acted
-            self._stage("follow_up_action", "declined", _s,
-                        carried_subject=turn.carried_subject,
-                        reason="the follow-up asks for no action")
-        else:
-            self._stage("follow_up_action", "skipped", _s, reason=(
-                "no conversation yet" if not self._conv.history
-                else "the message carries no earlier subject or referent"))
-        if turn.carried_subject:
-            glass.emit("route", "carried_subject", detail={
-                "user_msg": turn.user_input,
+        referent_act = bool(not carried and self._conv.history
+                            and _acts_on_a_referent(turn.user_input))
+        if not (carried or referent_act):
+            return Claim(
+                "follow_up_action",
+                declining=(("turn:carried_subject", carried),),
+                why=("skipped", _s, (("reason", (
+                    "no conversation yet" if not self._conv.history
+                    else "the message carries no earlier subject or referent")),)))
+        # THE FOLLOW-UP ACTION PATH: a follow-up that asks for an ACTION on
+        # something the conversation already named resolves what it refers to
+        # and re-enters the code-owned ladder with the resolved text; with
+        # nothing to resolve it asks ONE question. Only a follow-up that asks
+        # for no action still goes to the model with its subject carried.
+        verb, kind = _follow_up_action(turn.user_input)
+        resolved, origin = "", ""
+        if verb is not None:
+            # The object the turn names comes before the history: "open the
+            # application calculator" after any earlier turn asked which
+            # application, as though the turn had named none.
+            named = _object_the_turn_names(turn.user_input)
+            if named:
+                resolved, origin = f"{verb} {named}", "named_in_turn"
+            else:
+                resolved, origin = self._resolve_follow_up_referent(verb, kind or "")
+        if resolved:
+            # The tool the resolved text reaches is not known before the act:
+            # the re-entered ladder's own routes choose it, and a dispatch
+            # there passes every gate the claim names.
+            return Claim("follow_up_action", "conditional", answerer="re-entry",
+                         arguments=(("text", resolved),), gates=LADDER_GATES,
+                         act=("follow_up_re_entry", _s, resolved,
+                              f"follow_up:{origin}", carried))
+        # "do it" with nothing the conversation named has no kind to ask
+        # about, and a kind without a question asks none: the model's turn,
+        # as before — there is nothing here to act on.
+        if verb is not None and kind and _clarify_for_referent_gap(kind) is not None:
+            return Claim("follow_up_action", "firm", answerer="question",
+                         act=("follow_up_question", _s, verb, kind, carried))
+        return Claim(
+            "follow_up_action",
+            declining=(("turn:carried_subject", carried),),
+            why=("declined", _s, (
+                ("carried_subject", carried),
+                ("reason", "the follow-up asks for no action"))),
+            after_why=((("emit", ("route", "carried_subject"), (
+                ("detail", _held(self._carried_subject_detail(turn))),)),)
+                       if carried else ()))
+
+    def _carried_subject_detail(self, turn: "_LadderTurn") -> dict:
+        """The trace record of a follow-up that goes on with its subject
+        carried: the message, the conversation's length and the routes that
+        stand aside for it."""
+        return {"user_msg": turn.user_input,
                 "history_msgs": len(self._conv.history),
                 "standing_aside": ["explain", "state_cache", "keyword",
-                                   "semantic"]})
+                                   "semantic"]}
+
+    def _act_follow_up_re_entry(self, turn: "_LadderTurn", claim: "Claim"
+                                ) -> "RouteResult | None":
+        """The follow_up_action entry's act where what the follow-up refers
+        to is resolved: the turn's carried-subject reading is set and the
+        code-owned ladder re-entered with the resolved text, under its routes'
+        own gates. Where no route handles it the stage is noted declined, the
+        carried subject is recorded where there is one, and nothing is
+        answered: the ladder resumes at the next entry, on the person's own
+        words."""
+        _name, since, resolved, origin, carried = claim.act
+        turn.carried_subject = carried
+        acted = self._act_on_resolved(
+            resolved, turn.user_input, turn.t0, origin=origin,
+            decide_only=turn.decide_only)
+        if acted is not None:
+            self._stage("follow_up_action", "matched", since, acted,
+                        carried_subject=carried)
+            return acted
+        self._stage("follow_up_action", "declined", since,
+                    carried_subject=carried,
+                    reason="the follow-up asks for no action")
+        if carried:
+            glass.emit("route", "carried_subject",
+                       detail=self._carried_subject_detail(turn))
         return None
+
+    def _act_follow_up_question(self, turn: "_LadderTurn", claim: "Claim"
+                                ) -> "RouteResult":
+        """The follow_up_action entry's act where nothing names what the
+        follow-up refers to: the turn's carried-subject reading is set, the
+        ONE question for the action's kind is asked and the gap recorded, so
+        that the reply to it is read as its answer."""
+        _name, since, verb, kind, carried = claim.act
+        turn.carried_subject = carried
+        question = _clarify_for_referent_gap(kind)
+        self._conv.pending_referent_gap = (verb, kind)
+        glass.emit("decision", "follow_up_unresolved", detail={
+            "user_msg": turn.user_input, "verb": verb, "kind": kind})
+        self._trail_note("follow_up", "asked", verb=verb, kind=kind)
+        self._record(question, turn.t0, "referent_gap")
+        self._stage("follow_up_action", "matched", since, question,
+                    carried_subject=carried)
+        return question
 
     def _claim_current_data_offer(self, turn: "_LadderTurn", *,
                                   since: "float | None" = None,
@@ -10637,44 +10732,6 @@ class ConversationRouter(RouterInterface):
     # The module-level pieces (the verbs, the resolvers over a history, the
     # typed command) sit ahead of _package_action_teach; these methods read
     # THIS conversation and re-enter THIS ladder.
-
-    def _try_follow_up_action(self, user_input: str, t0: float, *,
-                              decide_only: bool = False
-                              ) -> "RouteResult | None":
-        """A carried-subject turn that asks for an action: resolve its referent
-        and re-enter the ladder with the resolved text, or ask the one question.
-        None when the turn asks for no action (the caller's existing path)."""
-        verb, kind = _follow_up_action(user_input)
-        if verb is None:
-            return None
-        # The object the turn names comes before the history: "open the
-        # application calculator" after any earlier turn asked which
-        # application, as though the turn had named none.
-        named = _object_the_turn_names(user_input)
-        if named:
-            resolved, origin = f"{verb} {named}", "named_in_turn"
-        else:
-            resolved, origin = self._resolve_follow_up_referent(verb, kind or "")
-        if resolved:
-            acted = self._act_on_resolved(
-                resolved, user_input, t0, origin=f"follow_up:{origin}",
-                decide_only=decide_only)
-            if acted is not None:
-                return acted
-            return None
-        if not kind:
-            # "do it" with nothing the conversation named: the model's turn,
-            # as before — there is nothing here to act on.
-            return None
-        question = _clarify_for_referent_gap(kind)
-        if question is None:
-            return None
-        self._conv.pending_referent_gap = (verb, kind)
-        glass.emit("decision", "follow_up_unresolved", detail={
-            "user_msg": user_input, "verb": verb, "kind": kind})
-        self._trail_note("follow_up", "asked", verb=verb, kind=kind)
-        self._record(question, t0, "referent_gap")
-        return question
 
     def _resolve_follow_up_referent(self, verb: str, kind: str
                                     ) -> "tuple[str, str]":

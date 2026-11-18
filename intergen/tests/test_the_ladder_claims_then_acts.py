@@ -66,6 +66,16 @@ What these cases hold:
   where no route handles it the stage is noted declined with the command and the ladder resumes at the entries below;
   a turn that forbids tools has the re-entry's dispatch stopped at its own gate; a request that carries a forget is
   skipped and not read for a command, and a turn with no such command is declined, each with its note and no change;
+* a follow-up that asks for an action: one whose object the turn names or the conversation resolves is claimed for a
+  re-entry of the ladder with the resolved text and the gates a dispatch there passes, conditionally, the same claim
+  whenever it is made, while nothing is written, dispatched or asked; its act sets the turn's carried-subject reading
+  and re-enters once; where no route acts on the text the stage is noted declined, then the carried subject is
+  recorded where there is one, and the ladder resumes at the entries below; one with nothing to act on, whose kind of
+  action has a question, is claimed firmly and its act records the gap and asks the one question; a turn the entry
+  does not claim gets its note, its reading committed by the walk and, where it carries a subject, that record after
+  the note; the claim leaves the turn and the conversation as they were;
+* the notes a claim owes after its path-stage note are written after it, checked with its other notes before the
+  first write, and refused on a claim that gives no path-stage note;
 * a declining change names a slot the walk knows, or it is refused: a reading of the turn, a field of the
   conversation, or one of the router's working notes for the turn and no other attribute of the router; an entry that
   does not claim gives its path-stage note;
@@ -174,7 +184,7 @@ def test_a_claim_is_a_value_and_claims_nothing_unless_it_says_so():
         claim.outcome = "firm"  # type: ignore[misc]
     assert [f.name for f in dataclasses.fields(Claim)] == [
         "stage", "outcome", "answerer", "intent", "tool", "arguments", "decline", "gates", "declining", "why",
-        "notes", "act"]
+        "notes", "act", "after_why"]
 
 
 def test_the_table_names_the_separated_entries_and_each_act_it_names_is_in_the_table_of_acts():
@@ -456,19 +466,23 @@ def test_a_claim_the_walk_cannot_read_is_refused_and_nothing_is_acted_on(h, monk
 # ----------------------------------------------------------------------------- the tree's separated entries
 
 PHRASINGS = (
-    ("", "empty_input", "empty_input", ["empty_input"]),
-    ("who are you?", "identity", "identity", ["direct_answer", "identity"]),
-    ("thanks", "gratitude_closure", "bare_affirmative_guard", ["bare_affirmative_guard"]),
-    ("yes", "affirmative_no_offer", "bare_affirmative_guard", ["bare_affirmative_guard"]),
-    ("what time is it", "direct_answer", "direct_answer", ["direct_answer"]),
-    ("how much free space is on the disk", "keyword", "keyword", ["direct_answer"]),
-    ("sudo pkm install steam", "keyword", "typed_package_command", ["direct_answer", "typed_package_command"]),
+    ("", "empty_input", "empty_input", ["empty_input"], ""),
+    ("who are you?", "identity", "identity", ["direct_answer", "identity"], ""),
+    ("thanks", "gratitude_closure", "bare_affirmative_guard", ["bare_affirmative_guard"], ""),
+    ("yes", "affirmative_no_offer", "bare_affirmative_guard", ["bare_affirmative_guard"], ""),
+    ("what time is it", "direct_answer", "direct_answer", ["direct_answer"], ""),
+    ("how much free space is on the disk", "keyword", "keyword", ["direct_answer"], ""),
+    ("sudo pkm install steam", "keyword", "typed_package_command", ["direct_answer", "typed_package_command"], ""),
+    ("open the application calculator", "keyword", "follow_up_action",
+     ["direct_answer", "direct_answer", "follow_up_action"], "what is the capital of peru"),
+    ("install it", "keyword", "follow_up_action", ["direct_answer", "direct_answer", "follow_up_action"], "hello there"),
 )
 
 
-@pytest.mark.parametrize("text, source, stage, claiming", PHRASINGS, ids=[p[0] or "(empty)" for p in PHRASINGS])
+@pytest.mark.parametrize("text, source, stage, claiming, prior", PHRASINGS,
+                         ids=[p[0] or "(empty)" for p in PHRASINGS])
 def test_a_separated_entry_claims_without_writing_dispatching_or_asking_the_model(
-        h, monkeypatch, text, source, stage, claiming):
+        h, monkeypatch, text, source, stage, claiming, prior):
     router = h.router
     faults: list[str] = []
     claimed: list[str] = []
@@ -489,11 +503,11 @@ def test_a_separated_entry_claims_without_writing_dispatching_or_asking_the_mode
             return claim
 
         monkeypatch.setattr(router, name, spied)
-    whole, _ms = h.whole(text)
+    whole, _ms = h.whole(text, prior)
     assert "error" not in whole, whole
     assert faults == []
     assert whole["source"] == source and whole["winner_stage"] == stage, whole
-    assert claimed == claiming, claimed                                 # an entry whose act answered nothing, then the winner
+    assert claimed == claiming, claimed                                 # the prior turn's, then this turn's: the winner last
 
 
 def test_a_staged_ipv6_offer_is_claimed_on_yes_and_no_and_lapses_on_anything_else(h):
@@ -2079,6 +2093,344 @@ def test_the_typed_commands_entry_stands_where_its_step_stood_and_the_old_step_i
     _the_typed_entry_is_separated()
     steps = router_mod.LADDER_STEPS
     at = steps.index("_claim_typed_package_command")
-    assert steps[at - 1:at + 2] == ("_claim_direct_answer", "_claim_typed_package_command", "_ladder_follow_up_action")
+    assert steps[at - 1:at + 2] == ("_claim_direct_answer", "_claim_typed_package_command", "_claim_follow_up_action")
     assert not hasattr(ConversationRouter, "_ladder_typed_package_command")
     assert router_mod.LADDER_ACTS.count("typed_command_re_entry") == 1
+
+
+# ----------------------------------------------------------------------------- a follow-up that asks for an action
+
+FOLLOW = "follow_up_action"
+NO_ACTION = "the follow-up asks for no action"
+GREETING = "hello there"
+OPEN_CALCULATOR = "open the application calculator"
+OPEN_CALL = ["open_application", {"name": "calculator"}]
+NAMED_IN_TURN = "follow_up:named_in_turn"
+TELL_ME_MORE = "tell me more about it"
+RESTART_CUPS = "please restart the service cups"
+STANDING_ASIDE = ["explain", "state_cache", "keyword", "semantic"]
+CARRIED_SUBJECT = ("emit", ("route", "carried_subject"))
+
+
+def _the_follow_up_entry_is_separated() -> None:
+    assert "_claim_follow_up_action" in _separated() and {"follow_up_re_entry", "follow_up_question"} <= set(
+        router_mod.LADDER_ACTS), "the tree's follow_up_action entry does not claim, or the table lacks one of its acts"
+
+
+def _follow_note(notes: list) -> tuple:
+    """The follow_up_action entry's own path-stage note for the turn: (word, its fields but the time)."""
+    (note,) = [n for n in notes if n[0] == FOLLOW and dict(n[2]).get("scope") is None]
+    return note[1], [field for field in note[2] if field[0] != "dur_ms"]
+
+
+def _turns_claimed(h, monkeypatch) -> list:
+    """Every turn the follow_up_action entry's claim is made for from here on, in order."""
+    router = h.router
+    real_claim = router._claim_follow_up_action
+    turns: list = []
+    monkeypatch.setattr(router, "_claim_follow_up_action", lambda turn: (turns.append(turn), real_claim(turn))[1])
+    return turns
+
+
+def _said_before(h, *said) -> str:
+    """The conversation after the earlier turns, each written as an exchange whose reply names nothing: no route
+    answers them, so no reply's wording names an object for the turn that follows. Its digest."""
+    router = h.router
+    router.reset_conversation_state()
+    for text in said:
+        router._append_history(text, "Noted.")
+    del h.calls[:]
+    return _digest(router)
+
+
+def _carried_detail(text: str, history: int) -> dict:
+    return {"user_msg": text, "history_msgs": history, "standing_aside": STANDING_ASIDE}
+
+
+def test_an_entry_that_does_not_claim_has_the_notes_it_owes_after_its_path_stage_note_written_after_it(h, monkeypatch):
+    seen: list = []
+    monkeypatch.setattr(h.router, "_trail_note", lambda *a, **kw: seen.append(("trail", a, kw)))
+    monkeypatch.setattr(h.router, "_stage", lambda *a, **kw: seen.append(("stage", a, kw)))
+
+    def claim_first(turn):
+        return Claim("stand_in", declining=(("turn:user_input", "changed"),),
+                     why=("declined", 12.5, (("reason", "not this entry's turn"),)),
+                     notes=(("trail", ("stand_in", "before"), ()),),
+                     after_why=(("trail", ("stand_in", "after"), (("first", True),)),
+                                ("trail", ("stand_in", "last"), ())))
+
+    def claim_second(turn):
+        seen.append(f"the next entry reads {turn.user_input}")
+        return Claim(None, "firm", answerer="code", act=("stand_in",))
+
+    _walk_stand_ins(h, monkeypatch, {"_claim_first": claim_first, "_claim_second": claim_second},
+                    {"stand_in": lambda turn, claim: _answer()})
+    assert seen == [("trail", ("stand_in", "before"), {}),
+                    ("stage", ("stand_in", "declined", 12.5), {"reason": "not this entry's turn"}),
+                    ("trail", ("stand_in", "after"), {"first": True}),
+                    ("trail", ("stand_in", "last"), {}),
+                    "the next entry reads changed"], seen
+
+
+@pytest.mark.parametrize("stage, fields", [
+    ("stand_in", {"outcome": "firm", "answerer": "code", "act": ("stand_in",)}),
+    ("stand_in", {"outcome": "conditional", "answerer": "code", "act": ("stand_in",)}),
+    ("stand_in", {}),
+    (None, {}),
+], ids=["a firm claim", "a conditional claim", "no path-stage note given", "an entry the path does not record"])
+def test_notes_named_after_a_path_stage_note_the_claim_does_not_give_stop_the_walk_before_any_note_and_the_act(
+        h, monkeypatch, stage, fields):
+    seen: list = []
+    monkeypatch.setattr(h.router, "_trail_note", lambda *a, **kw: seen.append("a note was written"))
+    monkeypatch.setattr(h.router, "_stage", lambda *a, **kw: seen.append("a path-stage note was written"))
+
+    def claim(turn):
+        seen.append("claim")
+        return Claim(stage, notes=(("trail", ("stand_in", "info"), ()),),
+                     after_why=(("trail", ("stand_in", "after"), ()),), **fields)
+
+    def act(turn, made):
+        seen.append("act")
+        return _answer()
+
+    with pytest.raises(ValueError, match="names notes after a path-stage note it does not give"):
+        _walk_stand_ins(h, monkeypatch, {"_claim_stand_in": claim}, {"stand_in": act})
+    assert seen == ["claim"], seen
+
+
+@pytest.mark.parametrize("bad, error, says", [
+    (("record", ("x",), ()), ValueError, "names a note writer outside the closed table"),
+    (("trail", (["a list"],), ()), TypeError, "a claim's note holds immutable data only"),
+    (("trail", ("x",), (("field", {"a": "dict"}),)), TypeError, "a claim's note holds immutable data only"),
+], ids=["a writer outside the table", "an argument that is not immutable", "a field's value that is not immutable"])
+def test_a_note_owed_after_the_path_stage_note_is_checked_before_the_first_note_is_written(
+        h, monkeypatch, bad, error, says):
+    seen: list = []
+    monkeypatch.setattr(h.router, "_trail_note", lambda *a, **kw: seen.append("a note was written"))
+    monkeypatch.setattr(h.router, "_stage", lambda *a, **kw: seen.append("a path-stage note was written"))
+
+    def claim(turn):
+        seen.append("claim")
+        return Claim("stand_in", why=("declined", None, (("reason", "not this entry's turn"),)),
+                     notes=(("trail", ("stand_in", "info"), ()),), after_why=(bad,))
+
+    with pytest.raises(error, match=says):
+        _walk_stand_ins(h, monkeypatch, {"_claim_stand_in": claim})
+    assert seen == ["claim"], seen
+
+
+@pytest.mark.parametrize("earlier, text, resolved, origin, carried", [
+    ((NEW_QUESTION,), OPEN_CALCULATOR, "open calculator", NAMED_IN_TURN, False),
+    (("how do i install steam", "what time is it"), "install it", "install steam", "follow_up:named_earlier", True),
+    ((RESTART_CUPS,), "disable it", "disable cups", "follow_up:named_earlier", True),
+], ids=["the object named in the turn", "a package named earlier", "a service no route acts on"])
+def test_a_follow_up_whose_object_is_resolved_is_claimed_for_a_re_entry_with_its_gates_and_the_claim_writes_nothing(
+        h, monkeypatch, earlier, text, resolved, origin, carried):
+    _the_follow_up_entry_is_separated()
+    router = h.router
+    written: list = []
+    claims: list = []
+    _said_before(h, *earlier)
+    _trace_writes(monkeypatch, written)
+    _claims_twice(h, monkeypatch, "_claim_follow_up_action", written, claims)
+    turns = _turns_claimed(h, monkeypatch)
+    router.route(text, decide_only=True)
+    (claim, again, nothing_written), = claims
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.stage, claim.outcome, claim.answerer, claim.tool) == (FOLLOW, "conditional", "re-entry", None), claim
+    assert claim.gates == ("turn_forbids_tools", "destructive_barrier", "registry") == router_mod.LADDER_GATES
+    assert claim.arguments == (("text", resolved),) and (claim.intent, claim.decline) == (None, None), claim
+    assert claim.declining == () and claim.notes == () and claim.why == () and claim.after_why == ()
+    assert (claim.act[0],) + claim.act[2:] == ("follow_up_re_entry", resolved, origin, carried), claim.act
+    assert len(claim.act) == 5 and dataclasses.replace(again, act=claim.act) == claim   # the same claim whenever made
+    assert turns[0].carried_subject is carried                          # the act set the reading the claim took
+    assert _re_entered(written) == [{"user_msg": text, "resolved": resolved, "origin": origin}]   # one re-entry
+
+
+def test_the_follow_ups_act_sets_the_reading_and_re_enters_once_and_the_ladders_own_route_dispatches(h, monkeypatch):
+    _the_follow_up_entry_is_separated()
+    router = h.router
+    notes: list = []
+    written: list = []
+    acted: list = []
+    _said_before(h, NEW_QUESTION)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    real_act = router._act_follow_up_re_entry
+
+    def act(turn, claim):
+        unset = not hasattr(turn, "carried_subject")
+        result = real_act(turn, claim)
+        acted.append((claim.act[2:], unset, turn.carried_subject))
+        return result
+
+    monkeypatch.setattr(router, "_act_follow_up_re_entry", act)
+    result = router.route(OPEN_CALCULATOR, decide_only=True)
+    assert acted == [(("open calculator", NAMED_IN_TURN, False), True, False)]   # the walk ran the act named, once
+    assert result.handled and result.source == "keyword", result
+    assert h.calls == [OPEN_CALL], h.calls
+    word, fields = _follow_note(notes)
+    assert word == "matched" and fields[0] == ("carried_subject", False) and dict(fields)["source"] == "keyword", fields
+    assert _re_entered(written) == [{"user_msg": OPEN_CALCULATOR, "resolved": "open calculator", "origin": NAMED_IN_TURN}]
+    assert [n[0] for n in notes if n[1] == "matched" and dict(n[2]).get("scope") is None] == [FOLLOW]
+    assert CARRIED_SUBJECT not in [w[:2] for w in written]
+
+
+@pytest.mark.parametrize("earlier, text, resolved, origin, carried", [
+    ((NEW_QUESTION,), "disable the service cups", "disable cups", NAMED_IN_TURN, False),
+    ((RESTART_CUPS,), "disable it", "disable cups", "follow_up:named_earlier", True),
+], ids=["named in the turn", "carried from an earlier turn"])
+def test_a_re_entry_no_route_acts_on_is_noted_declined_then_its_carried_subject_and_the_ladder_resumes_below(
+        h, monkeypatch, earlier, text, resolved, origin, carried):
+    _the_follow_up_entry_is_separated()
+    router = h.router
+    notes: list = []
+    written: list = []
+    acted: list = []
+    _said_before(h, *earlier)
+    counted: list = []
+    real_emit = router_mod.glass.emit
+
+    def emit(*args, **fields):
+        if ("emit",) + (args[:2],) == CARRIED_SUBJECT:
+            counted.append(len(router._conv.history))                   # the conversation as the record finds it
+        return real_emit(*args, **fields)
+
+    monkeypatch.setattr(router_mod.glass, "emit", emit)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    real_act = router._act_follow_up_re_entry
+    monkeypatch.setattr(router, "_act_follow_up_re_entry",
+                        lambda turn, claim: (acted.append(real_act(turn, claim)), acted[-1])[1])
+    result = router.route(text, decide_only=True)
+    assert acted == [None]                                              # the act answered nothing
+    assert _follow_note(notes) == ("declined", [("carried_subject", carried), ("reason", NO_ACTION)]), notes
+    stages = [n[0] for n in notes if dict(n[2]).get("scope") is None]
+    assert stages.index(FOLLOW) < stages.index("current_data_offer")    # the ladder resumed at the next entry
+    assert h.calls == [] and not result.handled and result.source == "llm_freeform", result   # the model's turn
+    assert _re_entered(written) == [{"user_msg": text, "resolved": resolved, "origin": origin}]
+    own = [w for w in written if w[:2] in (("path_stage", (FOLLOW, "declined")), CARRIED_SUBJECT)]
+    assert own == [("path_stage", (FOLLOW, "declined"), None)] + (      # the note, then the subject it carries
+        [CARRIED_SUBJECT + (_carried_detail(text, counted[0]),)] if carried else []), own
+    assert len(counted) == (1 if carried else 0)
+
+
+def test_a_follow_up_with_nothing_to_act_on_is_claimed_firmly_for_one_question_and_its_act_asks_it(h, monkeypatch):
+    _the_follow_up_entry_is_separated()
+    router = h.router
+    notes: list = []
+    written: list = []
+    claims: list = []
+    _said_before(h, GREETING)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    _claims_twice(h, monkeypatch, "_claim_follow_up_action", written, claims)
+    turns = _turns_claimed(h, monkeypatch)
+    result = router.route("install it", decide_only=True)
+    (claim, again, nothing_written), = claims
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.stage, claim.outcome, claim.answerer) == (FOLLOW, "firm", "question"), claim
+    assert (claim.tool, claim.arguments, claim.gates, claim.decline) == (None, None, (), None), claim
+    assert claim.declining == () and claim.notes == () and claim.why == () and claim.after_why == ()
+    assert (claim.act[0],) + claim.act[2:] == ("follow_up_question", "install", "package", True), claim.act
+    assert len(claim.act) == 5 and dataclasses.replace(again, act=claim.act) == claim
+    assert result.handled and "Which package would you like me to install?" in result.text, result
+    assert router._conv.pending_referent_gap == ("install", "package")  # the reply to it is read as its answer
+    assert turns[0].carried_subject is True
+    assert h.calls == [] and _re_entered(written) == []                 # nothing was re-entered or dispatched
+    word, fields = _follow_note(notes)
+    assert word == "matched" and fields[0] == ("carried_subject", True), fields
+    asked = ("emit", ("decision", "follow_up_unresolved"), {"user_msg": "install it", "verb": "install", "kind": "package"})
+    own = [w for w in written if w == asked or w[:2] == ("path_stage", (FOLLOW, "matched"))]
+    assert own == [asked, ("path_stage", (FOLLOW, "matched"), None)], own   # the question's record, then the note
+    assert CARRIED_SUBJECT not in [w[:2] for w in written]
+
+
+@pytest.mark.parametrize("earlier, text, word, fields, carried", [
+    ((), NEW_QUESTION, "skipped", [("reason", "no conversation yet")], False),
+    ((GREETING,), NEW_QUESTION, "skipped",
+     [("reason", "the message carries no earlier subject or referent")], False),
+    ((GREETING,), TELL_ME_MORE, "declined", [("carried_subject", True), ("reason", NO_ACTION)], True),
+    ((GREETING,), "try that again", "declined", [("carried_subject", True), ("reason", NO_ACTION)], True),
+], ids=["a first message", "a message that follows nothing", "a follow-up that names no action",
+        "an action with nothing to act on and no kind to ask about"])
+def test_a_turn_the_follow_up_entry_does_not_claim_is_noted_and_its_reading_committed_by_the_walk(
+        h, monkeypatch, earlier, text, word, fields, carried):
+    _the_follow_up_entry_is_separated()
+    router = h.router
+    notes: list = []
+    written: list = []
+    claims: list = []
+    _said_before(h, *earlier)
+    history = len(router._conv.history)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    _claims_twice(h, monkeypatch, "_claim_follow_up_action", written, claims)
+    turns = _turns_claimed(h, monkeypatch)
+    router.route(text, decide_only=True)
+    (claim, again, nothing_written), = claims
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.outcome, claim.why[0], list(claim.why[2])) == ("none", word, fields), claim
+    assert (claim.answerer, claim.act, claim.arguments, claim.gates) == (None, None, None, ()), claim
+    assert claim.declining == (("turn:carried_subject", carried),)      # the reading is the walk's to commit
+    owed = [(n[0], n[1], router_mod._as_written(dict(n[2])["detail"])) for n in claim.after_why]
+    assert owed == ([CARRIED_SUBJECT + (_carried_detail(text, history),)] if carried else []), claim.after_why
+    assert claim.notes == ()                                            # nothing is owed before the entry's note
+    assert dataclasses.replace(again, why=claim.why) == claim
+    assert _follow_note(notes) == (word, fields), notes                 # the walk wrote the claim's note
+    assert turns[0].carried_subject is carried                          # and committed its reading
+    own = [w for w in written if w[:2] in (("path_stage", (FOLLOW, word)), CARRIED_SUBJECT)]
+    assert own == [("path_stage", (FOLLOW, word), None)] + owed, own     # the note, then the subject it carries
+    assert _re_entered(written) == [] and h.calls == []                 # nothing was re-entered or dispatched
+
+
+@pytest.mark.parametrize("earlier, text, outcome", [
+    ((), NEW_QUESTION, "none"),
+    ((GREETING,), TELL_ME_MORE, "none"),
+    ((NEW_QUESTION,), OPEN_CALCULATOR, "conditional"),
+    ((GREETING,), "install it", "firm"),
+], ids=["skipped", "declined", "a re-entry", "the one question"])
+def test_the_follow_up_entrys_claim_leaves_the_turn_and_the_conversation_as_they_were(
+        h, monkeypatch, earlier, text, outcome):
+    _the_follow_up_entry_is_separated()
+    router = h.router
+    written: list = []
+    before = _said_before(h, *earlier)
+    trail = list(getattr(router, "_route_trail", ()))                   # a first message has no trail yet
+    _trace_writes(monkeypatch, written)
+    turn = _a_turn(text)
+    claim = router._claim_follow_up_action(turn)
+    assert (claim.stage, claim.outcome) == (FOLLOW, outcome), claim
+    assert not hasattr(turn, "carried_subject")                         # the claim leaves the reading unset
+    assert _digest(router) == before and written == [] and h.calls == []
+    assert list(getattr(router, "_route_trail", ())) == trail
+
+
+def test_a_turn_that_forbids_tools_has_the_follow_ups_dispatch_stopped_at_its_own_gate(h, monkeypatch):
+    _the_follow_up_entry_is_separated()
+    router = h.router
+    _said_before(h, NEW_QUESTION)
+    steps = list(router_mod.LADDER_STEPS)
+    steps.insert(steps.index("_claim_follow_up_action"), "_ladder_stand_in")
+    monkeypatch.setattr(router_mod, "LADDER_STEPS", tuple(steps))
+    monkeypatch.setattr(router, "_ladder_stand_in", lambda turn: setattr(router, "_turn_forbids_tools", True),
+                        raising=False)
+    notes: list = []
+    written: list = []
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    router.route(OPEN_CALCULATOR, decide_only=True)
+    assert h.calls == []                                                 # nothing dispatched
+    declined = [w[2] for w in written if w[:2] == ("emit", ("decision", "dispatch_declined"))]
+    assert ("open_application", "turn_text_forbids_tools") in [(d["tool"], d["reason"]) for d in declined], declined
+    assert _follow_note(notes) == ("declined", [("carried_subject", False), ("reason", NO_ACTION)]), notes
+
+
+def test_the_follow_up_entry_stands_where_its_step_stood_and_the_old_step_and_its_helper_are_gone():
+    _the_follow_up_entry_is_separated()
+    steps = router_mod.LADDER_STEPS
+    at = steps.index("_claim_follow_up_action")
+    assert steps[at - 1:at + 2] == ("_claim_typed_package_command", "_claim_follow_up_action", "_claim_current_data_offer")
+    assert not hasattr(ConversationRouter, "_ladder_follow_up_action")
+    assert not hasattr(ConversationRouter, "_try_follow_up_action")
+    assert [router_mod.LADDER_ACTS.count(kind) for kind in ("follow_up_re_entry", "follow_up_question")] == [1, 1]

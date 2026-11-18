@@ -19,7 +19,7 @@ from unittest import mock
 import pytest
 
 from intergen import router as router_module
-from intergen.router import ConversationRouter
+from intergen.router import ConversationRouter, RouteResult
 
 
 @pytest.mark.parametrize("text, named", [
@@ -52,6 +52,13 @@ def router():
         yield r
 
 
+def _claimed(router, text):
+    """The turn, and the follow-up entry's claim for it: the walk hands both to the entry's act."""
+    turn = router_module._LadderTurn(text, decide_only=False, review_callback=None)
+    turn.t0 = 0.0
+    return turn, router._claim_follow_up_action(turn)
+
+
 @pytest.mark.parametrize("text, resolved", [
     ("open the application gedit", "open gedit"),
     ("install the package tmux", "install tmux"),
@@ -59,14 +66,16 @@ def router():
 ])
 def test_the_follow_up_path_acts_on_the_named_object(router, text, resolved):
     acted: list = []
+    answer = RouteResult(text="acted", source="keyword", handled=True)
 
     def act(self, resolved_text, user_input, t0, *, origin, decide_only=False):
         acted.append((resolved_text, origin))
-        return "acted"
+        return answer
     with mock.patch.object(ConversationRouter, "_act_on_resolved", act), \
             mock.patch.object(ConversationRouter, "_resolve_follow_up_referent",
                               side_effect=AssertionError("the history was read")):
-        assert router._try_follow_up_action(text, 0.0) == "acted"
+        turn, claim = _claimed(router, text)
+        assert router._act(turn, claim) is answer
     assert acted == [(resolved, "follow_up:named_in_turn")]
 
 
@@ -75,6 +84,7 @@ def test_a_kind_noun_alone_still_reads_the_history(router):
                            return_value=("", "")) as looked_back, \
             mock.patch.object(ConversationRouter, "_act_on_resolved",
                               side_effect=AssertionError("nothing to act on")):
-        asked = router._try_follow_up_action("open the application", 0.0)
+        turn, claim = _claimed(router, "open the application")
+        asked = router._act(turn, claim)
     looked_back.assert_called_once()
     assert asked is not None and "Which application" in asked.text
