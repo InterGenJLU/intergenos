@@ -144,7 +144,7 @@ NAMESPACE_SH = ('set -e; empty=$1; modules=$2; shift 2; '
 
 def camera_raw_fixture():
     """A little-endian TIFF holding one 16x16 16-bit CFA strip with the DNG tags
-    (DNGVersion 1.4.0.0, UniqueCameraModel, a 2x2 RGGB CFA pattern): 758 bytes."""
+    (DNGVersion 1.4, UniqueCameraModel, a 2x2 RGGB CFA pattern): 758 bytes."""
     width = height = 16
     data = bytes(range(256)) * 2
     entries = []
