@@ -21,11 +21,11 @@ every stop the steps make says what typing exit does; the four verity refusals
 (no hash tree, veritysetup open failing, the verified device not mounting, no
 root hash) refuse, say the medium is not started, and PID 1 never runs the
 steps again after one; each run takes down what an earlier run left before it
-verifies; the moves into the root come last; and the root's init is checked
-(busybox run-init -n) before switch_root empties the initramfs, with the
-applets the recovery runs linked into the image the builder packs. A parser
-that found no function or no top level would make these checks vacuous, so it
-is checked first.
+verifies, /newroot lazily and first; the moves into the root come last; and
+the root's init is checked (busybox run-init -n) before switch_root empties the
+initramfs, with the applets the recovery runs linked into the image the builder
+packs. A parser that found no function or no top level would make these checks
+vacuous, so it is checked first.
 """
 
 import re
@@ -188,15 +188,19 @@ def test_after_a_refusal_pid_1_never_runs_the_steps_again():
 
 
 def test_each_run_takes_down_what_an_earlier_run_left_before_it_verifies():
+    # /newroot is detached lazily and first: after a stop inside the moves the
+    # mounts moved under it hold one another, and a plain umount of any one of
+    # them is refused.
     lines = [l.strip() for l in _body("verify_and_mount_squashfs").splitlines()]
     at = {}
-    for key, line in (("loop", "for m in /newroot /run/overlay /run/squashfs; do"),
+    for key, line in (("newroot", "if mountpoint -q /newroot && ! umount -l /newroot; then"),
+                      ("loop", "for m in /run/overlay /run/squashfs; do"),
                       ("umount", 'if mountpoint -q "$m" && ! umount "$m"; then'),
                       ("close", "if [ -e /dev/mapper/igos-root ] && ! veritysetup close igos-root; then"),
                       ("open", "if ! veritysetup open \\")):
         assert lines.count(line) == 1, (key, line)
         at[key] = lines.index(line)
-    assert at["loop"] < at["umount"] < at["close"] < at["open"], at
+    assert at["newroot"] < at["loop"] < at["umount"] < at["close"] < at["open"], at
 
 
 def test_the_moves_into_the_root_come_last():

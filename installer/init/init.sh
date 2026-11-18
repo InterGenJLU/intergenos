@@ -197,7 +197,12 @@ mount_medium() {
 # Each run of the steps verifies afresh: whatever an earlier run, or a hand in
 # the recovery shell, left at /newroot, /run/overlay or /run/squashfs is
 # unmounted and the verity device closed first, so the live filesystem the boot
-# goes on with is always the one verified in this run.
+# goes on with is always the one verified in this run. /newroot goes first and
+# lazily, with every mount under it: a run that stopped inside the moves left
+# the medium, the live filesystem, /sys, /proc and /dev moved under it, where
+# the overlay holds the live filesystem, which holds the verity device, whose
+# loop device holds a file on the moved medium, so no one of them can be
+# unmounted on its own. Detached, each is freed once nothing uses it.
 #
 # The refusals below end the boot for good (refuse): PID 1 never runs the steps
 # again after one. A root hash that does not match the medium does not stop
@@ -205,7 +210,13 @@ mount_medium() {
 # as the verified device failing to mount, and that is a refusal too.
 verify_and_mount_squashfs() {
     step "verify and mount the live filesystem"
-    for m in /newroot /run/overlay /run/squashfs; do
+    if mountpoint -q /newroot && ! umount -l /newroot; then
+        stop_with \
+            "umount -l /newroot failed (its message is above): the boot takes down what an earlier run left there before it verifies the medium again." \
+            "To go on, take it down by hand (umount -l /newroot), then type exit: the boot verifies the medium again and continues." \
+            "Typing exit alone tries the umount again."
+    fi
+    for m in /run/overlay /run/squashfs; do
         if mountpoint -q "$m" && ! umount "$m"; then
             stop_with \
                 "umount $m failed (its message is above): the boot takes down what an earlier run left there before it verifies the medium again." \
@@ -216,7 +227,7 @@ verify_and_mount_squashfs() {
     if [ -e /dev/mapper/igos-root ] && ! veritysetup close igos-root; then
         stop_with \
             "veritysetup close igos-root failed (its message is above): the boot closes the verity device an earlier run opened before it verifies the medium again." \
-            "To go on, unmount whatever holds /dev/mapper/igos-root by hand, then type exit: the boot verifies the medium again and continues." \
+            "To go on, end by hand what still uses it -- a mount of it, or a program left running from the recovery shell with it or a file under /newroot open -- then type exit: the boot verifies the medium again and continues." \
             "Typing exit alone tries to close it again."
     fi
 
@@ -716,7 +727,8 @@ check_root_init() {
 
 # Preserve our virtual + ISO mounts so userspace can find them. The moves come
 # last, after every write into /newroot: a step that stops before them leaves
-# /newroot with nothing moved into it, so the next run can take it down.
+# /newroot with nothing moved into it; a stop inside them leaves mounts moved
+# under /newroot, which the next run's take-down detaches with it.
 # The squashfs is built with -e proc -e sys -e dev -e run -e tmp (those are
 # runtime pseudo-fs paths, intentionally excluded from the static image),
 # so we must create the mount-point directories in /newroot's upper layer
