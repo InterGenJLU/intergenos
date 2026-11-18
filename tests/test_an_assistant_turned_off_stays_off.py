@@ -120,10 +120,14 @@ class TheTogglesOffHolds(unittest.TestCase):
         self.assertEqual(calls, [("unmask", UNIT), ("enable", "--now", UNIT)])
         self.assertEqual(errors, [])
 
-    def test_an_on_with_no_model_unmasks_before_setup_is_handed_the_unit(self):
+    def test_an_on_with_no_model_unmasks_and_enables_before_setup_is_handed_the_unit(self):
+        # Setup restarts the unit when the model lands and enables nothing
+        # (intergen/setup.py), so the ON enables it first: the on holds past
+        # the session.
         calls, handed, errors = self.toggled(True, model=False)
-        self.assertEqual(calls, [("unmask", UNIT)])
-        self.assertEqual(handed, [("unmask", UNIT)], "setup was handed a unit still masked")
+        self.assertEqual(calls, [("unmask", UNIT), ("enable", UNIT)])
+        self.assertEqual(handed, [("unmask", UNIT), ("enable", UNIT)],
+                         "setup was handed a unit still masked or not enabled")
         self.assertEqual(errors, [])
 
     def test_an_unmask_that_fails_is_told_and_nothing_is_enabled(self):
@@ -142,6 +146,66 @@ class TheTogglesOffHolds(unittest.TestCase):
 
         with mock.patch.object(toggle.subprocess, "run", run):
             self.assertEqual(toggle.service_status(), ("disabled", False))
+
+
+class _Setup:
+    """The setup process the Welcomer's button runs: one line, then its exit."""
+
+    def __init__(self, *_args, **_kwargs):
+        self.stdout = iter(["InterGen is ready\n"])
+        self.returncode = 0
+
+    def wait(self):
+        return self.returncode
+
+
+class _NowThread:
+    """A thread whose work runs at its start, so the worker's calls are read
+    in order."""
+
+    def __init__(self, target=None, **_kwargs):
+        self._target = target
+
+    def start(self):
+        self._target()
+
+
+class TheWelcomersSetupTurnsTheAssistantOn(unittest.TestCase):
+
+    def setup_ran(self, fail=()):
+        """The Welcomer's setup button, its setup succeeding: the systemctl
+        calls it then made, and what it reported done. A call whose verb is
+        in ``fail`` answers rc 1."""
+        calls, done = [], []
+
+        def run(argv, **_kwargs):
+            calls.append(tuple(argv[2:]))
+            rc = 1 if argv[2] in fail else 0
+            return subprocess.CompletedProcess(
+                argv, rc, stdout="", stderr=f"{argv[2]} refused for this test" if rc else "")
+
+        probe = type("Probe", (), {"reachable": True, "cause": None})()
+        with mock.patch.object(welcome, "_probe_download_sources", lambda *a, **k: probe), \
+                mock.patch.object(welcome, "_intergen_setup_argv", lambda *a, **k: ["intergen", "setup"]), \
+                mock.patch.object(welcome.subprocess, "Popen", _Setup), \
+                mock.patch.object(welcome.subprocess, "run", run), \
+                mock.patch.object(welcome.GLib, "idle_add", lambda fn, *args: fn(*args)), \
+                mock.patch("threading.Thread", _NowThread):
+            welcome._launch_intergen_setup(lambda _line: None,
+                                           lambda ok, *reason: done.append((ok,) + reason))
+        return calls, done
+
+    def test_a_setup_that_succeeds_unmasks_before_it_enables(self):
+        calls, done = self.setup_ran()
+        self.assertEqual(calls, [("unmask", "intergen"), ("enable", "--now", "intergen")])
+        self.assertEqual(done, [(True,)])
+
+    def test_an_unmask_that_fails_is_told_and_nothing_is_enabled(self):
+        calls, done = self.setup_ran(fail=("unmask",))
+        self.assertEqual(calls, [("unmask", "intergen")])
+        self.assertEqual(len(done), 1, done)
+        self.assertFalse(done[0][0])
+        self.assertIn("unmask", " ".join(str(part) for part in done[0][1:]))
 
 
 def _code_only(js):
