@@ -145,6 +145,17 @@ class TestTheSixSecuritySites(unittest.TestCase):
         self.assertEqual(security, [t for t in texts if t in SECURITY_SITES])
         self.assertEqual(other, [t for t in texts if t not in SECURITY_SITES])
 
+    def test_the_groups_are_headed_security_first(self):
+        texts = [text for _line, text in append_sites()]
+        security, other = install_warnings.security_first(texts)
+        self.assertEqual(install_warnings.headed_groups(texts), [
+            (install_warnings.SECURITY_HEADING, security),
+            (install_warnings.OTHER_HEADING, other),
+        ])
+        self.assertEqual(install_warnings.headed_groups(other),
+                         [(install_warnings.WARNINGS_HEADING, other)])
+        self.assertEqual(install_warnings.headed_groups([]), [])
+
 
 if __name__ == "__main__":
     unittest.main()

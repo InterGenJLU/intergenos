@@ -33,6 +33,8 @@ SECURITY_LEADING_WORDS = (
 
 SECURITY_HEADING = "Security — act on these first:"
 OTHER_HEADING = "Other warnings:"
+#: The heading when none of the warnings is security-relevant.
+WARNINGS_HEADING = "Warnings:"
 
 
 def is_security_relevant(warning):
@@ -47,6 +49,18 @@ def security_first(warnings):
     security = [w for w in texts if is_security_relevant(w)]
     other = [w for w in texts if not is_security_relevant(w)]
     return security, other
+
+
+def headed_groups(warnings):
+    """[(heading, warnings)]: the security-relevant group first, then the
+    rest; a group with nothing in it is left out."""
+    security, other = security_first(warnings)
+    groups = []
+    if security:
+        groups.append((SECURITY_HEADING, security))
+    if other:
+        groups.append((OTHER_HEADING if security else WARNINGS_HEADING, other))
+    return groups
 
 
 def count_phrase(count):

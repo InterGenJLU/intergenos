@@ -18,6 +18,7 @@ from gi.repository import Adw, Gtk
 from installer.backend.disks import live_media_kind
 from installer.backend.mok_guidance import MOK_WINDOW_ADVISORY, mok_first_boot_line
 from installer.backend.secureboot import allows_mok_enrollment
+from installer.frontend.install_warnings import completion_title, headed_groups
 
 from ._base import _ForgePage, _toast
 
@@ -86,6 +87,25 @@ def _success_description(mok_reminder=False, media_kind=None, sb_state=None):
     return text
 
 
+def _as_markup(text):
+    """libadwaita parses a StatusPage description as Pango markup, and Pango
+    refuses the whole description at the first stray '&' or '<', so the page
+    would show none of it: an error or a warning in the install's own words
+    holds either. Every description here is plain text, so those two are
+    escaped and the page shows the text exactly as written."""
+    return str(text).replace("&", "&amp;").replace("<", "&lt;")
+
+
+def _warnings_text(warnings):
+    """The warnings the install recorded, as the page lists them: the
+    security-relevant group first, each warning in the backend's own words;
+    empty when there are none."""
+    return "\n\n".join(
+        heading + "".join(f"\n• {w}" for w in group)
+        for heading, group in headed_groups(warnings)
+    )
+
+
 class DonePage(_ForgePage):
     tag = "done"
     title = "Done"
@@ -102,7 +122,7 @@ class DonePage(_ForgePage):
         # runs before display and supplies the probed values.
         self._status.set_icon_name("object-select-symbolic")
         self._status.set_title("Install complete")
-        self._status.set_description(_success_description())
+        self._status.set_description(_as_markup(_success_description()))
         return self._status
 
     def __init__(self, window):
@@ -113,6 +133,10 @@ class DonePage(_ForgePage):
         self._on_success_path = True
 
     def on_load(self, state):
+        # Every warning the install recorded is listed on every outcome; a
+        # cancelled or failed install can leave the target mounted.
+        warnings = list(getattr(state, "install_warnings", []) or [])
+        listed = f"\n\n{_warnings_text(warnings)}" if warnings else ""
         if getattr(state, "install_cancelled", False):
             # Cancelled path: distinct from failure (user-initiated, not
             # a crash) and distinct from success (target may be in an
@@ -122,29 +146,34 @@ class DonePage(_ForgePage):
             self._status.set_icon_name("process-stop-symbolic")
             self._status.set_title("Install cancelled")
             err = state.install_error_message or "(no phase captured)"
-            self._status.set_description(
-                f"The install was cancelled before it completed:\n\n{err}\n\n"
+            self._status.set_description(_as_markup(
+                f"The install was cancelled before it completed:\n\n{err}"
+                f"{listed}\n\n"
                 "If the cancel landed after the partition phase the target "
                 "disk's partition table is modified. Reboot to the live "
                 "media and run the installer again from scratch, or open "
                 "a terminal in the live session to inspect the target."
-            )
+            ))
             self.next_button.set_label("Quit")
         elif state.install_failed:
             self._on_success_path = False
             self._status.set_icon_name("dialog-error-symbolic")
             self._status.set_title("Install failed")
             err = state.install_error_message or "(no detail captured)"
-            self._status.set_description(
-                f"The install did not complete cleanly:\n\n{err}\n\n"
+            self._status.set_description(_as_markup(
+                f"The install did not complete cleanly:\n\n{err}{listed}\n\n"
                 "Reboot to the live media to retry, or open a terminal in the "
                 "live session to investigate."
-            )
+            ))
             self.next_button.set_label("Quit")
         else:
             self._on_success_path = True
-            self._status.set_icon_name("object-select-symbolic")
-            self._status.set_title("Install complete")
+            # A success is never reported unqualified beside a warning: the
+            # title names how many, and the icon is not the plain check.
+            self._status.set_icon_name(
+                "dialog-warning-symbolic" if warnings
+                else "object-select-symbolic")
+            self._status.set_title(completion_title(len(warnings)))
             # The two operator-specified display conditions for the
             # Secure-Boot re-enable reminder (both must hold): the machine
             # allows key enrollment (capability probed NOW, on the machine
@@ -178,7 +207,10 @@ class DonePage(_ForgePage):
                     "anyone holding it can unlock this disk.\n\n"
                     + description
                 )
-            self._status.set_description(description)
+            if warnings:
+                # Directly under the title, before the key and the guidance.
+                description = f"{_warnings_text(warnings)}\n\n{description}"
+            self._status.set_description(_as_markup(description))
             self.next_button.set_label("Reboot now")
 
     def _on_next_clicked(self, _button):  # noqa: override

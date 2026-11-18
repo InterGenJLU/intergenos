@@ -221,6 +221,11 @@ class InstallerState:
     install_failed: bool = False
     install_cancelled: bool = False
     install_error_message: str = ""
+    #: Every warning the install recorded (InstallResult.warnings), in the
+    #: backend's own words, carried from the completion handler to the Done
+    #: page, which lists them on every outcome. Not credentials, so
+    #: clear_sensitive_data() leaves them.
+    install_warnings: List[str] = field(default_factory=list)
 
     def __post_init__(self):
         # Invariant: 'core' is always in package_groups. The orchestrator's

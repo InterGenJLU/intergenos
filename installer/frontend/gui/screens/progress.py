@@ -40,6 +40,8 @@ import threading
 
 from gi.repository import Adw, Gio, GLib, Gtk
 
+from installer.frontend.install_warnings import completion_title
+
 from ._base import _ForgePage
 
 # What the GUI says when it was started with --dry-run, in place of starting
@@ -448,6 +450,11 @@ class ProgressPage(_ForgePage):
                 result.error_message or "install cancelled by user"
             )
             state.clear_sensitive_data()
+            # A cancel can leave the target mounted; the Done page lists what
+            # the install recorded.
+            state.install_warnings = [
+                str(w) for w in getattr(result, "warnings", []) or []
+            ]
             self._progress_bar.set_text("Install cancelled")
             phase_str = (
                 f" after {result.phase_completed}"
@@ -470,9 +477,17 @@ class ProgressPage(_ForgePage):
             # one secret this install is meant to hand back to the person,
             # and the completion page is where they read it.
             state.luks_recovery_key = getattr(result, "luks_recovery_key", "")
+            # Every warning the install recorded, for the Done page; this
+            # page names how many, so it never reads as a plain success
+            # beside one.
+            warnings = [str(w) for w in getattr(result, "warnings", []) or []]
+            state.install_warnings = warnings
+            title = completion_title(len(warnings))
             self._progress_bar.set_fraction(1.0)
-            self._progress_bar.set_text("Install complete")
-            msg = "Install complete."
+            self._progress_bar.set_text(title)
+            msg = f"{title}."
+            if warnings:
+                msg += " The next page lists them."
             overrides = getattr(result, "integrity_overrides_granted", 0)
             if overrides:
                 msg += (
@@ -504,14 +519,19 @@ class ProgressPage(_ForgePage):
                 state,
                 err_msg,
                 phase_completed=result.phase_completed,
+                warnings=getattr(result, "warnings", []),
             )
         return False  # one-shot idle_add
 
-    def _on_install_failed(self, state, error_message, phase_completed=None):
+    def _on_install_failed(self, state, error_message, phase_completed=None,
+                           warnings=()):
         state.install_failed = True
         state.install_completed = False
         state.install_cancelled = False
         state.install_error_message = error_message
+        # What a failed install recorded (a target left mounted, say) is
+        # listed on the Done page beside the error.
+        state.install_warnings = [str(w) for w in warnings or ()]
         self._cancel_button.set_visible(False)  # PI-10: hide, don't just grey
         self._stop_backend_log_tail()
         # Drop password references on failure too — credentials were captured
