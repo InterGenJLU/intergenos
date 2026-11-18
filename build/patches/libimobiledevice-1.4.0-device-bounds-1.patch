@@ -1,4 +1,4 @@
-Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, trace, reverse proxy and web inspector messages' lengths, a backup's file reads, a backup session's paths, afcclient's and a crash report's listed names, and a provisioning profile's UUID
+Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, trace, reverse proxy and web inspector messages' lengths, a backup's file reads, a backup session's paths, afcclient's and a crash report's listed names, a provisioning profile's UUID, and an older backup's file names
 
 - internal_plist_receive_timeout (src/property_list_service.c) read the
   message length the device sends before each property list and
@@ -87,6 +87,17 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
   UUID that cannot name a file inside the directory is now skipped
   with a message, by the name check of tools/device_path.h, and the
   name is built with snprintf, a name too long for the array skipped.
+- idevicebackup (tools/idevicebackup.c), for the older backup
+  protocol, joined each file name the device states onto the backup
+  directory: a DLFileDest of ../name wrote the file's data and its
+  information outside the directory, the manifest sent under ../name
+  replaced a file of the person's, a name in BackupFilesToDeleteKey
+  removed the person's files, and a restore sent the device a file
+  outside the directory that an entry of the manifest named, when the
+  entry's hash matched it. A name that is empty, . or .., or holds a
+  slash, by the name check of tools/device_path.h, now ends the
+  backup, removes nothing, or fails the restore's check of the
+  backup before the restore is requested.
 ---
  src/afc.c                   |  33 +++++-
  src/lockdown-cu.c           |   2 +-
@@ -96,10 +107,11 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
  src/webinspector.c          |  25 ++++-
  tools/afcclient.c           |  10 +-
  tools/device_path.h     |  59 +++++++++++
+ tools/idevicebackup.c       |  36 +++++++
  tools/idevicebackup2.c      | 106 +++++++++++++++++--
  tools/idevicecrashreport.c  |  41 +++++--
  tools/ideviceprovision.c    |  21 +++-
- 11 files changed, 337 insertions(+), 24 deletions(-)
+ 12 files changed, 373 insertions(+), 24 deletions(-)
 
 diff --git a/src/afc.c b/src/afc.c
 index c7eed5c..6a79b18 100644
@@ -530,6 +542,81 @@ index 0000000..10dc979
 +}
 +
 +#endif
+diff --git a/tools/idevicebackup.c b/tools/idevicebackup.c
+index 363abad..83b2ae8 100644
+--- a/tools/idevicebackup.c
++++ b/tools/idevicebackup.c
+@@ -46,6 +46,8 @@
+ #include <libimobiledevice-glue/utils.h>
+ #include <plist/plist.h>
+ 
++#include "device_path.h"
++
+ #define MOBILEBACKUP_SERVICE_NAME "com.apple.mobilebackup"
+ #define NP_SERVICE_NAME "com.apple.mobile.notification_proxy"
+ 
+@@ -360,6 +362,12 @@ static int mobilebackup_info_is_current_device(plist_t info)
+ static int mobilebackup_delete_backup_file_by_hash(const char *backup_directory, const char *hash)
+ {
+ 	int ret = 0;
++	/* the hash is the device's: one that cannot name a file inside the
++	 * backup directory removes nothing */
++	if (!hash || !device_name_is_plain(hash, strlen(hash))) {
++		printf("Refusing to remove \"%s\", which cannot name a file inside the backup directory... ", hash ? hash : "");
++		return 0;
++	}
+ 	char *path = mobilebackup_build_path(backup_directory, hash, ".mddata");
+ 	printf("Removing \"%s\" ", path);
+ 	if (!remove( path ))
+@@ -392,6 +400,14 @@ static int mobilebackup_check_file_integrity(const char *backup_directory, const
+ 	struct stat st;
+ 	unsigned char file_hash[20];
+ 
++	/* the hash is the manifest's, which the device sent: one that cannot
++	 * name a file inside the backup directory fails the check */
++	if (!hash || !device_name_is_plain(hash, strlen(hash))) {
++		printf("\r\n");
++		printf("ERROR: The entry '%s' cannot name a file inside the backup directory!\n", hash ? hash : "");
++		return 0;
++	}
++
+ 	datapath = mobilebackup_build_path(backup_directory, hash, ".mddata");
+ 	if (stat(datapath, &st) != 0) {
+ 		printf("\r\n");
+@@ -1056,6 +1072,16 @@ int main(int argc, char *argv[])
+ 						node = plist_dict_get_item(node_tmp, "DLFileDest");
+ 						plist_get_string_val(node, &file_path);
+ 
++						/* the name is the device's: one that cannot name a file inside
++						 * the backup directory ends the backup */
++						if (!file_path || !device_name_is_plain(file_path, strlen(file_path))) {
++							printf("ERROR: Refusing the file name '%s', which cannot name a file inside the backup directory\n", file_path ? file_path : "");
++							plist_free(message);
++							message = NULL;
++							quit_flag++;
++							goto files_out;
++						}
++
+ 						filename_mdinfo = mobilebackup_build_path(backup_directory, file_path, ".mdinfo");
+ 
+ 						/* remove any existing file */
+@@ -1077,6 +1103,16 @@ int main(int argc, char *argv[])
+ 					node = plist_dict_get_item(node_tmp, "DLFileDest");
+ 					plist_get_string_val(node, &file_path);
+ 
++					/* the name is the device's: one that cannot name a file inside
++					 * the backup directory ends the backup */
++					if (!file_path || !device_name_is_plain(file_path, strlen(file_path))) {
++						printf("ERROR: Refusing the file name '%s', which cannot name a file inside the backup directory\n", file_path ? file_path : "");
++						plist_free(message);
++						message = NULL;
++						quit_flag++;
++						goto files_out;
++					}
++
+ 					filename_mddata = mobilebackup_build_path(backup_directory, file_path, is_manifest ? NULL: ".mddata");
+ 
+ 					/* if this is the first hunk, remove any existing file */
 diff --git a/tools/idevicebackup2.c b/tools/idevicebackup2.c
 index 12d6083..9e5edeb 100644
 --- a/tools/idevicebackup2.c
