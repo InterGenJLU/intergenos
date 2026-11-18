@@ -52,6 +52,21 @@ class TheGovernanceCardShowsWhatTheDaemonSent(unittest.TestCase):
         self.assertIn("var(--destructive)", card)
         self.assertIn("Active cooldowns: 0", card)
 
+    def test_a_present_tier_name_and_count_are_drawn_as_sent(self):
+        # Only an absent field means no engine: a present one is drawn as it
+        # was sent, never as the no-engine sentence.
+        card = _card(autonomy_tier_name="OBSERVE", hash_verified=True,
+                     active_cooldowns="3", commandments=[])
+        self.assertIn("Tier: OBSERVE", card)
+        self.assertIn("Active cooldowns: 3", card)
+        self.assertNotIn(NOT_AVAILABLE, card)
+
+    def test_a_present_count_is_escaped(self):
+        card = _card(autonomy_tier=0, autonomy_tier_name="OBSERVE", hash_verified=True,
+                     active_cooldowns="<i>3</i>", commandments=[])
+        self.assertIn("Active cooldowns: &lt;i&gt;3&lt;/i&gt;", card)
+        self.assertNotIn("<i>3</i>", card)
+
     def test_control_a_verified_hash_is_verified(self):
         card = _card(autonomy_tier=0, autonomy_tier_name="OBSERVE", hash_verified=True,
                      active_cooldowns=2, commandments=[])

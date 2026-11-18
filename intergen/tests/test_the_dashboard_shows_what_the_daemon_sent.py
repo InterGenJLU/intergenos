@@ -135,6 +135,15 @@ class TheCountsAreReadByType(unittest.TestCase):
         self.assertNotIn("All categories clear", html)
         self.assertIn(NOT_AVAILABLE, html)
 
+    def test_a_present_count_other_than_0_is_not_drawn_as_not_available(self):
+        # Only an absent count means no engine.
+        for count in (2, "2"):
+            with self.subTest(count=count):
+                seen = _dashboard(_engine(0, active_cooldowns=count), inspect=["#cooldown-list"])
+                html = seen["#cooldown-list"]["html"]
+                self.assertNotIn(NOT_AVAILABLE, html)
+                self.assertNotIn("All categories clear", html)
+
     def test_control_no_cooldowns_says_all_clear(self):
         seen = _dashboard(_engine(0, active_cooldowns=0), inspect=["#cooldown-list"])
         self.assertIn("All categories clear", seen["#cooldown-list"]["html"])

@@ -949,23 +949,25 @@
   }
 
   // ── Governance card builder ─────────────────────────────────────────────
-  // Each governance field is read by its type. A report from a server with no
-  // governance engine has no tier, hash or cooldown field: an absent one reads
-  // as not available, in the words of /tier, and the alarm is drawn only for a
-  // mismatch the daemon states (false).
+  // A report from a server with no governance engine has no tier, hash or
+  // cooldown field: an absent one reads as not available, in the words of
+  // /tier, and a present one is drawn as it was sent. The hash state is read
+  // by its type: the alarm is drawn only for a mismatch the daemon states
+  // (false).
   function buildGovernanceCard(msg) {
     const noEngine = 'not available: no governance engine is running.';
+    const absent = (value) => value === undefined || value === null;
     const name = msg.autonomy_tier_name;
     const hashOk = msg.hash_verified;
     const cooldowns = msg.active_cooldowns;
     const cmds = msg.commandments || [];
 
     let html;
-    if (typeof msg.autonomy_tier === 'number') {
+    if (absent(name)) {
+      html = `<p style="color:var(--text-dim)">The autonomy tier is ${noEngine}</p>`;
+    } else {
       const tier = typeof name === 'string' && name !== '' ? name : '?';
       html = `<p style="font-weight:600;color:var(--accent)">Tier: ${escapeHTML(tier)}</p>`;
-    } else {
-      html = `<p style="color:var(--text-dim)">The autonomy tier is ${noEngine}</p>`;
     }
     if (hashOk === true) {
       html += `<p style="color:var(--success)">Hash: ✓ VERIFIED</p>`;
@@ -974,9 +976,9 @@
     } else {
       html += `<p style="color:var(--text-dim)">The hash check is ${noEngine}</p>`;
     }
-    html += typeof cooldowns === 'number'
-      ? `<p style="color:var(--text-dim)">Active cooldowns: ${cooldowns}</p>`
-      : `<p style="color:var(--text-dim)">Cooldowns are ${noEngine}</p>`;
+    html += absent(cooldowns)
+      ? `<p style="color:var(--text-dim)">Cooldowns are ${noEngine}</p>`
+      : `<p style="color:var(--text-dim)">Active cooldowns: ${escapeHTML(String(cooldowns))}</p>`;
     html += '<p style="font-weight:600;color:var(--accent);margin-top:8px">The Ten Commandments:</p>';
     for (const c of cmds) {
       const enf = c.enforcement === 'code_enforced' ? '[code]' : '[prompt]';

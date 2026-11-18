@@ -241,7 +241,7 @@
     const list = document.getElementById('cooldown-list');
     list.innerHTML = '';
     const cooldowns = data.active_cooldowns;
-    if (typeof cooldowns !== 'number') {
+    if (cooldowns === undefined || cooldowns === null) {
       list.innerHTML = `<p style="color:var(--text-dim);font-size:13px">Cooldowns are ${NO_ENGINE}</p>`;
       return;
     }
