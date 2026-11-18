@@ -82,7 +82,7 @@ Removing them is the only way that list gets shorter, and it is deliberately a d
 
 **Install with Secure Boot turned OFF.** The installed system's boot chain is signed with a MOK your firmware does not trust yet, so the supported order is: disable Secure Boot in UEFI setup before installing, set the enrollment password in Forge, then re-enable Secure Boot on the first reboot — that re-enable is what triggers enrollment. The three steps in full are in the [MOK enrollment runbook](../mok-enrollment.md).
 
-Forge asks you for exactly one thing on this subject — the enrollment password. With that in hand, the bootloader stage does the following without asking you any further questions:
+Forge asks you for two things on this subject — the enrollment password and the signing key's passphrase, which the signing key section below explains; when keys from earlier installs are trusted, it also offers to retire them, as described above. With those in hand, the bootloader stage does the following without asking you any further questions:
 
 1. **Generates a per-machine MOK keypair** (RSA-2048, matching the kernel module-signing default) at `/var/lib/intergen/mok/mok.key` (private key), `/var/lib/intergen/mok/mok.crt` (PEM-format X.509 cert — `ukify` signs the UKI with it, and `sbsign` signs the EFI binaries and kernel images with it), and `/var/lib/intergen/mok/mok.der` (DER-format X.509 cert, the binary form MokManager wants for enrollment).
 2. **Prompts you to set an enrollment password** in the **Secure Boot enrollment** section of the installer (a password you choose; printable-ASCII, 8–256 characters — leave it blank to skip MOK enrollment) and stages it for the first-boot enrollment step.
@@ -107,7 +107,7 @@ MOK enrollment only matters when you intend to run with Secure Boot **enabled**.
 
 **Turning Secure Boot back on is what triggers enrollment.** After Forge finishes, enter UEFI firmware setup on that first reboot and re-enable Secure Boot (the setting you turned off before installing), then save and boot. Only with Secure Boot on does the firmware load shim, and MokManager is part of shim.
 
-On that boot, shim notices the pending MOK enrollment request and runs **MokManager** before continuing. MokManager is a small blue-text-on-black-background utility that walks you through four screens (captured below from a real enrollment):
+On that boot, shim notices the pending MOK enrollment request and runs **MokManager** before continuing. MokManager is a small light-text-on-blue-background utility that walks you through four screens (captured below from a real enrollment):
 
 1. **"Perform MOK management"** — press any key to start, then choose **Enroll MOK**. **MokManager waits about 10 seconds for that key press**, and the prompt can pass unseen while a monitor is still waking up. If it does, the queued request is gone and the boot stops at a "Verification failed" menu — see [I missed the MokManager prompt](#i-missed-the-mokmanager-prompt) below; it is recoverable from that menu without another machine.
 

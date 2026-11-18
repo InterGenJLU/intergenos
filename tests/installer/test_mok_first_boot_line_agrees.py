@@ -15,7 +15,9 @@ one sentence, per Secure Boot state (on, off, unreadable); the guide's own
 sentences it rests on are read from the guide; the confirm screen's queued
 line, the done screen's reminder, the GUI password page's enrollment group and
 the text installer's prompt and closing lines are each shown to carry that
-sentence for the state they read.
+sentence for the state they read (the confirm screen and the text installer's
+closing lines by their source text; the confirm screen's rendering in
+installer/tests/test_forge_ux_pair_frontend.py).
 """
 
 from pathlib import Path
