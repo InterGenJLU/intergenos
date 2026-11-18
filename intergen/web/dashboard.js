@@ -124,7 +124,7 @@
     setTabDot('governance', hashOk === true ? 'green' : hashOk === false ? 'red' : '');
     setTabDot('performance', 'green');
     setTabDot('usage', 'green');
-    setTabDot('health', (health.last_error == null) ? 'green' : 'yellow');
+    setTabDot('health', (health.last_error == null) ? 'green' : 'amber');
   }
 
   function setTabDot(tab, color) {
