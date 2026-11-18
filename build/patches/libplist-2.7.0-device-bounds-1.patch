@@ -1,4 +1,4 @@
-Subject: [PATCH] bound the binary parser's nesting depth, node count and copied bytes
+Subject: [PATCH] bound the binary parser's nesting depth, node count and copied bytes, and hold the LIMD writer's base64 terminator
 
 - parse_bin_node_at_index (src/bplist.c) recursed once for every level of
   nesting in a binary property list, and its only test on the path was
@@ -23,6 +23,10 @@ Subject: [PATCH] bound the binary parser's nesting depth, node count and copied 
   more than 16 times the list's length and 64 KiB out of its strings and
   data, and the whole parse is refused when it would copy more; a list in
   which each object is reached once copies at most its own length.
+- node_to_string (src/out-limd.c) encoded a data value in chunks of up to
+  3072 bytes into a 4096-byte buffer, and base64encode follows a chunk's
+  characters with a terminator, which a chunk of 3070 bytes or more wrote
+  one byte past the buffer. The buffer now holds the terminator.
 - Upstream's master (b3f14c22, 2026-11-16) bounds the nesting at 512
   levels (e45099fb) and the node count at num_objects * 16 + 65536
   (2b3cc554). The node bound here is the list's own length, the tighter
@@ -30,8 +34,9 @@ Subject: [PATCH] bound the binary parser's nesting depth, node count and copied 
   65,536 nodes, and a list of n bytes up to about 16n + 65,536. It bounds
   no sum of the bytes a parse copies.
 ---
- src/bplist.c | 57 +++++++++++++++++++++++++++++++++++
- 1 file changed, 57 insertions(+)
+ src/bplist.c   | 57 +++++++++++++++++++++++++++++++++
+ src/out-limd.c |  4 ++-
+ 2 files changed, 60 insertions(+), 1 deletion(-)
 
 diff --git a/src/bplist.c b/src/bplist.c
 index 85e55e2..a463de5 100644
@@ -150,3 +155,18 @@ index 85e55e2..a463de5 100644
      bplist.used_indexes = ptr_array_new(16);
  
      if (!bplist.used_indexes) {
+diff --git a/src/out-limd.c b/src/out-limd.c
+index 7d861f8..027958f 100644
+--- a/src/out-limd.c
++++ b/src/out-limd.c
+@@ -189,7 +189,9 @@ static plist_err_t node_to_string(node_t node, bytearray_t **outbuf, uint32_t de
+         } break;
+     case PLIST_DATA:
+         {
+-            val = (char*)malloc(4096);
++            /* 4096 base64 characters for a chunk of 3072 bytes, and the
++             * terminator base64encode writes after them */
++            val = (char*)malloc(4097);
+             size_t done = 0;
+             while (done < node_data->length) {
+                 size_t amount = node_data->length - done;
