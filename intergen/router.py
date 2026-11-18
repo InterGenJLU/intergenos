@@ -5343,7 +5343,7 @@ LADDER_STEPS = (
     "_claim_forget_in_compound", "_claim_direct_answer",
     "_claim_typed_package_command", "_claim_follow_up_action",
     "_claim_current_data_offer", "_claim_explicit_web_search",
-    "_ladder_explain", "_ladder_ip", "_ladder_decomposed",
+    "_ladder_explain", "_claim_ip", "_ladder_decomposed",
     "_claim_state_cache", "_claim_identity", "_ladder_memory",
     "_ladder_keyword", "_ladder_semantic", "_ladder_system_map",
     "_ladder_destructive_decline", "_ladder_state_question_guard",
@@ -5360,6 +5360,7 @@ LADDER_ACTS = (
     "explicit_search_run", "action_offer_run", "action_offer_declined",
     "referent_gap_resolved", "pro_verb_resolved", "direct_answer_attempt",
     "typed_command_re_entry", "follow_up_re_entry", "follow_up_question",
+    "ip_answer",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -7653,9 +7654,12 @@ class ConversationRouter(RouterInterface):
                         reason="no instructional reading and no curated answer")
         return None
 
-    def _ladder_ip(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's ip stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_ip(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's ip entry: a question about this machine's address is
+        the code's to answer from its fixed probes, and so is one asked about
+        another place, answered as this machine's own. A request that carries
+        a forget, asks for a web search or is split into parts is left to the
+        entries below. The claim reads the text and writes nothing."""
         # "What's my IP" -> the code-owned IP handler (internal + external IPv4 AUTO,
         # IPv6 offered). After _try_explain so an instructional "how do I find my ip"
         # still teaches; before the action paths so the composite answer is never
@@ -7671,23 +7675,29 @@ class ConversationRouter(RouterInterface):
         if _ip_place and _place_changes_the_question(
                 _ip_place, None, without_another_place(turn.user_input) or ""):
             _ip_place = None
-        if (_ip_place and not turn.forget_in_compound and not turn.web_clauses
+        if ((_ip_place or _ip) and not turn.forget_in_compound and not turn.web_clauses
                 and not turn.decomposition.needs_decomposition):
-            self._won("ip", matched=True, place=_ip_place)
-            self._stage("ip", "matched", _s, pattern="_is_ip_query",
-                        answered_by="_answer_ip_elsewhere")
-            return self._answer_ip_elsewhere(turn.user_input, _ip_place, turn.t0)
-        if (_ip and not turn.forget_in_compound and not turn.web_clauses
-                and not turn.decomposition.needs_decomposition):
-            self._won("ip", matched=True)
-            self._stage("ip", "matched", _s, pattern="_is_ip_query",
-                        answered_by="_answer_ip_query")
-            return self._answer_ip_query(turn.user_input, turn.t0)
-        self._stage("ip", "skipped" if _ip else "declined", _s, reason=(
-            "_is_ip_query did not match" if not _ip
+            return Claim("ip", "firm", answerer="probe",
+                         act=("ip_answer", _s, _ip_place))
+        return Claim("ip", why=("skipped" if _ip else "declined", _s, ((
+            "reason", "_is_ip_query did not match" if not _ip
             else "the request carries a forget" if turn.forget_in_compound
-            else "the turn asks for a web search"))
-        return None
+            else "the turn asks for a web search"),)))
+
+    def _act_ip_answer(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
+        """The ip entry's act: the code's answer from the fixed probes, with
+        the entry's records. A question that named another place is answered
+        as this machine's own (_answer_ip_elsewhere)."""
+        _kind, since, place = claim.act
+        if place:
+            self._won("ip", matched=True, place=place)
+            self._stage("ip", "matched", since, pattern="_is_ip_query",
+                        answered_by="_answer_ip_elsewhere")
+            return self._answer_ip_elsewhere(turn.user_input, place, turn.t0)
+        self._won("ip", matched=True)
+        self._stage("ip", "matched", since, pattern="_is_ip_query",
+                    answered_by="_answer_ip_query")
+        return self._answer_ip_query(turn.user_input, turn.t0)
 
     def _ladder_decomposed(self, turn: "_LadderTurn") -> "RouteResult | None":
         """The ladder's decomposed stage: its answer, or None when the stage does not

@@ -476,6 +476,8 @@ PHRASINGS = (
     ("open the application calculator", "keyword", "follow_up_action",
      ["direct_answer", "direct_answer", "follow_up_action"], "what is the capital of peru"),
     ("install it", "keyword", "follow_up_action", ["direct_answer", "direct_answer", "follow_up_action"], "hello there"),
+    ("what is my ip", "ip_answer", "ip", ["direct_answer", "ip"], ""),
+    ("what's my ip on that server?", "ip_answer", "ip", ["direct_answer", "ip"], ""),
 )
 
 
@@ -2434,3 +2436,195 @@ def test_the_follow_up_entry_stands_where_its_step_stood_and_the_old_step_and_it
     assert not hasattr(ConversationRouter, "_ladder_follow_up_action")
     assert not hasattr(ConversationRouter, "_try_follow_up_action")
     assert [router_mod.LADDER_ACTS.count(kind) for kind in ("follow_up_re_entry", "follow_up_question")] == [1, 1]
+
+
+# ----------------------------------------------------------------------------- the machine's own address
+
+IP = "ip"
+MY_IP = "what is my ip"
+MY_IP_THERE = "what's my ip on that server?"
+THERE = "on that server"
+MY_IP_AND_MORE = "what is my ip and what is my hostname"
+NOT_AN_ADDRESS_QUESTION = [("reason", "_is_ip_query did not match")]
+IFCONFIG = "/usr/sbin/ifconfig"
+WON = ("trail", (IP, "won"))
+
+
+def _the_ip_entry_is_separated() -> None:
+    assert "_claim_ip" in _separated() and "ip_answer" in router_mod.LADDER_ACTS, \
+        "the tree's ip entry does not claim, or the table lacks its act"
+
+
+def _ip_note(notes: list) -> tuple:
+    """The ip entry's own path-stage note for the turn: (word, its fields but the time)."""
+    (note,) = [n for n in notes if n[0] == IP and dict(n[2]).get("scope") is None]
+    return note[1], [field for field in note[2] if field[0] != "dur_ms"]
+
+
+def _an_address_turn(text: str, *, forget: bool = False, web: tuple = (), split: bool = False):
+    """A turn as the ip entry finds it: the readings the entries above it leave (a forget in the request, the clauses
+    that ask for a web search, whether the request is split)."""
+    made = _a_turn(text)
+    made.forget_in_compound, made.web_clauses = forget, web
+    made.decomposition = types.SimpleNamespace(needs_decomposition=split)
+    return made
+
+
+def _the_acts_writes(h, monkeypatch, written: list) -> None:
+    """The trail's winner note and each fixed probe, onto `written` with the trace writes, in the order made."""
+    router = h.router
+    real_trail, real_probe = router._trail_note, router._run_fixed_command
+
+    def trail(stage, what, **why):
+        written.append(("trail", (stage, what), dict(why)))
+        return real_trail(stage, what, **why)
+
+    def probe(command, **given):
+        written.append(("probe", (command.split()[0],), None))
+        return real_probe(command, **given)
+
+    monkeypatch.setattr(router, "_trail_note", trail)
+    monkeypatch.setattr(router, "_run_fixed_command", probe)
+
+
+@pytest.mark.parametrize("text, place", [(MY_IP, None), (MY_IP_THERE, THERE)], ids=["this machine", "another place"])
+def test_an_address_question_is_claimed_firmly_for_the_codes_probes_and_the_claim_writes_nothing(
+        h, monkeypatch, text, place):
+    _the_ip_entry_is_separated()
+    router = h.router
+    written: list = []
+    before = _said_before(h)
+    trail = list(getattr(router, "_route_trail", ()))
+    _trace_writes(monkeypatch, written)
+    _the_acts_writes(h, monkeypatch, written)
+    claim, again = router._claim_ip(_an_address_turn(text)), router._claim_ip(_an_address_turn(text))
+    assert (claim.stage, claim.outcome, claim.answerer) == (IP, "firm", "probe"), claim
+    assert (claim.act[0], claim.act[2]) == ("ip_answer", place) and len(claim.act) == 3, claim.act
+    assert (claim.tool, claim.arguments, claim.gates, claim.decline) == (None, None, (), None), claim
+    assert claim.declining == () and claim.notes == () and claim.why == () and claim.after_why == ()
+    assert dataclasses.replace(again, act=claim.act) == claim
+    assert _digest(router) == before and written == [] and h.calls == []   # no probe ran while the entry claimed
+    assert list(getattr(router, "_route_trail", ())) == trail
+    assert router._conv.pending_ipv6_offer is None
+
+
+@pytest.mark.parametrize("text, place, answered_by, probes, offered", [
+    (MY_IP, None, "_answer_ip_query", [IFCONFIG, "dig"], True),
+    (MY_IP_THERE, THERE, "_answer_ip_elsewhere", [IFCONFIG], False),
+], ids=["this machine", "another place"])
+def test_the_ip_entrys_act_notes_the_winner_then_the_stage_then_runs_its_probes_and_answers(
+        h, monkeypatch, text, place, answered_by, probes, offered):
+    _the_ip_entry_is_separated()
+    router = h.router
+    notes: list = []
+    written: list = []
+    claims: list = []
+    _said_before(h)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    _the_acts_writes(h, monkeypatch, written)
+    _claims_twice(h, monkeypatch, "_claim_ip", written, claims)
+    result = router.route(text, decide_only=True)
+    assert result.handled and result.source == "ip_answer", result
+    (claim, _again, nothing_written), = claims
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.outcome, claim.act[0], claim.act[2]) == ("firm", "ip_answer", place), claim
+    assert _ip_note(notes) == ("matched", [("pattern", "_is_ip_query"), ("answered_by", answered_by)]), notes
+    own = [w for w in written if w[:2] in (WON, ("path_stage", (IP, "matched"))) or w[0] == "probe"]
+    assert own == [WON + ({"matched": True, **({"place": place} if place else {})},),
+                   ("path_stage", (IP, "matched"), None)] + [("probe", (command,), None) for command in probes], own
+    assert [call[0] for call in h.calls] == ["run_command"] * len(probes), h.calls
+    assert (router._conv.pending_ipv6_offer is not None) is offered     # the IPv6 offer follows this machine's answer
+
+
+@pytest.mark.parametrize("text, given, word, fields", [
+    (NEW_QUESTION, {}, "declined", NOT_AN_ADDRESS_QUESTION),
+    (MY_IP, {"forget": True}, "skipped", [("reason", "the request carries a forget")]),
+    (MY_IP, {"web": ("the weather in paris",)}, "skipped", [("reason", "the turn asks for a web search")]),
+    (MY_IP, {"split": True}, "skipped", None),
+    (MY_IP_THERE, {"forget": True}, None, None),
+    (MY_IP_THERE, {"web": ("the weather in paris",)}, None, None),
+    (MY_IP_THERE, {"split": True}, None, None),
+], ids=["another question", "a forget in the request", "a web search asked for", "a split request",
+        "another place and a forget", "another place and a web search", "another place and a split request"])
+def test_a_turn_the_ip_entry_does_not_claim_gives_its_note_and_writes_nothing(h, monkeypatch, text, given, word, fields):
+    _the_ip_entry_is_separated()
+    router = h.router
+    written: list = []
+    before = _said_before(h)
+    trail = list(getattr(router, "_route_trail", ()))
+    _trace_writes(monkeypatch, written)
+    _the_acts_writes(h, monkeypatch, written)
+    claim, again = router._claim_ip(_an_address_turn(text, **given)), router._claim_ip(_an_address_turn(text, **given))
+    assert (claim.stage, claim.outcome) == (IP, "none"), claim             # the turn is left to the entries below
+    assert (claim.answerer, claim.act, claim.arguments, claim.gates) == (None, None, None, ()), claim
+    assert claim.declining == () and claim.notes == () and claim.after_why == ()
+    assert claim.why[0] in ("skipped", "declined") and type(claim.why[1]) is float
+    if word is not None:
+        assert claim.why[0] == word, claim.why
+    if fields is not None:
+        assert list(claim.why[2]) == fields, claim.why
+    assert dataclasses.replace(again, why=claim.why) == claim
+    assert _digest(router) == before and written == [] and h.calls == []
+    assert list(getattr(router, "_route_trail", ())) == trail
+
+
+@pytest.mark.parametrize("text, word, fields, source", [
+    (NEW_QUESTION, "declined", NOT_AN_ADDRESS_QUESTION, "llm_freeform"),
+    (MY_IP_AND_MORE, "skipped", None, "decomposed"),
+], ids=["another question", "a split request"])
+def test_the_walk_writes_the_ip_entrys_note_and_the_ladder_goes_on_below_it(
+        h, monkeypatch, text, word, fields, source):
+    _the_ip_entry_is_separated()
+    router = h.router
+    notes: list = []
+    written: list = []
+    claims: list = []
+    _said_before(h)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    _the_acts_writes(h, monkeypatch, written)
+    _claims_twice(h, monkeypatch, "_claim_ip", written, claims)
+    result = router.route(text, decide_only=True)
+    (claim, _again, nothing_written), = claims
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.outcome, claim.why[0]) == ("none", word), claim
+    noted, noted_fields = _ip_note(notes)
+    assert noted == word and (fields is None or noted_fields == fields), notes   # the walk wrote the claim's note
+    assert [w for w in written if w[:2] == WON and "scope" not in w[2]] == []   # a part's own answer is its own note
+    assert result.source == source, result
+    stages = [n[0] for n in notes if dict(n[2]).get("scope") is None]
+    assert stages.index(IP) < stages.index("decomposed")                # the next entry had the turn
+
+
+def test_a_turn_that_forbids_tools_has_each_of_the_ip_entrys_probes_stopped_at_the_probes_own_check(h, monkeypatch):
+    _the_ip_entry_is_separated()
+    router = h.router
+    notes: list = []
+    written: list = []
+    _said_before(h)
+    steps = list(router_mod.LADDER_STEPS)
+    steps.insert(steps.index("_claim_ip"), "_ladder_stand_in")
+    monkeypatch.setattr(router_mod, "LADDER_STEPS", tuple(steps))
+    monkeypatch.setattr(router, "_ladder_stand_in", lambda turn: setattr(router, "_turn_forbids_tools", True),
+                        raising=False)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    _the_acts_writes(h, monkeypatch, written)
+    result = router.route(MY_IP, decide_only=True)
+    assert h.calls == []                                                 # nothing dispatched
+    declined = [w[2] for w in written if w[:2] == ("emit", ("decision", "dispatch_declined"))]
+    assert [(d["tool"], d["reason"], d["path"], d["command"].split()[0]) for d in declined] == [
+        ("run_command", "turn_text_forbids_tools", "code_owned_fixed_command", command)
+        for command in (IFCONFIG, "dig")], declined
+    assert _ip_note(notes)[0] == "matched" and result.handled and result.source == "ip_answer", result
+    assert result.text.count("unavailable") == 2, result.text            # the answer says what it could not read
+
+
+def test_the_ip_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
+    _the_ip_entry_is_separated()
+    steps = router_mod.LADDER_STEPS
+    at = steps.index("_claim_ip")
+    assert steps[at - 1:at + 2] == ("_ladder_explain", "_claim_ip", "_ladder_decomposed")
+    assert not hasattr(ConversationRouter, "_ladder_ip")
+    assert router_mod.LADDER_ACTS.count("ip_answer") == 1
