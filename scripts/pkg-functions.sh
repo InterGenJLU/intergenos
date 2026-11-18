@@ -1335,6 +1335,11 @@ pkg_archive() {
     # root, outside every directory a package owns, and pkm's remover refuses
     # every single-segment path, so no upgrade or removal ever takes it away.
     # Symlinks and directories at the top are not regular files and pass.
+    # It reads the staging tree, where a hard link is a regular file with a
+    # second name, so -f refuses it as the Python gate refuses the hard-link
+    # member tar writes for it; tar names each top-level entry ./<name>, so
+    # no other spelling of a root path reaches the archive; a device or fifo
+    # at the top is archived as one, and pkm's extract refuses the archive.
     # Shell builtins only (this step also runs in the pre-python bootstrap
     # window, on a bare PATH); a top that cannot be listed is a refusal.
     if [ ! -r "$dest" ] || [ ! -x "$dest" ]; then

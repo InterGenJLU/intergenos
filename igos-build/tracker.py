@@ -297,8 +297,9 @@ class PackageTracker:
 
     def _refuse_root_member_files(self, pkg: Package,
                                   archive_path: Path) -> bool:
-        """Root-member gate: a sealed archive must hold no regular file with
-        no directory part, other than ./.PKGINFO, its own metadata member.
+        """Root-member gate: a sealed archive must hold no member that pkm's
+        extract lands at the filesystem root as a file, other than
+        ./.PKGINFO, its own metadata member.
 
         Extracted on an installed system such a member lands at the
         filesystem root, outside every directory a package owns, and pkm's
@@ -308,21 +309,48 @@ class PackageTracker:
         builder deploys rooted at /, so the archive carried a second copy at
         /<name> beside the one its install step put in place.
 
+        Each member is read as the extract reads it. Its path is the one
+        pkm/installer.py _member_target_path gives (leading slashes dropped,
+        `.` and `..` segments and repeated slashes resolved), so ././x,
+        usr/../x and x/. all land at /x. A member of one of tarfile's
+        regular types (regular, old regular, contiguous, sparse) lands there
+        as a file. A hard link lands as what it names among the members
+        before it, and which member that is can depend on the target: where
+        a top-level directory is a merged-usr link, lib/x and usr/lib/x are
+        one path, so a hard link that names a symbolic link on a bare root
+        can name a regular file on a merged one (measured 2026-11-18 through
+        _safe_extract_tar). The seal cannot read every target, so a hard link
+        at the root is refused whatever it names. Symbolic links and
+        directories at the top pass (the merged-usr compat links base-files
+        ships are symlinks); a device, a fifo or a type tarfile does not know
+        is refused by the extract's data filter for the whole archive and
+        lands nowhere. The test of this gate runs the extract on each member
+        type and holds the gate to what the extract lands.
+
         Runs at the seal point shared by both archive flows (pkg_archive and
         pkg_archive_from_files), reading the sealed archive itself, so what
         is refused is exactly what would ship. A refused archive is renamed
         to <archive>.failed so nothing later finds it under its real name.
-        Symlinks and directories at the top are not regular files and pass
-        (the merged-usr compat links base-files ships are symlinks).
         """
         stray = []
         try:
+            from pkm.installer import _climbs_out, _member_target_path
+        except ImportError as e:
+            self.logger.error(
+                f"{pkg.name}-{pkg.version}: the root-member gate cannot read "
+                f"{archive_path} as pkm's extract lands it: {e}")
+            return False
+        try:
             with tarfile.open(archive_path, "r:gz") as tf:
                 for m in tf.getmembers():
-                    n = m.name[2:] if m.name.startswith("./") else m.name
-                    n = n.strip("/")
-                    if n and "/" not in n and m.isreg() and n != ".PKGINFO":
-                        stray.append(n)
+                    rel = _member_target_path(m.name, {})
+                    if (rel in (".", ".PKGINFO") or "/" in rel
+                            or _climbs_out(rel)):
+                        continue
+                    if m.isreg():
+                        stray.append(f"/{rel}")
+                    elif m.islnk():
+                        stray.append(f"/{rel} (a hard link to {m.linkname})")
         except (tarfile.TarError, OSError) as e:
             self.logger.error(
                 f"{pkg.name}-{pkg.version}: cannot read sealed archive "
@@ -332,9 +360,10 @@ class PackageTracker:
             return True
         self.logger.error(
             f"root-member gate: {pkg.name}-{pkg.version} archive holds "
-            f"{', '.join('/' + n for n in sorted(stray))} at the archive root "
-            f"— a regular file with no directory part lands at / on every "
-            f"install and pkm never removes it; install it at its own path")
+            f"{', '.join(sorted(stray))} at the archive root "
+            f"— a regular file or a hard link with no directory part lands "
+            f"at / on every install and pkm never removes it; install it at "
+            f"its own path")
         try:
             archive_path.rename(archive_path.with_suffix(
                 archive_path.suffix + ".failed"))
