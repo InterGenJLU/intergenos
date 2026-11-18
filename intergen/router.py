@@ -5372,8 +5372,11 @@ def _without_a_shell(what: str) -> str:
 def _pattern_words_sentence(words: "tuple[str, ...]") -> str:
     """What the person is told about ``words``, the pattern words of a
     command run without a shell (semantic.unexpanded_pattern_words): that
-    they are not expanded, and how to say either thing they may mean."""
-    shown = ", ".join(f"`{word}`" for word in words)
+    they are not expanded, and how to say either thing they may mean. Two
+    words read "`a` and `b`", more "`a`, `b` and `c`"."""
+    quoted = [f"`{word}`" for word in words]
+    shown = ("".join(quoted) if len(quoted) < 2
+             else ", ".join(quoted[:-1]) + " and " + quoted[-1])
     verb = "is" if len(words) == 1 else "are"
     pronoun = "it matches" if len(words) == 1 else "they match"
     return (_without_a_shell(f"{shown} {verb} not expanded") + ". To act on the "

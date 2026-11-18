@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import re
+import shlex
 import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple
@@ -339,10 +340,18 @@ _URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
 _ADDRESS = re.compile(r"\[(?=(?:[^\]]*:){2})[0-9A-Fa-f:.]+(?:%[0-9A-Za-z._~-]+)?\]")
 
 
+# The blanks a command's words are split at: the run tool's own (its
+# shlex.split, posix), so a word the tool hands a program whole is one word
+# here too, a Unicode blank inside it among them. Read from shlex, so the
+# reader and the tool cannot hold two rules.
+_SHELL_BLANKS = frozenset(shlex.shlex(posix=True).whitespace)
+
+
 def _shell_words(command: str) -> "list[tuple[str, str, bool]]":
-    """The words of ``command`` as a shell splits them: (as typed, without its
-    quotes and backslashes, whether it holds * ? or [ outside quotes and not
-    right after a backslash)."""
+    """The words of ``command`` as the run tool's shlex splits them (at its
+    blanks alone, _SHELL_BLANKS): (as typed, without its quotes and
+    backslashes, whether it holds * ? or [ outside quotes and not right after
+    a backslash)."""
     words: "list[tuple[str, str, bool]]" = []
     chars: "list[str]" = []
     plain: "list[str]" = []
@@ -362,7 +371,7 @@ def _shell_words(command: str) -> "list[tuple[str, str, bool]]":
                 escaped = True
             else:
                 plain.append(char)
-        elif char.isspace():
+        elif char in _SHELL_BLANKS:
             if chars:
                 words.append(("".join(chars), "".join(plain), holds))
             chars, plain, holds = [], [], False
