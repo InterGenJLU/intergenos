@@ -1273,18 +1273,27 @@ def build_appearance_page():
     return wrap_with_background(box, 'appearance-bg')
 
 
-# ── Layout choice (Windows-style taskbar vs GNOME top bar + dock) ──────────
-# Greenlit 2026-06-10 (G3-20): the page AFTER the Theme page. Windows-style is
-# the default (more adoptable for newcomers, per the Zorin/Mint/Plasma prior
-# art). The choice APPLIES live by toggling the layout extensions. The dock's
-# *look* ships as a dconf system db (intergenos-default-settings) so it stays
-# authoritative + updatable; this page only flips which layout extensions are
-# enabled — it does not write per-user dconf overrides.
+# ── Layout choice (GNOME top bar, Windows-style taskbar, top bar + dock) ───
+# Greenlit 2026-06-10 (G3-20): the page AFTER the Theme page. The image ships
+# the stock GNOME layout, the top bar alone (decided; see the 91 gschema
+# override): the taskbar and the dock are opt-in here. The page draws chosen
+# the layout the machine is in, and a choice APPLIES live by toggling the
+# layout extensions. The dock's *look* ships as a dconf system db
+# (intergenos-default-settings) so it stays authoritative + updatable; this
+# page only flips which layout extensions are enabled — it does not write
+# per-user dconf overrides.
 LAYOUT_DTP = 'dash-to-panel@jderose9.github.com'
 LAYOUT_ARCMENU = 'arcmenu@arcmenu.com'
 LAYOUT_DTD = 'dash-to-dock@micxgx.gmail.com'
 
 LAYOUT_CHOICES = [
+    {
+        'id': 'stock',
+        'name': 'GNOME top bar',
+        'description': 'The layout InterGenOS starts with: a top bar with '
+                       'Activities, and your apps in the overview.',
+        'detail': 'Top bar  •  Activities overview',
+    },
     {
         'id': 'windows',
         'name': 'Windows-style taskbar',
@@ -1301,6 +1310,24 @@ LAYOUT_CHOICES = [
     },
 ]
 
+# The layout extensions each layout runs (True) and does not run (False).
+LAYOUT_EXTENSIONS = {
+    'stock': {LAYOUT_DTP: False, LAYOUT_ARCMENU: False, LAYOUT_DTD: False},
+    'windows': {LAYOUT_DTP: True, LAYOUT_ARCMENU: True, LAYOUT_DTD: False},
+    'gnome': {LAYOUT_DTP: False, LAYOUT_ARCMENU: False, LAYOUT_DTD: True},
+}
+
+
+def layout_in_force(enabled):
+    """The id of the layout the machine is in, read from its enabled
+    extensions, or None when they match no layout on the page (a mix made on
+    the Extensions page)."""
+    for choice in LAYOUT_CHOICES:
+        runs = LAYOUT_EXTENSIONS[choice['id']]
+        if all((uuid in enabled) == on for uuid, on in runs.items()):
+            return choice['id']
+    return None
+
 
 def apply_layout(choice_id):
     """Apply a desktop layout live by toggling the layout extensions.
@@ -1309,27 +1336,18 @@ def apply_layout(choice_id):
     load-bearing for the no-overview-flash race — see the 91 gschema override).
     """
     enabled = _enabled_extensions_list()
-
-    def ensure(uuid, on):
+    for uuid, on in LAYOUT_EXTENSIONS[choice_id].items():
         if on and uuid not in enabled:
             enabled.append(uuid)
         elif not on and uuid in enabled:
             enabled.remove(uuid)
-
-    if choice_id == 'windows':
-        ensure(LAYOUT_DTP, True)
-        ensure(LAYOUT_ARCMENU, True)
-        ensure(LAYOUT_DTD, False)
-    else:  # gnome — classic top bar + a persistent dock (dash-to-dock)
-        ensure(LAYOUT_DTP, False)
-        ensure(LAYOUT_ARCMENU, False)
-        ensure(LAYOUT_DTD, True)
-
     set_enabled_extensions(enabled)
 
 
 def build_layout_page():
-    """Layout page (after Appearance): Windows-style taskbar vs GNOME top bar."""
+    """Layout page (after Appearance): the GNOME top bar the image ships, a
+    Windows-style taskbar, or the top bar with a dock, drawn as the machine
+    is."""
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     box.set_margin_top(24)
     box.set_margin_bottom(24)
@@ -1352,10 +1370,21 @@ def build_layout_page():
     box.append(list_box)
 
     preview_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'previews')
-    preview_widgets = []
+    rows = []
     first_check = None
+    in_force = layout_in_force(get_enabled_extensions())
+    # True while the page draws the machine again: a row that becomes chosen
+    # then is the layout already in force, so nothing is applied.
+    redrawing = [False]
 
-    for i, choice in enumerate(LAYOUT_CHOICES):
+    def mark_chosen_preview():
+        for _cid, row_check, row_preview in rows:
+            if row_check.get_active():
+                row_preview.add_css_class('theme-preview-active')
+            else:
+                row_preview.remove_css_class('theme-preview-active')
+
+    for choice in LAYOUT_CHOICES:
         row_frame = Gtk.Frame()
         row_frame.add_css_class('transparent-group')
         row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
@@ -1367,11 +1396,13 @@ def build_layout_page():
         left.set_valign(Gtk.Align.CENTER)
 
         check = Gtk.CheckButton()
-        if i == 0:
-            check.set_active(True)
+        if first_check is None:
             first_check = check
         else:
             check.set_group(first_check)
+        # Chosen only when the machine is in this layout: a machine in none
+        # of them is drawn with no row chosen.
+        check.set_active(choice['id'] == in_force)
         left.append(check)
 
         text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -1407,17 +1438,15 @@ def build_layout_page():
             placeholder.set_halign(Gtk.Align.CENTER)
             placeholder.set_valign(Gtk.Align.CENTER)
             preview.append(placeholder)
-        preview_widgets.append(preview)
+        rows.append((choice['id'], check, preview))
         row_box.append(preview)
 
-        def on_toggled(button, cid=choice['id'], idx=i):
-            if button.get_active():
+        # A choice is applied when the person makes it. The row already
+        # chosen is the layout in force, and choosing it again emits nothing.
+        def on_toggled(button, cid=choice['id']):
+            if button.get_active() and not redrawing[0]:
                 apply_layout(cid)
-                for j, p in enumerate(preview_widgets):
-                    if j == idx:
-                        p.add_css_class('theme-preview-active')
-                    else:
-                        p.remove_css_class('theme-preview-active')
+            mark_chosen_preview()
         check.connect('toggled', on_toggled)
 
         gesture = Gtk.GestureClick()
@@ -1428,8 +1457,21 @@ def build_layout_page():
 
         list_box.append(row_frame)
 
-    if preview_widgets:
-        preview_widgets[0].add_css_class('theme-preview-active')
+    def refresh_from_machine(*_args):
+        # Every page is built when the Welcomer starts, and the Extensions
+        # page after this one changes the same list, so each time this page
+        # is shown it draws the layout the machine is in now.
+        now = layout_in_force(get_enabled_extensions())
+        redrawing[0] = True
+        try:
+            for cid, row_check, _row_preview in rows:
+                row_check.set_active(cid == now)
+        finally:
+            redrawing[0] = False
+        mark_chosen_preview()
+
+    box.connect('map', refresh_from_machine)
+    mark_chosen_preview()
 
     return wrap_with_background(box, 'appearance-bg')
 
@@ -5226,8 +5268,9 @@ class WelcomeApp(Adw.Application):
         appearance = build_appearance_page()
         pages.append(('Appearance', appearance))
 
-        # Page 3: Layout (Windows-style taskbar vs GNOME top bar) — directly
-        # after the Theme page per the G3-20 greenlit design; Windows default.
+        # Page 3: Layout (the GNOME top bar the image ships, a Windows-style
+        # taskbar, or the top bar with a dock) — directly after the Theme page
+        # per the G3-20 greenlit design; drawn as the machine is.
         layout = build_layout_page()
         pages.append(('Layout', layout))
 

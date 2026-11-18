@@ -344,6 +344,30 @@ OUT["after_next"] = after_next
         self.assertEqual(out["drawn"], [DOCK_ROW])
         self.assertEqual(out["writes_while_shown"], [], "showing the page applied a layout")
 
+    def test_shown_again_on_a_mix_of_layouts_it_draws_none_chosen(self):
+        out = _run('''
+SHELL.set_strv("enabled-extensions", enabled() + [w.LAYOUT_DTP, w.LAYOUT_ARCMENU])
+layout = w.build_layout_page()
+extensions = w.build_extensions_page()
+show(layout, "Layout")
+drawn_first = drawn(layout)
+show(extensions, "Extensions")
+switches(extensions)["Dash to Panel"].set_active(False)
+press_next(extensions)
+after_next = enabled()
+WRITES.clear()
+back()
+OUT["drawn_first"] = drawn_first
+OUT["drawn"] = drawn(layout)
+OUT["writes_while_shown"] = WRITES
+OUT["after_next"] = after_next
+''')
+        self.assertEqual(out["drawn_first"], [TASKBAR_ROW])
+        self.assertNotIn(DTP, out["after_next"])
+        self.assertIn(ARCMENU, out["after_next"])
+        self.assertEqual(out["drawn"], [])
+        self.assertEqual(out["writes_while_shown"], [], "showing the page applied a layout")
+
 
 # ---------------------------------------------------------------------------
 # The Extensions page
