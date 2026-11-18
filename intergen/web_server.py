@@ -4502,10 +4502,11 @@ class WebServer:
                 # the model chose, and it is told below in the gate's own
                 # words, as every call that ran nothing is told. A screen's
                 # regeneration's call is handed back through this loop, so it
-                # is asked too. Only a ToolResult is a refusal.
-                ask = getattr(self._router, "model_call_refused", None)
-                held = (self._bound(ctx, ask, item, turn_text)
-                        if callable(ask) else None)
+                # is asked too. Only a ToolResult is a refusal. The gate is
+                # asked directly: a router without it fails the turn closed,
+                # and the call is never dispatched ungated.
+                held = self._bound(ctx, self._router.model_call_refused,
+                                   item, turn_text)
                 if not isinstance(held, ToolResult):
                     held = None
 
