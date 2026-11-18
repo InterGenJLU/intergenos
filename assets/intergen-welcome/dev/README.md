@@ -28,12 +28,17 @@ clicking options previews without touching the live desktop / ~/.bashrc.
 
 ## Rendering without Xvfb — the GTK broadway backend
 GTK ships a display server of its own (`gtk4-broadwayd`) that needs no screen
-and no X. On an InterGenOS machine with no Xvfb this is the headless route:
+and no X. On an InterGenOS machine with no Xvfb this is the headless route.
+The daemon's web side is given a unix socket in a private runtime directory:
+started with `--port` instead, it listens on every interface, and any host that
+reaches the port can watch the page and send it input.
 
-    gtk4-broadwayd --port 8199 :97 &
-    GDK_BACKEND=broadway BROADWAY_DISPLAY=:97 GSK_RENDERER=cairo \
+    rt="$(mktemp -d)"
+    XDG_RUNTIME_DIR="$rt" gtk4-broadwayd --unixsocket "$rt/broadway-http.sock" :97 &
+    XDG_RUNTIME_DIR="$rt" GDK_BACKEND=broadway BROADWAY_DISPLAY=:97 GSK_RENDERER=cairo \
       IGOS_WELCOMER_SCENARIO=nvidia-driver-done \
       python3 assets/intergen-welcome/dev/render_page.py intergen /tmp/out.png
+    kill %1 && rm -rf "$rt"
 
 `IGOS_WELCOMER_SCENARIO` makes the Meet InterGen page describe a chosen
 machine instead of the render host: `nvidia-offer` (open driver, the advisory

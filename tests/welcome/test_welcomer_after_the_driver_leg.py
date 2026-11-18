@@ -85,21 +85,29 @@ class _Broadway:
             raise
 
     def _start(self, exe):
-        for number in range(60, 90):
-            with socket.socket() as s:
-                try:
-                    s.bind(("127.0.0.1", 8080 + number))
-                except OSError:
-                    continue
-            self.display = f":{number}"
-            self.proc = subprocess.Popen(
-                [exe, "--port", str(8080 + number), self.display],
-                env={**os.environ, "XDG_RUNTIME_DIR": self._runtime.name},
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            time.sleep(0.6)
-            if self.proc.poll() is None:
+        # The display's web side is a unix socket inside this run's own
+        # runtime directory. Given a TCP port instead, the daemon listens on
+        # every interface, and any host that reaches the port can watch the
+        # page under test and send it input. The runtime directory is this
+        # run's alone, so no other display can hold the number.
+        self.display = ":60"
+        self.proc = subprocess.Popen(
+            [exe, "--unixsocket",
+             os.path.join(self._runtime.name, "broadway-http.sock"), self.display],
+            env={**os.environ, "XDG_RUNTIME_DIR": self._runtime.name},
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        client_socket = Path(self._runtime.name) / "broadway61.socket"
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and self.proc.poll() is None:
+            if client_socket.is_socket():
                 return self
-        raise unittest.SkipTest("no free display number for gtk4-broadwayd")
+            time.sleep(0.1)
+        if self.proc.poll() is None:
+            self.proc.terminate()
+        output, _ = self.proc.communicate(timeout=5)
+        raise RuntimeError(
+            f"gtk4-broadwayd did not start on {self.display} (status "
+            f"{self.proc.returncode}): {output.decode(errors='replace')}")
 
     def __exit__(self, *exc):
         try:
@@ -165,6 +173,93 @@ class TheDisplayIsCleanedUp(unittest.TestCase):
             process = display.proc
         self.assertIsNotNone(process.poll())
         self.assertFalse(display_socket.exists())
+
+
+def _tcp_listeners(pid):
+    """Every TCP socket in the LISTEN state that process <pid> holds."""
+    inodes = set()
+    fd_dir = f"/proc/{pid}/fd"
+    for fd in os.listdir(fd_dir):
+        try:
+            target = os.readlink(os.path.join(fd_dir, fd))
+        except OSError:
+            continue
+        if target.startswith("socket:["):
+            inodes.add(target[len("socket:["):-1])
+    rows = []
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        with open(table) as fh:
+            next(fh)
+            for line in fh:
+                fields = line.split()
+                if fields[3] == "0A" and fields[9] in inodes:
+                    rows.append(f"{table} {fields[1]}")
+    return rows
+
+
+# The services page with its switch states and its helper stubbed: drawn on
+# the display, it reads nothing of the machine it runs on and runs nothing.
+_SERVICES_PAGE = r'''
+import importlib.util, os, sys
+import gi
+gi.require_version("Gtk", "4.0"); gi.require_version("Adw", "1")
+from gi.repository import Gtk, Adw, Gio, GLib
+spec = importlib.util.spec_from_file_location("w", os.environ["IGOS_WELCOMER_SRC"])
+w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
+w._service_enabled = lambda unit: False
+w._apply_service = lambda key, want_on: w.PrivilegedResult(
+    False, -1, "Nothing was run: this is a test.")
+Adw.init()
+
+
+class A(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id="org.intergenos.test.nolistener",
+                         flags=Gio.ApplicationFlags.NON_UNIQUE)
+
+    def do_activate(self):
+        win = Adw.ApplicationWindow(application=self)
+        win.set_default_size(760, 720)
+        win.set_content(w.build_services_page())
+        win.present()
+        GLib.timeout_add(1500, self.quit)
+
+
+sys.exit(A().run([]))
+'''
+
+
+class TheDisplayOpensNoNetworkListener(unittest.TestCase):
+    """Nothing outside the run can reach the display a page is drawn on.
+
+    Given a TCP port, the display daemon listens on every interface (one
+    LISTEN socket on the IPv6 any address, which takes IPv4 as well), and any
+    host that reaches the port can watch the page under test and send it
+    input. Its web side is a unix socket inside the run's own runtime
+    directory instead. This reads every TCP socket the daemon holds, before a
+    page is drawn on it and after, and fails on any listener; the first case
+    shows the reading finds a listener when there is one.
+    """
+
+    def test_the_reading_finds_a_listener_when_there_is_one(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            s.listen(1)
+            port = s.getsockname()[1]
+            rows = _tcp_listeners(os.getpid())
+            self.assertTrue(any(r.endswith(":%04X" % port) for r in rows), rows)
+        self.assertFalse(any(r.endswith(":%04X" % port) for r in _tcp_listeners(os.getpid())))
+
+    def test_the_display_holds_no_tcp_listener_while_the_page_is_drawn(self):
+        with _Broadway() as bw:
+            self.assertEqual(_tcp_listeners(bw.proc.pid), [],
+                             "the display listens on TCP before any page is drawn")
+            run = subprocess.run([sys.executable, "-c", _SERVICES_PAGE],
+                                 env=bw.env(), capture_output=True, text=True,
+                                 timeout=25)
+            drawn = _tcp_listeners(bw.proc.pid)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(drawn, [], "the display listens on TCP while the page is drawn")
 
 
 # The state the laptop was in: an NVIDIA record, the driver installed, the
