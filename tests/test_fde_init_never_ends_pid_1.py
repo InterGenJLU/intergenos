@@ -156,6 +156,20 @@ SHAPES = (
      "    : > /run/no-such-dir/boot.mark\n"),
     ("eval in a function PID 1 calls", pid1_ends_without_exit, "restore_console() {\n",
      '    eval "$STEP_HOOK"\n'),
+    ("a ${name:?} expansion in a command's word", pid1_ends_without_exit, CHILD,
+     '    : "${failed_step:?no step is named}"\n'),
+    ("a ${name?} expansion in a command's word", pid1_ends_without_exit, CHILD,
+     '    : "${failed_step?no step is named}"\n'),
+    ("a ${name:?} expansion in an assignment", pid1_ends_without_exit, CHILD,
+     "    failed_step=${failed_step:?no step is named}\n"),
+    ("an arithmetic expansion in an assignment", pid1_ends_without_exit, CHILD,
+     "    rc=$((rc / 0))\n"),
+    ("an arithmetic expansion in a test", pid1_ends_without_exit, CHILD,
+     '    [ "$((rc / 0))" -eq 0 ]\n'),
+    ("readonly", pid1_ends_without_exit, CHILD, "    readonly rc\n"),
+    ("command eval", pid1_ends_without_exit, CHILD,
+     "    [ \"$rc\" -eq 0 ] || command eval 'exit 1'\n"),
+    ("command exit", _exits, CHILD, '    [ "$rc" -eq 0 ] || command exit 1\n'),
 )
 
 
@@ -165,3 +179,22 @@ def test_each_shape_a_reader_once_missed_is_found(shape, check, after, written):
     assert text.count(after) == 1, f"the case's anchor is not in the script once: {after!r}"
     assert check(text) == [], "the script itself shows the shape"
     assert check(text.replace(after, after + written)), f"{shape} is not found"
+
+
+NOT_ENDINGS = (
+    # (the shape, the lines written after the child line): busybox sh runs on after each, so none is refused
+    ("a ${name:?} in single quotes", "    echo '${failed_step:?}'\n"),
+    ("a ${name:-word}", '    echo "${failed_step:-none}"\n'),
+    ("a ${name:?} in a command substitution", '    echo "$(: ${failed_step:?})"\n'),
+    ("an arithmetic expansion in a child", "    ( rc=$((rc / 0)) )\n"),
+    ("command -v", "    command -v cryptsetup >/dev/null\n"),
+)
+
+
+@pytest.mark.parametrize("shape, written", NOT_ENDINGS, ids=[s[0] for s in NOT_ENDINGS])
+def test_each_shape_busybox_sh_runs_on_after_is_not_refused(shape, written):
+    text = FDE_INIT.read_text()
+    assert text.count(CHILD) == 1, f"the child line is not in the script once: {CHILD!r}"
+    mutated = text.replace(CHILD, CHILD + written)
+    assert pid1_ends_without_exit(mutated) == [], f"{shape} is refused"
+    assert _exits(mutated) == [], f"{shape} is read as an exit"

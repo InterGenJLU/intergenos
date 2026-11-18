@@ -14,15 +14,23 @@ unlock init's count was "at least five", not tied to its stop lines); and with
 Read again by firing busybox sh, more commands end its script without the
 word exit: a return outside every function, set -u at an unset expansion, an
 eval that carries an exit, and a redirection that fails on a special built-in
-(pid1_ends_without_exit).
+(pid1_ends_without_exit). Read once more: a ${name?} or ${name:?} expansion of
+a name not set, an arithmetic expansion that fails, a name made readonly and
+then assigned or unset, and command eval or command exit end it too, and the
+reader passed them: it dropped assignments from PID 1's commands, so an
+expansion in one was never read, and it took `command` for the command run.
 
 WHAT IT READS. A shell script written with column-0 function definitions, the
 way both inits are. Continuation lines are joined first. A line is read with
 its quoted text and its comment blanked out to the same length, so a word found
 in it is run, not printed, and sits where it sits in the line. A command starts
 a line, or follows one of ; & | ( ) { } && || ;; -- past any leading reserved
-word (if, then, else, elif, while, until, do, !) and variable assignment. A
-command inside ( ) or $( ) runs in a child process, so it is not PID 1's.
+word (if, then, else, elif, while, until, do, !), variable assignment and
+`command`, which runs the word after it (command -v and -V only look a name
+up). The assignments written there are read as a command of their own, its
+word "=", so the expansions in them are read. A ${...} or $((...)) is part of
+the word it sits in, and $((...)) runs in the shell that reads it; a command
+inside ( ) or $( ) runs in a child process, so it is not PID 1's.
 Text inside a here-document is read as lines like any other; neither init has
 one in the code PID 1 itself runs.
 """
@@ -104,10 +112,43 @@ def masked(line):
     return "".join(out)
 
 
+def _close(s, i, opening, closing):
+    """The index just past the bracket that closes the one opened at s[i],
+    nested ones counted; the line's end when none closes it."""
+    depth = 0
+    for j in range(i, len(s)):
+        if s[j] == opening:
+            depth += 1
+        elif s[j] == closing:
+            depth -= 1
+            if depth == 0:
+                return j + 1
+    return len(s)
+
+
+def _as_words(m):
+    """The masked line with each ${...} and $((...)) made one run of x's, the
+    same length: the expansion stays in the word it sits in, its braces and
+    parentheses no operator."""
+    out, i = [], 0
+    while i < len(m):
+        if m.startswith("${", i):
+            j = _close(m, i + 1, "{", "}")
+        elif m.startswith("$((", i):
+            j = _close(m, i + 1, "(", ")")
+        else:
+            out.append(m[i])
+            i += 1
+            continue
+        out.append("x" * (j - i))
+        i = j
+    return "".join(out)
+
+
 def _segments(line):
     """The masked line and its commands' spans: [(depth, start, end)], depth
     being how many ( or $( the span sits inside."""
-    m = masked(line)
+    m = _as_words(masked(line))
     m = re.sub(r"[<>]&", "  ", m)  # 2>&1 is a redirection, not an operator
     m = _DEFINITION.sub(lambda d: " " * len(d.group(0)), m)  # name() defines
     spans, depth, pos = [], 0, 0
@@ -123,28 +164,44 @@ def _segments(line):
 
 
 def _command(m, start, end):
-    """(word, offset) of the command run in a span of the masked line, or
-    None: the first word past reserved words and variable assignments."""
-    for w in re.finditer(r"\S+", m[start:end]):
-        word = w.group(0)
-        if word in _LEADING or _ASSIGNMENT.match(word):
-            continue
-        return word, start + w.start()
-    return None
+    """[(word, offset)] of what a span of the masked line runs: its assignments
+    as the word "=" at the first of them, then the command, the first word past
+    reserved words, assignments and a leading `command` that runs the word
+    after it."""
+    words = list(re.finditer(r"\S+", m[start:end]))
+    found, k = [], 0
+    while k < len(words):
+        word = words[k].group(0)
+        if word in _LEADING:
+            k += 1
+        elif _ASSIGNMENT.match(word):
+            if not any(w == "=" for w, _ in found):
+                found.append(("=", start + words[k].start()))
+            k += 1
+        else:
+            break
+    if k < len(words) and words[k].group(0) == "command":
+        after = [w.group(0) for w in words[k + 1:]]
+        if after and after[0] not in ("-v", "-V"):
+            k += 1
+            while k < len(words) and words[k].group(0) == "-p":
+                k += 1
+    if k < len(words):
+        found.append((words[k].group(0), start + words[k].start()))
+    return found
 
 
 def _walk(lines, depth=None):
     """(word, call text) of every command in the lines, the call text running
-    from the word to the end of its command, quotes and all; with depth=0,
-    only the commands outside every ( ) and $( )."""
+    from the word to the end of its command, quotes and all (an assignment's
+    word is "="); with depth=0, only the commands outside every ( ) and $( )."""
     for line in joined("\n".join(lines)).splitlines():
         m, spans = _segments(line)
         for d, start, end in spans:
             if depth is not None and d != depth:
                 continue
-            c = _command(m, start, end)
-            if c:
-                yield c[0], line[c[1]:end].strip()
+            for word, offset in _command(m, start, end):
+                yield word, line[offset:end].strip()
 
 
 def commands(text, word):
@@ -201,13 +258,57 @@ SPECIAL_BUILTINS = frozenset({"break", ":", "continue", ".", "eval", "exec", "ex
                               "trap", "unset"})
 
 
+# A parameter expansion that ends the script when the name is not set (with
+# the colon, also when it is empty): ${name?word} and ${name:?word}.
+PARAM_ERROR = re.compile(r"\$\{(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-]):?\?")
+
+
+def expanded(call):
+    """The call text as the shell that runs it expands it, the same length:
+    single-quoted text, escaped characters and the comment blanked to spaces,
+    double-quoted text kept (the shell expands $ inside it), and each command
+    substitution, $( ) or ` `, blanked too, since it runs in a child."""
+    out, i, n, quoted = [], 0, len(call), False
+    while i < n:
+        c = call[i]
+        j = None
+        if c == "\\":
+            j = min(n, i + 2)
+        elif c == "'" and not quoted:
+            j = call.find("'", i + 1)
+            j = n if j < 0 else j + 1
+        elif c == "#" and not quoted and (i == 0 or call[i - 1] in " \t;&|()"):
+            j = n
+        elif c == "`":
+            j = call.find("`", i + 1)
+            j = n if j < 0 else j + 1
+        elif call.startswith("$(", i) and not call.startswith("$((", i):
+            j = _close(call, i + 1, "(", ")")
+        if j is not None:
+            out.append(" " * (j - i))
+            i = j
+            continue
+        if c == '"':
+            quoted = not quoted
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def pid1_ends_without_exit(text):
     """(where, call text, why) of every command PID 1's own process runs that
     can end busybox sh's script, and so PID 1, without the word exit: a return
     outside every function; set -u or -o nounset, at the first unset
     expansion; eval and trap, whose text runs as commands this reader does not
     read (eval 'exit 3' ends the script); . and source, which run another
-    file's commands in PID 1; and a redirection on a special built-in."""
+    file's commands in PID 1; a redirection on a special built-in; readonly,
+    after which an assignment or unset of the name ends the script; and a
+    ${name?} or ${name:?} expansion or an arithmetic expansion, in a command or
+    in an assignment, which ends it when the name is not set or the arithmetic
+    fails (a division by zero, a word that is not a number). Read through
+    `command`, a command is refused as it would be without it, though busybox
+    sh runs on after `command :` whose redirection fails: the reader refuses
+    more than busybox ends, never less."""
     found = []
     for where, word, call in pid1_commands(text):
         if word == "return" and where == "the top level":
@@ -221,6 +322,15 @@ def pid1_ends_without_exit(text):
         if word in SPECIAL_BUILTINS and re.search(r"[<>]", masked(call)[len(word):]):
             found.append((where, call,
                           "a redirection on a special built-in that fails ends the script"))
+        if word == "readonly":
+            found.append((where, call,
+                          "readonly makes a later assignment or unset of the name end the script"))
+        own = expanded(call)
+        if PARAM_ERROR.search(own):
+            found.append((where, call,
+                          "a ${name?} or ${name:?} expansion ends the script when the name is not set"))
+        if "$((" in own:
+            found.append((where, call, "an arithmetic expansion that fails ends the script"))
     return found
 
 
