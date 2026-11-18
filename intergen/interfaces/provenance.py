@@ -134,6 +134,13 @@ class DispatchDecision:
     read-only call that reached the modal was described to the user as
     changing the system. None means "not classified"; every consumer treats
     that as the most severe case, never as safe.
+
+    held_before_run is True only on the card the registry shows for a call it
+    holds BEFORE the call runs (ToolRegistry.execute's review decision). The
+    card an ingress scan shows after a call ran is built from the same
+    decision, whose action a held call keeps, so the action cannot tell the
+    two apart; a note that belongs on the card of a run not yet made reads
+    this field, and every decision built anywhere else leaves it False.
     """
     action: str
     effective_provenance: "Provenance"
@@ -141,6 +148,7 @@ class DispatchDecision:
     reason: str = ""
     trust_state_consulted: bool = False  # True if ConversationTrustState had a prior decision
     risk_tier: "ToolRiskTier | None" = None
+    held_before_run: bool = False
 
 
 @dataclass

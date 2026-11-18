@@ -5395,12 +5395,17 @@ def _run_command_pattern_words(call: "ToolCall") -> "tuple[str, ...]":
 def pattern_note_on_decision(call: "ToolCall", decision):
     """``decision`` with _pattern_words_sentence joined to its reason, which
     the card shows the person before consent, when ``call`` is a run whose
-    command holds a pattern word; the decision as it was for every other
-    call, and when its reason already holds the sentence (a surface that
-    joins it and a callback that joins it again say it once)."""
+    command holds a pattern word and ``decision`` is the card of a run held
+    before it runs (held_before_run, which the registry sets on that card
+    alone); the decision as it was for every other call and every other card,
+    the one an ingress scan shows after a call ran among them, and when its
+    reason already holds the sentence (a surface that joins it and a callback
+    that joins it again say it once)."""
     words = _run_command_pattern_words(call)
     reason = getattr(decision, "reason", None)
-    if not words or not dataclasses.is_dataclass(decision) or not isinstance(reason, str):
+    if (not words or not dataclasses.is_dataclass(decision)
+            or not isinstance(reason, str)
+            or getattr(decision, "held_before_run", False) is not True):
         return decision
     sentence = _pattern_words_sentence(words)
     if sentence in reason:

@@ -55,6 +55,9 @@ READER = (("ls *.txt", ("*.txt",)),
 @dataclasses.dataclass
 class _Decision:
     reason: str
+    # The registry's card of a call it holds before the call runs carries
+    # this (DispatchDecision.held_before_run); the note joins that card alone.
+    held_before_run: bool = True
 
 
 def _call(command, call_id="model-1"):

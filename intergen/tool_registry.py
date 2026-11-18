@@ -2402,9 +2402,12 @@ class ToolRegistry:
             # sign-off on the same call, the human sees a single prompt listing
             # both reasons, one allow/deny; default-deny is preserved by the
             # modal. The decision the audit records is the gate's own.
+            # held_before_run marks this card as the one shown before the call
+            # runs; the ingress-flag card below, shown after a call ran, is
+            # built from the gate's own decision and leaves it False.
             review_decision = replace(decision, reason=_held_reason(
                 decision, tool_name, privileged=privileged, held_in_person=held_in_person,
-                egress_flag_reason=egress_flag_reason))
+                egress_flag_reason=egress_flag_reason), held_before_run=True)
             if review_callback is None:
                 # Per RFC §7.2: no review UI implies implicit refusal rather
                 # than silent execute. The gate's job is intent verification;
