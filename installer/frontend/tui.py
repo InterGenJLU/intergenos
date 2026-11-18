@@ -39,6 +39,8 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from installer.backend import (bootloader, config, disks, hooks, mok, packages,
                                sshkeys, users)
 from installer.frontend import netprobe
+from installer.frontend.install_warnings import (completion_title, count_phrase,
+                                                 headed_groups)
 
 
 YAML_PATH = "/var/lib/forge/install.yaml"
@@ -1228,6 +1230,16 @@ def _build_verify_config_if_present():
     )
 
 
+def _report_warnings(warnings):
+    """Every warning the install recorded, in the backend's own words, the
+    security-relevant group first: the grouping the graphical Done page uses
+    (installer/frontend/install_warnings.py)."""
+    for heading, group in headed_groups(warnings):
+        _reporter.note(heading)
+        for warning in group:
+            _reporter.warning(warning)
+
+
 def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run):
     """Read yaml + interactive answers, run the install non-interactively.
 
@@ -1315,12 +1327,25 @@ def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run):
     )
 
     _reporter.info("")
+    # Every warning the install recorded is listed under the summary's title,
+    # on every way the run ends; several are written nowhere else.
+    warnings = list(result.warnings or [])
     if dry_run and result.dry_run_complete:
-        _reporter.ok("Dry run complete: the disk phase's destructive commands were "
-                     "logged and nothing was run; no later phase is previewed")
+        dry = ("Dry run complete: the disk phase's destructive commands were "
+               "logged and nothing was run; no later phase is previewed")
+        if warnings:
+            _reporter.warning(f"{dry} ({count_phrase(len(warnings))}):")
+            _report_warnings(warnings)
+        else:
+            _reporter.ok(dry)
         return 0
     if result.success:
-        _reporter.ok("Install complete.")
+        if warnings:
+            # Never a plain success beside a warning.
+            _reporter.warning(f"{completion_title(len(warnings))}:")
+            _report_warnings(warnings)
+        else:
+            _reporter.ok("Install complete.")
         if result.luks_recovery_key:
             # The one and only time this is shown. It is not in the install
             # record and not on the disk, so a person who does not write it
@@ -1387,12 +1412,14 @@ def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run):
         )
         _reporter.detail(str(result.error_message))
         _reporter.detail("No changes were made to the target disk.")
+        _report_warnings(warnings)
         return 1
 
     _reporter.error(
         f"Install failed at phase {result.phase_completed or '<pre-validation>'}."
     )
     _reporter.detail(str(result.error_message))
+    _report_warnings(warnings)
     return 1
 
 
