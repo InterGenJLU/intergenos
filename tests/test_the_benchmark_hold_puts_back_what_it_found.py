@@ -11,16 +11,18 @@ the unit turned an assistant the person had switched off back on, now and at
 every later login, and started one that was not running at all.
 
 The hold now reads ``is-enabled`` and ``is-active`` before it masks. It lifts
-the mask only when it read the unit enabled or disabled, so an OFF (masked)
-stays off and a restore that has nothing read leaves the hold in place, and it
-starts the unit only when it read it active.
+its mask unless it read the unit masked (an OFF stays off) or read nothing (a
+restore run without the readings leaves the hold in place), and it starts the
+unit only when it read it active. A runtime mask (``masked-runtime``) is not an
+OFF: the restore lifts the hold's own mask and the runtime one stays.
 
 The document's own fenced block is run under bash with PATH set to a directory
 that holds only two stand-ins: ``systemctl`` and ``nvidia-smi``. The
 ``systemctl`` stand-in keeps one unit's state for the verbs the block uses, as
 systemd does: a mask leaves the enablement in place and an unmask brings it
-back, ``is-enabled`` reads masked over either, and a masked unit refuses a
-start. Any other verb, option or unit exits 99, so a new command in the block
+back, an unmask lifts the persistent mask and leaves a runtime one,
+``is-enabled`` reads masked over masked-runtime over either, and a masked unit
+refuses a start. Any other verb, option or unit exits 99, so a new command in the block
 fails here until the stand-in models it. The ``nvidia-smi`` stand-in records
 the unit's state when the block reads the GPU, inside the hold. The stand-in's
 unit-file answers are compared with systemd's own install logic, run offline
@@ -83,7 +85,12 @@ def run(s, args):
     if now and verb != "mask":
         return unmodelled(argv)
     if verb == "is-enabled":
-        word = "masked" if s["masked"] else ("enabled" if s["enabled"] else "disabled")
+        if s["masked"]:
+            word = "masked"
+        elif s["runtime_masked"]:
+            word = "masked-runtime"
+        else:
+            word = "enabled" if s["enabled"] else "disabled"
         print(word)
         return 0 if word == "enabled" else 1
     if verb == "is-active":
@@ -98,7 +105,7 @@ def run(s, args):
         s["masked"] = False
         return 0
     if verb == "start":
-        if s["masked"]:
+        if s["masked"] or s["runtime_masked"]:
             print("Failed to start intergen.service: Unit intergen.service is masked.",
                   file=sys.stderr)
             return 1
@@ -155,7 +162,7 @@ def _hold():
 class _Scratch:
     """A directory with the two stand-ins and the unit's state."""
 
-    def __init__(self, tmp, *, enabled, masked, active):
+    def __init__(self, tmp, *, enabled, masked, active, runtime_masked=False):
         self.tmp = Path(tmp)
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
@@ -165,6 +172,7 @@ class _Scratch:
             path.chmod(0o755)
         self.state = self.tmp / "state.json"
         self.state.write_text(json.dumps({"enabled": enabled, "masked": masked, "active": active,
+                                          "runtime_masked": runtime_masked,
                                           "calls": [], "gpu_reads": []}), encoding="utf-8")
         self.env = {"PATH": str(self.bin), "HOME": str(self.tmp), "LC_ALL": "C",
                     "HOLD_STANDIN_STATE": str(self.state)}
@@ -189,11 +197,12 @@ class TheBenchmarkHoldPutsBackWhatItFound(unittest.TestCase):
         block = _hold()
         self.assertIn(BENCHMARKS, [line.strip() for line in block])
 
-    def held(self, *, enabled, masked, active):
+    def held(self, *, enabled, masked, active, runtime_masked=False):
         """The person runs the document's block in one terminal from this state:
         the state it ends in and what the GPU read saw."""
         with tempfile.TemporaryDirectory() as tmp:
-            scratch = _Scratch(tmp, enabled=enabled, masked=masked, active=active)
+            scratch = _Scratch(tmp, enabled=enabled, masked=masked, active=active,
+                               runtime_masked=runtime_masked)
             r = scratch.bash(_hold(), "hold.sh")
             s = scratch.read()
         self.assertEqual((r.returncode, r.stderr), (0, ""), r.stdout)
@@ -201,9 +210,10 @@ class TheBenchmarkHoldPutsBackWhatItFound(unittest.TestCase):
         read = s["gpu_reads"][0]
         self.assertEqual((read["masked"], read["active"]), (True, False),
                          "the GPU is read while the unit is masked and stopped")
-        return {k: s[k] for k in ("enabled", "masked", "active")}
+        return {k: s[k] for k in ("enabled", "masked", "active", "runtime_masked")}
 
     def assertPutBack(self, **before):
+        before.setdefault("runtime_masked", False)
         self.assertEqual(self.held(**before), before)
 
     def test_an_assistant_turned_off_stays_off(self):
@@ -223,6 +233,11 @@ class TheBenchmarkHoldPutsBackWhatItFound(unittest.TestCase):
 
     def test_an_assistant_running_for_the_session_comes_back_as_it_was(self):
         self.assertPutBack(enabled=False, masked=False, active=True)
+
+    def test_a_runtime_mask_stays_a_runtime_mask(self):
+        """A mask the person made with --runtime ends at the next boot; the
+        restore must not leave the hold's persistent mask behind it."""
+        self.assertPutBack(enabled=True, masked=False, runtime_masked=True, active=False)
 
     def test_a_restore_with_nothing_read_leaves_the_hold_in_place(self):
         """The last lines run in a terminal where the first two never ran: the
@@ -267,12 +282,14 @@ class TheSystemctlStandInAnswers(unittest.TestCase):
     @unittest.skipUnless(os.access(SYSTEMCTL, os.X_OK) and os.path.exists(DEFAULT_TARGET),
                          "systemd's systemctl and default.target are needed for the comparison")
     def test_its_unit_file_answers_are_systemds(self):
-        """mask, unmask and is-enabled from an enabled and from a disabled unit,
-        against systemctl's own install logic (offline: --global --root of a
-        scratch root holding the shipped unit file)."""
+        """mask, unmask and is-enabled from an enabled unit, a disabled one and
+        an enabled one under a runtime mask, against systemctl's own install
+        logic (offline: --global --root of a scratch root holding the shipped
+        unit file)."""
         steps = (("is-enabled",), ("mask",), ("is-enabled",), ("unmask",), ("is-enabled",))
-        for enabled in (True, False):
-            with self.subTest(enabled=enabled), tempfile.TemporaryDirectory() as tmp:
+        for enabled, runtime in ((True, False), (False, False), (True, True)):
+            with self.subTest(enabled=enabled, runtime_mask=runtime), \
+                    tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp, "root")
                 lib = root / "usr/lib/systemd/user"
                 lib.mkdir(parents=True)
@@ -280,15 +297,18 @@ class TheSystemctlStandInAnswers(unittest.TestCase):
                 (lib / "default.target").write_bytes(Path(DEFAULT_TARGET).read_bytes())
                 env = {"PATH": "/usr/bin:/bin", "HOME": tmp, "LC_ALL": "C"}
 
-                def real(verb):
-                    r = subprocess.run([SYSTEMCTL, "--global", f"--root={root}", verb,
+                def real(verb, *options):
+                    r = subprocess.run([SYSTEMCTL, "--global", f"--root={root}", verb, *options,
                                         "intergen.service"], env=env, capture_output=True,
                                        text=True, timeout=60)
                     return (r.stdout.strip() if verb == "is-enabled" else ""), r.returncode
 
                 if enabled:
                     self.assertEqual(real("enable")[1], 0)
-                sc = _Scratch(_mkdir(tmp, "standin"), enabled=enabled, masked=False, active=False)
+                if runtime:
+                    self.assertEqual(real("mask", "--runtime")[1], 0)
+                sc = _Scratch(_mkdir(tmp, "standin"), enabled=enabled, masked=False, active=False,
+                              runtime_masked=runtime)
 
                 def standin(verb):
                     r = sc.systemctl("--user", verb, "intergen.service")

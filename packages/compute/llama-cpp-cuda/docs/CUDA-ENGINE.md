@@ -62,7 +62,7 @@ Two things will mislead you if you skip them:
   systemctl --user mask --now intergen.service
   nvidia-smi --query-gpu=memory.used,memory.free --format=csv   # confirm it is free
   # ... run both benchmarks ...
-  if [ "$enabled" = enabled ] || [ "$enabled" = disabled ]; then
+  if [ -n "$enabled" ] && [ "$enabled" != masked ]; then
     systemctl --user unmask intergen.service
   fi
   if [ "$active" = active ]; then
