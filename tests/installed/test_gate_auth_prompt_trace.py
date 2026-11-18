@@ -18,6 +18,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import gi
+
+gi.require_version("GLib", "2.0")
+from gi.repository import GLib  # noqa: E402
+
 
 MESSAGE_ID = "cd6ef3aef777463a86bfb73360865d5d"
 RESOURCE_PATH = "/org/gnome/shell/ui/components/polkitAgent.js"
@@ -108,6 +113,13 @@ def _assert_contract(source: str) -> None:
         "function logAuthPromptLifecycle(actionId, sequence, event, outcome)")
     assert "GLib.log_structured('GNOME Shell', " in helper
     assert "GLib.LogLevelFlags.LEVEL_MESSAGE" in helper
+    # The level is resolved, not only read: GJS reads a name that is not a
+    # member of GLib.LogLevelFlags as undefined and passes it as 0, so a test
+    # that compares the name as text certifies a wrong one written twice.
+    levels = set(re.findall(r"GLib\.LogLevelFlags\.(\w+)", helper))
+    missing = sorted(name for name in levels if not hasattr(GLib.LogLevelFlags, name))
+    assert not missing, f"not members of GLib.LogLevelFlags: {missing}"
+    assert levels == {"LEVEL_MESSAGE"}, f"the trace helper logs at {sorted(levels)}"
 
     object_match = re.search(
         r"GLib\.log_structured\('GNOME Shell',\s*"
