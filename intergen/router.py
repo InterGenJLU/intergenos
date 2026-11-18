@@ -597,9 +597,10 @@ def _valid_external_ip(value: str | None, *, v6: bool) -> str | None:
 # package and pops a consent gate for an empty install (the F2 mis-route, .241
 # 2026-06-29). The explain prior already gated us here; this maps the verb+target
 # to the canonical command and offers it (explain-first-then-offer, normal safety
-# gate on accept). pkm verbs confirmed: install / remove / upgrade.
+# gate on accept). pkm verbs confirmed: install / remove / upgrade, and reinstall,
+# which is taught and never offered.
 _PKG_ACTION_TEACH_RE = re.compile(
-    r"\b(install|add|get|remove|uninstall|delete|update|upgrade)\s+"
+    r"\b(reinstall|install|add|get|remove|uninstall|delete|update|upgrade)\s+"
     r"(?:the\s+|a\s+|an\s+)?(?:package\s+|app\s+|application\s+|program\s+)?"
     r"([a-z0-9][\w.+-]*)",
     re.IGNORECASE,
@@ -644,6 +645,9 @@ _PKG_VERB_TO_PKM = {
     "remove": ("remove", "remove"), "uninstall": ("remove", "remove"),
     "delete": ("remove", "remove"),
     "update": ("upgrade", "update"), "upgrade": ("upgrade", "update"),
+    # pkm's own subcommand, which the package tool has no act for: it is
+    # taught, never staged (ConversationRouter._try_explain).
+    "reinstall": ("reinstall", "reinstall"),
 }
 
 
@@ -10774,9 +10778,28 @@ class ConversationRouter(RouterInterface):
         strong = not (prior and not orientation)
         parts = (_request_fit_parts(normalized) if prior and not orientation else None)
         operations = parts[1] if parts is not None else []
+        # A package question ("how do I delete chrome?", "how do I reinstall
+        # steam?") is read by the teach parser's own spelling: a package verb
+        # and the name that closes its object. The index is not asked here,
+        # so acceptance does no I/O and a name the corpus knows but the index
+        # does not ("vlc") is still read. A page answers it only if it names
+        # that package or its answer teaches pkm's action of the verb's class;
+        # a page of another subject that shares the operation's word (remove
+        # on the coreutils page, reinstall on the installer's) does not.
+        package = (_package_action_teach(normalized, lambda _name: True)
+                   if prior and not orientation else None)
 
         def covers_operation(candidate):
             words = _request_fit_words(candidate.answer + " " + " ".join(candidate.triggers))
+            if package is not None:
+                taught = set(re.findall(
+                    r"\bpkm\s+(?:--?\w[\w-]*\s+)*(install|remove|uninstall|update|upgrade|reinstall)\b",
+                    candidate.answer))
+                action = package[0].split()[1]
+                same = {"remove": {"remove", "uninstall"},
+                        "upgrade": {"update", "upgrade"}}.get(action, {action})
+                if not (_request_fit_words(package[1]) <= words or taught & same):
+                    return False
             for names in operations:
                 # A lone procedure verb may be an ordinary alias of an
                 # existing operation group (use/run, configure/change).
@@ -10845,13 +10868,23 @@ class ConversationRouter(RouterInterface):
                              if typed is not None else None)
                 line = (self._taught_package_line(teach[0])
                         if teach is not None else "")
+                # pkm reinstalls a package itself (pkm reinstall fetches and
+                # verifies the replacement before it removes the installed
+                # copy), and the package tool has no reinstall act: pkm's own
+                # line is taught as root runs it, and nothing is staged.
+                reinstall = teach is not None and teach[0].split()[1] == "reinstall"
+                if reinstall:
+                    from intergen.tools.manage_packages import PKM_VENDOR_PATH
+                    line = f"sudo {PKM_VENDOR_PATH} reinstall {teach[1]}"
                 if line:
                     command, app, human_verb = teach
                     # the honest-handoff work: arm the offer, OR — if this action was already
                     # declined this conversation — substitute the honest handoff
                     # instead of re-arming it (loop-killer).
                     answer = f"To {human_verb} {app}, run `{line}`."
-                    if offer_action:
+                    if reinstall:
+                        self._stage_single_offer()
+                    elif offer_action:
                         offer = self._stage_action_offer_or_handoff(
                             command, "run_command", user_input)
                         if offer:
