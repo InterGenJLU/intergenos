@@ -32,7 +32,9 @@ from intergen.tools.run_command import RunCommandTool
 class _BlockedTools:
     """Fake registry whose execute() returns a HARD safety block."""
     def get_tool_schemas(self):
-        return [{"name": "run_command"}]
+        # The registry's own shape (ToolRegistry.get_tool_schemas returns
+        # list[ToolSchema]): the router reads each schema's name.
+        return [RunCommandTool().schema]
 
     def execute(self, call, *, ingress_tracker=None, trust_state=None,
                 review_callback=None, origin=None, search_ask=None):
