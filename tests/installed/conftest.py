@@ -58,6 +58,11 @@ ROOT_TIER_MARK = "root_tier"
 # source, and this tier has no business reporting on source.
 _INSTALLED_PREFIXES = ("/usr/lib/", "/usr/lib64/", "/usr/local/lib/")
 
+# The packages a gate imports to measure what is installed. The repository-root
+# conftest imports both from the checkout (pkm.repo before any test runs), so
+# both are taken back off sys.path and out of sys.modules below.
+_CHECKOUT_PACKAGES = ("intergen", "pkm")
+
 
 def pytest_configure(config):
     config.addinivalue_line(
@@ -82,7 +87,9 @@ def _repair_import_path() -> list[str]:
     one: `import intergen` then resolves to the checkout ahead of
     site-packages, and gates written to measure the shipped system measured the
     source instead. That is the exact silent-green this tier exists to end,
-    sitting inside the instrument.
+    sitting inside the instrument. pkm is repaired the same way: the
+    repository-root conftest imports pkm.repo from the checkout before any
+    test runs, so a gate that imports pkm read the checkout's package manager.
 
     Repairing the path is not enough on its own and is not trusted on its own —
     :func:`require_installed_intergenos` below ASSERTS the outcome afterwards.
@@ -95,18 +102,21 @@ def _repair_import_path() -> list[str]:
     for entry in list(sys.path):
         if not entry:
             continue
-        try:
-            shadows = (Path(entry) / "intergen" / "__init__.py").is_file()
-        except OSError:
-            shadows = False
-        if shadows and not _looks_installed(str(Path(entry) / "intergen")):
-            sys.path.remove(entry)
-            removed.append(entry)
+        for package in _CHECKOUT_PACKAGES:
+            try:
+                shadows = (Path(entry) / package / "__init__.py").is_file()
+            except OSError:
+                shadows = False
+            if shadows and not _looks_installed(str(Path(entry) / package)):
+                sys.path.remove(entry)
+                removed.append(entry)
+                break
     if removed:
         # Anything already imported from the checkout has to go too, or the
         # repaired path changes nothing for a module that is already resident.
         for name in [m for m in sys.modules
-                     if m == "intergen" or m.startswith("intergen.")]:
+                     if any(m == package or m.startswith(package + ".")
+                            for package in _CHECKOUT_PACKAGES)]:
             del sys.modules[name]
     return removed
 
