@@ -1,4 +1,4 @@
-Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, trace, reverse proxy and web inspector messages' lengths, a backup's file reads, a backup session's paths, afcclient's and a crash report's listed names, a provisioning profile's UUID, and an older backup's file names
+Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, trace, reverse proxy and web inspector messages' lengths, a backup's file reads, a backup session's paths, afcclient's and a crash report's listed names, a provisioning profile's UUID, an older backup's file names, and a one-byte backup error message
 
 - internal_plist_receive_timeout (src/property_list_service.c) read the
   message length the device sends before each property list and
@@ -105,20 +105,26 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
   slash, by the name check of tools/device_path.h, now ends the
   backup, removes nothing, or fails the restore's check of the
   backup before the restore is requested.
+- mb2_handle_receive_files (tools/idevicebackup2.c) asked for the text
+  of a device error message of the code byte alone with a receive of 0
+  bytes, which fails before it sets the count, so the count kept the
+  code byte's 1 and the terminator was stored past the 1-byte message.
+  The count is now 0 before the receive, which runs only when the
+  message holds text.
 ---
  src/afc.c                   |  33 +++++-
  src/lockdown-cu.c           |   2 +-
  src/ostrace.c               |  82 +++++++++++---
- src/property_list_service.c |  12 +++
+ src/property_list_service.c |  12 ++
  src/reverse_proxy.c         |  10 ++
  src/webinspector.c          |  25 ++++-
  tools/afcclient.c           |  10 +-
- tools/device_path.h     |  59 +++++++++++
- tools/idevicebackup.c       |  36 +++++++
- tools/idevicebackup2.c      | 106 +++++++++++++++++--
- tools/idevicecrashreport.c  |  43 ++++++--
+ tools/device_path.h     |  59 ++++++++++
+ tools/idevicebackup.c       |  36 ++++++
+ tools/idevicebackup2.c      | 111 +++++++++++++++++--
+ tools/idevicecrashreport.c  |  43 ++++++-
  tools/ideviceprovision.c    |  21 +++-
- 12 files changed, 402 insertions(+), 37 deletions(-)
+ 12 files changed, 406 insertions(+), 38 deletions(-)
 
 diff --git a/src/afc.c b/src/afc.c
 index c7eed5c..6a79b18 100644
@@ -683,7 +689,7 @@ index 363abad..83b2ae8 100644
  
  					/* if this is the first hunk, remove any existing file */
 diff --git a/tools/idevicebackup2.c b/tools/idevicebackup2.c
-index 12d6083..9e5edeb 100644
+index 12d6083..e8b5456 100644
 --- a/tools/idevicebackup2.c
 +++ b/tools/idevicebackup2.c
 @@ -51,6 +51,8 @@
@@ -778,7 +784,19 @@ index 12d6083..9e5edeb 100644
  		} else {
  			errcode = errno_to_device_error(errno);
  			errdesc = strerror(errno);
-@@ -1165,7 +1195,8 @@ static int mb2_handle_receive_files(mobilebackup2_client_t mobilebackup2, plist_
+@@ -1146,7 +1176,10 @@ static int mb2_handle_receive_files(mobilebackup2_client_t mobilebackup2, plist_
+ 		if (code == CODE_ERROR_REMOTE) {
+ 			/* error message */
+ 			char *msg = (char*)malloc(nlen);
+-			mobilebackup2_receive_raw(mobilebackup2, msg, nlen-1, &r);
++			/* a message of the code byte alone has no text to receive */
++			r = 0;
++			if (nlen > 1)
++				mobilebackup2_receive_raw(mobilebackup2, msg, nlen-1, &r);
+ 			msg[r] = 0;
+ 			/* If sent using CODE_FILE_DATA, end marker will be CODE_ERROR_REMOTE which is not an error! */
+ 			if (last_code != CODE_FILE_DATA) {
+@@ -1165,7 +1198,8 @@ static int mb2_handle_receive_files(mobilebackup2_client_t mobilebackup2, plist_
  		fname = (char*)malloc(nlen-1);
  		mobilebackup2_receive_raw(mobilebackup2, fname, nlen-1, &r);
  		free(fname);
@@ -788,7 +806,7 @@ index 12d6083..9e5edeb 100644
  	}
  
  	/* clean up */
-@@ -1197,6 +1228,19 @@ static void mb2_handle_list_directory(mobilebackup2_client_t mobilebackup2, plis
+@@ -1197,6 +1231,19 @@ static void mb2_handle_list_directory(mobilebackup2_client_t mobilebackup2, plis
  		return;
  	}
  
@@ -808,7 +826,7 @@ index 12d6083..9e5edeb 100644
  	char *path = string_build_path(backup_dir, str, NULL);
  	free(str);
  
-@@ -1256,6 +1300,18 @@ static void mb2_handle_make_directory(mobilebackup2_client_t mobilebackup2, plis
+@@ -1256,6 +1303,18 @@ static void mb2_handle_make_directory(mobilebackup2_client_t mobilebackup2, plis
  	char *errdesc = NULL;
  	plist_get_string_val(dir, &str);
  
@@ -827,7 +845,7 @@ index 12d6083..9e5edeb 100644
  	char *newpath = string_build_path(backup_dir, str, NULL);
  	free(str);
  
-@@ -1752,6 +1808,16 @@ int main(int argc, char *argv[])
+@@ -1752,6 +1811,16 @@ int main(int argc, char *argv[])
  		source_udid = strdup(udid);
  	}
  
@@ -844,7 +862,7 @@ index 12d6083..9e5edeb 100644
  	uint8_t is_encrypted = 0;
  	char *info_path = NULL;
  	if (cmd == CMD_CHANGEPW) {
-@@ -2356,6 +2422,17 @@ checkpoint:
+@@ -2356,6 +2425,17 @@ checkpoint:
  								char *str = NULL;
  								plist_get_string_val(val, &str);
  								if (str) {
@@ -862,7 +880,7 @@ index 12d6083..9e5edeb 100644
  									char *newpath = string_build_path(backup_directory, str, NULL);
  									free(str);
  									char *oldpath = string_build_path(backup_directory, key, NULL);
-@@ -2410,6 +2487,15 @@ checkpoint:
+@@ -2410,6 +2490,15 @@ checkpoint:
  										suppress_warning = 1;
  									}
  								}
@@ -878,7 +896,7 @@ index 12d6083..9e5edeb 100644
  								char *newpath = string_build_path(backup_directory, str, NULL);
  								free(str);
  								int res = 0;
-@@ -2444,7 +2530,13 @@ checkpoint:
+@@ -2444,7 +2533,13 @@ checkpoint:
  						char *dst = NULL;
  						plist_get_string_val(srcpath, &src);
  						plist_get_string_val(dstpath, &dst);
