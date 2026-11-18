@@ -344,6 +344,20 @@ OUT["after_next"] = after_next
         self.assertEqual(out["drawn"], [DOCK_ROW])
         self.assertEqual(out["writes_while_shown"], [], "showing the page applied a layout")
 
+    def test_its_three_rows_scroll_rather_than_clip(self):
+        out = _run('''
+page = w.build_layout_page()
+_name, check = rows(page)[-1]
+anc, scrolls = check, False
+while anc is not None:
+    scrolls = scrolls or isinstance(anc, Gtk.ScrolledWindow)
+    anc = anc.get_parent()
+OUT["rows"] = len(rows(page))
+OUT["scrolls"] = scrolls
+''')
+        self.assertEqual(out["rows"], 3)
+        self.assertTrue(out["scrolls"], "the Layout page's rows are not in a scroller")
+
     def test_shown_again_on_a_mix_of_layouts_it_draws_none_chosen(self):
         out = _run('''
 SHELL.set_strv("enabled-extensions", enabled() + [w.LAYOUT_DTP, w.LAYOUT_ARCMENU])

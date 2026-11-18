@@ -1503,7 +1503,9 @@ def build_layout_page():
     box.connect('map', refresh_from_machine)
     mark_chosen_preview()
 
-    return wrap_with_background(box, 'appearance-bg')
+    # Three rows take most of the window's height, so the page scrolls rather
+    # than clips when its text is drawn larger.
+    return wrap_with_background(box, 'appearance-bg', scroll=True)
 
 
 def build_extensions_page():
