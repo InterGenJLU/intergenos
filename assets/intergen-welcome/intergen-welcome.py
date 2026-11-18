@@ -124,6 +124,19 @@ window.welcome-window {
 .page-title { font-size: 25px; font-weight: 700; color: #ffffff; letter-spacing: -0.01em; margin-bottom: 2px; }
 .page-subtitle { font-size: 14px; color: #7a8ba8; line-height: 1.5; margin-bottom: 8px; }
 
+/* The network notice above the print and discovery switches. Its colours are
+   the theme's own named colours and nothing else, so it follows the person's
+   theme and accent colour in light and dark alike; the text keeps the
+   window's own colour. */
+.services-network-notice {
+    background-color: alpha(@accent_bg_color, 0.18);
+    border: 1px solid alpha(@accent_color, 0.70);
+    border-radius: 12px;
+    padding: 12px 16px;
+}
+.services-network-notice-icon { color: @accent_color; }
+.services-network-notice-text { font-size: 1.0em; line-height: 1.5; }
+
 /* ---- Boxed groups (row containers): card tone + glow border ---- */
 .transparent-group {
     background-color: #0f1525;
@@ -1778,6 +1791,21 @@ def services_page_subtitle(enabled=None):
             f'turned it on during install. ' + tail)
 
 
+# What the print and discovery switches mean on a network, said directly
+# above them in words for someone new to Linux. Each clause is a fact of the
+# helper's verbs: Network Discovery starts the responder that announces this
+# computer's name and answers on udp/5353 on every network the machine joins,
+# and lets this computer look up the devices that announce themselves; with
+# Print Services on as well, printers other machines advertise become print
+# queues here; both stay enabled, on every network and across restarts, until
+# the same switches turn them off.
+SERVICES_NETWORK_NOTICE = (
+    'Print Services and Network Discovery let this computer and the devices '
+    'on your network find each other. Use them only on a network you trust, '
+    'not on public Wi-Fi. They stay on wherever you connect, until you turn '
+    'them off here.')
+
+
 def build_services_page():
     """Enable Services: opt-in privileged toggles (print / discovery / SSH)."""
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -1811,6 +1839,26 @@ def build_services_page():
     advisory.set_halign(Gtk.Align.CENTER)
     advisory.set_margin_top(4)
     box.append(advisory)
+
+    # The network notice, directly above the two switches it is about.
+    notice = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12,
+                     accessible_role=Gtk.AccessibleRole.NOTE)
+    notice.add_css_class('services-network-notice')
+    notice.set_margin_top(8)
+    # The icon only marks the box as a notice; the words carry it, so a
+    # screen reader is not handed an unnamed image.
+    notice_icon = Gtk.Image(icon_name='dialog-information-symbolic',
+                            accessible_role=Gtk.AccessibleRole.PRESENTATION)
+    notice_icon.add_css_class('services-network-notice-icon')
+    notice_icon.set_valign(Gtk.Align.START)
+    notice.append(notice_icon)
+    notice_text = Gtk.Label(label=SERVICES_NETWORK_NOTICE)
+    notice_text.add_css_class('services-network-notice-text')
+    notice_text.set_wrap(True)
+    notice_text.set_xalign(0)
+    notice_text.set_hexpand(True)
+    notice.append(notice_text)
+    box.append(notice)
 
     group = Adw.PreferencesGroup()
     group.set_margin_top(12)
