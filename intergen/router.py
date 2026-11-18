@@ -605,6 +605,24 @@ _PKG_ACTION_TEACH_RE = re.compile(
     r"([a-z0-9][\w.+-]*)",
     re.IGNORECASE,
 )
+# The same act named by its gerund after a frame that takes one: "what's the
+# command for updating steam?" read no package, and a page that shares the
+# word "updating" (rebooting after an update) answered it. Only after these
+# frames, since a gerund elsewhere is often no request for the act ("how do I
+# stop getting notifications?").
+_PKG_ACTION_GERUND_RE = re.compile(
+    r"\b(?:command\s+for|go\s+about|walk\s+me\s+through)\s+"
+    r"(reinstalling|installing|adding|getting|removing|uninstalling|deleting"
+    r"|updating|upgrading)\s+"
+    r"(?:the\s+|a\s+|an\s+)?(?:package\s+|app\s+|application\s+|program\s+)?"
+    r"([a-z0-9][\w.+-]*)",
+    re.IGNORECASE,
+)
+_PKG_GERUND_VERB = {
+    "reinstalling": "reinstall", "installing": "install", "adding": "add",
+    "getting": "get", "removing": "remove", "uninstalling": "uninstall",
+    "deleting": "delete", "updating": "update", "upgrading": "upgrade",
+}
 # A negation ahead of the verb ("not to install", "don't remove", "never
 # update"): the sentence declines the action, so no action is taught. Checked
 # on the text BEFORE the matched verb.
@@ -624,10 +642,14 @@ _PKG_TEACH_STOP = frozenset({
 # or comes off. Anything else means the phrase goes on past the word, so the
 # word is not the package asked for: "at", "time", "less" and "file" are real
 # packages, and "how do I get at my old files?" was offered `pkm install at`.
+# The machine is named by any word a person calls this one by: "how do I
+# update steam on my pc?" read no package, and was told the system is
+# undocumented. Its phrase is the group "machine".
 _PKG_TEACH_CLOSES_RE = re.compile(
     r"\s*(?:$|[?!.,;:-]|(?:and|or|but|then|so|package|app|application|program)\b"
-    r"|(?:on|to|onto|from)\s+(?:this|my|the)\s+"
-    r"(?:machine|computer|system|laptop|box)\s*(?:$|[?!.,;:]|(?:and|or|but|then|so)\b))",
+    r"|(?P<machine>(?:on|to|onto|from)\s+(?:this|my|the)\s+"
+    r"(?:machine|computer|system|laptop|box|pc|desktop|device|distro))"
+    r"\s*(?:$|[?!.,;:]|(?:and|or|but|then|so)\b))",
     re.IGNORECASE,
 )
 # The machine closes the object only where the sentence ends after it: "how do I
@@ -1512,37 +1534,69 @@ def _package_action_teach(normalized: str, resolves: Callable[[str], bool]
     and only when `resolves` finds it in the package index: the word after the verb
     is not always a name ("how do I check install on this machine?" read "on"
     as the package and offered to run `pkm install on`). A full stop after the
-    name ends the sentence; it is not part of the name.
+    name ends the sentence; it is not part of the name. Every verb match is
+    read, in the order they stand (_package_action_reading).
     """
-    m = _PKG_ACTION_TEACH_RE.search(normalized)
-    if m is None:
-        return None
-    # A negated verb teaches nothing: "No, not to install steam — HOW DO I OPEN
-    # A TERMINAL?" is not a request to be taught the install (the assistant
-    # session of 2026-10-19, turn 49, taught "pkm install steam-").
-    if _PKG_ACTION_TEACH_NEGATION_RE.search(normalized[:m.start()]):
-        return None
-    # The target is a NAME; punctuation that ran into it ("steam-", "vlc.") is
-    # the sentence's, not the package's. Where the name ends is where the
-    # closing check reads on from, so a mark stripped here is one the closing
-    # check takes as closing the object.
-    raw = m.group(2).rstrip(".,;:!?-")
-    app = raw.lower()
-    if not app or app in _PKG_TEACH_STOP:
-        return None
-    if not _PKG_TEACH_CLOSES_RE.match(normalized, m.start(2) + len(raw)):
-        return None
-    if (normalized[m.end(1):m.start(2)].lower().split() in (["the"], ["a"], ["an"])
-            and not _PKG_TEACH_KIND_AFTER_RE.match(normalized,
-                                                   m.start(2) + len(raw))):
-        return None
-    mapped = _PKG_VERB_TO_PKM.get(m.group(1).lower())
-    if mapped is None:
-        return None
-    if not resolves(app):
-        return None
-    pkm_verb, human_verb = mapped
-    return (f"pkm {pkm_verb} {app}", app, human_verb)
+    reading = _package_action_reading(normalized, resolves)
+    return reading[:3] if reading is not None else None
+
+
+def _package_action_reading(normalized: str, resolves: Callable[[str], bool]
+                            ) -> "tuple[str, str, str, re.Match] | None":
+    """(pkm_command, app, human_verb, closing) for the first verb match of the
+    query that names a package, read as _package_action_teach describes; the
+    closing is the match of what closes the name's object, the machine's
+    phrase in its group "machine". Each verb match is read, not only the
+    first: "how do I reinstall reinstall steam?" names steam only after its
+    second verb, and its first, which reads "reinstall" as the name, does not
+    close the object."""
+    matches = []
+    for pattern in (_PKG_ACTION_TEACH_RE, _PKG_ACTION_GERUND_RE):
+        pos = 0
+        while (m := pattern.search(normalized, pos)) is not None:
+            matches.append(m)
+            pos = m.start(1) + 1
+    for m in sorted(matches, key=lambda found: found.start(1)):
+        # A negated verb teaches nothing: "No, not to install steam — HOW DO I
+        # OPEN A TERMINAL?" is not a request to be taught the install (the
+        # assistant session of 2026-10-19, turn 49, taught "pkm install steam-").
+        if _PKG_ACTION_TEACH_NEGATION_RE.search(normalized[:m.start()]):
+            continue
+        # The target is a NAME; punctuation that ran into it ("steam-", "vlc.")
+        # is the sentence's, not the package's. Where the name ends is where
+        # the closing check reads on from, so a mark stripped here is one the
+        # closing check takes as closing the object.
+        raw = m.group(2).rstrip(".,;:!?-")
+        app = raw.lower()
+        if not app or app in _PKG_TEACH_STOP:
+            continue
+        closing = _PKG_TEACH_CLOSES_RE.match(normalized, m.start(2) + len(raw))
+        if closing is None:
+            continue
+        if (normalized[m.end(1):m.start(2)].lower().split() in (["the"], ["a"], ["an"])
+                and not _PKG_TEACH_KIND_AFTER_RE.match(normalized,
+                                                       m.start(2) + len(raw))):
+            continue
+        verb = m.group(1).lower()
+        mapped = _PKG_VERB_TO_PKM.get(_PKG_GERUND_VERB.get(verb, verb))
+        if mapped is None or not resolves(app):
+            continue
+        pkm_verb, human_verb = mapped
+        return (f"pkm {pkm_verb} {app}", app, human_verb, closing)
+    return None
+
+
+def _package_act_class(action) -> str:
+    """The pkm subcommand a how-to entry's own action acts with, as
+    _PKG_VERB_TO_PKM names it (install, remove, upgrade or reinstall), or ""
+    for an action that is no package act (a run of lspci, a service's start)."""
+    if action.tool == "manage_packages":
+        verb = str(dict(action.arguments).get("action") or "")
+    else:
+        m = re.search(r"\bpkm\s+(?:--?\w[\w-]*\s+)*(\w+)", action.command or "")
+        verb = m.group(1) if m else ""
+    mapped = _PKG_VERB_TO_PKM.get(verb.lower())
+    return mapped[0] if mapped is not None else ""
 
 
 _PKM_REFRESH_WORDS = (["sync"], ["update"], ["refresh"])
@@ -10796,6 +10850,18 @@ class ConversationRouter(RouterInterface):
         # on the coreutils page, reinstall on the installer's) does not.
         package = (_package_action_teach(normalized, lambda _name: True)
                    if prior and not orientation else None)
+        action = package[0].split()[1] if package is not None else ""
+        if package is not None:
+            # Its verb is its operation, whatever the opening around it: the
+            # request-fit reader read "to" as the operation of "show me how to
+            # reinstall steam", a word every page has. A purpose the reader
+            # found beside it (without prompts) is kept.
+            operations = [{"install": _REQUEST_FIT_OPERATION_WORDS["install"],
+                           "remove": _REQUEST_FIT_OPERATION_WORDS["remove"],
+                           "upgrade": _REQUEST_FIT_OPERATION_WORDS["update"]}.get(
+                               action, (action,))] + [
+                group for group in operations
+                if group == _REQUEST_FIT_OPERATION_WORDS["interaction"]]
 
         def covers_operation(candidate):
             words = _request_fit_words(candidate.answer + " " + " ".join(candidate.triggers))
@@ -10803,10 +10869,15 @@ class ConversationRouter(RouterInterface):
                 taught = set(re.findall(
                     r"\bpkm\s+(?:--?\w[\w-]*\s+)*(install|remove|uninstall|update|upgrade|reinstall)\b",
                     candidate.answer))
-                action = package[0].split()[1]
                 same = {"remove": {"remove", "uninstall"},
                         "upgrade": {"update", "upgrade"}}.get(action, {action})
                 if not (_request_fit_words(package[1]) <= words or taught & same):
+                    return False
+                # A page with an action of its own answers only a verb of that
+                # action's class: steam's install page, which stages pkm
+                # install steam, answered "show me how to reinstall steam".
+                if (candidate.action is not None
+                        and _package_act_class(candidate.action) != action):
                     return False
             for names in operations:
                 # A lone procedure verb may be an ordinary alias of an
@@ -11265,6 +11336,15 @@ class ConversationRouter(RouterInterface):
                 r"|\b(?:in|using|with)\s+(?:python|javascript)\b",
                 user_input, re.IGNORECASE | re.DOTALL):
             return None
+        # A package question's machine ("how do I update vlc on this
+        # computer?") is where the package goes, this one, and not a system
+        # subject: the question is read without it, as it is asked without it,
+        # so it reaches the model rather than a reply that nothing documents it.
+        subject = user_input
+        reading = _package_action_reading(user_input, lambda _name: True)
+        if reading is not None and reading[3].group("machine"):
+            subject = (user_input[:reading[3].start("machine")]
+                       + user_input[reading[3].end("machine"):])
         # Require a system subject. Shared words such as service, package,
         # kernel and installation do not establish one on their own.
         if not re.search(
@@ -11275,7 +11355,7 @@ class ConversationRouter(RouterInterface):
                 r"\b(?:system|linux)\s+(?:packages?|services?|kernel|"
                 r"installation|backups?)\b|"
                 r"\bgnome\s+(?:desktop|extensions?|settings|workspaces?)\b",
-                user_input, re.IGNORECASE):
+                subject, re.IGNORECASE):
             return None
         from intergen.wiki_citations import WIKI_URL_BASE
         return (
