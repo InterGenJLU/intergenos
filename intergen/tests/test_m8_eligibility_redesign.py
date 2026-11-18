@@ -106,7 +106,9 @@ class M8EligibilitySurfaceTests(unittest.TestCase):
         with mock.patch.dict(os.environ,
                              {"INTERGEN_TRACE": "1", "XDG_STATE_HOME": self.state}), \
              mock.patch("intergen.router.analyze_query",
-                        return_value=mock.Mock(needs_decomposition=False)), \
+                        return_value=mock.Mock(needs_decomposition=False,
+                                               is_compound=False,
+                                               sub_queries=[])), \
              mock.patch.object(type(router), "_classify_query_type",
                                return_value="general"), \
              mock.patch.object(type(router), "_try_keyword_match",

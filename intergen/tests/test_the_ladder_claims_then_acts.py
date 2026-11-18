@@ -486,6 +486,8 @@ PHRASINGS = (
     ("can you take a screenshot?", "keyword", "keyword", ["direct_answer"], ""),
     ("can you restart the bluetooth service?", "capability_question", "capability_question",
      ["capability_question"], ""),
+    ("what time is it and how much memory do i have", "decomposed", "decomposed", ["decomposed"], ""),
+    ("who wrote hamlet and what year was linux created", "llm_freeform", "llm_freeform", [], ""),
 )
 
 
@@ -2634,7 +2636,7 @@ def test_the_ip_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
     _the_ip_entry_is_separated()
     steps = router_mod.LADDER_STEPS
     at = steps.index("_claim_ip")
-    assert steps[at - 1:at + 2] == ("_claim_explain", "_claim_ip", "_ladder_decomposed")
+    assert steps[at - 1:at + 2] == ("_claim_explain", "_claim_ip", "_claim_decomposed")
     assert not hasattr(ConversationRouter, "_ladder_ip")
     assert router_mod.LADDER_ACTS.count("ip_answer") == 1
 
@@ -3237,6 +3239,9 @@ def _writers_reached(entry: str, source: "str | None" = None, asked: "set | None
       setattr or delattr on the router, the conversation or the turn, and their dictionary of fields;
       the memory store under any use but a test of its presence: called, read, bound to a name or handed on.
 
+    A line written to the program's log is not counted: the explicit-search entry's reading of its target
+    (the decomposer's analysis_and_record) logs one line where a compound is split.
+
     `source` stands in for the class's own text where a case constructs one, and `asked` collects the readings of
     the table that the reach met."""
     text = inspect.getsource(ConversationRouter) if source is None else source
@@ -3361,6 +3366,7 @@ def test_no_question_asked_as_a_reading_reaches_the_trails_writer_but_through_th
     questions = sorted({ast.unparse(node.args[0]) for name in methods for node in ast.walk(methods[name])
                         if isinstance(node, ast.Call) and own(node.func) and node.func.attr == "_asked_as_a_reading"})
     assert "self._keyword_stage_carries" in questions, questions
+    holding = 0
     for question in questions:
         asked = question.removeprefix("self.")
         assert asked in methods, f"a question asked as a reading is not a method of the router: {question}"
@@ -3369,7 +3375,10 @@ def test_no_question_asked_as_a_reading_reaches_the_trails_writer_but_through_th
             for name in named(queue.pop()) - reached:
                 reached.add(name)
                 queue.append(name)
-        assert [name for name in sorted(reached) if calls_the_writer(name)] == ["_trail_step"], question
+        writing = [name for name in sorted(reached) if calls_the_writer(name)]
+        assert writing in ([], ["_trail_step"]), question          # a question may owe the trail nothing
+        holding += writing == ["_trail_step"]
+    assert holding and "self._compound_has_fastpath_clause" in questions, (holding, questions)
     assert len([name for name in methods if calls_the_writer(name)]) > 3
 
 
@@ -3584,3 +3593,107 @@ def test_the_table_of_readings_holds_what_the_separated_entries_reach_and_nothin
         assert _writers_reached(entry, asked=asked) == [], entry
     assert asked == READINGS_THROUGH_ANOTHER_OBJECT, sorted(asked ^ READINGS_THROUGH_ANOTHER_OBJECT)
     assert not [owner for owner, _method in READINGS_THROUGH_ANOTHER_OBJECT if "_memory" in owner.split(".")]
+
+
+# ------------------------------------------------------------------------------------------- the decomposed entry
+
+DECOMPOSED = "decomposed"
+NOT_SPLIT = "tell me something about rivers"
+HELD_WHOLE = "who wrote hamlet and what year was linux created"
+DECOMPOSE_NOTE = ("trail", ("decompose", "info"))
+COMPOUND_ROUTE = ("emit", ("decision", "compound_route"))
+
+
+def _what_the_reading_owes(split: bool, whole: bool) -> list:
+    return [("span", ("needs_decomposition", split)), ("span", ("route_compound_whole", whole)),
+            DECOMPOSE_NOTE, COMPOUND_ROUTE]
+
+
+@pytest.mark.parametrize("text, whole, reason", [
+    (NOT_SPLIT, False, "the request is not split"),
+    (HELD_WHOLE, True, "held whole for the model (route_compound_whole)"),
+])
+def test_a_request_the_decomposed_entry_does_not_split_is_skipped_and_the_walk_writes_what_its_reading_owed(
+        h, monkeypatch, text, whole, reason):
+    written, claims, after = [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_decomposed", written, claims, after)
+    h.router.route(text, decide_only=True)
+    claim, again, nothing_written, stood = claims[0]
+    reached, _notes, turn = after[0]
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.stage, claim.outcome, claim.act, claim.gates) == (DECOMPOSED, "none", None, ()), claim
+    assert (claim.why[0], dict(claim.why[2])) == ("skipped", {"reason": reason}), claim.why
+    assert _timeless(again) == _timeless(claim)
+    assert [n[:2] for n in claim.notes] == _what_the_reading_owes(whole, whole), claim.notes
+    assert claim.declining[0] == ("turn:route_compound_whole", whole), claim.declining
+    assert all(slot.startswith("note:") for slot, _value in claim.declining[1:]), claim.declining
+    own = [w[:2] for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
+    assert own == [DECOMPOSE_NOTE, COMPOUND_ROUTE, ("path_stage", (DECOMPOSED, "skipped"))], own
+    assert turn.route_compound_whole is whole                           # the walk committed the shared reading
+
+
+def test_a_split_request_is_claimed_conditionally_and_the_act_hands_its_clauses_to_the_clause_router(h, monkeypatch):
+    router = h.router
+    written, claims, after, handed = [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_decomposed", written, claims, after)
+    real = router._handle_compound
+
+    def clause_router(text, decomposition, **how):
+        handed.append((len(written), text, sorted(how)))
+        return real(text, decomposition, **how)
+
+    monkeypatch.setattr(router, "_handle_compound", clause_router)
+    result = router.route(SPLIT, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written and after == [], "the entry wrote while it claimed, or the walk went on"
+    assert (claim.stage, claim.outcome, claim.answerer, claim.gates) == (
+        DECOMPOSED, "conditional", "re-entry", router_mod.LADDER_GATES), claim
+    assert (claim.act[0], claim.act[2], claim.arguments, claim.declining) == (
+        "clause_re_entry", False, (("text", SPLIT),), ()), claim
+    assert _timeless(again) == _timeless(claim)
+    assert [n[:2] for n in claim.notes] == _what_the_reading_owes(True, False), claim.notes
+    (at_the_act, text, how), = handed
+    own = [w[:2] for w in written[stood:at_the_act] if w[:2] != LADDER_ENTRY]
+    assert own == [DECOMPOSE_NOTE, COMPOUND_ROUTE], own                 # the walk's notes, before the clause router
+    assert (text, how) == (SPLIT, ["decide_only"])
+    assert result.handled and result.source == DECOMPOSED, result
+    assert ("path_stage", (DECOMPOSED, "matched")) in [w[:2] for w in written[at_the_act:]]
+
+
+@pytest.mark.parametrize("source, ending, goes_on", [
+    ("llm_freeform", [("path_stage", (DECOMPOSED, "matched")), ("emit", ("route", "decided"))], False),
+    ("nothing", [("path_stage", (DECOMPOSED, "declined"))], True),
+])
+def test_where_the_clause_router_does_not_answer_the_act_leaves_the_turn_to_the_caller_or_the_ladder_resumes(
+        h, monkeypatch, source, ending, goes_on):
+    """Constructed: the clause router is made to answer nothing. An uncovered instruction (the model's route named,
+    under decide_only) is left whole to the streaming caller; anything else is noted declined and the ladder
+    resumes at the next entry, with the reading the act set."""
+    router = h.router
+    written, claims, after = [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_decomposed", written, claims, after)
+    monkeypatch.setattr(router, "_handle_compound",
+                        lambda text, decomposition, **how: RouteResult(text="", source=source, handled=False))
+    result = router.route(SPLIT, decide_only=True)
+    (claim, _again, nothing_written, stood), = claims
+    assert nothing_written and claim.outcome == "conditional", claim
+    reached = after[0][0] if goes_on else len(written)
+    own = [w[:2] for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
+    owed = [DECOMPOSE_NOTE, COMPOUND_ROUTE] + ending
+    assert own[:len(owed)] == owed, own                                 # then the turn's own closing records
+    assert bool(after) is goes_on and (goes_on or len(own) > len(owed)), own
+    if goes_on:
+        assert after[0][2].route_compound_whole is False                # the act set the reading the entries below read
+    else:
+        assert (result.handled, result.source) == (False, "llm_freeform"), result
+
+
+def test_the_decomposed_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
+    steps = router_mod.LADDER_STEPS
+    at = steps.index("_claim_decomposed")
+    assert steps[at - 1:at + 2] == ("_claim_ip", "_claim_decomposed", "_claim_state_cache")
+    assert not hasattr(ConversationRouter, "_ladder_decomposed")
+    assert router_mod.LADDER_ACTS.count("clause_re_entry") == 1

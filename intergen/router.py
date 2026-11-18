@@ -5343,7 +5343,7 @@ LADDER_STEPS = (
     "_claim_forget_in_compound", "_claim_direct_answer",
     "_claim_typed_package_command", "_claim_follow_up_action",
     "_claim_current_data_offer", "_claim_explicit_web_search",
-    "_claim_explain", "_claim_ip", "_ladder_decomposed",
+    "_claim_explain", "_claim_ip", "_claim_decomposed",
     "_claim_state_cache", "_claim_identity", "_claim_memory",
     "_ladder_keyword", "_ladder_semantic", "_ladder_system_map",
     "_ladder_destructive_decline", "_ladder_state_question_guard",
@@ -5361,7 +5361,7 @@ LADDER_ACTS = (
     "referent_gap_resolved", "pro_verb_resolved", "direct_answer_attempt",
     "typed_command_re_entry", "follow_up_re_entry", "follow_up_question",
     "ip_answer", "memory_operation", "how_to_answer", "model_explanation",
-    "assistant_template_answer",
+    "assistant_template_answer", "clause_re_entry",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -7848,9 +7848,20 @@ class ConversationRouter(RouterInterface):
                     answered_by="_answer_ip_query")
         return self._answer_ip_query(turn.user_input, turn.t0)
 
-    def _ladder_decomposed(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's decomposed stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_decomposed(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's decomposed entry: a request the decomposer split, with
+        a clause a code-owned route can carry, is this entry's. Its act hands
+        the clauses to the clause router, each to its own carrier under that
+        route's own gates; the clause router may answer nothing, so the claim
+        is conditional and the ladder then resumes at the next entry. A
+        request that is not split, or that is held whole for the model, is
+        skipped. Whether a compound is held whole is a reading the later
+        entries share: the walk commits it for an entry that does not claim,
+        and the entry's act sets it otherwise. What the reading owes the trace
+        (the root span's two attributes, the route trail's note and the
+        decision record) rides the claim's notes; the question whether a
+        clause has a fast path is asked as a reading, and the working notes it
+        set ride the claim too. The claim reads the turn and writes nothing."""
         # P0: Compound queries bypass cache. Instructional clauses are answered
         # by the clause router's teaching gate, including a model explanation
         # when the documentation has no answer; they never enter its action ladder.
@@ -7876,58 +7887,88 @@ class ConversationRouter(RouterInterface):
         # ("on that server, install nginx", "ssh into web1 and restart nginx")
         # is one request: split, the action would reach its gate without its
         # place and run here.
-        turn.route_compound_whole = (
-            turn.decomposition.needs_decomposition
-            and not turn.explain_prior
-            and not turn.instructional_compound
-            and (turn.forget_in_compound
-                 or not self._compound_has_fastpath_clause(turn.decomposition.sub_queries)
-                 or _leading_action_place(turn.user_input, _ANY_ACTION_VERB) is not None)
+        split = turn.decomposition.needs_decomposition
+        whole = split and not turn.explain_prior and not turn.instructional_compound
+        owed, notes = (), ()
+        if whole:
+            whole = turn.forget_in_compound
+            if not whole:
+                # The fast-path question asks the router's own predicates, one
+                # of which keeps a working note of the turn: asked as a
+                # reading, what it owed and what it set ride the claim.
+                carried, owed, notes = self._asked_as_a_reading(
+                    self._compound_has_fastpath_clause,
+                    turn.decomposition.sub_queries)
+                whole = (not carried
+                         or _leading_action_place(turn.user_input, _ANY_ACTION_VERB) is not None)
+        owes = owed + (
+            ("span", ("needs_decomposition", split), ()),
+            ("span", ("route_compound_whole", whole), ()),
+            ("trail", ("decompose", "info"), (
+                ("needs_decomposition", split),
+                ("route_compound_whole", whole),
+                ("forget_in_compound", turn.forget_in_compound))),
+            ("emit", ("decision", "compound_route"), (("detail", _held({
+                "is_compound": turn.decomposition.is_compound,
+                "needs_decomposition": split,
+                "sub_queries": turn.decomposition.sub_queries,
+                "forget_in_compound": turn.forget_in_compound,
+                "route_compound_whole": whole,
+                "decomposed": (split and not turn.explain_prior and not whole)})),)),
         )
-        turn.span.set_attribute("needs_decomposition", turn.decomposition.needs_decomposition)
-        turn.span.set_attribute("route_compound_whole", turn.route_compound_whole)
-        self._trail_note("decompose", "info",
-                         needs_decomposition=turn.decomposition.needs_decomposition,
-                         route_compound_whole=turn.route_compound_whole,
-                         forget_in_compound=turn.forget_in_compound)
-        glass.emit("decision", "compound_route", detail={
-            "is_compound": turn.decomposition.is_compound,
-            "needs_decomposition": turn.decomposition.needs_decomposition,
-            "sub_queries": turn.decomposition.sub_queries,
-            "forget_in_compound": turn.forget_in_compound,
-            "route_compound_whole": turn.route_compound_whole,
-            "decomposed": (turn.decomposition.needs_decomposition
-                           and not turn.explain_prior and not turn.route_compound_whole)})
         _s = time.monotonic()
-        if turn.decomposition.needs_decomposition and not turn.explain_prior \
-                and not turn.route_compound_whole:
-            result = self._handle_compound(
-                turn.user_input, turn.decomposition, decide_only=turn.decide_only)
-            if result.handled:
-                self._won("decomposed",
-                          sub_queries=len(turn.decomposition.sub_queries))
-                self._stage("decomposed", "matched", _s, result,
-                            sub_queries=list(turn.decomposition.sub_queries))
-                self._record(result, turn.t0, "decomposed")
-                return result
-            if turn.decide_only and result.source == "llm_freeform":
-                # An uncovered instruction leaves the whole question for the
-                # streaming caller, rather than returning a partial answer.
-                self._stage("decomposed", "matched", _s, result,
-                            sub_queries=list(turn.decomposition.sub_queries),
-                            streamed=True)
-                glass.emit("route", "decided", detail={
-                    "source": result.source, "decide_only": True, "streamed": True,
-                    "query_type": self._current_query_type,
-                    "semantic_score": self._last_semantic_score})
-                return result
-            self._stage("decomposed", "declined", _s,
+        if split and not turn.explain_prior and not whole:
+            # The tool a clause reaches is not known before the act: the
+            # clause router's own routes choose it, and a dispatch there
+            # passes every gate the claim names.
+            return Claim("decomposed", "conditional", answerer="re-entry",
+                         arguments=(("text", turn.user_input),),
+                         gates=LADDER_GATES, notes=owes,
+                         act=("clause_re_entry", _s, whole, notes))
+        return Claim(
+            "decomposed", notes=owes,
+            declining=(("turn:route_compound_whole", whole),)
+            + tuple(("note:" + name, value) for name, value in notes),
+            why=("skipped", _s, (("reason", (
+                "the request is not split" if not split
+                else "held whole for the model (route_compound_whole)")),)))
+
+    def _act_clause_re_entry(self, turn: "_LadderTurn", claim: "Claim"
+                             ) -> "RouteResult | None":
+        """The decomposed entry's act: the turn's held-whole reading and the
+        working notes its fast-path question set are set, and the request's
+        clauses handed to the clause router, each to its own carrier under
+        that route's own gates. Where the clause router answers, the answer
+        is the turn's and the turn is recorded. Where it leaves an uncovered
+        instruction to the streaming caller, that decision is returned. Where
+        it answers nothing the stage is noted declined and nothing is
+        answered: the ladder resumes at the next entry."""
+        _name, since, whole, notes = claim.act
+        turn.route_compound_whole = whole
+        self._set_notes(notes)
+        result = self._handle_compound(
+            turn.user_input, turn.decomposition, decide_only=turn.decide_only)
+        if result.handled:
+            self._won("decomposed",
+                      sub_queries=len(turn.decomposition.sub_queries))
+            self._stage("decomposed", "matched", since, result,
+                        sub_queries=list(turn.decomposition.sub_queries))
+            self._record(result, turn.t0, "decomposed")
+            return result
+        if turn.decide_only and result.source == "llm_freeform":
+            # An uncovered instruction leaves the whole question for the
+            # streaming caller, rather than returning a partial answer.
+            self._stage("decomposed", "matched", since, result,
                         sub_queries=list(turn.decomposition.sub_queries),
-                        reason="the clause router did not answer the request")
-        else:
-            self._stage("decomposed", "skipped", _s, reason=(
-                "the request is not split" if not turn.decomposition.needs_decomposition
-                else "held whole for the model (route_compound_whole)"))
+                        streamed=True)
+            glass.emit("route", "decided", detail={
+                "source": result.source, "decide_only": True, "streamed": True,
+                "query_type": self._current_query_type,
+                "semantic_score": self._last_semantic_score})
+            return result
+        self._stage("decomposed", "declined", since,
+                    sub_queries=list(turn.decomposition.sub_queries),
+                    reason="the clause router did not answer the request")
         return None
 
     def _claim_state_cache(self, turn: "_LadderTurn") -> "Claim":
