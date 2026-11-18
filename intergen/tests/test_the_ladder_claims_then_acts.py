@@ -3170,28 +3170,134 @@ def test_the_entrys_shared_readings_reach_the_turn_where_it_does_not_claim(h, mo
     assert turn.decomposition.sub_queries[1].startswith("how do I "), turn.decomposition.sub_queries
 
 
-def _writers_reached(entry: str) -> list[str]:
-    """By the syntax tree: every write the router's method `entry` can reach through its own methods (self.NAME
-    calls; a call through another object is not followed): a field of the router or of the conversation stored or
-    deleted, or a record written on the glass trace. A question handed to _asked_as_a_reading is not followed."""
-    tree = ast.parse(textwrap.dedent(inspect.getsource(ConversationRouter)))
-    methods = {f.name: f for f in tree.body[0].body if isinstance(f, ast.FunctionDef)}
+# THE READINGS A CLAIM MAY ASK THROUGH ANOTHER OBJECT. The static reach follows the router's own methods and no
+# other object's, so a call made through a field of the router, of the conversation or of the turn is counted as a
+# write unless its (owner, method) pair stands here. The table is closed and measured: these are every such call the
+# separated entries reach, and each is a reading by the syntax tree of its own class (no field and no item of the
+# object is stored on any path of the method). The memory store has no row: a claim may ask whether the store is
+# there, and nothing else of it.
+READINGS_THROUGH_ANOTHER_OBJECT = frozenset({
+    ("self._IS_IT_ON_RE", "match"), ("self._STATUS_CHECK_RE", "match"),     # the class's compiled patterns
+    ("self._STATUS_IS_RE", "match"), ("self._STATUS_OF_RE", "match"),
+    ("self._howto", "retrieve"),                                            # the how-to corpus: a search
+    ("self._semantic", "_match_keywords"), ("self._semantic", "_normalize_input"),
+    ("self._semantic", "set_aside_urgency_and_tone"),                       # the matcher: text in, a value out
+    ("self._state_cache", "lookup_for_query"),                              # the state cache: a dictionary's get
+    ("self", "_read_service_unit"),         # the service tool's reader, bound to the class: it asks the machine's
+                                            # service manager with two read-only commands and stores nothing
+    ("turn.user_input", "lower"),                                           # a string
+})
+_ROOTS = ("self", "conv", "turn")
+
+
+def _chain(node: ast.AST) -> "list[str] | None":
+    """['self', '_conv', 'x'] for self._conv.x; None where the expression is not a plain chain of names."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    return [node.id, *reversed(parts)] if isinstance(node, ast.Name) else None
+
+
+def _is_the_store(node: ast.AST) -> bool:
+    """self._memory read, or taken by getattr(self, "_memory", ...)."""
+    if isinstance(node, ast.Attribute):
+        return isinstance(node.ctx, ast.Load) and _chain(node) == ["self", "_memory"]
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "getattr" \
+        and len(node.args) >= 2 and _chain(node.args[0]) == ["self"] \
+        and isinstance(node.args[1], ast.Constant) and node.args[1].value == "_memory"
+
+
+def _only_asked_whether_it_is_there(node: ast.AST, parent: dict) -> bool:
+    """The store's one permitted use: compared with None, negated, or the condition of a branch."""
+    up = parent[node]
+    if isinstance(up, ast.Compare):
+        others = [side for side in (up.left, *up.comparators) if side is not node]
+        return all(isinstance(op, (ast.Is, ast.IsNot)) for op in up.ops) \
+            and all(isinstance(side, ast.Constant) and side.value is None for side in others)
+    while isinstance(up, ast.BoolOp):
+        node, up = up, parent[up]
+    if isinstance(up, ast.UnaryOp):
+        return isinstance(up.op, ast.Not)
+    return isinstance(up, (ast.If, ast.While, ast.IfExp, ast.Assert)) and up.test is node
+
+
+def _writers_reached(entry: str, source: "str | None" = None, asked: "set | None" = None) -> list[str]:
+    """By the syntax tree: every write the router's method `entry` can reach through its own methods (each
+    self.NAME it calls or hands on by name; a property read is not followed, and neither is a question handed to
+    _asked_as_a_reading):
+
+      a field of the router, of the conversation or of the turn stored or deleted, at any depth, and an item of
+      such a field stored or deleted (a reading the later entries share reaches the turn through the walk, never
+      from a claim);
+      a record written on the glass trace;
+      a call through another object: one made through a field of the router, the conversation or the turn, or of
+      a field of the router that is not one of its methods, unless it is one of READINGS_THROUGH_ANOTHER_OBJECT
+      (such a call is not followed, so it is refused unless it is a known reading);
+      setattr or delattr on the router, the conversation or the turn, and their dictionary of fields;
+      the memory store under any use but a test of its presence: called, read, bound to a name or handed on.
+
+    `source` stands in for the class's own text where a case constructs one, and `asked` collects the readings of
+    the table that the reach met."""
+    text = inspect.getsource(ConversationRouter) if source is None else source
+    tree = ast.parse(textwrap.dedent(text))
+
+    def marked(f: ast.FunctionDef, *names: str) -> bool:
+        return any((d.attr if isinstance(d, ast.Attribute) else getattr(d, "id", None)) in names
+                   for d in f.decorator_list)
+
+    defined = [f for f in tree.body[0].body if isinstance(f, ast.FunctionDef)]
+    methods = {f.name: f for f in defined if not marked(f, "setter", "deleter")}
+    properties = {f.name for f in defined if marked(f, "property", "cached_property")}
     reached, queue, writers = {entry}, [entry], set()
     while queue:
         name = queue.pop()
+        parent = {child: node for node in ast.walk(methods[name]) for child in ast.iter_child_nodes(node)}
         for node in ast.walk(methods[name]):
             if isinstance(node, ast.Attribute) and isinstance(node.ctx, (ast.Store, ast.Del)) \
-                    and ast.unparse(node.value) in ("self", "self._conv", "conv"):
+                    and (_chain(node.value) or [None])[0] in _ROOTS:
                 writers.add(f"{name} stores {ast.unparse(node)}")
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
-                    and isinstance(node.func.value, ast.Name):
-                owner, called = node.func.value.id, node.func.attr
-                if owner == "glass" and called in ("emit", "path_entry", "path_stage", "path_why"):
-                    writers.add(f"{name} calls glass.{called}")
-                if owner == "self" and called in methods and called not in reached \
-                        and called != "_asked_as_a_reading":
+            if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and node.attr in methods \
+                    and node.attr not in properties and _chain(node.value) == ["self"] and not (
+                        isinstance(parent[node], ast.Call) and parent[node].func is node):
+                held_for = parent[node]         # a method named and not called: followed, unless it is the question
+                if not (isinstance(held_for, ast.Call) and _chain(held_for.func) == ["self", "_asked_as_a_reading"]) \
+                        and node.attr not in reached:
+                    reached.add(node.attr)
+                    queue.append(node.attr)
+            if isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)):
+                held = _chain(node.value)
+                if held and held[0] in _ROOTS and len(held) > 1:
+                    writers.add(f"{name} stores an item of {'.'.join(held)}")
+            if isinstance(node, ast.Attribute) and node.attr == "__dict__" and _chain(node.value) \
+                    and _chain(node.value)[0] in _ROOTS:
+                writers.add(f"{name} reaches the fields of {ast.unparse(node.value)}")
+            if _is_the_store(node) and not _only_asked_whether_it_is_there(node, parent):
+                up = parent[node]
+                called = isinstance(up, ast.Attribute) and isinstance(parent[up], ast.Call) and parent[up].func is up
+                writers.add(f"{name} calls self._memory.{up.attr}" if called else f"{name} hands the store on")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+                    and node.func.id in ("setattr", "delattr", "vars") and node.args \
+                    and _chain(node.args[0]) and _chain(node.args[0])[0] in _ROOTS:
+                writers.add(f"{name} calls {node.func.id} on {ast.unparse(node.args[0])}")
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                continue
+            held, called = _chain(node.func.value), node.func.attr
+            if held is None:
+                continue
+            owner = ".".join(held)
+            if owner == "glass" and called in ("emit", "path_entry", "path_stage", "path_why"):
+                writers.add(f"{name} calls glass.{called}")
+            elif owner == "self" and called in methods:
+                if called not in reached and called != "_asked_as_a_reading":
                     reached.add(called)
                     queue.append(called)
+            elif held[0] in _ROOTS:
+                if (owner, called) in READINGS_THROUGH_ANOTHER_OBJECT:
+                    if asked is not None:
+                        asked.add((owner, called))
+                else:
+                    writers.add(f"{name} calls {owner}.{called}")
     return sorted(writers)
 
 
@@ -3397,3 +3503,84 @@ def test_a_claim_settled_by_the_act_that_does_not_win_has_its_changes_made_by_th
     own = [w[:2] for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
     assert own == [("path_stage", (CAPABILITY, "declined"))], own
     assert notes["_referent_gap"] == "", notes
+
+
+# -------------------------------------------------- the static reach counts a write made through another object
+
+def _reach_of(*lines: str, helper: tuple = ()) -> list[str]:
+    """The reach from a constructed entry whose body is `lines`, in a class that also holds `_helper`."""
+    body = "".join(f"        {line}\n" for line in lines)
+    aside = "".join(f"        {line}\n" for line in helper) or "        return None\n"
+    return _writers_reached("_claim_constructed", (
+        "class ConversationRouter:\n"
+        "    def _claim_constructed(self, turn):\n" + body
+        + "    def _helper(self, turn):\n" + aside))
+
+
+@pytest.mark.parametrize("lines, writer", [
+    (("if turn.user_input == 'never':", "    self._memory.start_session()"), "calls self._memory.start_session"),
+    (("if self._memory is not None and turn.decide_only:", "    self._memory.record_turn('said')"),
+     "calls self._memory.record_turn"),
+    (("store = self._memory", "return store"), "hands the store on"),
+    (("store = getattr(self, '_memory', None)", "return store"), "hands the store on"),
+    (("return len(self._memory.facts)",), "hands the store on"),
+    (("return self._semantic._match_keywords(self._memory)",), "hands the store on"),
+    (("return self._memory or turn",), "hands the store on"),
+    (("turn.route_compound_whole = True",), "stores turn.route_compound_whole"),
+    (("self._offers[turn.user_input] = 1",), "stores an item of self._offers"),
+    (("del conv.said[0]",), "stores an item of conv.said"),
+    (("turn.clauses[0] += 'x'",), "stores an item of turn.clauses"),
+    (("self._state_cache.invalidate()",), "calls self._state_cache.invalidate"),
+    (("conv.said.append(turn.user_input)",), "calls conv.said.append"),
+    (("self._conv.clear()",), "calls self._conv.clear"),
+    (("turn.span.set_attribute('claimed', True)",), "calls turn.span.set_attribute"),
+    (("return turn.user_input.strip()",), "calls turn.user_input.strip"),
+    (("self._callback(turn)",), "calls self._callback"),
+    (("setattr(self, 'claimed', True)",), "calls setattr on self"),
+    (("return vars(conv)",), "calls vars on conv"),
+    (("return self.__dict__",), "reaches the fields of self"),
+])
+def test_the_reach_counts_each_write_a_claim_could_make_through_another_object(lines, writer):
+    assert _reach_of(*lines) == [f"_claim_constructed {writer}"]
+
+
+@pytest.mark.parametrize("lines", [
+    ("if not self._memory:", "    return None"),
+    ("if turn.decide_only and self._memory:", "    return 1"),
+    ("if self._memory is None or getattr(self, '_memory', None) is not None:", "    return 1"),
+    ("if getattr(self, '_memory', None):", "    return 1"),
+    ("return 1 if self._memory else 2",),
+    ("return self._semantic._normalize_input(turn.user_input.lower())",),
+    ("found = self._state_cache.lookup_for_query(turn.user_input)", "return found.strip()"),
+])
+def test_the_reach_passes_a_test_of_the_stores_presence_and_the_known_readings(lines):
+    assert _reach_of(*lines) == []
+
+
+def test_the_reach_follows_the_routers_own_methods_to_a_write_through_another_object():
+    assert _reach_of("return self._helper(turn)", helper=("self._memory.store('a', 'b')",)) \
+        == ["_helper calls self._memory.store"]
+    assert _reach_of("return sorted(turn.clauses, key=self._helper)", helper=("self._memory.store('a', 'b')",)) \
+        == ["_helper calls self._memory.store"]                               # handed on by name, never called here
+    assert _reach_of("return self._helper(turn)", helper=("conv.offer.expires = 0",)) \
+        == ["_helper stores conv.offer.expires"]                              # a field of a field
+
+
+def test_the_reach_finds_the_store_written_by_the_methods_of_the_router_that_write_it():
+    """The positive control on the class itself: the turn's record and the memory entry's performing write the
+    store, and the reach from each finds the write."""
+    assert "_record calls self._memory.record_turn" in _writers_reached("_record")
+    assert "_record calls self._memory.start_session" in _writers_reached("_record")
+    performed = _writers_reached("_memory_performed")
+    assert {"_memory_performed calls self._memory.store",
+            "_memory_performed calls self._memory.extract_and_store"} <= set(performed), performed
+
+
+def test_the_table_of_readings_holds_what_the_separated_entries_reach_and_nothing_more():
+    """Closed both ways: no separated entry reaches a call through another object outside the table (or any other
+    write), and every row of the table is reached by one of them. The memory store has no row."""
+    asked: set = set()
+    for entry in _separated():
+        assert _writers_reached(entry, asked=asked) == [], entry
+    assert asked == READINGS_THROUGH_ANOTHER_OBJECT, sorted(asked ^ READINGS_THROUGH_ANOTHER_OBJECT)
+    assert not [owner for owner, _method in READINGS_THROUGH_ANOTHER_OBJECT if "_memory" in owner.split(".")]
