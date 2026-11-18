@@ -27,6 +27,7 @@ ID_MTP_DEVICE setter there, so finding no ID_GPHOTO2 setter is a measurement.
 WHAT THEY DO NOT PROVE: that a camera works. No camera is on hand; the delivery
 carries the real builder's archive and udev's own reading of the shipped file.
 """
+import importlib.util
 import re
 import subprocess
 from pathlib import Path
@@ -327,6 +328,28 @@ def test_the_build_checks_that_the_generator_and_the_inactive_file_are_staged():
         "print-camera-list is how a person makes one older camera's entry; if it "
         "is not verified, a build that failed to stage it would still pass")
     assert INACTIVE in paths
+
+
+def _hookseal():
+    """The builder's own reader of the lifecycle functions it seals into the archive."""
+    spec = importlib.util.spec_from_file_location("_hookseal_under_test", REPO / "igos-build/hookseal.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_archive_carries_no_udev_reload_or_trigger():
+    # The package installs no active rule, so at install there is nothing for udev to reload or
+    # re-trigger, and a step whose failure is hidden only appears to succeed. The builder seals every
+    # lifecycle function of build.sh into the archive, and pkm runs it as root at install.
+    hookseal = _hookseal()
+    text = BUILD_SH.read_text()
+    sealed = {event: hookseal.extract_function(text, event) for event in hookseal.LIFECYCLE_EVENTS}
+    assert len(sealed) == 6, sealed
+    assert all(body is None or "udevadm" not in body for body in sealed.values()), sealed
+    planted = text + "\npost_install() {\n    set -e\n    udevadm trigger 2>/dev/null || true\n}\n"
+    assert "udevadm" in hookseal.extract_function(planted, "post_install"), (
+        "the reader must find a planted udev step (its positive control)")
 
 
 # ----------------------------------------------- nothing else in the tree sets it ----

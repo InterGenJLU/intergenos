@@ -110,9 +110,3 @@ do_install() {
     chmod 644 "$DESTDIR/usr/share/libgphoto2/udev/60-libgphoto2-ptp.rules"
     refuse_active_udev_setter "$DESTDIR" ID_GPHOTO2
 }
-
-post_install() {
-    set -e
-    udevadm control --reload 2>/dev/null || true
-    udevadm trigger 2>/dev/null || true
-}
