@@ -132,7 +132,9 @@ class RunCommandTool(BaseTool):
             "command with no shell: pipes, redirection, ; && &, command "
             "substitution and subshells are not supported — ask for one plain "
             "command at a time. Patterns such as *.txt are not expanded: the "
-            "program is handed the words as typed, so name the files instead. "
+            "program is handed the words as typed, so name the files instead "
+            "(a pattern the program matches itself, as find -name and grep "
+            "--include, is handed to it as it must be). "
             "Read-only commands run automatically. Write "
             "commands require user confirmation. Destructive commands are blocked."
         )
