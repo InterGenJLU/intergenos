@@ -224,9 +224,9 @@ class IntergenToggleApp(Adw.Application):
                   'IP address is looked up at a public DNS resolver only when '
                   'you ask for it, and a question goes to a cloud provider '
                   'only if you set one up. '
-                  'You can also enable/disable from a terminal: '
-                  '`intergen setup` (enable) or '
-                  '`systemctl --user disable --now intergen.service` (disable).'
+                  'You can also turn it on or off from a terminal: '
+                  '`intergen setup` (on) or '
+                  '`systemctl --user mask --now intergen.service` (off).'
         )
         disclosure.add_css_class('intergen-toggle-disclosure')
         disclosure.set_wrap(True)
