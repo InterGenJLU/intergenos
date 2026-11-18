@@ -155,5 +155,34 @@ class ThePlacePhraseIsThisMachine(unittest.TestCase):
                         self.assertEqual(dict(offer[3] or {}).get("action"), "update")
 
 
+class TheHowToOpeningsAndTheSystemsName(unittest.TestCase):
+    """Three more openings of a how-to (is there a way to, what are the steps
+    to, what do i run to) and the system's own name as the machine: each is
+    answered by the machine's own page or pkm's line, never left to the
+    model's turn, and what it stages is the verb's own class."""
+
+    CLASS = {"install": "install", "remove": "remove", "update": "update", "upgrade": "update"}
+
+    def test_each_is_answered_by_a_page_or_pkms_line(self):
+        for floor, locked in (("locked", True), ("native", False)):
+            router = _stubbed(locked)
+            for question, want in (
+                    ("is there a way to install steam?", "install"),
+                    ("what are the steps to remove chrome?", "remove"),
+                    ("what do i run to update zoom?", "update"),
+                    ("how do i update steam on intergenos?", "update")):
+                router.reset_conversation_state()
+                with mock.patch.object(router, "_cite_source", return_value=""), \
+                        mock.patch.object(router, "_package_in_index", return_value=True):
+                    result = router.route(question)
+                text = " ".join((result.text or "").split())
+                offer = router._conv.pending_action_offer
+                with self.subTest(floor=floor, question=question):
+                    self.assertNotIn("stub answer", text, f"{question!r} reached the model's turn")
+                    if offer is not None:
+                        self.assertEqual(self.CLASS.get(dict(offer[3] or {}).get("action")), want,
+                                         f"{question!r} staged {offer!r}")
+
+
 if __name__ == "__main__":
     unittest.main()
