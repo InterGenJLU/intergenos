@@ -518,10 +518,38 @@ def get_enabled_extensions():
     return set(settings.get_strv('enabled-extensions'))
 
 
-def set_enabled_extensions(uuids):
-    """Set the list of enabled extensions."""
+# Its load order is load-bearing (see the 91 gschema override): it must stay
+# first in the enabled list whatever writes the list.
+NO_OVERVIEW_EXTENSION = 'intergen-no-overview@intergenos.org'
+
+
+def _enabled_extensions_list():
+    """The enabled extensions, in the order the shell loads them."""
     settings = Gio.Settings.new('org.gnome.shell')
-    settings.set_strv('enabled-extensions', list(uuids))
+    return list(settings.get_strv('enabled-extensions'))
+
+
+def _ordered_extensions(uuids):
+    """The list as it is written: each extension once, in the order given,
+    with intergen-no-overview first when it is in the list."""
+    ordered = []
+    for uuid in uuids:
+        if uuid not in ordered:
+            ordered.append(uuid)
+    if NO_OVERVIEW_EXTENSION in ordered:
+        ordered.remove(NO_OVERVIEW_EXTENSION)
+        ordered.insert(0, NO_OVERVIEW_EXTENSION)
+    return ordered
+
+
+def set_enabled_extensions(uuids):
+    """Set the list of enabled extensions, keeping the order it is given in.
+
+    Every writer of the list goes through here, so none of them can move
+    intergen-no-overview from the front.
+    """
+    settings = Gio.Settings.new('org.gnome.shell')
+    settings.set_strv('enabled-extensions', _ordered_extensions(uuids))
 
 
 # ---------------------------------------------------------------------------
@@ -1267,8 +1295,7 @@ def apply_layout(choice_id):
     Order is preserved and intergen-no-overview stays first (its load order is
     load-bearing for the no-overview-flash race — see the 91 gschema override).
     """
-    settings = Gio.Settings.new('org.gnome.shell')
-    enabled = list(settings.get_strv('enabled-extensions'))
+    enabled = _enabled_extensions_list()
 
     def ensure(uuid, on):
         if on and uuid not in enabled:
@@ -1285,7 +1312,7 @@ def apply_layout(choice_id):
         ensure(LAYOUT_ARCMENU, False)
         ensure(LAYOUT_DTD, True)
 
-    settings.set_strv('enabled-extensions', enabled)
+    set_enabled_extensions(enabled)
 
 
 def build_layout_page():
@@ -1447,12 +1474,17 @@ def build_extensions_page():
     def collect_extensions():
         # Base = every currently-enabled extension this page does not manage,
         # so a user's theme/appearance choices here never disable the AI panel
-        # or the other infra extensions enabled elsewhere.
-        result = {e for e in get_enabled_extensions() if e not in managed}
-        result.add('user-theme@gnome-shell-extensions.gcampax.github.com')
+        # or the other infra extensions enabled elsewhere. The list keeps the
+        # order the machine has it in: a switch turned off leaves its place,
+        # a switch turned on joins the end.
+        live = _enabled_extensions_list()
+        result = [e for e in live
+                  if e not in managed or switches[e].get_active()]
+        if 'user-theme@gnome-shell-extensions.gcampax.github.com' not in result:
+            result.append('user-theme@gnome-shell-extensions.gcampax.github.com')
         for uuid, row in switches.items():
-            if row.get_active():
-                result.add(uuid)
+            if row.get_active() and uuid not in result:
+                result.append(uuid)
         return result
 
     box._collect_extensions = collect_extensions
