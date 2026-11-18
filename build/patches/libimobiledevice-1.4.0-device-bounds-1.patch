@@ -1,4 +1,4 @@
-Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, trace, reverse proxy and web inspector messages' lengths, a backup's file reads, a backup session's paths, and afcclient's and a crash report's listed names
+Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, trace, reverse proxy and web inspector messages' lengths, a backup's file reads, a backup session's paths, afcclient's and a crash report's listed names, and a provisioning profile's UUID
 
 - internal_plist_receive_timeout (src/property_list_service.c) read the
   message length the device sends before each property list and
@@ -80,6 +80,13 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
   listed name that is empty or holds a slash is now skipped with a
   message, by the name check of tools/device_path.h, and the test
   reads the destination.
+- the profile copy of ideviceprovision (tools/ideviceprovision.c)
+  wrote each profile into the directory named, under the UUID the
+  device states, with sprintf into a 512-byte array: a UUID of ../name
+  wrote outside the directory, and a long one wrote past the array. A
+  UUID that cannot name a file inside the directory is now skipped
+  with a message, by the name check of tools/device_path.h, and the
+  name is built with snprintf, a name too long for the array skipped.
 ---
  src/afc.c                   |  33 +++++-
  src/lockdown-cu.c           |   2 +-
@@ -91,7 +98,8 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
  tools/device_path.h     |  59 +++++++++++
  tools/idevicebackup2.c      | 106 +++++++++++++++++--
  tools/idevicecrashreport.c  |  41 +++++--
- 10 files changed, 318 insertions(+), 22 deletions(-)
+ tools/ideviceprovision.c    |  21 +++-
+ 11 files changed, 337 insertions(+), 24 deletions(-)
 
 diff --git a/src/afc.c b/src/afc.c
 index c7eed5c..6a79b18 100644
@@ -807,3 +815,44 @@ index b9869ae..8e1c163 100644
  		}
  
  		/* get file information */
+diff --git a/tools/ideviceprovision.c b/tools/ideviceprovision.c
+index 94f4ec5..d328de0 100644
+--- a/tools/ideviceprovision.c
++++ b/tools/ideviceprovision.c
+@@ -48,6 +48,8 @@
+ #include <libimobiledevice/misagent.h>
+ #include <plist/plist.h>
+ 
++#include "device_path.h"
++
+ static void print_usage(int argc, char **argv, int is_error)
+ {
+ 	char *name = strrchr(argv[0], '/');
+@@ -567,10 +569,25 @@ int main(int argc, char *argv[])
+ 					printf("%s - %s\n", (p_uuid) ? p_uuid : "(unknown id)", (p_name) ? p_name : "(no name)");
+ 					if (op == OP_COPY) {
+ 						char pfname[512];
++						int pfname_len;
++						/* the UUID is the device's: one that cannot name a file inside
++						 * the directory is skipped */
++						if (p_uuid && !device_name_is_plain(p_uuid, strlen(p_uuid))) {
++							fprintf(stderr, "Skipping a profile whose UUID cannot name a file inside the directory: '%s'\n", p_uuid);
++							free(p_uuid);
++							free(p_name);
++							continue;
++						}
+ 						if (p_uuid) {
+-							sprintf(pfname, "%s/%s.mobileprovision", (param2) ? param2 : param, p_uuid);
++							pfname_len = snprintf(pfname, sizeof(pfname), "%s/%s.mobileprovision", (param2) ? param2 : param, p_uuid);
+ 						} else {
+-							sprintf(pfname, "%s/profile%d.mobileprovision", (param2) ? param2 : param, j);
++							pfname_len = snprintf(pfname, sizeof(pfname), "%s/profile%d.mobileprovision", (param2) ? param2 : param, j);
++						}
++						if (pfname_len < 0 || (size_t)pfname_len >= sizeof(pfname)) {
++							fprintf(stderr, "Skipping a profile whose file name is too long (%d bytes)\n", pfname_len);
++							free(p_uuid);
++							free(p_name);
++							continue;
+ 						}
+ 						FILE* f = fopen(pfname, "wb");
+ 						if (f) {
