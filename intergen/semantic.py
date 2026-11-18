@@ -228,6 +228,54 @@ def typed_final_mark_readings(typed: str, command: str
     return None
 
 
+def unexpanded_pattern_words(command: str) -> "tuple[str, ...]":
+    """The words of ``command`` that a shell would expand as a pattern, and
+    that a command run without a shell hands to its program as typed: every
+    word after the program's own that holds * ? or [ (_PATTERN_CHARS) outside
+    quotes and not right after a backslash. Each word is given as typed
+    (its quotes and backslashes kept), once, in the order typed; an empty
+    tuple when there is none.
+
+    A pattern character inside quotes or after a backslash is the person
+    saying they mean the character itself, as it would be to a shell, so it
+    makes no word of this list ("ls '*.txt'", "ls \\*.txt"). The program word
+    is never one: a program named by a pattern is not this question."""
+    words: "list[tuple[str, bool]]" = []
+    chars: "list[str]" = []
+    holds = False
+    quote = ""
+    escaped = False
+    for char in command or "":
+        if escaped:
+            chars.append(char)
+            escaped = False
+        elif quote:
+            chars.append(char)
+            if char == quote:
+                quote = ""
+            elif char == "\\" and quote == '"':
+                escaped = True
+        elif char.isspace():
+            if chars:
+                words.append(("".join(chars), holds))
+            chars, holds = [], False
+        else:
+            chars.append(char)
+            if char == "\\":
+                escaped = True
+            elif char in "\"'":
+                quote = char
+            elif char in _PATTERN_CHARS:
+                holds = True
+    if chars:
+        words.append(("".join(chars), holds))
+    found: "list[str]" = []
+    for word, pattern in words[1:]:
+        if pattern and word not in found:
+            found.append(word)
+    return tuple(found)
+
+
 def layer0_words(text: str) -> "list[str]":
     """The words of ``text`` as Layer 0 reads them, one for one
     (_fixed_word)."""

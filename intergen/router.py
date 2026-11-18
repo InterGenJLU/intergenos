@@ -5357,6 +5357,74 @@ def _linkage_detail(result: "RouteResult | None") -> "dict | None":
     return as_detail() if callable(as_detail) else None
 
 
+def _without_a_shell(what: str) -> str:
+    """The one sentence that says a command runs without a shell and what
+    follows from it for ``what``: the final-mark refusal (_final_mark_why)
+    and the pattern note (_pattern_words_sentence) say it in these words."""
+    return (f"It runs without a shell, so {what}: the program is handed the "
+            f"words as typed")
+
+
+def _pattern_words_sentence(words: "tuple[str, ...]") -> str:
+    """What the person is told about ``words``, the pattern words of a
+    command run without a shell (semantic.unexpanded_pattern_words): that
+    they are not expanded, and how to say either thing they may mean."""
+    shown = ", ".join(f"`{word}`" for word in words)
+    verb = "is" if len(words) == 1 else "are"
+    pronoun = "it matches" if len(words) == 1 else "they match"
+    return (_without_a_shell(f"{shown} {verb} not expanded") + ". To act on the "
+            f"files {pronoun}, type their names in the command; to mean the "
+            f"characters themselves, quote the word.")
+
+
+def _run_command_pattern_words(call: "ToolCall") -> "tuple[str, ...]":
+    """The pattern words of ``call`` when it is a run_command call with a
+    command string; an empty tuple for every other call."""
+    from intergen.semantic import unexpanded_pattern_words
+    arguments = call.arguments if isinstance(call.arguments, dict) else {}
+    command = arguments.get("command")
+    if call.name != "run_command" or not isinstance(command, str):
+        return ()
+    return unexpanded_pattern_words(command)
+
+
+def review_with_pattern_note(review_callback):
+    """``review_callback`` with the pattern sentence on the card: a held
+    run_command call whose command holds a pattern word is shown to the
+    person with _pattern_words_sentence joined to the decision's reason, so
+    the person reads it before consenting. Every other call, and a missing
+    callback, is handed on as it was."""
+    if review_callback is None:
+        return None
+
+    def reviewed(call, decision):
+        words = _run_command_pattern_words(call)
+        reason = getattr(decision, "reason", None)
+        if words and dataclasses.is_dataclass(decision) and isinstance(reason, str):
+            decision = dataclasses.replace(
+                decision, reason=f"{reason} | {_pattern_words_sentence(words)}")
+        return review_callback(call, decision)
+
+    return reviewed
+
+
+def unexpanded_pattern_note(calls: "list[ToolCall]",
+                            results: "list[ToolResult]") -> "str | None":
+    """The pattern sentence for the runs of a turn that were made: the
+    pattern words of every run_command call whose result says it executed,
+    once each; None when no run that was made held one."""
+    executed = {result.call_id for result in results or ()
+                if getattr(result, "executed", False)}
+    words: "list[str]" = []
+    for call in calls or ():
+        if call.call_id not in executed:
+            continue
+        for word in _run_command_pattern_words(call):
+            if word not in words:
+                words.append(word)
+    return _pattern_words_sentence(tuple(words)) if words else None
+
+
 _NO_DEFAULT = object()
 
 
@@ -6063,6 +6131,14 @@ class ConversationRouter(RouterInterface):
             # final here — append it inline. For decide_only (the web streamer) the
             # tail answer is generated later, so hand the reminder to the streamer
             # on the result to land AFTER the streamed tail.
+            # The pattern note first: a run made this turn whose command held
+            # a word a shell would have expanded says, in the reply, that it
+            # was handed on as typed. A decide_only verdict the streamer will
+            # answer is left alone (the panel tells it beside its own answer).
+            pattern_note = unexpanded_pattern_note(result.tool_calls,
+                                                   result.tool_results)
+            if pattern_note and result.text and (not decide_only or result.handled):
+                result.text = result.text.rstrip() + "\n\n" + pattern_note
             reminder = getattr(self, "_reoffer_reminder", None)
             if reminder is not None:
                 self._reoffer_reminder = None
@@ -6233,7 +6309,9 @@ class ConversationRouter(RouterInterface):
         self._conv.ingress_tracker.reset()
         # Turn-scoped: every ToolRegistry.execute() this turn reads this for the
         # human-review surface on held/privileged dispatches (None = fail-closed).
-        self._review_callback = review_callback
+        # A held run whose command holds a pattern word says on the card that
+        # the pattern is not expanded (review_with_pattern_note).
+        self._review_callback = review_with_pattern_note(review_callback)
         # Per-turn reset: confidence is populated only if routing reaches P2
         # semantic matching; deterministic early routes leave it None (reported n/a).
         self._last_semantic_score = None
@@ -14753,10 +14831,10 @@ class ConversationRouter(RouterInterface):
         other = ambiguous[1] if command == ambiguous[0] else ambiguous[0]
         return (f"the `?` right after its last word can be part of that word as "
                 f"well as end your question, so it can also be read as "
-                f"`{other}`. It runs without a shell, so neither reading's "
-                f"pattern is expanded: the program is handed the words as typed. "
-                f"To say which, quote the last word, with the `?` inside the "
-                f"quotes or after them")
+                f"`{other}`. "
+                + _without_a_shell("neither reading's pattern is expanded")
+                + ". To say which, quote the last word, with the `?` inside the "
+                  "quotes or after them")
 
     def _model_call_mark_ambiguous(self, call: ToolCall, typed: "str | None"
                                    ) -> "ToolResult | None":

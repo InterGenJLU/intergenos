@@ -131,7 +131,9 @@ class RunCommandTool(BaseTool):
             "devices, inspect files, check the network, and similar. Runs ONE "
             "command with no shell: pipes, redirection, ; && &, command "
             "substitution and subshells are not supported — ask for one plain "
-            "command at a time. Read-only commands run automatically. Write "
+            "command at a time. Patterns such as *.txt are not expanded: the "
+            "program is handed the words as typed, so name the files instead. "
+            "Read-only commands run automatically. Write "
             "commands require user confirmation. Destructive commands are blocked."
         )
 

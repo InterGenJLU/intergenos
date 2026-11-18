@@ -62,7 +62,8 @@ from intergen.llm import (
     bound_turn_stop, question_text, turn_ended, unbind_turn_stop)
 from intergen.router import (
     ConversationRouter, RegenerationCalledATool, correct_identity_collision,
-    regenerations_offered, render_system_reading, web_search_route_notice,
+    regenerations_offered, render_system_reading, review_with_pattern_note,
+    unexpanded_pattern_note, web_search_route_notice,
 )
 from intergen.session_manager import SessionManager
 from intergen.conversation_state import (
@@ -3590,6 +3591,15 @@ class WebServer:
                     kept_answer_reasons.append(
                         "the wiki page the answer drew on was named at the end")
 
+        # A run the model made this turn whose command held a word a shell
+        # would have expanded is told, beside the answer, that the word was
+        # handed to the program as typed: the route's note, in its words.
+        _pattern_note = unexpanded_pattern_note(tool_calls_made, tool_results)
+        if _pattern_note and full_response.strip():
+            full_response = full_response.rstrip() + "\n\n" + _pattern_note
+            kept_answer_reasons.append(
+                "a pattern word the run handed on as typed was named at the end")
+
         # THE PHONE-A-FRIEND OFFER, DECIDED WHERE THE ANSWER IS. The verdict
         # this method starts from was made by route(decide_only=True) before
         # the answer existed, so it never carries an offer, and stream_end used
@@ -4550,9 +4560,10 @@ class WebServer:
                         ConversationTrustState, IngressTracker,
                     )
                     loop = asyncio.get_running_loop()
-                    _review_cb = self._make_web_review_callback(
-                        ctx, turn_id, loop,
-                    )
+                    # The card of a held run says it when the command holds
+                    # a pattern word that is not expanded, as the route's does.
+                    _review_cb = review_with_pattern_note(
+                        self._make_web_review_callback(ctx, turn_id, loop))
                     from intergen.tool_registry import CallOrigin
                     _exec_ctx = glass.bind_context()
                     exec_future = loop.run_in_executor(
