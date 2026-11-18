@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""An assistant the person turned off stays off.
+
+The Enable InterGen AI application turned the assistant off with
+``systemctl --user disable --now intergen.service`` and printed that command as
+the way to turn it off. A disable leaves the unit's D-Bus activation open: the
+assistant ships an activation file (SystemdService=intergen.service), and two
+status reads called its name with no flags, so a call started the unit again:
+the panel extension's readiness poll (at start and every 20 seconds) and the
+Welcomer's engine probe while its InterGen page is open.
+
+The off now holds:
+
+- the toggle's OFF masks the unit (``systemctl --user mask --now``), which
+  closes every start of it, its activation and the installer's global
+  enablement among them; its ON unmasks before it enables or hands over to
+  setup, and says so when the unmask fails; its status read reads a masked
+  unit as off;
+- the two status reads pass DO_NOT_AUTO_START, as the launch monitor does, so
+  a read never starts what it reads.
+
+The toggle runs with its systemctl calls recorded (nothing reaches a manager).
+The two status reads run against a private bus this test starts in its own
+directory, whose one activation file, the shipped file's Name and
+SystemdService with a stand-in Exec, records that it was started: the
+Welcomer's own probe is called on it, and so is a call with the flags the
+panel's source passes. A plain call on the same bus starts the stand-in: the
+instrument is shown to see a start before it is trusted to see none.
+"""
+import importlib.util
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import gi
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Gio, GLib  # noqa: E402
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+TOGGLE = REPO_ROOT / "packages/desktop/intergen-toggle/assets/intergen-toggle.py"
+WELCOME = REPO_ROOT / "assets/intergen-welcome/intergen-welcome.py"
+PANEL = REPO_ROOT / "intergen/panel/extension/extension.js"
+BUS_NAME = "com.intergenos.InterGen"
+BUS_PATH = "/com/intergenos/InterGen"
+UNIT = "intergen.service"
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+toggle = _load("intergen_toggle_off", TOGGLE)
+welcome = _load("intergen_welcome_off", WELCOME)
+
+
+class _Switch:
+    def __init__(self, active):
+        self._active = active
+
+    def get_active(self):
+        return self._active
+
+
+class _Window:
+    """What the toggle's handler reads of its window."""
+
+    def __init__(self):
+        self.errors = []
+
+    def _show_error(self, message):
+        self.errors.append(message)
+
+    def _refresh_status_once(self):
+        return False
+
+
+class TheTogglesOffHolds(unittest.TestCase):
+
+    def toggled(self, active, *, model, fail=()):
+        """The toggle's switch moved to ``active``: the systemctl calls it
+        made, the calls made before setup was handed the terminal (None when
+        it was not), and the errors it showed. A call whose verb is in
+        ``fail`` answers rc 1."""
+        calls = []
+        handed = []
+
+        def systemctl_user(*args):
+            calls.append(args)
+            return (1, "", f"{args[0]} refused for this test") if args[0] in fail else (0, "", "")
+
+        def spawn():
+            handed.append(list(calls))
+            return True
+
+        window = _Window()
+        with mock.patch.object(toggle, "systemctl_user", systemctl_user), \
+                mock.patch.object(toggle, "model_present", lambda: model), \
+                mock.patch.object(toggle, "spawn_setup_in_terminal", spawn), \
+                mock.patch.object(toggle.GLib, "timeout_add_seconds", lambda *a, **k: 0):
+            toggle.IntergenToggleApp._on_toggled(window, _Switch(active), None)
+        return calls, (handed[0] if handed else None), window.errors
+
+    def test_the_off_masks_the_unit_and_stops_it(self):
+        calls, _handed, errors = self.toggled(False, model=True)
+        self.assertEqual(calls, [("mask", "--now", UNIT)])
+        self.assertEqual(errors, [])
+
+    def test_an_on_unmasks_before_it_enables(self):
+        calls, _handed, errors = self.toggled(True, model=True)
+        self.assertEqual(calls, [("unmask", UNIT), ("enable", "--now", UNIT)])
+        self.assertEqual(errors, [])
+
+    def test_an_on_with_no_model_unmasks_before_setup_is_handed_the_unit(self):
+        calls, handed, errors = self.toggled(True, model=False)
+        self.assertEqual(calls, [("unmask", UNIT)])
+        self.assertEqual(handed, [("unmask", UNIT)], "setup was handed a unit still masked")
+        self.assertEqual(errors, [])
+
+    def test_an_unmask_that_fails_is_told_and_nothing_is_enabled(self):
+        calls, handed, errors = self.toggled(True, model=True, fail=("unmask",))
+        self.assertEqual(calls, [("unmask", UNIT)])
+        self.assertIsNone(handed)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("unmask", errors[0])
+
+    def test_a_masked_unit_reads_as_off(self):
+        answers = {"is-enabled": ("masked", 1), "is-active": ("inactive", 3)}
+
+        def run(argv, **_kwargs):
+            out, rc = answers[argv[2]]
+            return subprocess.CompletedProcess(argv, rc, stdout=out + "\n", stderr="")
+
+        with mock.patch.object(toggle.subprocess, "run", run):
+            self.assertEqual(toggle.service_status(), ("disabled", False))
+
+
+def _code_only(js):
+    """``js`` without its comments, so a flag named in prose is not read as
+    the flag a call passes."""
+    js = re.sub(r"/\*.*?\*/", "", js, flags=re.S)
+    return "\n".join(line.split("//", 1)[0] for line in js.splitlines())
+
+
+def _panel_status_flags():
+    """The Gio.DBusCallFlags the panel's readiness read (_checkReady) passes."""
+    code = _code_only(PANEL.read_text(encoding="utf-8"))
+    body = code.split("\n  _checkReady() {", 1)[1].split("\n  }\n", 1)[0]
+    return set(re.findall(r"Gio\.DBusCallFlags\.(\w+)", body))
+
+
+class _ActivatingBus:
+    """A private bus started in a directory of its own, whose one activation
+    file names the assistant's bus with a stand-in Exec that records each
+    start in a file and exits without claiming the name."""
+
+    def __init__(self):
+        self.dir = tempfile.mkdtemp(prefix="off-bus-")
+        services = os.path.join(self.dir, "services")
+        os.mkdir(services)
+        self.started = os.path.join(self.dir, "started")
+        with open(os.path.join(services, f"{BUS_NAME}.service"), "w", encoding="utf-8") as fh:
+            fh.write("[D-BUS Service]\n"
+                     f"Name={BUS_NAME}\n"
+                     f"Exec=/usr/bin/touch {self.started}\n"
+                     f"SystemdService={UNIT}\n")
+        config = os.path.join(self.dir, "bus.conf")
+        with open(config, "w", encoding="utf-8") as fh:
+            fh.write('<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"\n'
+                     ' "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">\n'
+                     "<busconfig>\n  <type>session</type>\n"
+                     f"  <listen>unix:path={self.dir}/bus</listen>\n"
+                     f"  <servicedir>{services}</servicedir>\n"
+                     '  <policy context="default">\n'
+                     '    <allow send_destination="*" eavesdrop="true"/>\n'
+                     '    <allow eavesdrop="true"/>\n    <allow own="*"/>\n'
+                     "  </policy>\n</busconfig>\n")
+        self.daemon = subprocess.Popen(
+            ["dbus-daemon", f"--config-file={config}", "--nofork", "--print-address=1"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        address = self.daemon.stdout.readline().strip()
+        if not address:
+            self.close()
+            raise RuntimeError("the private bus printed no address")
+        self.connection = Gio.DBusConnection.new_for_address_sync(
+            address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
+            | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+
+    def status(self, flags):
+        """A Status call to the assistant's name with ``flags``: its error, or
+        None when it answered."""
+        try:
+            self.connection.call_sync(BUS_NAME, BUS_PATH, BUS_NAME, "Status", None,
+                                      GLib.VariantType("(s)"), flags, 5000, None)
+        except GLib.Error as exc:
+            return exc
+        return None
+
+    def was_started(self):
+        return os.path.exists(self.started)
+
+    def close(self):
+        connection = getattr(self, "connection", None)
+        if connection is not None:
+            connection.close_sync(None)
+        self.daemon.terminate()
+        self.daemon.communicate(timeout=10)
+
+
+class AStatusReadStartsNothing(unittest.TestCase):
+
+    def setUp(self):
+        self.bus = _ActivatingBus()
+        self.addCleanup(self.bus.close)
+
+    def test_a_plain_call_starts_the_stand_in(self):
+        # The instrument sees a start: the activation file is live.
+        self.bus.status(Gio.DBusCallFlags.NONE)
+        self.assertTrue(self.bus.was_started(), "the bus never ran the stand-in")
+
+    def test_the_panels_readiness_read_starts_nothing(self):
+        names = _panel_status_flags()
+        flags = Gio.DBusCallFlags.NONE
+        for name in names:
+            flags |= getattr(Gio.DBusCallFlags, name)
+        failed = self.bus.status(flags)
+        self.assertFalse(self.bus.was_started(),
+                         f"the panel's read, with {sorted(names)}, started the assistant")
+        self.assertIsNotNone(failed)
+        self.assertEqual(names, {"DO_NOT_AUTO_START"},
+                         f"the panel's Status call passes {names or 'no'} flags")
+
+    def test_the_welcomers_probe_starts_nothing_and_reads_down(self):
+        with mock.patch.object(welcome.Gio, "bus_get_sync", lambda *a, **k: self.bus.connection):
+            state = welcome._intergen_engine_state_blocking()
+        self.assertFalse(self.bus.was_started(), "the Welcomer's probe started the assistant")
+        self.assertEqual(state, "down")
+
+
+if __name__ == "__main__":
+    unittest.main()
