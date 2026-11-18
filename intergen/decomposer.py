@@ -398,8 +398,7 @@ def negated_spans(query: str) -> list[tuple[int, int]]:
 # "without using any tools" is as explicit as "do not use any tools", so each
 # verb is written in both its plain and its -ing form. Anything not listed
 # returns False.
-_TOOL_PROHIBITION = re.compile(
-    r"\b(?:"
+_PROHIBITED_ACTS = (
     r"(?:use|using)\s+(?:any\s+)?(?:tools?|tooling)"
     r"|(?:call|calling)\s+(?:any\s+)?tools?"
     r"|(?:invoke|invoking)\s+(?:any\s+)?tools?"
@@ -414,8 +413,54 @@ _TOOL_PROHIBITION = re.compile(
     r"|(?:search|searching)\s+online"
     r"|(?:go|going)\s+online"
     r"|(?:browse|browsing)\s+the\s+(?:web|internet)"
-    r"|(?:look|looking)\s+anything\s+up"
-    r")\b", re.IGNORECASE)
+    r"|(?:look|looking)\s+anything\s+up")
+_TOOL_PROHIBITION = re.compile(r"\b(?:" + _PROHIBITED_ACTS + r")\b", re.IGNORECASE)
+
+# THE OBJECTS A PROHIBITION ALSO NAMES ITS CAPABILITY BY (2026-11-18). Measured
+# over 510 wordings of a prohibition, the pairs above missed "run a command",
+# "run anything", "run programs", "run scripts", "run shell commands", "execute
+# anything", "use a tool", "use the terminal", "use the shell", "use the
+# internet", "use the network", "use commands" and "touch anything". Each names
+# the capability only where its clause ends: "do not run anything that changes
+# the system" forbids one kind of command and "do not use the shell script I
+# wrote" one file, so an object followed by more of its own noun phrase is not
+# read. A clause ends at a mark, at a conjunction, or at a closing courtesy.
+_CLAUSE_END = (r"(?=\s*(?:[,.;:!?)\]]|$)|\s+(?:and|or|but|then|so|please|thanks|thank\s+you|at\s+all"
+               r"|whatsoever|for\s+(?:this|that|now|it|me)|right\s+now|today|here)\b)")
+_PROHIBITED_OBJECTS = (
+    r"(?:run|running|execute|executing)\s+(?:any\s+|a\s+)?(?:commands?|shell\s+commands?|programs?|scripts?)"
+    r"|(?:run|running|execute|executing|touch|touching)\s+anything"
+    r"|(?:use|using)\s+(?:any\s+|a\s+|the\s+)?(?:tools?|tooling|commands?|terminal|shell|internet|network|web)")
+_TOOL_PROHIBITION_AT_CLAUSE_END = re.compile(
+    r"\b(?:" + _PROHIBITED_OBJECTS + r")" + _CLAUSE_END, re.IGNORECASE)
+
+# THE GOVERNORS "no", "with no", "avoid" AND "refrain from" (2026-11-18). They
+# govern a prohibition only as its own first words: "no running any commands",
+# "avoid using the internet", "refrain from running commands". "No" also
+# answers a question and describes a machine ("no, what is my ip"; "why is
+# there no internet"), so a "no" reads only where its clause begins.
+_CLAUSE_START = r"(?:^|[,.;:!?(\[–—-]|\b(?:please|just|and|but|so|also|then|kindly)\b)\s*"
+_GOVERNED_PROHIBITION = re.compile(
+    r"(?:" + _CLAUSE_START + r"(?:with\s+)?no\s+"
+    r"|\b(?:avoid|avoiding|refrain\s+from|refraining\s+from)\s+(?:ever\s+)?)"
+    r"(?:" + _PROHIBITED_ACTS + r"|" + _PROHIBITED_OBJECTS + r")" + _CLAUSE_END, re.IGNORECASE)
+
+# THE NOUN FORMS: "no commands", "with no tools", "without any tools", "no
+# internet", "no lookups". The noun follows its governor directly and ends its
+# clause; after "no" or "with no" the clause must begin there too.
+_PROHIBITED_NOUNS = (r"(?:any\s+)?(?:commands?|shell\s+commands?|tools?|tool\s+(?:use|usage|calls?)|terminal"
+                     r"|internet|network|web\s+search(?:es|ing)?|searching|searches|lookups?|look-?ups?)")
+_NOUN_PROHIBITION = re.compile(
+    r"(?:" + _CLAUSE_START + r"(?:with\s+)?no\s+|\bwithout\s+(?:the\s+)?)"
+    + _PROHIBITED_NOUNS + _CLAUSE_END, re.IGNORECASE)
+
+# THE PHRASES THAT GOVERN THEMSELVES, each its own clause: "run nothing",
+# "execute nothing", "nothing online", "offline only", "stay offline",
+# "commands are not allowed", "tools are off limits".
+_PROHIBITION_PHRASE = re.compile(
+    _CLAUSE_START + r"(?:(?:run|execute|use)\s+nothing|nothing\s+online|offline\s+only|stay\s+offline"
+    r"|(?:commands?|tools?)\s+(?:are|is)\s+(?:not\s+allowed|off[\s-]limits|forbidden|prohibited))"
+    + _CLAUSE_END, re.IGNORECASE)
 
 
 def turn_forbids_tools(query: str) -> bool:
@@ -423,9 +468,12 @@ def turn_forbids_tools(query: str) -> bool:
 
     Pure and tier-free, like :func:`negated_spans`, which it reuses: a
     prohibition counts only when it falls inside a span that negation already
-    governs ("do not", "don't", "never", "without"). The phrase alone is not
-    enough — "should I use tools for this?" asks about tools and forbids
-    nothing.
+    governs ("do not", "don't", "never", "without"), or when a governor read
+    only as a prohibition's own first words leads it ("no", "with no",
+    "avoid", "refrain from"), or when it is one of the noun forms and phrases
+    that govern themselves ("no commands", "without any tools", "run
+    nothing"). The phrase alone is not enough — "should I use tools for
+    this?" asks about tools and forbids nothing.
 
     WHY THIS EXISTS. Tool SCHEMAS are offered to the model on eligible turns.
     When the person has written "Do not use tools, run commands, access files,
@@ -440,9 +488,11 @@ def turn_forbids_tools(query: str) -> bool:
     needed a tool while a wrong False only leaves today's behaviour in place.
     """
     for start, end in negated_spans(query):
-        if _TOOL_PROHIBITION.search(query[start:end]):
+        span = query[start:end]
+        if _TOOL_PROHIBITION.search(span) or _TOOL_PROHIBITION_AT_CLAUSE_END.search(span):
             return True
-    return False
+    return bool(_GOVERNED_PROHIBITION.search(query) or _NOUN_PROHIBITION.search(query)
+                or _PROHIBITION_PHRASE.search(query))
 
 
 def _merge_negated_scope(query: str, parts: list[str]) -> list[str]:
