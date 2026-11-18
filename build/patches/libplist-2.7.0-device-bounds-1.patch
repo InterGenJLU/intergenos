@@ -1,4 +1,4 @@
-Subject: [PATCH] bound the binary parser's nesting depth and node count
+Subject: [PATCH] bound the binary parser's nesting depth, node count and copied bytes
 
 - parse_bin_node_at_index (src/bplist.c) recursed once for every level of
   nesting in a binary property list, and its only test on the path was
@@ -16,29 +16,39 @@ Subject: [PATCH] bound the binary parser's nesting depth and node count
   makes one node for the root and one for each reference, and each
   reference takes at least one byte of its own, so such a list is never
   refused.
+- Every reference to a string, data or UTF-16 object made a new copy of
+  it, and the node bound counts references, not the bytes they copy: a
+  list of 32,820 bytes whose array refers 16,384 times to one string of
+  16,384 bytes made 268,435,456 bytes of copies. A parse now copies no
+  more than 16 times the list's length and 64 KiB out of its strings and
+  data, and the whole parse is refused when it would copy more; a list in
+  which each object is reached once copies at most its own length.
 - Upstream's master (b3f14c22, 2026-11-16) bounds the nesting at 512
   levels (e45099fb) and the node count at num_objects * 16 + 65536
   (2b3cc554). The node bound here is the list's own length, the tighter
   figure: upstream's lets a list of a few hundred bytes make more than
-  65,536 nodes, and a list of n bytes up to about 16n + 65,536.
+  65,536 nodes, and a list of n bytes up to about 16n + 65,536. It bounds
+  no sum of the bytes a parse copies.
 ---
- src/bplist.c | 24 ++++++++++++++++++++++++
- 1 file changed, 24 insertions(+)
+ src/bplist.c | 57 +++++++++++++++++++++++++++++++++++
+ 1 file changed, 57 insertions(+)
 
 diff --git a/src/bplist.c b/src/bplist.c
-index 85e55e2..8e1f283 100644
+index 85e55e2..a463de5 100644
 --- a/src/bplist.c
 +++ b/src/bplist.c
-@@ -238,6 +238,8 @@ struct bplist_data {
+@@ -238,6 +238,10 @@ struct bplist_data {
      uint8_t offset_size;
      const char* offset_table;
      uint32_t level;
 +    uint64_t nodes_parsed;
 +    uint64_t max_nodes;
++    uint64_t payload;
++    uint64_t max_payload;
      ptrarray_t* used_indexes;
  };
  
-@@ -271,6 +273,11 @@ void plist_bin_set_debug(int debug)
+@@ -271,6 +275,20 @@ void plist_bin_set_debug(int debug)
  #endif
  }
  
@@ -47,10 +57,67 @@ index 85e55e2..8e1f283 100644
 + * so 512 levels take about 57 KB of stack. */
 +#define BPLIST_MAX_NESTING_DEPTH 512
 +
++/* The bytes a parse copies out of a list's strings, data and UTF-16
++ * strings, summed over the whole parse: 16 times the list's length and
++ * 64 KiB. A list in which each object is reached once copies at most its
++ * own length; one that shares an object among several references copies
++ * it once for each, and each reference takes at least one byte of the
++ * list. */
++#define BPLIST_PAYLOAD_PER_BYTE 16
++#define BPLIST_PAYLOAD_SLACK 65536
++
  static plist_t parse_bin_node_at_index(struct bplist_data *bplist, uint32_t node_index);
  
  static plist_t parse_int_node(const char **bnode, uint8_t size)
-@@ -802,6 +809,21 @@ static plist_t parse_bin_node_at_index(struct bplist_data *bplist, uint32_t node
+@@ -615,6 +633,20 @@ static plist_t parse_uid_node(const char **bnode, uint8_t size)
+     return node_create(NULL, data);
+ }
+ 
++/* Every reference to a string, data or UTF-16 object copies the object
++ * again, and the node budget bounds the references, not the bytes they
++ * copy: a list of n bytes could copy about n*n/4. A parse copies no more
++ * than its payload budget, and the whole parse is refused when it would. */
++static int payload_fits(struct bplist_data *bplist, uint64_t bytes)
++{
++    if (bytes > bplist->max_payload - bplist->payload) {
++        PLIST_BIN_ERR("%s: more than %" PRIu64 " bytes of strings and data\n", __func__, bplist->max_payload);
++        return 0;
++    }
++    bplist->payload += bytes;
++    return 1;
++}
++
+ static plist_t parse_bin_node(struct bplist_data *bplist, const char** object)
+ {
+     uint16_t type = 0;
+@@ -727,6 +759,8 @@ static plist_t parse_bin_node(struct bplist_data *bplist, const char** object)
+             PLIST_BIN_ERR("%s: BPLIST_DATA data bytes point outside of valid range\n", __func__);
+             return NULL;
+         }
++        if (!payload_fits(bplist, size))
++            return NULL;
+         return parse_data_node(object, size);
+ 
+     case BPLIST_STRING:
+@@ -734,6 +768,8 @@ static plist_t parse_bin_node(struct bplist_data *bplist, const char** object)
+             PLIST_BIN_ERR("%s: BPLIST_STRING data bytes point outside of valid range\n", __func__);
+             return NULL;
+         }
++        if (!payload_fits(bplist, size))
++            return NULL;
+         return parse_string_node(object, size);
+ 
+     case BPLIST_UNICODE:
+@@ -745,6 +781,8 @@ static plist_t parse_bin_node(struct bplist_data *bplist, const char** object)
+             PLIST_BIN_ERR("%s: BPLIST_UNICODE data bytes point outside of valid range\n", __func__);
+             return NULL;
+         }
++        if (!payload_fits(bplist, size*2))
++            return NULL;
+         return parse_unicode_node(object, size);
+ 
+     case BPLIST_SET:
+@@ -802,6 +840,21 @@ static plist_t parse_bin_node_at_index(struct bplist_data *bplist, uint32_t node
          return NULL;
      }
  
@@ -72,12 +139,14 @@ index 85e55e2..8e1f283 100644
      /* store node_index for current recursion level */
      if ((uint32_t)ptr_array_size(bplist->used_indexes) < bplist->level+1) {
          while ((uint32_t)ptr_array_size(bplist->used_indexes) < bplist->level+1) {
-@@ -921,6 +943,8 @@ plist_err_t plist_from_bin(const char *plist_bin, uint32_t length, plist_t * pli
+@@ -921,6 +974,10 @@ plist_err_t plist_from_bin(const char *plist_bin, uint32_t length, plist_t * pli
      bplist.offset_size = offset_size;
      bplist.offset_table = offset_table;
      bplist.level = 0;
 +    bplist.nodes_parsed = 0;
 +    bplist.max_nodes = length;
++    bplist.payload = 0;
++    bplist.max_payload = (uint64_t)length * BPLIST_PAYLOAD_PER_BYTE + BPLIST_PAYLOAD_SLACK;
      bplist.used_indexes = ptr_array_new(16);
  
      if (!bplist.used_indexes) {
