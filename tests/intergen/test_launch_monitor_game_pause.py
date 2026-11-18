@@ -32,7 +32,12 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio  # noqa: E402
+
+REPO =Path(__file__).resolve().parents[2]
 EXT_DIR = (REPO / "assets" / "intergenos-launch-monitor"
            / "intergenos-launch-monitor@intergenos.org")
 SCHEMA = (EXT_DIR / "schemas"
@@ -140,9 +145,13 @@ class TestExtensionDaemonCall(unittest.TestCase):
     def test_it_does_not_auto_start_intergen(self):
         """InterGen ships a D-Bus activation file, so a plain call would START
         the assistant in order to tell it to stop. Checked on the flag the call
-        actually passes, not on any mention of it."""
+        actually passes, not on any mention of it, and each name resolved
+        against Gio: GJS reads a name that is not a member as undefined and
+        passes it as 0, which is the plain call."""
         flags = set(re.findall(r"Gio\.DBusCallFlags\.(\w+)", self.code))
-        self.assertEqual(flags, {"DO_NOT_AUTO_START"},
+        missing = sorted(name for name in flags if not hasattr(Gio.DBusCallFlags, name))
+        self.assertEqual(missing, [], "not members of Gio.DBusCallFlags")
+        self.assertEqual(flags, {"NO_AUTO_START"},
                          f"the daemon call passes {flags or 'no'} flags")
 
     def test_it_reads_the_declared_setting(self):

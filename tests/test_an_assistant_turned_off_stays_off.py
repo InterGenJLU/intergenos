@@ -19,15 +19,21 @@ The off now holds:
   setup, and says so when the unmask fails; its status read reads a masked
   unit as off;
 - the two status reads pass NO_AUTO_START (Gio.DBusCallFlags' own flag), so
-  a read never starts what it reads.
+  a read never starts what it reads;
+- the game launch monitor's pause and resume calls pass NO_AUTO_START too.
+  They named DO_NOT_AUTO_START, which is Gio.DBusProxyFlags' flag and not a
+  member of Gio.DBusCallFlags: GJS reads it as undefined and passes it as 0,
+  a plain call, so every game launch asked the bus to start the assistant.
 
 The toggle runs with its systemctl calls recorded (nothing reaches a manager).
-The two status reads run against a private bus this test starts in its own
-directory, whose one activation file, the shipped file's Name and
-SystemdService with a stand-in Exec, records that it was started: the
-Welcomer's own probe is called on it, and so is a call with the flags the
-panel's source passes. A plain call on the same bus starts the stand-in: the
-instrument is shown to see a start before it is trusted to see none.
+The status reads and the monitor's call run against a private bus this test
+starts in its own directory, whose one activation file, the shipped file's
+Name and SystemdService with a stand-in Exec, records that it was started: the
+Welcomer's own probe is called on it, and so are calls with the flags the
+panel's and the monitor's sources pass, each name resolved against Gio (a name
+that is not a member counts as 0, as GJS passes it). A plain call on the same
+bus starts the stand-in: the instrument is shown to see a start before it is
+trusted to see none.
 """
 import importlib.util
 import os
@@ -47,6 +53,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 TOGGLE = REPO_ROOT / "packages/desktop/intergen-toggle/assets/intergen-toggle.py"
 WELCOME = REPO_ROOT / "assets/intergen-welcome/intergen-welcome.py"
 PANEL = REPO_ROOT / "intergen/panel/extension/extension.js"
+LAUNCH_MONITOR = (REPO_ROOT / "assets/intergenos-launch-monitor"
+                  / "intergenos-launch-monitor@intergenos.org/extension.js")
 BUS_NAME = "com.intergenos.InterGen"
 BUS_PATH = "/com/intergenos/InterGen"
 UNIT = "intergen.service"
@@ -222,6 +230,24 @@ def _panel_status_flags():
     return set(re.findall(r"Gio\.DBusCallFlags\.(\w+)", body))
 
 
+def _launch_monitor_call_flags():
+    """The Gio.DBusCallFlags the game launch monitor's daemon call
+    (_callDaemon, its pause and its resume) passes."""
+    code = _code_only(LAUNCH_MONITOR.read_text(encoding="utf-8"))
+    body = code.split("\n    _callDaemon(", 1)[1].split("\n    }\n", 1)[0]
+    return set(re.findall(r"Gio\.DBusCallFlags\.(\w+)", body))
+
+
+def _as_gjs_passes(names):
+    """The flags value GJS passes for ``names``: a name that is not a member
+    of Gio.DBusCallFlags reads as undefined there, which a flags argument
+    takes as 0 (fired on a private bus: a call with it starts the unit)."""
+    flags = Gio.DBusCallFlags.NONE
+    for name in names:
+        flags |= getattr(Gio.DBusCallFlags, name, Gio.DBusCallFlags.NONE)
+    return flags
+
+
 class _ActivatingBus:
     """A private bus started in a directory of its own, whose one activation
     file names the assistant's bus with a stand-in Exec that records each
@@ -293,15 +319,25 @@ class AStatusReadStartsNothing(unittest.TestCase):
 
     def test_the_panels_readiness_read_starts_nothing(self):
         names = _panel_status_flags()
-        flags = Gio.DBusCallFlags.NONE
-        for name in names:
-            flags |= getattr(Gio.DBusCallFlags, name)
-        failed = self.bus.status(flags)
+        failed = self.bus.status(_as_gjs_passes(names))
         self.assertFalse(self.bus.was_started(),
                          f"the panel's read, with {sorted(names)}, started the assistant")
         self.assertIsNotNone(failed)
+        missing = sorted(n for n in names if not hasattr(Gio.DBusCallFlags, n))
+        self.assertEqual(missing, [], "not members of Gio.DBusCallFlags (GJS passes them as 0)")
         self.assertEqual(names, {"NO_AUTO_START"},
                          f"the panel's Status call passes {names or 'no'} flags")
+
+    def test_the_launch_monitors_game_call_starts_nothing(self):
+        names = _launch_monitor_call_flags()
+        failed = self.bus.status(_as_gjs_passes(names))
+        self.assertFalse(self.bus.was_started(),
+                         f"the launch monitor's call, with {sorted(names)}, started the assistant")
+        self.assertIsNotNone(failed)
+        missing = sorted(n for n in names if not hasattr(Gio.DBusCallFlags, n))
+        self.assertEqual(missing, [], "not members of Gio.DBusCallFlags (GJS passes them as 0)")
+        self.assertEqual(names, {"NO_AUTO_START"},
+                         f"the launch monitor's call passes {names or 'no'} flags")
 
     def test_the_welcomers_probe_starts_nothing_and_reads_down(self):
         with mock.patch.object(welcome.Gio, "bus_get_sync", lambda *a, **k: self.bus.connection):
