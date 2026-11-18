@@ -51,7 +51,7 @@ from intergen.conversation_state import (
 from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analysis_and_record, analyze_query, command_before_purpose,
                                  DecomposedQuery, decomposition_preface,
-                                 refers_back, turn_forbids_tools)
+                                 refers_back, turn_forbids_tools, unattached_negator)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               BRING_UP_TO_DATE_REQUEST,
                               SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN,
@@ -91,7 +91,7 @@ from intergen.metrics import EventLogger, MetricsTracker
 from intergen.trace import get_tracer
 from intergen.safety import (
     _COMMAND_PREFIX,
-    classify_command, get_blocked_response, honest_action_fallback,
+    classify_command, command_leaves_the_machine, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
     screen_execution_claim,
     screen_capability_claim, capability_grounding_note, honest_capability_fallback,
@@ -15551,6 +15551,27 @@ class ConversationRouter(RouterInterface):
                 source="explain_offer_run", handled=True,
                 answer_linkage=AnswerLinkage(
                     kind="code", renderer="honest_fallback"))
+        # A SEARCH, OR A COMMAND THAT LEAVES THE MACHINE, FAILS CLOSED ON AN
+        # UNREAD NEGATOR, as a fixed probe does (_run_fixed_command): the explicit
+        # search and an accepted offer reach the network through this dispatch,
+        # and a turn whose text holds a negator the no-tools reader did not read
+        # as its prohibition sends nothing; the answer names what it did not run.
+        leaves = tool == "web_search" or (
+            tool not in ("write_file", "manage_packages", "manage_services")
+            and command_leaves_the_machine(command))
+        word = unattached_negator(self._turn_typed_text or "") if leaves else None
+        if word is not None:
+            what = (f"the search for \"{args.get('query', command) if args else command}\""
+                    if tool == "web_search" else f"the command {command}")
+            self._withhold_network_call(command, word, path="staged_action", tool=tool)
+            return RouteResult(
+                text=(f"I did not run {what}: it sends a request off this machine, "
+                      f"and your message says \"{word}\", which I could not read for "
+                      "certain as allowing that, so nothing left the machine. Ask "
+                      "again without it and I will run it."),
+                source="explain_offer_run", handled=True,
+                answer_linkage=AnswerLinkage(
+                    kind="code", renderer="honest_fallback"))
         call, display = self._staged_offer_call(command, tool, args)
         tool = call.name
         # A call id, stamped as the fast path stamps one (_execute_tool_call):
@@ -15744,6 +15765,18 @@ class ConversationRouter(RouterInterface):
                 "command": command,
             })
             return None
+        # A PROBE THAT LEAVES THE MACHINE FAILS CLOSED ON AN UNREAD NEGATOR. The
+        # reading above is a closed list, so a prohibition written another way
+        # ("what is my ip, nothing should leave this machine") is not read and
+        # the probe would run. A command that sends a request off the machine
+        # is not run when the turn's text holds a negator that reading did not
+        # read as its prohibition (decomposer.unattached_negator): the caller
+        # reads the stop from _network_withheld and says what it did not run.
+        if command_leaves_the_machine(command):
+            word = unattached_negator(self._turn_typed_text or "")
+            if word is not None:
+                self._withhold_network_call(command, word, path="code_owned_fixed_command")
+                return None
         # A call id, stamped as the fast path stamps one, so an answer composed
         # from the probe's result names this run.
         call = ToolCall(name="run_command", arguments={"command": command},
@@ -15780,6 +15813,26 @@ class ConversationRouter(RouterInterface):
             if not keep_failed:
                 return None
         return tr.content
+
+    def _withhold_network_call(self, command: str, word: str, *, path: str,
+                               tool: str = "run_command") -> None:
+        """Record a call that leaves the machine and was not made because the
+        turn holds an unread negator: on the trail, on glass, and on the turn's
+        own record (_network_withheld), which lives and is cleared with the
+        turn's text (_turn_typed_text)."""
+        self._trail_note("dispatch", "rejected", tool=tool,
+                         reason="turn_holds_an_unread_negator", negator=word)
+        glass.emit("decision", "dispatch_declined", detail={
+            "tool": tool, "reason": "turn_holds_an_unread_negator",
+            "path": path, "command": command, "negator": word})
+        local = self._typed_storage()
+        local.withheld = (getattr(local, "withheld", None) or ()) + ((command, word),)
+
+    def _network_withheld(self) -> "tuple[tuple[str, str], ...]":
+        """The calls that leave the machine this turn did not make, each with
+        the negator that stopped it, in the order they were stopped."""
+        local = getattr(self, "_turn_typed", None)
+        return (getattr(local, "withheld", None) or ()) if local is not None else ()
 
     def _answer_ip_query(self, user_input: str, t0: float) -> RouteResult:
         """Answer "what's my IP" — internal + external IPv4 AUTO, IPv6 OFFERED.
@@ -15820,6 +15873,23 @@ class ConversationRouter(RouterInterface):
         second = (f"your external IPv4 is being reported as {external} (via Cloudflare)"
                   if external
                   else "your external IPv4 is unavailable (no internet / resolver unreachable)")
+        # A TURN WHOSE PROBES WERE STOPPED STAGES NO IPv6 OFFER: its yes runs
+        # another lookup, which the turn's own words stopped (a read prohibition
+        # stops every probe; an unread negator the ones that leave the machine).
+        withheld = self._network_withheld()
+        if withheld or getattr(self, "_turn_forbids_tools", False):
+            self._stage_single_offer()
+            text = f"{first}, and {second}."
+            if withheld:
+                text = (f"{first}. I did not run the external lookup (dig, a query to "
+                        f"1.1.1.1): it sends a request off this machine, and your message "
+                        f"says \"{withheld[0][1]}\", which I could not read for certain as "
+                        "allowing that, so nothing left the machine. Ask again without it "
+                        "and I will look it up.")
+            result = RouteResult(text=text, source="ip_answer", handled=True,
+                                 answer_linkage=AnswerLinkage(kind="code", renderer="ip_handler"))
+            self._record(result, t0, "ip_answer")
+            return result
         self._stage_single_offer(ipv6=user_input)
         result = RouteResult(
             text=f"{first}, and {second}. Want your IPv6 too? (internal + external)",
@@ -15859,7 +15929,15 @@ class ConversationRouter(RouterInterface):
                                       v6=True)
         external = _valid_external_ip(_strip_dig_txt(self._run_fixed_command(
             "dig -6 +short txt ch whoami.cloudflare @2606:4700:4700::1111 +time=2 +tries=1")), v6=True)
-        if not internal and not external:
+        withheld = self._network_withheld()
+        if withheld:
+            first = (f"Your internal IPv6 is {internal}" if internal
+                     else "Your internal IPv6 is unavailable")
+            text = (f"{first}. I did not run the external IPv6 lookup (dig, a query to "
+                    f"2606:4700:4700::1111): it sends a request off this machine, and your "
+                    f"message says \"{withheld[0][1]}\", which I could not read for certain "
+                    "as allowing that, so nothing left the machine.")
+        elif not internal and not external:
             text = ("No IPv6 connectivity here — no global IPv6 address and the "
                     "external IPv6 lookup returned nothing.")
         else:
@@ -20444,9 +20522,12 @@ class ConversationRouter(RouterInterface):
         ladder's opening beside _turn_forbids_tools, with its lifetime (per
         thread, rewritten by every turn before any stage reads it), and read
         only by the typed readers' cut (_typed_command), the hand-over's
-        check (_not_as_typed) and the model route (the question the llm_tools
+        check (_not_as_typed), the model route (the question the llm_tools
         entry's act hands the model, _text_as_typed and
-        _model_call_not_as_typed). None on a thread that has routed no turn."""
+        _model_call_not_as_typed) and the check that stops a call leaving the
+        machine on an unread negator (_run_fixed_command, _run_staged_action),
+        whose record of what it stopped (_network_withheld) is cleared with it.
+        None on a thread that has routed no turn."""
         local = getattr(self, "_turn_typed", None)
         return getattr(local, "text", None) if local is not None else None
 
@@ -20459,6 +20540,7 @@ class ConversationRouter(RouterInterface):
         local.ambiguous = None
         local.plain_form = None
         local.act_plain_form = None
+        local.withheld = None
 
     def _typed_storage(self):
         local = getattr(self, "_turn_typed", None)

@@ -495,6 +495,33 @@ def turn_forbids_tools(query: str) -> bool:
                 or _PROHIBITION_PHRASE.search(query))
 
 
+# THE NEGATORS A CALL THAT LEAVES THE MACHINE IS STOPPED BY (2026-11-18). The
+# reader above reads a closed list, so a prohibition written another way
+# ("nothing should leave this machine", "no external lookups please") reaches
+# the dispatch unread. A call that sends a request off the machine is therefore
+# not made on a turn whose text holds any negator the reader did not read as its
+# prohibition: the plain negators and their contractions with or without the
+# apostrophe, the verbs of abstaining and forbidding, and "offline" and "off
+# limits". Deliberately wide: the cost of a wrong stop is a lookup not made and
+# said so, the cost of a wrong pass is the person's words leaving the machine.
+_NEGATOR = re.compile(
+    r"\b(?:no|not|nor|never|neither|none|nothing|nobody|nowhere|without"
+    r"|avoid\w*|refrain\w*|forbid\w*|prohibit\w*|disallow\w*|offline|off[\s-]limits"
+    r"|\w+n[’']t|(?:do|does|did|ca|wo|should|must|is|are|was|were|have|has|had|would|could)nt)\b",
+    re.IGNORECASE)
+
+
+def unattached_negator(query: str) -> str | None:
+    """The first negator ``query`` holds, as written, when the no-tools reader
+    (:func:`turn_forbids_tools`) reads no prohibition in it; None when the
+    reader reads one (every call of the turn is stopped then) or when the text
+    holds no negator. Pure and tier-free."""
+    if not query or turn_forbids_tools(query):
+        return None
+    found = _NEGATOR.search(query)
+    return found.group(0) if found else None
+
+
 def _merge_negated_scope(query: str, parts: list[str]) -> list[str]:
     """Re-join any part that begins inside a negated scope onto the part before
     it, using the original text between them so nothing is reworded."""
