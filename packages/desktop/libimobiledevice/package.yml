@@ -12,7 +12,7 @@ source:
   sha256: 23cc0077e221c7d991bd0eb02150a0d49199bcca1ddf059edccee9ffd914939d
 patches:
   - file: libimobiledevice-1.4.0-device-bounds-1.patch
-    sha256: 3aeae2db458d52cbb82ffa1bcd4cacc51dc17a140a66d4588ca808bdd7bbaf5d
+    sha256: c3769e7259dcfd408bdc3abd73ad91acb561b92b559b2356beb6d035fae06dbe
 dependencies:
   build:
   - libtatsu

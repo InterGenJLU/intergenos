@@ -1,4 +1,4 @@
-Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, trace, reverse proxy and web inspector messages' lengths, and a crash report's listed names
+Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, trace, reverse proxy and web inspector messages' lengths, a backup's file reads, and a crash report's listed names
 
 - internal_plist_receive_timeout (src/property_list_service.c) read the
   message length the device sends before each property list and
@@ -54,6 +54,11 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
 - lockdownd_cu_pairing_create (src/lockdown-cu.c) signed the first 100
   bytes of a buffer as long as the pairing UUID and 64, which holds
   only for a 36-character UUID; it now signs the whole buffer.
+- mobilebackup_afc_get_file_contents (tools/idevicebackup2.c) allocated
+  the file size the device states and asked for 65536 bytes per read
+  whatever was left, so a longer answer wrote past the allocation, which
+  was never tested. Each read now asks for no more than is left, and a
+  failed allocation returns with the file closed.
 ---
  src/afc.c                   | 33 +++++++++++++--
  src/lockdown-cu.c           |  2 +-
@@ -61,8 +66,9 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
  src/property_list_service.c | 12 ++++++
  src/reverse_proxy.c         | 10 +++++
  src/webinspector.c          | 25 +++++++++++-
+ tools/idevicebackup2.c      |  8 +++-
  tools/idevicecrashreport.c  | 41 ++++++++++++++++---
- 7 files changed, 151 insertions(+), 14 deletions(-)
+ 8 files changed, 158 insertions(+), 15 deletions(-)
 
 diff --git a/src/afc.c b/src/afc.c
 index c7eed5c..6a79b18 100644
@@ -393,6 +399,28 @@ index f960fcc..d7cbb14 100644
  
  		/* copy partial data into final packet data */
  		memcpy(packet + packet_length, buffer, length);
+diff --git a/tools/idevicebackup2.c b/tools/idevicebackup2.c
+index 12d6083..a79b8e9 100644
+--- a/tools/idevicebackup2.c
++++ b/tools/idevicebackup2.c
+@@ -151,10 +151,16 @@ static void mobilebackup_afc_get_file_contents(afc_client_t afc, const char *fil
+ 		return;
+ 	}
+ 	char *buf = (char*)malloc((uint32_t)fsize);
++	if (!buf) {
++		afc_file_close(afc, f);
++		return;
++	}
+ 	uint32_t done = 0;
+ 	while (done < fsize) {
+ 		uint32_t bread = 0;
+-		afc_file_read(afc, f, buf+done, 65536, &bread);
++		/* ask for no more than is left of the size the device stated */
++		uint32_t want = (fsize - done < 65536) ? fsize - done : 65536;
++		afc_file_read(afc, f, buf+done, want, &bread);
+ 		if (bread > 0) {
+ 			done += bread;
+ 		} else {
 diff --git a/tools/idevicecrashreport.c b/tools/idevicecrashreport.c
 index b9869ae..8e1c163 100644
 --- a/tools/idevicecrashreport.c
