@@ -521,6 +521,29 @@ def apply_theme(combo):
 USER_THEME_EXTENSION = 'user-theme@gnome-shell-extensions.gcampax.github.com'
 
 
+def theme_in_force():
+    """The index in THEME_COMBOS of the look the machine is in, or None when
+    its settings match no look on the Appearance page."""
+    settings_if = Gio.Settings.new('org.gnome.desktop.interface')
+    live = {
+        'gtk_theme': settings_if.get_string('gtk-theme'),
+        'icon_theme': settings_if.get_string('icon-theme'),
+        'cursor_theme': settings_if.get_string('cursor-theme'),
+        'color_scheme': settings_if.get_string('color-scheme'),
+    }
+    # The shell theme is compared when the user-theme schema is installed;
+    # without it apply_theme cannot set one either.
+    source = Gio.SettingsSchemaSource.get_default()
+    if source is not None and source.lookup(
+            'org.gnome.shell.extensions.user-theme', True) is not None:
+        live['shell_theme'] = Gio.Settings.new(
+            'org.gnome.shell.extensions.user-theme').get_string('name')
+    for i, combo in enumerate(THEME_COMBOS):
+        if all(combo[key] == value for key, value in live.items()):
+            return i
+    return None
+
+
 def get_enabled_extensions():
     """Get the current list of enabled extensions."""
     settings = Gio.Settings.new('org.gnome.shell')
@@ -1167,7 +1190,8 @@ def build_appearance_page():
     scrolled.set_child(list_box)
     box.append(scrolled)
 
-    current_theme = [0]
+    in_force = theme_in_force()
+    current_theme = [in_force]
     preview_images = []
     first_check = None
 
@@ -1189,11 +1213,13 @@ def build_appearance_page():
         left.set_valign(Gtk.Align.CENTER)
 
         check = Gtk.CheckButton()
-        if i == 0:
-            check.set_active(True)
+        if first_check is None:
             first_check = check
         else:
             check.set_group(first_check)
+        # Chosen only when the machine is in this look: a look the person
+        # put together elsewhere is drawn with no row chosen.
+        check.set_active(i == in_force)
 
         left.append(check)
 
@@ -1267,8 +1293,8 @@ def build_appearance_page():
         list_box.append(row_frame)
 
     # Set initial active border
-    if preview_images:
-        preview_images[0].add_css_class('theme-preview-active')
+    if in_force is not None:
+        preview_images[in_force].add_css_class('theme-preview-active')
 
     return wrap_with_background(box, 'appearance-bg')
 
