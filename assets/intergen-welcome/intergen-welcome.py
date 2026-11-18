@@ -4198,8 +4198,9 @@ def _launch_intergen_setup(on_line, on_done, tier=None):
     UNPRIVILEGED — in a background thread and streams its stdout (hardware tier,
     the chosen model + its license URL, download progress) line-by-line to
     on_line(text); calls on_done(success: bool, message=None) when it exits. On
-    success it also best-effort enables the user service so InterGen is live
-    without a reboot. `intergen setup` itself does the real work — hardware
+    success it also unmasks the user service and enables and starts it, so
+    InterGen is live without a reboot; a step that fails is reported as a
+    failed setup. `intergen setup` itself does the real work — hardware
     detect, fit the model to the tier, record license acceptance, download and
     pin-verify as the user, escalate once under the registered action to install
     into the root-owned store, mint the auth/dispatch tokens. Factored to module

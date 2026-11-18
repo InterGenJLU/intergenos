@@ -203,8 +203,9 @@ class IntergenToggleApp(Adw.Application):
         toggle_row = Adw.SwitchRow()
         toggle_row.set_title('Enable InterGen AI')
         toggle_row.set_subtitle(
-            'Starts the local AI assistant service. Setup downloads a ~4–5 GB '
-            'language model on first enable.'
+            'Turns the local AI assistant on, now and at every login. Setup '
+            'shows the download size for your hardware and asks before it '
+            'downloads.'
         )
         self._switch_row = toggle_row
         toggle_row.connect('notify::active', self._on_toggled)

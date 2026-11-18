@@ -160,10 +160,11 @@ def _restart_user_daemon() -> bool:
     stays mute until the user reboots. `intergen setup` is the onboarding driver,
     so it owns making InterGen live the moment the model lands.
 
-    Runs as the INVOKING user: setup is normally `pkexec intergen setup` (root),
-    but intergen.service is a `--user` unit, so a bare root `systemctl --user`
-    would target root's (non-existent) manager. We drop to the invoking uid/gid
-    with their XDG_RUNTIME_DIR so the user's own manager acts. On any failure
+    Runs as the INVOKING user: setup may run as root (the person's own pkexec
+    or sudo) or as the person, but intergen.service is a `--user` unit, so a
+    bare root `systemctl --user` would target root's (non-existent) manager.
+    Under root we drop to the invoking uid/gid, with none of root's groups,
+    and their XDG_RUNTIME_DIR so the user's own manager acts. On any failure
     the caller prints the commands that turn it on (_print_how_to_turn_it_on).
     """
     try:
