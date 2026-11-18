@@ -1604,13 +1604,39 @@ PROMPT_OPTIONS = [
 ]
 
 
+STARSHIP_INIT_LINE = 'eval "$(starship init bash)"'
+STARSHIP_BLOCK_START = '# >>> intergen-welcome: starship >>>'
+STARSHIP_BLOCK_END = '# <<< intergen-welcome: starship <<<'
+
+
+def prompt_in_force():
+    """'starship' when ~/.bashrc carries the starship block this page writes,
+    'stock' when it does not, or None when ~/.bashrc cannot be read."""
+    import pathlib
+    bashrc = pathlib.Path.home() / '.bashrc'
+    try:
+        content = bashrc.read_text() if bashrc.exists() else ''
+    except (OSError, UnicodeDecodeError):
+        return None
+    in_block = False
+    for line in content.split('\n'):
+        stripped = line.strip()
+        if stripped == STARSHIP_BLOCK_START:
+            in_block = True
+        elif stripped == STARSHIP_BLOCK_END:
+            in_block = False
+        elif in_block and stripped == STARSHIP_INIT_LINE:
+            return 'starship'
+    return 'stock'
+
+
 def apply_prompt(prompt_id):
     """Append or strip the starship init block in ~/.bashrc. Idempotent."""
     import pathlib
     bashrc = pathlib.Path.home() / '.bashrc'
-    starship_line = 'eval "$(starship init bash)"'
-    marker_start = '# >>> intergen-welcome: starship >>>'
-    marker_end = '# <<< intergen-welcome: starship <<<'
+    starship_line = STARSHIP_INIT_LINE
+    marker_start = STARSHIP_BLOCK_START
+    marker_end = STARSHIP_BLOCK_END
 
     content = bashrc.read_text() if bashrc.exists() else ''
 
@@ -1669,7 +1695,8 @@ def build_prompt_page():
     cards_box.set_margin_top(8)
 
     first_check = None
-    for i, opt in enumerate(PROMPT_OPTIONS):
+    in_force = prompt_in_force()
+    for opt in PROMPT_OPTIONS:
         row_frame = Gtk.Frame()
         row_frame.add_css_class('transparent-group')
 
@@ -1683,11 +1710,14 @@ def build_prompt_page():
         left.set_valign(Gtk.Align.CENTER)
 
         check = Gtk.CheckButton()
-        if i == 0:
-            check.set_active(True)
+        if first_check is None:
             first_check = check
         else:
             check.set_group(first_check)
+        # Chosen only when the machine has this prompt, so the re-run the
+        # subtitle names as the way to change it starts from the prompt the
+        # person has.
+        check.set_active(opt['id'] == in_force)
         left.append(check)
 
         text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
