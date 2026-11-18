@@ -14,7 +14,7 @@ import logging
 import re
 import threading
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 from intergen.interfaces.semantic import MatchResult, SemanticMatcherInterface
 from intergen.request_frames import (
@@ -228,26 +228,131 @@ def typed_final_mark_readings(typed: str, command: str
     return None
 
 
-def unexpanded_pattern_words(command: str) -> "tuple[str, ...]":
-    """The words of ``command`` that a shell would expand as a pattern, and
-    that a command run without a shell hands to its program as typed: every
-    word after the program's own that holds * ? or [ (_PATTERN_CHARS) outside
-    quotes and not right after a backslash. Each word is given as typed
-    (its quotes and backslashes kept), once, in the order typed; an empty
-    tuple when there is none.
+class OwnPattern(NamedTuple):
+    """One row of OWN_PATTERNS: where ``programs`` take a pattern they match
+    by themselves, so a word in that place is handed to them as it must be."""
 
-    A pattern character inside quotes or after a backslash is the person
-    saying they mean the character itself, as it would be to a shell, so it
-    makes no word of this list ("ls '*.txt'", "ls \\*.txt"). The program word
-    is never one: a program named by a pattern is not this question."""
-    words: "list[tuple[str, bool]]" = []
+    programs: "tuple[str, ...]"
+    #: The options whose argument is the pattern, in each form the program
+    #: reads: "--exclude PATTERN" and "--exclude=PATTERN" for a long option;
+    #: "-I PATTERN", "-IPATTERN" and a cluster's last letter ("-lI PATTERN")
+    #: for a short one; find's primaries ("-name") take the next word alone.
+    options: "tuple[str, ...]" = ()
+    #: Which operands are the pattern: "first" (grep's PATTERNS), "every"
+    #: (locate's), or none.
+    operands: str = ""
+    #: The operands are the pattern only after one of these verbs, the first
+    #: operand (systemctl status ssh*) ...
+    after: "tuple[str, ...]" = ()
+    #: ... only when one of these options is given (cpio's copy-in mode) ...
+    given: "tuple[str, ...]" = ()
+    #: ... and never when one of these is (grep's -e and -f name the patterns,
+    #: and its operands are then all files).
+    unless: "tuple[str, ...]" = ()
+    #: Where operands are read: every other option that takes an argument,
+    #: from the program's --help on this release (its short letters, then its
+    #: long names), so an option's argument is never counted as an operand.
+    takes: "tuple[str, str]" = ("", "")
+    #: The first word after the program may be a signal (-HUP, -9), as pkill
+    #: reads it, before its options.
+    signal_first: bool = False
+    #: The options are find's primaries: single-dash words, never clustered.
+    primaries: bool = False
+
+
+_GREP = ("grep", "egrep", "fgrep", "xzgrep", "xzegrep", "xzfgrep", "lzgrep",
+         "lzegrep", "lzfgrep")
+_GREP_TAKES = ("ABCDdefm", "after-context before-context binary-files context "
+               "devices directories exclude exclude-dir exclude-from file "
+               "group-separator include label max-count regexp")
+_PGREP_TAKES = ("cgroup env euid group ns nslist older parent pgroup pid pidfile "
+                "runstates session signal terminal uid")
+_LS = ("ls", "dir", "vdir")
+#: systemctl's verbs whose operands are unit patterns (systemctl(1): "start
+#: PATTERN...": "unit glob patterns expand to names of units currently in
+#: memory").
+_SYSTEMCTL_PATTERN_VERBS = (
+    "cat", "clean", "freeze", "help", "is-active", "is-failed", "kill",
+    "list-automounts", "list-jobs", "list-machines", "list-paths",
+    "list-sockets", "list-timers", "list-unit-files", "list-units", "reload",
+    "reload-or-restart", "reset-failed", "restart", "show", "start", "status",
+    "stop", "thaw", "try-reload-or-restart", "try-restart")
+
+#: THE ONE TABLE of the programs that match by a pattern of their own and
+#: where that pattern is in a command, from each program's manual on this
+#: release (tests/test_a_programs_own_pattern_is_read_from_one_table.py holds
+#: a case per kind of row). unexpanded_pattern_words, and so every surface
+#: that reads it, never tells such a word it is not expanded: a shell would
+#: have left it for the program too, or the person quoted it for that.
+#: A program outside the table keeps the note on every pattern word.
+OWN_PATTERNS: "tuple[OwnPattern, ...]" = (
+    OwnPattern(("find",), ("-name", "-iname", "-path", "-ipath", "-wholename",
+                           "-iwholename", "-lname", "-ilname", "-regex",
+                           "-iregex"), primaries=True),
+    OwnPattern(_GREP, ("-e", "--regexp", "--include", "--exclude", "--exclude-dir"),
+               operands="first", unless=("-e", "--regexp", "-f", "--file"),
+               takes=_GREP_TAKES),
+    OwnPattern(("pcre2grep",), ("-e", "--regex", "--regexp", "--include",
+                                "--exclude", "--exclude-dir", "--include-dir"),
+               operands="first", unless=("-e", "--regex", "--regexp", "-f", "--file"),
+               takes=("ABCDNOdefm", "after-context before-context binary-files "
+                      "buffer-size context depth-limit devices directories exclude "
+                      "exclude-dir exclude-from file file-list group-separator "
+                      "heap-limit include include-dir include-from label locale "
+                      "match-limit max-buffer-size max-count newline om-capture "
+                      "om-separator output recursion-limit regex regexp")),
+    OwnPattern(("pgrep",), operands="every",
+               takes=("FGOPUdgprstu", "delimiter " + _PGREP_TAKES)),
+    OwnPattern(("pkill",), operands="every", signal_first=True,
+               takes=("FGOPUgpqrstu", "queue " + _PGREP_TAKES)),
+    OwnPattern(("pidwait",), operands="every", takes=("FGOPUgprstu", _PGREP_TAKES)),
+    OwnPattern(("locate",), operands="every",
+               takes=("dl", "database limit regextype max-database-age")),
+    OwnPattern(("cpio",), operands="every", given=("-i", "--extract"),
+               takes=("CDEFHIMORW", "block-size directory file format io-size "
+                      "message owner pattern-file rsh-command warning")),
+    OwnPattern(("systemctl",), operands="every", after=_SYSTEMCTL_PATTERN_VERBS,
+               takes=("CHMPnopst", "boot-loader-entry boot-loader-menu capsule "
+                      "check-inhibitors drop-in host image image-policy job-mode "
+                      "kill-subgroup kill-value kill-whom legend lines machine "
+                      "message output preset-mode property reboot-argument root "
+                      "signal state timestamp type what when")),
+    OwnPattern(("networkctl",), operands="every", after=("list", "status", "lldp"),
+               takes=("n", "drop-in json lines")),
+    OwnPattern(("systemd-analyze",), ("--from-pattern", "--to-pattern"),
+               operands="every", after=("dump", "dot"),
+               takes=("AHM", "base-time debugger debugger-arguments drm-device "
+                      "from-pattern fuzz host image image-policy instance "
+                      "iterations json machine offline profile recursive-errors "
+                      "root scale-svg security-policy threshold to-pattern unit")),
+    OwnPattern(("journalctl",), ("-u", "--unit", "--user-unit", "-g", "--grep",
+                                 "-i", "--file")),
+    OwnPattern(("rsync",), ("--exclude", "--include")),
+    OwnPattern(("tar",), ("--exclude", "--xattrs-exclude", "--xattrs-include")),
+    OwnPattern(("du",), ("--exclude",)),
+    OwnPattern(_LS, ("-I", "--ignore", "--hide")),
+)
+
+_SIGNAL = re.compile(r"-(?:[0-9]+|[A-Z][A-Z0-9+-]*)")
+_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+#: An address's bracket: an IPv6 literal, with its zone ("[fe80::1%eth0]").
+_ADDRESS = re.compile(r"\[(?=(?:[^\]]*:){2})[0-9A-Fa-f:.]+(?:%[0-9A-Za-z._~-]+)?\]")
+
+
+def _shell_words(command: str) -> "list[tuple[str, str, bool]]":
+    """The words of ``command`` as a shell splits them: (as typed, without its
+    quotes and backslashes, whether it holds * ? or [ outside quotes and not
+    right after a backslash)."""
+    words: "list[tuple[str, str, bool]]" = []
     chars: "list[str]" = []
+    plain: "list[str]" = []
     holds = False
     quote = ""
     escaped = False
     for char in command or "":
         if escaped:
             chars.append(char)
+            plain.append(char)
             escaped = False
         elif quote:
             chars.append(char)
@@ -255,23 +360,122 @@ def unexpanded_pattern_words(command: str) -> "tuple[str, ...]":
                 quote = ""
             elif char == "\\" and quote == '"':
                 escaped = True
+            else:
+                plain.append(char)
         elif char.isspace():
             if chars:
-                words.append(("".join(chars), holds))
-            chars, holds = [], False
+                words.append(("".join(chars), "".join(plain), holds))
+            chars, plain, holds = [], [], False
         else:
             chars.append(char)
             if char == "\\":
                 escaped = True
             elif char in "\"'":
                 quote = char
-            elif char in _PATTERN_CHARS:
-                holds = True
+            else:
+                plain.append(char)
+                if char in _PATTERN_CHARS:
+                    holds = True
     if chars:
-        words.append(("".join(chars), holds))
+        words.append(("".join(chars), "".join(plain), holds))
+    return words
+
+
+def _own_pattern_places(plain: "list[str]") -> "set[int]":
+    """The indexes in ``plain``, a command's words without their quotes, of
+    the words its program takes as its own pattern (OWN_PATTERNS)."""
+    program = plain[0].rsplit("/", 1)[-1] if plain else ""
+    rows = [row for row in OWN_PATTERNS if program in row.programs]
+    if not rows:
+        return set()
+    patterns = {option for row in rows for option in row.options}
+    shorts = ({letter for row in rows for letter in row.takes[0]}
+              | {option[1] for option in patterns if len(option) == 2})
+    longs = ({name for row in rows for name in row.takes[1].split()}
+             | {option[2:] for option in patterns if option.startswith("--")})
+    primaries = any(row.primaries for row in rows)
+    own: "set[int]" = set()
+    operands: "list[int]" = []
+    given: "set[str]" = set()
+    at, ended = 1, False
+    if (any(row.signal_first for row in rows) and len(plain) > 1
+            and _SIGNAL.fullmatch(plain[1])):
+        at = 2
+    while at < len(plain):
+        word = plain[at]
+        if ended or word == "-" or not word.startswith("-"):
+            operands.append(at)
+        elif word == "--":
+            ended = True
+        elif primaries:
+            if word in patterns and at + 1 < len(plain):
+                own.add(at + 1)
+                at += 1
+        elif word.startswith("--"):
+            name, joined, _value = word.partition("=")
+            given.add(name)
+            if joined:
+                if name in patterns:
+                    own.add(at)
+            elif name[2:] in longs and at + 1 < len(plain):
+                if name in patterns:
+                    own.add(at + 1)
+                at += 1
+        else:
+            for place in range(1, len(word)):
+                option = "-" + word[place]
+                given.add(option)
+                if word[place] not in shorts:
+                    continue
+                if place + 1 < len(word):
+                    if option in patterns:
+                        own.add(at)
+                elif at + 1 < len(plain):
+                    if option in patterns:
+                        own.add(at + 1)
+                    at += 1
+                break
+        at += 1
+    for row in rows:
+        if (not row.operands or (row.given and not given & set(row.given))
+                or given & set(row.unless)):
+            continue
+        place = operands
+        if row.after:
+            if not place or plain[place[0]] not in row.after:
+                continue
+            place = place[1:]
+        own.update(place[:1] if row.operands == "first" else place)
+    return own
+
+
+def _no_pattern(plain: str) -> bool:
+    """Whether ``plain``, a word that holds a pattern character, is a URL, or
+    holds one only in an address's bracket ("[::1]:/tmp/"): neither names
+    files a shell would have put in its place."""
+    return bool(_URL.match(plain)) or not set(_ADDRESS.sub("", plain)) & _PATTERN_CHARS
+
+
+def unexpanded_pattern_words(command: str) -> "tuple[str, ...]":
+    """The words of ``command`` that a shell would expand into file names,
+    and that a command run without a shell hands to its program as typed:
+    every word after the program's own that holds * ? or [ (_PATTERN_CHARS)
+    outside quotes and not right after a backslash, except a word its program
+    matches by itself (OWN_PATTERNS: "find . -name *.txt", "grep
+    --include=*.py", "systemctl status ssh*"), a URL and a word whose only
+    pattern is an address's bracket. Each word is given as typed (its quotes
+    and backslashes kept), once, in the order typed; an empty tuple when
+    there is none.
+
+    A pattern character inside quotes or after a backslash is the person
+    saying they mean the character itself, as it would be to a shell, so it
+    makes no word of this list ("ls '*.txt'", "ls \\*.txt"). The program word
+    is never one: a program named by a pattern is not this question."""
+    words = _shell_words(command)
+    own = _own_pattern_places([plain for _typed, plain, _holds in words])
     found: "list[str]" = []
-    for word, pattern in words[1:]:
-        if pattern and word not in found:
+    for at, (word, plain, pattern) in enumerate(words[1:], 1):
+        if pattern and at not in own and not _no_pattern(plain) and word not in found:
             found.append(word)
     return tuple(found)
 
