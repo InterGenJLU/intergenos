@@ -103,6 +103,9 @@ class M8EligibilitySurfaceTests(unittest.TestCase):
         self.registry.discover_tools()
 
     def _route(self, router: ConversationRouter, user: str) -> dict:
+        # The record THIS call writes: a case's subtests share the one state
+        # directory setUp made, so its first record is the first subtest's.
+        before = [s for s in _records(self.state) if s["name"] == "router.route"]
         with mock.patch.dict(os.environ,
                              {"INTERGEN_TRACE": "1", "XDG_STATE_HOME": self.state}), \
              mock.patch("intergen.router.analyze_query",
@@ -126,8 +129,19 @@ class M8EligibilitySurfaceTests(unittest.TestCase):
              mock.patch.object(type(router), "_record"):
             trace_mod._tracer = None
             router.route(user, decide_only=True)
-        return [s for s in _records(self.state)
-                if s["name"] == "router.route"][0]["attributes"]
+        after = [s for s in _records(self.state) if s["name"] == "router.route"]
+        self.assertEqual(len(after), len(before) + 1, user)
+        return after[-1]["attributes"]
+
+    def test_each_call_is_graded_on_its_own_record(self) -> None:
+        """The second turn on one state directory reads its own record: a
+        reader of the first record would hand it the locked floor's."""
+        first = self._route(_fallthrough_router(locked=True, tools=self.registry),
+                            LEDGER_STARVING_FIXTURES[0][1])
+        second = self._route(_fallthrough_router(locked=False, tools=self.registry),
+                             LEDGER_STARVING_FIXTURES[0][1])
+        self.assertTrue(first["dispatch_locked"])
+        self.assertFalse(second["dispatch_locked"])
 
     def test_locked_floor_starves_every_ledger_fixture(self) -> None:
         """RED / the 2B floor, byte-identical to pre-change: no schemas."""

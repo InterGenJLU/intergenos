@@ -90,5 +90,7 @@ class ThePurposeIsNotAnOperand(TypedCommandCase):
         for sentence in ("run echo to see the time", "run echo to check the time"):
             instance = self._router()
             self._turn(instance, sentence)
+            # The dispatch THIS sentence made: one per sentence, asserted.
+            self.assertEqual(len(self.dispatched), 1, self.dispatched)
             calls.append(self.dispatched[0])
         self.assertEqual(calls, [("run_command", {"command": "echo"})] * 2)

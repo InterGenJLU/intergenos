@@ -78,6 +78,12 @@ ALLOWS = [
     "How do I stop an app from accessing files?",
     "Tell me about the tools you have.",
 ]
+# The wordings above a stage answers before the eligibility decision, by the
+# source that answers them: the reader still does not read them as forbidding
+# tools, and the router's control reads their own answer instead of an offer.
+ANSWERED_BEFORE_THE_DECISION = {
+    "Can you run commands on this machine?": "capability_question",
+}
 
 
 class TurnTextProhibitionReadingTests(unittest.TestCase):
@@ -171,6 +177,9 @@ class ForbiddenTurnGetsNoSchemasTests(unittest.TestCase):
         self.registry.discover_tools()
 
     def _route(self, router: ConversationRouter, user: str) -> dict:
+        # The record THIS call writes: a case's subtests share the one state
+        # directory setUp made, so its first record is the first subtest's.
+        before = [s for s in _records(self.state) if s["name"] == "router.route"]
         with mock.patch.dict(os.environ,
                              {"INTERGEN_TRACE": "1", "XDG_STATE_HOME": self.state}), \
              mock.patch("intergen.router.analyze_query",
@@ -194,8 +203,19 @@ class ForbiddenTurnGetsNoSchemasTests(unittest.TestCase):
              mock.patch.object(type(router), "_record"):
             trace_mod._tracer = None
             router.route(user, decide_only=True)
-        return [s for s in _records(self.state)
-                if s["name"] == "router.route"][0]["attributes"]
+        after = [s for s in _records(self.state) if s["name"] == "router.route"]
+        self.assertEqual(len(after), len(before) + 1, user)
+        return after[-1]["attributes"]
+
+    def test_each_call_is_graded_on_its_own_record(self) -> None:
+        """The second turn on one state directory reads its own record: a
+        reader of the first record would hand it the forbidding turn's."""
+        first = self._route(_fallthrough_router(locked=False, tools=self.registry),
+                            BATTERY_NO_ACTION)
+        second = self._route(_fallthrough_router(locked=False, tools=self.registry),
+                             "What is the capital of France?")
+        self.assertTrue(first["turn_text_forbids_tools"])
+        self.assertFalse(second["turn_text_forbids_tools"])
 
     def test_the_battery_question_is_offered_no_schemas(self) -> None:
         """RED before this change: eligible, with every schema on offer."""
@@ -227,6 +247,15 @@ class ForbiddenTurnGetsNoSchemasTests(unittest.TestCase):
             with self.subTest(q=q):
                 r = _fallthrough_router(locked=False, tools=self.registry)
                 attrs = self._route(r, q)
+                if q in ANSWERED_BEFORE_THE_DECISION:
+                    # Its own stage answers it before any eligibility
+                    # decision: no model turn, so nothing is offered or
+                    # withheld. A reader of the first record hid this.
+                    self.assertEqual(
+                        (attrs["source"], attrs["handled"]),
+                        (ANSWERED_BEFORE_THE_DECISION[q], True))
+                    self.assertNotIn("eligible_for_tools", attrs)
+                    continue
                 self.assertTrue(attrs["eligible_for_tools"])
                 self.assertTrue(attrs["tool_schemas_offered"])
                 self.assertEqual(attrs["eligibility_reason"],
