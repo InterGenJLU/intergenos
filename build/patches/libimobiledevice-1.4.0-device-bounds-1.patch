@@ -1,4 +1,4 @@
-Subject: [PATCH] bound a property list message before its allocation, and an AFC answer's lengths, handle and position
+Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, and a crash report's listed names
 
 - internal_plist_receive_timeout (src/property_list_service.c) read the
   message length the device sends before each property list and
@@ -22,10 +22,21 @@ Subject: [PATCH] bound a property list message before its allocation, and an AFC
   both are now errors. afc_file_open and afc_file_tell copied an 8-byte
   handle or position from an answer of any length above 0; an answer
   shorter than 8 bytes is now an error.
+- afc_client_copy_and_remove_crash_reports (tools/idevicecrashreport.c)
+  joined each name the device lists onto the directory the person named
+  and created, linked or removed what that path names, refusing only the
+  names . and ..: a listed name holding a slash, or one that leaves ..
+  once its ".synced" suffix is cut, reached outside that directory, and
+  each name and directory was copied into a 512-byte array with no
+  length test. A name that is empty, holds a slash, or leaves an empty
+  name, . or .. for the host is now skipped with a message; both paths
+  are built with snprintf against their arrays and a name that does not
+  fit is skipped; a directory too long for the arrays is an error.
 ---
- src/afc.c                   | 33 ++++++++++++++++++--
- src/property_list_service.c | 12 +++++++
- 2 files changed, 42 insertions(+), 3 deletions(-)
+ src/afc.c                   | 33 ++++++++++++++--
+ src/property_list_service.c | 12 ++++++
+ tools/idevicecrashreport.c  | 41 +++++++++++++++++---
+ 3 files changed, 77 insertions(+), 9 deletions(-)
 
 diff --git a/src/afc.c b/src/afc.c
 index c7eed5c..6a79b18 100644
@@ -153,3 +164,77 @@ index 2fca4e7..7658d77 100644
  	content = (char*)malloc(pktlen);
  	if (!content) {
  		debug_info("out of memory when allocating %d bytes", pktlen);
+diff --git a/tools/idevicecrashreport.c b/tools/idevicecrashreport.c
+index b9869ae..8e1c163 100644
+--- a/tools/idevicecrashreport.c
++++ b/tools/idevicecrashreport.c
+@@ -119,6 +119,17 @@ static int afc_client_copy_and_remove_crash_reports(afc_client_t afc, const char
+ 	if (!afc)
+ 		return res;
+ 
++	/* each directory, a slash and the string's end must fit the arrays
++	 * the names are joined in */
++	if (strlen(device_directory) + 2 > sizeof(source_filename)) {
++		fprintf(stderr, "ERROR: Device directory name too long: '%s'\n", device_directory);
++		return res;
++	}
++	if (strlen(host_directory) + 2 > sizeof(target_filename)) {
++		fprintf(stderr, "ERROR: Directory name too long: '%s'\n", host_directory);
++		return res;
++	}
++
+ 	char** list = NULL;
+ 	afc_error = afc_read_directory(afc, device_directory, &list);
+ 	if (afc_error != AFC_E_SUCCESS) {
+@@ -145,13 +156,23 @@ static int afc_client_copy_and_remove_crash_reports(afc_client_t afc, const char
+ 		if (!strcmp(list[k], ".") || !strcmp(list[k], "..")) {
+ 			continue;
+ 		}
++		/* the name is the device's: it must name an entry inside both
++		 * directories, or it is skipped */
++		if (list[k][0] == '\0' || strchr(list[k], '/')) {
++			fprintf(stderr, "Skipping a device entry whose name is empty or holds a '/': '%s'\n", list[k]);
++			continue;
++		}
+ 
+ 		plist_t fileinfo = NULL;
+ 		struct stat stbuf;
+ 		memset(&stbuf, '\0', sizeof(struct stat));
+ 
+ 		/* assemble absolute source filename */
+-		strcpy(((char*)source_filename) + device_directory_length, list[k]);
++		int n = snprintf(source_filename + device_directory_length, sizeof(source_filename) - device_directory_length, "%s", list[k]);
++		if (n < 0 || (size_t)n >= sizeof(source_filename) - device_directory_length) {
++			fprintf(stderr, "Skipping a device entry whose name is too long (%zu bytes)\n", strlen(list[k]));
++			continue;
++		}
+ 
+ 		/* assemble absolute target filename */
+ #ifdef _WIN32
+@@ -163,13 +184,21 @@ static int afc_client_copy_and_remove_crash_reports(afc_client_t afc, const char
+ 		}
+ #endif
+ 		char* p = strrchr(list[k], '.');
++		size_t newlen = strlen(list[k]);
+ 		if (p != NULL && !strncmp(p, ".synced", 7)) {
+ 			/* make sure to strip ".synced" extension as seen on iOS 5 */
+-			size_t newlen = p - list[k];
+-			strncpy(((char*)target_filename) + host_directory_length, list[k], newlen);
+-			target_filename[host_directory_length + newlen] = '\0';
+-		} else {
+-			strcpy(((char*)target_filename) + host_directory_length, list[k]);
++			newlen = p - list[k];
++		}
++		/* the name kept for the host must still name an entry inside the
++		 * host directory, and fit */
++		if (newlen == 0 || (newlen == 1 && list[k][0] == '.') || (newlen == 2 && list[k][0] == '.' && list[k][1] == '.')) {
++			fprintf(stderr, "Skipping a device entry whose name for the host would be empty, '.' or '..': '%s'\n", list[k]);
++			continue;
++		}
++		n = snprintf(target_filename + host_directory_length, sizeof(target_filename) - host_directory_length, "%.*s", (int)newlen, list[k]);
++		if (n < 0 || (size_t)n >= sizeof(target_filename) - host_directory_length) {
++			fprintf(stderr, "Skipping a device entry whose name is too long (%zu bytes)\n", strlen(list[k]));
++			continue;
+ 		}
+ 
+ 		/* get file information */
