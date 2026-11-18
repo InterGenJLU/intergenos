@@ -486,21 +486,21 @@ unlock_volume() {
         echo ""
 
         # cryptsetup open prompts on /dev/tty by default; passphrase entry is
-        # interactive, and each start of cryptsetup asks up to its own --tries
-        # count (3 by default). cryptsetup is started at most 3 times before the
-        # recovery shell.
-        runs=0
-        until cryptsetup open "$CRYPT_DEV" "$CRYPT_NAME"; do
+        # interactive. --tries 1 makes each start of cryptsetup one passphrase
+        # entry (its default is 3), so the 3 attempts here are 3 entries; then
+        # the recovery shell.
+        attempts=0
+        until cryptsetup open --tries 1 "$CRYPT_DEV" "$CRYPT_NAME"; do
             rc=$?
-            runs=$((runs + 1))
-            if [ "$runs" -ge 3 ]; then
+            attempts=$((attempts + 1))
+            if [ "$attempts" -ge 3 ]; then
                 restore_console
                 stop_with \
-                    "The volume did not open: cryptsetup was started 3 times and exited $rc the last time (its messages are above)." \
+                    "The volume did not open after 3 passphrase attempts (cryptsetup exited $rc the last time; its messages are above)." \
                     "To go on, either open it by hand -- cryptsetup open $CRYPT_DEV $CRYPT_NAME -- then type exit: the boot mounts it and continues;" \
-                    "or type exit alone: cryptsetup asks for the passphrase again."
+                    "or type exit alone: you are asked for the passphrase again, 3 more attempts."
             fi
-            echo "[fde-init] The volume did not open (cryptsetup exited $rc; its message is above). Starting cryptsetup again: start $((runs + 1)) of 3."
+            echo "[fde-init] The volume did not open (cryptsetup exited $rc; its message is above). Attempt $((attempts + 1)) of 3."
         done
         restore_console
     fi
