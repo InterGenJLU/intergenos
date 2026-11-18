@@ -109,19 +109,23 @@ def _import_done_page():
 
 
 def _rendered_success_description(mok_chosen=True, capable=True,
-                                  media_kind=None, done_module=None):
+                                  media_kind=None, done_module=None,
+                                  sb_state=False):
     """Drive _build_body -> on_load with the capability + venue probes
     pinned, and return the description that WINS at render time.
 
     capable is passed straight through as allows_mok_enrollment()'s
-    return (True / False / None — the probe's full tri-state).
+    return (True / False / None — the probe's full tri-state). sb_state is
+    the Secure Boot state the confirm screen recorded (state.
+    secure_boot_enabled); False, the supported install state, by default.
     """
     done_module = done_module or _import_done_page()
     page = done_module.DonePage(window=mock.Mock())
     page._build_body()
     state = types.SimpleNamespace(install_failed=False,
                                   install_error_message=None,
-                                  mok_enrollment_chosen=mok_chosen)
+                                  mok_enrollment_chosen=mok_chosen,
+                                  secure_boot_enabled=sb_state)
     with mock.patch.object(done_module, "allows_mok_enrollment",
                            return_value=capable), \
          mock.patch.object(done_module, "live_media_kind",
@@ -133,11 +137,25 @@ def _rendered_success_description(mok_chosen=True, capable=True,
 class TestDoneSuccessRenderedString:
     def test_success_string_names_the_sb_reenable_trigger(self):
         """With BOTH display conditions met (machine can enroll + user set
-        a passphrase), the rendered string must name the real trigger:
-        re-enabling Secure Boot in firmware setup is what fires MokManager."""
+        a passphrase) on an install made with Secure Boot off, the rendered
+        string must name the real trigger: turning Secure Boot back on in
+        firmware setup is what fires MokManager."""
         desc = _rendered_success_description(mok_chosen=True, capable=True)
-        assert "Re-enable Secure Boot" in desc
+        assert "turn Secure Boot back on in your UEFI firmware setup" in desc
         assert "MokManager" in desc
+
+    def test_the_reminder_says_the_one_line_for_each_secure_boot_state(self):
+        """When MokManager asks is the one wording (mok_first_boot_line) for
+        the state the confirm screen read; with Secure Boot already on the
+        page does not tell the person to turn it back on."""
+        from installer.backend.mok_guidance import mok_first_boot_line
+        for sb in (True, False, None):
+            desc = _rendered_success_description(mok_chosen=True, capable=True,
+                                                 sb_state=sb)
+            assert mok_first_boot_line(sb) in desc, sb
+        on = _rendered_success_description(mok_chosen=True, capable=True,
+                                           sb_state=True)
+        assert "back on" not in on and "Re-enable" not in on
 
     def test_success_string_drops_the_retired_firstboot_promise(self):
         """The retired wording promised an unconditional first-boot prompt
@@ -200,7 +218,7 @@ class TestDoneSuccessRenderedString:
             mok_chosen=True, capable=True, media_kind="usb",
             done_module=done_module)
         assert rendered == done_module._success_description(
-            mok_reminder=True, media_kind="usb")
+            mok_reminder=True, media_kind="usb", sb_state=False)
 
     def test_failure_path_unaffected(self):
         """The failure branch still renders its own error text."""

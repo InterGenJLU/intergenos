@@ -166,6 +166,16 @@ class ConfirmScreenOnLoadTests(unittest.TestCase):
         self.assertIn("BIOS", sub)
         self.assertFalse(page._sb_mok.has_css_class("forge-confirm-warning"))
 
+    def test_queued_mok_line_is_the_one_line_for_the_state(self):
+        from installer.backend.mok_guidance import mok_first_boot_line
+        for sb in (True, False, None):
+            mod, page, st = self._page_and_state()
+            self._patch(mod, has_other=False, sb=sb, efi=True)
+            st.mok_password = "a-long-enough-password"
+            page.on_load(st)
+            self.assertEqual(page._sb_mok.get_subtitle(),
+                             "Queued — " + mok_first_boot_line(sb))
+
 
 if __name__ == "__main__":
     unittest.main()

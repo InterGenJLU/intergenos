@@ -28,6 +28,31 @@ MOK_WINDOW_ADVISORY = (
 )
 
 
+def mok_first_boot_line(sb_state):
+    """When MokManager asks for the enrollment password, in the one wording the
+    installer's confirm screen, its done screen and the text installer all use,
+    for the Secure Boot state the installer read
+    (installer.backend.secureboot.is_secure_boot_enabled(): True on, False off,
+    None unreadable).
+
+    docs/users/secure-boot-and-mok.md states it: MokManager is part of shim and
+    runs only on a boot with Secure Boot on; turning Secure Boot back on at the
+    first reboot is what triggers enrollment, and with Secure Boot left off the
+    enrollment stays queued, which is not a failure.
+    """
+    if sb_state is True:
+        return ("Secure Boot is on, so MokManager asks for the enrollment "
+                "password at the first boot.")
+    if sb_state is False:
+        return ("MokManager asks for the enrollment password when you turn "
+                "Secure Boot back on in your UEFI firmware setup at the first "
+                "reboot; while Secure Boot stays off, the enrollment stays "
+                "queued.")
+    return ("MokManager asks for the enrollment password at the first boot "
+            "with Secure Boot on; if Secure Boot is off, turn it on in your "
+            "UEFI firmware setup at the first reboot.")
+
+
 PRIOR_KEY_ADVISORY = (
     "This machine already trusts {count} key(s) from earlier installs of "
     "InterGenOS. They do not expire out of the way — nothing checks the dates "

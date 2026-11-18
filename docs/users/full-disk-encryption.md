@@ -136,7 +136,7 @@ If neither TPM2 nor FIDO2 was enrolled, the chain skips straight to the passphra
 Enter passphrase for /dev/<resolved-partition>:
 ```
 
-Three wrong attempts drops you into a recovery shell with `cryptsetup` available. From the recovery shell you can retry the unlock manually, inspect `/etc/crypttab`, or reboot.
+Three wrong attempts drops you into a recovery shell with `cryptsetup` available. From the recovery shell you can retry the unlock manually, inspect `/etc/crypttab`, or reboot; when you type `exit`, the boot goes on from the step that stopped.
 
 The FDE initramfs is tiny — a static `cryptsetup` binary, a static `busybox`, the `dm_crypt` and `ext4` kernel modules, and the storage drivers needed to see your disk. When TPM2 or FIDO2 unlock is enrolled, the initramfs also carries the static `tpm2-tools` / `fido2-tools` binaries and the corresponding kernel modules (`tpm`/`tpm_tis`/`tpm_crb` for TPM2; `usbhid`/`hid_generic` for FIDO2). It does no logging to disk, no telemetry, no network — its only job is to attempt the unlock chain, mount the root filesystem, and hand off to systemd.
 
@@ -237,23 +237,20 @@ R001.2 suppresses the stock bare-vmlinuz entries on an encrypted install when `/
 
 ### "Boot drops me to the FDE recovery shell"
 
-Three failed passphrase attempts (or a missing `/etc/crypttab`, or a missing LUKS volume) drop you to a small `busybox` shell with `cryptsetup` available. From there you can:
+Three failed passphrase attempts, a missing `/etc/crypttab` line, a volume that cannot be found after 30 seconds, a root that does not mount, or a root with no `/sbin/init` stop the boot at a small `busybox` shell with `cryptsetup` available. The lines printed above the shell say what stopped and how to go on. When you type `exit`, the boot goes on from the step that stopped; a volume you opened by hand is used, never opened again. From the shell you can:
 
 - Inspect available devices with `cat /proc/partitions` and `blkid`; this initramfs has no udev-created `/dev/disk/by-*` links.
-- Retry the unlock and handoff with the applets the initramfs carries:
+- Open the volume by hand, then type `exit`: the boot mounts it and continues.
 
   ```sh
   cryptsetup open /dev/<partition> cryptroot
-  mkdir -p /newroot
-  mount /dev/mapper/cryptroot /newroot
-  mount --move /proc /newroot/proc
-  mount --move /sys /newroot/sys
-  mount --move /dev /newroot/dev
-  exec switch_root /newroot /sbin/init
+  exit
   ```
+- If the root does not mount, mount it by hand at `/newroot` (for example read-only: `mount -o ro /dev/mapper/cryptroot /newroot`), then type `exit`.
+- Type `exit` alone to run the step that stopped again: you are asked for the passphrase again, or the volume is looked for again.
 - Reboot with `/bin/busybox reboot -f`; no standalone `reboot` applet link is installed.
 
-The recovery shell has no network access and no logs. It is intentionally minimal.
+The recovery shell has no network access and no logs. It is intentionally minimal. It runs beside the unlock, which waits for it, so leaving it does not stop the machine.
 
 ## Troubleshooting
 
@@ -261,7 +258,7 @@ The recovery shell has no network access and no logs. It is intentionally minima
 |---|---|---|
 | Boot prompt asks for passphrase but every attempt fails | Wrong passphrase, or keyboard layout differs at boot from inside the OS | Confirm the layout. The FDE initramfs uses the US-QWERTY layout by default; if your passphrase contains layout-sensitive characters, type the QWERTY equivalents. |
 | Boot drops straight to the FDE recovery shell with "no LUKS volume specified" | `/etc/crypttab` was not written, or the install did not complete the encryption stage | From the recovery shell, inspect `/etc/crypttab` (`cat /etc/crypttab`). If empty, the install did not enable encryption; boot a live ISO and reinstall. |
-| Boot reports that the LUKS volume could not be resolved after 30 seconds | Storage did not enumerate, a required storage driver is absent, or the configured UUID/path is wrong | Run `cat /proc/partitions` and `blkid`, then retry `cryptsetup open` with a concrete `/dev/...` partition. |
+| Boot reports that the LUKS volume could not be resolved after 30 seconds | Storage did not enumerate, a required storage driver is absent, or the configured UUID/path is wrong | Run `cat /proc/partitions` and `blkid`, then retry `cryptsetup open` with a concrete `/dev/...` partition and type `exit`. |
 | TPM2-sealed unlock falls through to passphrase | PCR0 or PCR7 has changed (firmware update, Secure Boot reconfiguration, shim/MOK update) | Enter the passphrase to boot. The early-boot console carries the specific outcome; the current initramfs does not persist it to the post-boot journal. |
 | FIDO2 unlock does not detect the token | Token not plugged in early enough, or token battery dead | The FDE initramfs waits up to 30 seconds for the device to enumerate. Plug the token in before boot. For battery-dead tokens, fall back to the passphrase. The early-boot console carries the outcome. |
 | `cryptsetup luksAddKey` says "No key available with this passphrase" | The passphrase you entered does not match any existing slot | Try other passphrases you have set. If none work, you are in the [forgot-passphrase](#i-forgot-my-passphrase) case. |
