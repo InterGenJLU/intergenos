@@ -98,15 +98,20 @@ class TheTierIsReadByType(unittest.TestCase):
 class TheAlarmIsOnlyForAStatedMismatch(unittest.TestCase):
 
     def test_no_governance_engine_is_not_an_alarm(self):
+        # The hash line is drawn in its own words and with no style class:
+        # neither VERIFIED nor the alarm, in its words or its colour.
         seen = _dashboard(_report(), inspect=["#hash-status"])
         status = seen["#hash-status"]
+        self.assertEqual(status["text"], f"The hash check is {NOT_AVAILABLE}.")
+        self.assertNotIn("VERIFIED", status["text"])
         self.assertNotIn("TAMPER", status["text"])
-        self.assertNotIn("tampered", status["classes"])
-        self.assertIn(NOT_AVAILABLE, status["text"])
+        self.assertEqual(status["classes"].split(), [],
+                         f"the no-engine hash line took a state's style: {status['classes']!r}")
 
-    def test_no_governance_in_the_status_does_not_turn_the_dot_red(self):
+    def test_no_governance_in_the_status_gives_the_dot_no_colour(self):
         seen = _dashboard({"type": "system_status", "health": {}}, inspect=[DOT])
-        self.assertNotIn("red", seen[DOT]["inner"][".tab-dot"]["classes"].split())
+        classes = seen[DOT]["inner"][".tab-dot"]["classes"].split()
+        self.assertEqual(classes, ["tab-dot"], f"the dot took a colour with no engine: {classes!r}")
 
     def test_control_a_stated_mismatch_is_the_alarm(self):
         seen = _dashboard(_engine(0, hash_verified=False),

@@ -37,7 +37,11 @@ def _card(**fields) -> str:
 class TheGovernanceCardShowsWhatTheDaemonSent(unittest.TestCase):
 
     def test_no_governance_engine_is_not_an_alarm(self):
+        # The hash line is drawn in its own words and in the dim colour of the
+        # other not-available lines: neither VERIFIED nor the alarm.
         card = _card()
+        self.assertIn(f'<p style="color:var(--text-dim)">The hash check is {NOT_AVAILABLE}.</p>', card)
+        self.assertNotIn("VERIFIED", card)
         self.assertNotIn("TAMPER", card)
         self.assertNotIn("var(--destructive)", card)
         self.assertIn(NOT_AVAILABLE, card)
