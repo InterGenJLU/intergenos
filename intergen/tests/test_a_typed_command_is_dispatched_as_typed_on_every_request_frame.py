@@ -164,15 +164,30 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
         # model route (the question the llm_tools entry's act hands the model, a
         # clause's or a reply tail's run of it, and the check on the model's
         # call), and written in the ladder's opening alone; the hand-over's
-        # check reads the cut's note of it.
+        # check reads the cut's note of it. Beside them the network's
+        # fail-closed checks read it, and only as the argument of the no-tools
+        # reader's unattached_negator or of offered_tool_schemas: a check that
+        # stops a call or withholds a tool, never the text a call is built from.
         source = inspect.getsource(router_module)
-        uses = {}
+        uses, through_a_check = {}, {}
         for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.FunctionDef):
+                checked = set()
+                for call in ast.walk(node):
+                    if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) \
+                            and call.func.id in ("unattached_negator", "offered_tool_schemas"):
+                        checked.update(id(n) for arg in call.args for n in ast.walk(arg))
                 for inner in ast.walk(node):
                     if isinstance(inner, ast.Attribute) and inner.attr == "_turn_typed_text":
-                        kind = "write" if isinstance(inner.ctx, ast.Store) else "read"
-                        uses.setdefault(node.name, set()).add(kind)
+                        if isinstance(inner.ctx, ast.Store):
+                            uses.setdefault(node.name, set()).add("write")
+                        elif id(inner) in checked:
+                            through_a_check.setdefault(node.name, set()).add("read")
+                        else:
+                            uses.setdefault(node.name, set()).add("read")
+        self.assertEqual(set(through_a_check),
+                         {"_claim_llm_tools", "_run_staged_action", "_run_fixed_command",
+                          "_execute_tool_for_intent", "_try_llm_tools", "_turn_reach"})
         self.assertEqual(uses, {"_ladder_opening": {"write"}, "_act_llm_tools_route": {"read"},
                                 "_typed_command": {"read"},
                                 "_typed_arguments": {"read"}, "_typed_search": {"read"},

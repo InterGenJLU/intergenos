@@ -20621,10 +20621,14 @@ class ConversationRouter(RouterInterface):
         only by the typed readers' cut (_typed_command), the hand-over's
         check (_not_as_typed), the model route (the question the llm_tools
         entry's act hands the model, _text_as_typed and
-        _model_call_not_as_typed) and the check that stops a call leaving the
-        machine on an unread negator (_run_fixed_command, _run_staged_action),
-        whose record of what it stopped (_network_withheld) is cleared with it.
-        None on a thread that has routed no turn."""
+        _model_call_not_as_typed) and, only as the argument of
+        decomposer.unattached_negator or of offered_tool_schemas, the checks
+        that stop a call leaving the machine on an unread negator
+        (_run_fixed_command, _run_staged_action, _execute_tool_for_intent) and
+        withhold every tool that leaves from the model's offer
+        (_claim_llm_tools's note, _try_llm_tools, _turn_reach); the record of
+        what was stopped (_network_withheld) is cleared with it. None on a
+        thread that has routed no turn."""
         local = getattr(self, "_turn_typed", None)
         return getattr(local, "text", None) if local is not None else None
 
