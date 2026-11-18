@@ -41,6 +41,12 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
   64 MiB and a failed allocation are now
   errors, every buffer is freed, and a receive that fails inside an
   archive chunk is an error where the archive was reported complete.
+  One receive returns what one read of the connection delivers, which
+  can be part of a message, and each length and message was read with
+  one: a reply received in parts was parsed from its first part, an
+  archive chunk was passed on in parts with the rest read as the next
+  header, and an activity message received in parts ended the stream.
+  Each length and message is now received whole.
 - reverse_proxy_receive_plist_with_timeout (src/reverse_proxy.c) read a
   4-byte length the device sends and allocated that many bytes before
   receiving into them, up to 4 GiB; a length above 64 MiB is now
@@ -101,7 +107,7 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
 ---
  src/afc.c                   |  33 +++++-
  src/lockdown-cu.c           |   2 +-
- src/ostrace.c               |  42 +++++++-
+ src/ostrace.c               |  82 +++++++++++---
  src/property_list_service.c |  12 +++
  src/reverse_proxy.c         |  10 ++
  src/webinspector.c          |  25 ++++-
@@ -111,7 +117,7 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
  tools/idevicebackup2.c      | 106 +++++++++++++++++--
  tools/idevicecrashreport.c  |  41 +++++--
  tools/ideviceprovision.c    |  21 +++-
- 12 files changed, 373 insertions(+), 24 deletions(-)
+ 12 files changed, 400 insertions(+), 37 deletions(-)
 
 diff --git a/src/afc.c b/src/afc.c
 index c7eed5c..6a79b18 100644
@@ -223,7 +229,7 @@ index c457cb2..68a3790 100644
  			tlv_buf_t tlvbuf = tlv_buf_new();
  			tlv_buf_append(tlvbuf, 0x01, pairing_uuid_len, (void*)pairing_uuid);
 diff --git a/src/ostrace.c b/src/ostrace.c
-index 68eb6bf..3e9fa40 100644
+index 68eb6bf..3a4f90b 100644
 --- a/src/ostrace.c
 +++ b/src/ostrace.c
 @@ -32,6 +32,12 @@
@@ -239,7 +245,42 @@ index 68eb6bf..3e9fa40 100644
  struct ostrace_worker_thread {
  	ostrace_client_t client;
  	ostrace_activity_cb_t cbfunc;
-@@ -163,10 +169,19 @@ static ostrace_error_t ostrace_receive_plist(ostrace_client_t client, plist_t *p
+@@ -68,6 +74,25 @@ static ostrace_error_t ostrace_error(service_error_t err)
+ 	return OSTRACE_E_UNKNOWN_ERROR;
+ }
+ 
++/* receives exactly len bytes: one service_receive returns what one read of
++ * the connection delivers, which can be part of a message */
++static ostrace_error_t ostrace_receive_whole(service_client_t parent, char *buf, uint32_t len)
++{
++	uint32_t got = 0;
++	do {
++		uint32_t received = 0;
++		ostrace_error_t res = ostrace_error(service_receive(parent, buf + got, len - got, &received));
++		if (res != OSTRACE_E_SUCCESS) {
++			return res;
++		}
++		if (received == 0) {
++			return OSTRACE_E_NOT_ENOUGH_DATA;
++		}
++		got += received;
++	} while (got < len);
++	return OSTRACE_E_SUCCESS;
++}
++
+ ostrace_error_t ostrace_client_new(idevice_t device, lockdownd_service_descriptor_t service, ostrace_client_t * client)
+ {
+ 	*client = NULL;
+@@ -148,7 +173,7 @@ static ostrace_error_t ostrace_receive_plist(ostrace_client_t client, plist_t *p
+ 		return res;
+ 	}
+ 	uint32_t rlen = 0;
+-	res = ostrace_error(service_receive(client->parent, (char*)&rlen, 4, &received));
++	res = ostrace_receive_whole(client->parent, (char*)&rlen, 4);
+ 	if (res != OSTRACE_E_SUCCESS) {
+ 		debug_info("Failed to read message size from service");
+ 		return res;
+@@ -163,15 +188,24 @@ static ostrace_error_t ostrace_receive_plist(ostrace_client_t client, plist_t *p
  		return OSTRACE_E_UNKNOWN_ERROR;
  	}
  	debug_info("got length %d", rlen);
@@ -249,17 +290,33 @@ index 68eb6bf..3e9fa40 100644
 +	}
  
  	char* buf = (char*)malloc(rlen);
+-	res = ostrace_error(service_receive(client->parent, buf, rlen, &received));
 +	if (!buf) {
 +		debug_info("Could not allocate %u bytes", rlen);
 +		return OSTRACE_E_UNKNOWN_ERROR;
 +	}
- 	res = ostrace_error(service_receive(client->parent, buf, rlen, &received));
++	res = ostrace_receive_whole(client->parent, buf, rlen);
  	if (res != OSTRACE_E_SUCCESS) {
 +		free(buf);
  		return res;
  	}
  
-@@ -239,18 +254,29 @@ void *ostrace_worker(void *arg)
+ 	plist_t reply = NULL;
+-	plist_err_t perr = plist_from_memory(buf, received, &reply, NULL);
++	plist_err_t perr = plist_from_memory(buf, rlen, &reply, NULL);
+ 	free(buf);
+ 	if (perr != PLIST_ERR_SUCCESS) {
+ 		return OSTRACE_E_UNKNOWN_ERROR;
+@@ -223,7 +257,7 @@ void *ostrace_worker(void *arg)
+ 			break;
+ 		}
+ 		uint32_t rlen = 0;
+-		res = ostrace_error(service_receive(oswt->client->parent, (char*)&rlen, 4, &received));
++		res = ostrace_receive_whole(oswt->client->parent, (char*)&rlen, 4);
+ 		if (res != OSTRACE_E_SUCCESS) {
+ 			debug_info("Failed to read message size from service");
+ 			break;
+@@ -239,18 +273,24 @@ void *ostrace_worker(void *arg)
  		}
  
  		debug_info("got length %d", rlen);
@@ -269,27 +326,28 @@ index 68eb6bf..3e9fa40 100644
 +		}
  
  		void* buf = malloc(rlen);
+-		res = ostrace_error(service_receive(oswt->client->parent, (char*)buf, rlen, &received));
+-		if (res != OSTRACE_E_SUCCESS) {
+-			debug_info("Failed to receive %d bytes, error %d", rlen, res);
 +		if (!buf) {
 +			debug_info("Could not allocate %u bytes", rlen);
-+			break;
-+		}
- 		res = ostrace_error(service_receive(oswt->client->parent, (char*)buf, rlen, &received));
- 		if (res != OSTRACE_E_SUCCESS) {
- 			debug_info("Failed to receive %d bytes, error %d", rlen, res);
+ 			break;
+ 		}
+-		if (received < rlen) {
+-			debug_info("Failed to receive all data, got %d/%d", received, rlen);
++		res = ostrace_receive_whole(oswt->client->parent, (char*)buf, rlen);
++		if (res != OSTRACE_E_SUCCESS) {
++			debug_info("Failed to receive %d bytes, error %d", rlen, res);
 +			free(buf);
  			break;
  		}
- 		if (received < rlen) {
- 			debug_info("Failed to receive all data, got %d/%d", received, rlen);
-+			free(buf);
- 			break;
- 		}
- 		oswt->cbfunc(buf, received, oswt->user_data);
+-		oswt->cbfunc(buf, received, oswt->user_data);
++		oswt->cbfunc(buf, rlen, oswt->user_data);
 +		free(buf);
  	}
  
  	if (oswt) {
-@@ -391,6 +417,7 @@ ostrace_error_t ostrace_create_archive(ostrace_client_t client, plist_t options,
+@@ -391,6 +431,7 @@ ostrace_error_t ostrace_create_archive(ostrace_client_t client, plist_t options,
  	}
  
  	res = _ostrace_check_result(reply);
@@ -297,8 +355,12 @@ index 68eb6bf..3e9fa40 100644
  	if (res != OSTRACE_E_SUCCESS) {
  		return res;
  	}
-@@ -412,22 +439,33 @@ ostrace_error_t ostrace_create_archive(ostrace_client_t client, plist_t options,
- 		res = ostrace_error(service_receive(client->parent, (char*)&rlen, 4, &received));
+@@ -409,25 +450,36 @@ ostrace_error_t ostrace_create_archive(ostrace_client_t client, plist_t options,
+ 			return OSTRACE_E_REQUEST_FAILED;
+ 		}
+ 		uint32_t rlen = 0;
+-		res = ostrace_error(service_receive(client->parent, (char*)&rlen, 4, &received));
++		res = ostrace_receive_whole(client->parent, (char*)&rlen, 4);
  		if (res != OSTRACE_E_SUCCESS) {
  			debug_info("Failed to read message size from service");
 -			break;
@@ -313,18 +375,20 @@ index 68eb6bf..3e9fa40 100644
 +		}
  
  		unsigned char* buf = (unsigned char*)malloc(rlen);
+-		res = ostrace_error(service_receive(client->parent, (char*)buf, rlen, &received));
 +		if (!buf) {
 +			debug_info("Could not allocate %u bytes", rlen);
 +			return OSTRACE_E_UNKNOWN_ERROR;
 +		}
- 		res = ostrace_error(service_receive(client->parent, (char*)buf, rlen, &received));
++		res = ostrace_receive_whole(client->parent, (char*)buf, rlen);
  		if (res != OSTRACE_E_SUCCESS) {
  			debug_info("Could not read data from service: %d", res);
 -			break;
 +			free(buf);
 +			return res;
  		}
- 		if (callback(buf, received, user_data) < 0) {
+-		if (callback(buf, received, user_data) < 0) {
++		if (callback(buf, rlen, user_data) < 0) {
  			debug_info("Aborted through callback");
 +			free(buf);
  			return OSTRACE_E_REQUEST_FAILED;
