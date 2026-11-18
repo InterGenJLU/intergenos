@@ -140,8 +140,19 @@ def _generate_dispatch_key() -> None:
 
 
 def _restart_user_daemon() -> bool:
-    """Restart the invoking user's intergen.service so it loads the just-
-    downloaded model — InterGen goes live with NO reboot and NO terminal step.
+    """Turn the invoking user's intergen.service on and restart it so it loads
+    the just-downloaded model — InterGen goes live with NO reboot and NO
+    terminal step, and stays on at the next login.
+
+    Turning it on is three steps, in order: unmask (turning InterGen off from
+    the Enable InterGen AI application masks the unit, and a masked unit
+    refuses a restart), enable (so it starts at every login), restart (so a
+    running daemon loads the new model; a stopped one starts). The first step
+    that fails is printed by its command and nothing after it runs. Every
+    caller of setup is a person's own act (the Welcomer's button, the Enable
+    InterGen AI application's ON, the command typed in a terminal; the
+    Welcomer's --show-offer read returns before this), so turning the unit on
+    here never undoes an OFF the person did not undo themselves.
 
     G3-1: the daemon detects the model + starts llama-server (and the embedding
     server, G3-5) ONCE at startup. On first boot the model isn't downloaded yet
@@ -152,33 +163,48 @@ def _restart_user_daemon() -> bool:
     Runs as the INVOKING user: setup is normally `pkexec intergen setup` (root),
     but intergen.service is a `--user` unit, so a bare root `systemctl --user`
     would target root's (non-existent) manager. We drop to the invoking uid/gid
-    with their XDG_RUNTIME_DIR so the user's own manager restarts. Best-effort:
-    on any failure the caller prints the manual command as a fallback.
+    with their XDG_RUNTIME_DIR so the user's own manager acts. On any failure
+    the caller prints the commands that turn it on (_print_how_to_turn_it_on).
     """
     try:
         _, uid, gid = _invoking_user()
     except Exception:
+        print("InterGen could not be turned on: the invoking user could not be read.")
         return False
-    cmd = ["systemctl", "--user", "restart", "intergen"]
     user_env = {
         "XDG_RUNTIME_DIR": f"/run/user/{uid}",
         "DBUS_SESSION_BUS_ADDRESS": f"unix:path=/run/user/{uid}/bus",
         "PATH": "/usr/bin:/bin",
     }
-    try:
-        if os.geteuid() == 0 and uid != 0:
-            # Under pkexec/sudo: drop to the invoking user so `systemctl --user`
-            # reaches THEIR session manager, not root's.
-            result = subprocess.run(cmd, user=uid, group=gid, env=user_env,
-                                    check=False, timeout=30)
-        else:
-            # Already the invoking user (plain `intergen setup` in a terminal).
-            result = subprocess.run(cmd, env={**os.environ, **user_env},
-                                    check=False, timeout=30)
-        return result.returncode == 0
-    except Exception as e:
-        logger.warning("Could not auto-restart the InterGen daemon: %s", e)
-        return False
+    for verb in ("unmask", "enable", "restart"):
+        cmd = ["systemctl", "--user", verb, "intergen"]
+        try:
+            if os.geteuid() == 0 and uid != 0:
+                # Under pkexec/sudo: drop to the invoking user so `systemctl
+                # --user` reaches THEIR session manager, not root's.
+                result = subprocess.run(cmd, user=uid, group=gid, env=user_env,
+                                        check=False, timeout=30)
+            else:
+                # Already the invoking user (plain `intergen setup` in a terminal).
+                result = subprocess.run(cmd, env={**os.environ, **user_env},
+                                        check=False, timeout=30)
+        except Exception as e:
+            logger.warning("Could not run %s: %s", " ".join(cmd), e)
+            print(f"InterGen could not be turned on: {' '.join(cmd)} could not run ({e}).")
+            return False
+        if result.returncode != 0:
+            print(f"InterGen could not be turned on: {' '.join(cmd)} failed "
+                  f"(exit {result.returncode}).")
+            return False
+    return True
+
+
+def _print_how_to_turn_it_on() -> None:
+    """The commands that turn InterGen on and load its model, in order."""
+    print("Turn InterGen on with:")
+    print("  systemctl --user unmask intergen")
+    print("  systemctl --user enable intergen")
+    print("  systemctl --user restart intergen")
 
 
 def _ensure_embedding_model(mm, progress_callback=None) -> None:
@@ -560,13 +586,16 @@ def run_setup(*, auto_yes: bool = False, tier_override: int | None = None) -> bo
         print("Web auth token generated.")
         print()
         _ensure_embedding_model(mm)  # G3-5: backfill embedding model if missing
-        # Re-running setup with the model already present also (re)loads it:
-        # idempotent restart heals a daemon that booted before the model
-        # existed and is stuck mute (G3-1). Harmless if it's already serving.
+        # Re-running setup with the model already present also turns InterGen
+        # on and (re)loads it: the restart heals a daemon that booted before
+        # the model existed and is stuck mute (G3-1). Harmless if it's already
+        # serving.
         if _restart_user_daemon():
-            print("InterGen restarted — model loaded. InterGen is ready.")
+            print("InterGen is on and restarted: model loaded, and it starts at "
+                  "every login. InterGen is ready.")
         else:
-            print("InterGen is ready.")
+            print("The model is ready, but InterGen could not be turned on.")
+            _print_how_to_turn_it_on()
         return True
 
     # Connectivity preflight: the model store is empty and we are about to
@@ -748,13 +777,15 @@ def run_setup(*, auto_yes: bool = False, tier_override: int | None = None) -> bo
     print()
     # The daemon loads its model ONCE at startup with no auto-reload, so a
     # freshly-downloaded model needs a RESTART (`start` is a no-op on the
-    # already-running unit). Do it for the user — onboarding is one-click /
-    # no-terminal, so a printed "go run systemctl" leaves InterGen mute (G3-1).
+    # already-running unit), after the unmask and the enable that turn it on.
+    # Do it for the user — onboarding is one-click / no-terminal, so a printed
+    # "go run systemctl" leaves InterGen mute (G3-1).
     if _restart_user_daemon():
-        print("InterGen restarted — the new model is live now. No reboot needed.")
+        print("InterGen is on and restarted: the new model is live now, and it "
+              "starts at every login. No reboot needed.")
     else:
-        print("Restart InterGen to load the new model now:")
-        print("  systemctl --user restart intergen")
+        print("InterGen could not be turned on to load the new model.")
+        _print_how_to_turn_it_on()
 
     return True
 

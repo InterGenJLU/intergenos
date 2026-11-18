@@ -26,9 +26,15 @@ InterGen runs as a per-user systemd user service
 .RB ( intergen.service )
 with D-Bus activation on the session bus. Status and tier queries can
 activate the service; asking a question requires it to be running unless
-the explicit direct-session option is used. Start the managed service
+the explicit direct-session option is used. Turn the managed service on
 with
-.BR "systemctl --user start intergen.service" .
+.B "systemctl --user unmask intergen.service"
+and then
+.BR "systemctl --user enable --now intergen.service" ;
+.B intergen setup
+turns it on the same way when it finishes, restarting it to load the
+model. Turning InterGen off from the Enable InterGen
+AI application masks the unit, which a plain start cannot undo.
 Run a foreground daemon explicitly with
 .BR "intergen daemon" .
 .SH COMMANDS
