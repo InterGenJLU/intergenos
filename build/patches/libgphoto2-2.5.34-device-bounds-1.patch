@@ -1,4 +1,4 @@
-Subject: [PATCH] bound the Nikon profile copies, the EOS focus text and event slots, the storage texts, the folder path, the partial read and the CHDK shutter text, and keep an array whose growth fails
+Subject: [PATCH] bound the Nikon profile copies, the EOS focus text and event slots, the storage texts, the folder path, the partial read, the CHDK shutter text and the translated setting texts, and keep an array whose growth fails
 
 - ptp_nikon_getwifiprofilelist (camlibs/ptp2/ptp.c) copied a device-stated
   length into the 17-byte profile name and the 33-byte ESSID, bounded only
@@ -42,19 +42,32 @@ Subject: [PATCH] bound the Nikon profile copies, the EOS focus text and event sl
   bounded and terminated.
 - read_file_func (camlibs/ptp2/library.c) replaced the length it asked
   for with the length the device sent, and copied that many bytes into
-  the caller's buffer of the size asked. A reply longer than the request
-  is now refused.
+  the caller's buffer of the size asked. Only the bytes asked for are
+  now copied; a longer reply is logged.
 - chdk_get_tv (camlibs/ptp2/chdk.c) wrote the shutter time by sprintf %f
   into a 20-byte buffer, which a device value of 1e12 seconds or more
   overran by up to about 300 bytes. The text is now bounded by the
   buffer, written by %g where %f does not fit.
+- Six getters in camlibs/ptp2/config.c wrote a translated text by
+  sprintf or strcpy into a buffer sized for the English text, which
+  several catalogs exceed: _stringify_Sony_ISO into the 50-byte buffer
+  of _get_Sony_ISO (104 bytes in uk), the Auto of _get_Olympus_ISO, the
+  Bulb of _get_ExpTime and _get_Sony_ShutterSpeed and the Unknown of
+  _get_SONY_BatteryLevel into 20 bytes, and the white balance names of
+  _get_Panasonic_Whitebalance into 32. The Sony ISO text is now written
+  by one bounded write into 128 bytes, and a text that does not fit is
+  written as the raw value in hex, which _parse_Sony_ISO does not read
+  back; the other translations are passed to the widget whole instead
+  of being copied, and the remaining translated writes into those
+  buffers are bounded by their size.
 ---
  camlibs/ptp2/array.h    |  5 +-
  camlibs/ptp2/chdk.c     |  4 +-
- camlibs/ptp2/library.c  | 66 ++++++++++++++++++++----
- camlibs/ptp2/ptp-pack.c | 14 +++--
- camlibs/ptp2/ptp.c      | 16 +++---
- 5 files changed, 83 insertions(+), 22 deletions(-)
+ camlibs/ptp2/config.c   | 78 +++++++++++++-----------
+ camlibs/ptp2/library.c  | 65 +++++++++++++++++---
+ camlibs/ptp2/ptp-pack.c | 14 ++++-
+ camlibs/ptp2/ptp.c      | 16 +++--
+ 6 files changed, 123 insertions(+), 59 deletions(-)
 
 diff --git a/camlibs/ptp2/array.h b/camlibs/ptp2/array.h
 index 5ef4e0e2f..de59dcfee 100644
@@ -90,8 +103,204 @@ index 22da12a37..31b8d6633 100644
  	gp_widget_set_value (*widget, buf);
  	return GP_OK;
  }
+diff --git a/camlibs/ptp2/config.c b/camlibs/ptp2/config.c
+index 94c499530..702979368 100644
+--- a/camlibs/ptp2/config.c
++++ b/camlibs/ptp2/config.c
+@@ -3031,13 +3031,14 @@ _get_Olympus_ISO(CONFIG_GET_ARGS) {
+ 	gp_widget_set_name (*widget, menu->name);
+ 	for (i=0;i<dpd->FORM.Enum.NumberOfValues; i++) {
+ 		char	buf[20];
++		const char *text = buf;	/* a translation is passed whole: buf holds the number only */
+ 
+ 		sprintf(buf,"%d",dpd->FORM.Enum.SupportedValue[i].u16);
+-		if (dpd->FORM.Enum.SupportedValue[i].u16 == 0xffff) { strcpy(buf,_("Auto")); }
+-		if (dpd->FORM.Enum.SupportedValue[i].u16 == 0xfffd) { strcpy(buf,_("Low")); }
+-		gp_widget_add_choice (*widget,buf);
++		if (dpd->FORM.Enum.SupportedValue[i].u16 == 0xffff) { text = _("Auto"); }
++		if (dpd->FORM.Enum.SupportedValue[i].u16 == 0xfffd) { text = _("Low"); }
++		gp_widget_add_choice (*widget,text);
+ 		if (dpd->FORM.Enum.SupportedValue[i].u16 == dpd->CurrentValue.u16)
+-			gp_widget_set_value (*widget,buf);
++			gp_widget_set_value (*widget,text);
+ 	}
+ 	return GP_OK;
+ }
+@@ -3341,25 +3342,25 @@ _put_Fuji_Bulb(CONFIG_PUT_ARGS)
+ #define SONY_ISO_MASK 0x00ffffffU
+ #define SONY_ISO_NR_SHIFT 24
+ 
+-static void _stringify_Sony_ISO(uint32_t raw_iso, char *buf) {
+-	char *buf_pos = buf;
++/* Writes the ISO text into buf (size bytes) by one bounded write. A text that does not fit (a translation longer
++ * than the buffer allows) is written as the raw value in hex instead, which _parse_Sony_ISO does not read back, so
++ * a cut text never stands for another value (without its "+", a High mode text reads as the Standard mode). */
++static void _stringify_Sony_ISO(uint32_t raw_iso, char *buf, size_t size) {
++	char	digits[12];
++	int	n;
+ 
+ 	uint32_t base_iso = raw_iso & SONY_ISO_MASK;
+-	if (base_iso == SONY_ISO_MASK) {
+-		buf_pos += sprintf(buf_pos,_("Auto ISO"));
+-	} else {
+-		buf_pos += sprintf(buf_pos,"%d",base_iso);
+-	}
++	snprintf(digits, sizeof(digits), "%u", base_iso);
+ 
+ 	uint8_t noise_reduction = raw_iso >> SONY_ISO_NR_SHIFT;
+-	if (noise_reduction) {
+-		buf_pos += sprintf(buf_pos, " ");
+-		buf_pos += sprintf(buf_pos,_("Multi Frame Noise Reduction"));
+-		if (noise_reduction == 2) {
+-			// Distinguish Standard vs High modes for MFNR.
+-			buf_pos += sprintf(buf_pos,"+");
+-		}
+-	}
++	// Distinguish Standard vs High modes for MFNR by a trailing "+".
++	n = snprintf(buf, size, "%s%s%s%s",
++		base_iso == SONY_ISO_MASK ? _("Auto ISO") : digits,
++		noise_reduction ? " " : "",
++		noise_reduction ? _("Multi Frame Noise Reduction") : "",
++		noise_reduction == 2 ? "+" : "");
++	if (n < 0 || (size_t)n >= size)
++		snprintf(buf, size, "0x%08x", raw_iso);
+ }
+ 
+ static int _parse_Sony_ISO(const char *buf, uint32_t *raw_iso) {
+@@ -3412,7 +3413,7 @@ static int _parse_Sony_ISO(const char *buf, uint32_t *raw_iso) {
+ static int
+ _get_Sony_ISO(CONFIG_GET_ARGS) {
+ 	int	i,isset=0;
+-	char	buf[50];
++	char	buf[128];	/* the longest text of the 2.5.34 catalogs is 104 bytes with its terminator */
+ 
+ 	if (!(dpd->FormFlag & PTP_DPFF_Enumeration))
+ 		return GP_ERROR;
+@@ -3423,7 +3424,7 @@ _get_Sony_ISO(CONFIG_GET_ARGS) {
+ 	gp_widget_set_name (*widget, menu->name);
+ 
+ 	for (i=0;i<dpd->FORM.Enum.NumberOfValues; i++) {
+-		_stringify_Sony_ISO(dpd->FORM.Enum.SupportedValue[i].u32, buf);
++		_stringify_Sony_ISO(dpd->FORM.Enum.SupportedValue[i].u32, buf, sizeof(buf));
+ 
+ 		gp_widget_add_choice (*widget,buf);
+ 		if (dpd->FORM.Enum.SupportedValue[i].u32 == dpd->CurrentValue.u32) {
+@@ -3432,7 +3433,7 @@ _get_Sony_ISO(CONFIG_GET_ARGS) {
+ 		}
+ 	}
+ 	if (!isset) {
+-		_stringify_Sony_ISO(dpd->CurrentValue.u32, buf);
++		_stringify_Sony_ISO(dpd->CurrentValue.u32, buf, sizeof(buf));
+ 		gp_widget_set_value (*widget,buf);
+ 	}
+ 	return GP_OK;
+@@ -3817,22 +3818,23 @@ _get_ExpTime(CONFIG_GET_ARGS) {
+ 	gp_widget_set_name (*widget, menu->name);
+ 	for (i=0;i<dpd->FORM.Enum.NumberOfValues; i++) {
+ 		char	buf[20];
++		const char *text = buf;	/* a translation is passed whole: buf holds the time only */
+ 
+ 		if (params->deviceinfo.VendorExtensionID == PTP_VENDOR_NIKON) {
+ 			if (dpd->FORM.Enum.SupportedValue[i].u32 == 0xffffffff) {
+-				sprintf(buf,_("Bulb"));
++				text = _("Bulb");
+ 				goto choicefound;
+ 			}
+ 			if (dpd->FORM.Enum.SupportedValue[i].u32 == 0xfffffffd) {
+-				sprintf(buf,_("Time"));
++				text = _("Time");
+ 				goto choicefound;
+ 			}
+ 		}
+-		sprintf (buf,_("%0.4fs"), (1.0*dpd->FORM.Enum.SupportedValue[i].u32)/10000.0);
++		snprintf (buf, sizeof(buf), _("%0.4fs"), (1.0*dpd->FORM.Enum.SupportedValue[i].u32)/10000.0);
+ choicefound:
+-		gp_widget_add_choice (*widget,buf);
++		gp_widget_add_choice (*widget,text);
+ 		if (dpd->FORM.Enum.SupportedValue[i].u32 == dpd->CurrentValue.u32)
+-			gp_widget_set_value (*widget,buf);
++			gp_widget_set_value (*widget,text);
+ 	}
+ 	return (GP_OK);
+ }
+@@ -5626,6 +5628,7 @@ static int
+ _get_Sony_ShutterSpeed(CONFIG_GET_ARGS) {
+ 	int			x,y;
+ 	char			buf[20];
++	const char		*text = buf;	/* a translation is passed whole: buf holds the speed only */
+ 	PTPParams		*params = &(camera->pl->params);
+ 	GPContext 		*context = ((PTPData *) params->data)->context;
+ 
+@@ -5682,7 +5685,7 @@ _get_Sony_ShutterSpeed(CONFIG_GET_ARGS) {
+ 	}
+ 
+ 	if (dpd->CurrentValue.u32 == 0) {
+-		strcpy(buf,_("Bulb"));
++		text = _("Bulb");
+ 	} else {
+ 		x = dpd->CurrentValue.u32>>16;
+ 		y = dpd->CurrentValue.u32&0xffff;
+@@ -5698,7 +5701,7 @@ _get_Sony_ShutterSpeed(CONFIG_GET_ARGS) {
+ 		else
+ 			sprintf (buf, "%d/%d",x,y);
+ 	}
+-	gp_widget_set_value (*widget, buf);
++	gp_widget_set_value (*widget, text);
+ 	return GP_OK;
+ }
+ 
+@@ -7846,9 +7849,8 @@ _get_SONY_BatteryLevel(CONFIG_GET_ARGS) {
+ 	}
+ 	/* Enumeration is also valid on EOS, but this will be just be the % value */
+ 	if (dpd->CurrentValue.i8 == -1)
+-		sprintf (buffer, _("Unknown"));
+-	else
+-		sprintf (buffer, "%d%%", dpd->CurrentValue.i8);
++		return gp_widget_set_value(*widget, _("Unknown"));	/* passed whole: buffer holds the number only */
++	sprintf (buffer, "%d%%", dpd->CurrentValue.i8);
+ 	return gp_widget_set_value(*widget, buffer);
+ }
+ 
+@@ -10263,6 +10265,7 @@ _get_Panasonic_Whitebalance(CONFIG_GET_ARGS) {
+ 	uint32_t i,j;
+ 	int	valset = 0;
+ 	char	buf[32];
++	const char *text;	/* a table name is passed whole: buf holds the unknown value's text only */
+ 	PTPParams *params = &(camera->pl->params);
+ 	GPContext *context = ((PTPData *) params->data)->context;
+ 
+@@ -10274,23 +10277,24 @@ _get_Panasonic_Whitebalance(CONFIG_GET_ARGS) {
+ 	gp_widget_set_name (*widget, menu->name);
+ 
+ 	for (i = 0; i < listCount; i++) {
+-		sprintf(buf,_("Unknown 0x%04x"), list[i]);
++		snprintf(buf, sizeof(buf), _("Unknown 0x%04x"), list[i]);
++		text = buf;
+ 		for (j=0;j<ARRAYSIZE(panasonic_wbtable);j++) {
+ 			if (panasonic_wbtable[j].val == list[i]) {
+-				strcpy(buf,_(panasonic_wbtable[j].str));
++				text = _(panasonic_wbtable[j].str);
+ 				break;
+ 			}
+ 		}
+ 		if (list[i] == currentVal) {
+-			gp_widget_set_value (*widget, buf);
++			gp_widget_set_value (*widget, text);
+ 			valset = 1;
+ 		}
+ 
+-		gp_widget_add_choice (*widget, buf);
++		gp_widget_add_choice (*widget, text);
+ 	}
+ 	free(list);
+ 	if (!valset) {
+-		sprintf(buf,_("Unknown 0x%04x"), currentVal);
++		snprintf(buf, sizeof(buf), _("Unknown 0x%04x"), currentVal);
+ 		gp_widget_set_value (*widget, buf);
+ 	}
+ 	return GP_OK;
 diff --git a/camlibs/ptp2/library.c b/camlibs/ptp2/library.c
-index 7bf2391ab..a06e802be 100644
+index 7bf2391ab..c1c21dee9 100644
 --- a/camlibs/ptp2/library.c
 +++ b/camlibs/ptp2/library.c
 @@ -3396,22 +3396,60 @@ camera_about (Camera *camera, CameraText *text, GPContext *context)
@@ -179,7 +388,7 @@ index 7bf2391ab..a06e802be 100644
  
  		/* We do not allow downloading unknown type files as in most
  		cases they are special file (like firmware or control) which
-@@ -8719,13 +8758,20 @@ read_file_func (CameraFilesystem *fs, const char *folder, const char *filename,
+@@ -8719,13 +8758,19 @@ read_file_func (CameraFilesystem *fs, const char *folder, const char *filename,
  		if ((params->deviceinfo.VendorExtensionID == PTP_VENDOR_MTP) &&
  			ptp_operation_issupported(params, PTP_OC_ANDROID_GetPartialObject64)
  		) {
@@ -192,17 +401,16 @@ index 7bf2391ab..a06e802be 100644
  		if (ret == PTP_ERROR_CANCEL)
  			return GP_ERROR_CANCEL;
  		C_PTP_REP (ret);
-+		/* the device's data phase sets the length received: more than was asked does not fit the caller's buffer */
-+		if (received > size32) {
-+			GP_LOG_E ("The device sent %u bytes for a read of %u.", received, size32);
-+			free (xdata);
-+			return GP_ERROR_CORRUPTED_DATA;
-+		}
-+		size32 = received;
++		/* the device's data phase sets the length received: past the length asked, only the bytes asked are kept
++		 * (the caller's buffer holds that many, and the data phase holds the object's bytes from the offset asked) */
++		if (received > size32)
++			GP_LOG_E ("The device sent %u bytes for a read of %u; the %u asked are kept.", received, size32, size32);
++		else
++			size32 = received;
  		*size64 = size32;
  		memcpy (buf, xdata, size32);
  		free (xdata);
-@@ -9436,11 +9482,11 @@ storage_info_func (CameraFilesystem *fs,
+@@ -9436,11 +9481,11 @@ storage_info_func (CameraFilesystem *fs,
  
  		if (si.VolumeLabel && strlen(si.VolumeLabel)) {
  			sif->fields |= GP_STORAGEINFO_LABEL;
