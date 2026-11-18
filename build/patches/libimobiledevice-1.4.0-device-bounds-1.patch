@@ -1,4 +1,4 @@
-Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, a trace message's length, and a crash report's listed names
+Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, trace and reverse proxy messages' lengths, and a crash report's listed names
 
 - internal_plist_receive_timeout (src/property_list_service.c) read the
   message length the device sends before each property list and
@@ -41,12 +41,17 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
   64 MiB and a failed allocation are now
   errors, every buffer is freed, and a receive that fails inside an
   archive chunk is an error where the archive was reported complete.
+- reverse_proxy_receive_plist_with_timeout (src/reverse_proxy.c) read a
+  4-byte length the device sends and allocated that many bytes before
+  receiving into them, up to 4 GiB; a length above 64 MiB is now
+  refused before the allocation.
 ---
  src/afc.c                   | 33 +++++++++++++--
  src/ostrace.c               | 42 +++++++++++++++++++-
  src/property_list_service.c | 12 ++++++
+ src/reverse_proxy.c         | 10 +++++
  tools/idevicecrashreport.c  | 41 ++++++++++++++++---
- 4 files changed, 117 insertions(+), 11 deletions(-)
+ 5 files changed, 127 insertions(+), 11 deletions(-)
 
 diff --git a/src/afc.c b/src/afc.c
 index c7eed5c..6a79b18 100644
@@ -285,6 +290,34 @@ index 2fca4e7..7658d77 100644
  	content = (char*)malloc(pktlen);
  	if (!content) {
  		debug_info("out of memory when allocating %d bytes", pktlen);
+diff --git a/src/reverse_proxy.c b/src/reverse_proxy.c
+index 2fcfdd1..9ea6764 100644
+--- a/src/reverse_proxy.c
++++ b/src/reverse_proxy.c
+@@ -40,6 +40,12 @@
+ #include "endianness.h"
+ #include "asprintf.h"
+ 
++/* The largest property list message accepted from the device: the bound
++ * this patch sets on a property list message. Its length is a 32-bit word
++ * the device sends before it, and the message is read into one
++ * allocation of that size. */
++#define REVERSE_PROXY_MAX_MESSAGE_SIZE (64 * 1024 * 1024)
++
+ #ifndef ECONNRESET
+ #define ECONNRESET 108
+ #endif
+@@ -774,6 +780,10 @@ reverse_proxy_error_t reverse_proxy_receive_plist_with_timeout(reverse_proxy_cli
+ 	}
+ 
+ 	len = le32toh(len);
++	if (len > REVERSE_PROXY_MAX_MESSAGE_SIZE) {
++		debug_info("ERROR: refusing a message of %u bytes, more than %u", len, REVERSE_PROXY_MAX_MESSAGE_SIZE);
++		return REVERSE_PROXY_E_UNKNOWN_ERROR;
++	}
+ 	char* buf = calloc(1, len);
+ 	if (!buf) {
+ 		debug_info("ERROR: Out of memory");
 diff --git a/tools/idevicecrashreport.c b/tools/idevicecrashreport.c
 index b9869ae..8e1c163 100644
 --- a/tools/idevicecrashreport.c
