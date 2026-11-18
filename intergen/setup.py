@@ -181,9 +181,11 @@ def _restart_user_daemon() -> bool:
         try:
             if os.geteuid() == 0 and uid != 0:
                 # Under pkexec/sudo: drop to the invoking user so `systemctl
-                # --user` reaches THEIR session manager, not root's.
-                result = subprocess.run(cmd, user=uid, group=gid, env=user_env,
-                                        check=False, timeout=30)
+                # --user` reaches THEIR session manager, not root's. An empty
+                # extra_groups drops root's supplementary groups too; user= and
+                # group= alone leave the child holding them.
+                result = subprocess.run(cmd, user=uid, group=gid, extra_groups=[],
+                                        env=user_env, check=False, timeout=30)
             else:
                 # Already the invoking user (plain `intergen setup` in a terminal).
                 result = subprocess.run(cmd, env={**os.environ, **user_env},

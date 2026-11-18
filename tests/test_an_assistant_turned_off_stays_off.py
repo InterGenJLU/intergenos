@@ -384,6 +384,29 @@ class SetupTurnsTheAssistantOn(unittest.TestCase):
         self.assertEqual(calls, [("unmask", "intergen")])
         self.assertIn("systemctl --user unmask intergen", out)
 
+    def test_under_root_each_step_drops_root_s_groups_with_its_ids(self):
+        # Run as root for another person (pkexec or sudo), each step runs as
+        # that person's uid and gid with no supplementary group: a child given
+        # only user= and group= keeps root's groups.
+        from intergen import setup
+        calls = []
+
+        def run(cmd, **kwargs):
+            calls.append((tuple(cmd[2:]), kwargs.get("user"), kwargs.get("group"),
+                          kwargs.get("extra_groups", "not passed")))
+            return subprocess.CompletedProcess(cmd, 0)
+
+        user = (Path(tempfile.gettempdir()), 4242, 4343)
+        with mock.patch.object(setup, "_invoking_user", lambda: user), \
+                mock.patch.object(setup.os, "geteuid", lambda: 0), \
+                mock.patch.object(setup, "subprocess",
+                                  SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired)), \
+                redirect_stdout(io.StringIO()):
+            ok = setup._restart_user_daemon()
+        self.assertTrue(ok)
+        self.assertEqual(calls, [((verb, "intergen"), 4242, 4343, [])
+                                 for verb in ("unmask", "enable", "restart")])
+
 
 # Every command in the tree that runs `intergen setup`, by the file it is in and
 # the call as written. Setup turns the assistant on, so each must be a person's
