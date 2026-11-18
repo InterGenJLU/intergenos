@@ -38,26 +38,52 @@
 #      per D-001's "Opt-in encryption checkbox in Forge" backlog;
 #      passphrase capture + LUKS2 format + /etc/crypttab write)
 
-set -e
+# ---- PID 1 never ends ------------------------------------------------------
+# This script is the initramfs's /init, PID 1. When PID 1 ends the kernel
+# panics ("Attempted to kill init!") and nothing typed at the console can go on
+# with the boot. So PID 1 runs nothing that can fail: it runs the unlock steps
+# as a child of its own under `set -e` (unlock_and_mount, at the end of this
+# file). A step the child cannot finish (stop_with), and any command in it that
+# fails, ends the child, never PID 1. PID 1 then prints why and how to go on,
+# starts a recovery shell as its own child, and when that shell ends runs the
+# steps again. Every step first checks whether it is already done -- a volume
+# opened by hand is used, never opened a second time; a root mounted by hand is
+# used -- so the boot goes on from the step that stopped. PID 1's last act is
+# switch_root, once busybox's run-init -n has checked the root it switches to.
+CRYPT_NAME=cryptroot
+# The child's notes to PID 1, in the initramfs's own /run: the step it is on,
+# why it stopped and how to go on, and the console log level it found.
+STATE=/run/fde-init
+step() { printf '%s\n' "$1" > "$STATE.step"; }
+stop_with() {
+    printf '%s\n' "$@" > "$STATE.why"
+    exit 1
+}
 
 # ---- Setup pseudo-filesystems ----------------------------------------------
-mount -t proc     none /proc
-mount -t sysfs    none /sys
-mount -t devtmpfs none /dev
+# Each mount is skipped when it is already there: the steps run again after a
+# recovery shell.
+setup_pseudo_filesystems() {
+    step "mount /proc, /sys and /dev"
+    mountpoint -q /proc || mount -t proc     none /proc
+    mountpoint -q /sys  || mount -t sysfs    none /sys
+    mountpoint -q /dev  || mount -t devtmpfs none /dev
+    save_console_level
 
-# ---- Input drivers for passphrase entry (Directive #1, GBC004.3) -----------
-# Make USB keyboards work at the passphrase prompt. usbhid is the USB-HID
-# transport (CONFIG_USB_HID=y) and hid_generic is the catch-all HID->input
-# driver, now built into the kernel (CONFIG_HID_GENERIC=y) so it is always
-# present. This modprobe is belt-and-suspenders: a no-op when built-in (or
-# absent), and on any future =m path it loads the bundled module synchronously
-# so the keyboard is ready BEFORE cryptsetup reads the passphrase — there is no
-# udev coldplug in this busybox initramfs to do it. Without working input a
-# USB-keyboard-only user is locked out of their own encrypted disk (the worst
-# boot-path failure). Built-in i8042/atkbd keyboards (laptops) work regardless.
-for kbd_mod in usbhid hid_generic; do
-    modprobe "$kbd_mod" 2>/dev/null || true
-done
+    # ---- Input drivers for passphrase entry (Directive #1, GBC004.3) -----------
+    # Make USB keyboards work at the passphrase prompt. usbhid is the USB-HID
+    # transport (CONFIG_USB_HID=y) and hid_generic is the catch-all HID->input
+    # driver, now built into the kernel (CONFIG_HID_GENERIC=y) so it is always
+    # present. This modprobe is belt-and-suspenders: a no-op when built-in (or
+    # absent), and on any future =m path it loads the bundled module synchronously
+    # so the keyboard is ready BEFORE cryptsetup reads the passphrase — there is no
+    # udev coldplug in this busybox initramfs to do it. Without working input a
+    # USB-keyboard-only user is locked out of their own encrypted disk (the worst
+    # boot-path failure). Built-in i8042/atkbd keyboards (laptops) work regardless.
+    for kbd_mod in usbhid hid_generic; do
+        modprobe "$kbd_mod" 2>/dev/null || true
+    done
+}
 
 # ---- ANSI color + console-quiet helpers (Directive #1, GBC004.3) -----------
 # The kernel VT console interprets ANSI SGR escapes (the same mechanism systemd
@@ -79,31 +105,57 @@ fi
 # cryptsetup writes its own prompt to /dev/tty, which printk loglevel does not
 # affect, so the prompt itself still shows. Saved value restored after unlock
 # (best-effort; switch_root resets it anyway).
-PRINTK_SAVED=$(awk '{print $1}' /proc/sys/kernel/printk 2>/dev/null || true)
+# The level is saved once, by the first run of the steps, to a file PID 1 and
+# every later run read.
+save_console_level() {
+    [ -e "$STATE.printk" ] || awk '{print $1}' /proc/sys/kernel/printk > "$STATE.printk" 2>/dev/null || true
+}
 quiet_console() { echo 1 > /proc/sys/kernel/printk 2>/dev/null || true; }
 restore_console() {
-    [ -n "$PRINTK_SAVED" ] && echo "$PRINTK_SAVED" > /proc/sys/kernel/printk 2>/dev/null || true
+    level=$(cat "$STATE.printk" 2>/dev/null) || level=""
+    [ -n "$level" ] && echo "$level" > /proc/sys/kernel/printk 2>/dev/null || true
 }
 
 # ---- Locate the LUKS volume ------------------------------------------------
 # Source-of-truth: /etc/crypttab (Forge writes this at install). Fallback:
 # kernel cmdline `cryptdev=` (operator override during boot).
-CRYPT_NAME=cryptroot
-CRYPT_DEV=$(awk -v n="$CRYPT_NAME" '$1==n {print $2}' /etc/crypttab 2>/dev/null || true)
+locate_volume() {
+    step "find the encrypted volume"
+    CRYPT_DEV=$(awk -v n="$CRYPT_NAME" '$1==n {print $2}' /etc/crypttab 2>/dev/null || true)
 
-if [ -z "$CRYPT_DEV" ]; then
-    for arg in $(cat /proc/cmdline); do
-        case "$arg" in
-            cryptdev=*) CRYPT_DEV="${arg#cryptdev=}" ;;
-        esac
+    if [ -z "$CRYPT_DEV" ]; then
+        for arg in $(cat /proc/cmdline); do
+            case "$arg" in
+                cryptdev=*) CRYPT_DEV="${arg#cryptdev=}" ;;
+            esac
+        done
+    fi
+
+    if [ -z "$CRYPT_DEV" ]; then
+        stop_with \
+            "No encrypted volume is named: this initramfs has no /etc/crypttab line for $CRYPT_NAME and the kernel command line has no cryptdev=." \
+            "To go on, open it by hand -- cryptsetup open <device> $CRYPT_NAME ('cat /proc/partitions' lists the devices) -- then type exit: the boot mounts it and continues." \
+            "Typing exit without opening it looks for a named volume again."
+    fi
+
+    # Wait briefly + retry while storage enumerates (udev-less, so the node may not
+    # exist yet AND the blkid scan may not see the partition on the first pass).
+    i=0
+    RESOLVED=""
+    while [ "$i" -lt 30 ]; do
+        RESOLVED=$(resolve_crypt_dev "$CRYPT_DEV" | head -1)
+        [ -n "$RESOLVED" ] && [ -e "$RESOLVED" ] && break
+        sleep 1
+        i=$((i + 1))
     done
-fi
-
-if [ -z "$CRYPT_DEV" ]; then
-    echo "[fde-init] FATAL: no LUKS volume specified (/etc/crypttab + cryptdev= cmdline both empty)"
-    echo "[fde-init] Dropping to recovery shell. Type 'exit' to retry init."
-    exec /bin/sh
-fi
+    if [ -z "$RESOLVED" ] || [ ! -e "$RESOLVED" ]; then
+        stop_with \
+            "The encrypted volume '$CRYPT_DEV' could not be resolved to a device node after 30s (cryptsetup luksUUID scan of /proc/partitions + busybox blkid + /dev/disk/by-* all empty)." \
+            "To go on, find it with 'cat /proc/partitions' and 'blkid', open it by hand -- cryptsetup open <device> $CRYPT_NAME -- then type exit: the boot mounts it and continues." \
+            "Typing exit without opening it looks for the volume again, for another 30s."
+    fi
+    CRYPT_DEV="$RESOLVED"
+}
 
 # Resolve a UUID=/PARTUUID=/LABEL= reference to a concrete device node. This
 # initramfs has NO udev, so /dev/disk/by-* is never populated, AND the only
@@ -164,26 +216,6 @@ resolve_crypt_dev() {
     esac
 }
 
-# Wait briefly + retry while storage enumerates (udev-less, so the node may not
-# exist yet AND the blkid scan may not see the partition on the first pass).
-i=0
-RESOLVED=""
-while [ "$i" -lt 30 ]; do
-    RESOLVED=$(resolve_crypt_dev "$CRYPT_DEV" | head -1)
-    [ -n "$RESOLVED" ] && [ -e "$RESOLVED" ] && break
-    sleep 1
-    i=$((i + 1))
-done
-if [ -z "$RESOLVED" ] || [ ! -e "$RESOLVED" ]; then
-    echo "[fde-init] FATAL: LUKS volume '$CRYPT_DEV' could not be resolved to a"
-    echo "[fde-init] device node after 30s (cryptsetup luksUUID scan of /proc/partitions"
-    echo "[fde-init] + busybox blkid + /dev/disk/by-* all empty)."
-    echo "[fde-init] Dropping to recovery shell. Inspect 'cat /proc/partitions' + 'blkid' then run:"
-    echo "[fde-init]   cryptsetup open <device> $CRYPT_NAME && exit"
-    exec /bin/sh
-fi
-CRYPT_DEV="$RESOLVED"
-
 # ---- Read /etc/crypttab options field (field 4) ----------------------------
 # D-001 EXPERIMENTAL wiring (operator Option A 2026-05-18T22:52Z):
 # crypttab field 4 carries a comma-separated options list. The "tpm2"
@@ -191,15 +223,19 @@ CRYPT_DEV="$RESOLVED"
 # the FIDO2 hmac-secret unlock attempt. Both are EXPERIMENTAL per
 # D-001 ratified scope. Default (no tokens) = passphrase only, same
 # behavior as Phase D foundational artifact.
-CRYPT_OPTS=$(awk -v n="$CRYPT_NAME" '$1==n {print $4}' /etc/crypttab 2>/dev/null || true)
-USE_TPM2="no"
-USE_FIDO2="no"
-case ",$CRYPT_OPTS," in
-    *,tpm2,*)  USE_TPM2="yes" ;;
-esac
-case ",$CRYPT_OPTS," in
-    *,fido2,*) USE_FIDO2="yes" ;;
-esac
+read_unlock_options() {
+    step "read the unlock options"
+    CRYPT_OPTS=$(awk -v n="$CRYPT_NAME" '$1==n {print $4}' /etc/crypttab 2>/dev/null || true)
+    USE_TPM2="no"
+    USE_FIDO2="no"
+    case ",$CRYPT_OPTS," in
+        *,tpm2,*)  USE_TPM2="yes" ;;
+    esac
+    case ",$CRYPT_OPTS," in
+        *,fido2,*) USE_FIDO2="yes" ;;
+    esac
+    mkdir -p "$ESP_MOUNT"
+}
 
 # ---- Mount ESP for sealed-key metadata (TPM2 / FIDO2 paths only) -----------
 # fde-init.sh classically does not touch the ESP — passphrase unlock has
@@ -210,7 +246,6 @@ esac
 # token. Mount ESP read-only at /esp, read metadata, leave mounted until
 # switch_root (systemd will re-mount at /boot/efi via fstab post-handoff).
 ESP_MOUNT=/esp
-mkdir -p "$ESP_MOUNT"
 
 mount_esp_readonly() {
     # Strategy: try canonical label IGOS_ESP first (D-001/I-E sets this on
@@ -415,64 +450,130 @@ try_fido2_unlock() {
 # next one; passphrase is always the final fallback. Passphrase remains
 # the only NON-experimental path + the only path that requires no
 # extra hardware/software state on the system.
-echo ""
-echo "  InterGenOS — encrypted root unlock"
-echo ""
-
-UNLOCKED="no"
-if try_tpm2_unlock; then
-    UNLOCKED="yes"
-elif try_fido2_unlock; then
-    UNLOCKED="yes"
-fi
-
-# Unmount ESP if we mounted it (TPM2 / FIDO2 paths). systemd will
-# re-mount it at /boot/efi post-switch_root via fstab.
-if mountpoint -q "$ESP_MOUNT" 2>/dev/null; then
-    umount "$ESP_MOUNT" 2>/dev/null || true
-fi
-
-if [ "$UNLOCKED" = "no" ]; then
-    # Quiet the kernel console + print an unmistakable colored banner so the
-    # passphrase prompt is obvious and not buried under USB-enumeration printk
-    # (Directive #1). cryptsetup writes its own prompt to /dev/tty, which the
-    # printk loglevel does not affect, so the prompt itself still shows.
-    quiet_console
+unlock_volume() {
+    read_unlock_options
+    step "unlock the encrypted volume"
     echo ""
-    printf '%s#############################################%s\n' "$C_BANNER" "$C_OFF"
-    printf '%s####        %sENTER LUKS PASSPHRASE%s%s        ####%s\n' \
-        "$C_BANNER" "$C_FIELD" "$C_OFF" "$C_BANNER" "$C_OFF"
-    printf '%s#############################################%s\n' "$C_BANNER" "$C_OFF"
-    echo ""
-    echo "  Unlock the encrypted root to continue booting InterGenOS."
+    echo "  InterGenOS — encrypted root unlock"
     echo ""
 
-    # cryptsetup open prompts on /dev/tty by default; passphrase entry is
-    # interactive. Max 3 attempts before falling through to recovery shell.
-    attempts=0
-    until cryptsetup open "$CRYPT_DEV" "$CRYPT_NAME"; do
-        attempts=$((attempts + 1))
-        if [ "$attempts" -ge 3 ]; then
-            restore_console
-            echo "[fde-init] FATAL: 3 failed passphrase attempts."
-            echo "[fde-init] Dropping to recovery shell. Type 'cryptsetup open $CRYPT_DEV $CRYPT_NAME' to retry."
-            exec /bin/sh
-        fi
-        echo "[fde-init] Wrong passphrase. $((3 - attempts)) attempts remaining."
-    done
-    restore_console
-fi
+    UNLOCKED="no"
+    if try_tpm2_unlock; then
+        UNLOCKED="yes"
+    elif try_fido2_unlock; then
+        UNLOCKED="yes"
+    fi
+
+    # Unmount ESP if we mounted it (TPM2 / FIDO2 paths). systemd will
+    # re-mount it at /boot/efi post-switch_root via fstab.
+    if mountpoint -q "$ESP_MOUNT" 2>/dev/null; then
+        umount "$ESP_MOUNT" 2>/dev/null || true
+    fi
+
+    if [ "$UNLOCKED" = "no" ]; then
+        # Quiet the kernel console + print an unmistakable colored banner so the
+        # passphrase prompt is obvious and not buried under USB-enumeration printk
+        # (Directive #1). cryptsetup writes its own prompt to /dev/tty, which the
+        # printk loglevel does not affect, so the prompt itself still shows.
+        quiet_console
+        echo ""
+        printf '%s#############################################%s\n' "$C_BANNER" "$C_OFF"
+        printf '%s####        %sENTER LUKS PASSPHRASE%s%s        ####%s\n' \
+            "$C_BANNER" "$C_FIELD" "$C_OFF" "$C_BANNER" "$C_OFF"
+        printf '%s#############################################%s\n' "$C_BANNER" "$C_OFF"
+        echo ""
+        echo "  Unlock the encrypted root to continue booting InterGenOS."
+        echo ""
+
+        # cryptsetup open prompts on /dev/tty by default; passphrase entry is
+        # interactive, and each start of cryptsetup asks up to its own --tries
+        # count (3 by default). cryptsetup is started at most 3 times before the
+        # recovery shell.
+        runs=0
+        until cryptsetup open "$CRYPT_DEV" "$CRYPT_NAME"; do
+            rc=$?
+            runs=$((runs + 1))
+            if [ "$runs" -ge 3 ]; then
+                restore_console
+                stop_with \
+                    "The volume did not open: cryptsetup was started 3 times and exited $rc the last time (its messages are above)." \
+                    "To go on, either open it by hand -- cryptsetup open $CRYPT_DEV $CRYPT_NAME -- then type exit: the boot mounts it and continues;" \
+                    "or type exit alone: cryptsetup asks for the passphrase again."
+            fi
+            echo "[fde-init] The volume did not open (cryptsetup exited $rc; its message is above). Starting cryptsetup again: start $((runs + 1)) of 3."
+        done
+        restore_console
+    fi
+}
 
 # ---- Mount the unlocked root + handoff -------------------------------------
-mkdir -p /newroot
-if ! mount "/dev/mapper/$CRYPT_NAME" /newroot; then
-    echo "[fde-init] FATAL: mount /dev/mapper/$CRYPT_NAME -> /newroot failed"
-    exec /bin/sh
-fi
+mount_root() {
+    step "mount the unlocked root"
+    mkdir -p /newroot
+    if ! mountpoint -q /newroot; then
+        if ! mount "/dev/mapper/$CRYPT_NAME" /newroot; then
+            stop_with \
+                "mount /dev/mapper/$CRYPT_NAME -> /newroot failed (its message is above)." \
+                "To go on, either mount it by hand at /newroot (for example read-only: mount -o ro /dev/mapper/$CRYPT_NAME /newroot), then type exit: the boot continues from it;" \
+                "or type exit alone: the mount is tried again."
+        fi
+    fi
 
-mount --move /proc /newroot/proc
-mount --move /sys  /newroot/sys
-mount --move /dev  /newroot/dev
+    # switch_root empties this initramfs before it starts the root's init, so
+    # an init it cannot start would end PID 1 with nothing left to recover with.
+    # run-init -n is the same busybox code as switch_root, run as a dry run in
+    # a child: the same checks, and whether /sbin/init inside the root can run.
+    step "check the root's /sbin/init"
+    if ! run-init -n /newroot /sbin/init; then
+        stop_with \
+            "/newroot holds no /sbin/init that can run (run-init's message is above): it may not be this system's root volume, and switching to it would end the boot." \
+            "To go on: umount /newroot, cryptsetup close $CRYPT_NAME, open the right volume -- cryptsetup open <device> $CRYPT_NAME -- then type exit: the boot mounts it and continues." \
+            "Typing exit alone checks /newroot again."
+    fi
+
+    step "move /proc, /sys and /dev into the root"
+    mountpoint -q /newroot/proc || mount --move /proc /newroot/proc
+    mountpoint -q /newroot/sys  || mount --move /sys  /newroot/sys
+    mountpoint -q /newroot/dev  || mount --move /dev  /newroot/dev
+}
+
+# ---- The steps, and PID 1 ---------------------------------------------------
+# A volume already open under $CRYPT_NAME (opened by hand in a recovery shell,
+# or by an earlier run of these steps) is used as it is.
+unlock_and_mount() {
+    setup_pseudo_filesystems
+    if cryptsetup status "$CRYPT_NAME" >/dev/null 2>&1; then
+        echo "[fde-init] /dev/mapper/$CRYPT_NAME is already open; using it."
+    else
+        locate_volume
+        unlock_volume
+    fi
+    mount_root
+}
+
+# PID 1 runs no `set -e` of its own and nothing here can end it: the steps run
+# in a child; when it stops, PID 1 prints its lines (or, for a command that
+# failed, the step and the status), runs the recovery shell as its child, and
+# runs the steps again when the shell ends.
+while :; do
+    rm -f "$STATE.why"
+    ( set -e; unlock_and_mount )
+    rc=$?
+    [ "$rc" -eq 0 ] && break
+    restore_console
+    if [ -s "$STATE.why" ]; then
+        while IFS= read -r line; do
+            echo "[fde-init] $line"
+        done < "$STATE.why"
+    else
+        failed_step=$(cat "$STATE.step" 2>/dev/null) || failed_step="(not recorded)"
+        echo "[fde-init] The step '$failed_step' stopped: a command in it failed with status $rc (its message is above)."
+        echo "[fde-init] To go on, finish that step by hand if it needs it, then type exit: the boot runs the step again and continues from it."
+    fi
+    echo "[fde-init] Recovery shell: when you type exit, the boot goes on as the lines above say."
+    /bin/sh
+    sleep 1
+done
 
 # Handoff to systemd (or whatever /sbin/init resolves to on the rootfs)
 exec switch_root /newroot /sbin/init
