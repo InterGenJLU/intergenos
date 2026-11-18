@@ -9,7 +9,8 @@ configure() {
     set -e
     ./configure --prefix=/usr \
                 --disable-static \
-                --without-jpeg
+                --without-jpeg \
+                --with-gdlib=no
 }
 
 build() {
