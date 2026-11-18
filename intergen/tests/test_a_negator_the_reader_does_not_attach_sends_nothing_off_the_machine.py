@@ -117,3 +117,23 @@ def test_the_bare_question_still_sends(h, question, sent):
 def test_the_bare_address_answer_still_offers_ipv6_and_its_yes_sends_the_lookup(h):
     _result, leaving, _ran = _route(h, "what is my ip", then="yes")
     assert [c for c in leaving if c.startswith("dig -6")], leaving
+
+
+# A search offer staged on a turn holding an unread negator is accepted by a
+# bare "yes", whose own text holds none: the turn that asked is read at the
+# acceptance (ConversationRouter._resolve_pending_search_offer).
+@pytest.mark.parametrize("question, word", [("what is my ip, no outbound traffic", "no"),
+                                            ("what is the price of bitcoin, I do not want anything to go out", "not"),
+                                            ("what is the price of bitcoin, never contact anything outside", "never"),
+                                            ("what's the exchange rate for euros, no outbound traffic", "no"),
+                                            ("what is the latest news, avoid the network for this", "avoid")])
+def test_an_accepted_search_offer_from_a_negated_turn_sends_nothing(h, question, word):
+    result, leaving, _ran = _route(h, question, then="yes")
+    assert leaving == [], leaving
+    assert result.text.startswith("I did not run the search for "), result.text
+    assert f'the question you asked it for says "{word}"' in result.text, result.text
+
+
+def test_an_accepted_search_offer_from_a_bare_turn_still_sends(h):
+    _result, leaving, _ran = _route(h, "what is the price of bitcoin", then="yes")
+    assert leaving == ["web_search"], leaving

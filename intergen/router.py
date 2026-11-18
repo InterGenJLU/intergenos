@@ -9203,6 +9203,26 @@ class ConversationRouter(RouterInterface):
         _kind, since, offered, query = claim.act
         user_input = turn.original_input
         self._conv.pending_search_offer = None
+        # THE TURN THAT ASKED IS READ AT THE ACCEPTANCE. A bare "yes" holds no
+        # negator, so the staged dispatch's check (_run_staged_action) reads
+        # nothing in it; the question the offer was made for may hold one the
+        # no-tools reader did not read ("what is my ip, no outbound traffic"),
+        # and its words are the ones the search would send.
+        word = unattached_negator(offered)
+        if word is not None:
+            self._withhold_network_call(query, word, path="accepted_search_offer",
+                                        tool="web_search")
+            result = RouteResult(
+                text=(f"I did not run the search for \"{query}\": it sends your words "
+                      f"off this machine, and the question you asked it for says "
+                      f"\"{word}\", which I could not read for certain as allowing that, "
+                      "so nothing left the machine. Ask again without it and I will "
+                      "look it up."),
+                source="explain_offer_run", handled=True,
+                answer_linkage=AnswerLinkage(kind="code", renderer="honest_fallback"))
+            self._record(result, turn.t0, "search_offer_run")
+            self._stage("pending_search_offer", "matched", since, result)
+            return result
         # The person accepted the search: that acceptance is their word for it
         # on this turn, and the record says which word it was.
         self._turn_search_ask = SearchAsk(how="accepted_offer", target=query)
