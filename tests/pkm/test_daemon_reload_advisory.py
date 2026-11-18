@@ -460,8 +460,22 @@ def test_the_listing_comes_from_the_running_manager():
 
     The root slice is always loaded, and an instance the manager lists
     answers yes or no in its own name. Skipped where no manager is reachable
-    (a chroot or a container), which is itself the None case.
+    (a chroot or a container), which is itself the None case, and where the
+    run's system bus is the suite's own: its manager there is the stand-in in
+    intergen/tests/system_manager_double.py, which lists the units of its own
+    table and not this machine's root slice.
+
+    Where the real-manager case is proven: on an installed system whose own
+    manager answers on the run's system bus. Measured 2026-11-17, before the
+    suite had a system bus of its own, this case and the reader's case above
+    both passed there against the machine's own manager. The suite's floor
+    now gives every run its own system bus, and the installed tier
+    (tests/installed/) does not run this file.
     """
+    from intergen.tests import private_session_bus as floor
+    if floor.SYSTEM_ADDRESS and os.environ.get("DBUS_SYSTEM_BUS_ADDRESS") == floor.SYSTEM_ADDRESS:
+        pytest.skip("the run's system bus is the suite's own, whose manager is the stand-in in "
+                    "intergen/tests/system_manager_double.py, not this machine's")
     loaded = services.loaded_units("system")
     if loaded is None:
         pytest.skip("no reachable system manager on this host")
