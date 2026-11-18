@@ -523,7 +523,13 @@ USER_THEME_EXTENSION = 'user-theme@gnome-shell-extensions.gcampax.github.com'
 
 def theme_in_force():
     """The index in THEME_COMBOS of the look the machine is in, or None when
-    its settings match no look on the Appearance page."""
+    its settings match no look on the Appearance page or cannot be read."""
+    # Gio.Settings.new ends the process on a schema that is not installed, so
+    # each schema is looked up first (a render host may carry neither).
+    source = Gio.SettingsSchemaSource.get_default()
+    if source is None or source.lookup(
+            'org.gnome.desktop.interface', True) is None:
+        return None
     settings_if = Gio.Settings.new('org.gnome.desktop.interface')
     live = {
         'gtk_theme': settings_if.get_string('gtk-theme'),
@@ -533,9 +539,7 @@ def theme_in_force():
     }
     # The shell theme is compared when the user-theme schema is installed;
     # without it apply_theme cannot set one either.
-    source = Gio.SettingsSchemaSource.get_default()
-    if source is not None and source.lookup(
-            'org.gnome.shell.extensions.user-theme', True) is not None:
+    if source.lookup('org.gnome.shell.extensions.user-theme', True) is not None:
         live['shell_theme'] = Gio.Settings.new(
             'org.gnome.shell.extensions.user-theme').get_string('name')
     for i, combo in enumerate(THEME_COMBOS):

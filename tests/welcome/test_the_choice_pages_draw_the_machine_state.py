@@ -533,6 +533,16 @@ OUT["enabled"] = enabled()
         self.assertIn("user-theme@gnome-shell-extensions.gcampax.github.com", out["enabled"])
         self.assertEqual(out["enabled"][0], NO_OVERVIEW)
 
+    def test_a_machine_without_the_interface_schema_draws_no_look_chosen(self):
+        out = _run('''
+class _NoSchemas:
+    def lookup(self, schema_id, recursive):
+        return None
+w.Gio.SettingsSchemaSource.get_default = staticmethod(lambda: _NoSchemas())
+OUT["drawn"] = drawn(w.build_appearance_page())
+''')
+        self.assertEqual(out["drawn"], [])
+
     def test_a_look_that_is_no_row_draws_none_chosen(self):
         out = _run('''
 IFACE.set_string("gtk-theme", "Adwaita")
