@@ -29,9 +29,10 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
   once its ".synced" suffix is cut, reached outside that directory, and
   each name and directory was copied into a 512-byte array with no
   length test. A name that is empty, holds a slash, or leaves an empty
-  name, . or .. for the host is now skipped with a message; both paths
-  are built with snprintf against their arrays and a name that does not
-  fit is skipped; a directory too long for the arrays is an error.
+  name, . or .. for the host is now skipped with a message, by the name
+  check of tools/device_path.h; both paths are built with snprintf
+  against their arrays and a name that does not fit is skipped; a
+  directory too long for the arrays is an error.
 - ostrace_receive_plist, ostrace_worker and ostrace_create_archive
   (src/ostrace.c) read a 4-byte length the device sends and received
   into an untested allocation of that size, up to 4 GiB; the first
@@ -115,9 +116,9 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
  tools/device_path.h     |  59 +++++++++++
  tools/idevicebackup.c       |  36 +++++++
  tools/idevicebackup2.c      | 106 +++++++++++++++++--
- tools/idevicecrashreport.c  |  41 +++++--
+ tools/idevicecrashreport.c  |  43 ++++++--
  tools/ideviceprovision.c    |  21 +++-
- 12 files changed, 400 insertions(+), 37 deletions(-)
+ 12 files changed, 402 insertions(+), 37 deletions(-)
 
 diff --git a/src/afc.c b/src/afc.c
 index c7eed5c..6a79b18 100644
@@ -893,10 +894,19 @@ index 12d6083..9e5edeb 100644
  							char *newpath = string_build_path(backup_directory, dst, NULL);
  
 diff --git a/tools/idevicecrashreport.c b/tools/idevicecrashreport.c
-index b9869ae..8e1c163 100644
+index b9869ae..c502304 100644
 --- a/tools/idevicecrashreport.c
 +++ b/tools/idevicecrashreport.c
-@@ -119,6 +119,17 @@ static int afc_client_copy_and_remove_crash_reports(afc_client_t afc, const char
+@@ -43,6 +43,8 @@
+ #include <libimobiledevice/afc.h>
+ #include <plist/plist.h>
+ 
++#include "device_path.h"
++
+ #ifdef _WIN32
+ #include <windows.h>
+ #define S_IFLNK S_IFREG
+@@ -119,6 +121,17 @@ static int afc_client_copy_and_remove_crash_reports(afc_client_t afc, const char
  	if (!afc)
  		return res;
  
@@ -914,13 +924,13 @@ index b9869ae..8e1c163 100644
  	char** list = NULL;
  	afc_error = afc_read_directory(afc, device_directory, &list);
  	if (afc_error != AFC_E_SUCCESS) {
-@@ -145,13 +156,23 @@ static int afc_client_copy_and_remove_crash_reports(afc_client_t afc, const char
+@@ -145,13 +158,23 @@ static int afc_client_copy_and_remove_crash_reports(afc_client_t afc, const char
  		if (!strcmp(list[k], ".") || !strcmp(list[k], "..")) {
  			continue;
  		}
 +		/* the name is the device's: it must name an entry inside both
 +		 * directories, or it is skipped */
-+		if (list[k][0] == '\0' || strchr(list[k], '/')) {
++		if (!device_name_is_plain(list[k], strlen(list[k]))) {
 +			fprintf(stderr, "Skipping a device entry whose name is empty or holds a '/': '%s'\n", list[k]);
 +			continue;
 +		}
@@ -939,7 +949,7 @@ index b9869ae..8e1c163 100644
  
  		/* assemble absolute target filename */
  #ifdef _WIN32
-@@ -163,13 +184,21 @@ static int afc_client_copy_and_remove_crash_reports(afc_client_t afc, const char
+@@ -163,13 +186,21 @@ static int afc_client_copy_and_remove_crash_reports(afc_client_t afc, const char
  		}
  #endif
  		char* p = strrchr(list[k], '.');
@@ -955,7 +965,7 @@ index b9869ae..8e1c163 100644
 +		}
 +		/* the name kept for the host must still name an entry inside the
 +		 * host directory, and fit */
-+		if (newlen == 0 || (newlen == 1 && list[k][0] == '.') || (newlen == 2 && list[k][0] == '.' && list[k][1] == '.')) {
++		if (!device_name_is_plain(list[k], newlen)) {
 +			fprintf(stderr, "Skipping a device entry whose name for the host would be empty, '.' or '..': '%s'\n", list[k]);
 +			continue;
 +		}
