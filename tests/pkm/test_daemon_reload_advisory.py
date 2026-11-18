@@ -469,8 +469,9 @@ def test_the_listing_comes_from_the_running_manager():
     manager answers on the run's system bus. Measured 2026-11-17, before the
     suite had a system bus of its own, this case and the reader's case above
     both passed there against the machine's own manager. The suite's floor
-    now gives every run its own system bus, and the installed tier
-    (tests/installed/) does not run this file.
+    now gives every run its own system bus, so this case and the reader's
+    case above run, through the installed pkm, in the installed tier:
+    tests/installed/test_gate_pkm_manager_reads.py.
     """
     from intergen.tests import private_session_bus as floor
     if floor.SYSTEM_ADDRESS and os.environ.get("DBUS_SYSTEM_BUS_ADDRESS") == floor.SYSTEM_ADDRESS:
