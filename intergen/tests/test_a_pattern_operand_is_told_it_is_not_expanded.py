@@ -18,6 +18,7 @@ and the model a stand-in (_Turns, the harness of
 test_the_tool_route_reads_the_text_as_typed.py); no child process starts.
 """
 import asyncio
+import dataclasses
 import unittest
 from unittest import mock
 
@@ -49,6 +50,11 @@ READER = (("ls *.txt", ("*.txt",)),
           ("ls ~/notes", ()),
           ("*.sh -x", ()),
           ("", ()))
+
+
+@dataclasses.dataclass
+class _Decision:
+    reason: str
 
 
 def _call(command, call_id="model-1"):
@@ -88,7 +94,13 @@ def _panel(turn, call, *, answer="allow_once"):
     ctx = ConnectionContext(client_id="c1", source_interface="web", ws=ws,
                             conversation=conversation)
     cards = _Cards(answer)
-    server._make_web_review_callback = lambda *a, **k: cards
+
+    async def card(_ctx, _turn_id, call, _risk_tier, decision, *_a, **_k):
+        # The page's card, answered at once: the panel's own review bridge
+        # (_make_web_review_callback) runs whole up to the card it renders.
+        cards(call, decision)
+        return {"allow_once": "approved", "deny": "denied"}[answer]
+    server._render_review_card = card
     with mock.patch("subprocess.Popen", side_effect=OSError("no child process here")):
         decided = router.route(turn, decide_only=True, conversation=conversation)
         if decided.source == "llm_tools" and not decided.handled:
@@ -189,6 +201,18 @@ class APatternOperandIsToldItIsNotExpanded(unittest.TestCase):
                     f"what is the output of {command}", _call(command))
                 self.assertEqual(runs, [command])
                 self.assertNotIn("not expanded", told)
+
+    def test_the_card_says_it_once_when_two_surfaces_join_it(self):
+        # The route's surface joins the sentence and the panel's own review
+        # bridge joins it again: the card carries it once.
+        from intergen.router import pattern_note_on_decision, review_with_pattern_note
+        seen = []
+
+        def bridge(call, decision):
+            seen.append(pattern_note_on_decision(call, decision).reason)
+            return "allow_once"
+        review_with_pattern_note(bridge)(_call("rm *.txt"), _Decision("held for review"))
+        self.assertEqual(seen, ["held for review | " + NOTE.format(w="*.txt")])
 
     def test_the_final_mark_refusal_keeps_its_words(self):
         self.assertEqual(

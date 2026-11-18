@@ -62,7 +62,7 @@ from intergen.llm import (
     bound_turn_stop, question_text, turn_ended, unbind_turn_stop)
 from intergen.router import (
     ConversationRouter, RegenerationCalledATool, correct_identity_collision,
-    regenerations_offered, render_system_reading, review_with_pattern_note,
+    pattern_note_on_decision, regenerations_offered, render_system_reading,
     unexpanded_pattern_note, web_search_route_notice,
 )
 from intergen.session_manager import SessionManager
@@ -4560,10 +4560,9 @@ class WebServer:
                         ConversationTrustState, IngressTracker,
                     )
                     loop = asyncio.get_running_loop()
-                    # The card of a held run says it when the command holds
-                    # a pattern word that is not expanded, as the route's does.
-                    _review_cb = review_with_pattern_note(
-                        self._make_web_review_callback(ctx, turn_id, loop))
+                    _review_cb = self._make_web_review_callback(
+                        ctx, turn_id, loop,
+                    )
                     from intergen.tool_registry import CallOrigin
                     _exec_ctx = glass.bind_context()
                     exec_future = loop.run_in_executor(
@@ -5119,6 +5118,10 @@ class WebServer:
         }
 
         def _callback(call: "ToolCall", decision: "Any") -> str:
+            # The card of a held run says it when the command holds a pattern
+            # word that is not expanded, in the route's words; once, whether
+            # or not the route's own surface already joined it.
+            decision = pattern_note_on_decision(call, decision)
             try:
                 # Parity pre-check (single-gate review): the fast/offer path funnels its held
                 # dispatches through THIS bridge instead of the streaming path's

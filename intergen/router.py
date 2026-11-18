@@ -5388,22 +5388,31 @@ def _run_command_pattern_words(call: "ToolCall") -> "tuple[str, ...]":
     return unexpanded_pattern_words(command)
 
 
+def pattern_note_on_decision(call: "ToolCall", decision):
+    """``decision`` with _pattern_words_sentence joined to its reason, which
+    the card shows the person before consent, when ``call`` is a run whose
+    command holds a pattern word; the decision as it was for every other
+    call, and when its reason already holds the sentence (a surface that
+    joins it and a callback that joins it again say it once)."""
+    words = _run_command_pattern_words(call)
+    reason = getattr(decision, "reason", None)
+    if not words or not dataclasses.is_dataclass(decision) or not isinstance(reason, str):
+        return decision
+    sentence = _pattern_words_sentence(words)
+    if sentence in reason:
+        return decision
+    return dataclasses.replace(decision, reason=f"{reason} | {sentence}")
+
+
 def review_with_pattern_note(review_callback):
-    """``review_callback`` with the pattern sentence on the card: a held
-    run_command call whose command holds a pattern word is shown to the
-    person with _pattern_words_sentence joined to the decision's reason, so
-    the person reads it before consenting. Every other call, and a missing
-    callback, is handed on as it was."""
+    """``review_callback`` with the pattern sentence on the card of a held
+    run whose command holds a pattern word (pattern_note_on_decision); a
+    missing callback stays missing."""
     if review_callback is None:
         return None
 
     def reviewed(call, decision):
-        words = _run_command_pattern_words(call)
-        reason = getattr(decision, "reason", None)
-        if words and dataclasses.is_dataclass(decision) and isinstance(reason, str):
-            decision = dataclasses.replace(
-                decision, reason=f"{reason} | {_pattern_words_sentence(words)}")
-        return review_callback(call, decision)
+        return review_callback(call, pattern_note_on_decision(call, decision))
 
     return reviewed
 
