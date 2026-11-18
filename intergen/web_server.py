@@ -2803,6 +2803,27 @@ class WebServer:
         })
 
         if raise_card:
+            # A CALL THE REGISTRY WILL REFUSE RAISES NO CARD. The card below is
+            # this path's own consent, raised before the registry dispatches,
+            # so the registry's refusals before its card are asked first: a
+            # call it refuses is never put to the person for approval, and the
+            # person is told the refusal in the registry's own words, the
+            # result its dispatch returns for the same call. The dispatch
+            # below asks again, so a refusal that comes true while the card is
+            # open still refuses there.
+            _check_ctx = glass.bind_context()
+            refused = await asyncio.get_running_loop().run_in_executor(
+                None,
+                lambda: _check_ctx.run(
+                    self._tools.refusal_before_review,
+                    call,
+                    ingress_tracker=ctx.conversation.ingress_tracker,
+                    count_call=False,
+                ),
+            )
+            if refused is not None:
+                await self._report_user_invoked_result(ctx, call, refused)
+                return
             verdict = await self._evaluate_tool_with_gate(ctx, turn_id, call,
                                                           precise=True)
         elif self._governance_hard_deny(call):
@@ -2855,6 +2876,17 @@ class WebServer:
                 "summary": f"{tool_name} failed: {exc}",
             })
             return
+        await self._report_user_invoked_result(ctx, call, tr)
+
+    async def _report_user_invoked_result(self, ctx: ConnectionContext,
+                                          call: ToolCall,
+                                          tr: ToolResult) -> None:
+        """Tell the page what a user-invoked call came to, and keep it.
+
+        One report for a result the registry's dispatch returned and for a
+        refusal the registry made before the card, so the person reads the
+        same words for the same refusal on either path.
+        """
         ctx.conversation.record_execution(tr, call)
 
         summary = tr.model_summary or (tr.content or "")[:256]
@@ -2872,7 +2904,7 @@ class WebServer:
         if tr.success and full:
             ctx.session_history.append(
                 Message(role=MessageRole.USER,
-                        content=f"[{tool_name} result]\n{full}")
+                        content=f"[{call.name} result]\n{full}")
             )
 
     async def _handle_switch_session(self, ctx: ConnectionContext,
