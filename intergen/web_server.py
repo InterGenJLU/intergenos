@@ -486,6 +486,23 @@ def _history_wire_format(history: "list[Message]") -> list[dict[str, str]]:
     return wire
 
 
+def _with_the_pattern_note(text: str, tool_calls: list, tool_results: list,
+                           kept_answer_reasons: list) -> str:
+    """The panel's answer with the run's pattern note joined at its end.
+
+    A run the model made this turn whose command held a word a shell would
+    have expanded is told, beside the answer, that the word was handed to the
+    program as typed: the route's note, in its words. Every ending of the
+    panel's answer that can follow a run asks this one helper, the answer a
+    tool result owns among them, so a run the bus tells is told here too."""
+    note = unexpanded_pattern_note(tool_calls, tool_results)
+    if not note or not text.strip():
+        return text
+    kept_answer_reasons.append(
+        "a pattern word the run handed on as typed was named at the end")
+    return text.rstrip() + "\n\n" + note
+
+
 # ---------------------------------------------------------------------------
 # Web server
 # ---------------------------------------------------------------------------
@@ -3509,6 +3526,9 @@ class WebServer:
             if full_response != content_answer:
                 kept_answer_reasons.append(
                     "the answer uses the tool result's own explanation")
+            content_answer = _with_the_pattern_note(
+                content_answer, tool_calls_made, tool_results,
+                kept_answer_reasons)
             await self._finish_llm_stream(
                 ctx, turn_id, user_msg, route_result, content_answer,
                 collected_tokens, tool_calls_made, tool_results,
@@ -3594,11 +3614,8 @@ class WebServer:
         # A run the model made this turn whose command held a word a shell
         # would have expanded is told, beside the answer, that the word was
         # handed to the program as typed: the route's note, in its words.
-        _pattern_note = unexpanded_pattern_note(tool_calls_made, tool_results)
-        if _pattern_note and full_response.strip():
-            full_response = full_response.rstrip() + "\n\n" + _pattern_note
-            kept_answer_reasons.append(
-                "a pattern word the run handed on as typed was named at the end")
+        full_response = _with_the_pattern_note(
+            full_response, tool_calls_made, tool_results, kept_answer_reasons)
 
         # THE PHONE-A-FRIEND OFFER, DECIDED WHERE THE ANSWER IS. The verdict
         # this method starts from was made by route(decide_only=True) before
