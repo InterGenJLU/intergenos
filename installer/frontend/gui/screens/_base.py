@@ -281,5 +281,8 @@ def _toast(window, text: str):
                 return
         toasts.append(text)
         return
-    toast = Adw.Toast(title=text, timeout=4)
+    # libadwaita parses a toast's title as Pango markup, which refuses the
+    # whole title at the first '&' or '<'; the callers pass error and program
+    # text, so it is escaped and shown as written.
+    toast = Adw.Toast(title=GLib.markup_escape_text(str(text)), timeout=4)
     window.toast_overlay.add_toast(toast)

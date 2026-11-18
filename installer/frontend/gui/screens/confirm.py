@@ -416,7 +416,8 @@ class ConfirmPage(_ForgePage):
                 state.carry_wifi = True
             self._dest_carry_wifi.set_subtitle(
                 f"Your machine will already be connected to "
-                f"{' + '.join(wifi_names)} on first boot. Turn OFF to start "
+                f"{GLib.markup_escape_text(' + '.join(wifi_names))} on first boot. "
+                f"Turn OFF to start "
                 f"the installed system with no saved Wi-Fi networks."
             )
             self._dest_carry_wifi.set_active(bool(state.carry_wifi))

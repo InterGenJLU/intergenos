@@ -454,7 +454,9 @@ class DiskPage(_ForgePage):
         for disk in self._detected:
             row = Adw.ActionRow()
             row.set_title(disk.path)
-            row.set_subtitle(_disk_subtitle(disk))
+            # A row's subtitle is Pango markup and the model string is the
+            # device's own text: escaped, so it is shown as the device gives it.
+            row.set_subtitle(GLib.markup_escape_text(_disk_subtitle(disk)))
 
             icon = Gtk.Image.new_from_icon_name(_disk_icon_name(disk))
             icon.set_pixel_size(28)
