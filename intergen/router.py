@@ -12131,8 +12131,32 @@ class ConversationRouter(RouterInterface):
         the turn as typed): only the question every run of the model's meets
         is asked, whether a "?" after the last word of a typed command can be
         that word's own (_model_call_mark_ambiguous)."""
+        return self._model_call_held_to(call, self._turn_typed_text,
+                                        checked=checked)
+
+    def model_call_refused(self, call: ToolCall, typed: "str | None"
+                           ) -> "ToolResult | None":
+        """THE SAME GATE FOR A CALL THE MODEL MADE ON THE PANEL: the panel's
+        stream, and a screen's regeneration it hands back to that stream,
+        dispatch a call the model made after route() has returned, so they ask
+        this router's gate with the text they handed the model, which is the
+        turn's text as typed (the route's effective input is the text as typed,
+        _text_as_typed). As on the model stage for a turn handed as typed
+        (``checked`` false), the question every run of the model's meets is
+        asked: whether a "?" after the last word of a typed command can be that
+        word's own (_model_call_mark_ambiguous). None to dispatch the call;
+        else the call not made, its refusal in the gate's words, which the
+        panel tells as it tells every call that ran nothing
+        (tool_registry.gate_refusal_message): the bus and the panel refuse the
+        same call in the same words."""
+        return self._model_call_held_to(call, typed, checked=False)
+
+    def _model_call_held_to(self, call: ToolCall, typed: "str | None", *,
+                            checked: bool) -> "ToolResult | None":
+        """The gate of _model_call_not_as_typed, asked with ``typed``, the
+        turn's text as typed, by the model stage of this router and by the
+        panel (model_call_refused)."""
         from intergen.semantic import typed_command_spans
-        typed = self._turn_typed_text
         arguments = call.arguments if isinstance(call.arguments, dict) else {}
         for key, value in (arguments.items() if typed is not None and checked else ()):
             if not isinstance(value, str) or not value.strip():

@@ -4468,6 +4468,20 @@ class WebServer:
                         "text": self._filler.hop1(),
                     })
 
+                # ── THE ROUTER'S GATE ON THE MODEL'S CALL ──────────────────
+                # Asked first, as the router's model stage asks it before the
+                # registry (ConversationRouter.model_call_refused): a run whose
+                # last word a "?" may belong to is not made, whichever reading
+                # the model chose, and it is told below in the gate's own
+                # words, as every call that ran nothing is told. A screen's
+                # regeneration's call is handed back through this loop, so it
+                # is asked too. Only a ToolResult is a refusal.
+                ask = getattr(self._router, "model_call_refused", None)
+                held = (self._bound(ctx, ask, item, turn_text)
+                        if callable(ask) else None)
+                if not isinstance(held, ToolResult):
+                    held = None
+
                 # ── FORBIDDEN (gating model §3/§5/§6) ──────────────────────
                 # A Z3 write/state-change — system-critical files OR InterGen's
                 # own substrate — is never performed and never prompted. This is
@@ -4481,7 +4495,7 @@ class WebServer:
                     item.name, item.arguments,
                     provenance=_effective_before_gate(
                         item, ctx.conversation.ingress_tracker).value)
-                if refusal:
+                if refusal and held is None:
                     logger.info(
                         "Gate: FORBIDDEN Z3 action %s — transparent refusal",
                         item.name,
@@ -4505,7 +4519,7 @@ class WebServer:
                 # there is NO double gate (the prior code gated here AND again in
                 # execute() with review_callback=None → registry fail-closed and
                 # denied every held action: the incoherent offer/deny loop).
-                if self._governance_hard_deny(item):
+                if held is None and self._governance_hard_deny(item):
                     # The action and why it did not run, with no offer to
                     # carry the refused call out (refusal_without_handoff).
                     from intergen.tool_registry import (
@@ -4527,7 +4541,11 @@ class WebServer:
                 # The review_callback bridges the registry's synchronous gate
                 # (running here in the worker thread) to the async web consent
                 # card on the event loop — fail-closed to deny (single-gate review).
-                if self._tools:
+                if held is not None:
+                    # Not made: nothing ran, so the record is left alone, as
+                    # the router's model stage leaves it.
+                    tr = held
+                elif self._tools:
                     from intergen.interfaces.provenance import (
                         ConversationTrustState, IngressTracker,
                     )
