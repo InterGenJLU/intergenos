@@ -1921,83 +1921,36 @@ class ToolRegistry:
             executed=False, outcome="turn_stopped", refusal=text,
             effective_provenance=provenance)
 
-    def _execute_impl(
+    def refusal_before_review(
         self,
         call: ToolCall,
         *,
         ingress_tracker: IngressTracker | None = None,
-        trust_state: ConversationTrustState | None = None,
         source_attribution: str = "",
         excerpt: str = "",
-        review_callback: Callable[[ToolCall, DispatchDecision], str] | None = None,
-        origin: CallOrigin = CallOrigin.MODEL,
-        search_ask: SearchAsk | None = None,
-    ) -> ToolResult:
-        """Execute a tool call through the D-008 provenance dispatcher gate.
+        count_call: bool = True,
+    ) -> ToolResult | None:
+        """The registry's refusals before any review card, in their order.
 
-        Per RFC docs/architecture/intergen-provenance-gate-design.md:
-        every tool call passes through `verify_tool_call` before execution.
+        A turn that has stopped; a call that names one of the install's own
+        secret files; a tool there is none of; arguments the tool refuses;
+        the BLOCKED safety tier; an act that cannot be described. Returns the
+        refused call's result, recorded as every refusal before the gate is
+        (_audit_log_refusal), or None when none of them applies.
 
-        Args:
-            call: the LabelledToolCall (must have non-None
-                source_of_request per §5.3; enforced by
-                ToolCall.__post_init__).
-            ingress_tracker: per-turn ingress-fire tracker. If None, a fresh
-                empty tracker is used — appropriate for direct CLI
-                invocations where no ingress context exists.
-            trust_state: per-conversation symmetric allow/deny memory.
-                If None, a fresh empty state is used.
-            source_attribution: short label identifying the ingress source
-                that motivated this call (URL / file path / etc.). Empty
-                string for user-direct calls with no ingress context.
-            excerpt: optional snippet of ingress content that motivated
-                this call; surfaced in the review modal + audit log.
-            review_callback: invoked when dispatch returns hold_for_review.
-                Receives (call, decision) and returns one of
-                "allow_once" | "allow_conversation" | "deny" |
-                "deny_conversation", or, when no person decided, one of
-                REVIEW_TIMED_OUT | REVIEW_REFUSED | REVIEW_FAILED |
-                REFUSED_WITHOUT_REVIEW | REVIEW_ENDED. Only the
-                two approvals run the call; every other answer, including one
-                not listed here, is recorded as what happened and runs
-                nothing. TWO-LAYER timeout architecture:
-
-                - review_callback=None at THIS registry boundary means
-                  IMMEDIATE deny (no-UI-available context — headless test
-                  contexts, boot phase, automated tooling). The registry
-                  does NOT itself wait for a UI to appear; it refuses on
-                  the spot so a no-UI path cannot silently execute a
-                  held action.
-
-                - When a callback IS provided (the router constructs one
-                  via intergen.review_modal.make_review_callback), the
-                  RFC §7.2 one-hour-implicit-deny semantic lives INSIDE
-                  review_modal.py: the libnotify-fallback path posts a
-                  critical notification + polls _session_active in 5s
-                  intervals up to FALLBACK_TIMEOUT_SECONDS=3600 + re-
-                  prompts via zenity on session-return + implicit-denies
-                  on timeout. The 1-hour promise is preserved through
-                  review_modal.py, not through tool_registry.
-            origin: who built the call (CallOrigin). The default is the
-                model, so a caller that names no origin is gated as one.
-            search_ask: the router's SearchAsk when the person asked for a
-                web search on this turn; a web_search the model built runs
-                only with one (see the section above CallOrigin).
-
-        Returns:
-            ToolResult with success=True on completed dispatch + tool
-            success; success=False on gate-refusal, user-deny, validation
-            failure, or tool exception. The result.content includes a
-            human-readable reason on the failure paths.
+        _execute_impl runs it ahead of the dispatcher gate. A caller that
+        raises its own review card before it dispatches a call (the web
+        page's user-invoked commands) runs it ahead of that card, so a call
+        the registry will refuse is refused with these words and no person
+        is asked to approve it; that caller passes count_call=False, since
+        the dispatch that follows counts the call in the usage tally.
         """
-        t0 = time.monotonic()
         tool_name = call.name
         arguments = call.arguments
-
         if ingress_tracker is None:
             ingress_tracker = IngressTracker()
-        if trust_state is None:
-            trust_state = ConversationTrustState()
+        tool = self._tools.get(tool_name)
+        external_handler = self._external_handlers.get(tool_name)
 
         stopped = self._stopped_turn_result(call)
         if stopped is not None:
@@ -2006,8 +1959,6 @@ class ToolRegistry:
                 source_attribution=source_attribution, excerpt=excerpt)
             return stopped
 
-        tool = self._tools.get(tool_name)
-        external_handler = self._external_handlers.get(tool_name)
 
         # DIRECT ARGUMENT REFERENCES ARE SCREENED HERE. This check can reject a
         # canonical textual reference before review or execution, but it does not
@@ -2060,7 +2011,7 @@ class ToolRegistry:
             tool.command_line_parameters if tool is not None else (),
         )
         if secret_reason is not None:
-            if tool is not None or external_handler is not None:
+            if count_call and (tool is not None or external_handler is not None):
                 # Counted in the usage tally as it was when this screen came
                 # after it: a refused call of a real tool is still a call of it.
                 self._tool_call_counts[tool_name] = (
@@ -2109,7 +2060,8 @@ class ToolRegistry:
 
         # Per-tool usage tally for the Usage tab's Top Tools chart (real tool
         # invocations only — counted after the unknown-tool guard above).
-        self._tool_call_counts[tool_name] = self._tool_call_counts.get(tool_name, 0) + 1
+        if count_call:
+            self._tool_call_counts[tool_name] = self._tool_call_counts.get(tool_name, 0) + 1
 
         # Argument validation (tool-side) runs before the gate so a malformed
         # call does not waste a review-modal cycle.
@@ -2214,6 +2166,96 @@ class ToolRegistry:
                     effective_provenance=_effective_before_gate(
                         call, ingress_tracker).value,
                 )
+        return None
+
+    def _execute_impl(
+        self,
+        call: ToolCall,
+        *,
+        ingress_tracker: IngressTracker | None = None,
+        trust_state: ConversationTrustState | None = None,
+        source_attribution: str = "",
+        excerpt: str = "",
+        review_callback: Callable[[ToolCall, DispatchDecision], str] | None = None,
+        origin: CallOrigin = CallOrigin.MODEL,
+        search_ask: SearchAsk | None = None,
+    ) -> ToolResult:
+        """Execute a tool call through the D-008 provenance dispatcher gate.
+
+        Per RFC docs/architecture/intergen-provenance-gate-design.md:
+        every tool call passes through `verify_tool_call` before execution.
+
+        Args:
+            call: the LabelledToolCall (must have non-None
+                source_of_request per §5.3; enforced by
+                ToolCall.__post_init__).
+            ingress_tracker: per-turn ingress-fire tracker. If None, a fresh
+                empty tracker is used — appropriate for direct CLI
+                invocations where no ingress context exists.
+            trust_state: per-conversation symmetric allow/deny memory.
+                If None, a fresh empty state is used.
+            source_attribution: short label identifying the ingress source
+                that motivated this call (URL / file path / etc.). Empty
+                string for user-direct calls with no ingress context.
+            excerpt: optional snippet of ingress content that motivated
+                this call; surfaced in the review modal + audit log.
+            review_callback: invoked when dispatch returns hold_for_review.
+                Receives (call, decision) and returns one of
+                "allow_once" | "allow_conversation" | "deny" |
+                "deny_conversation", or, when no person decided, one of
+                REVIEW_TIMED_OUT | REVIEW_REFUSED | REVIEW_FAILED |
+                REFUSED_WITHOUT_REVIEW | REVIEW_ENDED. Only the
+                two approvals run the call; every other answer, including one
+                not listed here, is recorded as what happened and runs
+                nothing. TWO-LAYER timeout architecture:
+
+                - review_callback=None at THIS registry boundary means
+                  IMMEDIATE deny (no-UI-available context — headless test
+                  contexts, boot phase, automated tooling). The registry
+                  does NOT itself wait for a UI to appear; it refuses on
+                  the spot so a no-UI path cannot silently execute a
+                  held action.
+
+                - When a callback IS provided (the router constructs one
+                  via intergen.review_modal.make_review_callback), the
+                  RFC §7.2 one-hour-implicit-deny semantic lives INSIDE
+                  review_modal.py: the libnotify-fallback path posts a
+                  critical notification + polls _session_active in 5s
+                  intervals up to FALLBACK_TIMEOUT_SECONDS=3600 + re-
+                  prompts via zenity on session-return + implicit-denies
+                  on timeout. The 1-hour promise is preserved through
+                  review_modal.py, not through tool_registry.
+            origin: who built the call (CallOrigin). The default is the
+                model, so a caller that names no origin is gated as one.
+            search_ask: the router's SearchAsk when the person asked for a
+                web search on this turn; a web_search the model built runs
+                only with one (see the section above CallOrigin).
+
+        Returns:
+            ToolResult with success=True on completed dispatch + tool
+            success; success=False on gate-refusal, user-deny, validation
+            failure, or tool exception. The result.content includes a
+            human-readable reason on the failure paths.
+        """
+        t0 = time.monotonic()
+        tool_name = call.name
+        arguments = call.arguments
+
+        if ingress_tracker is None:
+            ingress_tracker = IngressTracker()
+        if trust_state is None:
+            trust_state = ConversationTrustState()
+
+        refused = self.refusal_before_review(
+            call,
+            ingress_tracker=ingress_tracker,
+            source_attribution=source_attribution,
+            excerpt=excerpt,
+        )
+        if refused is not None:
+            return refused
+        tool = self._tools.get(tool_name)
+        external_handler = self._external_handlers.get(tool_name)
 
         # Classify tool risk tier + fire the dispatcher gate. The gate verdict
         # is the decision-trace's provenance seam (06-11 harness plan item 3):
