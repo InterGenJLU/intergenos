@@ -36,12 +36,15 @@ bus starts the stand-in: the instrument is shown to see a start before it is
 trusted to see none.
 """
 import importlib.util
+import io
 import os
 import re
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import gi
@@ -344,6 +347,99 @@ class AStatusReadStartsNothing(unittest.TestCase):
             state = welcome._intergen_engine_state_blocking()
         self.assertFalse(self.bus.was_started(), "the Welcomer's probe started the assistant")
         self.assertEqual(state, "down")
+
+
+class SetupTurnsTheAssistantOn(unittest.TestCase):
+    """``intergen setup`` ends by turning the assistant on: it unmasks the unit
+    (an OFF masks it, and a masked unit refuses a restart), enables it, then
+    restarts it so it loads the model, each step as the invoking user and in
+    that order; a step that fails is told and nothing after it runs."""
+
+    def turn_on(self, fail=()):
+        from intergen import setup
+        calls = []
+
+        def run(cmd, **kwargs):
+            calls.append(tuple(cmd[2:]))
+            return subprocess.CompletedProcess(cmd, 1 if cmd[2] in fail else 0)
+
+        out = io.StringIO()
+        user = (Path(tempfile.gettempdir()), os.getuid(), os.getgid())
+        with mock.patch.object(setup, "_invoking_user", lambda: user), \
+                mock.patch.object(setup, "subprocess",
+                                  SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired)), \
+                redirect_stdout(out):
+            ok = setup._restart_user_daemon()
+        return ok, calls, out.getvalue()
+
+    def test_setup_unmasks_and_enables_before_it_restarts(self):
+        ok, calls, _out = self.turn_on()
+        self.assertTrue(ok)
+        self.assertEqual(calls, [("unmask", "intergen"), ("enable", "intergen"),
+                                 ("restart", "intergen")])
+
+    def test_a_step_that_fails_is_told_and_nothing_after_it_runs(self):
+        ok, calls, out = self.turn_on(fail=("unmask",))
+        self.assertFalse(ok)
+        self.assertEqual(calls, [("unmask", "intergen")])
+        self.assertIn("systemctl --user unmask intergen", out)
+
+
+# Every command in the tree that runs `intergen setup`, by the file it is in and
+# the call as written. Setup turns the assistant on, so each must be a person's
+# own act; the one automatic read returns before the turn-on.
+SETUP_CALLERS = {
+    ("assets/intergen-welcome/intergen-welcome.py", "['intergen', 'setup', '--show-offer']"):
+        "automatic, on the Welcomer's AI page: --show-offer returns before run_setup",
+    ("assets/intergen-welcome/intergen-welcome.py", "['intergen', 'setup', '--yes']"):
+        "the person's click on Set up InterGen now (_on_setup_clicked)",
+    ("packages/desktop/intergen-toggle/assets/intergen-toggle.py",
+     "['gnome-terminal', '--', 'intergen', 'setup']"):
+        "the person's ON in Enable InterGen AI, with no model yet",
+    ("intergen/cli.py", "run_setup("): "intergen setup, typed by the person",
+    ("intergen/setup.py", "run_setup("): "python3 -m intergen.setup, typed by the person",
+}
+_SKIP_DIRS = {".git", "tests", "docs", "__pycache__", "node_modules"}
+_ARGV = re.compile(r"\[[^\]\n]*['\"](?:/usr/bin/)?intergen['\"]\s*,\s*['\"]setup['\"][^\]\n]*\]")
+_CALL = re.compile(r"(?m)^[^#\n]*?(?<!def )\b(?P<call>run_setup|setup\.main)\(")
+# A shell line that runs it, not one that only prints its name.
+_LINE = re.compile(r"(?m)^(?!\s*(?:echo|printf)\b)[^#\n]*\bintergen setup\b")
+
+
+def _setup_callers():
+    found = set()
+    for top, dirs, files in os.walk(REPO_ROOT):
+        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+        for name in files:
+            path = os.path.join(top, name)
+            rel = os.path.relpath(path, REPO_ROOT)
+            if name.endswith((".md", ".txt", ".json", ".jsonl", ".1")) or os.path.islink(path):
+                continue
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    text = fh.read()
+            except (UnicodeDecodeError, OSError):
+                continue
+            for m in _ARGV.finditer(text):
+                found.add((rel, re.sub(r"\s+", " ", m.group(0).replace('"', "'"))))
+            if name.endswith(".py") or text.startswith("#!/usr/bin/env python") or \
+                    text.startswith("#!/usr/bin/python"):
+                for m in _CALL.finditer(text):
+                    found.add((rel, m.group("call") + "("))
+            elif name.endswith((".sh", ".service", ".desktop", ".timer", ".path")) or \
+                    text.startswith("#!/bin/sh") or text.startswith("#!/bin/bash"):
+                for m in _LINE.finditer(text):
+                    found.add((rel, m.group(0).strip()))
+    return found
+
+
+class EveryCallerOfSetupIsAPersonsAct(unittest.TestCase):
+    """A caller this table does not name fails here until it is read: an
+    automatic caller must not reach setup's turn-on, which would undo the
+    person's OFF."""
+
+    def test_the_callers_of_setup_are_the_ones_read(self):
+        self.assertEqual(_setup_callers(), set(SETUP_CALLERS))
 
 
 if __name__ == "__main__":

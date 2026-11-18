@@ -89,7 +89,8 @@ class OfflineStatusTests(unittest.TestCase):
         self.assertIn("22.0 GB on disk", out)
         self.assertIn("NOT checked", out)
         # and it tells the user how to change the state it is reporting
-        self.assertIn("systemctl --user start intergen", out)
+        self.assertIn("systemctl --user unmask intergen && "
+                      "systemctl --user enable --now intergen", out)
 
     def test_an_absent_model_file_is_reported_as_absent(self):
         status = {
