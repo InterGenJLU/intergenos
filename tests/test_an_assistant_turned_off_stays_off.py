@@ -18,7 +18,7 @@ The off now holds:
   enablement among them; its ON unmasks before it enables or hands over to
   setup, and says so when the unmask fails; its status read reads a masked
   unit as off;
-- the two status reads pass DO_NOT_AUTO_START, as the launch monitor does, so
+- the two status reads pass NO_AUTO_START (Gio.DBusCallFlags' own flag), so
   a read never starts what it reads.
 
 The toggle runs with its systemctl calls recorded (nothing reaches a manager).
@@ -300,7 +300,7 @@ class AStatusReadStartsNothing(unittest.TestCase):
         self.assertFalse(self.bus.was_started(),
                          f"the panel's read, with {sorted(names)}, started the assistant")
         self.assertIsNotNone(failed)
-        self.assertEqual(names, {"DO_NOT_AUTO_START"},
+        self.assertEqual(names, {"NO_AUTO_START"},
                          f"the panel's Status call passes {names or 'no'} flags")
 
     def test_the_welcomers_probe_starts_nothing_and_reads_down(self):

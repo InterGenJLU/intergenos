@@ -4263,15 +4263,29 @@ def _launch_intergen_setup(on_line, on_done, tier=None):
                 GLib.idle_add(on_done, False, reason)
                 return
             if ok:
-                # Opt the user in for real — enable+start the user daemon so
-                # InterGen is usable immediately. Best-effort, non-fatal.
-                try:
-                    subprocess.run(
-                        ['systemctl', '--user', 'enable', '--now', 'intergen'],
-                        check=False, timeout=30,
-                    )
-                except Exception:
-                    pass
+                # Opt the user in for real — unmask (the toggle's OFF masks
+                # the unit), then enable+start the user daemon so InterGen is
+                # usable immediately. A step that fails is told: the setup
+                # is never reported as an assistant that is on when it is not.
+                for verb in (['unmask'], ['enable', '--now']):
+                    try:
+                        step = subprocess.run(
+                            ['systemctl', '--user'] + verb + ['intergen'],
+                            check=False, timeout=30,
+                            capture_output=True, text=True,
+                        )
+                        failure = (step.stderr or '').strip() if step.returncode else None
+                    except Exception as exc:
+                        failure = str(exc)
+                    if failure is not None:
+                        GLib.idle_add(
+                            on_done, False,
+                            'The model is set up, but the assistant could not '
+                            f'be turned on: systemctl --user {" ".join(verb)} '
+                            f'intergen failed ({failure or "no message"}). '
+                            'Turn it on from the Enable InterGen AI '
+                            'application.')
+                        return
             GLib.idle_add(on_done, ok)
         except Exception as e:  # defensive — surface, don't crash the greeter
             GLib.idle_add(on_line, f'Setup error: {e}')
@@ -4362,9 +4376,13 @@ def _intergen_engine_state_blocking():
     """
     try:
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        # NO_AUTO_START: the assistant ships a D-Bus activation file, so a
+        # plain call would START an assistant the person turned off in order
+        # to read it. With no owner the call fails NAME_HAS_NO_OWNER: 'down'.
         reply = bus.call_sync(
             _INTERGEN_BUS, _INTERGEN_PATH, _INTERGEN_BUS, 'Status', None,
-            GLib.VariantType('(s)'), Gio.DBusCallFlags.NONE, 5000, None)
+            GLib.VariantType('(s)'), Gio.DBusCallFlags.NO_AUTO_START,
+            5000, None)
         (payload,) = reply.unpack()
         return _engine_state_from_json(payload)
     except GLib.Error as e:
