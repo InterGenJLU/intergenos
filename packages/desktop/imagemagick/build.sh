@@ -15,7 +15,7 @@ configure() {
     # delegate programs are never started, EPS and the rest of the PostScript
     # family, Adobe Illustrator files, EPDF, PDFA, pocketmod and SVGZ are not
     # read either. Raster conversion, resizing, text with a named font and
-    # standard input and output still work. The MSL scripting and video
+    # standard input and output still work. The MSL scripting, URL and video
     # modules are off; pipes, indirect reads of a file named after an at
     # sign, and paths under /etc are refused; one image keeps at most 768 MiB
     # and 32 megapixels in memory before the rest goes to disk, and is limited
