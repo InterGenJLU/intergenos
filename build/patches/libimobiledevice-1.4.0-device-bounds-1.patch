@@ -1,4 +1,4 @@
-Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, and a crash report's listed names
+Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, a trace message's length, and a crash report's listed names
 
 - internal_plist_receive_timeout (src/property_list_service.c) read the
   message length the device sends before each property list and
@@ -32,11 +32,21 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
   name, . or .. for the host is now skipped with a message; both paths
   are built with snprintf against their arrays and a name that does not
   fit is skipped; a directory too long for the arrays is an error.
+- ostrace_receive_plist, ostrace_worker and ostrace_create_archive
+  (src/ostrace.c) read a 4-byte length the device sends and received
+  into an untested allocation of that size, up to 4 GiB; the first
+  returned without freeing it on a receive error, and the worker and
+  the archive freed no buffer at all, their callbacks taking the data
+  as const, and the archive's reply was never freed. A length above
+  64 MiB and a failed allocation are now
+  errors, every buffer is freed, and a receive that fails inside an
+  archive chunk is an error where the archive was reported complete.
 ---
- src/afc.c                   | 33 ++++++++++++++--
+ src/afc.c                   | 33 +++++++++++++--
+ src/ostrace.c               | 42 +++++++++++++++++++-
  src/property_list_service.c | 12 ++++++
- tools/idevicecrashreport.c  | 41 +++++++++++++++++---
- 3 files changed, 77 insertions(+), 9 deletions(-)
+ tools/idevicecrashreport.c  | 41 ++++++++++++++++---
+ 4 files changed, 117 insertions(+), 11 deletions(-)
 
 diff --git a/src/afc.c b/src/afc.c
 index c7eed5c..6a79b18 100644
@@ -133,6 +143,117 @@ index c7eed5c..6a79b18 100644
 +		ret = AFC_E_NOT_ENOUGH_DATA;	/* an answer shorter than the 8-byte position */
  	}
  	free(buffer);
+ 
+diff --git a/src/ostrace.c b/src/ostrace.c
+index 68eb6bf..3e9fa40 100644
+--- a/src/ostrace.c
++++ b/src/ostrace.c
+@@ -32,6 +32,12 @@
+ #include "common/debug.h"
+ #include "endianness.h"
+ 
++/* The largest message accepted from the device: the bound this patch
++ * sets on a property list message. Its length is a 32-bit word the
++ * device sends before it, and the message is read into one allocation
++ * of that size. */
++#define OSTRACE_MAX_MESSAGE_SIZE (64 * 1024 * 1024)
++
+ struct ostrace_worker_thread {
+ 	ostrace_client_t client;
+ 	ostrace_activity_cb_t cbfunc;
+@@ -163,10 +169,19 @@ static ostrace_error_t ostrace_receive_plist(ostrace_client_t client, plist_t *p
+ 		return OSTRACE_E_UNKNOWN_ERROR;
+ 	}
+ 	debug_info("got length %d", rlen);
++	if (rlen > OSTRACE_MAX_MESSAGE_SIZE) {
++		debug_info("refusing a message of %u bytes, more than %u", rlen, OSTRACE_MAX_MESSAGE_SIZE);
++		return OSTRACE_E_UNKNOWN_ERROR;
++	}
+ 
+ 	char* buf = (char*)malloc(rlen);
++	if (!buf) {
++		debug_info("Could not allocate %u bytes", rlen);
++		return OSTRACE_E_UNKNOWN_ERROR;
++	}
+ 	res = ostrace_error(service_receive(client->parent, buf, rlen, &received));
+ 	if (res != OSTRACE_E_SUCCESS) {
++		free(buf);
+ 		return res;
+ 	}
+ 
+@@ -239,18 +254,29 @@ void *ostrace_worker(void *arg)
+ 		}
+ 
+ 		debug_info("got length %d", rlen);
++		if (rlen > OSTRACE_MAX_MESSAGE_SIZE) {
++			debug_info("refusing a message of %u bytes, more than %u", rlen, OSTRACE_MAX_MESSAGE_SIZE);
++			break;
++		}
+ 
+ 		void* buf = malloc(rlen);
++		if (!buf) {
++			debug_info("Could not allocate %u bytes", rlen);
++			break;
++		}
+ 		res = ostrace_error(service_receive(oswt->client->parent, (char*)buf, rlen, &received));
+ 		if (res != OSTRACE_E_SUCCESS) {
+ 			debug_info("Failed to receive %d bytes, error %d", rlen, res);
++			free(buf);
+ 			break;
+ 		}
+ 		if (received < rlen) {
+ 			debug_info("Failed to receive all data, got %d/%d", received, rlen);
++			free(buf);
+ 			break;
+ 		}
+ 		oswt->cbfunc(buf, received, oswt->user_data);
++		free(buf);
+ 	}
+ 
+ 	if (oswt) {
+@@ -391,6 +417,7 @@ ostrace_error_t ostrace_create_archive(ostrace_client_t client, plist_t options,
+ 	}
+ 
+ 	res = _ostrace_check_result(reply);
++	plist_free(reply);
+ 	if (res != OSTRACE_E_SUCCESS) {
+ 		return res;
+ 	}
+@@ -412,22 +439,33 @@ ostrace_error_t ostrace_create_archive(ostrace_client_t client, plist_t options,
+ 		res = ostrace_error(service_receive(client->parent, (char*)&rlen, 4, &received));
+ 		if (res != OSTRACE_E_SUCCESS) {
+ 			debug_info("Failed to read message size from service");
+-			break;
++			return res;
+ 		}
+ 
+ 		rlen = le32toh(rlen);
+ 		debug_info("got length %d", rlen);
++		if (rlen > OSTRACE_MAX_MESSAGE_SIZE) {
++			debug_info("refusing a message of %u bytes, more than %u", rlen, OSTRACE_MAX_MESSAGE_SIZE);
++			return OSTRACE_E_UNKNOWN_ERROR;
++		}
+ 
+ 		unsigned char* buf = (unsigned char*)malloc(rlen);
++		if (!buf) {
++			debug_info("Could not allocate %u bytes", rlen);
++			return OSTRACE_E_UNKNOWN_ERROR;
++		}
+ 		res = ostrace_error(service_receive(client->parent, (char*)buf, rlen, &received));
+ 		if (res != OSTRACE_E_SUCCESS) {
+ 			debug_info("Could not read data from service: %d", res);
+-			break;
++			free(buf);
++			return res;
+ 		}
+ 		if (callback(buf, received, user_data) < 0) {
+ 			debug_info("Aborted through callback");
++			free(buf);
+ 			return OSTRACE_E_REQUEST_FAILED;
+ 		}
++		free(buf);
+ 	}
+ 	debug_info("Done.\n");
  
 diff --git a/src/property_list_service.c b/src/property_list_service.c
 index 2fca4e7..7658d77 100644
