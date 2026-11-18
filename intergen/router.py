@@ -12068,14 +12068,8 @@ class ConversationRouter(RouterInterface):
         stream_flags = list(getattr(self._llm, "_last_semantic_flags", None) or [])
 
         if package_ask:
-            self._append_history(user_input, package_ask)
-            return RouteResult(
-                text=package_ask, source="llm_tools", handled=True,
-                tool_calls=tool_calls, tool_results=tool_results,
-                used_llm=True,
-                # Code-owned words; nothing was dispatched for the call.
-                answer_linkage=AnswerLinkage(
-                    kind="code", renderer="package_call_ask"))
+            return self._package_call_ask(user_input, package_ask,
+                                          tool_calls, tool_results)
 
         if tool_results:
             return self._answer_from_the_dispatch(
@@ -12175,9 +12169,17 @@ class ConversationRouter(RouterInterface):
                         screen_messages, source="llm_tools",
                         fallbacks=fallbacks)
             except RegenerationCalledATool as handed:
-                tool_calls.append(handed.call)
+                # The handed call is grounded as the stream's own calls are
+                # (ground_package_call): a package call that names no package
+                # takes the one the person named, or the turn asks the one
+                # question that names what is missing and runs nothing.
+                grounded = self.ground_package_call(handed.call, user_input)
+                if isinstance(grounded, str):
+                    return self._package_call_ask(user_input, grounded,
+                                                  tool_calls, tool_results)
+                tool_calls.append(grounded)
                 tool_results.append(self._execute_the_models_call(
-                    handed.call, checked=asked is None))
+                    grounded, checked=asked is None))
                 # The text before the call is the draft a screen held, so it
                 # is never served in place of the result.
                 return self._answer_from_the_dispatch(
@@ -12215,6 +12217,21 @@ class ConversationRouter(RouterInterface):
             )
 
         return RouteResult(handled=False)
+
+    def _package_call_ask(self, user_input: str, ask: str,
+                          tool_calls: list, tool_results: list) -> RouteResult:
+        """The turn's answer when a model's package call named no package and
+        the person named none either (ground_package_call's one question):
+        the question, in code-owned words, with nothing dispatched for the
+        call. Every bus path that grounds a model's call answers with this."""
+        self._append_history(user_input, ask)
+        return RouteResult(
+            text=ask, source="llm_tools", handled=True,
+            tool_calls=tool_calls, tool_results=tool_results,
+            used_llm=True,
+            # Code-owned words; nothing was dispatched for the call.
+            answer_linkage=AnswerLinkage(
+                kind="code", renderer="package_call_ask"))
 
     def _execute_the_models_call(self, call: ToolCall, *,
                                  checked: bool = False) -> ToolResult:
