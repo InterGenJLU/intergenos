@@ -235,6 +235,12 @@ _EXPLAIN_PRIOR_RE = re.compile(
     # answer to a question, never a wrong action.
     r"|wh(?:at|ich)\s+command\b"
     r"|what(?:'s|\s+is)\s+the\s+(?:best\s+|right\s+|proper\s+)?way\s+to"
+    # Three more openings of a how-to, each its own line: without one of them
+    # "is there a way to install steam?" reached the model's turn, its page
+    # and pkm's own line never asked.
+    r"|is\s+there\s+a\s+way\s+to"
+    r"|what\s+are\s+the\s+steps\s+to"
+    r"|what\s+do\s+i\s+run\s+to"
     r"|show\s+me\s+how"
     r"|teach\s+me"
     r"|walk\s+me\s+through"
@@ -644,11 +650,13 @@ _PKG_TEACH_STOP = frozenset({
 # packages, and "how do I get at my old files?" was offered `pkm install at`.
 # The machine is named by any word a person calls this one by: "how do I
 # update steam on my pc?" read no package, and was told the system is
-# undocumented. Its phrase is the group "machine".
+# undocumented. The system's own name names it too ("how do I update steam
+# on intergenos?"). Its phrase is the group "machine".
 _PKG_TEACH_CLOSES_RE = re.compile(
     r"\s*(?:$|[?!.,;:-]|(?:and|or|but|then|so|package|app|application|program)\b"
-    r"|(?P<machine>(?:on|to|onto|from)\s+(?:this|my|the)\s+"
-    r"(?:machine|computer|system|laptop|box|pc|desktop|device|distro))"
+    r"|(?P<machine>(?:on|to|onto|from)\s+(?:(?:this|my|the)\s+"
+    r"(?:machine|computer|system|laptop|box|pc|desktop|device|distro)"
+    r"|intergenos))"
     r"\s*(?:$|[?!.,;:]|(?:and|or|but|then|so)\b))",
     re.IGNORECASE,
 )
