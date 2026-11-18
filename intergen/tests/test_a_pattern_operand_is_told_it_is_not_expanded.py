@@ -226,6 +226,11 @@ class APatternOperandIsToldItIsNotExpanded(unittest.TestCase):
     def test_the_run_tools_description_says_patterns_are_not_expanded(self):
         self.assertIn("Patterns such as *.txt are not expanded: the program is "
                       "handed the words as typed", RunCommandTool().description)
+        # A pattern the program matches itself is handed to it as it must be:
+        # the sentence never steers a find -name or a grep --include away.
+        self.assertIn("a pattern the program matches itself, as find -name and "
+                      "grep --include, is handed to it as it must be",
+                      RunCommandTool().description)
 
 
 if __name__ == "__main__":
