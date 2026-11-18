@@ -13,8 +13,9 @@ Secure Boot already on, the done screen told the person to re-enable it.
 WHAT THIS MEASURES. installer.backend.mok_guidance.mok_first_boot_line is the
 one sentence, per Secure Boot state (on, off, unreadable); the guide's own
 sentences it rests on are read from the guide; the confirm screen's queued
-line, the done screen's reminder and the text installer's prompt and closing
-lines are each shown to carry that sentence for the state they read.
+line, the done screen's reminder, the GUI password page's enrollment group and
+the text installer's prompt and closing lines are each shown to carry that
+sentence for the state they read.
 """
 
 from pathlib import Path
@@ -68,6 +69,17 @@ def test_the_done_screen_reminder_carries_the_line_for_its_state():
     for sb in STATES:
         text = done._success_description(mok_reminder=True, sb_state=sb)
         assert mok_first_boot_line(sb) in text, sb
+
+
+def test_the_gui_password_page_carries_the_line_for_the_state_it_reads():
+    from installer.frontend.gui.screens import user as user_screen
+    with mock.patch.object(user_screen, "firmware_ca_line", return_value=""):
+        for sb in STATES:
+            text = " ".join(user_screen._mok_group_description(sb).split())
+            assert mok_first_boot_line(sb) in text, sb
+            assert "re-enable Secure Boot" not in text, sb
+    src = Path(user_screen.__file__).read_text()
+    assert "mok_group.set_description(_mok_group_description(_secure_boot_state()))" in src
 
 
 def test_the_confirm_screen_queued_line_reads_the_state_it_probed():

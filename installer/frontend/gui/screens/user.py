@@ -40,6 +40,7 @@ from installer.backend.mok_guidance import (
     MOK_WINDOW_ADVISORY,
     PRIOR_KEY_KEEP_LINE,
     firmware_ca_line,
+    mok_first_boot_line,
     prior_key_advisory,
 )
 from .. import doc_viewer
@@ -50,6 +51,32 @@ def _ca_line():
     line = firmware_ca_line()
     return ("\n\n" + line) if line else ""
 from ._base import _ForgePage, _toast
+
+
+def _secure_boot_state():
+    """The firmware's Secure Boot state (True on, False off, None unreadable),
+    read when the page is built: nothing earlier in the wizard records it, and
+    the confirm screen probes it again for its own lines."""
+    from installer.backend.secureboot import is_secure_boot_enabled
+    return is_secure_boot_enabled()
+
+
+def _mok_group_description(sb_state):
+    """The Secure Boot enrollment group's description. When MokManager asks for
+    this password is said in mok_first_boot_line's one wording, for the Secure
+    Boot state the firmware reports, as the confirm screen, the done screen and
+    the text installer say it."""
+    return (
+        "Optional · EFI only. Set a password here to turn enrollment "
+        "on; leave it empty to skip (you can re-enroll later with "
+        "mokutil). You choose this password — it is never generated, "
+        "shown back, or logged. After the install finishes: "
+        + mok_first_boot_line(sb_state)
+        + " There you type this password to register your per-machine "
+        "MOK with the firmware. "
+        + MOK_WINDOW_ADVISORY
+        + _ca_line()
+    )
 
 
 def _is_efi_install():
@@ -203,23 +230,12 @@ class UserPage(_ForgePage):
         # ─── SECURE BOOT (MOK) GROUP ─────────────────────────────────
         # Optional + EFI-only. Setting a password turns enrollment ON;
         # an empty MOK password skips it (the user can re-enroll with
-        # mokutil later). The description states the observed procedure
-        # end to end: install with Secure Boot off -> set the password
-        # here -> re-enable Secure Boot at the first reboot, which is
-        # what triggers MokManager.
+        # mokutil later). The description says when MokManager asks for
+        # this password in mok_first_boot_line's one wording, for the
+        # Secure Boot state the firmware reports.
         mok_group = Adw.PreferencesGroup()
         mok_group.set_title("Secure Boot enrollment")
-        mok_group.set_description(
-            "Optional · EFI only. Set a password here to turn enrollment "
-            "on; leave it empty to skip (you can re-enroll later with "
-            "mokutil). You choose this password — it is never generated, "
-            "shown back, or logged. After the install finishes, re-enable "
-            "Secure Boot in your UEFI firmware setup: that is what "
-            "triggers MokManager at the next boot, where you type this "
-            "password to register your per-machine MOK with the firmware. "
-            + MOK_WINDOW_ADVISORY
-            + _ca_line()
-        )
+        mok_group.set_description(_mok_group_description(_secure_boot_state()))
 
         self._mok_pw_row = Adw.PasswordEntryRow()
         self._mok_pw_row.set_title("MOK enrollment password")
