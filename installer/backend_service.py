@@ -513,6 +513,9 @@ class ForgeInstallerService:
             "cancelled": bool(getattr(result, "cancelled", False)),
             "error_message": str(getattr(result, "error_message", "") or ""),
             "phase_completed": str(getattr(result, "phase_completed", "") or ""),
+            "package_success_count": int(
+                getattr(result, "package_success_count", 0) or 0,
+            ),
             "package_fail_count": int(getattr(result, "package_fail_count", 0) or 0),
             "integrity_overrides_granted": int(
                 getattr(result, "integrity_overrides_granted", 0) or 0,
@@ -520,7 +523,25 @@ class ForgeInstallerService:
             "integrity_aborted_at": str(
                 getattr(result, "integrity_aborted_at", "") or "",
             ),
+            # The two counts travel together: either alone reads as a
+            # complete check.
+            "integrity_manifest_entry_count": int(
+                getattr(result, "integrity_manifest_entry_count", 0) or 0,
+            ),
+            "integrity_archives_checked": int(
+                getattr(result, "integrity_archives_checked", 0) or 0,
+            ),
+            "integrity_missing_archives": [
+                str(name)
+                for name in getattr(result, "integrity_missing_archives", []) or []
+            ],
             "failed_packages": failed_packages,
+            # Every non-fatal problem the install recorded, in its own words:
+            # the GUI's Done page lists them. Several are written nowhere
+            # else the person reads.
+            "warnings": [
+                str(w) for w in getattr(result, "warnings", []) or []
+            ],
             # The recovery key the disk phase generated, when the person
             # asked for one: carried to the GUI for the one time it is
             # shown (its Done page), and nowhere else. Empty when none.
@@ -667,10 +688,15 @@ class ForgeInstallerService:
             "cancelled": cancelled,
             "error_message": error,
             "phase_completed": "",
+            "package_success_count": 0,
             "package_fail_count": 0,
             "integrity_overrides_granted": 0,
             "integrity_aborted_at": "",
+            "integrity_manifest_entry_count": 0,
+            "integrity_archives_checked": 0,
+            "integrity_missing_archives": [],
             "failed_packages": [],
+            "warnings": [],
             "luks_recovery_key": "",
         })
 
@@ -686,6 +712,9 @@ class ForgeInstallerService:
 
         def _v_int(i):
             return GLib.Variant("i", int(i or 0))
+
+        def _v_strs(items):
+            return GLib.Variant("as", [str(s) for s in items or []])
 
         failed = result.get("failed_packages") or []
         failed_variant = GLib.Variant("a(ss)", [
@@ -708,12 +737,23 @@ class ForgeInstallerService:
             "cancelled": _v_bool(result.get("cancelled", False)),
             "error_message": _v_str(result.get("error_message", "")),
             "phase_completed": _v_str(result.get("phase_completed", "")),
+            "package_success_count": _v_int(result.get("package_success_count", 0)),
             "package_fail_count": _v_int(result.get("package_fail_count", 0)),
             "integrity_overrides_granted": _v_int(result.get(
                 "integrity_overrides_granted", 0,
             )),
             "integrity_aborted_at": _v_str(result.get("integrity_aborted_at", "")),
+            "integrity_manifest_entry_count": _v_int(result.get(
+                "integrity_manifest_entry_count", 0,
+            )),
+            "integrity_archives_checked": _v_int(result.get(
+                "integrity_archives_checked", 0,
+            )),
+            "integrity_missing_archives": _v_strs(
+                result.get("integrity_missing_archives"),
+            ),
             "failed_packages": failed_variant,
+            "warnings": _v_strs(result.get("warnings")),
             # Never logged here or anywhere in this service: the only
             # reader is the GUI's completion handler. Who may receive this
             # signal at all is set by the shipped bus policy

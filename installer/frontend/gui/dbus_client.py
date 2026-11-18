@@ -66,12 +66,24 @@ def _result_dict_from_variant(variant: GLib.Variant) -> Dict[str, Any]:
         "cancelled": bool(raw.get("cancelled", False)),
         "error_message": str(raw.get("error_message", "") or ""),
         "phase_completed": str(raw.get("phase_completed", "") or ""),
+        "package_success_count": int(raw.get("package_success_count", 0) or 0),
         "package_fail_count": int(raw.get("package_fail_count", 0) or 0),
         "integrity_overrides_granted": int(
             raw.get("integrity_overrides_granted", 0) or 0,
         ),
         "integrity_aborted_at": str(raw.get("integrity_aborted_at", "") or ""),
+        "integrity_manifest_entry_count": int(
+            raw.get("integrity_manifest_entry_count", 0) or 0,
+        ),
+        "integrity_archives_checked": int(
+            raw.get("integrity_archives_checked", 0) or 0,
+        ),
+        "integrity_missing_archives": [
+            str(n) for n in raw.get("integrity_missing_archives", []) or []
+        ],
         "failed_packages": list(raw.get("failed_packages", []) or []),
+        # Every warning the install recorded; the Done page lists them.
+        "warnings": [str(w) for w in raw.get("warnings", []) or []],
         # The disk's recovery key, when one was generated; the Done page
         # shows it once. An older service that does not send it reads as
         # none, never as an error.
@@ -147,22 +159,14 @@ class ForgeInstallerClient:
     def _dispatch_complete(self, _conn, _sender, _path, _iface, _signal, params):
         if self._complete_cb is None:
             return
-        install_id, payload = params.unpack()
-        # payload is already a Python dict at this point; rewrap as Variant
-        # for the canonicalizer (which expects a Variant).
-        v = GLib.Variant("a{sv}", {
-            k: (
-                GLib.Variant("b", v)
-                if isinstance(v, bool)
-                else GLib.Variant("i", v)
-                if isinstance(v, int)
-                else GLib.Variant("a(ss)", [(str(a), str(b)) for a, b in v])
-                if isinstance(v, list)
-                else GLib.Variant("s", str(v) if v is not None else "")
-            )
-            for k, v in payload.items()
-        })
-        self._complete_cb(install_id, _result_dict_from_variant(v))
+        install_id = params.get_child_value(0).unpack()
+        # The a{sv} payload goes to the canonicalizer as the variant it
+        # arrived as, so every value keeps the type the service gave it. A
+        # payload rebuilt from guessed types turned every list into a(ss),
+        # which a list of strings (the install's warnings) cannot be.
+        self._complete_cb(
+            install_id, _result_dict_from_variant(params.get_child_value(1)),
+        )
 
     # ------------------------------------------------------------------
     # Method calls
