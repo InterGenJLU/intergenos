@@ -68,6 +68,13 @@ class TestPkmReadsTheRunningManager:
         assert services.daemon_reload_needed("a-template@.service", "system") is None
 
     def test_the_listing_comes_from_the_running_manager(self, services):
+        absent = [name for name in ("loaded_units", "is_template_unit")
+                  if not hasattr(services, name)]
+        if absent:
+            pytest.fail(f"the installed pkm at {services.__file__} has no "
+                        f"{' or '.join(absent)}: this case reads the unit listing, "
+                        "which that pkm does not provide, so the machine runs an "
+                        "older pkm than the tree this tier comes from")
         loaded = services.loaded_units("system")
         if loaded is None:
             pytest.skip("no reachable system manager on this host")
