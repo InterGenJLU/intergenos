@@ -1230,6 +1230,11 @@ def _build_verify_config_if_present():
     )
 
 
+#: How run_install begins a progress line that reports a non-fatal problem
+#: (installer/backend/install.py writes every one so).
+_BACKEND_WARNING_PREFIX = "warning: "
+
+
 def _report_warnings(warnings):
     """Every warning the install recorded, in the backend's own words, the
     security-relevant group first: the grouping the graphical Done page uses
@@ -1291,7 +1296,13 @@ def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run):
         # that reports trouble surfaces as a warning; an entered phase shows
         # progress tense; a completed phase shows the ✓ verdict.
         phase_idx = backend_install.PHASE_ORDER.index(phase)
-        if "WARN" in message or "failed" in message.lower():
+        lowered = message.lower()
+        if lowered.startswith(_BACKEND_WARNING_PREFIX):
+            # The backend writes a non-fatal problem as "warning: <text>"; the
+            # reporter's warning line carries that word itself.
+            _reporter.warning(
+                f"{phase}: {message[len(_BACKEND_WARNING_PREFIX):]}")
+        elif "failed" in lowered:
             _reporter.warning(f"{phase}: {message}")
         elif current == phase_idx + 1:
             _reporter.ok(f"{phase}: {message}")
