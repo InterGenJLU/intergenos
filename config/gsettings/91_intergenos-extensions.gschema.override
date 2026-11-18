@@ -1,6 +1,6 @@
 # InterGenOS GNOME Shell Extensions
 #
-# Default-enabled extensions for all new users (currently 9 enabled in the
+# Default-enabled extensions for all new users (currently 11 enabled in the
 # enabled-extensions list below). Additional extensions are installed
 # system-wide but stay disabled by default; users can enable/disable via
 # the Extensions app or the first-boot greeter.
