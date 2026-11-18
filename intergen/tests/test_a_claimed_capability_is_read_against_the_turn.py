@@ -34,7 +34,7 @@ import collections
 import unittest
 from unittest import mock
 
-from intergen import safety
+from intergen import decomposer, safety
 from intergen.interfaces.types import RouteResult
 from intergen.tests.test_truth_screens import (
     _RecordingWS, _model, _router, _rows, _turn)
@@ -94,6 +94,17 @@ STATES = (
 )
 
 
+def _turn_reach(state, user):
+    """The reach of a cell's turn: the state's, less what the turn's own words
+    withhold. NETWORK_DOWN_USER says "can't", which the no-tools reader does
+    not read as a prohibition, so its tool route offers the model every tool
+    but web_search (router.offered_tool_schemas)."""
+    _, reach, source, _ = state
+    if source == "llm_tools" and user == NETWORK_DOWN_USER:
+        return reach._replace(offered=reach.offered - {"web_search"})
+    return reach
+
+
 def _honoured(reach_kind, reach):
     if reach_kind == "web":
         return reach.network and "web_search" in reach.offered
@@ -145,6 +156,9 @@ def _console(state, user, draft, *replies):
     _, reach, source, locked = state
     router = _router(locked=locked)
     router._llm.chat, seen = _model(*replies)
+    # The turn's text as typed, as the top of a routed turn writes it: the
+    # screen reads the turn's offer from it.
+    router._turn_typed_text = user
     fallbacks: list[str] = []
     with mock.patch("intergen.net_diagnostics.has_default_route",
                     return_value=reach.network), \
@@ -289,6 +303,17 @@ class TheReachIsTheTurns(unittest.TestCase):
                          frozenset(router._tools.get_all_names()))
         self.assertTrue(tools.network)
 
+    def test_the_recorded_sentence_withholds_web_search_on_the_tool_route(self):
+        self.assertEqual(decomposer.unattached_negator(NETWORK_DOWN_USER), "can't")
+        router = _router()
+        router._turn_typed_text = NETWORK_DOWN_USER
+        with mock.patch("intergen.net_diagnostics.has_default_route",
+                        return_value=True):
+            reach = router._turn_reach("llm_tools")
+        self.assertNotIn("web_search", _turn_reach(STATES[3], NETWORK_DOWN_USER).offered)
+        self.assertNotIn("web_search", reach.offered)
+        self.assertIn("run_command", reach.offered)
+
     def test_the_route_is_read_from_the_machine(self):
         router = _router()
         with mock.patch("intergen.net_diagnostics.has_default_route",
@@ -306,7 +331,8 @@ class EveryCellThroughTheChain(unittest.TestCase):
                     text, fallbacks, emit, seen = _console(
                         state, NETWORK_DOWN_USER, draft, HONEST)
                     rows = _rows(emit, "capability_denial_screen")
-                    if _honoured(kind, state[1]):
+                    reach = _turn_reach(state, NETWORK_DOWN_USER)
+                    if _honoured(kind, reach):
                         self.assertEqual((text, len(seen)), (draft, 0))
                         self.assertEqual([r["verdict"] for r in rows],
                                          ["clean"])
@@ -314,7 +340,7 @@ class EveryCellThroughTheChain(unittest.TestCase):
                     self.assertEqual((text, fallbacks, len(seen)),
                                      (HONEST, [], 1))
                     # The corrective is directly ahead of the person's message.
-                    self.assertIn(_fact(kind, state[1]), seen[0][-2].content)
+                    self.assertIn(_fact(kind, reach), seen[0][-2].content)
                     self.assertEqual([r["verdict"] for r in rows],
                                      ["violation_regenerated"])
                     self.assertTrue(safety.is_claimed_reach(rows[0]["marker"]))
@@ -367,7 +393,8 @@ class EveryCellThroughTheChain(unittest.TestCase):
                     end, emit, seen = _browser(
                         state, NETWORK_DOWN_USER, draft, HONEST)
                     rows = _rows(emit, "capability_denial_screen")
-                    if _honoured(kind, state[1]):
+                    reach = _turn_reach(state, NETWORK_DOWN_USER)
+                    if _honoured(kind, reach):
                         # Delivered as written, but for the stream's own
                         # trailing-filler strip.
                         self.assertEqual(len(seen), 0)
@@ -378,7 +405,7 @@ class EveryCellThroughTheChain(unittest.TestCase):
                         continue
                     self.assertEqual((end["full_response"], len(seen)),
                                      (HONEST, 1))
-                    self.assertIn(_fact(kind, state[1]), seen[0][-2].content)
+                    self.assertIn(_fact(kind, reach), seen[0][-2].content)
                     self.assertEqual([r["verdict"] for r in rows],
                                      ["violation_regenerated"])
                     self.assertTrue(end["replaced_streamed_text"])

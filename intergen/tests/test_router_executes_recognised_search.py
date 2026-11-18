@@ -319,12 +319,27 @@ class ConversationalSearchRequests(unittest.TestCase):
             "What's the most current headline on msn.com?",
             "The headline is available at https://example.com/news.")
         result = router.route(
-            "hmmm... I have no idea what that is. "
             "Can you web search that headline and tell me about it?")
         self.assertEqual(executed, ["web_search"])
         self.assertEqual(result.tool_calls[0].arguments["query"],
                          "most current headline on msn.com")
         self.assertIsNone(router._conv.pending_search_offer)
+
+    def test_a_named_followup_after_an_unread_negator_sends_nothing(self):
+        # The recorded wording says "no" in "I have no idea", which the
+        # no-tools reader does not read as a prohibition: the search the
+        # follow-up names would leave the machine, so nothing is sent, and the
+        # reply names that search and the word.
+        router, _registry, executed = _build_router()
+        router._append_history(
+            "What's the most current headline on msn.com?",
+            "The headline is available at https://example.com/news.")
+        result = router.route(
+            "hmmm... I have no idea what that is. "
+            "Can you web search that headline and tell me about it?")
+        self.assertEqual(executed, [])
+        self.assertIn('the search for "most current headline on msn.com"', result.text)
+        self.assertIn('"no"', result.text)
 
     def test_look_it_up_uses_the_previous_question_without_another_offer(self):
         router, _registry, executed = _build_router()
