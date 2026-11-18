@@ -3141,6 +3141,8 @@ def test_the_template_act_notes_the_entry_skipped_then_the_identity_winner_and_a
 
 
 def test_the_entrys_shared_readings_reach_the_turn_where_it_does_not_claim(h, monkeypatch):
+    """Here by the walk's commit. Where the entry claims, its act sets the same readings itself (this file's last
+    case)."""
     _the_explain_entry_is_separated()
     written, claims, after = [], [], []
     _said_before(h)
@@ -3194,3 +3196,106 @@ def test_the_explain_entry_stands_where_its_step_stood_and_the_old_step_is_gone(
     assert steps[at - 1:at + 2] == ("_claim_explicit_web_search", "_claim_explain", "_claim_ip")
     assert not hasattr(ConversationRouter, "_ladder_explain")
     assert [router_mod.LADDER_ACTS.count(kind) for kind in EXPLAIN_ACTS] == [1, 1, 1]
+
+
+def test_a_trail_step_held_for_the_walk_reaches_the_trails_writer_once_and_only_from_the_walk(h, monkeypatch):
+    """The trail's writer (_trail_note) is the place a reader of the trail wraps: a step held while a question is
+    asked as a reading stays above the writer, so the writer is called once for it, by the walk, where the entry
+    stands, and never for a step that is only held."""
+    _the_explain_entry_is_separated()
+    router = h.router
+    calls, reached = [], []
+    real_trail, real_next = router._trail_note, router._claim_ip
+
+    def trail(stage, what, **why):
+        calls.append(((stage, what), router._held_records is None))
+        return real_trail(stage, what, **why)
+
+    def next_entry(turn):
+        reached.append(len(calls))
+        return real_next(turn)
+
+    _said_before(h)
+    monkeypatch.setattr(router, "_trail_note", trail)
+    monkeypatch.setattr(router, "_claim_ip", next_entry)
+    router.route(ASKED_OF_ANOTHER_PLACE, decide_only=True)
+    assert [step for step, _written in calls[:reached[0]]].count(REJECTED[1]) == 1, calls
+    assert all(written for _step, written in calls), calls
+
+
+def test_no_question_asked_as_a_reading_reaches_the_trails_writer_but_through_the_step_that_holds():
+    """By the syntax tree: of the methods a question handed to _asked_as_a_reading can reach through the router's
+    own methods (called or handed on; a call through another object is not followed), only the step that holds
+    (_trail_step) calls the trail's writer. The class holds other callers of the writer, or this reading saw none."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(ConversationRouter)))
+    methods = {f.name: f for f in tree.body[0].body if isinstance(f, ast.FunctionDef)}
+
+    def own(node):
+        return isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "self"
+
+    def named(name):
+        return {node.attr for node in ast.walk(methods[name]) if own(node) and node.attr in methods}
+
+    def calls_the_writer(name):
+        return any(isinstance(node, ast.Call) and own(node.func) and node.func.attr == "_trail_note"
+                   for node in ast.walk(methods[name]))
+
+    questions = sorted({ast.unparse(node.args[0]) for name in methods for node in ast.walk(methods[name])
+                        if isinstance(node, ast.Call) and own(node.func) and node.func.attr == "_asked_as_a_reading"})
+    assert "self._keyword_stage_carries" in questions, questions
+    for question in questions:
+        asked = question.removeprefix("self.")
+        assert asked in methods, f"a question asked as a reading is not a method of the router: {question}"
+        reached, queue = {asked}, [asked]
+        while queue:
+            for name in named(queue.pop()) - reached:
+                reached.add(name)
+                queue.append(name)
+        assert [name for name in sorted(reached) if calls_the_writer(name)] == ["_trail_step"], question
+    assert len([name for name in methods if calls_the_writer(name)]) > 3
+
+
+A_SPLIT_REQUEST_ABOUT_THE_ASSISTANT = "what do you do and what kernel is this running?"
+
+
+@pytest.mark.parametrize("text, prior", [
+    (A_HOW_TO, True), (AN_UNCOVERED_HOW_TO, True), (WHAT_THE_ASSISTANT_DOES, False), (WHAT_THE_ASSISTANT_IS, False),
+    (A_SPLIT_REQUEST_ABOUT_THE_ASSISTANT, False),
+], ids=["the how-to answer", "the model on an uncovered instruction", "the model on what the assistant does",
+        "the template", "a split request that asks about the assistant"])
+def test_each_act_of_the_explain_entry_sets_the_entrys_shared_readings_on_the_turn_before_it_writes(
+        h, monkeypatch, text, prior):
+    """The entries below the explain entry read what it read of the turn (the decomposed entry reads both), and a
+    walk that goes on past an answer reads them too. The claim sets nothing; the readings ride as the last input of
+    its act, and the act sets them on the turn before its first write, as the walk's commit does for an entry that
+    does not claim."""
+    _the_explain_entry_is_separated()
+    router = h.router
+    seen = []
+    real_act = router._act
+
+    def act(turn, claim):
+        if claim.stage != EXPLAIN:
+            return real_act(turn, claim)
+
+        def held():
+            return tuple(getattr(turn, name, "unset") for name in ("instructional_compound", "explain_prior"))
+
+        before, split, at_each_write = held(), turn.decomposition, []
+        for name in ("_set_notes", "_explain_performed", "_stage", "_won"):
+            def spy(*args, _real=getattr(router, name), **fields):
+                at_each_write.append(held())
+                return _real(*args, **fields)
+            monkeypatch.setattr(router, name, spy)
+        result = real_act(turn, claim)
+        seen.append((claim, before, at_each_write, held(), turn.decomposition is split))
+        return result
+
+    _said_before(h)
+    monkeypatch.setattr(router, "_act", act)
+    router.route(text, decide_only=True)
+    (claim, before, at_each_write, after, the_split_stands), = seen
+    assert claim.act[0] in EXPLAIN_ACTS and before == ("unset", "unset"), (claim.act, before)
+    assert claim.act[-1] == (("instructional_compound", False), ("explain_prior", prior)), claim.act
+    assert at_each_write and set(at_each_write) == {(False, prior)}, at_each_write
+    assert after == (False, prior) and the_split_stands

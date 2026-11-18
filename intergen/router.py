@@ -6335,19 +6335,27 @@ class ConversationRouter(RouterInterface):
         it appends to a small list; the list is only serialized onto the span
         when a trace is active. Scored-tier + winner granularity (exhaustive
         per-fast-path notes are a straightforward follow-on — see the trace
-        design note). While a question is asked as a reading
-        (_asked_as_a_reading) the step is held for the walk to write."""
-        held = getattr(self, "_held_records", None)
-        if held is not None:
-            held.append(("trail", (stage, outcome), tuple(
-                (name, _held(value)) for name, value in why.items())))
-            return
+        design note)."""
         trail = getattr(self, "_route_trail", None)
         if trail is None:
             trail = self._route_trail = []
         entry = {"stage": stage, "outcome": outcome}
         entry.update(why)
         trail.append(entry)
+
+    def _trail_step(self, stage: str, outcome: str, **why: "Any") -> None:
+        """Write one step on the route trail (_trail_note), or hold it for the
+        walk while a question is asked as a reading (_asked_as_a_reading).
+
+        The hold sits here, above the trail's writer: the writer is called
+        once for a held step, by the walk, where the entry stands, and never
+        for a step that is only held."""
+        held = getattr(self, "_held_records", None)
+        if held is not None:
+            held.append(("trail", (stage, outcome), tuple(
+                (name, _held(value)) for name, value in why.items())))
+            return
+        self._trail_note(stage, outcome, **why)
 
     def _decision(self, event: str, detail: dict) -> None:
         """Write one decision record of the turn on the glass trace, or hold
@@ -6371,7 +6379,7 @@ class ConversationRouter(RouterInterface):
         _last_dispatch_decline_reason) and records a dispatch it declines on
         the route trail and the glass trace. Asked here, the question reads the
         turn's notes from a copy and its trail steps and decision records are
-        held (_trail_note, _decision). The records come back in the order made,
+        held (_trail_step, _decision). The records come back in the order made,
         each in the shape of a claim's note, and the notes as (name, value)
         pairs: the entry's claim hands both to the walk, which writes them at
         the place the question was asked. A note the question removed is an
@@ -6399,6 +6407,14 @@ class ConversationRouter(RouterInterface):
         (_asked_as_a_reading), for the caller that acts on its answer."""
         for name, value in notes:
             self._conv.turn[name] = value
+
+    def _set_readings(self, turn: "_LadderTurn", readings: tuple) -> None:
+        """Set on the turn the readings an entry shares with the entries below
+        it, for the act that answers: what the walk's commit does for an entry
+        that does not claim (_commit_declining). A name the turn does not hold
+        is an error, never a new attribute."""
+        for name, value in readings:
+            setattr(turn, name, value)
 
     def _won(self, stage: str, **why: "Any") -> None:
         """Close the per-turn trail at a FAST-PATH GUARD short-circuit, recording
@@ -7603,11 +7619,13 @@ class ConversationRouter(RouterInterface):
     def _claim_explain(self, turn: "_LadderTurn") -> "Claim":
         """The ladder's explain entry, as a claim.
 
-        Its shared readings are made first and reach the turn only where the
-        entry does not claim: whether the request is an instructional compound
-        (the clause router then gives each clause the teaching gate, a shared
-        prefix carried to the clauses after the first) and the instructional
-        prior. A message that carries an earlier subject, a request with a
+        Its shared readings are made first: whether the request is an
+        instructional compound (the clause router then gives each clause the
+        teaching gate, a shared prefix carried to the clauses after the first)
+        and the instructional prior. The claim sets none of them; they reach
+        the turn on every path: by the walk's commit where the entry does not
+        claim, and as the last input of the act that answers, which sets them
+        first. A message that carries an earlier subject, a request with a
         forget, an instructional compound, a request for a web search and a
         question about what the assistant itself does are not asked of the
         corpus: the entry notes itself skipped with that reason, or, for the
@@ -7628,13 +7646,13 @@ class ConversationRouter(RouterInterface):
             turn.decomposition.needs_decomposition and not turn.forget_in_compound
             and any(_EXPLAIN_PRIOR_RE.search(clause)
                     for clause in turn.decomposition.sub_queries))
-        shared: tuple = (("turn:instructional_compound", compound),)
+        readings: tuple = (("instructional_compound", compound),)
         if compound and _EXPLAIN_PRIOR_RE.search(
                 turn.decomposition.sub_queries[0]):
             independent_question = re.compile(
                 r"^(?:what|how|is|are|which|when|where|who|why|does|do|can|"
                 r"could|would|should)\b", re.IGNORECASE)
-            shared += (("turn:decomposition", dataclasses.replace(
+            readings += (("decomposition", dataclasses.replace(
                 turn.decomposition, sub_queries=[turn.decomposition.sub_queries[0]] + [
                     clause if (_EXPLAIN_PRIOR_RE.search(clause)
                                or independent_question.search(clause))
@@ -7661,11 +7679,12 @@ class ConversationRouter(RouterInterface):
                                       or compound or turn.web_clauses
                                       or assistant_actor)
             else self._explain_reading(turn.user_input))
-        shared += (("turn:explain_prior", prior),)
+        readings += (("explain_prior", prior),)
         span = (("span", ("explain_prior", prior), ()),)
         if answer is not None:
             return Claim("explain", "firm", answerer="code", notes=records,
-                         act=("how_to_answer", _s, prior, notes, answer))
+                         act=("how_to_answer", _s, prior, notes, answer,
+                              readings))
         if prior:
             # Refusing an unrelated document does not authorize an action.
             # An uncovered single instruction follows the same explanation-only
@@ -7676,7 +7695,7 @@ class ConversationRouter(RouterInterface):
                      (("pattern", "_EXPLAIN_PRIOR_RE"),
                       ("reason", "an instruction with no curated answer: "
                                  "explained by the model, never acted on")),
-                     (("explain_prior", True),)))
+                     (("explain_prior", True),), readings))
         if assistant_actor and not compound:
             # A QUESTION ABOUT WHAT THE ASSISTANT DOES IS ANSWERED, NEVER ACTED
             # ON. Explain declined it above, and every stage below reads the act
@@ -7696,27 +7715,29 @@ class ConversationRouter(RouterInterface):
                 return Claim(
                     "explain", "firm", answerer="code", notes=span,
                     act=("assistant_template_answer", _s, _explain_skip,
-                         identity_response))
+                         identity_response, readings))
             return Claim(
                 "explain", "firm", answerer="model", notes=span,
                 act=("model_explanation", _s,
                      (("reason", (_explain_skip or "") + "; answered by the "
                        "model with the capability facts, never acted on"),),
-                     (("assistant_actor", True),)))
+                     (("assistant_actor", True),), readings))
         return Claim(
             "explain", notes=records + span,
             why=(("skipped", _s, (("reason", _explain_skip),)) if _explain_skip
                  else ("declined", _s, (
                      ("reason", "no instructional reading and no curated answer"),))),
-            declining=shared + tuple(
+            declining=tuple(
+                ("turn:" + name, value) for name, value in readings) + tuple(
                 ("note:" + name, value) for name, value in notes))
 
     def _act_how_to_answer(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
-        """The explain entry's own answer: the working notes its reading's
-        keyword question set are set, the curated or taught answer is
-        delivered (_explain_performed), and the turn is recorded as the
-        entry's."""
-        _kind, since, prior, notes, answer = claim.act
+        """The explain entry's own answer: the entry's shared readings are set
+        on the turn first, then the working notes its reading's keyword
+        question set; the curated or taught answer is delivered
+        (_explain_performed), and the turn is recorded as the entry's."""
+        _kind, since, prior, notes, answer, readings = claim.act
+        self._set_readings(turn, readings)
         self._set_notes(notes)
         result = self._explain_performed(turn.user_input, answer)
         turn.span.set_attribute("explain_prior", prior)
@@ -7731,9 +7752,11 @@ class ConversationRouter(RouterInterface):
                                ) -> "RouteResult":
         """The explain entry's turn answered by the model: an instruction with
         no curated answer, or a question about what the assistant itself does,
-        explained and never acted on. The entry's note names who answers; a
-        streamed turn is decided here and delivered by its frontend."""
-        _kind, since, noted, won = claim.act
+        explained and never acted on. The entry's shared readings are set on
+        the turn first. The entry's note names who answers; a streamed turn is
+        decided here and delivered by its frontend."""
+        _kind, since, noted, won, readings = claim.act
+        self._set_readings(turn, readings)
         self._stage("explain", "matched", since, **dict(noted),
                     answered_by="llm_freeform")
         if turn.decide_only:
@@ -7751,9 +7774,11 @@ class ConversationRouter(RouterInterface):
     def _act_assistant_template_answer(self, turn: "_LadderTurn", claim: "Claim"
                                        ) -> "RouteResult":
         """A question about what the assistant is or can do, answered by the
-        code-owned template: the explain entry notes itself skipped and the
-        answer is the identity stage's, which acts on nothing."""
-        _kind, since, reason, text = claim.act
+        code-owned template: the entry's shared readings are set on the turn
+        first, the explain entry notes itself skipped and the answer is the
+        identity stage's, which acts on nothing."""
+        _kind, since, reason, text, readings = claim.act
+        self._set_readings(turn, readings)
         self._stage("explain", "skipped", since, reason=reason)
         self._won("identity")
         self._stage("identity", "matched", since, source="identity",
@@ -15744,7 +15769,7 @@ class ConversationRouter(RouterInterface):
                            user_input: str) -> dict[str, Any] | None:
         if self._action_place(tool_name, user_input) is not None:
             self._last_dispatch_decline_reason = "another_place"
-            self._trail_note("dispatch", "rejected", tool=tool_name, reason="another_place")
+            self._trail_step("dispatch", "rejected", tool=tool_name, reason="another_place")
             self._decision("dispatch_declined", {
                 "tool": tool_name, "reason": "another_place", "sub_query": user_input,
                 "path": "code_owned_intent"})
@@ -16307,7 +16332,7 @@ class ConversationRouter(RouterInterface):
                   "unnamed": "service_not_named",
                   "elsewhere": "another_place"}.get(state, "service_unit_not_known")
         self._last_dispatch_decline_reason = reason
-        self._trail_note("dispatch", "rejected", tool="manage_services",
+        self._trail_step("dispatch", "rejected", tool="manage_services",
                          reason=reason, service=name, why=words)
         self._decision("dispatch_declined", {
             "tool": "manage_services",
@@ -16423,7 +16448,7 @@ class ConversationRouter(RouterInterface):
         reason = {"unreadable": "service_manager_unreadable",
                   "unnamed": "service_not_named"}.get(state, "service_unit_not_known")
         self._last_dispatch_decline_reason = reason
-        self._trail_note("dispatch", "rejected", tool="manage_services",
+        self._trail_step("dispatch", "rejected", tool="manage_services",
                          reason=reason, service=name, why=why)
         self._decision("dispatch_declined", {
             "tool": "manage_services",
