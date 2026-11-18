@@ -1,4 +1,4 @@
-Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, trace, reverse proxy and web inspector messages' lengths, a backup's file reads, a backup session's paths, and a crash report's listed names
+Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, trace, reverse proxy and web inspector messages' lengths, a backup's file reads, a backup session's paths, and afcclient's and a crash report's listed names
 
 - internal_plist_receive_timeout (src/property_list_service.c) read the
   message length the device sends before each property list and
@@ -72,6 +72,14 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
   is answered with an error. The device identifier, which the tool
   joins as the backup's own directory, is refused unless it is a
   plain name.
+- get_file (tools/afcclient.c) joined each name a device lists for
+  get -r onto the destination, refusing only . and ..: a listed name
+  holding a slash, such as ../name, wrote outside the destination. Its
+  test for a destination of / read the source path, so get -r / with
+  a directory named wrote each listed entry under the host's /. A
+  listed name that is empty or holds a slash is now skipped with a
+  message, by the name check of tools/device_path.h, and the test
+  reads the destination.
 ---
  src/afc.c                   |  33 +++++-
  src/lockdown-cu.c           |   2 +-
@@ -79,10 +87,11 @@ Subject: [PATCH] bound a property list message before its allocation, an AFC ans
  src/property_list_service.c |  12 +++
  src/reverse_proxy.c         |  10 ++
  src/webinspector.c          |  25 ++++-
+ tools/afcclient.c           |  10 +-
  tools/device_path.h     |  59 +++++++++++
  tools/idevicebackup2.c      | 106 +++++++++++++++++--
  tools/idevicecrashreport.c  |  41 +++++--
- 9 files changed, 309 insertions(+), 21 deletions(-)
+ 10 files changed, 318 insertions(+), 22 deletions(-)
 
 diff --git a/src/afc.c b/src/afc.c
 index c7eed5c..6a79b18 100644
@@ -413,6 +422,41 @@ index f960fcc..d7cbb14 100644
  
  		/* copy partial data into final packet data */
  		memcpy(packet + packet_length, buffer, length);
+diff --git a/tools/afcclient.c b/tools/afcclient.c
+index a958c23..7e60c52 100644
+--- a/tools/afcclient.c
++++ b/tools/afcclient.c
+@@ -74,6 +74,7 @@
+ 
+ #include <libimobiledevice-glue/termcolors.h>
+ #include <libimobiledevice-glue/utils.h>
++#include "device_path.h"
+ 
+ #undef st_mtime
+ #undef st_birthtime
+@@ -823,6 +824,13 @@ static uint8_t get_file(afc_client_t afc, const char *srcpath, const char *dstpa
+ 				p++;
+ 				continue;
+ 			}
++			/* the name is the device's: one that is empty or holds a '/'
++			 * would name an entry outside the destination; it is skipped */
++			if (!device_name_is_plain(*p, strlen(*p))) {
++				printf("Warning: Skipping a listed name that is empty or holds a '/': '%s'\n", *p);
++				p++;
++				continue;
++			}
+ 			size_t len = srcpath_is_root ? (strlen(*p) + 2) : (srcpath_len + 1 + strlen(*p) + 1);
+ 			char *testpath = (char *) malloc(len);
+ 			if (srcpath_is_root) {
+@@ -830,7 +838,7 @@ static uint8_t get_file(afc_client_t afc, const char *srcpath, const char *dstpa
+ 			} else {
+ 				snprintf(testpath, len, "%s/%s", srcpath, *p);
+ 			}
+-			uint8_t dst_is_root = strcmp(srcpath, "/") == 0;
++			uint8_t dst_is_root = strcmp(dstpath, "/") == 0;
+ 			size_t dst_len = dst_is_root ? (strlen(*p) + 2) : (strlen(dstpath) + 1 + strlen(*p) + 1);
+ 			char *newdst = (char *) malloc(dst_len);
+ 			if (dst_is_root) {
 diff --git a/tools/device_path.h b/tools/device_path.h
 new file mode 100644
 index 0000000..10dc979
