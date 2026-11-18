@@ -3612,6 +3612,8 @@ def _what_the_reading_owes(split: bool, whole: bool) -> list:
 @pytest.mark.parametrize("text, whole, reason", [
     (NOT_SPLIT, False, "the request is not split"),
     (HELD_WHOLE, True, "held whole for the model (route_compound_whole)"),
+    ("forget my name and what time is it", True, "held whole for the model (route_compound_whole)"),
+    ("on that server, install nginx", True, "held whole for the model (route_compound_whole)"),
 ])
 def test_a_request_the_decomposed_entry_does_not_split_is_skipped_and_the_walk_writes_what_its_reading_owed(
         h, monkeypatch, text, whole, reason):
@@ -3635,16 +3637,20 @@ def test_a_request_the_decomposed_entry_does_not_split_is_skipped_and_the_walk_w
 
 def test_a_split_request_is_claimed_conditionally_and_the_act_hands_its_clauses_to_the_clause_router(h, monkeypatch):
     router = h.router
-    written, claims, after, handed = [], [], [], []
+    written, claims, after, handed, returned = [], [], [], [], []
     _said_before(h)
     _the_walk_at(h, monkeypatch, "_claim_decomposed", written, claims, after)
-    real = router._handle_compound
+    real, real_record = router._handle_compound, router._record
 
     def clause_router(text, decomposition, **how):
         handed.append((len(written), text, sorted(how)))
-        return real(text, decomposition, **how)
+        answer = real(text, decomposition, **how)
+        returned.append(len(written))
+        return answer
 
     monkeypatch.setattr(router, "_handle_compound", clause_router)
+    monkeypatch.setattr(router, "_record", lambda result, t0, source: (
+        written.append(("record", (source,))), real_record(result, t0, source))[1])
     result = router.route(SPLIT, decide_only=True)
     (claim, again, nothing_written, stood), = claims
     assert nothing_written and after == [], "the entry wrote while it claimed, or the walk went on"
@@ -3660,6 +3666,9 @@ def test_a_split_request_is_claimed_conditionally_and_the_act_hands_its_clauses_
     assert (text, how) == (SPLIT, ["decide_only"])
     assert result.handled and result.source == DECOMPOSED, result
     assert ("path_stage", (DECOMPOSED, "matched")) in [w[:2] for w in written[at_the_act:]]
+    ending = [w[:2] for w in written[returned[0]:] if w[:2] != LADDER_ENTRY]
+    assert ending[:3] == [("trail", (DECOMPOSED, "won")), ("path_stage", (DECOMPOSED, "matched")),
+                          ("record", (DECOMPOSED,))], ending            # the act's own writes, in the step's order
 
 
 @pytest.mark.parametrize("source, ending, goes_on", [
@@ -3689,6 +3698,42 @@ def test_where_the_clause_router_does_not_answer_the_act_leaves_the_turn_to_the_
         assert after[0][2].route_compound_whole is False                # the act set the reading the entries below read
     else:
         assert (result.handled, result.source) == (False, "llm_freeform"), result
+
+
+@pytest.mark.parametrize("text, held", [
+    ("is it installed and who wrote hamlet", True),
+    ("is it installed and what time is it", False),
+])
+def test_a_working_note_the_fast_path_question_set_rides_the_claim_and_the_walk_or_the_act_sets_it(
+        h, monkeypatch, text, held):
+    """A package clause that leans on a subject the conversation does not hold makes the fast-path question keep a
+    working note of the turn. Asked as a reading, the question sets nothing. Where the entry does not claim, the
+    note rides the claim's declining and the walk commits it; where it claims, the note rides the act, and the act
+    sets it before the clause router is asked."""
+    router = h.router
+    written, claims, after, handed = [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_decomposed", written, claims, after)
+    real = router._handle_compound
+
+    def clause_router(text, decomposition, **how):
+        handed.append(dict(router._conv.turn).get("_referent_gap"))
+        return real(text, decomposition, **how)
+
+    monkeypatch.setattr(router, "_handle_compound", clause_router)
+    router.route(text, decide_only=True)
+    claim, again, nothing_written, _stood = claims[0]
+    assert nothing_written, "the entry set a note while it claimed"
+    assert _timeless(again) == _timeless(claim)
+    if held:
+        assert (claim.outcome, claim.act) == ("none", None), claim
+        assert claim.declining == (
+            ("turn:route_compound_whole", True), ("note:_referent_gap", "package")), claim.declining
+        assert handed == [] and after[0][1].get("_referent_gap") == "package"   # the walk committed the note
+    else:
+        assert (claim.outcome, claim.declining) == ("conditional", ()), claim
+        assert claim.act[2:] == (False, (("_referent_gap", "package"),)), claim.act
+        assert handed == ["package"]                    # the act set the note before the clause router was asked
 
 
 def test_the_decomposed_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
