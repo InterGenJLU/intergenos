@@ -7151,7 +7151,13 @@ class ConversationRouter(RouterInterface):
         a time in this order — the process's own privilege, web search, a package
         manager command, a tool — and the first that answers ends the entry: one turn,
         one exchange. A reading that declines a question because it names something
-        to run owes its decision record, which is the claim's note.
+        to run owes its decision record, which is the claim's note. The tool reading
+        asks whether the keyword stage would carry the request a question frames
+        (_keyword_stage_carries), a question that keeps the turn's books; it is asked
+        as a reading (_asked_as_a_reading), and what it owed rides on the claim: its
+        trail steps and decision records as notes the walk writes first, and the
+        working notes with the changes the walk makes when the entry does not claim,
+        or with the act that answers.
 
         One question can stay open while the entry claims: whether a web question
         names a search, where the keyword table finds no intent for what it names.
@@ -7166,24 +7172,28 @@ class ConversationRouter(RouterInterface):
                      "(_capability_is_whole_ask)")),)))
         text = turn.original_input
         owed: list = []
+        asked: list = []
         which, reading = "own_privilege", self._own_privilege_reading(text)
         if reading is None:
             which, reading = "web", self._web_capability_reading(text, embedding_says)
             if reading is not None and reading[0] == "unsettled":
                 return Claim("capability_question", "conditional", answerer="code",
-                             act=("capability_answer", _s, which, reading))
+                             act=("capability_answer", _s, which, reading, ()))
             reading = _capability_answer_or_note(reading, owed)
         if reading is None:
             which, reading = "command", self._command_capability_reading(text)
         if reading is None:
-            which, reading = "tool", _capability_answer_or_note(
-                self._tool_capability_reading(text), owed)
+            which, reading = "tool", self._tool_capability_reading(text, asked)
+            owed.extend(record for records, _notes in asked for record in records)
+            reading = _capability_answer_or_note(reading, owed)
+        notes = tuple(pair for _records, pairs in asked for pair in pairs)
         if reading is None:
             return Claim("capability_question", notes=tuple(owed), why=(
                 "declined", _s, (("reason", "none of the web, command and tool "
-                                            "capability questions matched"),)))
+                                            "capability questions matched"),)),
+                declining=tuple(("note:" + name, value) for name, value in notes))
         return Claim("capability_question", "firm", answerer="code", notes=tuple(owed),
-                     act=("capability_answer", _s, which, reading))
+                     act=("capability_answer", _s, which, reading, notes))
 
     def _act_capability_answer(self, turn: "_LadderTurn", claim: "Claim"
                                ) -> "RouteResult | None":
@@ -7191,16 +7201,20 @@ class ConversationRouter(RouterInterface):
         its decision record, the exchange, the turn's record — and note the stage.
         Where the claim left the web question open, ask the embedding first, evaluate
         the claim again with what it said, and write that claim's notes here; it may
-        then answer nothing, and the ladder resumes at the next entry."""
-        _kind, since, which, reading = claim.act
+        then answer nothing, and the ladder resumes at the next entry, with the
+        changes that claim makes when it does not win made here. The working notes
+        the tool reading's keyword question set are set before the answer."""
+        _kind, since, which, reading, notes = claim.act
         if reading[0] == "unsettled":
             settled = self._claim_capability_question(
                 turn, since=since,
                 embedding_says=self._embedding_says_web_search(reading[1]))
             self._note_claim(turn, settled)
             if settled.outcome != "firm":
+                self._commit_declining(turn, settled)
                 return None
-            _kind, since, which, reading = settled.act
+            _kind, since, which, reading, notes = settled.act
+        self._set_notes(notes)
         result = self._answer_capability_question(
             turn.original_input, reading[1], reading[2], turn.t0)
         self._stage("capability_question", "matched", since, result, which=which)
@@ -9990,25 +10004,44 @@ class ConversationRouter(RouterInterface):
         is resolved from the recent tool-capability topic — the web-lane fix (M8-3 /
         r57) generalized across the whole tool surface. The gated tail is GROUNDED on
         the tool's own SafetyTier, never hardcoded (r57 had open_application flagged
-        gated, but it is AUTO — no prompt fires; deriving from the schema fixes that)."""
-        return self._answer_capability_reading(
-            self._tool_capability_reading(user_input), user_input, t0)
+        gated, but it is AUTO — no prompt fires; deriving from the schema fixes that).
 
-    def _tool_capability_reading(self, user_input: str) -> "tuple | None":
+        It is its reading followed by what it does with it: what the reading's
+        keyword question owed is written here first (the working notes it set, then
+        its trail steps and decision records, in the order made)."""
+        asked: list = []
+        reading = self._tool_capability_reading(user_input, asked)
+        for records, notes in asked:
+            self._set_notes(notes)
+            for writer, arguments, fields in records:
+                CLAIM_NOTE_WRITERS[writer](self, None)(
+                    *[_as_written(value) for value in arguments],
+                    **{name: _as_written(value) for name, value in fields})
+        return self._answer_capability_reading(reading, user_input, t0)
+
+    def _tool_capability_reading(self, user_input: str, asked: list) -> "tuple | None":
         """What _try_tool_capability_question knows before it writes anything. None:
         not a tool capability question. ("declined_for_dispatch", topic, target): the
         question names something to act on, so it is run, not described. ("answers",
         answer, detail): the grounded answer for the tool the question names
-        (_tool_capability_said), and its decision record's detail."""
+        (_tool_capability_said), and its decision record's detail.
+
+        Whether the keyword stage would carry the request a question frames is asked
+        as a reading (_asked_as_a_reading): what that question owed is laid on
+        `asked` as one (records, notes) pair, for the caller to hand on. This
+        reading writes nothing."""
         text = user_input or ""
         frame = bool(_CAP_Q_FRAME_RE.search(text)
                      or _TOOL_CAP_CHALLENGE_RE.search(text))
         if not frame or _CAP_Q_TARGET_RE.search(text):
             return None
         request = read_request_frame(text)
-        if (request.concrete_action
-                and self._keyword_stage_carries(request.text)):
-            return None
+        if request.concrete_action:
+            carries, records, notes = self._asked_as_a_reading(
+                self._keyword_stage_carries, request.text)
+            asked.append((records, notes))
+            if carries:
+                return None
         # A NAMED target is a request, not a capability question: "can YOU
         # install the steam package FOR me?" names steam, and "Yes — I can
         # install… Just ask." is the quiz the 2026-10-19 session was given at

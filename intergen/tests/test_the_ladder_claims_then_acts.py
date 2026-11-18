@@ -483,6 +483,9 @@ PHRASINGS = (
     ("what can you do", "identity", "identity", ["direct_answer", "explain"], ""),
     ("take a screenshot", "keyword", "keyword", ["direct_answer"], ""),
     ("is sshd running on the server", "keyword", "keyword", ["direct_answer"], ""),
+    ("can you take a screenshot?", "keyword", "keyword", ["direct_answer"], ""),
+    ("can you restart the bluetooth service?", "capability_question", "capability_question",
+     ["capability_question"], ""),
 )
 
 
@@ -859,8 +862,9 @@ def test_the_capability_entry_claims_from_its_readings_and_writes_nothing(h, mon
         assert ["capability_question", said[1]] in whole["stages"], whole["stages"]
         assert whole["source"] != "capability_question", whole
         return
-    kind, _since, answered_by, (word, answer, detail) = claim.act
+    kind, _since, answered_by, (word, answer, detail), notes = claim.act
     assert (claim.answerer, kind, answered_by, word) == ("code", "capability_answer", which, "answers"), claim
+    assert notes == (), notes                           # no reading of these rows asks the keyword question
     assert words in answer, answer
     assert (whole["source"], whole["winner_stage"], whole["linkage"]["kind"]) == (
         "capability_question", "capability_question", "code"), whole
@@ -954,7 +958,7 @@ def test_the_capability_claim_leaves_the_embedding_to_its_act_and_is_made_again_
     _result, _said, _events = _a_web_question_the_keyword_table_cannot_settle(h, monkeypatch, says_search)
     (first_given, first), (second_given, second) = claims
     assert first_given == {} and (first.outcome, first.notes) == ("conditional", ()), first
-    assert first.act[0] == "capability_answer" and first.act[2:] == ("web", ("unsettled", "the weather in paris")), first
+    assert first.act[0] == "capability_answer" and first.act[2:] == ("web", ("unsettled", "the weather in paris"), ()), first
     assert second_given == {"since": first.act[1], "embedding_says": says_search}, second_given
     assert second.outcome == ("none" if says_search else "firm"), second
     in_the_entry = [who for who, _target in asked if who]
@@ -2970,13 +2974,15 @@ def _timeless(claim):
                                why=claim.why and claim.why[:1] + claim.why[2:])
 
 
-def _the_walk_at_explain(h, monkeypatch, written: list, claims: list, after: list) -> None:
-    """The explain entry asked twice where the walk asks it, onto `claims`: (the claim, the claim again, whether
+def _the_walk_at(h, monkeypatch, entry: str, written: list, claims: list, after: list) -> None:
+    """The entry `entry` asked twice where the walk asks it, onto `claims`: (the claim, the claim again, whether
     nothing was written between the two, how many writes stood before it). Every trail step WRITTEN, onto `written`
     with the trace writes in the order made (a step held while a question is asked as a reading is not written).
-    And where the walk reaches the next entry, onto `after`: (how many writes stood, the turn's notes, the turn)."""
+    And where the walk reaches the entry after it, onto `after`: (how many writes stood, the turn's notes, the
+    turn). An act that asks its own entry again, with more than the turn, reaches the entry itself."""
     router = h.router
-    real_trail, real_claim, real_next = router._trail_note, router._claim_explain, router._claim_ip
+    following = router_mod.LADDER_STEPS[router_mod.LADDER_STEPS.index(entry) + 1]
+    real_trail, real_claim, real_next = router._trail_note, getattr(router, entry), getattr(router, following)
 
     def trail(stage, what, **why):
         if router._held_records is None:
@@ -2986,7 +2992,9 @@ def _the_walk_at_explain(h, monkeypatch, written: list, claims: list, after: lis
     def state():
         return _digest(router), len(written), len(h.calls), h.model_calls["n"]
 
-    def asked(turn):
+    def asked(turn, **more):
+        if more:
+            return real_claim(turn, **more)
         before = state()
         first, second = real_claim(turn), real_claim(turn)
         claims.append((first, second, before == state(), len(written)))
@@ -2998,8 +3006,12 @@ def _the_walk_at_explain(h, monkeypatch, written: list, claims: list, after: lis
 
     _trace_writes(monkeypatch, written)
     monkeypatch.setattr(router, "_trail_note", trail)
-    monkeypatch.setattr(router, "_claim_explain", asked)
-    monkeypatch.setattr(router, "_claim_ip", next_entry)
+    monkeypatch.setattr(router, entry, asked)
+    monkeypatch.setattr(router, following, next_entry)
+
+
+def _the_walk_at_explain(h, monkeypatch, written: list, claims: list, after: list) -> None:
+    _the_walk_at(h, monkeypatch, "_claim_explain", written, claims, after)
 
 
 @pytest.mark.parametrize("text, shape", EXPLAIN_TURNS, ids=[t[0] for t in EXPLAIN_TURNS])
@@ -3299,3 +3311,89 @@ def test_each_act_of_the_explain_entry_sets_the_entrys_shared_readings_on_the_tu
     assert claim.act[-1] == (("instructional_compound", False), ("explain_prior", prior)), claim.act
     assert at_each_write and set(at_each_write) == {(False, prior)}, at_each_write
     assert after == (False, prior) and the_split_stands
+
+
+# ----------------------------------------------------------------------------- the capability entry's keyword question
+
+CAPABILITY = "capability_question"
+A_FRAMED_REQUEST_THE_KEYWORD_STAGE_CARRIES = "can you take a screenshot?"
+A_QUESTION_ABOUT_A_UNIT_NOBODY_KNOWS = "can you restart the bluetooth service?"
+UNIT_NOT_KNOWN = "service_unit_not_known"
+CAPABILITY_ANSWERED = ("emit", ("decision", "capability_question"))
+
+
+@pytest.mark.parametrize("entry", _separated())
+def test_no_separated_entry_reaches_a_writer_but_through_a_question_asked_as_a_reading(entry):
+    assert _writers_reached(entry) == []
+
+
+def test_what_the_capability_entrys_keyword_question_owes_is_written_by_the_walk_and_its_notes_set_by_the_act(
+        h, monkeypatch):
+    written, claims, after = [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_capability_question", written, claims, after)
+    result = h.router.route(A_QUESTION_ABOUT_A_UNIT_NOBODY_KNOWS, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written and after == [], "the entry wrote while it claimed, or the walk went on"
+    assert (claim.outcome, claim.answerer, claim.act[0], claim.act[2]) == ("firm", "code", "capability_answer", "tool")
+    assert _timeless(again) == _timeless(claim)
+    assert [n[:2] for n in claim.notes] == [REJECTED, DECLINED_ELSEWHERE], claim.notes
+    assert dict(claim.act[-1])["_last_dispatch_decline_reason"] == UNIT_NOT_KNOWN, claim.act
+    own = [w[:2] for w in written[stood:] if w[:2] != LADDER_ENTRY]
+    assert own[:3] == [REJECTED, DECLINED_ELSEWHERE, CAPABILITY_ANSWERED], own   # the walk's notes, then the act's answer
+    assert (result.source, result.handled) == (CAPABILITY, True) and h.calls == [], result
+    assert h.router._last_dispatch_decline_reason == UNIT_NOT_KNOWN and h.router._held_records is None
+
+
+def test_a_framed_request_the_keyword_stage_carries_is_left_by_the_capability_entry_and_the_walk_sets_its_note(
+        h, monkeypatch):
+    written, claims, after = [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_capability_question", written, claims, after)
+    h.router.route(A_FRAMED_REQUEST_THE_KEYWORD_STAGE_CARRIES, decide_only=True)
+    claim, again, nothing_written, stood = claims[0]
+    reached, notes, _turn = after[0]
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.outcome, claim.why[0], claim.notes, claim.act) == ("none", "declined", (), None), claim
+    assert _timeless(again) == _timeless(claim)
+    assert claim.declining == (("note:_referent_gap", ""),), claim.declining
+    own = [w[:2] for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
+    assert own == [("path_stage", (CAPABILITY, "declined"))], own
+    assert notes["_referent_gap"] == "" and "_held_records" not in notes, notes
+
+
+def test_the_tool_capability_reading_writes_nothing_and_the_kept_helper_writes_what_the_reading_owed(h, monkeypatch):
+    router = h.router
+    written, claims, after = [], [], []
+    before = _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_capability_question", written, claims, after)
+    asked: list = []
+    reading = router._tool_capability_reading(A_QUESTION_ABOUT_A_UNIT_NOBODY_KNOWS, asked)
+    (records, notes), = asked
+    assert reading[0] == "answers" and [r[:2] for r in records] == [REJECTED, DECLINED_ELSEWHERE], (reading, records)
+    assert dict(notes)["_last_dispatch_decline_reason"] == UNIT_NOT_KNOWN, notes
+    assert _digest(router) == before and written == []
+    result = router._try_tool_capability_question(A_QUESTION_ABOUT_A_UNIT_NOBODY_KNOWS, 0.0)
+    assert [w[:2] for w in written[:3]] == [REJECTED, DECLINED_ELSEWHERE, CAPABILITY_ANSWERED], written
+    assert result.handled and result.text == reading[1], result
+    assert router._last_dispatch_decline_reason == UNIT_NOT_KNOWN and router._held_records is None
+
+
+def test_a_claim_settled_by_the_act_that_does_not_win_has_its_changes_made_by_that_act(h, monkeypatch):
+    """Constructed: the web reading is made to leave its question open once, so the act asks the entry again and
+    the claim it gets does not win. What that claim's keyword question set is set before the ladder goes on."""
+    router = h.router
+    written, claims, after = [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_capability_question", written, claims, after)
+    real_web = router._web_capability_reading
+    monkeypatch.setattr(router, "_web_capability_reading",
+                        lambda text, says=None: ("unsettled", text) if says is None else real_web(text, says))
+    monkeypatch.setattr(router, "_embedding_says_web_search", lambda what: False)
+    router.route(A_FRAMED_REQUEST_THE_KEYWORD_STAGE_CARRIES, decide_only=True)
+    claim, _again, nothing_written, stood = claims[0]
+    reached, notes, _turn = after[0]
+    assert nothing_written and (claim.outcome, claim.act[3][0], claim.act[4]) == ("conditional", "unsettled", ()), claim
+    own = [w[:2] for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
+    assert own == [("path_stage", (CAPABILITY, "declined"))], own
+    assert notes["_referent_gap"] == "", notes
