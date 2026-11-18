@@ -5344,7 +5344,7 @@ LADDER_STEPS = (
     "_claim_typed_package_command", "_claim_follow_up_action",
     "_claim_current_data_offer", "_claim_explicit_web_search",
     "_ladder_explain", "_claim_ip", "_ladder_decomposed",
-    "_claim_state_cache", "_claim_identity", "_ladder_memory",
+    "_claim_state_cache", "_claim_identity", "_claim_memory",
     "_ladder_keyword", "_ladder_semantic", "_ladder_system_map",
     "_ladder_destructive_decline", "_ladder_state_question_guard",
     "_ladder_file_lifecycle", "_ladder_llm_tools", "_ladder_llm_freeform",
@@ -5360,7 +5360,7 @@ LADDER_ACTS = (
     "explicit_search_run", "action_offer_run", "action_offer_declined",
     "referent_gap_resolved", "pro_verb_resolved", "direct_answer_attempt",
     "typed_command_re_entry", "follow_up_re_entry", "follow_up_question",
-    "ip_answer",
+    "ip_answer", "memory_operation",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -7855,26 +7855,66 @@ class ConversationRouter(RouterInterface):
                 kind="code", renderer="self_awareness_template"),
         )
 
-    def _ladder_memory(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's memory stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_memory(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's memory entry: a request the memory slot reads as its
+        own is this entry's to answer — a reply to its standing offer, a
+        session recall, a question about what is stored, a forget, a
+        remember, a stated preference or a reported complaint. Without a
+        store the entry is skipped. A recall question is claimed
+        conditionally, because the store may hold nothing it names, and so is
+        a yes to an offer to look into a complaint, which is routed again as
+        a request of its own: where either answers nothing the ladder resumes
+        at the next entry. A standing offer that does not take the reply ends
+        with it. The claim reads the request and the offer slot and writes
+        nothing: not the slot, not the store."""
         # (Capability QUESTIONS — web / pkm-command / tool — are intercepted earlier,
         # before explain + decomposition + normalization, in the M8 wave 6 unified
         # block. They no longer run here.)
 
         # Memory operations
         _s = time.monotonic()
-        if self._memory:
-            mem_result = self._try_memory(turn.user_input)
-            if mem_result.handled:
-                self._won("memory")
-                self._stage("memory", "matched", _s, mem_result)
-                self._record(mem_result, turn.t0, "memory")
-                return mem_result
-            self._stage("memory", "declined", _s,
-                        reason="not a memory request")
-        else:
-            self._stage("memory", "skipped", _s, reason="no memory store")
+        if not self._memory:
+            return Claim("memory", why=(
+                "skipped", _s, (("reason", "no memory store"),)))
+        lapses, reading = self._memory_reading(turn.user_input)
+        if reading is None:
+            return Claim(
+                "memory",
+                declining=((("conv:pending_memory_offer", None),)
+                           if lapses else ()),
+                why=("declined", _s, (("reason", "not a memory request"),)))
+        if reading[0] == "offer_re_route":
+            # The route the complaint reaches is not known before the act: it
+            # is chosen where the complaint is routed again, and a dispatch
+            # there is made under the gates the claim names.
+            return Claim("memory", "conditional", answerer="re-entry",
+                         arguments=(("text", reading[1]),), gates=LADDER_GATES,
+                         act=("memory_operation", _s, lapses, reading))
+        if reading[0] == "recall":
+            return Claim("memory", "conditional", answerer="code",
+                         act=("memory_operation", _s, lapses, reading))
+        return Claim(
+            "memory", "firm",
+            answerer="offer" if reading[0] in ("preference", "complaint") else "code",
+            act=("memory_operation", _s, lapses, reading))
+
+    def _act_memory_operation(self, turn: "_LadderTurn", claim: "Claim"
+                              ) -> "RouteResult | None":
+        """The memory entry's act: the operation the claim read is performed
+        against the store or the offer slot, in the slot's own order, and its
+        reply answered with the entry's records. Where the operation answers
+        nothing (a recall question the store holds nothing for, a complaint
+        no route handles) the stage is noted declined and nothing is
+        answered: the ladder resumes at the next entry."""
+        _kind, since, lapses, reading = claim.act
+        mem_result = self._memory_performed(turn.user_input, lapses, reading)
+        if mem_result.handled:
+            self._won("memory")
+            self._stage("memory", "matched", since, mem_result)
+            self._record(mem_result, turn.t0, "memory")
+            return mem_result
+        self._stage("memory", "declined", since,
+                    reason="not a memory request")
         return None
 
     def _ladder_keyword(self, turn: "_LadderTurn") -> "RouteResult | None":
@@ -10039,43 +10079,39 @@ class ConversationRouter(RouterInterface):
         return True
 
     def _try_memory(self, user_input: str) -> RouteResult:
-        """Handle memory operations: remember, recall, forget, session recall."""
+        """Handle memory operations: remember, recall, forget, session recall.
+
+        The slot's reading and its performing in one call, for a caller that
+        holds no claim: what the ladder's memory entry claims and its act
+        performs."""
+        return self._memory_performed(
+            user_input, *self._memory_reading(user_input))
+
+    def _memory_reading(self, user_input: str) -> "tuple[bool, tuple | None]":
+        """What the memory slot reads in a request, before anything acts on
+        it: (lapses, reading).
+
+        ``reading`` names the one operation the request is, with what it
+        carries, or is None for a request that is not the memory slot's.
+        ``lapses`` is True where a standing memory offer does not take this
+        reply: the offer ends with the turn, whatever the request then reads
+        as. The request's words and the offer slot are read and nothing is
+        written: not the slot, not the store."""
+        lapses = False
         # Pending-offer follow-up: a prior turn offered to store a preference or
         # to look into a complaint. Resolve it on a yes/no reply; an unrelated
         # reply just abandons the offer and routes normally.
         if self._conv.pending_memory_offer is not None:
             kind, key, value, original = self._conv.pending_memory_offer
             if MemoryManager.is_affirmative(user_input):
-                self._conv.pending_memory_offer = None
                 if kind == "preference":
-                    # One spelling of the key, shared with the extractor: two
-                    # writers naming the same subject differently is what made
-                    # twin rows for one fact across two turns.
-                    stored_key = fact_key(key)
-                    fact = self._memory.store(stored_key, value)
-                    if fact:
-                        phrase = (f"you prefer {value}" if key == "preference"
-                                  else f"your {key} is {value}")
-                        text = f"Done — I'll remember that {phrase}."
-                    else:
-                        text = "I wasn't able to store that, sorry."
-                    return RouteResult(text=text, source="memory", handled=True,
-                                       answer_linkage=AnswerLinkage(
-                                           kind="code",
-                                           renderer="memory_template"))
-                # complaint → the user accepted help; route the ORIGINAL complaint
-                # through the normal chain (best current effort; the deterministic
-                # diagnostic guard will improve this automatically).
-                return self._route_single(original)
+                    return False, ("offer_stored", key, value)
+                return False, ("offer_re_route", original)
             if MemoryManager.is_negative(user_input):
-                self._conv.pending_memory_offer = None
-                return RouteResult(
-                    text="No problem — I won't.", source="memory", handled=True,
-                    answer_linkage=AnswerLinkage(
-                        kind="code", renderer="memory_template"))
+                return False, ("offer_declined",)
             # Neither yes nor no — the offer lapses; fall through to route this
             # input on its own merits.
-            self._conv.pending_memory_offer = None
+            lapses = True
 
         # Session recall: "what were we working on?" / "what did we do last time?"
         lower = user_input.lower()
@@ -10084,6 +10120,73 @@ class ConversationRouter(RouterInterface):
             "where did we leave off", "what was I working on",
             "pick up where we left off", "continue where we",
         ]):
+            return lapses, ("session_recall",)
+
+        # Transparency: "what do you know about me?"
+        if MemoryManager.is_transparency_request(user_input):
+            return lapses, ("transparency",)
+
+        # Forget: "forget about my backup drive"
+        subject = MemoryManager.is_forget_request(user_input)
+        if subject is not None:
+            return lapses, ("forget", subject)
+
+        # Remember: "remember that my backup drive is /dev/sdb1"
+        if MemoryManager.is_remember_request(user_input):
+            return lapses, ("remember",)
+
+        # A bare declarative (no explicit "remember" trigger), read by its
+        # shape: a recall question, a stated preference or a reported
+        # complaint. Anything else is not the memory slot's.
+        kind, key, value = MemoryManager.classify_declarative(user_input)
+        if kind == "recall":
+            return lapses, ("recall",)
+        if kind in ("preference", "complaint"):
+            return lapses, (kind, key, value)
+        return lapses, None
+
+    def _memory_performed(self, user_input: str, lapses: bool,
+                          reading: "tuple | None") -> RouteResult:
+        """Do what the memory slot read in a request (_memory_reading), in
+        the slot's own order: a standing offer the reply answers, or one that
+        lapses, is cleared first; then the one operation runs against the
+        store or the offer slot and its reply is returned. A request that is
+        not the slot's, and a recall question the store holds nothing for,
+        return an unhandled result."""
+        operation = reading[0] if reading else None
+        if lapses or operation in ("offer_stored", "offer_re_route",
+                                   "offer_declined"):
+            self._conv.pending_memory_offer = None
+        if operation == "offer_stored":
+            _operation, key, value = reading
+            # One spelling of the key, shared with the extractor: two
+            # writers naming the same subject differently is what made
+            # twin rows for one fact across two turns.
+            stored_key = fact_key(key)
+            fact = self._memory.store(stored_key, value)
+            if fact:
+                phrase = (f"you prefer {value}" if key == "preference"
+                          else f"your {key} is {value}")
+                text = f"Done — I'll remember that {phrase}."
+            else:
+                text = "I wasn't able to store that, sorry."
+            return RouteResult(text=text, source="memory", handled=True,
+                               answer_linkage=AnswerLinkage(
+                                   kind="code",
+                                   renderer="memory_template"))
+        if operation == "offer_re_route":
+            # complaint → the user accepted help; route the ORIGINAL complaint
+            # through the normal chain (best current effort; the deterministic
+            # diagnostic guard will improve this automatically).
+            return self._route_single(reading[1])
+        if operation == "offer_declined":
+            return RouteResult(
+                text="No problem — I won't.", source="memory", handled=True,
+                answer_linkage=AnswerLinkage(
+                    kind="code", renderer="memory_template"))
+
+        # Session recall: "what were we working on?" / "what did we do last time?"
+        if operation == "session_recall":
             welcome = self._memory.format_welcome_back()
             if welcome:
                 return RouteResult(text=welcome, source="memory", handled=True,
@@ -10097,22 +10200,21 @@ class ConversationRouter(RouterInterface):
             )
 
         # Transparency: "what do you know about me?"
-        if MemoryManager.is_transparency_request(user_input):
+        if operation == "transparency":
             response = self._memory.format_transparency_response()
             return RouteResult(text=response, source="memory", handled=True,
                                answer_linkage=AnswerLinkage(
                                    kind="code", renderer="memory_template"))
 
         # Forget: "forget about my backup drive"
-        subject = MemoryManager.is_forget_request(user_input)
-        if subject is not None:
-            response = self._memory.format_forget_response(subject)
+        if operation == "forget":
+            response = self._memory.format_forget_response(reading[1])
             return RouteResult(text=response, source="memory", handled=True,
                                answer_linkage=AnswerLinkage(
                                    kind="code", renderer="memory_template"))
 
         # Remember: "remember that my backup drive is /dev/sdb1"
-        if MemoryManager.is_remember_request(user_input):
+        if operation == "remember":
             facts = self._memory.extract_and_store(user_input)
             if facts:
                 stored = ", ".join(f"**{f.key}** = {f.value}" for f in facts)
@@ -10135,8 +10237,7 @@ class ConversationRouter(RouterInterface):
         # user's yes/no next turn (resolved at the top of this method). Fires only
         # when the shape is clearly one or the other; anything ambiguous returns
         # None here and falls through to the existing routing unchanged.
-        kind, key, value = MemoryManager.classify_declarative(user_input)
-        if kind == "recall":
+        if operation == "recall":
             # A recall QUESTION shaped like a preference statement ("which shell
             # do I use again?"). The memory route is the right claimant, so it
             # answers from the store rather than offering to remember a fragment
@@ -10151,7 +10252,8 @@ class ConversationRouter(RouterInterface):
                                    answer_linkage=AnswerLinkage(
                                        kind="code", renderer="memory_template"))
             return RouteResult(handled=False)
-        if kind == "preference":
+        if operation == "preference":
+            _operation, key, value = reading
             self._stage_single_offer(
                 memory=("preference", key, value, user_input))
             phrase = (f"you prefer {value}" if key == "preference"
@@ -10162,7 +10264,8 @@ class ConversationRouter(RouterInterface):
                 answer_linkage=AnswerLinkage(
                     kind="code", renderer="memory_template"),
             )
-        if kind == "complaint":
+        if operation == "complaint":
+            _operation, key, value = reading
             self._stage_single_offer(
                 memory=("complaint", key, value, user_input))
             return RouteResult(

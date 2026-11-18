@@ -2628,3 +2628,296 @@ def test_the_ip_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
     assert steps[at - 1:at + 2] == ("_ladder_explain", "_claim_ip", "_ladder_decomposed")
     assert not hasattr(ConversationRouter, "_ladder_ip")
     assert router_mod.LADDER_ACTS.count("ip_answer") == 1
+
+
+# ----------------------------------------------------------------------------- what the memory slot is asked
+
+MEMORY = "memory"
+WON_MEMORY = ("trail", (MEMORY, "won"))
+NOT_A_MEMORY_REQUEST = [("reason", "not a memory request")]
+LAST_TIME = "what were we working on?"
+KNOWN = "what do you know about me?"
+FORGET = "forget about my backup drive"
+REMEMBER = "remember that my backup drive is /dev/sdb1"
+RECALL = "which shell do I use again?"
+PREFERENCE = "my editor is vim"
+COMPLAINT = "my wifi is slow"
+PREFERENCE_OFFER = ("preference", "editor", "vim", PREFERENCE)
+COMPLAINT_OFFER = ("complaint", "wifi", "slow", COMPLAINT)
+SHELL = ("shell", "zsh")
+DRIVE = ("backup drive", "/dev/sdb1")
+STORE_CALLS = ("store", "extract_and_store", "list_all", "format_forget_response", "format_transparency_response",
+               "format_welcome_back", "start_session", "record_turn")
+RECORDED = ["start_session", "record_turn"]         # the turn's record, in the store's session of this conversation
+
+
+def _the_memory_entry_is_separated() -> None:
+    assert "_claim_memory" in _separated() and "memory_operation" in router_mod.LADDER_ACTS, \
+        "the tree's memory entry does not claim, or the table lacks its act"
+
+
+def _memory_note(notes: list) -> tuple:
+    """The memory entry's own path-stage note for the turn: (word, its fields but the time)."""
+    (note,) = [n for n in notes if n[0] == MEMORY and dict(n[2]).get("scope") is None]
+    return note[1], [field for field in note[2] if field[0] != "dur_ms"]
+
+
+def _a_private_store(h, monkeypatch, tmp_path, written: list, *, offer=None, facts=()):
+    """A store of the case's own on the router, each of its calls onto `written` in the order made, and the memory
+    offer the case names standing. Returns a reader of what the store holds that `written` does not see."""
+    from intergen.memory import MemoryManager
+    router = h.router
+    store = MemoryManager(db_path=tmp_path / "facts.db")
+    for key, value in facts:
+        store.store(key, value)
+    held = store.list_all
+
+    def spied(name, real):
+        def call(*given, **named):
+            written.append(("store", (name,), None))
+            return real(*given, **named)
+        return call
+
+    for name in STORE_CALLS:
+        monkeypatch.setattr(store, name, spied(name, getattr(store, name)))
+    monkeypatch.setattr(router, "_memory", store)
+    monkeypatch.setattr(router._conv, "pending_memory_offer", offer)
+    monkeypatch.setattr(router._conv, "memory_session_id", None)        # no session of an earlier case's store
+    return lambda: [(fact.key, fact.value) for fact in held()]
+
+
+@pytest.mark.parametrize("text, offer, outcome, answerer, lapses, reading", [
+    (LAST_TIME, None, "firm", "code", False, ("session_recall",)),
+    (KNOWN, None, "firm", "code", False, ("transparency",)),
+    (FORGET, None, "firm", "code", False, ("forget", "my backup drive")),
+    (REMEMBER, None, "firm", "code", False, ("remember",)),
+    (PREFERENCE, None, "firm", "offer", False, ("preference", "editor", "vim")),
+    (COMPLAINT, None, "firm", "offer", False, ("complaint", "wifi", "slow")),
+    (RECALL, None, "conditional", "code", False, ("recall",)),
+    ("yes", PREFERENCE_OFFER, "firm", "code", False, ("offer_stored", "editor", "vim")),
+    ("yes", COMPLAINT_OFFER, "conditional", "re-entry", False, ("offer_re_route", COMPLAINT)),
+    ("no", PREFERENCE_OFFER, "firm", "code", False, ("offer_declined",)),
+    ("no", COMPLAINT_OFFER, "firm", "code", False, ("offer_declined",)),
+    (KNOWN, PREFERENCE_OFFER, "firm", "code", True, ("transparency",)),
+    (RECALL, COMPLAINT_OFFER, "conditional", "code", True, ("recall",)),
+], ids=["a session recall", "what is stored", "a forget", "a remember", "a stated preference", "a reported complaint",
+        "a recall question", "a yes to a preference offer", "a yes to a complaint offer", "a no to a preference offer",
+        "a no to a complaint offer", "another request while an offer stands", "a recall question while an offer stands"])
+def test_a_request_the_memory_slot_reads_is_claimed_for_its_one_operation_and_the_claim_writes_nothing(
+        h, monkeypatch, tmp_path, text, offer, outcome, answerer, lapses, reading):
+    _the_memory_entry_is_separated()
+    router = h.router
+    written: list = []
+    _said_before(h)
+    held = _a_private_store(h, monkeypatch, tmp_path, written, offer=offer, facts=[SHELL, DRIVE])
+    before = _digest(router)
+    trail = list(getattr(router, "_route_trail", ()))
+    _trace_writes(monkeypatch, written)
+    _the_acts_writes(h, monkeypatch, written)
+    claim, again = router._claim_memory(_a_turn(text)), router._claim_memory(_a_turn(text))
+    assert (claim.stage, claim.outcome, claim.answerer) == (MEMORY, outcome, answerer), claim
+    assert claim.act[0] == "memory_operation" and claim.act[2:] == (lapses, reading) and len(claim.act) == 4, claim.act
+    re_enters = reading[0] == "offer_re_route"       # the complaint's own words go to the routes, under every gate
+    assert (claim.arguments, claim.gates) == (
+        ((("text", COMPLAINT),), router_mod.LADDER_GATES) if re_enters else (None, ())), claim
+    assert (claim.tool, claim.decline) == (None, None) and type(claim.act[1]) is float, claim
+    assert claim.declining == () and claim.notes == () and claim.why == () and claim.after_why == ()
+    assert dataclasses.replace(again, act=claim.act) == claim and again.act[2:] == claim.act[2:]
+    assert _digest(router) == before and written == [] and h.calls == []   # not the slot, the trace or the store
+    assert router._conv.pending_memory_offer == offer and held() == [DRIVE, SHELL]
+    assert list(getattr(router, "_route_trail", ())) == trail
+
+
+@pytest.mark.parametrize("stored, offer, word, fields, declining", [
+    (False, None, "skipped", [("reason", "no memory store")], ()),
+    (True, None, "declined", NOT_A_MEMORY_REQUEST, ()),
+    (True, PREFERENCE_OFFER, "declined", NOT_A_MEMORY_REQUEST, (("conv:pending_memory_offer", None),)),
+], ids=["no store", "another question", "another question while an offer stands"])
+def test_a_turn_the_memory_entry_does_not_claim_gives_its_note_and_names_the_offer_that_lapses(
+        h, monkeypatch, tmp_path, stored, offer, word, fields, declining):
+    _the_memory_entry_is_separated()
+    router = h.router
+    written: list = []
+    _said_before(h)
+    held = _a_private_store(h, monkeypatch, tmp_path, written, offer=offer, facts=[SHELL])
+    if not stored:
+        monkeypatch.setattr(router, "_memory", None)
+    before = _digest(router)
+    trail = list(getattr(router, "_route_trail", ()))
+    _trace_writes(monkeypatch, written)
+    _the_acts_writes(h, monkeypatch, written)
+    claim, again = router._claim_memory(_a_turn(NEW_QUESTION)), router._claim_memory(_a_turn(NEW_QUESTION))
+    assert (claim.stage, claim.outcome) == (MEMORY, "none"), claim         # the turn is left to the entries below
+    assert (claim.answerer, claim.act, claim.arguments, claim.gates) == (None, None, None, ()), claim
+    assert claim.declining == declining and claim.notes == () and claim.after_why == (), claim
+    assert claim.why[0] == word and type(claim.why[1]) is float and list(claim.why[2]) == fields, claim.why
+    assert dataclasses.replace(again, why=claim.why) == claim
+    assert _digest(router) == before and written == [] and h.calls == []
+    assert router._conv.pending_memory_offer == offer and held() == [SHELL]   # the walk ends the offer, not the claim
+    assert list(getattr(router, "_route_trail", ())) == trail
+
+
+@pytest.mark.parametrize("text, offer, facts, first_call, answer, slot, holds", [
+    (REMEMBER, None, [SHELL], "extract_and_store", "Got it. I'll remember: **backup drive** = /dev/sdb1", None,
+     [DRIVE, SHELL]),
+    (FORGET, None, [SHELL, DRIVE], "format_forget_response", "Done. I've forgotten 1 thing about 'my backup drive'.",
+     None, [SHELL]),
+    (KNOWN, None, [SHELL], "format_transparency_response", "- **shell**: zsh", None, [SHELL]),
+    (LAST_TIME, None, [SHELL], "format_welcome_back", "I don't have any record of a previous session.", None, [SHELL]),
+    (RECALL, None, [SHELL], "list_all", "Shell is zsh.", None, [SHELL]),
+    (PREFERENCE, None, [SHELL], None, "Got it — your editor is vim. Want me to remember that?", PREFERENCE_OFFER,
+     [SHELL]),
+    (COMPLAINT, None, [SHELL], None, "That sounds frustrating — your wifi is slow. Want me to look into it?",
+     COMPLAINT_OFFER, [SHELL]),
+    ("yes", PREFERENCE_OFFER, [SHELL], "store", "Done — I'll remember that your editor is vim.", None,
+     [("editor", "vim"), SHELL]),
+    ("nope", COMPLAINT_OFFER, [SHELL], None, "No problem — I won't.", None, [SHELL]),
+    (KNOWN, COMPLAINT_OFFER, [SHELL], "format_transparency_response", "- **shell**: zsh", None, [SHELL]),
+], ids=["a remember", "a forget", "what is stored", "a session recall", "a recall question", "a stated preference",
+        "a reported complaint", "a yes to a preference offer", "a no to a complaint offer",
+        "another request while an offer stands"])
+def test_the_memory_entrys_act_performs_the_operation_then_notes_the_winner_and_the_stage_and_answers(
+        h, monkeypatch, tmp_path, text, offer, facts, first_call, answer, slot, holds):
+    _the_memory_entry_is_separated()
+    router = h.router
+    notes: list = []
+    written: list = []
+    claims: list = []
+    _said_before(h, *([offer[3]] if offer else []))                     # an offer stands after the turn that made it
+    held = _a_private_store(h, monkeypatch, tmp_path, written, offer=offer, facts=facts)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    _the_acts_writes(h, monkeypatch, written)
+    _claims_twice(h, monkeypatch, "_claim_memory", written, claims)
+    result = router.route(text, decide_only=True)
+    assert result.handled and result.source == MEMORY and answer in result.text, result
+    (claim, _again, nothing_written), = claims
+    assert nothing_written, "the entry wrote while it claimed"
+    assert claim.act[0] == "memory_operation" and _memory_note(notes)[0] == "matched", (claim, notes)
+    own = [w for w in written if w[0] == "store" or w[:2] in (WON_MEMORY, ("path_stage", (MEMORY, "matched")))]
+    at = own.index(("path_stage", (MEMORY, "matched"), None))
+    assert own[at - 1] == WON_MEMORY + ({},), own
+    assert [w[1][0] for w in own[:at - 1]][:1] == ([first_call] if first_call else []), own   # the store, then the notes
+    assert [w[1][0] for w in own[at + 1:]] == RECORDED, own                                   # then the turn's record
+    assert router._conv.pending_memory_offer == slot and held() == holds
+    assert h.calls == []
+
+
+def test_a_recall_question_the_store_holds_nothing_for_is_noted_declined_by_the_act_and_the_ladder_resumes(
+        h, monkeypatch, tmp_path):
+    _the_memory_entry_is_separated()
+    router = h.router
+    notes: list = []
+    written: list = []
+    claims: list = []
+    _said_before(h)
+    held = _a_private_store(h, monkeypatch, tmp_path, written, offer=COMPLAINT_OFFER, facts=[("editor", "vim")])
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    _the_acts_writes(h, monkeypatch, written)
+    _claims_twice(h, monkeypatch, "_claim_memory", written, claims)
+    result = router.route(RECALL, decide_only=True)
+    assert result.source != MEMORY, result                               # the entries below had the turn
+    (claim, _again, nothing_written), = claims
+    assert nothing_written and (claim.outcome, claim.act[2:]) == ("conditional", (True, ("recall",))), claim
+    assert _memory_note(notes) == ("declined", NOT_A_MEMORY_REQUEST), notes
+    assert [w for w in written if w[:2] == WON_MEMORY] == []
+    assert ("store", ("list_all",), None) in written                     # the act read the store
+    assert router._conv.pending_memory_offer is None and held() == [("editor", "vim")]   # the offer ended with the turn
+    stages = [n[0] for n in notes if dict(n[2]).get("scope") is None]
+    assert stages.index(MEMORY) < stages.index("keyword")
+
+
+@pytest.mark.parametrize("handled", [True, False], ids=["the complaint is answered", "no route handles the complaint"])
+def test_a_yes_to_a_complaint_offer_routes_the_complaint_again_and_the_entry_notes_what_came_of_it(
+        h, monkeypatch, tmp_path, handled):
+    _the_memory_entry_is_separated()
+    router = h.router
+    notes: list = []
+    written: list = []
+    claims: list = []
+    _said_before(h)
+    held = _a_private_store(h, monkeypatch, tmp_path, written, offer=COMPLAINT_OFFER, facts=[SHELL])
+
+    def routed_again(text, **given):
+        written.append(("re_route", (text,), dict(given)))
+        return _answer() if handled else RouteResult(handled=False)
+
+    monkeypatch.setattr(router, "_route_single", routed_again)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    _the_acts_writes(h, monkeypatch, written)
+    _claims_twice(h, monkeypatch, "_claim_memory", written, claims)
+    result = router.route("yes", decide_only=True)
+    assert (result.source == "stand_in") is handled, result              # the complaint's answer, or the entries below
+    (claim, _again, nothing_written), = claims
+    assert nothing_written, "the entry wrote while it claimed"
+    assert (claim.outcome, claim.answerer, claim.gates) == ("conditional", "re-entry", router_mod.LADDER_GATES), claim
+    own = [w for w in written if w[0] == "re_route" or w[:2] in (
+        WON_MEMORY, ("path_stage", (MEMORY, "matched")), ("path_stage", (MEMORY, "declined")))]
+    again = ("re_route", (COMPLAINT,), {})
+    if handled:
+        assert own == [again, WON_MEMORY + ({},), ("path_stage", (MEMORY, "matched"), None)], own
+        assert [w[1][0] for w in written if w[0] == "store"] == RECORDED, written   # the entry records the answer
+    else:
+        assert own == [again, ("path_stage", (MEMORY, "declined"), None)], own
+        assert _memory_note(notes) == ("declined", NOT_A_MEMORY_REQUEST), notes
+        stages = [n[0] for n in notes if dict(n[2]).get("scope") is None]
+        assert stages.index(MEMORY) < stages.index("keyword")
+    assert router._conv.pending_memory_offer is None and held() == [SHELL]   # the offer is used up either way
+
+
+@pytest.mark.parametrize("stored, offer, word, fields", [
+    (False, None, "skipped", [("reason", "no memory store")]),
+    (True, None, "declined", NOT_A_MEMORY_REQUEST),
+    (True, PREFERENCE_OFFER, "declined", NOT_A_MEMORY_REQUEST),
+], ids=["no store", "another question", "another question while an offer stands"])
+def test_the_walk_writes_the_memory_entrys_note_ends_an_offer_the_reply_did_not_take_and_the_ladder_goes_on(
+        h, monkeypatch, tmp_path, stored, offer, word, fields):
+    _the_memory_entry_is_separated()
+    router = h.router
+    notes: list = []
+    written: list = []
+    claims: list = []
+    _said_before(h)
+    held = _a_private_store(h, monkeypatch, tmp_path, written, offer=offer, facts=[SHELL])
+    if not stored:
+        monkeypatch.setattr(router, "_memory", None)
+    _path_notes(monkeypatch, notes)
+    _trace_writes(monkeypatch, written)
+    _the_acts_writes(h, monkeypatch, written)
+    _claims_twice(h, monkeypatch, "_claim_memory", written, claims)
+    result = router.route(NEW_QUESTION, decide_only=True)
+    assert result.source != MEMORY and _memory_note(notes) == (word, fields), (result, notes)
+    (claim, _again, nothing_written), = claims
+    assert nothing_written and (claim.outcome, claim.why[0]) == ("none", word), claim
+    assert [w for w in written if w[:2] == WON_MEMORY] == []
+    assert router._conv.pending_memory_offer is None and held() == [SHELL]   # the walk ended the offer, not the claim
+    stages = [n[0] for n in notes if dict(n[2]).get("scope") is None]
+    assert stages.index(MEMORY) < stages.index("keyword")                # the next entry had the turn
+
+
+def test_the_memory_helper_performs_the_one_reading_the_claim_makes(h, monkeypatch, tmp_path):
+    _the_memory_entry_is_separated()
+    router = h.router
+    written: list = []
+    made: list = []
+    _said_before(h)
+    held = _a_private_store(h, monkeypatch, tmp_path, written, facts=[SHELL])
+    real_reading, real_performed = router._memory_reading, router._memory_performed
+    monkeypatch.setattr(router, "_memory_reading", lambda text: made.append(("read", text)) or real_reading(text))
+    monkeypatch.setattr(router, "_memory_performed", lambda text, lapses, reading: made.append(
+        ("performed", text, lapses, reading)) or real_performed(text, lapses, reading))
+    result = router._try_memory(REMEMBER)
+    assert result.handled and result.source == MEMORY, result
+    assert made == [("read", REMEMBER), ("performed", REMEMBER, False, ("remember",))], made
+    assert held() == [DRIVE, SHELL]
+
+
+def test_the_memory_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
+    _the_memory_entry_is_separated()
+    steps = router_mod.LADDER_STEPS
+    at = steps.index("_claim_memory")
+    assert steps[at - 1:at + 2] == ("_claim_identity", "_claim_memory", "_ladder_keyword")
+    assert not hasattr(ConversationRouter, "_ladder_memory")
+    assert router_mod.LADDER_ACTS.count("memory_operation") == 1
