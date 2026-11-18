@@ -50,14 +50,24 @@ Two things will mislead you if you skip them:
   to rely on: the login screen starts its own user session, which can start the
   assistant again while you are between benchmark runs, and the second run then
   measures a card that is already full. Hold it down for the whole comparison
-  and put it back afterwards:
+  and put back what you found, all in one terminal: the first two lines read
+  whether the assistant was turned off and whether it was running, so one you
+  had turned off stays off and one that was not running is not started. Run in
+  another terminal, the last lines have nothing to read and leave the hold in
+  place; the Enable InterGen AI application's ON lifts it.
 
   ```sh
+  enabled=$(systemctl --user is-enabled intergen.service)   # masked when it is turned off
+  active=$(systemctl --user is-active intergen.service)     # active when it is running
   systemctl --user mask --now intergen.service
   nvidia-smi --query-gpu=memory.used,memory.free --format=csv   # confirm it is free
   # ... run both benchmarks ...
-  systemctl --user unmask intergen.service
-  systemctl --user start intergen.service
+  if [ "$enabled" = enabled ] || [ "$enabled" = disabled ]; then
+    systemctl --user unmask intergen.service
+  fi
+  if [ "$active" = active ]; then
+    systemctl --user start intergen.service
+  fi
   ```
 
   Check the free memory again immediately before *each* engine's run, not only
