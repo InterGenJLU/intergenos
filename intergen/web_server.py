@@ -5136,11 +5136,12 @@ class WebServer:
         }
 
         def _callback(call: "ToolCall", decision: "Any") -> str:
-            # The card of a held run says it when the command holds a pattern
-            # word that is not expanded, in the route's words; once, whether
-            # or not the route's own surface already joined it.
-            decision = pattern_note_on_decision(call, decision)
             try:
+                # The card of a held run says it when the command holds a
+                # pattern word that is not expanded, in the route's words;
+                # once, whether or not the route's own surface already joined
+                # it. Inside the try, so a failure here fails closed too.
+                decision = pattern_note_on_decision(call, decision)
                 # Parity pre-check (single-gate review): the fast/offer path funnels its held
                 # dispatches through THIS bridge instead of the streaming path's
                 # :1752 forbidden check + _governance_hard_deny pre-check, so run
