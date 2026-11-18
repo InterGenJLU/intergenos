@@ -1,4 +1,4 @@
-Subject: [PATCH] bound the control packet and test every pairing record name
+Subject: [PATCH] bound the control packet and a process name; test every record name
 
 - device_data_input (src/device.c) took a control packet's payload 16
   bytes into the packet whatever the header's size, and its length as
@@ -17,11 +17,31 @@ Subject: [PATCH] bound the control packet and test every pairing record name
   the read of one of its values, so neither a client's record name nor
   a device's serial number names a file outside the configuration
   directory.
+- _get_process_name_by_pid (src/client.c) read up to 1024 bytes of a
+  client's /proc/<pid>/cmdline into its 1024-byte buffer, so a command
+  line whose first argument is 1024 bytes or more left the name with no
+  terminator, and the verbose log of the client's connection and of its
+  disconnection read past the buffer. It now reads at most 1023 bytes,
+  and the buffer's last byte, zeroed at allocation, ends the name.
 ---
+ src/client.c |  2 +-
  src/conf.c   | 49 ++++++++++++++++++++++++++++-------
  src/device.c |  6 ++++-
- 2 files changed, 45 insertions(+), 10 deletions(-)
+ 3 files changed, 46 insertions(+), 11 deletions(-)
 
+diff --git a/src/client.c b/src/client.c
+index 2ac04bf..a656143 100644
+--- a/src/client.c
++++ b/src/client.c
+@@ -89,7 +89,7 @@ static char* _get_process_name_by_pid(const int pid)
+ 		FILE* f = fopen(name, "r");
+ 		if(f) {
+ 			size_t size;
+-			size = fread(name, sizeof(char), 1024, f);
++			size = fread(name, sizeof(char), 1024 - 1, f);	/* calloc's last byte ends the name */
+ 			if(size > 0) {
+ 				if('\n' == name[size-1])
+ 					name[size-1]='\0';
 diff --git a/src/conf.c b/src/conf.c
 index 2f0968d..042dc68 100644
 --- a/src/conf.c
