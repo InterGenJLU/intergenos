@@ -6720,6 +6720,8 @@ _DECLINED_RUN_REASONS = {
     "dispatch_failed": "the tool ran and failed with no output",
     "dispatch_raised": "the tool's execution raised before it returned a result",
     "turn_text_forbids_tools": "the turn's own text forbids running tools",
+    "turn_holds_an_unread_negator": ("the call would leave the machine and the turn's own text holds a "
+                                     "negator the no-tools reader did not read"),
 }
 
 
@@ -21183,6 +21185,21 @@ class ConversationRouter(RouterInterface):
         refused = self._not_as_typed(tool_name, arguments)
         if refused is not None:
             return refused
+        # A CALL THAT LEAVES THE MACHINE FAILS CLOSED ON AN UNREAD NEGATOR here as
+        # at the fixed probes and the staged dispatch: a keyword or semantic match
+        # dispatches a search, or a command that sends a request off the machine,
+        # through this path (a compound turn's search clause among them), and a
+        # turn whose text holds a negator the no-tools reader did not read as its
+        # prohibition sends nothing; the turn goes on down the ladder.
+        command = arguments.get("command") if tool_name == "run_command" else None
+        if tool_name == "web_search" or (isinstance(command, str)
+                                         and command_leaves_the_machine(command)):
+            word = unattached_negator(self._turn_typed_text or "")
+            if word is not None:
+                self._last_dispatch_decline_reason = "turn_holds_an_unread_negator"
+                self._withhold_network_call(str(command or arguments.get("query", "")), word,
+                                            path="code_owned_intent", tool=tool_name)
+                return None, None
         # P1/P2 keyword/semantic match paths are direct-user-intent
         # dispatches: the user typed a phrase that matched a tool's
         # keyword or semantic pattern, so source_of_request is

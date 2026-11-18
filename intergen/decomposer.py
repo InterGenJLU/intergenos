@@ -462,6 +462,52 @@ _PROHIBITION_PHRASE = re.compile(
     r"|(?:commands?|tools?)\s+(?:are|is)\s+(?:not\s+allowed|off[\s-]limits|forbidden|prohibited))"
     + _CLAUSE_END, re.IGNORECASE)
 
+# THE NEGATED MODAL, THE PERMISSION REFUSED AND THE RESTRICTION (2026-11-18).
+# A GRAMMAR, frame by governor, each governor read only where its clause begins
+# and its act only where its clause ends:
+# - a governor before the act: "you must not run commands", "you are not
+#   allowed to use tools", "I forbid you to use the internet", "it is forbidden
+#   to run commands", "stop running commands", "hold off on using the internet";
+#   a negated modal reads only with "you" or "we", or as its clause's first
+#   word, so "why can't I access the internet" and "I can't open files" read
+#   nothing;
+# - the act or its noun before a refused predicate: "running commands is not
+#   allowed", "tools are forbidden", "the internet is off limits";
+# - the passive with a negated modal: "commands must not be run";
+# - the restriction phrases: "zero tools", "tools off", "tool-free", "from
+#   memory only", "only use your own knowledge", "skip the tools", "forget the
+#   internet".
+_NEGATED_MODAL = (r"(?:must\s+not|mustn[’']?t|may\s+not|should\s+not|shouldn[’']?t|cannot|can\s+not"
+                  r"|can[’']?t)")
+_YOU_ARE = r"(?:(?:you|we)(?:\s+are|[’']re)\s+)"
+_GOVERNOR_BEFORE_THE_ACT = (
+    r"(?:(?:you|we)\s+)?" + _NEGATED_MODAL
+    + r"|" + _YOU_ARE + r"?not\s+(?:to|allowed\s+to|permitted\s+to)"
+    + r"|" + _YOU_ARE + r"forbidden\s+to"
+    + r"|(?:i\s+)?forbid\s+you\s+to"
+    + r"|it\s+is\s+(?:forbidden|prohibited|not\s+allowed|not\s+permitted)\s+to"
+    + r"|stop|quit|skip|abstain\s+from|hold\s+off\s+on"
+    + r"|" + _YOU_ARE + r"?(?:prohibited|forbidden)\s+from")
+_MODAL_PROHIBITION = re.compile(
+    _CLAUSE_START + r"(?:please\s+)?(?:" + _GOVERNOR_BEFORE_THE_ACT + r")\s+(?:ever\s+)?"
+    r"(?:" + _PROHIBITED_ACTS + r"|" + _PROHIBITED_OBJECTS + r")" + _CLAUSE_END, re.IGNORECASE)
+_REFUSED_NOUNS = (r"(?:any\s+|the\s+)?(?:commands?|shell\s+commands?|tools?|tool\s+(?:use|calls?)|scripts?"
+                  r"|programs?|lookups?|web\s+search(?:es)?|internet|network|terminal|shell|web|files?|anything)")
+_PREDICATE_PROHIBITION = re.compile(
+    _CLAUSE_START + r"(?:" + _PROHIBITED_ACTS + r"|" + _PROHIBITED_OBJECTS + r"|" + _REFUSED_NOUNS + r")"
+    r"\s+(?:is|are)\s+(?:not\s+allowed|not\s+permitted|forbidden|prohibited|off[\s-]limits|banned|disallowed)"
+    + _CLAUSE_END, re.IGNORECASE)
+_PASSIVE_PROHIBITION = re.compile(
+    _CLAUSE_START + _REFUSED_NOUNS + r"\s+(?:" + _NEGATED_MODAL + r"|(?:is|are)\s+not\s+to)\s+be\s+"
+    r"(?:run|used|executed|called|invoked|accessed|read|opened|touched|searched|contacted)"
+    + _CLAUSE_END, re.IGNORECASE)
+_RESTRICTION_PHRASE = re.compile(
+    _CLAUSE_START + r"(?:zero\s+tools|tools?\s+off|tool[\s-]free|no-tools"
+    r"|(?:answer\s+)?(?:only\s+)?from\s+(?:your\s+)?memory(?:\s+only)?"
+    r"|(?:only\s+use|use\s+only|only\s+from|just\s+use)\s+your\s+own\s+knowledge"
+    r"|(?:skip|forget)\s+(?:the\s+|any\s+)?(?:tools?|internet|network|terminal|shell|lookups?|commands?|web))"
+    + _CLAUSE_END, re.IGNORECASE)
+
 
 def turn_forbids_tools(query: str) -> bool:
     """Whether the turn's OWN TEXT explicitly forbids the assistant using tools.
@@ -492,7 +538,9 @@ def turn_forbids_tools(query: str) -> bool:
         if _TOOL_PROHIBITION.search(span) or _TOOL_PROHIBITION_AT_CLAUSE_END.search(span):
             return True
     return bool(_GOVERNED_PROHIBITION.search(query) or _NOUN_PROHIBITION.search(query)
-                or _PROHIBITION_PHRASE.search(query))
+                or _PROHIBITION_PHRASE.search(query) or _MODAL_PROHIBITION.search(query)
+                or _PREDICATE_PROHIBITION.search(query) or _PASSIVE_PROHIBITION.search(query)
+                or _RESTRICTION_PHRASE.search(query))
 
 
 # THE NEGATORS A CALL THAT LEAVES THE MACHINE IS STOPPED BY (2026-11-18). The
@@ -501,12 +549,16 @@ def turn_forbids_tools(query: str) -> bool:
 # the dispatch unread. A call that sends a request off the machine is therefore
 # not made on a turn whose text holds any negator the reader did not read as its
 # prohibition: the plain negators and their contractions with or without the
-# apostrophe, the verbs of abstaining and forbidding, and "offline" and "off
-# limits". Deliberately wide: the cost of a wrong stop is a lookup not made and
+# apostrophe, "cannot", the verbs of abstaining and forbidding, "offline" and
+# "off limits", and the words of a restriction that holds no negator ("stop",
+# "skip", "hold off", "forget", "zero", "from memory", "own knowledge",
+# "tool-free", "tools off"). Deliberately wide: the cost of a wrong stop is a lookup not made and
 # said so, the cost of a wrong pass is the person's words leaving the machine.
 _NEGATOR = re.compile(
-    r"\b(?:no|not|nor|never|neither|none|nothing|nobody|nowhere|without"
+    r"\b(?:no|not|nor|never|neither|none|nothing|nobody|nowhere|without|cannot"
     r"|avoid\w*|refrain\w*|forbid\w*|prohibit\w*|disallow\w*|offline|off[\s-]limits"
+    r"|stop|quit|skip|abstain\w*|hold\s+off|forget|zero|from\s+memory|own\s+knowledge|tool[\s-]free"
+    r"|tools?\s+off"
     r"|\w+n[’']t|(?:do|does|did|ca|wo|should|must|is|are|was|were|have|has|had|would|could)nt)\b",
     re.IGNORECASE)
 
