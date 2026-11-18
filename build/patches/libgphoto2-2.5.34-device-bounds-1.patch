@@ -1,4 +1,4 @@
-Subject: [PATCH] bound the Nikon profile copies, the EOS focus text and event slots, the storage texts, the folder path, the partial read, the CHDK shutter text, the translated setting texts and the reads of ten more reply parsers, and keep an array whose growth fails
+Subject: [PATCH] bound the Nikon profile copies, the EOS focus text and event slots, the storage texts, the folder path, the partial read, the CHDK shutter text, the translated setting texts, the reads of ten more reply parsers and the core's file name, keep an array whose growth fails, and keep an event wait's error negative
 
 - ptp_nikon_getwifiprofilelist (camlibs/ptp2/ptp.c) copied a device-stated
   length into the 17-byte profile name and the 33-byte ESSID, bounded only
@@ -119,15 +119,31 @@ Subject: [PATCH] bound the Nikon profile copies, the EOS focus text and event sl
 - _parse_Sony_ISO (camlibs/ptp2/config.c) tested sscanf's result for 0,
   but an empty or all-space value returns EOF and left the parsed length
   unset; any result but one converted number is now read as the Auto text.
+- camera_wait_for_event (camlibs/ptp2/library.c) kept its result in a
+  uint16_t that also takes the gphoto2 results of the calls it makes
+  while adding a captured file, so an error such as GP_ERROR_IO came
+  back as a positive value, which the core reads as success, and the
+  event was lost without an error. The result is now an int.
+- gp_file_set_name (libgphoto2/gphoto2-file.c) left a name of 256 bytes
+  or more without its terminator, and gp_file_adjust_name_for_mime_type
+  then appended the new suffix where strlen ended, past the 256-byte
+  name; a camera lists such names (a PTP file name runs to 255
+  characters, more than 256 bytes in UTF-8). The name is now kept
+  inside the array with its terminator, cut only where a character
+  starts, and the suffix is appended only where it fits, the name cut
+  before it otherwise. gp_file_open's two name copies and its image/
+  type built from a file's extension, and gp_file_set_mime_type's copy,
+  are bounded the same way.
 ---
  camlibs/ptp2/array.h        |  5 +-
  camlibs/ptp2/chdk.c         |  4 +-
  camlibs/ptp2/config.c       | 80 +++++++++--------
- camlibs/ptp2/library.c      | 76 +++++++++++++---
+ camlibs/ptp2/library.c      | 78 ++++++++++++----
  camlibs/ptp2/olympus-wrap.c | 44 ++++++---
  camlibs/ptp2/ptp-pack.c     | 71 +++++++++++++--
  camlibs/ptp2/ptp.c          | 93 +++++++++++++-------
- 7 files changed, 268 insertions(+), 105 deletions(-)
+ libgphoto2/gphoto2-file.c   | 39 ++++++--
+ 8 files changed, 303 insertions(+), 111 deletions(-)
 
 diff --git a/camlibs/ptp2/array.h b/camlibs/ptp2/array.h
 index 5ef4e0e2f..de59dcfee 100644
@@ -368,7 +384,7 @@ index 94c499530..bfa875c40 100644
  	}
  	return GP_OK;
 diff --git a/camlibs/ptp2/library.c b/camlibs/ptp2/library.c
-index 7bf2391ab..f2f758176 100644
+index 7bf2391ab..c61a16b52 100644
 --- a/camlibs/ptp2/library.c
 +++ b/camlibs/ptp2/library.c
 @@ -3396,22 +3396,60 @@ camera_about (Camera *camera, CameraText *text, GPContext *context)
@@ -448,6 +464,15 @@ index 7bf2391ab..f2f758176 100644
  	/* re-fetch invalidated ob cache pointer */
  	CR (ptp_find_object_in_cache (&camera->pl->params, handle, ob));
  	return GP_OK;
+@@ -6652,7 +6690,7 @@ camera_wait_for_event (Camera *camera, int timeout,
+ 	PTPContainer	event;
+ 	PTPParams	*params = &camera->pl->params;
+ 	CameraFilePath	*path;
+-	uint16_t	ret;
++	int		ret;	/* PTP results, and gphoto2 results, negative on error */
+ 	struct timeval	event_start;
+ 	CameraFile	*file;
+ 	CameraFileInfo	info;
 @@ -7115,14 +7153,16 @@ downloadnow:
  				if (oi.ObjectFormat != PTP_OFC_EXIF_JPEG) {
  					GP_LOG_D ("raw? ofc is 0x%04x, name is %s", oi.ObjectFormat,oi.Filename);
@@ -1094,3 +1119,93 @@ index da8a3393a..c7ab08669 100644
  						free(ob->oi.Keywords);
  						ob->oi.Keywords = strdup(prop->Value.str);
  					}
+diff --git a/libgphoto2/gphoto2-file.c b/libgphoto2/gphoto2-file.c
+index 359ec89ed..55089373a 100644
+--- a/libgphoto2/gphoto2-file.c
++++ b/libgphoto2/gphoto2-file.c
+@@ -661,9 +661,9 @@ gp_file_open (CameraFile *file, const char *filename)
+ 
+ 	name = strrchr (filename, '/');
+ 	if (name)
+-		strncpy (file->name, name + 1, sizeof (file->name));
++		gp_file_set_name (file, name + 1);
+ 	else
+-		strncpy (file->name, filename, sizeof (file->name));
++		gp_file_set_name (file, filename);
+ 
+ 	/* MIME lookup */
+ 	dot = strrchr (filename, '.');
+@@ -680,7 +680,7 @@ gp_file_open (CameraFile *file, const char *filename)
+ 			* Note: This should probably use GP_MIME_UNKNOWN instead
+ 			* of returning a non-standard type.
+ 			*/
+-			sprintf(file->mime_type, "image/%s", dot + 1);
++			snprintf(file->mime_type, sizeof (file->mime_type), "image/%s", dot + 1);
+ 	} else {
+ 		/*
+ 		* Damn, no filename suffix...
+@@ -995,6 +995,25 @@ gp_file_get_mime_type (CameraFile *file, const char **mime_type)
+ }
+ 
+ 
++/* The length of the start of src that fits in size bytes (size is at least 1) with its terminator: all of src when it
++ * fits, else cut to fit. A camera's file names reach here in the locale's codeset: the cut moves back over at most
++ * three bytes 0x80 to 0xbf, so in UTF-8 it never leaves the first bytes of a character behind, and in another codeset
++ * it costs at most three. */
++static size_t
++fitting_length (const char *src, size_t size)
++{
++	size_t	len = strlen (src), back = 0;
++
++	if (len >= size) {
++		len = size - 1;
++		while (len > 0 && back < 3 && ((unsigned char)src[len] & 0xc0) == 0x80) {
++			len--;
++			back++;
++		}
++	}
++	return len;
++}
++
+ /**
+  * @param file a #CameraFile
+  * @param name a pointer to a MIME type string
+@@ -1004,9 +1023,13 @@ gp_file_get_mime_type (CameraFile *file, const char **mime_type)
+ int
+ gp_file_set_name (CameraFile *file, const char *name)
+ {
++	size_t	len;
++
+ 	C_PARAMS (file && name);
+ 
+-	strncpy (file->name, name, sizeof (file->name));
++	len = fitting_length (name, sizeof (file->name));
++	memmove (file->name, name, len);
++	file->name[len] = '\0';
+ 
+ 	return (GP_OK);
+ }
+@@ -1021,9 +1044,13 @@ gp_file_set_name (CameraFile *file, const char *name)
+ int
+ gp_file_set_mime_type (CameraFile *file, const char *mime_type)
+ {
++	size_t	len;
++
+ 	C_PARAMS (file && mime_type);
+ 
+-	strncpy (file->mime_type, mime_type, sizeof (file->mime_type));
++	len = fitting_length (mime_type, sizeof (file->mime_type));
++	memmove (file->mime_type, mime_type, len);
++	file->mime_type[len] = '\0';
+ 
+ 	return (GP_OK);
+ }
+@@ -1126,6 +1153,8 @@ gp_file_adjust_name_for_mime_type (CameraFile *file)
+ 			suffix = strrchr (file->name, '.');
+ 			if (suffix++)
+ 				*suffix = '\0';
++			/* The new suffix fits with the terminator: the name is cut before it where it would not. */
++			file->name[fitting_length (file->name, sizeof (file->name) - strlen (table[x + 1]))] = '\0';
+ 			strcat (file->name, table[x + 1]);
+ 			break;
+ 		}
