@@ -1,4 +1,4 @@
-Subject: [PATCH] bound the Nikon profile copies, the EOS focus text and event slots, the storage texts, the folder path, the partial read, the CHDK shutter text, the translated setting texts, the reads of ten more reply parsers and the core's file name, keep an array whose growth fails, and keep an event wait's error negative
+Subject: [PATCH] bound the Nikon profile copies, the EOS focus text and event slots, the storage texts, the folder path, the partial read, the CHDK shutter text, the translated setting texts, the reads of ten more reply parsers and the core's file name, keep an array whose growth fails, terminate an empty EOS custom function text, and keep an event wait's error negative
 
 - ptp_nikon_getwifiprofilelist (camlibs/ptp2/ptp.c) copied a device-stated
   length into the 17-byte profile name and the 33-byte ESSID, bounded only
@@ -27,6 +27,11 @@ Subject: [PATCH] bound the Nikon profile copies, the EOS focus text and event sl
   against the slots, so a reply could write events past the block. The
   slot index is now tested at each record's start and before each write
   of that loop, and parsing stops when the slots are used.
+- ptp_unpack_EOS_CustomFuncEx (camlibs/ptp2/ptp-pack.c) wrote one hex
+  word for each 4 bytes of a device-stated size and returned the text with
+  no terminator when the size was 0 to 3, which ptp_unpack_EOS_events then
+  read past its 1-byte block with strdup. The text is now terminated before
+  the first word is written.
 - storage_info_func (camlibs/ptp2/library.c) copied the storage's label
   and description, which a UTF-8 locale converts to up to 765 bytes
   each, into the 256-byte fields of CameraStorageInformation by strcpy,
@@ -140,10 +145,10 @@ Subject: [PATCH] bound the Nikon profile copies, the EOS focus text and event sl
  camlibs/ptp2/config.c       | 80 +++++++++--------
  camlibs/ptp2/library.c      | 78 ++++++++++++----
  camlibs/ptp2/olympus-wrap.c | 44 ++++++---
- camlibs/ptp2/ptp-pack.c     | 71 +++++++++++++--
+ camlibs/ptp2/ptp-pack.c     | 72 +++++++++++++--
  camlibs/ptp2/ptp.c          | 93 +++++++++++++-------
  libgphoto2/gphoto2-file.c   | 39 ++++++--
- 8 files changed, 303 insertions(+), 111 deletions(-)
+ 8 files changed, 304 insertions(+), 111 deletions(-)
 
 diff --git a/camlibs/ptp2/array.h b/camlibs/ptp2/array.h
 index 5ef4e0e2f..de59dcfee 100644
@@ -638,7 +643,7 @@ index f4c0706e6..3f5cc435a 100644
  		GP_LOG_D ("file content: %s", evxml);
  
 diff --git a/camlibs/ptp2/ptp-pack.c b/camlibs/ptp2/ptp-pack.c
-index 6eeacf111..300edc106 100644
+index 6eeacf111..2cc780fd2 100644
 --- a/camlibs/ptp2/ptp-pack.c
 +++ b/camlibs/ptp2/ptp-pack.c
 @@ -1091,95 +1091,143 @@ ptp_pack_DPV (PTPParams *params, PTPPropValue* value, unsigned char** dpvptr, ui
@@ -814,7 +819,15 @@ index 6eeacf111..300edc106 100644
  			ptp_error(params, "snprintf buffer overflow in %s", __func__);
  			break;
  		}
-@@ -1923,6 +1973,10 @@ ptp_unpack_EOS_events (PTPParams *params, const unsigned char* data, unsigned in
+@@ -1752,6 +1802,7 @@ ptp_unpack_EOS_CustomFuncEx (PTPParams* params, const unsigned char** data, unsi
+ 		return strdup("malloc failed");
+ 
+ 	p = str;
++	*p = '\0';	/* a stated size of 0 to 3 writes no word: the text is then empty */
+ 	for (i=0; i < n; ++i)
+ 		p += sprintf(p, "%x,", dtoh32a( *data + 4*i ));
+ 	return str;
+@@ -1923,6 +1974,10 @@ ptp_unpack_EOS_events (PTPParams *params, const unsigned char* data, unsigned in
  			break;
  		}
  
@@ -825,7 +838,7 @@ index 6eeacf111..300edc106 100644
  		snprintf(prefix, sizeof(prefix), "event %3d:%04x:", i, ec);
  		#define INDENT "                "
  
-@@ -1949,7 +2003,7 @@ ptp_unpack_EOS_events (PTPParams *params, const unsigned char* data, unsigned in
+@@ -1949,7 +2004,7 @@ ptp_unpack_EOS_events (PTPParams *params, const unsigned char* data, unsigned in
  			e[i].u.object.ParentObject  = dtoh32a(curdata + PTP_cee_OA_Parent);
  			e[i].u.object.ObjectFormat  = dtoh16a(curdata + PTP_cee_OA_OFC);
  			e[i].u.object.ObjectSize    = dtoh32a(curdata + PTP_cee_OA_Size);
@@ -834,7 +847,7 @@ index 6eeacf111..300edc106 100644
  
  			ptp_debug (params, "%s objectinfo %s: handle %08x, parent %08x, ofc %04x, size %ld, filename %s",
  			           prefix, ec == PTP_EC_CANON_EOS_ObjectAddedEx ? "added" : "changed",
-@@ -1967,7 +2021,7 @@ ptp_unpack_EOS_events (PTPParams *params, const unsigned char* data, unsigned in
+@@ -1967,7 +2022,7 @@ ptp_unpack_EOS_events (PTPParams *params, const unsigned char* data, unsigned in
  			e[i].u.object.ParentObject  = dtoh32a(curdata + PTP_cee_OA64_Parent);
  			e[i].u.object.ObjectFormat  = dtoh16a(curdata + PTP_cee_OA64_OFC);
  			e[i].u.object.ObjectSize    = dtoh32a(curdata + PTP_cee_OA64_Size);	/* FIXME: might be 64bit now */
@@ -843,7 +856,7 @@ index 6eeacf111..300edc106 100644
  			ptp_debug (params, "%s objectinfo added: handle %08x, parent %08x, ofc %04x, size %ld, filename %s",
  			           prefix, e[i].u.object.Handle, e[i].u.object.ParentObject, e[i].u.object.ObjectFormat,
  			           e[i].u.object.ObjectSize, e[i].u.object.Filename);
-@@ -1984,7 +2038,7 @@ ptp_unpack_EOS_events (PTPParams *params, const unsigned char* data, unsigned in
+@@ -1984,7 +2039,7 @@ ptp_unpack_EOS_events (PTPParams *params, const unsigned char* data, unsigned in
  			e[i].u.object.ObjectFormat  = dtoh16a(curdata + PTP_cee_OI_OFC);
  			e[i].u.object.ParentObject  = 0; /* check, but use as marker */
  			e[i].u.object.ObjectSize    = dtoh32a(curdata + PTP_cee_OI_Size);
@@ -852,7 +865,7 @@ index 6eeacf111..300edc106 100644
  
  			ptp_debug (params, "%s request object transfer: handle %08x, ofc %04x, size %ld, filename %s",
  			           prefix, e[i].u.object.Handle, e[i].u.object.ObjectFormat,
-@@ -2462,9 +2516,14 @@ static unsigned int olcsizes[0x15][13] = {
+@@ -2462,9 +2517,14 @@ static unsigned int olcsizes[0x15][13] = {
  					break;
  				if (!(mask & curmask))
  					continue;

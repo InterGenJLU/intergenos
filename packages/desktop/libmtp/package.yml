@@ -24,7 +24,7 @@ patches:
 - file: libmtp-1.1.23-device-bounds-1.patch
   sha256: da5f703811fa88e90f33014f94fceb595a2b5ea5dc53f214a857e850feb9fed8
 - file: libmtp-1.1.23-device-bounds-2.patch
-  sha256: a42306257d7d360948b8fe2fc9fa6c136a238196717eadcc86cebccf829192ab
+  sha256: 8b04f4c8c66a48c4a8f90ca94c7cd87d4b0a1ed37554aba1de0efc1bd21a41e0
 dependencies:
   build:
   - libusb
