@@ -5346,7 +5346,7 @@ LADDER_STEPS = (
     "_claim_explain", "_claim_ip", "_claim_decomposed",
     "_claim_state_cache", "_claim_identity", "_claim_memory",
     "_claim_system_noun_teach", "_claim_keyword", "_claim_semantic",
-    "_ladder_system_map", "_ladder_destructive_decline",
+    "_claim_system_map", "_ladder_destructive_decline",
     "_ladder_state_question_guard", "_ladder_file_lifecycle",
     "_ladder_llm_tools", "_ladder_llm_freeform",
 )
@@ -5363,7 +5363,7 @@ LADDER_ACTS = (
     "typed_command_re_entry", "follow_up_re_entry", "follow_up_question",
     "ip_answer", "memory_operation", "how_to_answer", "model_explanation",
     "assistant_template_answer", "clause_re_entry", "keyword_route",
-    "semantic_route",
+    "semantic_route", "system_map_answer",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -8326,9 +8326,19 @@ class ConversationRouter(RouterInterface):
                          intent_id=claim.intent)
         return None
 
-    def _ladder_system_map(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's system_map stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_system_map(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's system_map entry: a question about this machine's live
+        state is this entry's while a state cache stands. With no state cache,
+        or for a teaching question about a system noun, the entry is skipped;
+        a request that is not such a question is declined. Otherwise the claim
+        names the model as the answerer and no tool, and its act asks the
+        cache for the grounded data. That ask is the act's and not the
+        claim's: for a health question the cache first refreshes its own
+        readings of the machine (one rate-limited poll, stored in the cache),
+        and a claim stores nothing. The cache may hold no grounded data for
+        the question, so the claim is conditional: its act may answer nothing,
+        and the ladder then resumes at the next entry. The claim reads the
+        turn and writes nothing."""
         # System Map: grounded retrieval + constrained synthesis for questions
         # about THIS machine's live state (what's failing / recent errors / why
         # slow / what's running / is everything ok). Answers from TRUE cached
@@ -8337,48 +8347,62 @@ class ConversationRouter(RouterInterface):
         # because no tools are offered, injected log/service text cannot
         # escalate to a tool call (the system-map HG invariant).
         _s = time.monotonic()
-        _map_query = (self._state_cache is not None and not turn.system_noun_teach
-                      and self._is_system_map_query(turn.user_input))
-        if _map_query:
-            sysmap_data = self._state_cache.get_system_map_data(turn.user_input)
-            if sysmap_data:
-                if turn.decide_only:
-                    # Synthesis happens once, in the streaming caller.
-                    self._stage("system_map", "matched", _s,
-                                source="system_map", streamed=True,
-                                data_chars=len(sysmap_data))
-                    glass.emit("route", "decided", detail={
-                        "source": "system_map", "decide_only": True,
-                        "streamed": True})
-                    # The data this decision was made on goes with it: the
-                    # caller synthesizes from these bytes, not a second read.
-                    return RouteResult(
-                        text="", source="system_map", handled=False,
-                        handed_on=HandedOn(grounding=sysmap_data,
-                                           grounding_kind="system_map"))
-                result = self._try_system_map(turn.user_input, sysmap_data)
-                if result.handled:
-                    self._stage("system_map", "matched", _s, result,
-                                data_chars=len(sysmap_data))
-                    self._record(result, turn.t0, "system_map")
-                    return result
-                self._stage("system_map", "declined", _s,
-                            data_chars=len(sysmap_data),
-                            reason="the grounded synthesis did not answer")
-            else:
-                self._stage("system_map", "declined", _s,
-                            reason="no grounded system data for the question")
+        if self._state_cache is None or turn.system_noun_teach:
+            return Claim("system_map", why=("skipped", _s, ((
+                "reason", "no state cache" if self._state_cache is None
+                else "a teaching question about a system noun "
+                     "(system_noun_teach)"),)))
+        if not self._is_system_map_query(turn.user_input):
+            return Claim("system_map", why=("declined", _s, ((
+                "reason", "not a question about this machine's live state "
+                          "(_is_system_map_query)"),)))
+        return Claim("system_map", "conditional", answerer="model",
+                     act=("system_map_answer", _s))
+
+    def _act_system_map_answer(self, turn: "_LadderTurn", claim: "Claim"
+                               ) -> "RouteResult | None":
+        """The system_map entry's act. The state cache is asked for the
+        grounded data, once: every path below is made from that one answer.
+        Where the cache holds none the stage is noted declined and nothing is
+        answered: the ladder resumes, and the entries below answer without
+        inventing system state. For a caller that streams (decide_only) the
+        stage is noted matched, the route's decision is written and the data
+        is handed on with it, so the caller synthesizes from these bytes and
+        not from a second read. Otherwise the grounded synthesis runs here,
+        with no tools offered: where it answers, the stage is noted matched,
+        the turn is recorded and the answer is the turn's; where it does not,
+        the stage is noted declined and the ladder resumes."""
+        _kind, since = claim.act
+        sysmap_data = self._state_cache.get_system_map_data(turn.user_input)
+        if not sysmap_data:
             # No grounded data → fall through; P4's no-fabricate guard answers
             # honestly rather than inventing system state.
-        else:
-            self._stage("system_map", "skipped" if (
-                self._state_cache is None or turn.system_noun_teach) else "declined",
-                _s, reason=(
-                    "no state cache" if self._state_cache is None
-                    else "a teaching question about a system noun "
-                         "(system_noun_teach)" if turn.system_noun_teach
-                    else "not a question about this machine's live state "
-                         "(_is_system_map_query)"))
+            self._stage("system_map", "declined", since,
+                        reason="no grounded system data for the question")
+            return None
+        if turn.decide_only:
+            # Synthesis happens once, in the streaming caller.
+            self._stage("system_map", "matched", since,
+                        source="system_map", streamed=True,
+                        data_chars=len(sysmap_data))
+            glass.emit("route", "decided", detail={
+                "source": "system_map", "decide_only": True,
+                "streamed": True})
+            # The data this decision was made on goes with it: the
+            # caller synthesizes from these bytes, not a second read.
+            return RouteResult(
+                text="", source="system_map", handled=False,
+                handed_on=HandedOn(grounding=sysmap_data,
+                                   grounding_kind="system_map"))
+        result = self._try_system_map(turn.user_input, sysmap_data)
+        if result.handled:
+            self._stage("system_map", "matched", since, result,
+                        data_chars=len(sysmap_data))
+            self._record(result, turn.t0, "system_map")
+            return result
+        self._stage("system_map", "declined", since,
+                    data_chars=len(sysmap_data),
+                    reason="the grounded synthesis did not answer")
         return None
 
     def _ladder_destructive_decline(self, turn: "_LadderTurn") -> "RouteResult | None":

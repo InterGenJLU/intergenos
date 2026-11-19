@@ -101,6 +101,7 @@ from intergen import trace as trace_mod
 from intergen.interfaces.semantic import MatchResult
 from intergen.interfaces.types import RouteResult
 from intergen.router import Claim, ConversationRouter
+from intergen.state_cache import StateCache
 from intergen.tests.routing_suite import harness
 
 INVENTORY = frozenset({"sshd.service", "nginx.service"})
@@ -3183,7 +3184,8 @@ def test_the_entrys_shared_readings_reach_the_turn_where_it_does_not_claim(h, mo
 READINGS_THROUGH_ANOTHER_OBJECT = frozenset({
     ("self._IS_IT_ON_RE", "match"), ("self._STATUS_CHECK_RE", "match"),     # the class's compiled patterns
     ("self._STATUS_IS_RE", "match"), ("self._STATUS_OF_RE", "match"),
-    ("self._howto", "retrieve"),                                            # the how-to corpus: a search
+    ("self._SYSMAP_OVERVIEW_RE", "search"),
+    ("self._howto", "retrieve"),                                           # the how-to corpus: a search
     ("self._semantic", "_match_embeddings"), ("self._semantic", "_match_keywords"),
     ("self._semantic", "_normalize_input"),
     ("self._semantic", "set_aside_urgency_and_tone"),                       # the matcher: text in, a value out
@@ -4365,6 +4367,225 @@ def test_where_a_gate_refuses_the_semantic_dispatch_the_act_notes_the_run_declin
 def test_the_semantic_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
     steps = router_mod.LADDER_STEPS
     at = steps.index("_claim_semantic")
-    assert steps[at - 1:at + 2] == ("_claim_keyword", "_claim_semantic", "_ladder_system_map")
+    assert steps[at - 1:at + 2] == ("_claim_keyword", "_claim_semantic", "_claim_system_map")
     assert not hasattr(ConversationRouter, "_ladder_semantic")
     assert router_mod.LADDER_ACTS.count("semantic_route") == 1
+
+
+# ------------------------------------------------------------------------------------------- the system_map entry
+
+SYSTEM_MAP = "system_map"
+A_LIVE_STATE_QUESTION = "status"
+A_TAUGHT_LIVE_STATE_QUESTION = "tell me about the kernel error log"     # a teaching question by its opening words
+ITS_DATA = ("Failed systemd units (systemctl --failed):\n(none)\n\n"
+            "Load average (/proc/loadavg):\n0.10 0.20 0.30 1/500 1234")
+OTHER_DATA = "Most recent system errors:\n(none recorded)"
+NO_STATE_CACHE = "no state cache"
+A_TEACHING_QUESTION_IS_SKIPPED = "a teaching question about a system noun (system_noun_teach)"
+NOT_A_LIVE_STATE_QUESTION = "not a question about this machine's live state (_is_system_map_query)"
+NO_GROUNDED_DATA = "no grounded system data for the question"
+THE_SYNTHESIS_DID_NOT_ANSWER = "the grounded synthesis did not answer"
+SYSTEM_MAP_DECLINED = ("path_stage", (SYSTEM_MAP, "declined"), None)
+SYSTEM_MAP_MATCHED = ("path_stage", (SYSTEM_MAP, "matched"), None)
+ROUTE_DECIDED = ("emit", ("route", "decided"), {"source": SYSTEM_MAP, "decide_only": True, "streamed": True})
+
+
+def _the_system_map_note(notes: list) -> tuple:
+    (word, fields), = [(note[1], note[2]) for note in notes if note[0] == SYSTEM_MAP]
+    return word, fields
+
+
+def _the_system_map_entry_spied(h, monkeypatch, written: list, asked: list, handed: list, returned: list, *answers,
+                                cache: bool = True, synthesis=None) -> None:
+    """What the system_map entry reads and calls, as a case sees it. The harness builds its router with no state
+    cache: here one stands (the tree's own class, never started and holding nothing; none at all with `cache`
+    False). Each ask of its system map goes onto `asked` (how many writes stood, the text) and takes the next of
+    `answers`, the last one again once they run out; a refresh, which would poll the machine, fails the case. The
+    turn's record goes onto `written`. The grounded synthesis as the entry's act calls it goes onto `handed` where
+    it is entered (how many writes stood, the request, the data) and onto `returned` where it returns (how many
+    writes stood); with `synthesis`, a stand-in that returns it."""
+    router = h.router
+    real, real_record = router._try_system_map, router._record
+
+    class TheCache(StateCache):
+        def get_system_map_data(self, query):
+            asked.append((len(written), query))
+            return answers[min(len(asked), len(answers)) - 1]
+
+        def refresh_dynamic(self, **_kw):
+            raise AssertionError("a case's state cache polls nothing")
+
+    def the_synthesis(text, data):
+        handed.append((len(written), text, data))
+        result = real(text, data) if synthesis is None else synthesis
+        returned.append(len(written))
+        return result
+
+    monkeypatch.setattr(router, "_state_cache", TheCache() if cache else None)
+    monkeypatch.setattr(router, "_try_system_map", the_synthesis)
+    monkeypatch.setattr(router, "_record", lambda result, t0, source: (
+        written.append(("record", (source,))), real_record(result, t0, source))[1])
+
+
+@pytest.mark.parametrize("text, cache, word, reason", [
+    (A_LIVE_STATE_QUESTION, False, "skipped", NO_STATE_CACHE),
+    (A_TEACHING_QUESTION, False, "skipped", NO_STATE_CACHE),
+    (A_TEACHING_QUESTION, True, "skipped", A_TEACHING_QUESTION_IS_SKIPPED),
+    (A_TAUGHT_LIVE_STATE_QUESTION, True, "skipped", A_TEACHING_QUESTION_IS_SKIPPED),
+    (NO_RULES_REQUEST, True, "declined", NOT_A_LIVE_STATE_QUESTION),
+], ids=["no cache", "no cache and a teaching question", "a teaching question", "a taught live-state question",
+        "not a live-state question"])
+def test_a_request_the_system_map_entry_does_not_claim_is_noted_by_the_walk_and_the_cache_is_not_asked(
+        h, monkeypatch, text, cache, word, reason):
+    """The claim gives the path-stage note and nothing else: no note beside it, no change of the turn and no act.
+    The walk writes that one note and goes on to the entry below. The cache's system map is asked by nobody."""
+    router = h.router
+    written, claims, after, asked, handed, returned, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_system_map", written, claims, after)
+    _the_system_map_entry_spied(h, monkeypatch, written, asked, handed, returned, ITS_DATA, cache=cache)
+    _path_notes(monkeypatch, notes)
+    router.route(text, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written and asked == [] and handed == [], "the entry wrote or asked the cache while it claimed"
+    assert _timeless(claim) == Claim(SYSTEM_MAP, why=(word, (("reason", reason),))), claim
+    assert _timeless(again) == _timeless(claim) and claim.why[1] is not None
+    reached, _turn_notes, _turn = after[0]
+    own = [w for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
+    assert own == [("path_stage", (SYSTEM_MAP, word), None)], own
+    noted, fields = _the_system_map_note(notes)
+    assert noted == word and fields[0] == ("reason", reason) and [name for name, _v in fields[1:]] == ["dur_ms"], fields
+    assert router._is_system_map_query(text) is (text in (A_LIVE_STATE_QUESTION, A_TAUGHT_LIVE_STATE_QUESTION))
+
+
+def test_a_live_state_question_is_claimed_conditionally_by_the_system_map_entry_and_its_act_hands_the_data_on(
+        h, monkeypatch):
+    """The claim names the model as the answerer, no tool and no gate, and holds no data: the cache is asked under
+    the act, once, though the claim is made twice here. For a caller that streams, the act notes the stage matched,
+    writes the route's decision and hands on the data that one ask read: the synthesis is not entered, the model is
+    not called, the turn is not recorded and the walk does not go on."""
+    router = h.router
+    written, claims, after, asked, handed, returned, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_system_map", written, claims, after)
+    _the_system_map_entry_spied(h, monkeypatch, written, asked, handed, returned, ITS_DATA, OTHER_DATA)
+    _path_notes(monkeypatch, notes)
+    models_before, calls_before = h.model_calls["n"], len(h.calls)
+    result = router.route(A_LIVE_STATE_QUESTION, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written and after == [], "the entry wrote while it claimed, or the walk went on"
+    assert _timeless(claim) == Claim(SYSTEM_MAP, "conditional", answerer="model", act=("system_map_answer",)), claim
+    assert _timeless(again) == _timeless(claim) and len(claim.act) == 2
+    assert asked == [(stood, A_LIVE_STATE_QUESTION)], asked                # once, where the act begins
+    assert handed == [] and h.model_calls["n"] == models_before and len(h.calls) == calls_before
+    own = [w for w in written[stood:] if w[:2] != LADDER_ENTRY]
+    assert own[:2] == [SYSTEM_MAP_MATCHED, ROUTE_DECIDED] and ("record", (SYSTEM_MAP,)) not in written, own
+    assert (result.text, result.source, result.handled) == ("", SYSTEM_MAP, False), result
+    assert result.handed_on.grounding is ITS_DATA and result.handed_on.grounding_kind == SYSTEM_MAP
+    word, fields = _the_system_map_note(notes)
+    assert word == "matched" and fields[:3] == [
+        ("source", SYSTEM_MAP), ("streamed", True), ("data_chars", len(ITS_DATA))], fields
+    assert [name for name, _v in fields[3:]] == ["dur_ms"], fields
+
+
+def test_the_system_map_act_runs_the_grounded_synthesis_for_a_caller_that_does_not_stream(h, monkeypatch):
+    """The synthesis is stood in. The act asks the cache once, hands the request and that data to the synthesis,
+    notes the stage matched with the size of the data and the answer's source, records the turn and answers with
+    what the synthesis returned. No route decision is written for a caller that does not stream."""
+    router = h.router
+    written, claims, after, asked, handed, returned, notes = [], [], [], [], [], [], []
+    answer = RouteResult(text="every unit is healthy", source=SYSTEM_MAP, handled=True)
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_system_map", written, claims, after)
+    _the_system_map_entry_spied(h, monkeypatch, written, asked, handed, returned, ITS_DATA, OTHER_DATA,
+                                synthesis=answer)
+    _path_notes(monkeypatch, notes)
+    result = router.route(A_LIVE_STATE_QUESTION, decide_only=False)
+    (claim, _again, nothing_written, stood), = claims
+    assert nothing_written and after == [] and claim.outcome == "conditional", claim
+    assert asked == [(stood, A_LIVE_STATE_QUESTION)], asked
+    (at_the_synthesis, text, data), = handed
+    assert (at_the_synthesis, text) == (stood, A_LIVE_STATE_QUESTION) and data is ITS_DATA, handed
+    assert result is answer
+    ending = [w for w in written[returned[0]:] if w[:2] != LADDER_ENTRY]
+    assert ending[:2] == [SYSTEM_MAP_MATCHED, ("record", (SYSTEM_MAP,))], ending
+    assert ROUTE_DECIDED not in written[stood:]                     # the streaming caller's decision is not this path's
+    word, fields = _the_system_map_note(notes)
+    assert word == "matched" and fields[0] == ("data_chars", len(ITS_DATA)), fields
+    assert [name for name, _v in fields[1:]] == ["dur_ms", "source", "linkage"] and fields[2][1] == SYSTEM_MAP, fields
+
+
+def test_the_system_map_synthesis_itself_is_made_from_the_data_the_one_ask_read(h, monkeypatch):
+    """The synthesis itself, not stood in: the cache would answer other data at a second ask. It is asked once; the
+    model is sent the data of that ask and none of the other; the answer is the turn's and the turn is recorded."""
+    router = h.router
+    written, claims, after, asked, handed, returned = [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_system_map", written, claims, after)
+    _the_system_map_entry_spied(h, monkeypatch, written, asked, handed, returned, ITS_DATA, OTHER_DATA)
+    sent_before, models_before = len(router._llm.chat.call_args_list), h.model_calls["n"]
+    result = router.route(A_LIVE_STATE_QUESTION, decide_only=False)
+    assert len(asked) == 1 and len(handed) == 1 and after == [], (asked, handed)
+    assert result.handled and result.source == SYSTEM_MAP and result.text, result
+    sent = [message.content for call in router._llm.chat.call_args_list[sent_before:] for message in call.args[0]]
+    assert h.model_calls["n"] > models_before and any(ITS_DATA in content for content in sent), sent
+    assert not any(OTHER_DATA in content for content in sent), sent
+    ending = [w for w in written[returned[0]:] if w[:2] != LADDER_ENTRY]
+    assert ending[:2] == [SYSTEM_MAP_MATCHED, ("record", (SYSTEM_MAP,))], ending
+
+
+@pytest.mark.parametrize("decide_only", [True, False], ids=["a caller that streams", "a caller that does not"])
+@pytest.mark.parametrize("held", [None, ""], ids=["no data", "an empty text"])
+def test_a_system_map_question_the_cache_holds_no_data_for_is_noted_declined_under_the_act_and_the_ladder_resumes(
+        h, monkeypatch, held, decide_only):
+    """The claim is the same conditional claim: it does not know what the cache holds. Under the act the cache is
+    asked once and holds nothing for the question: the stage is noted declined with that reason and no size, the
+    synthesis is not entered, no route decision is written and the walk goes on to the entry below."""
+    router = h.router
+    written, claims, after, asked, handed, returned, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_system_map", written, claims, after)
+    _the_system_map_entry_spied(h, monkeypatch, written, asked, handed, returned, held)
+    _path_notes(monkeypatch, notes)
+    result = router.route(A_LIVE_STATE_QUESTION, decide_only=decide_only)
+    (claim, _again, nothing_written, stood), = claims
+    assert nothing_written and _timeless(claim) == Claim(
+        SYSTEM_MAP, "conditional", answerer="model", act=("system_map_answer",)), claim
+    assert asked == [(stood, A_LIVE_STATE_QUESTION)] and handed == [], (asked, handed)
+    reached, _turn_notes, _turn = after[0]
+    own = [w for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
+    assert own == [SYSTEM_MAP_DECLINED], own
+    word, fields = _the_system_map_note(notes)
+    assert word == "declined" and fields[0] == ("reason", NO_GROUNDED_DATA), fields
+    assert [name for name, _v in fields[1:]] == ["dur_ms"], fields
+    assert result.source != SYSTEM_MAP and getattr(result.handed_on, "grounding_kind", None) != SYSTEM_MAP, result
+
+
+def test_a_system_map_synthesis_that_did_not_answer_is_noted_declined_and_the_ladder_resumes(h, monkeypatch):
+    """Constructed: the synthesis is made to return a run that did not answer. The act notes the stage declined
+    with the size of the data and that reason, records nothing for the entry, and the ladder resumes."""
+    router = h.router
+    written, claims, after, asked, handed, returned, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_system_map", written, claims, after)
+    _the_system_map_entry_spied(h, monkeypatch, written, asked, handed, returned, ITS_DATA,
+                                synthesis=RouteResult(text="", source=SYSTEM_MAP, handled=False))
+    _path_notes(monkeypatch, notes)
+    result = router.route(A_LIVE_STATE_QUESTION, decide_only=False)
+    assert claims[0][0].outcome == "conditional" and len(asked) == 1 and len(handed) == 1, (claims, asked, handed)
+    reached, _turn_notes, _turn = after[0]
+    ending = [w for w in written[returned[0]:reached] if w[:2] != LADDER_ENTRY]
+    assert ending == [SYSTEM_MAP_DECLINED], ending
+    word, fields = _the_system_map_note(notes)
+    assert word == "declined" and fields[:2] == [
+        ("data_chars", len(ITS_DATA)), ("reason", THE_SYNTHESIS_DID_NOT_ANSWER)], fields
+    assert [name for name, _v in fields[2:]] == ["dur_ms"], fields
+    assert ("record", (SYSTEM_MAP,)) not in written and result.source != SYSTEM_MAP, result
+
+
+def test_the_system_map_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
+    steps = router_mod.LADDER_STEPS
+    at = steps.index("_claim_system_map")
+    assert steps[at - 1:at + 2] == ("_claim_semantic", "_claim_system_map", "_ladder_destructive_decline")
+    assert not hasattr(ConversationRouter, "_ladder_system_map")
+    assert router_mod.LADDER_ACTS.count("system_map_answer") == 1
