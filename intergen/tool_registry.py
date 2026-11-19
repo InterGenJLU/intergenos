@@ -271,6 +271,52 @@ def _write_runs_as_the_person(arguments: dict[str, Any]) -> bool:
     return runs_as_the_person(arguments if isinstance(arguments, dict) else {})
 
 
+def declared_tool(registry: Any, name: str) -> "BaseTool | None":
+    """The tool ``registry`` holds by ``name``, or None when there is no
+    registry, it holds no such tool, it cannot name one (no get_tool) or it
+    fails to answer. call_leaves_the_machine reads None as a call that
+    leaves, so a tool that cannot be named is never read as local."""
+    get_tool = getattr(registry, "get_tool", None) if registry is not None else None
+    if get_tool is None:
+        return None
+    try:
+        return get_tool(name)
+    except Exception:  # noqa: BLE001 — a tool the registry cannot name is read as one that leaves
+        return None
+
+
+def call_leaves_the_machine(tool: "BaseTool | None", arguments: "dict[str, Any] | None") -> bool:
+    """Whether a call of ``tool`` with ``arguments`` sends a request off this
+    machine, read from the tool's own declaration alone
+    (BaseTool.leaves_the_machine): NEVER and ALWAYS answer for every call, and
+    BY_ARGUMENTS asks the tool (BaseTool.leaves_with). It fails closed: a
+    handler that is no tool of this machine (None: an external handler's
+    server is another machine, and a name no tool has is not read), a tool
+    that declares nothing or anything else, and a declaration that cannot be
+    read each answer True. Every reader of the network's fail-closed floor
+    asks this, so no reader keeps a list of tool names of its own."""
+    from intergen.interfaces.tool import MachineReach
+    declared = getattr(tool, "leaves_the_machine", None) if tool is not None else None
+    if declared is MachineReach.NEVER:
+        return False
+    if declared is MachineReach.BY_ARGUMENTS:
+        try:
+            return bool(tool.leaves_with(arguments if isinstance(arguments, dict) else {}))
+        except Exception:  # noqa: BLE001 — an unread declaration is a call that may leave
+            return True
+    return True
+
+
+def every_call_leaves_the_machine(tool: "BaseTool | None") -> bool:
+    """Whether the declaration alone says every call of ``tool`` leaves the
+    machine: ALWAYS, a declaration that cannot be read, or no tool of this
+    machine (an external handler). A tool whose arguments decide is not one:
+    its call is read at its dispatch (call_leaves_the_machine)."""
+    from intergen.interfaces.tool import MachineReach
+    declared = getattr(tool, "leaves_the_machine", None) if tool is not None else None
+    return declared not in (MachineReach.NEVER, MachineReach.BY_ARGUMENTS)
+
+
 def _declared_command_leaves(tool: BaseTool, arguments: dict[str, Any]) -> bool:
     """True when a command line the tool declares sends a request off the
     machine. The same declaration the install-secret screen reads: a tool that

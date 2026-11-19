@@ -16,7 +16,7 @@ from typing import Any
 
 from intergen import dispatch_token
 from intergen.held_open import HeldOpenRefused
-from intergen.interfaces.tool import BaseTool
+from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
 log = logging.getLogger(__name__)
@@ -479,6 +479,9 @@ def refused_locations() -> tuple[str, ...]:
 
 class WriteFileTool(BaseTool):
     """Write or edit a file, showing a diff before confirming."""
+
+    # It writes a file on this machine.
+    leaves_the_machine = MachineReach.NEVER
 
     @property
     def name(self) -> str:

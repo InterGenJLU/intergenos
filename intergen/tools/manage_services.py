@@ -23,7 +23,7 @@ import re
 import subprocess
 from typing import Any
 
-from intergen.interfaces.tool import BaseTool
+from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
 log = logging.getLogger(__name__)
@@ -308,6 +308,9 @@ def canonical_service(service: object) -> str:
 
 class ManageServicesTool(BaseTool):
     """Manage systemd services via systemctl."""
+
+    # systemctl acts on this machine's service managers.
+    leaves_the_machine = MachineReach.NEVER
 
     @property
     def name(self) -> str:

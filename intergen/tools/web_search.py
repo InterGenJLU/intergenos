@@ -27,7 +27,7 @@ from html.parser import HTMLParser
 from typing import Any
 
 from intergen import http_deadline
-from intergen.interfaces.tool import BaseTool
+from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
 log = logging.getLogger(__name__)
@@ -279,6 +279,9 @@ def render_search_results(query: str, results: list[tuple[str, str, str]]):
 
 class WebSearchTool(BaseTool):
     """Search the web using DuckDuckGo or Serper."""
+
+    # Its query goes to a search service on another machine.
+    leaves_the_machine = MachineReach.ALWAYS
 
     @property
     def name(self) -> str:

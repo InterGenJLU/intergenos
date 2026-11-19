@@ -4,9 +4,20 @@
 
 from __future__ import annotations
 from abc import ABC, abstractmethod
+from enum import Enum
 from typing import Any
 
 from intergen.interfaces.types import SafetyTier, ToolSchema, ToolResult
+
+
+class MachineReach(Enum):
+    """Whether a call of a tool sends a request off this machine, as the tool
+    declares it (BaseTool.leaves_the_machine): NEVER, ALWAYS, or BY_ARGUMENTS
+    when only the call's arguments can tell (BaseTool.leaves_with)."""
+
+    NEVER = "never"
+    ALWAYS = "always"
+    BY_ARGUMENTS = "by_arguments"
 
 
 class BaseTool(ABC):
@@ -28,6 +39,21 @@ class BaseTool(ABC):
     #: string a tool will never hand to a process opens nothing and refusing it
     #: protects nothing.
     command_line_parameters: tuple[str, ...] = ()
+
+    #: WHETHER A CALL OF THIS TOOL SENDS A REQUEST OFF THIS MACHINE (a search,
+    #: a name lookup, a download), declared by every tool because only the tool
+    #: knows: MachineReach.NEVER, ALWAYS, or BY_ARGUMENTS when the call's
+    #: arguments decide (leaves_with). There is no default: a tool that states
+    #: nothing is named by the registry-wide case
+    #: (test_every_tool_declares_whether_it_leaves_the_machine.py), and every
+    #: reader counts its calls as leaving (tool_registry.call_leaves_the_machine).
+    leaves_the_machine: "MachineReach | None" = None
+
+    def leaves_with(self, arguments: dict[str, Any]) -> bool:
+        """For a tool declared BY_ARGUMENTS: whether a call with these
+        arguments sends a request off this machine. A tool so declared that
+        does not answer is read as one whose every call leaves."""
+        return True
 
     @property
     @abstractmethod

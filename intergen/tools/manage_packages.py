@@ -30,7 +30,7 @@ import time
 from typing import Any
 
 from intergen import http_deadline
-from intergen.interfaces.tool import BaseTool
+from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
 #: The package manager as the system ships it. A MUTATION names this path
@@ -244,6 +244,10 @@ def summarize_package_list(content: str) -> str | None:
 
 class ManagePackagesTool(BaseTool):
     """Manage packages via pkm (InterGenOS package manager)."""
+
+    # install, update and search reach the package mirror; its other actions are not
+    # read apart here, so every call counts as leaving.
+    leaves_the_machine = MachineReach.ALWAYS
 
     @property
     def name(self) -> str:

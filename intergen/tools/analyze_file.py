@@ -25,7 +25,7 @@ from typing import Any
 
 from intergen import dispatch_token, http_deadline, tool_process
 from intergen.held_open import HeldOpenRefused
-from intergen.interfaces.tool import BaseTool
+from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
 log = logging.getLogger(__name__)
@@ -38,6 +38,9 @@ MODEL_REQUEST_TIMEOUT_SECONDS = 120
 
 class AnalyzeFileTool(BaseTool):
     """Read a file and explain its contents using the LLM."""
+
+    # It reads a file here and asks the model on this machine's loopback (LLM_ENDPOINT).
+    leaves_the_machine = MachineReach.NEVER
 
     @property
     def name(self) -> str:

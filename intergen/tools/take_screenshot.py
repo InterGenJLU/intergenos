@@ -44,7 +44,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from intergen.interfaces.tool import BaseTool
+from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
 logger = logging.getLogger(__name__)
@@ -373,6 +373,9 @@ class TakeScreenshotTool(BaseTool):
     portal's dialog, where the person chooses what to capture. When called with
     source="webcam", captures a webcam frame instead.
     """
+
+    # It captures this machine's screen.
+    leaves_the_machine = MachineReach.NEVER
 
     def __init__(self) -> None:
         self._webcam = _find_webcam_method()

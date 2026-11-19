@@ -26,9 +26,10 @@ import time
 from typing import Any
 
 from intergen import tool_process
-from intergen.interfaces.tool import BaseTool
+from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
-from intergen.safety import classify_command, default_in_private_tmp, names_private_tmp, protected_path_refusal
+from intergen.safety import (classify_command, command_leaves_the_machine, default_in_private_tmp,
+                             names_private_tmp, protected_path_refusal)
 
 log = logging.getLogger(__name__)
 
@@ -113,6 +114,19 @@ MAX_OUTPUT_BYTES = 65536  # 64 KB — truncate beyond this
 
 class RunCommandTool(BaseTool):
     """Execute a single command (shell=False) with tiered safety classification."""
+
+    # Its command line decides (leaves_with).
+    leaves_the_machine = MachineReach.BY_ARGUMENTS
+
+    def leaves_with(self, arguments: dict[str, Any]) -> bool:
+        """A command line that sends a request to a host its words name
+        (safety.command_leaves_the_machine: dig, ping, a remote's fetch). That
+        parse reads AUTO commands only: a CONFIRM command's destination is not
+        parsed, and it runs only after its card, every time, so this answers
+        False for it and the card is its hold. A call with no command line is
+        read as one that leaves."""
+        command = arguments.get("command") if isinstance(arguments, dict) else None
+        return not isinstance(command, str) or command_leaves_the_machine(command)
 
     #: This tool hands `command` to a process, so the dispatcher's credential
     #: screen reads its words as well as the value whole.

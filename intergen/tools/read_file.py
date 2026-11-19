@@ -11,7 +11,7 @@ from typing import Any
 
 from intergen import dispatch_token, tool_process
 from intergen.held_open import HeldOpenRefused
-from intergen.interfaces.tool import BaseTool
+from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
 log = logging.getLogger(__name__)
@@ -65,6 +65,9 @@ def summarize_file_read(header: str, body: str, after: str = "") -> str | None:
 
 class ReadFileTool(BaseTool):
     """Read a file and return its contents."""
+
+    # It reads a file on this machine.
+    leaves_the_machine = MachineReach.NEVER
 
     @property
     def name(self) -> str:

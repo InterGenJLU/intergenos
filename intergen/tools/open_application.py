@@ -49,7 +49,7 @@ from typing import Any
 
 from intergen import tool_process
 from intergen.held_open import HeldOpenRefused, open_regular
-from intergen.interfaces.tool import BaseTool
+from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 from intergen.private_state import data_dir_path
 
@@ -271,6 +271,9 @@ def _client_environment() -> dict[str, str]:
 
 class OpenApplicationTool(BaseTool):
     """Launch desktop applications."""
+
+    # It starts an installed program by name; no argument names a host or an address.
+    leaves_the_machine = MachineReach.NEVER
 
     @property
     def name(self) -> str:
