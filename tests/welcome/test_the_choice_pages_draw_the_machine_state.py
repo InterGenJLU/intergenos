@@ -1220,4 +1220,3 @@ class TheOverrideCommentCountsItsList(unittest.TestCase):
         stated = re.search(r"currently (\d+) enabled", text)
         self.assertIsNotNone(stated, "the comment no longer states a count")
         self.assertEqual(int(stated.group(1)), len(_image_default_list()))
-
