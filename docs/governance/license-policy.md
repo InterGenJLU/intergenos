@@ -385,7 +385,7 @@ package install time. The Tongyi Qianwen License is documented at
 
 | Component | Path | Notes |
 |---|---|---|
-| `shim-x64.efi` (Fedora-signed for Microsoft UEFI CA) | `packages/core/shim-signed/` | Repackaged from the Fedora RPM. Redistribution permission documented at [`docs/governance/fedora-shim-redistribution.md`](fedora-shim-redistribution.md). To be replaced by an InterGenOS-owned, Microsoft-signed shim once shim-review completes. |
+| `shim-x64.efi` (Fedora's Microsoft-signed shim) | `packages/core/shim-signed/` | Repackaged from the Fedora RPM. Redistribution permission documented at [`docs/governance/fedora-shim-redistribution.md`](fedora-shim-redistribution.md). To be replaced by an InterGenOS-owned, Microsoft-signed shim once shim-review completes. |
 
 ### 7.7 Methodology-only inheritance (LFS / BLFS)
 
@@ -508,7 +508,7 @@ automate the mechanical parts of the checklist.
   detailed payload-license references for the helper pattern
   (P-006 / P-016).
 - [`docs/governance/fedora-shim-redistribution.md`](fedora-shim-redistribution.md)
-  — Fedora-signed shim redistribution permission (P-009).
+  — redistribution permission for Fedora's Microsoft-signed shim (P-009).
 - [SPDX License List](https://spdx.org/licenses/) — canonical
   SPDX expressions.
 

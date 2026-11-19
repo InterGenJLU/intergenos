@@ -226,7 +226,7 @@ licenses bundled to `/usr/share/licenses/<package>/`.
 
 ### 4.6 Secure Boot / shim / Microsoft UEFI CA-signed binaries
 
-**Components:** `packages/core/shim-signed` (Fedora-signed shim
+**Components:** `packages/core/shim-signed` (Fedora's Microsoft-signed shim
 during the bootstrap period; pending replacement by InterGenOS-
 owned MS-signed shim via the rhboot/shim-review process).
 
