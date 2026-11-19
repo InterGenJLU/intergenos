@@ -219,6 +219,10 @@ class TheBusGroundsTheCallARegenerationHandsBack(unittest.TestCase):
         def _urlopen(_req, *_a, **_k):
             return pending.pop(0)
 
+        # route() sets the turn's text as typed at the turn's start, and the
+        # floor at the model's dispatch reads the person's ask from it; the
+        # stage is entered here directly, so the text is set as route() sets it.
+        self.router._turn_typed_text = question
         with mock.patch("urllib.request.urlopen", _urlopen), glass.turn("turn-6", "dbus"):
             return self.router._try_llm_tools(question)
 

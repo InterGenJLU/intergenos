@@ -108,6 +108,10 @@ def _router_stage(stage_, text, arguments):
     router, _registry, calls = stage_
     router._lock_dispatch = False
     router._llm = _Model(_call(arguments))
+    # route() sets the turn's text as typed at the turn's start, and the floor
+    # at the model's dispatch reads the person's ask from it; the stage is
+    # entered here directly, so the text is set as route() sets it.
+    router._turn_typed_text = text
     return router._try_llm_tools(text), calls
 
 

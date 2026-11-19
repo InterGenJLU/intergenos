@@ -18210,9 +18210,11 @@ class ConversationRouter(RouterInterface):
         prohibition the no-tools reader reads gets no call at all, whichever
         tool the model asked for and whatever its offer held. A call that leaves
         the machine (its tool's own declaration,
-        tool_registry.call_leaves_the_machine) is held: no code-owned carrier
-        reads a model's turn as the ask for the call the model chose, so it is
-        offered and never made on the model's word alone
+        tool_registry.call_leaves_the_machine) is made only when the turn is the
+        person's direct ask for exactly that call as the code reads it and says
+        nothing more (_the_persons_direct_ask); any other is held: the model's
+        choice, and the provenance it declares for its call, are its own word,
+        so the call is offered and never made on it alone
         (offer_a_held_model_call, the panel's and the model stage's one offer).
         A search is the registry's to hold (no SearchAsk on a turn that is not
         the bare ask) and its offer shows the query. None to go on to the other
@@ -18240,6 +18242,10 @@ class ConversationRouter(RouterInterface):
             return None
         if not call_leaves_the_machine(tool, arguments):
             return None
+        if self._the_persons_direct_ask(call, typed):
+            # Made: the registry decides it as it decides every call it is
+            # handed, by its tier and its card.
+            return None
         what = (f"the command {arguments.get('command')}" if call.name == "run_command"
                 else f"the call {call.name}")
         words = (f"{what} sends a request off this machine, and the model chose it, not "
@@ -18252,6 +18258,34 @@ class ConversationRouter(RouterInterface):
             content="This was not done: " + words + ".",
             success=False, executed=False, outcome=MODEL_CALL_HELD,
             refusal=words)
+
+    def _the_persons_direct_ask(self, call: ToolCall, typed: "str | None") -> bool:
+        """True when ``typed``, the turn as typed, is the person's direct ask
+        for exactly this call as the code reads it, and says nothing more: a
+        clause of the turn (decomposer.turn_clauses) that the keyword route's
+        own argument reading reads, as it reads every text, after Layer 0 (the
+        reading _extract_arguments composes, and ground_package_call takes a
+        package from: a package act's action and package, a typed run's
+        command), as exactly this call, by every argument; and every other
+        clause one a code-owned carrier reads (clause_residue, with those
+        clauses carried). The provenance the model declares for its call is not
+        read: it is the model's word. The read records nothing:
+        _extract_arguments' decline note is not written and the builder's
+        referent note is put back. No text, no clause read as this call, or a
+        clause no carrier reads: False, and the call is held."""
+        arguments = call.arguments if isinstance(call.arguments, dict) else None
+        if not typed or not arguments:
+            return False
+        gap = getattr(self, "_referent_gap", "")
+        try:
+            carried = tuple(
+                clause for clause, made in ((c, SemanticMatcher._normalize_input(c))
+                                            for c in turn_clauses(typed))
+                if self._action_place(call.name, made) is None
+                and self._build_arguments(call.name, made) == arguments)
+        finally:
+            self._referent_gap = gap
+        return bool(carried) and clause_residue(typed, carried=carried) is None
 
     def offer_a_held_model_call(self, call: ToolCall) -> str:
         """The offer for a call the model made that the floor held at its
