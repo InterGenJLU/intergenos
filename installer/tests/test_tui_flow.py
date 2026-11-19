@@ -10,7 +10,6 @@ require a real terminal. These tests focus on:
 4. Import sanity — all backend modules load without error.
 """
 
-import os
 import sys
 import tempfile
 from pathlib import Path
@@ -37,7 +36,7 @@ class TestDialogBinary:
 
 
 class TestYamlEmitParse:
-    def test_emit_and_read_roundtrip(self):
+    def test_emit_and_read_roundtrip(self, tmp_path):
         """Write yaml, read it back — data must be identical."""
         answers = {
             "version": 1,
@@ -47,40 +46,31 @@ class TestYamlEmitParse:
             "package_groups": ["core", "base", "desktop-gnome"],
         }
 
-        os.makedirs("/tmp/forge-test", exist_ok=True)
-        yaml_path = "/tmp/forge-test/install-test.yaml"
+        (tmp_path / "forge-test").mkdir()
+        yaml_path = str(tmp_path / "forge-test" / "install-test.yaml")
 
-        try:
-            result = tui.emit_yaml(answers, path=yaml_path)
-            assert result == Path(yaml_path)
-            assert result.exists()
+        result = tui.emit_yaml(answers, path=yaml_path)
+        assert result == Path(yaml_path)
+        assert result.exists()
 
-            # Parse back
-            loaded = tui._load_yaml(str(result))
-            assert loaded["version"] == answers["version"]
-            assert loaded["locale"] == answers["locale"]
-            assert loaded["timezone"] == answers["timezone"]
-            assert loaded["hostname"] == answers["hostname"]
-            assert loaded["package_groups"] == answers["package_groups"]
+        # Parse back
+        loaded = tui._load_yaml(str(result))
+        assert loaded["version"] == answers["version"]
+        assert loaded["locale"] == answers["locale"]
+        assert loaded["timezone"] == answers["timezone"]
+        assert loaded["hostname"] == answers["hostname"]
+        assert loaded["package_groups"] == answers["package_groups"]
 
-        finally:
-            Path(yaml_path).unlink(missing_ok=True)
-
-    def test_emit_creates_parent_dir(self):
-        """emit_yaml creates /tmp/test-nested/ if it doesn't exist yet."""
+    def test_emit_creates_parent_dir(self, tmp_path):
+        """emit_yaml creates the yaml's missing parent directories."""
         answers = {
             "version": 1, "locale": "C", "timezone": "UTC",
             "hostname": "nested", "package_groups": ["core"],
         }
 
-        nested = "/tmp/forge-test-nested/subdir/install.yaml"
-        try:
-            result = tui.emit_yaml(answers, path=nested)
-            assert result.exists()
-        finally:
-            Path(nested).unlink(missing_ok=True)
-            Path(nested).parent.rmdir()
-            Path(nested).parent.parent.rmdir()
+        nested = tmp_path / "forge-test-nested" / "subdir" / "install.yaml"
+        result = tui.emit_yaml(answers, path=str(nested))
+        assert result.exists()
 
 
 class TestDataStructures:
@@ -105,9 +95,9 @@ class TestDataStructures:
 
 
 class TestAbortCleanup:
-    def test_cleanup_removes_yaml(self):
+    def test_cleanup_removes_yaml(self, tmp_path):
         """_cleanup_on_abort with a yaml_path should remove the file."""
-        tmp = "/tmp/forge-test-cleanup-test.yaml"
+        tmp = str(tmp_path / "forge-test-cleanup-test.yaml")
         Path(tmp).write_text("test content")
         assert Path(tmp).exists()
 
@@ -119,9 +109,10 @@ class TestAbortCleanup:
         rc = tui._cleanup_on_abort(yaml_path=None)
         assert rc == 1
 
-    def test_cleanup_missing_file_does_not_crash(self):
+    def test_cleanup_missing_file_does_not_crash(self, tmp_path):
         """_cleanup_on_abort with a nonexistent file should not raise."""
-        rc = tui._cleanup_on_abort(yaml_path="/tmp/does-not-exist-99999.yaml")
+        rc = tui._cleanup_on_abort(
+            yaml_path=str(tmp_path / "does-not-exist-99999.yaml"))
         assert rc == 1
 
 
