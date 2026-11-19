@@ -1082,6 +1082,132 @@ for scale in TEXT_SCALES:
         self.assertEqual(unequal, {}, "pages whose right margin is not their left")
 
 
+# ---------------------------------------------------------------------------
+# The defaults decided for the Welcomer's first run
+# ---------------------------------------------------------------------------
+
+PACKAGES = REPO / "packages"
+BASE_FILES = PACKAGES / "core" / "intergenos-base-files" / "files"
+DEFAULT_EXTENSIONS = {
+    "blur-my-shell@aunetx": "Blur my Shell",
+    "burn-my-windows@schneegans.github.com": "Burn My Windows",
+    "CoverflowAltTab@palatis.blogspot.com": "Coverflow Alt-Tab",
+    DTD: "Dash to Dock",
+    "appindicatorsupport@rgcjonas.gmail.com": "AppIndicator Support",
+    "bluetooth-quick-connect@bjarosze.gmail.com": "Bluetooth Quick Connect",
+}
+
+
+def _preset_verdict(unit):
+    """What the image's systemd presets do with a unit at install: the verb of
+    the first line that matches it, the preset files read in the order of
+    their names (systemd.preset(5)); None when no line matches."""
+    import fnmatch
+    files = sorted(PACKAGES.glob("**/*.preset"), key=lambda f: f.name)
+    for f in files:
+        for line in f.read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith(("#", ";")):
+                continue
+            verb, _, pattern = line.partition(" ")
+            if fnmatch.fnmatchcase(unit, pattern.strip()):
+                return verb
+    return None
+
+
+def _resolvectl_fixture(name):
+    """A resolver state from test_dns_page.py, as resolvectl prints it, read
+    from that file's own text (it is not imported, so the Welcomer is not
+    loaded here)."""
+    import ast
+    tree = ast.parse((HERE / "test_dns_page.py").read_text())
+    for node in tree.body:
+        if (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and getattr(node.targets[0], "id", None) == name):
+            return json.dumps(ast.literal_eval(node.value.args[0]))
+    raise AssertionError("test_dns_page.py holds no %s" % name)
+
+
+class TheFirstRunDrawsTheDefaultsDecided(unittest.TestCase):
+    """One case per default the Welcomer starts from (decided 2026-11-18),
+    each read from the image's own settings and drawn by its page on a first
+    run."""
+
+    def test_look_intergenos(self):
+        out = _run('''
+OUT["drawn"] = drawn(w.build_appearance_page())
+OUT["gtk_theme"] = IFACE.get_string("gtk-theme")
+''')
+        self.assertEqual(out["gtk_theme"], "InterGenOS")
+        self.assertEqual(out["drawn"], ["InterGenOS"])
+
+    def test_layout_gnome_top_bar_with_the_dock(self):
+        out = _run('''
+OUT["drawn"] = drawn(w.build_layout_page())
+''')
+        self.assertIn(DTD, _image_default_list())
+        self.assertEqual(out["drawn"], [DOCK_ROW])
+
+    def test_extensions_the_six_beside_the_images_own(self):
+        listed = _image_default_list()
+        self.assertEqual(listed[0], NO_OVERVIEW, "the image's list does not start with intergen-no-overview")
+        for uuid in DEFAULT_EXTENSIONS:
+            self.assertIn(uuid, listed)
+        out = _run('''
+page = w.build_extensions_page()
+OUT["on"] = sorted(t for t, r in switches(page).items() if r.get_active())
+''')
+        self.assertEqual(out["on"], sorted(DEFAULT_EXTENSIONS.values()),
+                         "the Extensions page's switches drawn on at a first run")
+
+    def test_enable_services_none(self):
+        units = {"printing": "cups.socket", "discovery": "avahi-daemon.service", "ssh": "sshd.service"}
+        verdicts = {u: _preset_verdict(u) for u in units.values()}
+        self.assertEqual(verdicts, {u: "disable" for u in units.values()},
+                         "the image's presets enable a service the page offers")
+        out = _run('''
+STATES = %r
+self_units = dict(w._SERVICE_UNITS)
+w._service_enabled = lambda unit: STATES[unit] == "enable"
+w._apply_service = lambda key, want_on: w.PrivilegedResult(True, 0)
+page = w.build_services_page()
+OUT["units"] = self_units
+OUT["on"] = sorted(r.get_title() for r in walk(page) if isinstance(r, Adw.SwitchRow) and r.get_active())
+OUT["switches"] = len([r for r in walk(page) if isinstance(r, Adw.SwitchRow)])
+''' % verdicts)
+        self.assertEqual(out["units"], units, "the page reads other units than the presets read here")
+        self.assertGreaterEqual(out["switches"], 3)
+        self.assertEqual(out["on"], [], "a service switch drawn on at a first run")
+
+    def test_finding_websites_use_what_this_network_provides(self):
+        shipped = [f for f in PACKAGES.glob("**/resolved.conf.d/*") if f.is_file()]
+        self.assertNotIn("50-intergen-welcome-dns.conf", [f.name for f in shipped],
+                         "the image ships the Welcomer's own name-server choice")
+        for f in shipped + list(PACKAGES.glob("**/files/etc/systemd/resolved.conf")):
+            self.assertNotRegex(f.read_text(), r"(?m)^\s*DNS\s*=", "%s sets name servers" % f)
+        out = _run('''
+import subprocess
+FIXTURE = %r
+_read = w._resolver_state
+def _first_run_state(run=None, dropin_exists=None):
+    return _read(run=lambda argv, **kw: subprocess.CompletedProcess(argv, 0, stdout=FIXTURE, stderr=""),
+                 dropin_exists=lambda: False)
+w._resolver_state = _first_run_state
+page = w.build_dns_page()
+OUT["chosen"] = [x.get_label() for x in walk(page) if isinstance(x, Gtk.CheckButton) and x.get_active()]
+''' % _resolvectl_fixture("NETWORK_PROVIDED"))
+        self.assertEqual(out["chosen"], ["Use what this network provides"])
+
+    def test_prompt_stock(self):
+        skel = (BASE_FILES / "etc" / "skel" / ".bashrc").read_bytes()
+        out = _run('''
+OUT["drawn"] = drawn(w.build_prompt_page())
+''', bashrc=skel)
+        self.assertEqual(out["drawn"], ["Stock"])
+        self.assertEqual(out["bashrc_after_sha256"], hashlib.sha256(skel).hexdigest(),
+                         "drawing the page changed the first run's .bashrc")
+
+
 class TheOverrideCommentCountsItsList(unittest.TestCase):
 
     def test_the_comment_states_the_number_the_list_holds(self):
