@@ -446,6 +446,9 @@ PREVIEWS = SCRIPT.parent / "previews"
 # coordinates.
 _EXAMPLES = r'''
 from gi.repository import Gdk
+# The Welcomer's own stylesheet, loaded as the application loads it, so the
+# boxes, borders and fonts measured are the ones the person sees.
+w.load_css()
 
 
 def bounds(widget, page):
@@ -464,6 +467,29 @@ def laid_out(page, timeout=10.0):
         if boxes and all(r is not None and r[2] > 0 and r[3] > 0 for r in sizes):
             return
         settle(0.1)
+
+
+def margins(page, timeout=10.0):
+    """The shown page's content against the page: the left edge of its
+    leftmost child and the right edge of its rightmost one, as margins."""
+    content = next(x for x in walk(page) if isinstance(x, Gtk.Label)
+                   and x.has_css_class("page-title")).get_parent()
+    end = time.monotonic() + timeout
+    while time.monotonic() < end and (bounds(content, page) or [0, 0, 0, 0])[2] <= 0:
+        settle(0.1)
+    kids, child = [], content.get_first_child()
+    while child is not None:
+        if child.get_visible():
+            kids.append(bounds(child, page))
+        child = child.get_next_sibling()
+    width = page.get_width()
+    return {"width": width, "left": min(k[0] for k in kids),
+            "right": width - max(k[0] + k[2] for k in kids)}
+
+
+def set_text_scale(scale):
+    Gtk.Settings.get_default().set_property("gtk-xft-dpi", int(96 * 1024 * scale))
+    settle()
 
 
 def examples(page):
@@ -980,6 +1006,59 @@ OUT["drawn"] = drawn(page)
 # ---------------------------------------------------------------------------
 # The override's comment
 # ---------------------------------------------------------------------------
+
+# The text sizes a page is drawn at: the default, the accessibility setting's
+# Large Text, and half again.
+TEXT_SCALES = (1.0, 1.25, 1.5)
+
+
+class ThePromptPageDrawsEachExampleOnOneLine(unittest.TestCase):
+    """The example beside each prompt is the prompt as a terminal draws it:
+    one line, in a card sized to it."""
+
+    def test_each_example_draws_on_one_line_at_each_text_size(self):
+        out = _run(_EXAMPLES + '''
+OUT["scales"] = {}
+for scale in TEXT_SCALES:
+    set_text_scale(scale)
+    page = w.build_prompt_page()
+    show(page, "Prompt at %s" % scale)
+    margins(page)
+    OUT["scales"][str(scale)] = [
+        [x.get_label(), x.get_layout().get_line_count(), x.get_width(),
+         x.get_layout().get_pixel_size()[0]]
+        for x in walk(page)
+        if isinstance(x, Gtk.Label) and x.has_css_class("prompt-example-text")]
+'''.replace("TEXT_SCALES", repr(TEXT_SCALES)), timeout=120)
+        for scale, drawn_examples in out["scales"].items():
+            self.assertEqual(len(drawn_examples), 2, "at %s the page draws %d examples" % (scale, len(drawn_examples)))
+            # The label's own width (margins and border aside) holds its line.
+            for text, lines, width, line_width in drawn_examples:
+                self.assertEqual(lines, 1, "at %s the example %r draws on %d lines" % (scale, text, lines))
+                self.assertGreaterEqual(width, line_width, "at %s the example %r is cut" % (scale, text))
+
+
+class EachChoicePageKeepsItsRightMarginEqualToItsLeft(unittest.TestCase):
+    """Each choice page's content ends as far from the window's right edge as
+    it starts from the left, at each text size: no line or card runs past the
+    margin the page keeps on the left."""
+
+    def test_the_right_margin_equals_the_left_at_each_text_size(self):
+        out = _run(_EXAMPLES + '''
+OUT["pages"] = {}
+for scale in TEXT_SCALES:
+    set_text_scale(scale)
+    for title, build in (("Appearance", w.build_appearance_page), ("Layout", w.build_layout_page),
+                         ("Extensions", w.build_extensions_page), ("Prompt", w.build_prompt_page)):
+        page = build()
+        show(page, "%s at %s" % (title, scale))
+        OUT["pages"]["%s at %s" % (title, scale)] = margins(page)
+'''.replace("TEXT_SCALES", repr(TEXT_SCALES)), timeout=180)
+        self.assertEqual(len(out["pages"]), 4 * len(TEXT_SCALES))
+        unequal = {name: m for name, m in out["pages"].items()
+                   if abs(m["right"] - m["left"]) > 1.0}
+        self.assertEqual(unequal, {}, "pages whose right margin is not their left")
+
 
 class TheOverrideCommentCountsItsList(unittest.TestCase):
 

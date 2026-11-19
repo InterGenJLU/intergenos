@@ -1889,6 +1889,10 @@ def build_prompt_page():
               'anytime by re-running this welcomer or editing ~/.bashrc.'
     )
     subtitle.add_css_class('page-subtitle')
+    # Wider than the page at the window's width: unwrapped, it pushed the
+    # page's right edge, and the cards' with it, past the right margin.
+    subtitle.set_wrap(True)
+    subtitle.set_justify(Gtk.Justification.CENTER)
     box.append(subtitle)
 
     # Two option cards
@@ -1946,10 +1950,10 @@ def build_prompt_page():
         # Right: monospace example
         example_frame = Gtk.Frame()
         example_frame.add_css_class('prompt-example-frame')
+        # The prompt as a terminal draws it, on one line: the card is sized
+        # to it.
         example_label = Gtk.Label(label=opt['example'], xalign=0)
         example_label.add_css_class('prompt-example-text')
-        example_label.set_wrap(True)
-        example_label.set_max_width_chars(24)
         example_label.set_margin_top(10)
         example_label.set_margin_bottom(10)
         example_label.set_margin_start(14)
