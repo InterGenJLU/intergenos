@@ -17,3 +17,5 @@ docs/security/advisories/CVE-2026-53362-ipv6-fraggap.md | 6\.18\.51 | a dated ad
 docs/security/advisories/dirty-frag-fragnesia.md | 6\.18\.51 | a dated advisory: the kernel that first carried the fix stays that kernel
 docs/shim-review-submission.md | On 2026-09-11 the kernel moved to 6\.18\.51.*On \d{4}-\d{2}-\d{2},? the kernel moved to | the dated history of the declared set stays true once it also records the next kernel move
 docs/shim-review-submission.md | moved from 6\.18\.51 on \d{4}-\d{2}-\d{2} | names the dated move away from this kernel, which stays true
+docs/shim-review-submission.md | revised 2026-09-11 for the move to Linux 6\.18\.51 | a dated revision note: the answer was revised on that date for that kernel, which stays true
+docs/shim-review-submission.md | which the 6\.18\.51 recipes carried as a declared patch | the dated history of the declared set: the patch the 6.18.51 recipes declared stays a fact of that kernel
