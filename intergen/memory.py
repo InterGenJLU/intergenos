@@ -363,9 +363,10 @@ class _ForgetDeclined(str):
     every reader of the verdict reads a decline and nothing is forgotten. It
     also carries what the request named, so the reply can say what was not
     done: ``subjects``, the things it named to forget, and ``beside``, the rest
-    of the request beside the forget ("" when there is none): what stood in
-    front of it, as the parser reads it, or the clauses the route read behind
-    it from the decomposer's split.
+    of the request beside the forget ("" when there is none): the clause in
+    front of it and the request behind a sentence's end inside its subject, as
+    the parser reads them, or the clauses the route read behind it from the
+    decomposer's split.
     """
 
     subjects: tuple
@@ -533,14 +534,72 @@ def _closing_removed(text: str) -> str:
             return text[:end]
 
 
+# A sentence's end inside a captured subject: a full stop, a question mark, an
+# exclamation mark or an ellipsis, then a space and more words.
+#
+# WHY THIS EXISTS. A pattern's capture runs to the end of the message, so
+# "forget my car. what's my ip" captured "my car. what's my ip" as ONE subject:
+# the verdict said the request was the forget alone, so the hold for a forget
+# joined to a request could not see the second request; an entry above the
+# memory entry answered it with the forget dropped, or the memory entry answered
+# that no memory matched "my car. what's my ip" while the car stayed stored. The
+# reset phrase's subject was read the same way ("clear all my facts about my
+# car. what's my ip"). A subject ends at a sentence's end, and the words behind
+# it are a second request: the request is more than the forget, and the verdict
+# is the declined one, naming the subject in front of the end and the request
+# behind it.
+#
+# NEVER A TRUNCATED SUBJECT. A full stop also ends a title ("dr. smith"), an
+# initial ("j. smith") and dotted letters ("9 a.m. meeting"), where cutting the
+# subject would forget part of what it names. A single full stop behind one of
+# those ends no sentence. Any other is read as a sentence's end, and a subject
+# read as cut there is DECLINED, never forgotten in part: a full stop read wrong
+# costs the person a reply asking for the forget on its own, never a fact. A
+# full stop inside a word (an address, a version, a decimal) has no space behind
+# it and is no sentence's end.
+_SENTENCE_END_MARKS = ".?!\u2026"
+_TITLE_WORDS = frozenset("mr mrs ms mx dr prof rev fr sr jr st".split())
+_DOTTED_LETTERS_RE = re.compile(r"(?:[^\W\d_]\.)+[^\W\d_]")
+
+
 def _named_subject(text: str) -> str | None:
     """The subject a pattern captured, without the request's closing marks and
-    courtesy; None when what is left names nothing."""
+    courtesy; None when what is left names nothing.
+
+    A capture that runs on past a sentence's end is more than the forget: the
+    answer is then the declined verdict, naming the subject in front of the end
+    (nothing when it names nothing) and, beside it, the request behind the end.
+    The end is found in one pass of plain string tests, as in _closing_removed."""
     subject = _closing_removed(text.strip())
     # The sentinels are answers, not subjects: "forget __ALL__" captured the
     # reset's own sentinel, and every stored fact was cleared.
     if subject in ("__ALL__", _FORGET_DECLINED):
         return None
+    i, n = 0, len(subject)
+    while i < n:
+        if subject[i] not in _SENTENCE_END_MARKS:
+            i += 1
+            continue
+        start = i
+        while i < n and subject[i] in _SENTENCE_END_MARKS:
+            i += 1
+        behind = i
+        while behind < n and subject[behind].isspace():
+            behind += 1
+        if behind == i or behind == n or not _WORD_CHAR_RE.match(subject[behind]):
+            continue
+        if subject[start:i] == ".":
+            w = start
+            while w and not subject[w - 1].isspace():
+                w -= 1
+            word = subject[w:start].lstrip("(\"'\u201c\u2018")
+            if ((len(word) == 1 and word.isalpha()) or word.lower() in _TITLE_WORDS
+                    or _DOTTED_LETTERS_RE.fullmatch(word)):
+                continue
+        head = _closing_removed(subject[:start].strip())
+        names = head not in ("__ALL__", _FORGET_DECLINED) and not all(
+            word in _NAMES_NOTHING for word in re.findall(r"\w+", head.lower()))
+        return _ForgetDeclined((head,) if names else (), subject[behind:])
     if all(word in _NAMES_NOTHING for word in re.findall(r"\w+", subject.lower())):
         return None
     return subject
@@ -1480,10 +1539,11 @@ class MemoryManager:
         And the request is read as a whole, not as the part a pattern matched:
         "don't remember X" counts only as an imperative; the reset clears every
         fact only when the whole request is the reset; a subject ends where the
-        request's closing marks and courtesy begin. A request that carries the
-        reset phrase and is more than the reset, or whose subject names nothing,
-        is answered with ``_FORGET_DECLINED``: nothing is forgotten, and the
-        reply says so.
+        request's closing marks and courtesy begin, and at a sentence's end with
+        more words behind it, where the request is more than the forget. A
+        request that carries the reset phrase and is more than the reset, or
+        whose subject names nothing, is answered with ``_FORGET_DECLINED``:
+        nothing is forgotten, and the reply says so.
         """
         if MemoryManager.is_remember_request(message):
             return None
@@ -1581,6 +1641,15 @@ class MemoryManager:
                 subject = _named_subject(match.group(1))
                 if subject is None:
                     return _ForgetDeclined((), beside) if beside else _FORGET_DECLINED
+                # A subject that ran past a sentence's end comes back declined,
+                # the request behind the end beside it (_named_subject): the
+                # clause in front of the forget is named beside it too, and so
+                # is each subject joined in front of the end.
+                if isinstance(subject, _ForgetDeclined):
+                    named = [part.strip() for head in subject.subjects
+                             for part in _SUBJECT_JOINER_RE.split(head) if part.strip()]
+                    return _ForgetDeclined(named, "; ".join(
+                        clause for clause in (beside, subject.beside) if clause))
                 subjects = [part.strip() for part in _SUBJECT_JOINER_RE.split(subject)
                             if part.strip()]
                 if beside or len(subjects) > 1:

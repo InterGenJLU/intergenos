@@ -18,9 +18,6 @@ What these cases hold, at both floors, with a store of the case's own holding tw
 * each forget asked on its own is done (the control: the instrument sees a forget happen);
 * with no store, such a request is held whole: no entry above the memory entry answers it;
 * the hold's act forgets nothing, whatever the request it is handed reads as.
-
-Not held here: a named forget first and the request after a full stop ("forget my car. what's my ip"), where the parser
-reads one subject across the full stop ("my car. what's my ip") and so says the request is the forget alone.
 """
 from __future__ import annotations
 
@@ -41,11 +38,10 @@ ABOVE_THE_MEMORY_ENTRY = ("ip_answer", "identity", "direct_answer", "explain", "
 
 def _wordings():
     for request in REQUESTS:
-        for forget, key in FORGETS:
+        for forget, _key in FORGETS:
             for join in JOINS:
                 yield f"{request}{join}{forget}"
-                if not (join == ". " and key is not None):   # the parser's own subject reading: see the docstring
-                    yield f"{forget}{join}{request}"
+                yield f"{forget}{join}{request}"
 
 
 WORDINGS = tuple(_wordings())
@@ -75,7 +71,7 @@ def test_every_wording_held_here_asks_the_parser_for_more_than_the_forget():
     for text in WORDINGS:
         verdict = MemoryManager.is_forget_request(text)
         assert verdict == _FORGET_DECLINED, (text, verdict)
-    assert len(WORDINGS) == 154
+    assert len(WORDINGS) == 168
 
 
 @pytest.mark.parametrize("text", WORDINGS)
@@ -85,6 +81,7 @@ def test_a_forget_joined_to_a_request_is_answered_by_the_declined_reply_and_noth
     result = h.router.route(text, decide_only=True)
     assert result.source == "memory", (text, result.source, result.text)
     verdict = MemoryManager.is_forget_request(text)
+    assert verdict == _FORGET_DECLINED, (text, verdict)   # the reply below is read from the verdict: it must decline
     module = h.router_module
     split = module.analyze_query(module.read_request_frame(text).text, h.router._hardware_tier).needs_decomposition
     # The memory slot's reply to the parser's own verdict, which names what the request asked for; the split form
