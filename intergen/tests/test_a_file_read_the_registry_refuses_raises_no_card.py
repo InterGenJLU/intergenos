@@ -26,6 +26,11 @@ with the real read_file tool; the assistant's /tmp is private as under the
 daemon's unit (tool_process.private_tmp_directories); the install's owning
 home is a scratch directory holding a stand-in token, so no real secret is
 named or read; every card is answered Deny, so no file is read.
+
+THE TALLY. The page's own check before its card is not a call: a /file read
+approved once is counted once in the usage tally, by the dispatch that
+follows the approval. That case approves its one card and reads a scratch
+file of its own.
 """
 
 from __future__ import annotations
@@ -157,6 +162,46 @@ class AFileReadTheRegistryRefusesRaisesNoCard(unittest.TestCase):
         cards = [frame["card"] for frame in ws.of_type("gate_prompt")]
         self.assertEqual(len(cards), 1, cards)
         self.assertEqual(cards[0]["what"], "Read the file /srv/notes.txt.")
+
+
+class _ApprovingSocket(_DenyingSocket):
+    """Records every frame and answers a review card with Allow once."""
+
+    async def send_json(self, payload: dict) -> None:
+        self.sent.append(payload)
+        if payload.get("type") == "gate_prompt":
+            self.ctx.open_gates[payload["tool_call_id"]].set_result("allow")
+
+
+class AFileReadApprovedOnceIsCountedOnce(unittest.TestCase):
+
+    def test_a_read_approved_once_counts_read_file_once(self):
+        registry = _registry()
+        server = WebServer(router=mock.MagicMock(), llm=None, tools=registry,
+                           governance=None)
+        server._sessions = mock.MagicMock()
+        ws = _ApprovingSocket()
+        ctx = ConnectionContext(client_id="case", source_interface="web", ws=ws)
+        ws.ctx = ctx
+        with tempfile.TemporaryDirectory(prefix="file-read-") as scratch:
+            path = Path(scratch) / "notes.txt"
+            path.write_text("a note of the case\n", encoding="utf-8")
+
+            async def run() -> None:
+                await server._handle_slash_command(
+                    ctx, {"command": "/file", "path": str(path)})
+                for task in list(ctx.tool_tasks):
+                    await asyncio.wait_for(task, timeout=30)
+
+            # No directory is the assistant's private one here, so the read
+            # of the scratch file is not refused wherever the case runs.
+            with mock.patch.object(tool_process, "private_tmp_directories",
+                                   return_value=()):
+                asyncio.run(run())
+        self.assertEqual(len(ws.of_type("gate_prompt")), 1, ws.sent)
+        done = ws.of_type("tool_executed")
+        self.assertTrue(len(done) == 1 and done[0]["success"], ws.sent)
+        self.assertEqual(registry.get_tool_call_counts(), {"read_file": 1})
 
 
 if __name__ == "__main__":
