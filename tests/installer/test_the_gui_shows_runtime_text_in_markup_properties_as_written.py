@@ -24,7 +24,9 @@ call, or an f-string each of whose values is one - or a value RECORDED below
 with the reason its text holds neither character, or holds them as intended
 markup. A row whose widget is set plain by set_use_markup(False), a direct
 statement of the function that builds it, shows its text as written and is
-recorded as plain (PLAIN_ROWS). A new runtime value fails the case until it is
+recorded as plain (PLAIN_ROWS). A widget built with a use_markup keyword other than
+False and bound to a name parses markup in every later setter on that name, as
+set_use_markup(True) makes it. A new runtime value fails the case until it is
 escaped or recorded, a record no census row uses fails it, a recorded source
 that holds either character fails it, and so does a markup property, or the
 use-markup switch itself, written in a form the census does not read.
@@ -174,6 +176,24 @@ def _bound_names(node):
     return [ast.unparse(target) for target in targets]
 
 
+def _markup_ctor_names(node):
+    """The names a node binds to a widget constructor whose use_markup keyword is anything but False (an assignment,
+    an annotated assignment or a walrus): every later setter on such a name parses markup, as set_use_markup(True)
+    makes it."""
+    if isinstance(node, ast.Assign):
+        targets, value = node.targets, node.value
+    elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)):
+        targets, value = [node.target], node.value
+    else:
+        return set()
+    if not (isinstance(value, ast.Call) and _ctor_kind(value)):
+        return set()
+    use = [k.value for k in value.keywords if k.arg == "use_markup"]
+    if not use or (isinstance(use[0], ast.Constant) and use[0].value is False):
+        return set()
+    return {ast.unparse(target) for target in targets}
+
+
 def _plain_setter_calls(module):
     """The setter calls on a widget set plain by set_use_markup(False), when that call is a direct statement of the
     function's body and the function binds the widget's name at most once (nested functions are not followed)."""
@@ -215,6 +235,7 @@ def census(with_nodes=False):
             if (isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "set_use_markup" and node.args
                     and not (isinstance(node.args[0], ast.Constant) and node.args[0].value is False)):
                 markup_on.add(ast.unparse(node.func.value))
+            markup_on |= _markup_ctor_names(node)
         plain_calls = _plain_setter_calls(module)
 
         def add(line, widget, prop, form, value):
