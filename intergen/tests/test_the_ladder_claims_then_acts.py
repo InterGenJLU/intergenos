@@ -97,6 +97,7 @@ import types
 import pytest
 
 from intergen import router as router_mod
+from intergen import trace as trace_mod
 from intergen.interfaces.semantic import MatchResult
 from intergen.interfaces.types import RouteResult
 from intergen.router import Claim, ConversationRouter
@@ -3183,7 +3184,8 @@ READINGS_THROUGH_ANOTHER_OBJECT = frozenset({
     ("self._IS_IT_ON_RE", "match"), ("self._STATUS_CHECK_RE", "match"),     # the class's compiled patterns
     ("self._STATUS_IS_RE", "match"), ("self._STATUS_OF_RE", "match"),
     ("self._howto", "retrieve"),                                            # the how-to corpus: a search
-    ("self._semantic", "_match_keywords"), ("self._semantic", "_normalize_input"),
+    ("self._semantic", "_match_embeddings"), ("self._semantic", "_match_keywords"),
+    ("self._semantic", "_normalize_input"),
     ("self._semantic", "set_aside_urgency_and_tone"),                       # the matcher: text in, a value out
     ("self._state_cache", "lookup_for_query"),                              # the state cache: a dictionary's get
     ("self", "_read_service_unit"),         # the service tool's reader, bound to the class: it asks the machine's
@@ -4065,6 +4067,304 @@ def test_the_claim_does_not_ask_the_argument_builder_and_the_dispatch_asks_it_on
 def test_the_keyword_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
     steps = router_mod.LADDER_STEPS
     at = steps.index("_claim_keyword")
-    assert steps[at - 2:at + 2] == ("_claim_memory", "_claim_system_noun_teach", "_claim_keyword", "_ladder_semantic")
+    assert steps[at - 2:at + 2] == ("_claim_memory", "_claim_system_noun_teach", "_claim_keyword", "_claim_semantic")
     assert not hasattr(ConversationRouter, "_ladder_keyword")
     assert router_mod.LADDER_ACTS.count("keyword_route") == 1
+
+
+# --------------------------------------------------------------------------------------------- the semantic entry
+
+SEMANTIC = "semantic"
+SEMANTIC_REJECTED = ("trail", (SEMANTIC, "rejected"))
+SEMANTIC_DECLINED = ("path_stage", (SEMANTIC, "declined"), None)
+NO_INTENT_CLEARED = "no intent cleared its own threshold"
+DID_NOT_ANSWER = "the matched intent did not answer"
+AN_INTENT = ("stand_in", "run_command", 0.7266, 0.61)               # the intent, its tool, its score, the runner-up's
+ITS_GAP = 0.1166                                                    # rounded: the two scores differ by a longer float
+NO_INTENT = (None, None, 0.0, 0.0)
+
+
+def _a_match(intent, tool, score, runner_up) -> MatchResult:
+    return MatchResult(intent_id=intent, score=score, layer="embedding", tool_name=tool,
+                       runner_up_score=runner_up, top_score=score or 0.0)
+
+
+def _the_spans(intent, score, runner_up, gap) -> list:
+    return [("span", ("semantic_score", score)), ("span", ("semantic_intent_id", intent)),
+            ("span", ("semantic_runner_up", runner_up)), ("span", ("semantic_gap", gap))]
+
+
+def _the_semantic_note(notes: list) -> tuple:
+    (word, fields), = [(note[1], note[2]) for note in notes if note[0] == SEMANTIC]
+    return word, fields
+
+
+def _the_semantic_entry_spied(h, monkeypatch, written: list, asked: list, handed: list, returned: list, *answers,
+                              route=None, leaves=None) -> None:
+    """What the semantic entry reads and calls, as a case sees it. The embedding matcher is stood in (the harness
+    gives it no embedder): each asking goes onto `asked` (how many writes stood, the text, the turn's semantic
+    score) and takes the next of `answers`, the last one again once they run out. Every attribute set on a span goes
+    onto `written`, and so does the turn's record. The semantic route as the entry's act calls it goes onto `handed`
+    where it is entered (how many writes stood, the request, the turn's semantic score) and onto `returned` where it
+    returns (how many writes stood, that score). With `route`, a stand-in that returns it, having left the turn's
+    score at `leaves` where one is given, as the route's own asking of the matcher leaves it."""
+    router = h.router
+    real, real_record = router._try_semantic_match, router._record
+
+    def match(text):
+        asked.append((len(written), text, router._last_semantic_score))
+        return answers[min(len(asked), len(answers)) - 1]
+
+    def the_route(text):
+        handed.append((len(written), text, router._last_semantic_score))
+        result = real(text) if route is None else route
+        if route is not None and leaves is not None:
+            router._last_semantic_score = leaves
+        returned.append((len(written), router._last_semantic_score))
+        return result
+
+    monkeypatch.setattr(router._semantic, "_match_embeddings", match)
+    monkeypatch.setattr(router, "_try_semantic_match", the_route)
+    monkeypatch.setattr(router, "_record", lambda result, t0, source: (
+        written.append(("record", (source,))), real_record(result, t0, source))[1])
+    for kind in (trace_mod.Span, trace_mod._NoopSpan):
+        monkeypatch.setattr(kind, "set_attribute", lambda self, name, value, _real=kind.set_attribute: (
+            written.append(("span", (name, value))), _real(self, name, value))[1])
+
+
+@pytest.mark.parametrize("said, text, answer, reason", [
+    ((), NO_RULES_REQUEST, NO_INTENT, NO_INTENT_CLEARED),
+    ((), NO_RULES_REQUEST, (None, None, None, 0.0), NO_INTENT_CLEARED),
+    ((), A_TEACHING_QUESTION, AN_INTENT, "a teaching question about a system noun (system_noun_teach)"),
+    ((), HELD_WHOLE, AN_INTENT, "held whole for the model (route_compound_whole)"),
+    ((GREETING,), TELL_ME_MORE, AN_INTENT, "the message carries an earlier subject"),
+], ids=["no intent", "no intent and no score", "a teaching question", "held whole", "an earlier subject"])
+def test_a_request_the_semantic_route_is_not_asked_is_skipped_and_the_walk_commits_the_turns_score(
+        h, monkeypatch, said, text, answer, reason):
+    """The matcher is asked once, as a reading. The claim names the four attributes of the root span, the
+    path-stage note with what the matcher answered, the route trail's note AFTER it and the turn's semantic score;
+    the walk writes them in that order and commits the score above the entry below."""
+    intent, _tool, score, runner_up = answer
+    score = 0.0 if score is None else score
+    gap = round(score - runner_up, 6)
+    written, claims, after, asked, handed, returned, notes = [], [], [], [], [], [], []
+    _said_before(h, *said)
+    _the_walk_at(h, monkeypatch, "_claim_semantic", written, claims, after)
+    _the_semantic_entry_spied(h, monkeypatch, written, asked, handed, returned, _a_match(*answer))
+    _path_notes(monkeypatch, notes)
+    h.router.route(text, decide_only=True)
+    claim, again, nothing_written, stood = claims[0]
+    reached, turn_notes, _turn = after[0]
+    assert nothing_written and handed == [], "the entry wrote while it claimed, or the route was asked"
+    (first_at, first_text, noted), (again_at, again_text, noted_again) = asked
+    assert (first_at, first_text) == (again_at, again_text) == (stood, text), asked    # once for each claim
+    assert noted == noted_again and noted != score, asked               # the claim set nothing of the turn's
+    assert (claim.stage, claim.outcome, claim.answerer, claim.intent, claim.tool, claim.act, claim.gates) == (
+        SEMANTIC, "none", None, None, None, None, ()), claim
+    read = (("intent_id", intent), ("score", score), ("runner_up", runner_up), ("gap", gap))
+    assert (claim.why[0], claim.why[2]) == ("skipped", read + (("reason", reason),)), claim.why
+    assert _timeless(again) == _timeless(claim)
+    spans = _the_spans(intent, score, runner_up, gap)
+    assert claim.notes == tuple(span + ((),) for span in spans), claim.notes
+    rejected = (("score", score), ("gap", gap), ("intent_id", intent))
+    assert claim.after_why == (SEMANTIC_REJECTED + (rejected,),), claim.after_why
+    assert claim.declining == (("note:_last_semantic_score", score),), claim.declining
+    own = [w for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
+    assert own == spans + [("path_stage", (SEMANTIC, "skipped"), None), SEMANTIC_REJECTED + (dict(rejected),)], own
+    assert turn_notes.get("_last_semantic_score") == score              # committed above the entry below
+    word, fields = _the_semantic_note(notes)
+    assert word == "skipped" and fields[:-1] == list(claim.why[2]) and fields[-1][0] == "dur_ms", fields
+
+
+def test_a_request_an_intent_names_is_claimed_conditionally_and_the_act_runs_the_semantic_route(h, monkeypatch):
+    """The claim names the intent the matcher read, its tool and the gates the dispatch passes, and carries the root
+    span's four attributes: the walk writes those, and nothing else, before the act. The act sets the turn's
+    semantic score as the claim read it, hands the request to the semantic route, notes the stage matched with what
+    the claim read and the call the answer carries, and records the turn."""
+    router = h.router
+    intent, tool, score, runner_up = AN_INTENT
+    written, claims, after, asked, handed, returned, notes = [], [], [], [], [], [], []
+    call = types.SimpleNamespace(name=tool, arguments={"command": "df -h"})
+    answer = RouteResult(text="about a third of it is free", source=SEMANTIC, handled=True, tool_calls=[call])
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_semantic", written, claims, after)
+    _the_semantic_entry_spied(h, monkeypatch, written, asked, handed, returned, _a_match(*AN_INTENT), route=answer)
+    _path_notes(monkeypatch, notes)
+    result = router.route(NO_RULES_REQUEST, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written and after == [], "the entry wrote while it claimed, or the walk went on"
+    assert (claim.stage, claim.outcome, claim.answerer, claim.intent, claim.tool, claim.gates) == (
+        SEMANTIC, "conditional", "tool", intent, tool, router_mod.LADDER_GATES), claim
+    assert (claim.act[0], claim.act[2:], claim.arguments, claim.decline, claim.declining, claim.why) == (
+        "semantic_route", (score, runner_up), None, None, (), ()), claim
+    assert _timeless(again) == _timeless(claim)
+    spans = _the_spans(intent, score, runner_up, ITS_GAP)
+    assert claim.notes == tuple(span + ((),) for span in spans) and claim.after_why == (), claim
+    (at_the_act, text, noted), = handed
+    assert written[stood:at_the_act] == spans, written[stood:at_the_act]    # the claim's notes, written by the walk
+    assert (text, noted) == (NO_RULES_REQUEST, score)                   # the act set the score, then asked the route
+    assert result is answer
+    ending = [w[:2] for w in written[returned[0][0]:] if w[:2] != LADDER_ENTRY]
+    assert ending[:2] == [("path_stage", (SEMANTIC, "matched")), ("record", (SEMANTIC,))], ending
+    word, fields = _the_semantic_note(notes)
+    assert word == "matched" and fields[:5] == [
+        ("intent_id", intent), ("score", score), ("runner_up", runner_up), ("gap", ITS_GAP),
+        ("tool_calls", [{"tool": tool, "arguments": {"command": "df -h"}}])], fields
+
+
+@pytest.mark.parametrize("answer, more", [
+    ({"decline_reason": "dispatch_failed",
+      "tool_calls": [types.SimpleNamespace(name="run_command", arguments={"command": "true"})]},
+     [("tool_calls", [{"tool": "run_command", "arguments": {"command": "true"}}]),
+      ("decline_reason", "dispatch_failed"), ("reason", "the tool ran and failed with no output")]),
+    ({}, [("reason", DID_NOT_ANSWER)]),
+], ids=["a run that failed", "nothing said"])
+def test_a_semantic_run_that_did_not_answer_is_noted_declined_and_the_trail_reads_the_score_the_route_left(
+        h, monkeypatch, answer, more):
+    """Constructed: the route is made to return a run that did not answer, having left the turn's semantic score at
+    another value, as its own asking of the matcher leaves it. The act notes the stage declined with what the claim
+    read, the call the run carries and what its reason means; the route trail's note follows, with the score the
+    route left, the gap from the claim's runner-up and the claim's intent; and the ladder resumes."""
+    intent, _tool, score, runner_up = AN_INTENT
+    written, claims, after, asked, handed, returned, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_semantic", written, claims, after)
+    _the_semantic_entry_spied(h, monkeypatch, written, asked, handed, returned, _a_match(*AN_INTENT),
+                              route=RouteResult(handled=False, **answer), leaves=0.25)
+    _path_notes(monkeypatch, notes)
+    h.router.route(NO_RULES_REQUEST, decide_only=True)
+    assert claims[0][0].outcome == "conditional" and len(handed) == 1, claims[0][0]
+    reached, turn_notes, _turn = after[0]
+    ending = [w for w in written[returned[0][0]:reached] if w[:2] != LADDER_ENTRY]
+    assert ending == [SEMANTIC_DECLINED, SEMANTIC_REJECTED + (
+        {"score": 0.25, "gap": round(0.25 - runner_up, 6), "intent_id": intent},)], ending
+    word, fields = _the_semantic_note(notes)
+    assert (word, fields[:4 + len(more)]) == ("declined", [
+        ("intent_id", intent), ("score", score), ("runner_up", runner_up), ("gap", ITS_GAP)] + more), fields
+    assert turn_notes.get("_last_semantic_score") == 0.25               # what the route left, for the entries below
+
+
+def test_a_semantic_intent_that_names_no_tool_is_claimed_as_a_decline_and_the_route_asks_again(
+        h, monkeypatch):
+    """Constructed: the matcher names an intent and no tool. The claim names no tool, no gate and the decline. The
+    act runs the route, which asks the matcher again, dispatches nothing and answers nothing: the stage is noted
+    declined, the route trail's note follows and the ladder resumes. The matcher was asked once for each asking of
+    the claim and once under the act, where the turn's score already stood."""
+    router = h.router
+    written, claims, after, asked, handed, returned, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_semantic", written, claims, after)
+    _the_semantic_entry_spied(h, monkeypatch, written, asked, handed, returned,
+                              _a_match("stand_in", None, 0.88, 0.3))
+    _path_notes(monkeypatch, notes)
+    router.route(NO_RULES_REQUEST, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written and _timeless(again) == _timeless(claim)
+    assert (claim.outcome, claim.answerer, claim.intent, claim.tool, claim.arguments, claim.gates, claim.decline) == (
+        "conditional", "decline", "stand_in", None, None, (), "intent_without_tool"), claim
+    (at_the_act, _text, noted), = handed
+    spans = _the_spans("stand_in", 0.88, 0.3, 0.58)
+    assert claim.notes == tuple(span + ((),) for span in spans), claim.notes
+    assert written[stood:at_the_act] == spans, written[stood:at_the_act]    # the claim's notes, written by the walk
+    assert [(at, text) for at, text, _noted in asked] == [
+        (stood, NO_RULES_REQUEST), (stood, NO_RULES_REQUEST), (at_the_act, NO_RULES_REQUEST)], asked
+    assert asked[0][2] == asked[1][2] != 0.88 and (noted, asked[2][2]) == (0.88, 0.88), (asked, handed)
+    assert h.calls == []
+    reached, _turn_notes, _turn = after[0]
+    ending = [w for w in written[returned[0][0]:reached] if w[:2] != LADDER_ENTRY]
+    assert ending == [SEMANTIC_DECLINED,
+                      SEMANTIC_REJECTED + ({"score": 0.88, "gap": 0.58, "intent_id": "stand_in"},)], ending
+    word, fields = _the_semantic_note(notes)
+    assert (word, fields[:5]) == ("declined", [("intent_id", "stand_in"), ("score", 0.88), ("runner_up", 0.3),
+                                              ("gap", 0.58), ("reason", DID_NOT_ANSWER)]), fields
+
+
+def test_the_semantic_act_notes_what_the_claim_read_where_the_routes_own_asking_differs(h, monkeypatch):
+    """Constructed: the matcher names an intent where the entry asks it and none where the route asks it again. The
+    route answers nothing and leaves the turn's score at its own asking's. The declined note holds what the claim
+    read; the route trail's note holds the score the route left, the gap from the claim's runner-up and the claim's
+    intent: the entry's shape before it was separated, kept."""
+    intent, tool, score, runner_up = AN_INTENT
+    written, claims, after, asked, handed, returned, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_semantic", written, claims, after)
+    _the_semantic_entry_spied(h, monkeypatch, written, asked, handed, returned,
+                              _a_match(*AN_INTENT), _a_match(*AN_INTENT), _a_match(*NO_INTENT))
+    _path_notes(monkeypatch, notes)
+    h.router.route(NO_RULES_REQUEST, decide_only=True)
+    (claim, _again, _nothing_written, _stood), = claims
+    assert (claim.outcome, claim.intent, claim.tool, len(asked)) == ("conditional", intent, tool, 3), (claim, asked)
+    assert h.calls == [] and returned[0][1] == 0.0, (h.calls, returned)
+    reached, turn_notes, _turn = after[0]
+    ending = [w for w in written[returned[0][0]:reached] if w[:2] != LADDER_ENTRY]
+    assert ending == [SEMANTIC_DECLINED, SEMANTIC_REJECTED + (
+        {"score": 0.0, "gap": round(0.0 - runner_up, 6), "intent_id": intent},)], ending
+    word, fields = _the_semantic_note(notes)
+    assert (word, fields[:5]) == ("declined", [("intent_id", intent), ("score", score), ("runner_up", runner_up),
+                                              ("gap", ITS_GAP), ("reason", DID_NOT_ANSWER)]), fields
+    assert turn_notes.get("_last_semantic_score") == 0.0
+
+
+def test_a_dispatch_the_semantic_route_makes_answers_the_turn_from_the_tool_the_claim_named(h, monkeypatch):
+    """The route itself, not stood in: the matcher names the read_file intent's tool for a request no keyword rule
+    claims. The claim names that tool and the gates; under the act the route asks the matcher again, the dispatch is
+    made once, with the tool the claim named, and its result answers the turn."""
+    router = h.router
+    written, claims, after, asked, handed, returned = [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_semantic", written, claims, after)
+    _the_semantic_entry_spied(h, monkeypatch, written, asked, handed, returned,
+                              _a_match("stand_in", "read_file", 0.9, 0.2))
+    result = router.route(NO_RULES_REQUEST, decide_only=True)
+    (claim, _again, nothing_written, stood), = claims
+    assert nothing_written and after == [], "the entry wrote while it claimed, or the walk went on"
+    assert (claim.outcome, claim.answerer, claim.tool, claim.gates, claim.arguments) == (
+        "conditional", "tool", "read_file", router_mod.LADDER_GATES, None), claim
+    assert len(asked) == 3 and len(handed) == 1 and asked[2][0] == handed[0][0], (asked, handed)
+    assert [tool for tool, _arguments in h.calls] == ["read_file"], h.calls
+    assert [call.name for call in result.tool_calls] == ["read_file"] and result.handled, result
+    assert result.source == SEMANTIC
+    ending = [w[:2] for w in written[returned[0][0]:] if w[:2] != LADDER_ENTRY]
+    assert ending[:2] == [("path_stage", (SEMANTIC, "matched")), ("record", (SEMANTIC,))], ending
+
+
+def test_where_a_gate_refuses_the_semantic_dispatch_the_act_notes_the_run_declined_and_the_ladder_resumes(
+        h, monkeypatch):
+    """The route itself, not stood in. The turn's own words forbid running tools and no entry above holds the
+    request whole; the matcher names a tool for it. The claim names that tool and the gates. The gate is asked where
+    the dispatch is made, under the act: it refuses, nothing is dispatched, the stage is noted declined with what
+    that refusal means, the route trail's note follows and the ladder resumes."""
+    router = h.router
+    asked_for = "tell me a joke but do not run any commands"
+    written, claims, after, asked, handed, returned, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_semantic", written, claims, after)
+    _the_semantic_entry_spied(h, monkeypatch, written, asked, handed, returned,
+                              _a_match("stand_in", "run_command", 0.9, 0.2))
+    _path_notes(monkeypatch, notes)
+    router.route(asked_for, decide_only=True)
+    (claim, _again, nothing_written, _stood), = claims
+    assert nothing_written and (claim.outcome, claim.answerer, claim.tool, claim.gates) == (
+        "conditional", "tool", "run_command", router_mod.LADDER_GATES), claim
+    assert h.calls == [] and len(handed) == 1 and len(asked) == 3, (h.calls, handed, asked)
+    reached, _turn_notes, _turn = after[0]
+    refused = {"tool": "run_command", "reason": "turn_text_forbids_tools"}
+    under_the_act = [w for w in written[handed[0][0]:reached] if w[:2] != LADDER_ENTRY]
+    assert under_the_act == [
+        ("trail", ("dispatch", "rejected"), refused),
+        ("emit", ("decision", "dispatch_declined"),
+         {"path": "code_owned_intent", "sub_query": asked_for, **refused}),
+        SEMANTIC_DECLINED,
+        SEMANTIC_REJECTED + ({"score": 0.9, "gap": 0.7, "intent_id": "stand_in"},)], under_the_act
+    word, fields = _the_semantic_note(notes)
+    assert (word, fields[:5]) == ("declined", [
+        ("intent_id", "stand_in"), ("score", 0.9), ("runner_up", 0.2), ("gap", 0.7),
+        ("reason", "the turn's own text forbids running tools")]), fields
+
+
+def test_the_semantic_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
+    steps = router_mod.LADDER_STEPS
+    at = steps.index("_claim_semantic")
+    assert steps[at - 1:at + 2] == ("_claim_keyword", "_claim_semantic", "_ladder_system_map")
+    assert not hasattr(ConversationRouter, "_ladder_semantic")
+    assert router_mod.LADDER_ACTS.count("semantic_route") == 1

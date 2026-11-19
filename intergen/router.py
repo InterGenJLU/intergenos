@@ -5345,7 +5345,7 @@ LADDER_STEPS = (
     "_claim_current_data_offer", "_claim_explicit_web_search",
     "_claim_explain", "_claim_ip", "_claim_decomposed",
     "_claim_state_cache", "_claim_identity", "_claim_memory",
-    "_claim_system_noun_teach", "_claim_keyword", "_ladder_semantic",
+    "_claim_system_noun_teach", "_claim_keyword", "_claim_semantic",
     "_ladder_system_map", "_ladder_destructive_decline",
     "_ladder_state_question_guard", "_ladder_file_lifecycle",
     "_ladder_llm_tools", "_ladder_llm_freeform",
@@ -5363,6 +5363,7 @@ LADDER_ACTS = (
     "typed_command_re_entry", "follow_up_re_entry", "follow_up_question",
     "ip_answer", "memory_operation", "how_to_answer", "model_explanation",
     "assistant_template_answer", "clause_re_entry", "keyword_route",
+    "semantic_route",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -8218,23 +8219,36 @@ class ConversationRouter(RouterInterface):
                         result, "no keyword rule answered"))
         return None
 
-    def _ladder_semantic(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's semantic stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_semantic(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's semantic entry: a request the embedding matcher names
+        an intent for is this entry's. The matcher is asked here as a reading:
+        it stores nothing, and what it answers is the entry's score, its
+        runner-up and the gap between them, which the root span carries on
+        every path. A request no intent clears its own threshold for, one that
+        carries an earlier subject, one held whole for the model and a
+        teaching question about a system noun are not asked of the semantic
+        route: the entry is skipped, the route trail's note follows its
+        path-stage note and the walk commits the turn's semantic score.
+        Otherwise the claim names the intent, its tool and the gates the
+        dispatch passes; its act runs the semantic route, which asks the
+        matcher again and may answer nothing (a dispatch a gate refuses, a run
+        that fails, an intent that names no tool), so the claim is conditional
+        and the ladder then resumes at the next entry. The claim reads the
+        turn and writes nothing."""
         # P2: Semantic embedding match
         _s = time.monotonic()
-        p2_match = self._semantic._match_embeddings(turn.user_input)
-        self._last_semantic_score = p2_match.score if p2_match.score is not None else 0.0
-        turn.span.set_attribute("semantic_score", self._last_semantic_score)
-        turn.span.set_attribute("semantic_intent_id", p2_match.intent_id)
+        match = self._semantic._match_embeddings(turn.user_input)
+        score = match.score if match.score is not None else 0.0
         # Ambiguity-gap signal (top1 - top2): a small gap flags a near-miss, which
         # is worth seeing on the trace even when the match was admitted (intent-
         # routing research 2026-06-22 — the Phase-1 trace extension). Observability
         # only; nothing routes on it.
-        _p2_runner_up = getattr(p2_match, "runner_up_score", 0.0)
-        turn.span.set_attribute("semantic_runner_up", _p2_runner_up)
-        turn.span.set_attribute("semantic_gap",
-                            round(self._last_semantic_score - _p2_runner_up, 6))
+        runner_up = getattr(match, "runner_up_score", 0.0)
+        gap = round(score - runner_up, 6)
+        spans = (("span", ("semantic_score", score), ()),
+                 ("span", ("semantic_intent_id", match.intent_id), ()),
+                 ("span", ("semantic_runner_up", runner_up), ()),
+                 ("span", ("semantic_gap", gap), ()))
         # ADMISSION IS THE MATCHER'S, NOT A SECOND FLOOR OF THE ROUTER'S. This gate
         # also required `p2_match.score >= 0.85`. _match_embeddings has ALREADY applied
         # each intent's own threshold — it is an argmax over the candidates that clear
@@ -8249,37 +8263,67 @@ class ConversationRouter(RouterInterface):
         # Deleted with the twin re-check in _try_semantic_match; a match that gets past
         # the matcher's own bar is admitted, and a turn where nothing cleared its bar
         # still arrives with intent_id None and is still refused.
-        _semantic_why = {"intent_id": p2_match.intent_id,
-                         "score": self._last_semantic_score,
-                         "runner_up": _p2_runner_up,
-                         "gap": round(self._last_semantic_score - _p2_runner_up, 6)}
-        if p2_match.intent_id is not None and not turn.carried_subject \
-                and not turn.route_compound_whole and not turn.system_noun_teach:
-            result = self._try_semantic_match(turn.user_input)
-            if result.handled:
-                self._stage("semantic", "matched", _s, result, **_semantic_why,
-                            tool_calls=[{"tool": tc.name,
-                                         "arguments": tc.arguments}
-                                        for tc in result.tool_calls])
-                self._record(result, turn.t0, "semantic")
-                return result
-            self._stage("semantic", "declined", _s, **_semantic_why,
-                        **_declined_run(result),
-                        reason=_declined_run_reason(
-                            result, "the matched intent did not answer"))
-        else:
-            self._stage("semantic", "skipped", _s, **_semantic_why, reason=(
-                "no intent cleared its own threshold"
-                if p2_match.intent_id is None
-                else "the message carries an earlier subject" if turn.carried_subject
-                else "held whole for the model (route_compound_whole)"
-                if turn.route_compound_whole
-                else "a teaching question about a system noun "
-                     "(system_noun_teach)"))
+        if match.intent_id is None or turn.carried_subject \
+                or turn.route_compound_whole or turn.system_noun_teach:
+            return Claim(
+                "semantic",
+                declining=(("note:_last_semantic_score", score),),
+                notes=spans,
+                why=("skipped", _s, (
+                    ("intent_id", match.intent_id), ("score", score),
+                    ("runner_up", runner_up), ("gap", gap),
+                    ("reason", (
+                        "no intent cleared its own threshold"
+                        if match.intent_id is None
+                        else "the message carries an earlier subject"
+                        if turn.carried_subject
+                        else "held whole for the model (route_compound_whole)"
+                        if turn.route_compound_whole
+                        else "a teaching question about a system noun "
+                             "(system_noun_teach)")))),
+                after_why=(("trail", ("semantic", "rejected"), (
+                    ("score", score), ("gap", gap),
+                    ("intent_id", match.intent_id))),))
+        if not match.tool_name:
+            return Claim("semantic", "conditional", answerer="decline",
+                         intent=match.intent_id, decline="intent_without_tool",
+                         notes=spans,
+                         act=("semantic_route", _s, score, runner_up))
+        return Claim("semantic", "conditional", answerer="tool",
+                     intent=match.intent_id, tool=match.tool_name,
+                     gates=LADDER_GATES, notes=spans,
+                     act=("semantic_route", _s, score, runner_up))
+
+    def _act_semantic_route(self, turn: "_LadderTurn", claim: "Claim"
+                            ) -> "RouteResult | None":
+        """The semantic entry's act: the turn's semantic score is set as the
+        claim read it, and the request is handed to the semantic route
+        (_try_semantic_match), which asks the matcher again, builds the call,
+        passes the dispatch's gates and answers from the tool's result or in
+        code. Where it answers, the answer is the turn's and the turn is
+        recorded. Where it answers nothing the stage is noted declined, with
+        the call it made and why the run did not answer, the route trail's
+        note follows with the score the route left, and nothing is answered:
+        the ladder resumes at the next entry."""
+        _kind, since, score, runner_up = claim.act
+        self._last_semantic_score = score
+        why = {"intent_id": claim.intent, "score": score,
+               "runner_up": runner_up, "gap": round(score - runner_up, 6)}
+        result = self._try_semantic_match(turn.user_input)
+        if result.handled:
+            self._stage("semantic", "matched", since, result, **why,
+                        tool_calls=[{"tool": tc.name, "arguments": tc.arguments}
+                                    for tc in result.tool_calls])
+            self._record(result, turn.t0, "semantic")
+            return result
+        self._stage("semantic", "declined", since, **why,
+                    **_declined_run(result),
+                    reason=_declined_run_reason(
+                        result, "the matched intent did not answer"))
         self._trail_note("semantic", "rejected",
                          score=self._last_semantic_score,
-                         gap=round(self._last_semantic_score - _p2_runner_up, 6),
-                         intent_id=p2_match.intent_id)
+                         gap=round(self._last_semantic_score - runner_up, 6),
+                         intent_id=claim.intent)
         return None
 
     def _ladder_system_map(self, turn: "_LadderTurn") -> "RouteResult | None":

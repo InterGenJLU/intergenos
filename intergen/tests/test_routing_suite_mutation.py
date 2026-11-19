@@ -55,7 +55,7 @@ def test_the_swap_exchanges_the_two_entries_in_the_table_of_steps_and_nothing_el
     assert [name for at, name in enumerate(after) if at not in (keyword, guard)] == [
         name for at, name in enumerate(before) if at not in (keyword, guard)]
     # The reading the entries between the two read is committed above both, in the swapped table too.
-    assert after.index("_claim_system_noun_teach") < min(after.index("_ladder_semantic"), after.index("_ladder_system_map"))
+    assert after.index("_claim_system_noun_teach") < min(after.index("_claim_semantic"), after.index("_ladder_system_map"))
 
 
 def test_the_loosened_contract_loads_and_keeps_its_invariants(tmp_path):
