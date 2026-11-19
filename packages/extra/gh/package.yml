@@ -1,7 +1,7 @@
 name: gh
 version: "2.95.0"
-release: 2  # r2: telemetry is off by default. A declared patch sets the telemetry default in gh's configuration options table to disabled and rewords its help topic to say so: a person who has not turned telemetry on sends GitHub no usage event and gets no device identifier, and `gh config set telemetry enabled` still turns it on. check() proves it on the built binary, and the patch rides in the corresponding source (sources_extra).
-content_hash: cb541b892e64289e
+release: 3  # r2: telemetry is off by default. A declared patch sets the telemetry default in gh's configuration options table to disabled and rewords its help topic to say so: a person who has not turned telemetry on sends GitHub no usage event and gets no device identifier, and `gh config set telemetry enabled` still turns it on. check() proves it on the built binary, and the patch rides in the corresponding source (sources_extra).
+content_hash: 106ce84875eb0bdc
 description: GitHub's official command-line tool
 license: MIT
 homepage: https://github.com/cli/cli

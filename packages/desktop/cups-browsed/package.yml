@@ -1,7 +1,7 @@
 name: cups-browsed
 version: "2.1.1"
-release: 1
-content_hash: dd8b1cc155000081
+release: 2
+content_hash: d2f549e2991d91a4
 description: Daemon that creates local print queues for printers it discovers on the network
 license: Apache-2.0
 homepage: https://github.com/OpenPrinting/cups-browsed
