@@ -124,23 +124,26 @@ class ForgeInstallerClient:
             self._bus.signal_unsubscribe(sig)
         self._subscription_ids.clear()
 
+        # Each subscription names the backend's bus name as its sender: the
+        # bus routes only that name's owner's signals here, and GDBus drops
+        # any other connection's, broadcast or sent to this client alone.
         if on_progress is not None:
             sid = self._bus.signal_subscribe(
-                None, INTERFACE, "Progress", OBJECT_PATH, None,
+                BUS_NAME, INTERFACE, "Progress", OBJECT_PATH, None,
                 Gio.DBusSignalFlags.NONE, self._dispatch_progress,
             )
             self._subscription_ids.append(sid)
 
         if on_integrity_warning is not None:
             sid = self._bus.signal_subscribe(
-                None, INTERFACE, "IntegrityWarning", OBJECT_PATH, None,
+                BUS_NAME, INTERFACE, "IntegrityWarning", OBJECT_PATH, None,
                 Gio.DBusSignalFlags.NONE, self._dispatch_integrity,
             )
             self._subscription_ids.append(sid)
 
         if on_complete is not None:
             sid = self._bus.signal_subscribe(
-                None, INTERFACE, "Complete", OBJECT_PATH, None,
+                BUS_NAME, INTERFACE, "Complete", OBJECT_PATH, None,
                 Gio.DBusSignalFlags.NONE, self._dispatch_complete,
             )
             self._subscription_ids.append(sid)
