@@ -35,6 +35,12 @@ from . import protection as _protection  # noqa: E402
 
 APP_ID = "org.intergenos.Chronicle"
 
+# libadwaita parses a row's title and subtitle and a toast's title as Pango
+# markup, which refuses the whole text at the first '&' or '<' and shows none
+# of it. Text from outside this package - an error, a capture's reason, a
+# mount point, a device or filesystem name - is passed through
+# GLib.markup_escape_text on its way, so it is shown as written.
+
 
 class EngineUnavailable(RuntimeError):
     """The engine cannot be reached over its socket — absent, refusing, or
@@ -312,7 +318,8 @@ class ChronicleWindow(Adw.ApplicationWindow):
                           _protection.NO_ACCESS),
             state)
         if state is None:
-            self._status_add(Adw.ActionRow(title="Engine error", subtitle=reason))
+            self._status_add(Adw.ActionRow(title="Engine error",
+                                         subtitle=GLib.markup_escape_text(reason)))
             return
         self._status_add(self._verdict_row(state, st))
         if state == _protection.SERVICE_DOWN:
@@ -381,7 +388,8 @@ class ChronicleWindow(Adw.ApplicationWindow):
             sub = f"{t.get('mountpoint')} ({t.get('class')}) — {present}"
         else:
             sub = "No external target — only the always-on local history is active."
-        self._status_add(Adw.ActionRow(title="Target", subtitle=sub))
+        self._status_add(Adw.ActionRow(title="Target",
+                                       subtitle=GLib.markup_escape_text(sub)))
         free = st.get("target_free_bytes")
         if free is not None:
             self._status_add(Adw.ActionRow(
@@ -391,7 +399,8 @@ class ChronicleWindow(Adw.ApplicationWindow):
                 title=f"Last {layer}", subtitle=_ts(w)))
         q = st.get("queue", {})
         if q.get("summary"):
-            self._status_add(Adw.ActionRow(title="Queue", subtitle=q["summary"]))
+            self._status_add(Adw.ActionRow(
+                title="Queue", subtitle=GLib.markup_escape_text(q["summary"])))
         for ev in st.get("clock_skew_events", []):
             self._status_add(Adw.ActionRow(
                 title="Clock warning",
@@ -399,7 +408,7 @@ class ChronicleWindow(Adw.ApplicationWindow):
         for ev in st.get("retention_events", []):
             self._status_add(Adw.ActionRow(
                 title=_RETENTION_TITLES.get(ev.get("kind"), "Retention notice"),
-                subtitle=_retention_event_subtitle(ev)))
+                subtitle=GLib.markup_escape_text(_retention_event_subtitle(ev))))
 
     def _add_service_down_rows(self):
         # The two things a non-expert needs to know, on the persistent card;
@@ -415,7 +424,8 @@ class ChronicleWindow(Adw.ApplicationWindow):
             # A failed Start lands its reason here, on the persistent card —
             # not flashed in a toast.
             self._status_add(Adw.ActionRow(
-                title="Start failed", subtitle=self._start_failure))
+                title="Start failed",
+                subtitle=GLib.markup_escape_text(self._start_failure)))
         self._status_add(self._action_button(_protection.SERVICE_DOWN))
         tech = Adw.ExpanderRow(title=_protection.COPY["expander.technical"])
         tech.add_row(Adw.ActionRow(
@@ -607,7 +617,8 @@ class ChronicleWindow(Adw.ApplicationWindow):
                 title=_protection.COPY["verdict.service_down"]))
             return
         except RuntimeError as e:
-            self._versions_add(Adw.ActionRow(title="Engine error", subtitle=str(e)))
+            self._versions_add(Adw.ActionRow(title="Engine error",
+                                             subtitle=GLib.markup_escape_text(str(e))))
             return
         if not versions:
             self._versions_add(Adw.ActionRow(
@@ -616,7 +627,7 @@ class ChronicleWindow(Adw.ApplicationWindow):
         for v in reversed(versions):  # newest first
             row = Adw.ActionRow(
                 title=_ts(v["wall_clock"]),
-                subtitle=timeline_subtitle(v))
+                subtitle=GLib.markup_escape_text(timeline_subtitle(v)))
             if v.get("pinned"):
                 row.add_prefix(Gtk.Image.new_from_icon_name("view-pin-symbolic"))
             rbtn = Gtk.Button(label="Restore…", valign=Gtk.Align.CENTER)
@@ -730,18 +741,19 @@ class ChronicleWindow(Adw.ApplicationWindow):
                 title=_protection.COPY["verdict.service_down"]))
             return
         except RuntimeError as e:
-            self._targets_add(Adw.ActionRow(title="Engine error", subtitle=str(e)))
+            self._targets_add(Adw.ActionRow(title="Engine error",
+                                            subtitle=GLib.markup_escape_text(str(e))))
             return
         if not cands:
             self._targets_add(Adw.ActionRow(title="No candidate volumes found"))
             return
         for c in cands:
             row = Adw.ExpanderRow(
-                title=f"{c['device']}  [{c['fstype']}]",
+                title=GLib.markup_escape_text(f"{c['device']}  [{c['fstype']}]"),
                 subtitle=c["protection_text"])
             if c["disqualified"]:
                 info = Adw.ActionRow(title="Not usable as-is",
-                                     subtitle=c["disqualified"])
+                                     subtitle=GLib.markup_escape_text(c["disqualified"]))
                 row.add_row(info)
                 for opt in (c.get("remediation") or {}).get("options", []):
                     self._add_remediation_row(row, c, opt)
@@ -753,14 +765,14 @@ class ChronicleWindow(Adw.ApplicationWindow):
     def _add_adopt_row(self, expander, cand, tgt):
         if tgt["mode"] == "whole-volume":
             r = Adw.ActionRow(title="Dedicate the whole volume",
-                              subtitle=tgt["description"])
+                              subtitle=GLib.markup_escape_text(tgt["description"]))
             b = Gtk.Button(label="Adopt", valign=Gtk.Align.CENTER)
             b.connect("clicked", self._on_adopt, cand, "whole-volume", None)
             r.add_suffix(b)
             expander.add_row(r)
         else:
             r = Adw.ActionRow(title="Use a size-capped folder",
-                              subtitle=tgt["description"])
+                              subtitle=GLib.markup_escape_text(tgt["description"]))
             cap = Gtk.SpinButton.new_with_range(1, 1024 * 1024, 1)
             cap.set_value(50)  # GiB default suggestion
             cap.set_valign(Gtk.Align.CENTER)
@@ -773,7 +785,8 @@ class ChronicleWindow(Adw.ApplicationWindow):
             expander.add_row(r)
 
     def _add_remediation_row(self, expander, cand, opt):
-        r = Adw.ActionRow(title=opt["action"], subtitle=opt["description"])
+        r = Adw.ActionRow(title=opt["action"],
+                          subtitle=GLib.markup_escape_text(opt["description"]))
         if opt["action"] == "gparted-guided":
             b = Gtk.Button(label="Open GParted", valign=Gtk.Align.CENTER)
             b.connect("clicked", lambda *_: self._launch_gparted(cand))
@@ -804,7 +817,9 @@ class ChronicleWindow(Adw.ApplicationWindow):
             self._toast(f"Could not launch GParted: {e}")
 
     def _toast(self, text):
-        self.toasts.add_toast(Adw.Toast.new(text))
+        # The callers pass error and program text (an engine refusal, an
+        # exception's message), escaped like every other runtime text here.
+        self.toasts.add_toast(Adw.Toast.new(GLib.markup_escape_text(text)))
 
 
 class ChronicleApp(Adw.Application):
