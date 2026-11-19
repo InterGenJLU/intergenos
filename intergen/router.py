@@ -8540,6 +8540,11 @@ class ConversationRouter(RouterInterface):
     # reads between attempts.
     _probe_runs = _TurnNote(default=None)
     _direct_verdicts = _TurnNote(default=None)
+    # WHAT THIS TURN HAS WRITTEN TO THE CONVERSATION: the person's message and
+    # the transcript's length when the turn opened (_ladder_opening), so the
+    # writer (_append_history) knows which exchanges are this turn's. None
+    # before a conversation's first turn.
+    _turn_exchanges = _TurnNote(default=None)
 
     """Routes user input through a priority chain to produce a response."""
 
@@ -9941,6 +9946,10 @@ class ConversationRouter(RouterInterface):
         # Per-turn route trail (alternatives-considered record); stamped onto the
         # root span at turn end in route().
         self._route_trail = []
+        # What this turn writes to the conversation is counted from here: the
+        # delivering service's write of the person's message replaces it. The
+        # message is kept as the service writes it, without its outer spaces.
+        self._turn_exchanges = (turn.user_input.strip(), len(self._conv.transcript))
         turn.user_input = strip_command_frame(turn.user_input)
         self._current_query_type = self._classify_query_type(turn.user_input)
         self._trail_note("classify", "info", query_type=self._current_query_type)
@@ -26505,6 +26514,18 @@ class ConversationRouter(RouterInterface):
         what the user saw) safe to call blanket — even on the sub-paths that
         ALREADY self-appended inside route() (explain / staged-run). The buffer
         gains each exchange exactly once, never doubled.
+
+        THE TURN'S OWN EXCHANGES ARE REPLACED BY WHAT WAS DELIVERED. A route can
+        write its exchange under a text other than the person's message (the
+        request it normalized, a clause of a compound), and the delivering
+        service then writes the person's message with the delivered answer:
+        the guard above holds only for the exact pair, so the turn was held
+        twice and a code-owned answer that quotes the conversation quoted
+        words the person did not type. A write of the person's message for
+        the turn being served (the message its opening recorded) replaces
+        every exchange the turn has written, while they are still the last
+        ones the conversation holds, with that one pair. Any other write is
+        appended as before.
         """
         conv = self._conv if state is None else state
         hist = conv.history
@@ -26514,6 +26535,17 @@ class ConversationRouter(RouterInterface):
                 and hist[-1].role == MessageRole.ASSISTANT
                 and hist[-1].content == response):
             return
+        opened = conv.turn.get("_turn_exchanges")
+        written = (len(conv.transcript) - opened[1]
+                   if opened is not None and opened[0] == user_input.strip() else 0)
+        replaced = 0
+        if 0 < written <= len(conv.transcript) and len(hist) >= 2 * written and all(
+                hist[-2 * (written - i)].role == MessageRole.USER
+                and hist[-2 * (written - i)].content == said
+                for i, (said, _answer) in enumerate(conv.transcript[-written:])):
+            del hist[-2 * written:]
+            del conv.transcript[-written:]
+            replaced = written
         hist.append(Message(role=MessageRole.USER, content=user_input))
         hist.append(Message(role=MessageRole.ASSISTANT, content=response))
         # The verbatim, in-order, never-trimmed record of the conversation —
@@ -26530,7 +26562,7 @@ class ConversationRouter(RouterInterface):
         glass.emit("decision", "history_write", detail={
             "store": "conversation_history", "user_input": user_input,
             "response": response,
-            "len_after": len(hist)})
+            "len_after": len(hist), "replaced": replaced})
         if len(hist) > self._max_history * 2:
             # Trimmed IN PLACE. The browser connection's transcript and this
             # buffer are the same list, so rebinding the name here would leave

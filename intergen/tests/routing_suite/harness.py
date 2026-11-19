@@ -1339,8 +1339,9 @@ class Harness:
         """THE DELIVERING SERVICE'S WRITE-BACK, made here for a prior turn: a handled turn with a text is appended to
         the conversation through the router's own writer (``_append_history``), on the condition the bus service
         writes every delivered turn under (the browser server writes its delivered answers through the same writer).
-        The writer's own guard makes the call a no-op where the route already wrote this exchange, so the
-        conversation holds it once. The harness
+        The writer's own guard makes the call a no-op where the route already wrote this exchange, and a write of the
+        turn's message replaces what the route wrote under another text, so the conversation holds the turn once, as the
+        person's message with the answer delivered. The harness
         writes the route's own text; a service writes the text it delivered, past its identity guard and its repairs.
         A turn that was not handled, or that has no text, is not written, as in the service. A tree whose router has
         no such writer is refused, never routed on with the conversation left empty."""
