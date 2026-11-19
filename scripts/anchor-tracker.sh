@@ -57,9 +57,30 @@
 # Exit codes:
 #   0 — anchor advanced (or already current; no-op; or dry run completed)
 #   1 — anchor advancement failed (network, conflict, etc.)
-#   2 — script invocation error (bad arguments, or no co-author stated)
+#   2 — script invocation error (bad arguments, or no co-author stated), or a
+#       repository check refused (the message names the check; see below)
 
 set -euo pipefail
+
+# ---- The git variables a hook hands on are dropped at entry ----------------
+# git exports GIT_DIR, as an ABSOLUTE path, to a hook run from a linked
+# worktree, and other hooks inherit GIT_INDEX_FILE and its kin. Any of them,
+# inherited, sends EVERY git command below to the pushing repository whatever
+# directory the command names. Measured 2026-11-19 on stand-ins: a push of
+# public master from a linked worktree ran this script with the public
+# worktree's GIT_DIR, and the anchor commit, carrying the whole private
+# ledger, was made on public master and pushed to the public origin. Every
+# git call below names its repository with git -C, so none of these is needed.
+# GIT_CONFIG_PARAMETERS carries the outer command's -c options (a -c option
+# can name a remote URL or a work tree) and GIT_NAMESPACE its ref namespace;
+# neither belongs to the private repository's commands. Measured in the same
+# run, git also hands a hook GIT_EXEC_PATH, which locates git's own programs
+# and names no repository, so it stays.
+for _git_var in GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+                GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_PREFIX \
+                GIT_CONFIG_PARAMETERS GIT_NAMESPACE; do
+    unset "$_git_var"
+done
 
 # ---- Argument parsing ----------------------------------------------------
 # ANCHOR_TRACKER_DRY_RUN=1 is the environment equivalent of --dry-run. It exists
@@ -168,6 +189,97 @@ is_git_repo "$PRIVATE_REPO" || {
 }
 [ -f "$TRACKER" ] || { echo "ERROR: TRACKER not found at $TRACKER" >&2; exit 2; }
 
+# ---- Which repository each git call reaches: checked BEFORE any write -------
+# The dry run applies the same checks (it exits after them, below). Each
+# refusal names the check that refused and writes nothing.
+refuse() {   # <check> <what failed>
+    echo "[anchor-tracker] REFUSED by the $1 check: $2" >&2
+    echo "  Nothing was written to either repository." >&2
+    exit 2
+}
+url_key() {   # <url>: one spelling for every spelling git accepts for one repository's URL
+    # The scheme, the user, a port, a trailing slash and a trailing .git are
+    # dropped and the case is folded: GitHub resolves owner and repository
+    # names without regard to case, and serves ssh on ssh.github.com as well.
+    # A local path keeps its own spelling, folded.
+    local u="$1" host
+    u="${u%/}"; u="${u%.git}"; u="${u%/}"
+    case "$u" in
+        file://*) u="${u#file://}" ;;
+        /*|.*|~*) ;;
+        *://*)    u="${u#*://}"; u="${u#*@}"; host="${u%%/*}"; u="${host%:*}/${u#*/}" ;;
+        *:*)      u="${u#*@}"; u="${u%%:*}/${u#*:}" ;;
+    esac
+    case "$u" in ssh.github.com/*) u="github.com/${u#ssh.github.com/}" ;; esac
+    printf '%s' "${u,,}"
+}
+index_digest() {   # <repo>: the hash of its index file, or "none" when it has none
+    local idx
+    idx=$(git -C "$1" rev-parse --path-format=absolute --git-path index) || return 1
+    if [ -f "$idx" ]; then git -C "$1" hash-object --no-filters -- "$idx"; else printf none; fi
+}
+[ "$(git -C "$PRIVATE_REPO" rev-parse --is-inside-work-tree 2>/dev/null)" = "true" ] \
+    && [ -z "$(git -C "$PRIVATE_REPO" rev-parse --show-prefix 2>/dev/null)" ] \
+    || refuse "private top level" "$PRIVATE_REPO is not the top level of a work tree"
+PRIV_GIT=$(git -C "$PRIVATE_REPO" rev-parse --path-format=absolute --git-common-dir) \
+    || refuse "private git dir" "git cannot name the git dir of $PRIVATE_REPO"
+PUB_GIT=$(git -C "$PUBLIC_REPO" rev-parse --path-format=absolute --git-common-dir) \
+    || refuse "public git dir" "git cannot name the git dir of $PUBLIC_REPO"
+[ "$PRIV_GIT" != "$PUB_GIT" ] \
+    || refuse "private git dir" "$PRIVATE_REPO answers with the public repository's git dir ($PUB_GIT)"
+git -C "$PRIVATE_REPO" ls-files --error-unmatch -- TRACKER.md >/dev/null 2>&1 \
+    || refuse "private ledger" "TRACKER.md is not a tracked file of $PRIVATE_REPO"
+PUB_ROOTS=$(git -C "$PUBLIC_REPO" rev-list --max-parents=0 HEAD) \
+    || refuse "public history" "git cannot list the root commits of $PUBLIC_REPO"
+PRIV_ROOTS=$(git -C "$PRIVATE_REPO" rev-list --max-parents=0 HEAD) \
+    || refuse "private history" "git cannot list the root commits of $PRIVATE_REPO"
+for _root in $PRIV_ROOTS; do
+    case $'\n'"$PUB_ROOTS"$'\n' in
+        *$'\n'"$_root"$'\n'*)
+            refuse "private history" "$PRIVATE_REPO shares the root commit $_root with the public repository: it is a clone of it" ;;
+    esac
+done
+PRIV_BRANCH=$(git -C "$PRIVATE_REPO" symbolic-ref -q --short HEAD) \
+    || refuse "private remote" "$PRIVATE_REPO is not on a branch"
+PRIV_REMOTE=$(git -C "$PRIVATE_REPO" config --get "branch.$PRIV_BRANCH.remote") \
+    || refuse "private remote" "branch $PRIV_BRANCH of $PRIVATE_REPO names no remote"
+PRIV_MERGE=$(git -C "$PRIVATE_REPO" config --get "branch.$PRIV_BRANCH.merge") \
+    || refuse "private remote" "branch $PRIV_BRANCH of $PRIVATE_REPO names no upstream branch"
+# A push goes to EVERY push URL of the remote, so every one is checked. One is
+# refused when, in one spelling, it names the public repository on any host
+# (an ssh host alias or a mirror included), or equals the public repository
+# itself or any URL of the public repository's own remotes. The private
+# repository's own pre-push hook refuses every target that is not the private
+# repository; this check keeps the anchor step itself from naming the public one.
+PRIV_URLS=$(git -C "$PRIVATE_REPO" remote get-url --push --all "$PRIV_REMOTE") \
+    || refuse "private remote" "remote $PRIV_REMOTE of $PRIVATE_REPO has no push URL"
+PUB_KEYS="$(url_key "$PUBLIC_REPO")"$'\n'"$(url_key "$PUB_GIT")"$'\n'
+_pub_remotes=$(git -C "$PUBLIC_REPO" remote) \
+    || refuse "push target" "git cannot list the remotes of $PUBLIC_REPO"
+while IFS= read -r _r; do
+    [ -n "$_r" ] || continue
+    _urls=$(git -C "$PUBLIC_REPO" remote get-url --all "$_r" \
+            && git -C "$PUBLIC_REPO" remote get-url --push --all "$_r") \
+        || refuse "push target" "git cannot read the URLs of remote $_r of $PUBLIC_REPO"
+    while IFS= read -r _u; do PUB_KEYS+="$(url_key "$_u")"$'\n'; done <<< "$_urls"
+done <<< "$_pub_remotes"
+while IFS= read -r _url; do
+    [ -n "$_url" ] || continue
+    _key=$(url_key "$_url")
+    case "$_key" in
+        intergenjlu/intergenos|*/intergenjlu/intergenos)
+            refuse "push target" "the private remote $PRIV_REMOTE pushes to $_url, which names the public repository InterGenJLU/intergenos" ;;
+    esac
+    case $'\n'"$PUB_KEYS" in
+        *$'\n'"$_key"$'\n'*)
+            refuse "push target" "the private remote $PRIV_REMOTE pushes to $_url, a URL of the public repository" ;;
+    esac
+done <<< "$PRIV_URLS"
+PRIV_HEAD_BEFORE=$(git -C "$PRIVATE_REPO" rev-parse HEAD)
+PUB_HEAD_BEFORE=$(git -C "$PUBLIC_REPO" rev-parse HEAD)
+PUB_INDEX_BEFORE=$(index_digest "$PUBLIC_REPO") \
+    || refuse "public index" "git cannot name the index of $PUBLIC_REPO"
+
 # Determine target SHA.
 if [ $# -ge 1 ]; then
     TARGET_SHA="$1"
@@ -223,10 +335,9 @@ if n != 1:
 path.write_text(new_text)
 PY
 
-# Stage + commit + push private repo.
-cd "$PRIVATE_REPO"
-git add TRACKER.md
-git commit -m "$(cat <<EOF
+# Stage + commit + push the private repository, every git call naming it.
+git -C "$PRIVATE_REPO" add -- TRACKER.md
+git -C "$PRIVATE_REPO" commit -m "$(cat <<EOF
 chore(anchor): advance TRACKER anchor to public-master \`${TARGET_SHORT}\`
 
 Auto-generated by scripts/anchor-tracker.sh as part of the public-repo
@@ -241,9 +352,27 @@ Co-Authored-By: ${COAUTHOR}
 EOF
 )" >/dev/null
 
-git push >/dev/null 2>&1 || {
-    echo "[anchor-tracker] ERROR: private-repo push failed" >&2
-    echo "[anchor-tracker] anchor committed locally at $(git -C "$PRIVATE_REPO" rev-parse --short HEAD) but not pushed" >&2
+# ---- After the commit: it is in the private repository, and nothing else moved
+refuse_after() {   # <what failed>
+    echo "[anchor-tracker] REFUSED by the after-commit check: $1" >&2
+    echo "  The anchor commit was made and is NOT pushed; inspect $PRIVATE_REPO and $PUBLIC_REPO." >&2
+    exit 2
+}
+NEW_COMMIT=$(git -C "$PRIVATE_REPO" rev-parse HEAD)
+[ "$NEW_COMMIT" != "$PRIV_HEAD_BEFORE" ] \
+    || refuse_after "the private repository's HEAD did not move, so the anchor commit is not in it"
+[ "$(git -C "$PRIVATE_REPO" rev-parse "$NEW_COMMIT^")" = "$PRIV_HEAD_BEFORE" ] \
+    || refuse_after "the new private commit's parent is not the private HEAD it started from"
+[ "$(git -C "$PRIVATE_REPO" diff-tree --no-commit-id --name-only -r "$NEW_COMMIT")" = "TRACKER.md" ] \
+    || refuse_after "the new private commit changes more than TRACKER.md"
+[ "$(git -C "$PUBLIC_REPO" rev-parse HEAD)" = "$PUB_HEAD_BEFORE" ] \
+    || refuse_after "the public repository's HEAD moved during the anchor commit"
+[ "$(index_digest "$PUBLIC_REPO")" = "$PUB_INDEX_BEFORE" ] \
+    || refuse_after "the public repository's index changed during the anchor commit"
+
+git -C "$PRIVATE_REPO" push "$PRIV_REMOTE" "HEAD:$PRIV_MERGE" >/dev/null 2>&1 || {
+    echo "[anchor-tracker] ERROR: private-repo push to $PRIV_REMOTE failed" >&2
+    echo "[anchor-tracker] anchor committed locally at $(git -C "$PRIVATE_REPO" rev-parse --short HEAD) in $PRIVATE_REPO but not pushed" >&2
     exit 1
 }
 
