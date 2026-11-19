@@ -579,15 +579,17 @@ class EveryOutcomeIsToldItsOwnReason(_Checks):
         self.assertHandedOverWithItsReason(
             text, HANDED_OFF_BEFORE,
             _line("manage_packages", {"action": "install", "package": "htop"}))
-        for row, command, page in (("a page was read", "pkm install htop", True),
-                                   ("a secret", f"cat {TOKEN}", False)):
-            with self.subTest(row):
-                self.assertToldWhyAndNothingMore(
-                    _offered_again(command, page_read=page),
-                    HANDED_OFF_BEFORE, command)
-        # A blocked command is refused before any card, so it is never
+        with self.subTest("a page was read"):
+            self.assertToldWhyAndNothingMore(
+                _offered_again("pkm install htop", page_read=True),
+                HANDED_OFF_BEFORE, "pkm install htop")
+        # A blocked command, and a command naming one of the install's own
+        # secret files, are refused before any card (the registry's
+        # refusal_before_review, which the offer asks), so neither is ever
         # offered: made again, nothing is offered and nothing handed over.
         self.assertEqual(_offered_again("rm -rf /"), "")
+        with self.subTest("a secret"):
+            self.assertEqual(_offered_again(f"cat {TOKEN}"), "")
 
     def test_an_offer_made_again_withholds_what_its_refusal_withheld(self):
         """In one conversation the accepted offer ran nothing, then the same

@@ -9743,27 +9743,61 @@ class ConversationRouter(RouterInterface):
         tool's structured action is staged with the arguments it came with;
         any other line is run_command's, verbatim, as before. The shown line is
         the registry's description of the very call accepting the offer
-        dispatches, so the offer cannot promise one act and stage another."""
+        dispatches, so the offer cannot promise one act and stage another.
+
+        Whether that call is refused is the registry's own answer, asked of
+        the very call a yes dispatches (_staged_offer_refused), so nothing is
+        offered that a yes would see refused. A router with no registry
+        offers nothing, since nothing could run the offer."""
         from intergen.tool_registry import describe_call
         if arguments and tool not in ("run_command", "manage_packages"):
-            return tool, dict(arguments), command
-        args = (dict(arguments) if arguments and tool == "manage_packages"
-                else _package_action_arguments(command))
-        if args is not None:
-            call = ToolCall(name="manage_packages", arguments=args,
-                            source_of_request=Provenance.USER_DIRECT)
-            act = describe_call(call)
-            if act.refusal or not act.command_line:
-                return None
-            return "manage_packages", args, act.command_line
-        if tool == "write_file":
-            return tool, None, command
-        call = ToolCall(name="run_command", arguments={"command": command},
-                        source_of_request=Provenance.USER_DIRECT)
-        if classify_command(command) == SafetyTier.BLOCKED \
-                or describe_call(call).refusal:
+            offer = tool, dict(arguments), command
+        else:
+            args = (dict(arguments) if arguments and tool == "manage_packages"
+                    else _package_action_arguments(command))
+            if args is not None:
+                act = describe_call(ToolCall(
+                    name="manage_packages", arguments=args,
+                    source_of_request=Provenance.USER_DIRECT))
+                if not act.command_line:
+                    return None
+                offer = "manage_packages", args, act.command_line
+            elif tool == "write_file":
+                offer = tool, None, command
+            else:
+                offer = "run_command", None, command
+        if self._staged_offer_refused(offer[2], offer[0], offer[1]) is not None:
             return None
-        return "run_command", None, command
+        return offer
+
+    def _staged_offer_refused(self, command: str, tool: "str | None",
+                              args: "dict | None") -> "str | None":
+        """What the person is told in place of an offer the registry refuses
+        before any card, or None when it refuses nothing. Every site that
+        stages an action offer asks it before it stages (_offer_act, a file
+        create, a generated text's save), so no yes is asked for a call the
+        registry will refuse.
+
+        The registry's own refusals before any card
+        (ToolRegistry.refusal_before_review: a stopped turn, the install's own
+        secret files, a tool there is none of, arguments the tool refuses,
+        the BLOCKED tier, an act that cannot be described) are asked of the
+        very call accepting the offer dispatches (_staged_offer_call), and a
+        refusal is told in the registry's words (gate_refusal_message). The
+        check is not a call, so the usage tally does not count it; a refusal
+        is recorded as the registry records every refusal before its card.
+        With no registry nothing could run the offer: it is told as an
+        accepted offer with no registry is (_run_staged_action)."""
+        tools = getattr(self, "_tools", None)
+        if tools is None:
+            return "Sorry — I can't do that right now."
+        call, _ = self._staged_offer_call(command, tool, args)
+        refused = tools.refusal_before_review(
+            call, ingress_tracker=self._conv.ingress_tracker, count_call=False)
+        if refused is None:
+            return None
+        from intergen.tool_registry import gate_refusal_message
+        return gate_refusal_message(call, refused, tools.get_tool(call.name))
 
     def _stage_single_offer(self, *, action=None, ipv6=None, memory=None) -> None:
         """F5 single-live-offer discipline (offer/accept fix, 2026-07-01): at most
@@ -10296,6 +10330,24 @@ class ConversationRouter(RouterInterface):
             self._append_history(user_input, line)
             self._record(result, t0, "file_lifecycle_refusal")
             return result
+        refused = self._staged_offer_refused(spec["display"], spec["tool"],
+                                             spec["args"])
+        if refused is not None:
+            # A create the registry refuses before any card is told in its
+            # words and nothing is staged, so no yes is asked for a call the
+            # registry will refuse.
+            from intergen.consent_dialog_sanitize import sanitize_for_display
+            line = sanitize_for_display(f"{refused} Nothing was staged.")
+            glass.emit("decision", "file_lifecycle_refusal", detail={
+                "display": spec["display"], "reason": "refused_before_review"})
+            result = RouteResult(text=line, source="file_lifecycle_refusal",
+                                 handled=True,
+                                 answer_linkage=AnswerLinkage(
+                                     kind="code",
+                                     renderer="file_create_refusal"))
+            self._append_history(user_input, line)
+            self._record(result, t0, "file_lifecycle_refusal")
+            return result
         self._stage_single_offer(action=(
             spec["display"], spec["tool"], user_input, spec["args"]))
         line = self._file_offer_line(spec["label"])
@@ -10324,7 +10376,10 @@ class ConversationRouter(RouterInterface):
         produced (an empty completion or an honesty fallback — never stage a bogus
         save), the text is one the turn's `fallbacks` name (the model client's own
         text or a screen's: code wrote it, so it is no artifact of the person's),
-        or the resolver can't resolve a save. getattr-guarded."""
+        or the resolver can't resolve a save. getattr-guarded. A save the
+        registry refuses before any card (_staged_offer_refused) stages
+        nothing: its words, with Nothing was staged, are returned in place of
+        the offer line."""
         if not _GENERATE_AND_SAVE_RE.search(user_input or ""):
             return None
         if fallbacks:
@@ -10341,6 +10396,16 @@ class ConversationRouter(RouterInterface):
         spec = detect_file_lifecycle_intent(user_input, prior_draft=generated_text)
         if spec is None or spec.get("tool") != "write_file":
             return None
+        refused = self._staged_offer_refused(spec["display"], spec["tool"],
+                                             spec["args"])
+        if refused is not None:
+            # A save the registry refuses before any card is told in its
+            # words in place of the offer, and nothing is staged.
+            from intergen.consent_dialog_sanitize import sanitize_for_display
+            glass.emit("decision", "file_lifecycle_refusal", detail={
+                "display": spec["display"], "reason": "refused_before_review",
+                "post_generation": True})
+            return sanitize_for_display(f"{refused} Nothing was staged.")
         self._stage_single_offer(action=(
             spec["display"], spec["tool"], user_input, spec["args"]))
         glass.emit("decision", "file_lifecycle_offer", detail={
@@ -10356,6 +10421,38 @@ class ConversationRouter(RouterInterface):
         if args and tool and tool != "run_command":
             return self._run_staged_action(command, tool, args)
         return self._run_staged_command(command)
+
+    @staticmethod
+    def _staged_offer_call(command: str, tool: "str | None",
+                           args: "dict | None") -> "tuple[ToolCall, str]":
+        """(the call, the line it is shown as) that accepting a staged offer
+        dispatches. _run_staged_action dispatches this call, and every site
+        that stages an offer asks the registry's refusals before any card of
+        this same call first (_staged_offer_refused), so the call an offer is
+        asked about is the call its yes dispatches."""
+        if tool == "write_file" and args:
+            return (ToolCall(name="write_file", arguments=dict(args),
+                             source_of_request=Provenance.USER_DIRECT),
+                    args.get("path", command))
+        if tool in ("manage_packages", "manage_services") and args:
+            # The structured action the offer staged, through the tool's own
+            # path: the package manager's privileged dispatcher asks for the
+            # authorization; a shell line with sudo never reaches it. A pkm
+            # offer showed this call's builder's command line (_offer_act).
+            return (ToolCall(name=tool, arguments=dict(args),
+                             source_of_request=Provenance.USER_DIRECT),
+                    command)
+        if tool == "web_search" and args:
+            # A search the user asked for and then accepted. It goes out through
+            # the same gate as every other dispatch; the query is the question
+            # they asked, carried verbatim rather than re-derived from the word
+            # "yes".
+            return (ToolCall(name="web_search", arguments=dict(args),
+                             source_of_request=Provenance.USER_DIRECT),
+                    str(args.get("query", command)))
+        return (ToolCall(name="run_command", arguments={"command": command},
+                         source_of_request=Provenance.USER_DIRECT),
+                command)
 
     def _run_staged_command(self, command: str) -> RouteResult:
         """Back-compat wrapper — a staged run_command shell line (see
@@ -10408,32 +10505,8 @@ class ConversationRouter(RouterInterface):
                 source="explain_offer_run", handled=True,
                 answer_linkage=AnswerLinkage(
                     kind="code", renderer="honest_fallback"))
-        if tool == "write_file" and args:
-            call = ToolCall(name="write_file", arguments=dict(args),
-                            source_of_request=Provenance.USER_DIRECT)
-            display = args.get("path", command)
-        elif tool in ("manage_packages", "manage_services") and args:
-            # The structured action the offer staged, through the tool's own
-            # path: the package manager's privileged dispatcher asks for the
-            # authorization; a shell line with sudo never reaches it. A pkm
-            # offer showed this call's builder's command line (_offer_act).
-            call = ToolCall(name=tool, arguments=dict(args),
-                            source_of_request=Provenance.USER_DIRECT)
-            display = command
-        elif tool == "web_search" and args:
-            # A search the user asked for and then accepted. It goes out through
-            # the same gate as every other dispatch; the query is the question
-            # they asked, carried verbatim rather than re-derived from the word
-            # "yes".
-            call = ToolCall(name="web_search", arguments=dict(args),
-                            source_of_request=Provenance.USER_DIRECT)
-            display = str(args.get("query", command))
-        else:
-            tool = "run_command"
-            call = ToolCall(name="run_command",
-                            arguments={"command": command},
-                            source_of_request=Provenance.USER_DIRECT)
-            display = command
+        call, display = self._staged_offer_call(command, tool, args)
+        tool = call.name
         # A call id, stamped as the fast path stamps one (_execute_tool_call):
         # the answer's linkage takes it from the result, so the accepted
         # offer's answer is joined to this call and not to the tool's name.

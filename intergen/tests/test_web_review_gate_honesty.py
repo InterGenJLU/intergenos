@@ -268,6 +268,10 @@ class _DenyTools:
                           content="Tool call denied by user via review modal.",
                           success=False, executed=False)
 
+    def refusal_before_review(self, call, **kwargs):
+        # The refusal comes at the review, after the offer: none before it.
+        return None
+
     def get_tool(self, name):
         # No tool object: the handoff's rule reads the call alone.
         return None
