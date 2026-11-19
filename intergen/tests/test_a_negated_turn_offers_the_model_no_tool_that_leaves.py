@@ -88,6 +88,17 @@ def test_a_local_command_the_model_calls_is_not_refused_by_the_rule(h, wording):
     assert h.router.model_call_refused(_call("run_command", command="uptime"), f"{MODEL_Q}, {wording}") is None
 
 
+def test_a_call_whose_tier_cannot_be_read_is_refused_as_one_that_may_leave(h, monkeypatch):
+    """The rule fails closed: a call whose tier the registry cannot read counts as one that leaves, so even a
+    local command is not made on such a turn (the local command beside it, its tier read, is not refused)."""
+    def unreadable(name):
+        raise RuntimeError(f"the registry cannot read {name}")
+    monkeypatch.setattr(h.router._tools, "get_tool", unreadable)
+    refused = h.router.model_call_refused(_call("run_command", command="uptime"), f"{MODEL_Q}, {UNATTACHED[0]}")
+    assert refused is not None and refused.executed is False and refused.success is False, refused
+    assert refused.refusal.startswith("the command uptime"), refused.refusal
+
+
 def test_the_models_call_on_a_bare_turn_is_not_refused_by_the_rule(h):
     assert h.router.model_call_refused(_call("run_command", command="dig example.com"), MODEL_Q) is None
 
