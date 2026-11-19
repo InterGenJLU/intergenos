@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from intergen.router import ConversationRouter
 from intergen.interfaces.types import Message, MessageRole, ToolCall, ToolResult
 from intergen.interfaces.provenance import Provenance
+from intergen.tests.declared_tools import STAYS
 
 
 def _sentinel_callback(call, decision):  # the review surface the registry invokes
@@ -32,7 +33,9 @@ class _RecordingTools:
         self.seen_callback = "UNSET"
 
     def get_tool(self, name):
-        return object()  # non-None so _execute_tool_for_intent proceeds
+        # Non-None so _execute_tool_for_intent proceeds; the demo tool is a
+        # read of this machine, and declares so.
+        return STAYS
 
     def get_tool_schemas(self):
         # A schema as the registry returns one: the delivery screens read its name.

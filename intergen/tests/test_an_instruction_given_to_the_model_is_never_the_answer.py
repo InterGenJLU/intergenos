@@ -59,6 +59,7 @@ from intergen.interfaces.types import (
 )
 from intergen.llm import ContextMessage
 from intergen.safety import screen_capability_claim
+from intergen.tests.declared_tools import production
 from intergen.tests import (
     test_a_tool_turn_answer_is_screened_and_a_failed_stream_is_recorded as screened,
 )
@@ -136,7 +137,8 @@ class _Registry(screened._Tools):
         self.calls = []
 
     def get_tool(self, name):
-        return None
+        # The turn's tools declare what the production tools declare.
+        return production(name)
 
     def get_all_names(self):
         return [t.name for t in screened._TOOLS]
@@ -276,6 +278,9 @@ class InTheBrowserAnEchoedInstructionIsRefused(_Case):
         from intergen.web_server import ConnectionContext, WebServer
         router = screened._web_router(self.llm)
         self.registry = _Registry()
+        # The router's gate reads the panel's registry, as the daemon hands both
+        # the one registry: its tools declare whether a call leaves the machine.
+        router._tools = self.registry
         server = WebServer(router=router, llm=self.llm, tools=self.registry,
                            governance=None)
         ctx = ConnectionContext(client_id="c1", source_interface="web",

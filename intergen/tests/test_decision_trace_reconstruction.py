@@ -31,7 +31,7 @@ from unittest import mock
 
 import intergen.trace as trace_mod
 from intergen.tests import trace_reconstruct as tr
-from intergen.interfaces.tool import BaseTool
+from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import (
     LLMResponse, Message, MessageRole, RouteResult, SafetyTier, ToolCall,
     ToolResult, ToolSchema,
@@ -242,7 +242,10 @@ class TraceFileLoaderTests(unittest.TestCase):
 
 class _ListPrinters(BaseTool):
     """A read-only (AUTO) stub tool — the gate returns 'execute', so the turn
-    exercises the real tool.execute + tool.gate span path end to end."""
+    exercises the real tool.execute + tool.gate span path end to end. It reads
+    this machine's printer list, and declares that no call leaves it."""
+
+    leaves_the_machine = MachineReach.NEVER
 
     @property
     def name(self) -> str:

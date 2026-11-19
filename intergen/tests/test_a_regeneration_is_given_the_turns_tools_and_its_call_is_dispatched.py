@@ -42,6 +42,7 @@ from unittest import mock
 
 from intergen import glass
 from intergen.interfaces.types import Message, MessageRole, RouteResult, ToolResult
+from intergen.tests.declared_tools import production
 from intergen.safety import (
     capability_denial_correction_note,
     local_state_correction_note,
@@ -89,7 +90,8 @@ class _Registry:
         return list(screened._TOOLS)
 
     def get_tool(self, name):
-        return None
+        # The turn's tools declare what the production tools declare.
+        return production(name)
 
     def get_all_names(self):
         return [t.name for t in screened._TOOLS]
@@ -275,6 +277,9 @@ class _WebCase(_Case):
         super().setUp()
         from intergen.web_server import ConnectionContext, WebServer
         web_router = screened._web_router(self.llm)
+        # The router's gate reads the panel's registry, as the daemon hands both
+        # the one registry: its tools declare whether a call leaves the machine.
+        web_router._tools = self.registry
         self.server = WebServer(router=web_router, llm=self.llm,
                                 tools=self.registry, governance=None)
         self.ws = _Socket()

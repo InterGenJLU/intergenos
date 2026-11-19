@@ -42,6 +42,7 @@ from intergen.interfaces.types import (
     ToolResult,
 )
 from intergen.router import _SEMANTIC_INCOHERENCE_FALLBACK
+from intergen.tests.declared_tools import production
 from intergen.tests import (
     test_a_tool_turn_answer_is_screened_and_a_failed_stream_is_recorded as screened,
 )
@@ -65,6 +66,10 @@ class _Registry:
 
     def get_all_names(self):
         return [s.name for s in screened._TOOLS]
+
+    def get_tool(self, name):
+        # The turn's tools declare what the production tools declare.
+        return production(name)
 
     def execute(self, call, **_kw):
         self.calls.append(call)

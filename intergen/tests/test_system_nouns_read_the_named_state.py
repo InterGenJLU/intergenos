@@ -9,6 +9,7 @@ from unittest import mock
 from intergen.interfaces.provenance import Provenance
 from intergen.interfaces.tool import BaseTool
 from intergen.interfaces.types import SafetyTier, ToolCall, ToolResult, ToolSchema
+from intergen.tests.declared_tools import production
 from intergen.tests.test_a_search_the_person_did_not_ask_for_is_offered_not_run import (
     _StreamingModel, _WS, _router,
 )
@@ -38,6 +39,13 @@ ALTERNATES = {
 
 
 class RecordingReading(BaseTool):
+    # It stands for run_command, so it declares what run_command declares: a
+    # command leaves the machine by its own words (declared_tools.production).
+    leaves_the_machine = production("run_command").leaves_the_machine
+
+    def leaves_with(self, arguments):
+        return production("run_command").leaves_with(arguments)
+
     @property
     def name(self):
         return "run_command"

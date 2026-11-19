@@ -10,7 +10,9 @@ read as local. Every tool now states it (BaseTool.leaves_the_machine: never,
 always, or by its arguments), the registry answers from that statement alone
 (tool_registry.call_leaves_the_machine), and a tool that states nothing, a call
 whose statement cannot be read and a handler that is not a tool of this machine
-each count as one that leaves.
+each count as one that leaves. The floor at the model's dispatch reads the same
+answer: a call the model makes of a tool that states nothing is held and offered,
+on the turn that asks for it too, as the last case pins.
 """
 
 from __future__ import annotations
@@ -56,6 +58,22 @@ class _Undeclared(BaseTool):
 
     def execute(self, arguments: dict[str, Any]) -> ToolResult:
         return ToolResult(call_id="", name="fetch_page", content="fetched", success=True)
+
+
+class _StaysTwin(_Undeclared):
+    """The same tool under another name, stating that no call of it leaves the machine (the last case's control)."""
+
+    leaves_the_machine = MachineReach.NEVER
+
+    @property
+    def name(self) -> str:
+        return "read_page"
+
+    @property
+    def schema(self) -> ToolSchema:
+        return ToolSchema(name="read_page", description="Fetch a page.",
+                          parameters={"type": "object", "properties": {"url": {"type": "string"}}},
+                          safety_tier=SafetyTier.AUTO)
 
 
 def _registry() -> ToolRegistry:
@@ -105,3 +123,39 @@ def test_a_declaration_that_cannot_be_read_counts_as_leaving(monkeypatch):
         def get_tool(self, name):
             raise RuntimeError("cannot name it")
     assert call_leaves_the_machine(declared_tool(Raising(), "run_command"), {"command": "uptime"}) is True
+
+
+@pytest.mark.parametrize("floor", ["locked", "native"])
+def test_a_model_call_of_a_tool_that_declares_nothing_is_held_at_its_dispatch(floor, monkeypatch):
+    """The fail-closed reading at the model's dispatch, on both surfaces (the panel's gate, model_call_refused,
+    and the model stage, _execute_the_models_call): the model's call of a tool that states nothing is held,
+    even on the turn that asks for it in so many words, since no code-owned reader reads a call of it, and
+    nothing is dispatched; the same call of its twin that states it stays goes on to the registry."""
+    from intergen import net_diagnostics
+    from intergen import router as router_mod
+    from intergen.interfaces.provenance import Provenance
+    from intergen.interfaces.types import ToolCall
+    from intergen.tests.routing_suite import harness
+
+    harness.assert_private_environment()
+    monkeypatch.setattr(net_diagnostics, "has_default_route", lambda *a, **k: True)
+    h = harness.Harness(harness.OWN_TREE, floor, frozenset({"sshd.service"}))
+    try:
+        h.router._tools.register(_Undeclared())
+        h.router._tools.register(_StaysTwin())
+        text = "fetch the page example.com"
+        seen = {}
+        for name in ("fetch_page", "read_page"):
+            call = ToolCall(name=name, arguments={"url": "example.com"}, call_id="c1",
+                            source_of_request=Provenance.USER_DIRECT)
+            h.router.reset_conversation_state()
+            h.router.route(text, decide_only=True)
+            panel = h.router.model_call_refused(call, text)
+            del h.calls[:]
+            stage = h.router._execute_the_models_call(call)
+            seen[name] = (router_mod.is_model_call_hold(panel), router_mod.is_model_call_hold(stage),
+                          [list(c) for c in h.calls])
+        assert seen == {"fetch_page": (True, True, []),
+                        "read_page": (False, False, [["read_page", {"url": "example.com"}]])}, seen
+    finally:
+        h.close()

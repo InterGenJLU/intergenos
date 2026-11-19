@@ -536,6 +536,11 @@ def test_a_stop_keeps_the_receipt_of_a_tool_that_already_finished():
                            source_of_request=Provenance.USER_DIRECT)
 
     class Tools(_OneTool):
+        def get_tool(self, _name):
+            # The call reads this machine, and its tool declares so.
+            from intergen.tests.declared_tools import STAYS
+            return STAYS
+
         def execute(self, call, **kwargs):
             result = super().execute(call, **kwargs)
             bound_turn_stop().cancel('stopped-by-user')
@@ -544,7 +549,11 @@ def test_a_stop_keeps_the_receipt_of_a_tool_that_already_finished():
     async def scenario():
         llm = Model()
         router = _model_router(llm)
-        panel = WebServer(router=router, llm=llm, tools=Tools(), governance=None)
+        tools = Tools()
+        # The router's gate reads the panel's registry, as the daemon hands both
+        # the one registry: its tools declare whether a call leaves the machine.
+        router._tools = tools
+        panel = WebServer(router=router, llm=llm, tools=tools, governance=None)
         panel._sessions = MagicMock()
         panel._sessions.list_sessions.return_value = []
         ctx = ConnectionContext(client_id='finished-tool', source_interface='web',
