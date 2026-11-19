@@ -16457,7 +16457,8 @@ class ConversationRouter(RouterInterface):
         keyword routes, the same gate, the same screens. Returns the handled
         result, or None when nothing handled it (the caller continues as if the
         resolution had not happened; the model is never given the resolved
-        text in the person's name).
+        text in the person's name: the re-entry stops before the model's
+        routes, so nothing is asked and nothing recorded for it).
 
         ``typed`` is the re-entry's own text as typed, which the turn's text
         does not hold: the resolved text itself when it is drawn word for word
@@ -16482,7 +16483,8 @@ class ConversationRouter(RouterInterface):
         local.reentry_read = tuple(outer_read) + tuple(read)
         try:
             result = self._route_single(resolved, trail_scope="follow_up",
-                                        decide_only=decide_only)
+                                        decide_only=decide_only,
+                                        code_owned_only=True)
         finally:
             local.reentry = outer
             local.reentry_read = outer_read
@@ -18727,7 +18729,8 @@ class ConversationRouter(RouterInterface):
 
     def _route_single(self, user_input: str,
                       *, trail_scope: "str | None" = None,
-                      decide_only: bool = False) -> RouteResult:
+                      decide_only: bool = False,
+                      code_owned_only: bool = False) -> RouteResult:
         """Route a single (non-compound) query through P1→P4.
 
         ``trail_scope`` (BLOCK-2 ride b): when this routes a DECOMPOSED sub-query,
@@ -18737,7 +18740,17 @@ class ConversationRouter(RouterInterface):
         reconstructs whole — the top-level ``decompose``/``decomposed`` frame plus
         every sub-query's own keyword/semantic/llm cascade — instead of the
         sub-queries being an opaque gap between them. ``None`` (the memory-complaint
-        re-route + any direct call) records nothing extra, unchanged behavior."""
+        re-route + any direct call) records nothing extra, unchanged behavior.
+
+        ``code_owned_only``: the text is not the person's own words but what a
+        re-entry of the ladder resolved them to (a follow-up's ask, a typed
+        command read without its prefix), and only the code-owned routes take
+        it. Where it would reach a model route (the answer about what the
+        assistant does, an uncovered how-to, the tools route, the floor) the
+        model is not asked and nothing is recorded: the result is not handled,
+        and the caller goes on with the person's own words. Without this the
+        model was handed the resolved text, its answer was written into the
+        conversation, and the caller then discarded it unseen."""
         def _note(stage: str, outcome: str, **why: "Any") -> None:
             # On the turn's decision path as a sub-ladder of the stage that
             # routed this clause (decomposed, a follow-up, a re-route).
@@ -18748,6 +18761,13 @@ class ConversationRouter(RouterInterface):
                 return
             self._trail_note(stage, outcome, scope=trail_scope,
                              sub_query=user_input, **why)
+
+        def _no_model_route(stage: str) -> RouteResult:
+            # The model route this text would reach, not taken: a re-entry
+            # takes the code-owned routes alone (code_owned_only).
+            _note(stage, "skipped",
+                  reason="a re-entry takes the code-owned routes only")
+            return RouteResult(text="", source=stage, handled=False)
 
         # The memory slot first, as on a turn of its own: a clause the
         # compound-memory pattern marks is the memory slot's, never the model's.
@@ -18763,6 +18783,8 @@ class ConversationRouter(RouterInterface):
             instructional
             and getattr(self, "_turn_asks_what_the_assistant_does", False))
         if asks_the_assistant:
+            if code_owned_only:
+                return _no_model_route("llm_freeform")
             if decide_only:
                 _note("llm_freeform", "won", assistant_actor=True,
                       decide_only=True)
@@ -18778,6 +18800,8 @@ class ConversationRouter(RouterInterface):
                 return explanation
             # An uncovered how-to remains a question, including when teaching
             # data is unavailable. Never turn its verbs into an action dispatch.
+            if code_owned_only:
+                return _no_model_route("llm_freeform")
             if decide_only:
                 _note("llm_freeform", "won", explain_prior=True, decide_only=True)
                 return self._try_llm_freeform(user_input, decide_only=True)
@@ -18821,6 +18845,8 @@ class ConversationRouter(RouterInterface):
                 return guard
             if guard.tool_calls:
                 _note("state_fastpath", "rejected", **_declined_run(guard))
+        if code_owned_only:
+            return _no_model_route("llm_tools")
         result = self._try_llm_tools(user_input)
         if result.handled:
             _note("llm_tools", "won")
