@@ -13,7 +13,7 @@ The default install ships the Microsoft-signed shim, vendor firmware and CPU mic
 > **Verify before you write it:** check the signature on the checksum file, then check the image against the checksum — [the steps are here](docs/getting-started.md#2-verifying-the-iso-image).
 > Signed on-hardware with the [release key](https://repo.intergenos.org/keys/intergenos-release-key.asc), fingerprint `5597 A3E0 587B 2530 06D0 DD7B 8C50 8261 8208 3050` — the same key signs the image checksum, the release tag and the package mirror index.
 
-InterGenOS puts the user in control of their own machine. Every package is compiled from source with deliberate choices. Every design decision serves one purpose: giving people a system they understand, can modify, and can trust.
+InterGenOS puts the user in control of their own machine. Building from source is one rung of its security ladder: it takes no other distribution's packages, so nothing rests on another's word for what is inside them. Every design decision serves one purpose: giving people a system they understand, can modify, and can trust.
 
 **InterGen**, the local AI assistant, doesn't just help you use your system — it helps you understand and secure it. It runs on everything from a laptop with no discrete graphics to a GPU workstation, fully offline, choosing its model tier from the graphics hardware it finds. Every tier is multimodal. **InterGen Sentinel** — its security-scanner layer — scans the web search results, files and screenshots that enter a conversation before the model acts on them: a deterministic rules scanner that is always on, and a local model-backed classifier (`Local-Qwen`, which uses InternVL3.5-2B by default) that attaches when its configured model is present and verified.
 
