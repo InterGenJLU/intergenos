@@ -54,8 +54,8 @@ _DA_SPLIT = ("        if turn.decomposition.needs_decomposition:\n"
 # the two leaves every reading committed before it is read.
 _STEPS = ("    \"_claim_system_noun_teach\", \"_claim_keyword\", \"_claim_semantic\",\n"
           "    \"_claim_system_map\", \"_claim_destructive_decline\",\n"
-          "    \"_ladder_state_question_guard\", \"_ladder_file_lifecycle\",\n")
-_STEPS_SWAPPED = ("    \"_claim_system_noun_teach\", \"_ladder_state_question_guard\", \"_claim_semantic\",\n"
+          "    \"_claim_state_question_guard\", \"_ladder_file_lifecycle\",\n")
+_STEPS_SWAPPED = ("    \"_claim_system_noun_teach\", \"_claim_state_question_guard\", \"_claim_semantic\",\n"
                   "    \"_claim_system_map\", \"_claim_destructive_decline\",\n"
                   "    \"_claim_keyword\", \"_ladder_file_lifecycle\",\n")
 _CONTRACT_2_OLD = ("2\twhat is running\tdeterministic\tkeyword,semantic,system_map,llm_tools,direct_answer,cache,decomposed\t"

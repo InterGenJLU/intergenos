@@ -5347,7 +5347,7 @@ LADDER_STEPS = (
     "_claim_state_cache", "_claim_identity", "_claim_memory",
     "_claim_system_noun_teach", "_claim_keyword", "_claim_semantic",
     "_claim_system_map", "_claim_destructive_decline",
-    "_ladder_state_question_guard", "_ladder_file_lifecycle",
+    "_claim_state_question_guard", "_ladder_file_lifecycle",
     "_ladder_llm_tools", "_ladder_llm_freeform",
 )
 
@@ -5364,6 +5364,7 @@ LADDER_ACTS = (
     "ip_answer", "memory_operation", "how_to_answer", "model_explanation",
     "assistant_template_answer", "clause_re_entry", "keyword_route",
     "semantic_route", "system_map_answer", "destructive_decline_answer",
+    "state_question_run",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -8517,9 +8518,23 @@ class ConversationRouter(RouterInterface):
         self._record(result, turn.t0, "safety_decline")
         return result
 
-    def _ladder_state_question_guard(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's state_question_guard stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_state_question_guard(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's state_question_guard entry: a direct question about
+        the machine's state that the entries above left unanswered is this
+        entry's, unless the request is held whole for the model. The claim
+        names the tool the deterministic selector's command runs through and
+        the gates that dispatch passes; its act hands the request to the
+        route-to-tools fallback (_try_deterministic_fallback), which may
+        answer nothing (the selector resolves no read-only command, a gate
+        refuses the dispatch, the run has nothing to say), so the claim is
+        conditional and the ladder then resumes at the next entry. The
+        command is not named: the selector is asked once, where the dispatch
+        is made, past the gates. No intent is named: no rule of the keyword
+        layer reads the request here. A request that is not a direct state
+        question is declined here, and a state question held whole for the
+        model is not handed to the fallback: the entry is skipped. The
+        fallback reads the request's question again where it runs. The claim
+        reads the turn and writes nothing."""
         # ROUTE-TO-TOOLS GUARD (pre-P3): a DIRECT system-state question that P1/P2
         # missed because of verbose/casual phrasing ("...curious about how much
         # disk space I have left") but the deterministic command selector CAN
@@ -8533,30 +8548,50 @@ class ConversationRouter(RouterInterface):
         _s = time.monotonic()
         _state_q = (self._looks_like_state_question(turn.lower_input)
                     and bool(_reading_stage_question(turn.user_input)))
-        if _state_q and not turn.route_compound_whole:
-            guard = self._try_deterministic_fallback(turn.user_input)
-            if guard.handled:
-                turn.span.set_attribute("route_to_tools_guard", True)
-                self._stage("state_question_guard", "matched", _s, guard,
-                            pattern="_looks_like_state_question and _state_question",
-                            tool_calls=[{"tool": tc.name,
-                                         "arguments": tc.arguments}
-                                        for tc in guard.tool_calls])
-                self._record(guard, turn.t0, "keyword")
-                return guard
-            self._stage("state_question_guard", "declined", _s,
+        if not _state_q:
+            return Claim(
+                "state_question_guard",
+                why=("declined", _s, (("reason", (
+                    "not a direct state question "
+                    "(_looks_like_state_question and _state_question)")),)))
+        if turn.route_compound_whole:
+            return Claim(
+                "state_question_guard",
+                why=("skipped", _s, (("reason", (
+                    "held whole for the model "
+                    "(route_compound_whole)")),)))
+        return Claim("state_question_guard", "conditional", answerer="tool",
+                     tool="run_command", gates=LADDER_GATES,
+                     act=("state_question_run", _s))
+
+    def _act_state_question_run(self, turn: "_LadderTurn", claim: "Claim"
+                                ) -> "RouteResult | None":
+        """The state_question_guard entry's act: the request is handed to the
+        route-to-tools fallback (_try_deterministic_fallback), which asks the
+        deterministic selector for a read-only command, passes the dispatch's
+        gates, runs the command and answers from its result, or answers in
+        code about another place. Where it answers, the answer is the turn's:
+        the span is marked, the stage is noted matched with the calls made
+        and the turn is recorded. Where it answers nothing the stage is noted
+        declined, with the call it made and why the run did not answer, and
+        nothing is answered: the ladder resumes at the next entry."""
+        _kind, since = claim.act
+        guard = self._try_deterministic_fallback(turn.user_input)
+        if guard.handled:
+            turn.span.set_attribute("route_to_tools_guard", True)
+            self._stage("state_question_guard", "matched", since, guard,
                         pattern="_looks_like_state_question and _state_question",
-                        **_declined_run(guard),
-                        reason=_declined_run_reason(
-                            guard, "the command selector resolved no "
-                                   "read-only command"))
-        else:
-            self._stage("state_question_guard",
-                        "declined" if not _state_q else "skipped", _s, reason=(
-                            "not a direct state question "
-                            "(_looks_like_state_question and _state_question)" if not _state_q
-                            else "held whole for the model "
-                                 "(route_compound_whole)"))
+                        tool_calls=[{"tool": tc.name,
+                                     "arguments": tc.arguments}
+                                    for tc in guard.tool_calls])
+            self._record(guard, turn.t0, "keyword")
+            return guard
+        self._stage("state_question_guard", "declined", since,
+                    pattern="_looks_like_state_question and _state_question",
+                    **_declined_run(guard),
+                    reason=_declined_run_reason(
+                        guard, "the command selector resolved no "
+                               "read-only command"))
         return None
 
     def _ladder_file_lifecycle(self, turn: "_LadderTurn") -> "RouteResult | None":

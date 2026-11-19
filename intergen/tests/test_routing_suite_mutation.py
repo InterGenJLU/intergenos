@@ -49,9 +49,9 @@ def test_the_swap_exchanges_the_two_entries_in_the_table_of_steps_and_nothing_el
     swapped, _contract = apply_mutant(mutant, ROUTER, CONTRACT)
     assert sorted(swapped.split()) == sorted(ROUTER.split())
     before, after = _the_steps(ROUTER), _the_steps(swapped)
-    keyword, guard = before.index("_claim_keyword"), before.index("_ladder_state_question_guard")
+    keyword, guard = before.index("_claim_keyword"), before.index("_claim_state_question_guard")
     assert keyword < guard
-    assert (after[keyword], after[guard]) == ("_ladder_state_question_guard", "_claim_keyword")
+    assert (after[keyword], after[guard]) == ("_claim_state_question_guard", "_claim_keyword")
     assert [name for at, name in enumerate(after) if at not in (keyword, guard)] == [
         name for at, name in enumerate(before) if at not in (keyword, guard)]
     # The reading the entries between the two read is committed above both, in the swapped table too.

@@ -4896,6 +4896,299 @@ def test_the_destructive_decline_entry_stands_where_its_step_stood_and_the_old_s
     steps = router_mod.LADDER_STEPS
     at = steps.index("_claim_destructive_decline")
     assert steps[at - 1:at + 2] == (
-        "_claim_system_map", "_claim_destructive_decline", "_ladder_state_question_guard")
+        "_claim_system_map", "_claim_destructive_decline", "_claim_state_question_guard")
     assert not hasattr(ConversationRouter, "_ladder_destructive_decline")
     assert router_mod.LADDER_ACTS.count("destructive_decline_answer") == 1
+
+
+# ----------------------------------------------------------------------------------- the state_question_guard entry
+
+STATE_GUARD = "state_question_guard"
+A_STATE_QUESTION_THE_ROUTES_MISS = "show me the running processes"      # no keyword rule reads it; the selector does
+THE_COMMAND_IT_RESOLVES_TO = {"command": "ps aux"}
+A_STATE_QUESTION_IN_CAPITALS = "Hey, HOW MANY processes are running"   # its marker is read in the lowered text
+A_STATE_QUESTION_THE_TURN_FORBIDS = "show me the running processes without running any commands"
+A_STATE_QUESTION_NO_COMMAND_ANSWERS = "show me the running processes on web1"     # nothing is dispatched for it
+ONLY_THE_FIRST_READING_HOLDS = "forget what i said, how much ram is taken"
+ONLY_THE_SECOND_READING_HOLDS = "forget that. show me the running processes."
+AN_ACTION_ELSEWHERE_THEN_A_STATE_QUESTION = "ssh into web1 and restart nginx. how much ram is free?"
+A_FORGET_THEN_A_STATE_QUESTION_IN_A_COMPOUND = "forget my name. also how much ram is taken and who wrote hamlet"
+THE_GUARDS_PATTERN = "_looks_like_state_question and _state_question"
+NOT_A_STATE_QUESTION = "not a direct state question (" + THE_GUARDS_PATTERN + ")"
+HELD_WHOLE_FOR_THE_MODEL = "held whole for the model (route_compound_whole)"
+NO_COMMAND_RESOLVED = "the command selector resolved no read-only command"
+THE_TURN_FORBIDS_TOOLS = "the turn's own text forbids running tools"
+FIRST_READING, SECOND_READING, THE_FALLBACK = "_looks_like_state_question", "_reading_stage_question", "the fallback"
+GUARD_DECLINED = ("path_stage", (STATE_GUARD, "declined"), None)
+GUARD_SKIPPED = ("path_stage", (STATE_GUARD, "skipped"), None)
+THE_GUARD_ANSWERS = [("span", ("route_to_tools_guard", True)), ("path_stage", (STATE_GUARD, "matched")),
+                     ("record", (KEYWORD,))]              # the act's own writes where the fallback answered, in order
+A_STAND_IN_CALL = types.SimpleNamespace(name="run_command", arguments={"command": "true"})
+THE_STAND_IN_CALL_NOTED = ("tool_calls", [{"tool": "run_command", "arguments": {"command": "true"}}])
+
+
+def _the_state_question_guard_spied(h, monkeypatch, written: list, handed: list, returned: list, asked: list,
+                                    answer=None, given=None) -> None:
+    """The route-to-tools fallback as the entry's act calls it: onto `handed` where it is entered (how many writes
+    stood, the request) and onto `returned` where it returns (how many writes stood). With `answer`, a stand-in that
+    returns it. The entry's two readings go onto `asked` in the order asked, and the fallback's entry between them:
+    (which, how many writes stood); with `given`, the text each of the three was given goes onto it. The turn's
+    record and every attribute set on a span go onto `written`."""
+    given = [] if given is None else given
+    router = h.router
+    real, real_record = router._try_deterministic_fallback, router._record
+    real_first, real_second = router._looks_like_state_question, router_mod._reading_stage_question
+
+    def fallback(text):
+        asked.append((THE_FALLBACK, len(written)))
+        given.append((THE_FALLBACK, text))
+        handed.append((len(written), text))
+        result = real(text) if answer is None else answer
+        returned.append(len(written))
+        return result
+
+    def first(lower):
+        asked.append((FIRST_READING, len(written)))
+        given.append((FIRST_READING, lower))
+        return real_first(lower)
+
+    def second(text):
+        asked.append((SECOND_READING, len(written)))
+        given.append((SECOND_READING, text))
+        return real_second(text)
+
+    monkeypatch.setattr(router, "_try_deterministic_fallback", fallback)
+    monkeypatch.setattr(router, "_looks_like_state_question", first)
+    monkeypatch.setattr(router_mod, "_reading_stage_question", second)
+    monkeypatch.setattr(router, "_record", lambda result, t0, source: (
+        written.append(("record", (source,))), real_record(result, t0, source))[1])
+    for kind in (trace_mod.Span, trace_mod._NoopSpan):
+        monkeypatch.setattr(kind, "set_attribute", lambda self, name, value, _real=kind.set_attribute: (
+            written.append(("span", (name, value))), _real(self, name, value))[1])
+
+
+def _the_state_question_guard_note(notes: list) -> tuple:
+    (word, fields), = [(note[1], note[2]) for note in notes if note[0] == STATE_GUARD]
+    return word, fields
+
+
+def _asked_where_the_state_question_guard_claims(asked: list, stood: int) -> list:
+    """The readings asked where the entry claims: those asked with `stood` writes made, before the fallback."""
+    upto = next((at for at, (which, _n) in enumerate(asked) if which == THE_FALLBACK), len(asked))
+    return [which for which, n in asked[:upto] if n == stood]
+
+
+@pytest.mark.parametrize("text, readings", [
+    (NO_RULES_REQUEST, [FIRST_READING]),
+    (ONLY_THE_SECOND_READING_HOLDS, [FIRST_READING]),
+    (ONLY_THE_FIRST_READING_HOLDS, [FIRST_READING, SECOND_READING]),
+    (HELD_WHOLE, [FIRST_READING]),
+], ids=["neither reading holds", "only the second would hold", "only the first holds",
+        "held whole for the model and no state question"])
+def test_a_request_that_is_no_state_question_is_declined_by_the_state_question_guard_entry_and_nothing_is_run(
+        h, monkeypatch, text, readings):
+    """The second reading is asked only where the first holds, as the step asked it."""
+    written, claims, after, handed, returned, asked, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    calls = len(h.calls)
+    _the_walk_at(h, monkeypatch, "_claim_state_question_guard", written, claims, after)
+    _the_state_question_guard_spied(h, monkeypatch, written, handed, returned, asked)
+    _path_notes(monkeypatch, notes)
+    h.router.route(text, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    reached, _turn_notes, _turn = after[0]
+    assert nothing_written and handed == [] and h.calls[calls:] == [], "the entry wrote, or the fallback was asked"
+    assert _asked_where_the_state_question_guard_claims(asked, stood) == readings * 2, asked  # the spy asks twice
+    assert claim == Claim(STATE_GUARD, why=("declined", claim.why[1], (("reason", NOT_A_STATE_QUESTION),))), claim
+    assert _timeless(again) == _timeless(claim)
+    own = [w for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
+    assert own == [GUARD_DECLINED], own
+    word, fields = _the_state_question_guard_note(notes)
+    assert word == "declined" and [name for name, _value in fields] == ["reason", "dur_ms"], fields
+
+
+@pytest.mark.parametrize("text", [AN_ACTION_ELSEWHERE_THEN_A_STATE_QUESTION,
+                                  A_FORGET_THEN_A_STATE_QUESTION_IN_A_COMPOUND],
+                         ids=["an action in another place, then a state question", "a forget in a compound"])
+def test_a_state_question_held_whole_for_the_model_is_skipped_by_the_state_question_guard_entry_and_nothing_is_run(
+        h, monkeypatch, text):
+    """Both readings hold and the request is held whole for the model: the fallback is not asked, so no command runs
+    for a turn the model answers whole."""
+    written, claims, after, handed, returned, asked, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    calls = len(h.calls)
+    _the_walk_at(h, monkeypatch, "_claim_state_question_guard", written, claims, after)
+    _the_state_question_guard_spied(h, monkeypatch, written, handed, returned, asked)
+    _path_notes(monkeypatch, notes)
+    h.router.route(text, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    reached, _turn_notes, turn = after[0]
+    assert nothing_written and handed == [] and h.calls[calls:] == [], "the entry wrote, or the fallback was asked"
+    assert turn.route_compound_whole is True
+    assert _asked_where_the_state_question_guard_claims(asked, stood) == [FIRST_READING, SECOND_READING] * 2, asked
+    assert claim == Claim(STATE_GUARD, why=("skipped", claim.why[1], (("reason", HELD_WHOLE_FOR_THE_MODEL),))), claim
+    assert _timeless(again) == _timeless(claim)
+    own = [w for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
+    assert own == [GUARD_SKIPPED], own
+    word, fields = _the_state_question_guard_note(notes)
+    assert word == "skipped" and [name for name, _value in fields] == ["reason", "dur_ms"], fields
+
+
+@pytest.mark.parametrize("decide_only", [True, False], ids=["a caller that streams", "a caller that does not"])
+def test_a_state_question_the_routes_missed_is_claimed_by_the_state_question_guard_entry_and_its_act_runs_the_fallback(
+        h, monkeypatch, decide_only):
+    """The claim is conditional: it names the tool and the gates, no intent and no arguments, and runs nothing. Its
+    act hands the request to the fallback, which makes the one dispatch; the act's own writes follow its return."""
+    router = h.router
+    written, claims, after, handed, returned, asked, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    calls = len(h.calls)
+    _the_walk_at(h, monkeypatch, "_claim_state_question_guard", written, claims, after)
+    _the_state_question_guard_spied(h, monkeypatch, written, handed, returned, asked)
+    _path_notes(monkeypatch, notes)
+    result = router.route(A_STATE_QUESTION_THE_ROUTES_MISS, decide_only=decide_only)
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written and after == [], "the entry wrote while it claimed, or the walk went on"
+    assert claim == Claim(STATE_GUARD, "conditional", answerer="tool", tool="run_command",
+                          gates=router_mod.LADDER_GATES, act=("state_question_run", claim.act[1])), claim
+    assert _timeless(again) == _timeless(claim)
+    assert _asked_where_the_state_question_guard_claims(asked, stood) == [FIRST_READING, SECOND_READING] * 2, asked
+    (at_the_act, text), = handed
+    assert (written[stood:at_the_act], text) == ([], A_STATE_QUESTION_THE_ROUTES_MISS)   # nothing before the fallback
+    assert h.calls[calls:] == [["run_command", THE_COMMAND_IT_RESOLVES_TO]], h.calls[calls:]  # one dispatch, the act's
+    assert [(call.name, call.arguments) for call in result.tool_calls] == [
+        ("run_command", THE_COMMAND_IT_RESOLVES_TO)], result.tool_calls
+    assert result.handled and result.source == KEYWORD, result
+    ending = [w[:2] for w in written[returned[0]:] if w[:2] != LADDER_ENTRY]
+    assert ending[:3] == THE_GUARD_ANSWERS, ending
+    word, fields = _the_state_question_guard_note(notes)
+    assert word == "matched" and fields[:2] == [
+        ("pattern", THE_GUARDS_PATTERN),
+        ("tool_calls", [{"tool": "run_command", "arguments": THE_COMMAND_IT_RESOLVES_TO}])], fields
+    assert [name for name, _value in fields] == ["pattern", "tool_calls", "dur_ms", "source", "linkage"], fields
+
+
+def test_the_state_question_guard_entry_reads_the_lowered_text_and_its_act_hands_on_the_text_as_the_turn_holds_it(
+        h, monkeypatch):
+    """The first reading is given the turn's lowered text, the second reading and the fallback the text as the turn
+    holds it: a marker written in capitals is read, and the fallback's own readers see what the person wrote."""
+    router = h.router
+    written, claims, after, handed, returned, asked, given = [], [], [], [], [], [], []
+    _said_before(h)
+    calls = len(h.calls)
+    _the_walk_at(h, monkeypatch, "_claim_state_question_guard", written, claims, after)
+    _the_state_question_guard_spied(h, monkeypatch, written, handed, returned, asked, given=given)
+    result = router.route(A_STATE_QUESTION_IN_CAPITALS, decide_only=True)
+    (claim, _again, nothing_written, stood), = claims
+    assert nothing_written and claim.outcome == "conditional" and result.handled, claim
+    upto = next(at for at, (which, _n) in enumerate(asked) if which == THE_FALLBACK)   # `given` keeps `asked`'s order
+    here = [given[at] for at, (_which, n) in enumerate(asked[:upto]) if n == stood] + [given[upto]]
+    assert here == [(FIRST_READING, A_STATE_QUESTION_IN_CAPITALS.lower()),
+                    (SECOND_READING, A_STATE_QUESTION_IN_CAPITALS)] * 2 + [
+        (THE_FALLBACK, A_STATE_QUESTION_IN_CAPITALS)], here
+    assert A_STATE_QUESTION_IN_CAPITALS != A_STATE_QUESTION_IN_CAPITALS.lower() and len(h.calls[calls:]) == 1
+
+
+def test_where_a_gate_refuses_the_dispatch_the_state_question_guard_act_notes_the_run_declined_and_the_ladder_resumes(
+        h, monkeypatch):
+    """The claim names the tool and the gates. The turn's own words forbid tools, and that gate is asked where the
+    dispatch is made, under the act: the fallback answers nothing, the stage is noted declined with what happened to
+    the run, no span is marked, no turn is recorded, and the ladder resumes."""
+    router = h.router
+    written, claims, after, handed, returned, asked, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    calls = len(h.calls)
+    _the_walk_at(h, monkeypatch, "_claim_state_question_guard", written, claims, after)
+    _the_state_question_guard_spied(h, monkeypatch, written, handed, returned, asked)
+    _path_notes(monkeypatch, notes)
+    router.route(A_STATE_QUESTION_THE_TURN_FORBIDS, decide_only=True)
+    (claim, _again, nothing_written, _stood), = claims
+    assert nothing_written and (claim.outcome, claim.answerer, claim.tool, claim.gates) == (
+        "conditional", "tool", "run_command", router_mod.LADDER_GATES), claim
+    assert h.calls[calls:] == [] and len(handed) == 1, h.calls[calls:]
+    reached, _turn_notes, _turn = after[0]
+    ending = [w for w in written[returned[0]:reached] if w[:2] != LADDER_ENTRY]
+    assert ending == [GUARD_DECLINED], ending                             # the act's own write, and nothing else
+    word, fields = _the_state_question_guard_note(notes)
+    assert (word, fields[:-1]) == ("declined", [
+        ("pattern", THE_GUARDS_PATTERN), ("reason", THE_TURN_FORBIDS_TOOLS)]), fields
+
+
+def test_a_state_question_no_command_answers_is_noted_declined_by_the_state_question_guard_act_with_no_call(
+        h, monkeypatch):
+    """The request names another machine and the claim does not read that. The fallback dispatches nothing and
+    answers nothing: the stage is noted declined with the pattern and no call, and the ladder resumes."""
+    router = h.router
+    written, claims, after, handed, returned, asked, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    calls = len(h.calls)
+    _the_walk_at(h, monkeypatch, "_claim_state_question_guard", written, claims, after)
+    _the_state_question_guard_spied(h, monkeypatch, written, handed, returned, asked)
+    _path_notes(monkeypatch, notes)
+    router.route(A_STATE_QUESTION_NO_COMMAND_ANSWERS, decide_only=True)
+    (claim, _again, nothing_written, _stood), = claims
+    assert nothing_written and (claim.outcome, claim.tool) == ("conditional", "run_command"), claim
+    assert h.calls[calls:] == [] and len(handed) == 1 and len(after) == 1, h.calls[calls:]
+    ending = [w for w in written[returned[0]:after[0][0]] if w[:2] != LADDER_ENTRY]
+    assert ending == [GUARD_DECLINED], ending
+    word, fields = _the_state_question_guard_note(notes)
+    assert (word, fields[:-1]) == ("declined", [
+        ("pattern", THE_GUARDS_PATTERN), ("reason", NO_COMMAND_RESOLVED)]), fields
+
+
+@pytest.mark.parametrize("answer, fields", [
+    ({"decline_reason": "dispatch_failed", "tool_calls": [A_STAND_IN_CALL]},
+     [("pattern", THE_GUARDS_PATTERN), THE_STAND_IN_CALL_NOTED, ("decline_reason", "dispatch_failed"),
+      ("reason", "the tool ran and failed with no output")]),
+    ({"decline_reason": "turn_text_forbids_tools"},
+     [("pattern", THE_GUARDS_PATTERN), ("reason", THE_TURN_FORBIDS_TOOLS)]),
+    ({}, [("pattern", THE_GUARDS_PATTERN), ("reason", NO_COMMAND_RESOLVED)]),
+], ids=["a run that failed", "a dispatch a gate refused", "nothing said"])
+def test_a_run_that_did_not_answer_is_noted_by_the_state_question_guard_act_with_the_call_it_made_and_why(
+        h, monkeypatch, answer, fields):
+    """Constructed: the fallback is made to return a run that did not answer. The act notes the stage declined with
+    the pattern, the call the run carries beside the run's own reason, and what that reason means, in the step's
+    order; it marks no span and records no turn, and the ladder resumes."""
+    router = h.router
+    written, claims, after, handed, returned, asked, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_state_question_guard", written, claims, after)
+    _the_state_question_guard_spied(h, monkeypatch, written, handed, returned, asked,
+                                    answer=RouteResult(handled=False, **answer))
+    _path_notes(monkeypatch, notes)
+    router.route(A_STATE_QUESTION_THE_ROUTES_MISS, decide_only=True)
+    assert claims[0][0].outcome == "conditional" and len(handed) == 1, claims[0][0]
+    ending = [w for w in written[returned[0]:after[0][0]] if w[:2] != LADDER_ENTRY]
+    assert ending == [GUARD_DECLINED], ending
+    word, noted = _the_state_question_guard_note(notes)
+    assert (word, noted[:-1], noted[-1][0]) == ("declined", fields, "dur_ms"), noted
+
+
+def test_where_the_fallback_answers_the_state_question_guard_act_marks_the_span_notes_the_stage_and_records_the_turn(
+        h, monkeypatch):
+    """Constructed: the fallback is made to return an answer. The act's own writes follow the fallback's return, in
+    the step's order: the span's mark, the stage's matched note with the pattern and the calls the answer carries,
+    the turn's record as a keyword answer. The answer is the turn's and the walk goes no further."""
+    router = h.router
+    written, claims, after, handed, returned, asked, notes = [], [], [], [], [], [], []
+    answer = RouteResult(text="a stand-in answer", source=KEYWORD, handled=True, tool_calls=[A_STAND_IN_CALL])
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_state_question_guard", written, claims, after)
+    _the_state_question_guard_spied(h, monkeypatch, written, handed, returned, asked, answer=answer)
+    _path_notes(monkeypatch, notes)
+    result = router.route(A_STATE_QUESTION_THE_ROUTES_MISS, decide_only=True)
+    assert (result.text, result.source, result.handled) == ("a stand-in answer", KEYWORD, True), result
+    assert after == [] and len(handed) == 1, after
+    ending = [w[:2] for w in written[returned[0]:] if w[:2] != LADDER_ENTRY]
+    assert ending[:3] == THE_GUARD_ANSWERS, ending
+    word, fields = _the_state_question_guard_note(notes)
+    assert word == "matched" and fields[:2] == [("pattern", THE_GUARDS_PATTERN), THE_STAND_IN_CALL_NOTED], fields
+
+
+def test_the_state_question_guard_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
+    steps = router_mod.LADDER_STEPS
+    at = steps.index("_claim_state_question_guard")
+    assert steps[at - 1:at + 2] == (
+        "_claim_destructive_decline", "_claim_state_question_guard", "_ladder_file_lifecycle")
+    assert not hasattr(ConversationRouter, "_ladder_state_question_guard")
+    assert router_mod.LADDER_ACTS.count("state_question_run") == 1
