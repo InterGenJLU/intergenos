@@ -385,10 +385,15 @@ DROPIN
 
 post_install() {
     set -e
+    # A refresh that fails is said in the hook's notes, beside the tool's own
+    # error, and the hook goes on: a stale icon cache or desktop database is
+    # repaired by the next refresh, and the rest of this hook still has to run.
     if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-        gtk-update-icon-cache --quiet --force /usr/share/icons/hicolor 2>/dev/null || true
+        gtk-update-icon-cache --quiet --force /usr/share/icons/hicolor ||
+            echo "intergen-welcome: refreshing the icon cache of /usr/share/icons/hicolor failed; the Welcomer's icon may be missing until the next refresh" >&2
     fi
-    update-desktop-database -q /usr/share/applications 2>/dev/null || true
+    update-desktop-database -q /usr/share/applications ||
+        echo "intergen-welcome: refreshing the desktop database of /usr/share/applications failed; the Welcomer may be missing from the app grid until the next refresh" >&2
     # A machine that already chose a name server on the Welcomer's name-lookup
     # page carries the drop-in that choice writes, and nothing else that the
     # choice now needs. The Welcomer cannot repair that: it runs once per new
