@@ -583,13 +583,15 @@ def get_enabled_extensions():
     return set(settings.get_strv('enabled-extensions'))
 
 
-# Its load order is load-bearing (see the 91 gschema override): it must stay
-# first in the enabled list whatever writes the list.
+# Kept first in the enabled list whatever writes the list, as the 91 gschema
+# override ships it. The list's order is the order the shell enables the
+# extensions in again after an unlock; it is not the order they start in (the
+# 91 override's comment says what that order is).
 NO_OVERVIEW_EXTENSION = 'intergen-no-overview@intergenos.org'
 
 
 def _enabled_extensions_list():
-    """The enabled extensions, in the order the shell loads them."""
+    """The enabled extensions, in the list's order."""
     settings = Gio.Settings.new('org.gnome.shell')
     return list(settings.get_strv('enabled-extensions'))
 
@@ -1366,8 +1368,8 @@ def build_appearance_page():
 
 # ── Layout choice (GNOME top bar, Windows-style taskbar, top bar + dock) ───
 # Greenlit 2026-06-10 (G3-20): the page AFTER the Theme page. The image ships
-# the stock GNOME layout, the top bar alone (decided; see the 91 gschema
-# override): the taskbar and the dock are opt-in here. The page draws chosen
+# the top bar with the dock (decided 2026-11-18; see the 91 gschema override);
+# the stock top bar alone and the taskbar are choices here. The page draws chosen
 # the layout the machine is in, and a choice APPLIES live by toggling the
 # layout extensions. The dock's *look* ships as a dconf system db
 # (intergenos-default-settings) so it stays authoritative + updatable; this
@@ -1381,8 +1383,8 @@ LAYOUT_CHOICES = [
     {
         'id': 'stock',
         'name': 'GNOME top bar',
-        'description': 'The layout InterGenOS starts with: a top bar with '
-                       'Activities, and your apps in the overview.',
+        'description': 'The stock GNOME layout: a top bar with Activities, '
+                       'and your apps in the overview.',
         'detail': 'Top bar  •  Activities overview',
     },
     {
@@ -1395,8 +1397,8 @@ LAYOUT_CHOICES = [
     {
         'id': 'gnome',
         'name': 'GNOME top bar + dock',
-        'description': 'The classic GNOME layout: a top bar with Activities and '
-                       'a dock for your apps.',
+        'description': 'The layout InterGenOS starts with: a top bar with '
+                       'Activities and a dock for your apps.',
         'detail': 'Top bar  •  app dock  •  Activities overview',
     },
 ]
@@ -1423,8 +1425,8 @@ def layout_in_force(enabled):
 def apply_layout(choice_id):
     """Apply a desktop layout live by toggling the layout extensions.
 
-    Order is preserved and intergen-no-overview stays first (its load order is
-    load-bearing for the no-overview-flash race — see the 91 gschema override).
+    The list's order is kept and intergen-no-overview stays first, as the 91
+    gschema override ships it.
     """
     enabled = _enabled_extensions_list()
     for uuid, on in LAYOUT_EXTENSIONS[choice_id].items():
@@ -1476,9 +1478,9 @@ class LayoutExample(GObject.Object, Gdk.Paintable):
 
 
 def build_layout_page():
-    """Layout page (after Appearance): the GNOME top bar the image ships, a
-    Windows-style taskbar, or the top bar with a dock, drawn as the machine
-    is."""
+    """Layout page (after Appearance): the GNOME top bar, a Windows-style
+    taskbar, or the top bar with the dock the image ships, drawn as the
+    machine is."""
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     box.set_margin_top(24)
     box.set_margin_bottom(24)

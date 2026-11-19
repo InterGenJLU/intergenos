@@ -8,16 +8,18 @@ the machine it runs on:
      drawn chosen when the machine is in none of them;
   2. choosing a row the machine is not in applies it, and choosing the row
      drawn chosen writes nothing, because the machine is already in it;
-  3. the Layout page offers the stock GNOME layout the image ships, and the
-     Layout and Extensions pages, which change the same enabled-extensions
+  3. the Layout page draws the dock layout the image ships chosen on a first
+     run and offers the stock GNOME layout beside it, and the Layout and
+     Extensions pages, which change the same enabled-extensions
      list, draw that list again each time they are shown, without applying
      anything while they do;
   4. the Extensions page's Next writes only the switches the person changed,
      and nothing at all when the person changed nothing;
   5. every write of the enabled list keeps its order, with
-     intergen-no-overview first (the 91 override says why that order is
-     load-bearing), and the override's comment states the number of
-     extensions its list holds.
+     intergen-no-overview first as the 91 override ships it (the order the
+     shell enables the list in again after an unlock; the override's comment
+     says why it is not the order they start in), and the override's comment
+     states the number of extensions its list holds.
 
 The pages are built for real, in a subprocess, on a display this run starts
 for itself with no network listener (the private display of
@@ -316,30 +318,37 @@ def _run(scenario, **kw):
 
 class TheLayoutPageDrawsTheLayoutTheMachineIsIn(unittest.TestCase):
 
-    def test_a_first_run_draws_the_stock_layout_the_image_ships(self):
+    def test_a_first_run_draws_the_dock_layout_the_image_ships(self):
         out = _run('''
 page = w.build_layout_page()
 OUT["enabled"] = enabled()
 OUT["drawn"] = drawn(page)
 OUT["rows"] = [n for n, _ in rows(page)]
+OUT["said"] = {n: description(page, n) for n, _ in rows(page)}
 ''')
-        for uuid in (DTP, ARCMENU, DTD):
-            self.assertNotIn(uuid, out["enabled"], "the image's default list holds a layout extension")
+        self.assertIn(DTD, out["enabled"], "the image's default list does not run the dock")
+        for uuid in (DTP, ARCMENU):
+            self.assertNotIn(uuid, out["enabled"], "the image's default list runs the taskbar")
         self.assertIn(STOCK_ROW, out["rows"], "the page offers no row for the stock layout")
-        self.assertEqual(out["drawn"], [STOCK_ROW])
+        self.assertEqual(out["drawn"], [DOCK_ROW])
+        starts = [n for n, words in out["said"].items()
+                  if words.startswith("The layout InterGenOS starts with")]
+        self.assertEqual(starts, [DOCK_ROW], "the row marked as the layout InterGenOS starts with")
 
     def test_each_layout_the_machine_is_in_is_drawn_chosen(self):
         out = _run('''
-base = enabled()
-for label, extra in (("taskbar", [w.LAYOUT_DTP, w.LAYOUT_ARCMENU]),
+base = [u for u in enabled() if u not in (w.LAYOUT_DTP, w.LAYOUT_ARCMENU, w.LAYOUT_DTD)]
+for label, extra in (("stock", []),
+                     ("taskbar", [w.LAYOUT_DTP, w.LAYOUT_ARCMENU]),
                      ("dock", [w.LAYOUT_DTD]),
                      ("mixed", [w.LAYOUT_DTP])):
     SHELL.set_strv("enabled-extensions", base + extra)
     OUT[label] = drawn(w.build_layout_page())
 ''')
+        self.assertEqual(out["stock"], [STOCK_ROW])
         self.assertEqual(out["taskbar"], [TASKBAR_ROW])
         self.assertEqual(out["dock"], [DOCK_ROW])
-        self.assertEqual(out["mixed"], [], "a machine in neither layout has one drawn chosen")
+        self.assertEqual(out["mixed"], [], "a machine in no layout has one drawn chosen")
 
     def test_choosing_the_taskbar_on_a_first_run_applies_it(self):
         out = _run('''
@@ -355,12 +364,23 @@ OUT["drawn"] = drawn(page)
 
     def test_choosing_the_stock_layout_takes_the_taskbar_off(self):
         out = _run('''
-SHELL.set_strv("enabled-extensions", enabled() + [w.LAYOUT_DTP, w.LAYOUT_ARCMENU])
+base = [u for u in enabled() if u != w.LAYOUT_DTD]
+SHELL.set_strv("enabled-extensions", base + [w.LAYOUT_DTP, w.LAYOUT_ARCMENU])
 page = w.build_layout_page()
 choose(page, "GNOME top bar")
 OUT["enabled"] = enabled()
 ''')
-        self.assertEqual(out["enabled"], _image_default_list())
+        self.assertEqual(out["enabled"], [u for u in _image_default_list() if u != DTD])
+
+    def test_choosing_the_stock_layout_on_a_first_run_takes_the_dock_off(self):
+        out = _run('''
+page = w.build_layout_page()
+choose(page, "GNOME top bar")
+OUT["enabled"] = enabled()
+OUT["drawn"] = drawn(page)
+''')
+        self.assertEqual(out["enabled"], [u for u in _image_default_list() if u != DTD])
+        self.assertEqual(out["drawn"], [STOCK_ROW])
 
     def test_the_row_drawn_chosen_chosen_again_writes_nothing(self):
         out = _run('''
@@ -412,7 +432,8 @@ OUT["scrolls"] = scrolls
 
     def test_shown_again_on_a_mix_of_layouts_it_draws_none_chosen(self):
         out = _run('''
-SHELL.set_strv("enabled-extensions", enabled() + [w.LAYOUT_DTP, w.LAYOUT_ARCMENU])
+base = [u for u in enabled() if u != w.LAYOUT_DTD]
+SHELL.set_strv("enabled-extensions", base + [w.LAYOUT_DTP, w.LAYOUT_ARCMENU])
 layout = w.build_layout_page()
 extensions = w.build_extensions_page()
 show(layout, "Layout")
@@ -748,7 +769,7 @@ OUT["drawn"] = drawn(page)
 OUT["said"] = description(page, "Windows-style taskbar")
 OUT["unchanged"] = enabled() == before
 ''', backend="null")
-        self.assertEqual(out["drawn"], [STOCK_ROW])
+        self.assertEqual(out["drawn"], [DOCK_ROW])
         self.assertTrue(out["said"].startswith("Not applied:"), out["said"])
         self.assertTrue(out["unchanged"])
 
@@ -833,11 +854,12 @@ OUT["enabled"] = enabled()
 
     def test_a_layout_choice_appends_its_extension_in_order(self):
         out = _run('''
+SHELL.set_strv("enabled-extensions", [u for u in enabled() if u != w.LAYOUT_DTD])
 page = w.build_layout_page()
-choose(page, "GNOME top bar + dock")
+choose(page, "Windows-style taskbar")
 OUT["enabled"] = enabled()
 ''')
-        self.assertEqual(out["enabled"], _image_default_list() + [DTD])
+        self.assertEqual(out["enabled"], [u for u in _image_default_list() if u != DTD] + [DTP, ARCMENU])
 
     def test_a_write_puts_intergen_no_overview_first(self):
         out = _run('''
