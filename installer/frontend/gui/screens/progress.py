@@ -165,6 +165,10 @@ class ProgressPage(_ForgePage):
         # paths know who to call.
         self._client = None
         self._install_id = None
+        # The furthest phase the backend reported and whether its Complete
+        # came: what the page says if the backend ends without a result.
+        self._furthest_phase = None
+        self._complete_seen = False
         self._install_started = False
         self._current_state = None
 
@@ -229,6 +233,7 @@ class ProgressPage(_ForgePage):
                 on_complete=self._on_bus_complete,
             )
             self._install_id = self._client.start_install(yaml_content, install_io)
+            self._client.watch_backend(self._on_backend_lost)
         except Exception as e:
             self._on_install_failed(
                 state, f"Could not start install backend over D-Bus: "
@@ -313,6 +318,11 @@ class ProgressPage(_ForgePage):
     def _on_bus_progress(self, install_id, phase, current, total, message):
         if self._install_id and install_id != self._install_id:
             return  # not our install
+        from installer.backend.install import PHASE_ORDER
+        if phase in PHASE_ORDER and (
+                self._furthest_phase is None
+                or PHASE_ORDER.index(phase) > PHASE_ORDER.index(self._furthest_phase)):
+            self._furthest_phase = phase
         self._on_progress_event(phase, current, total, message)
 
     def _on_bus_integrity_warning(self, install_id, package, expected, actual):
@@ -337,6 +347,8 @@ class ProgressPage(_ForgePage):
     def _on_bus_complete(self, install_id, result_dict):
         if self._install_id and install_id != self._install_id:
             return
+        self._complete_seen = True
+        self._client.unwatch_backend()
 
         # Re-package the dict into the same dataclass-shape attribute access
         # the existing _on_install_complete code path expects. Quick
@@ -347,6 +359,23 @@ class ProgressPage(_ForgePage):
         # SimpleNamespace doesn't transform them. Existing code already
         # iterates as for n, m in result.failed_packages — compatible.
         self._on_install_complete(self._current_state, result_ns)
+
+    def _on_backend_lost(self):
+        """The backend's bus name lost its owner before its Complete came:
+        the install ended without a result, so the page fails it, saying how
+        far the backend reported getting, instead of waiting on."""
+        if self._complete_seen or self._current_state is None:
+            return
+        from installer.backend.install import PHASE_ORDER, PHASE_PARTITION
+        phase = self._furthest_phase
+        if phase is not None and (PHASE_ORDER.index(phase)
+                                  >= PHASE_ORDER.index(PHASE_PARTITION)):
+            what = (f"during the {phase} phase, before the install completed; "
+                    "the target disk may be partly written")
+        else:
+            last = f" (the last it reported: the {phase} phase)" if phase else ""
+            what = f"before it reported the partition phase{last}"
+        self._on_install_failed(self._current_state, f"The install backend ended {what}.")
 
     def _run_install_worker(self, state, kwargs):
         """Legacy in-process worker — kept as a fallback hook for test

@@ -100,6 +100,7 @@ class ForgeInstallerClient:
         self._integrity_cb: Optional[Callable[[str, str, str, str], None]] = None
         self._complete_cb: Optional[Callable[[str, Dict[str, Any]], None]] = None
         self._subscription_ids: list[int] = []
+        self._watch_id = 0
 
     def connect(self) -> None:
         if self._bus is None:
@@ -171,6 +172,29 @@ class ForgeInstallerClient:
     # ------------------------------------------------------------------
     # Method calls
     # ------------------------------------------------------------------
+    def watch_backend(self, on_lost: Callable[[], None]) -> None:
+        """Call on_lost once when the backend's bus name has no owner.
+
+        Started once StartInstall has returned, when the backend owns the
+        name: a backend already gone then reports at once. The bus routes
+        the backend's own messages before it reports the backend's exit, so
+        a Complete arrives before a loss that follows it.
+        """
+        self.connect()
+        self.unwatch_backend()
+
+        def vanished(_conn, _name):
+            self.unwatch_backend()
+            on_lost()
+
+        self._watch_id = Gio.bus_watch_name_on_connection(
+            self._bus, BUS_NAME, Gio.BusNameWatcherFlags.NONE, None, vanished)
+
+    def unwatch_backend(self) -> None:
+        if self._watch_id:
+            Gio.bus_unwatch_name(self._watch_id)
+            self._watch_id = 0
+
     def start_install(
         self,
         yaml_content: str,
