@@ -1106,7 +1106,11 @@ def run_install(yaml_path, install_io, archive_dir, packages_dir=None,
             reconcile_note = (
                 f"reconciled {reconciled} file checksums to installed state")
         except Exception as exc:
-            reconcile_note = f"warning: checksum reconcile skipped ({exc})"
+            # Recorded as well as written: the final screens list the result's
+            # warnings, and a progress line alone is gone once the install ends.
+            reconcile_warning = f"checksum reconcile skipped ({exc})"
+            result.warnings.append(reconcile_warning)
+            reconcile_note = f"warning: {reconcile_warning}"
         result.phase_completed = PHASE_HOOKS
         _emit(PHASE_HOOKS, 11, "post-install hooks complete; root password kept")
         _emit(PHASE_HOOKS, 11, reconcile_note)
