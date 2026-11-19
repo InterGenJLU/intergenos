@@ -117,7 +117,3 @@ class ServicesPageSaysWhatIsOn(unittest.TestCase):
             welcome._service_enabled = orig
         self.assertEqual(sorted(seen), sorted(welcome._SERVICE_UNITS.values()))
         self.assertIn("SSH Server is already on", s)
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -963,7 +963,3 @@ class GroupTitleInsetTests(unittest.TestCase):
         # `box.labels` is the group header's own labels box. Rows use
         # `box.title` for the same job, so the rule cannot indent row content.
         self.assertNotIn(".transparent-group box.title", welcome.CUSTOM_CSS)
-
-
-if __name__ == "__main__":
-    unittest.main()

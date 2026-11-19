@@ -92,10 +92,6 @@ class TestWhatThePersonIsTold(unittest.TestCase):
         self.assertTrue("not" in joined or "no record" in joined, joined)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestAMachineWithNoSigningKeyIsToldNothing(unittest.TestCase):
     """A BIOS install signs nothing and has no key to protect."""
 

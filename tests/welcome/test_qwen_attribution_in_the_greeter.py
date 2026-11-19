@@ -98,7 +98,3 @@ class GreeterAttributionTests(unittest.TestCase):
         with mock.patch.object(subprocess, "run",
                                _run("InterGen 0.1.0\nsomething else\n")):
             self.assertIsNone(welcome._qwen_attribution())
-
-
-if __name__ == "__main__":
-    unittest.main()

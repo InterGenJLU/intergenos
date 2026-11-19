@@ -938,7 +938,3 @@ class TestWhatTheUserIsTold(DnsVerbHarness):
                     "machine goes back to the servers its networks hand out. "
                     "The reversal puts back the connections the choice "
                     "changed, and leaves a connection its owner set alone")
-
-
-if __name__ == "__main__":
-    unittest.main()

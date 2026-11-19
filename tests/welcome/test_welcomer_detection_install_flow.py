@@ -428,7 +428,3 @@ def _css_block(css, selector):
     if match is None:
         raise AssertionError(f"no CSS rule for {selector}")
     return match.group(1)
-
-
-if __name__ == "__main__":
-    unittest.main()

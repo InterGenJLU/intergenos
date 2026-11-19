@@ -582,7 +582,3 @@ class TheToolkitIsNamedAndAskedAbout(unittest.TestCase):
         self.assertIs(self._probe_with_output(
             "  nvidia 580.159.04-1\n"
             "  install_date        : 2026-09-02T21:16:20+00:00\n"), True)
-
-
-if __name__ == "__main__":
-    unittest.main()

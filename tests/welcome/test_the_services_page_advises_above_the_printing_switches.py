@@ -228,7 +228,3 @@ class TheNetworkNotice(unittest.TestCase):
                 spoken = [c for c in r["children"] if c[0] not in ("presentation", "none")]
                 self.assertEqual(spoken, [["label", "Label", APPROVED]])
                 self.assertIn(["presentation", "Image", None], r["children"])
-
-
-if __name__ == "__main__":
-    unittest.main()

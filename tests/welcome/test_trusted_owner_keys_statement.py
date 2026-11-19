@@ -266,7 +266,3 @@ class TestTheChecksSeeWhatTheyLookFor(_StandInFirmware):
         while child is not None:
             yield from self._walk(child)
             child = child.get_next_sibling()
-
-
-if __name__ == "__main__":
-    unittest.main()
