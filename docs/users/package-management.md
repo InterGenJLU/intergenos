@@ -89,11 +89,13 @@ version, tier, description, license, download size and checksum — and says
 plainly that it is not installed, so you can read what a package is before
 deciding to add it.
 
-`info` (and its alias `show`) exits with status `0` when the package is
-registered as installed, or `1` when it is not installed. Available package
-metadata still prints with status `1`; an unknown name or unreadable index
-keeps the plain not-installed message. This status describes package
-registration, not file integrity or completion of a vendor download.
+`info` (and its alias `show`) exits with status `0` when it printed a
+report: for an installed package, or for an available one the synced index
+describes. It exits with `1` when the name has no installed record and the
+index has nothing for it, or when the index could not be read; those cases
+keep the plain not-installed message. The status therefore says whether a
+report was printed, not whether the package is installed, its files are
+intact, or a vendor download completed.
 
 ### Operation History
 
