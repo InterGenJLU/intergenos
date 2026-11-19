@@ -566,10 +566,21 @@ def _named_subject(text: str) -> str | None:
     """The subject a pattern captured, without the request's closing marks and
     courtesy; None when what is left names nothing.
 
-    A capture that runs on past a sentence's end is more than the forget: the
-    answer is then the declined verdict, naming the subject in front of the end
-    (nothing when it names nothing) and, beside it, the request behind the end.
-    The end is found in one pass of plain string tests, as in _closing_removed."""
+    A capture that runs on past a sentence's end, or joins a second subject to
+    the first, is more than the forget: the answer is then the declined verdict,
+    naming each subject (in front of the end; nothing when it names nothing)
+    and, beside it, the request behind the end. Every reading of a subject comes
+    here, so the rules hold wherever a subject is read. The end is found in one
+    pass of plain string tests, as in _closing_removed."""
+    def joined(words: str) -> list:
+        """The subjects ``words`` joins, each stripped; ``words`` alone when it
+        carries the reset phrase, which its readers decline as more than the
+        reset (the phrase is a request, not a thing to forget)."""
+        if _RESET_RE.search(words):
+            return [words]
+        return [part.strip() for part in _SUBJECT_JOINER_RE.split(words)
+                if part.strip()] or [words]
+
     subject = _closing_removed(text.strip())
     # The sentinels are answers, not subjects: "forget __ALL__" captured the
     # reset's own sentinel, and every stored fact was cleared.
@@ -599,9 +610,18 @@ def _named_subject(text: str) -> str | None:
         head = _closing_removed(subject[:start].strip())
         names = head not in ("__ALL__", _FORGET_DECLINED) and not all(
             word in _NAMES_NOTHING for word in re.findall(r"\w+", head.lower()))
-        return _ForgetDeclined((head,) if names else (), subject[behind:])
+        return _ForgetDeclined(joined(head) if names else (), subject[behind:])
     if all(word in _NAMES_NOTHING for word in re.findall(r"\w+", subject.lower())):
         return None
+    # A SUBJECT JOINED TO A SECOND NAMES TWO THINGS. "forget my car and my
+    # editor" was once one subject, answered that no such memory existed, and
+    # the reset phrase's subject was read the same way after the named one was
+    # not: "clear all my facts about my car and my bike" was answered "I don't
+    # have any memories about 'my car and my bike'." while both facts stayed
+    # stored. Each subject is named in the declined verdict, wherever it is read.
+    subjects = joined(subject)
+    if len(subjects) > 1:
+        return _ForgetDeclined(subjects)
     return subject
 
 # A negation anywhere in front of a delete verb.
@@ -1641,19 +1661,15 @@ class MemoryManager:
                 subject = _named_subject(match.group(1))
                 if subject is None:
                     return _ForgetDeclined((), beside) if beside else _FORGET_DECLINED
-                # A subject that ran past a sentence's end comes back declined,
-                # the request behind the end beside it (_named_subject): the
-                # clause in front of the forget is named beside it too, and so
-                # is each subject joined in front of the end.
+                # A subject joined to a second, or run past a sentence's end,
+                # comes back declined from _named_subject, naming each subject
+                # and the request behind the end: the clause in front of the
+                # forget is named beside it too.
                 if isinstance(subject, _ForgetDeclined):
-                    named = [part.strip() for head in subject.subjects
-                             for part in _SUBJECT_JOINER_RE.split(head) if part.strip()]
-                    return _ForgetDeclined(named, "; ".join(
+                    return _ForgetDeclined(subject.subjects, "; ".join(
                         clause for clause in (beside, subject.beside) if clause))
-                subjects = [part.strip() for part in _SUBJECT_JOINER_RE.split(subject)
-                            if part.strip()]
-                if beside or len(subjects) > 1:
-                    return _ForgetDeclined(subjects or [subject], beside)
+                if beside:
+                    return _ForgetDeclined([subject], beside)
                 return subject
         return None
 
