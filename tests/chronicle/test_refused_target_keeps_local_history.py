@@ -7,9 +7,13 @@ import json
 from contextlib import redirect_stderr, redirect_stdout
 from types import SimpleNamespace
 
+import gi
 import pytest
 
-from chronicle import api, cli, config, engine, gui, paths, sentinel
+gi.require_version("Pango", "1.0")
+from gi.repository import Pango  # noqa: E402
+
+from chronicle import api, cli, config, engine, gui, paths, sentinel  # noqa: E402
 
 
 @pytest.fixture
@@ -99,7 +103,10 @@ def test_window_queue_row_carries_the_refusal(scratch, monkeypatch):
     window = SimpleNamespace(_status_add=rows.append)
     gui.ChronicleWindow._add_status_rows(window, scratch.engine.status())
     row = next(row for row in rows if row["title"] == "Queue")
-    assert reason in row["subtitle"]
+    # The row's subtitle is Pango markup: the person reads the text Pango
+    # parses from it, and a subtitle Pango refuses fails here.
+    _ok, _attrs, shown, _accel = Pango.parse_markup(row["subtitle"], -1, "\0")
+    assert reason in shown
 
 
 def test_offpeak_drains_local_intents_and_keeps_refused_user_data(scratch, caplog):
