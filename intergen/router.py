@@ -3375,6 +3375,18 @@ def clause_residue(text: str, *, carried: "tuple[str, ...]" = ()) -> "str | None
     return None
 
 
+def _clauses_made_into(text: str, clauses: "list[str]") -> "tuple[str, ...]":
+    """The ``clauses`` of the turn as typed (decomposer.turn_clauses) that
+    Layer 0 (SemanticMatcher._normalize_input) makes into ``text``, a carrier's
+    text: the typed clause the carrier read, when Layer 0 stripped a request
+    frame it knows from it ("could you", "would you ... for me", "I'd like you
+    to ... please"). Layer 0's frames hold no restriction, so the clause says
+    nothing the carrier's text does not."""
+    key = _clause_key(text or "")
+    return tuple(clause for clause in clauses
+                 if key and _clause_key(SemanticMatcher._normalize_input(clause)) == key)
+
+
 class _SearchQueryAsShown(str):
     """A search query staged as the offer showed it: the offer's yes sends it
     exactly (ConversationRouter._pending_search_reply), never a query
@@ -21592,13 +21604,19 @@ class ConversationRouter(RouterInterface):
         # is read as an ask when it is one clause; every other clause of the
         # turn must be one a code-owned carrier reads. The clause is carried as
         # Layer 0 made it and as typed (_text_as_typed), since the floor reads
-        # the turn as typed: "install memroy" is claimed as "install memory".
+        # the turn as typed: "install memroy" is claimed as "install memory";
+        # and the typed clause Layer 0 made it from is carried with it, frame
+        # and all (_clauses_made_into): "Could you install htop?" is claimed
+        # as "install htop".
         # A held call is answered as the staged dispatch answers it, offered
         # with what it would send shown, never handed down the ladder in
         # silence: its result is the refusal the caller tells (_decline_answer),
         # the call not made.
         if call_leaves_the_machine(declared_tool(self._tools, tool_name), arguments):
-            carried = tuple(part for part in (user_input, self._text_as_typed(user_input)) if part)
+            carried = tuple(part for part in (user_input, self._text_as_typed(user_input),
+                                               *_clauses_made_into(
+                                                   user_input, turn_clauses(self._turn_typed_text or "")))
+                            if part)
             residue = clause_residue(self._turn_typed_text or "", carried=carried)
             if residue is not None:
                 held = ToolCall(name=tool_name, arguments=arguments,
