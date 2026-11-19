@@ -1216,7 +1216,9 @@ def build_appearance_page():
     title.add_css_class('page-title')
     box.append(title)
 
-    subtitle = Gtk.Label(label='Pick a style. You can change this anytime in Settings.')
+    subtitle = Gtk.Label(
+        label='Pick a style. You can change it anytime by re-running this '
+              'welcomer.')
     subtitle.add_css_class('page-subtitle')
     box.append(subtitle)
 
@@ -1493,7 +1495,7 @@ def build_layout_page():
 
     subtitle = Gtk.Label(
         label='How should your desktop be arranged? You can change this '
-              'anytime in Settings.')
+              'anytime by re-running this welcomer.')
     subtitle.add_css_class('page-subtitle')
     box.append(subtitle)
 
