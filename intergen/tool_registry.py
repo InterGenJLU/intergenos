@@ -1929,6 +1929,7 @@ class ToolRegistry:
         source_attribution: str = "",
         excerpt: str = "",
         count_call: bool = True,
+        record_provenance: Provenance | None = None,
     ) -> ToolResult | None:
         """The registry's refusals before any review card, in their order.
 
@@ -1944,18 +1945,26 @@ class ToolRegistry:
         the registry will refuse is refused with these words and no person
         is asked to approve it; that caller passes count_call=False, since
         the dispatch that follows counts the call in the usage tally.
+
+        A caller that asks about a call nobody has asked for yet (the
+        router's check of an action an answer would offer) passes the origin
+        that call has as record_provenance: a refusal is recorded under it,
+        while each refusal, and its words, are decided on the call as given,
+        the call a yes would dispatch. None records the call's own.
         """
         tool_name = call.name
         arguments = call.arguments
         if ingress_tracker is None:
             ingress_tracker = IngressTracker()
+        recorded = (call if record_provenance is None
+                    else replace(call, source_of_request=record_provenance))
         tool = self._tools.get(tool_name)
         external_handler = self._external_handlers.get(tool_name)
 
         stopped = self._stopped_turn_result(call)
         if stopped is not None:
             self._audit_log_refusal(
-                call, ingress_tracker, stopped.refusal,
+                recorded, ingress_tracker, stopped.refusal,
                 source_attribution=source_attribution, excerpt=excerpt)
             return stopped
 
@@ -2022,7 +2031,7 @@ class ToolRegistry:
                 "credential files, and no approval can authorise it to."
             )
             self._audit_log_refusal(
-                call, ingress_tracker, refusal,
+                recorded, ingress_tracker, refusal,
                 source_attribution=source_attribution,
                 excerpt=excerpt,
             )
@@ -2043,7 +2052,7 @@ class ToolRegistry:
         if tool is None and external_handler is None:
             content = f"Unknown tool: {tool_name}"
             self._audit_log_refusal(
-                call, ingress_tracker, content,
+                recorded, ingress_tracker, content,
                 source_attribution=source_attribution,
                 excerpt=excerpt,
             )
@@ -2070,7 +2079,7 @@ class ToolRegistry:
             if validation_error:
                 content = f"{VALIDATION_REFUSED}{validation_error}"
                 self._audit_log_refusal(
-                    call, ingress_tracker, content,
+                    recorded, ingress_tracker, content,
                     source_attribution=source_attribution,
                     excerpt=excerpt,
                 )
@@ -2100,7 +2109,7 @@ class ToolRegistry:
                 effective = _effective_before_gate(call, ingress_tracker)
                 words = tool.blocked_refusal(arguments, effective.value) or ""
                 self._audit_log_refusal(
-                    call, ingress_tracker,
+                    recorded, ingress_tracker,
                     words or (
                         f"Blocked: {tool_name} classifies this call in the "
                         "BLOCKED safety tier, so it was refused before the "
@@ -2145,7 +2154,7 @@ class ToolRegistry:
             # refused it as that, a path in the assistant's own /tmp included.
             if act.refusal:
                 self._audit_log_refusal(
-                    call, ingress_tracker,
+                    recorded, ingress_tracker,
                     f"Refused before review: {act.refusal}",
                     source_attribution=source_attribution,
                     excerpt=excerpt,

@@ -9747,7 +9747,10 @@ class ConversationRouter(RouterInterface):
 
         Whether that call is refused is the registry's own answer, asked of
         the very call a yes dispatches (_staged_offer_refused), so nothing is
-        offered that a yes would see refused. A router with no registry
+        offered that a yes would see refused. The person has not asked for
+        that call: the answer offers it, so a refusal of it is recorded under
+        the origin it has, an action the person did not name (user_implied),
+        and not as the person's own request. A router with no registry
         offers nothing, since nothing could run the offer."""
         from intergen.tool_registry import describe_call
         if arguments and tool not in ("run_command", "manage_packages"):
@@ -9766,12 +9769,16 @@ class ConversationRouter(RouterInterface):
                 offer = tool, None, command
             else:
                 offer = "run_command", None, command
-        if self._staged_offer_refused(offer[2], offer[0], offer[1]) is not None:
+        if self._staged_offer_refused(
+                offer[2], offer[0], offer[1],
+                record_provenance=Provenance.USER_IMPLIED) is not None:
             return None
         return offer
 
     def _staged_offer_refused(self, command: str, tool: "str | None",
-                              args: "dict | None") -> "str | None":
+                              args: "dict | None", *,
+                              record_provenance: "Provenance | None" = None
+                              ) -> "str | None":
         """What the person is told in place of an offer the registry refuses
         before any card, or None when it refuses nothing. Every site that
         stages an action offer asks it before it stages (_offer_act, a file
@@ -9785,15 +9792,19 @@ class ConversationRouter(RouterInterface):
         very call accepting the offer dispatches (_staged_offer_call), and a
         refusal is told in the registry's words (gate_refusal_message). The
         check is not a call, so the usage tally does not count it; a refusal
-        is recorded as the registry records every refusal before its card.
-        With no registry nothing could run the offer: it is told as an
-        accepted offer with no registry is (_run_staged_action)."""
+        is recorded as the registry records every refusal before its card,
+        under record_provenance when the site passes one: the origin of a
+        call the person has not asked for (an explain answer's offer), while
+        the create and save sites the person named record their own. With
+        no registry nothing could run the offer: it is told as an accepted
+        offer with no registry is (_run_staged_action)."""
         tools = getattr(self, "_tools", None)
         if tools is None:
             return "Sorry — I can't do that right now."
         call, _ = self._staged_offer_call(command, tool, args)
         refused = tools.refusal_before_review(
-            call, ingress_tracker=self._conv.ingress_tracker, count_call=False)
+            call, ingress_tracker=self._conv.ingress_tracker, count_call=False,
+            record_provenance=record_provenance)
         if refused is None:
             return None
         from intergen.tool_registry import gate_refusal_message
