@@ -52,7 +52,7 @@ For a deeper look at the repository verification process, read the [Repository T
 
 ## 4. The Build Chain
 
-Every package is built from source in an isolated build VM. The only binary inputs are the Microsoft-signed shim and vendor firmware and microcode, each pinned by hash and named as such.
+Packages are built from source in an isolated build VM, apart from the binary inputs named here. The default install ships the Microsoft-signed shim, vendor firmware and CPU microcode, and the Go toolchain as their vendors build them, and its Rust compiler is bootstrapped from a binary seed at build time. The opt-in packages add NVIDIA's drivers, Wine's Gecko and Mono, and the WebAssembly runtime inside InfluxDB as their vendors build them, and use binary seeds or NVIDIA's CUDA toolkit at build time for GHC, OpenJDK and the CUDA-enabled packages; each of these binary inputs is pinned by sha256 in its recipe.
 
 - **Zero-PyPI Methodology**: To protect the supply chain during active attack windows targeting Python packages, InterGenOS sources critical dependencies from verified GitHub release tags rather than relying on PyPI. For an example of this pattern, see the maturin package definition (`packages/core/maturin/`).
 - **Reproducible Vendor Pipelines**: Rust and Go packages use a reproducible cargo-vendor (or equivalent) pipeline. Dependencies are fetched, verified, and packaged offline, so upstream ecosystem volatility cannot break the build or inject compromised code during a compile step.

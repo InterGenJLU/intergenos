@@ -9,9 +9,10 @@
 InterGenOS publishes two kinds of releases:
 
 - **Major releases — `R001`, `R002`, …** A major release is produced by a complete
-  from-source bootstrap: every package in the distribution is rebuilt from source,
+  from-source bootstrap: every package in the distribution is rebuilt from its recipe,
   from an empty build root, with the full validation gate set enforced. A major
-  release proves that the source tree alone reproduces the entire system.
+  release proves that the source tree and the inputs its recipes pin reproduce the
+  entire system.
 - **Point releases — `R001.1`, `R001.2`, …** A point release delivers accumulated
   fixes and minor package additions. Changed packages are rebuilt against the
   proven build substrate of the current major release, a new installation image is

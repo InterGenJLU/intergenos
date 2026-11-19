@@ -1,6 +1,6 @@
 # InterGenOS Documentation
 
-InterGenOS is an AI-integrated Linux distribution built from source (the only binary inputs are the Microsoft-signed shim and vendor firmware and microcode, each pinned by hash). This directory contains the project's working documentation, governance records, and research notes.
+InterGenOS is an AI-integrated Linux distribution built from source. The default install ships the Microsoft-signed shim, vendor firmware and CPU microcode, and the Go toolchain as their vendors build them, and its Rust compiler is bootstrapped from a binary seed at build time. The opt-in packages add NVIDIA's drivers, Wine's Gecko and Mono, and the WebAssembly runtime inside InfluxDB as their vendors build them, and use binary seeds or NVIDIA's CUDA toolkit at build time for GHC, OpenJDK and the CUDA-enabled packages; each of these binary inputs is pinned by sha256 in its recipe. This directory contains the project's working documentation, governance records, and research notes.
 
 If you're new to the project, start here. Otherwise, jump to the section relevant to your role.
 

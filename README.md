@@ -2,7 +2,9 @@
 
 ![InterGenOS — Security is not first. It is only.](images/intergenos_hero.png)
 
-**A Linux distribution built from source (the only binary inputs are the Microsoft-signed shim and vendor firmware and microcode, each pinned by hash) with a custom package manager, a tiered local AI assistant, and an integrated local security scanner.**
+**A Linux distribution built from source with a custom package manager, a tiered local AI assistant, and an integrated local security scanner.**
+
+The default install ships the Microsoft-signed shim, vendor firmware and CPU microcode, and the Go toolchain as their vendors build them, and its Rust compiler is bootstrapped from a binary seed at build time. The opt-in packages add NVIDIA's drivers, Wine's Gecko and Mono, and the WebAssembly runtime inside InfluxDB as their vendors build them, and use binary seeds or NVIDIA's CUDA toolkit at build time for GHC, OpenJDK and the CUDA-enabled packages; each of these binary inputs is pinned by sha256 in its recipe.
 
 **[Website](https://intergenos.org)** · **[Updates](https://intergenos.org/news.html)** · **[Documentation](https://wiki.intergenos.org)** · **[InterGen Studios](https://intergenstudios.com)**
 
