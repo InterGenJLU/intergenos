@@ -1245,7 +1245,45 @@ def _report_warnings(warnings):
             _reporter.warning(warning)
 
 
-def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run):
+class _InstallReach:
+    """How far the install got, for the line a Ctrl-C ends the run with.
+
+    A Ctrl-C reaches this process as KeyboardInterrupt in a prompt (dialog
+    leaves the terminal's interrupt key on) and while run_install runs (it
+    catches only Exception and its own cancel request), so the line reads
+    what the progress callback saw instead of assuming the disk untouched.
+    """
+
+    def __init__(self, dry_run=False):
+        self.dry_run = dry_run
+        self.furthest = None
+        self.completed = False
+
+    def entered(self, phase):
+        from installer.backend import install as backend_install
+        order = backend_install.PHASE_ORDER
+        if phase in order and (self.furthest is None
+                               or order.index(phase) > order.index(self.furthest)):
+            self.furthest = phase
+
+    def interrupted_line(self):
+        from installer.backend import install as backend_install
+        order = backend_install.PHASE_ORDER
+        if self.dry_run:
+            # A dry run logs the disk phase's destructive commands and runs none.
+            return "Cancelled by user. No changes were made to the target disk."
+        if self.completed:
+            return ("Cancelled by user at the end: the install completed, "
+                    "and only the reboot was skipped.")
+        if (self.furthest is None or order.index(self.furthest)
+                < order.index(backend_install.PHASE_PARTITION)):
+            return "Cancelled by user. No changes were made to the target disk."
+        return (f"Cancelled by user during the {self.furthest} phase: "
+                "the target disk may be partly written.")
+
+
+def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run,
+                    reach=None):
     """Read yaml + interactive answers, run the install non-interactively.
 
     Thin wrapper over `installer.backend.install.run_install` — the canonical
@@ -1279,6 +1317,8 @@ def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run):
     phases_total = len(backend_install.PHASE_ORDER)
 
     def _progress(phase, current, total, message):
+        if reach is not None:
+            reach.entered(phase)
         if total != phases_total and not message:
             # count-only update (the installed-file check): one line, counting
             _reporter.count(current, total)
@@ -1336,6 +1376,8 @@ def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run):
         dry_run=dry_run,
         verify_config=verify_config,
     )
+    if reach is not None and result.success:
+        reach.completed = True
 
     _reporter.info("")
     # Every warning the install recorded is listed under the summary's title,
@@ -1476,6 +1518,7 @@ def run_installer(archive_dir, packages_dir=None, dry_run=False):
     live overlay.
     """
     yaml_path = None
+    reach = _InstallReach(dry_run=dry_run)
     try:
         # Walking — yaml-bound choices
         answers = walking()
@@ -1510,7 +1553,7 @@ def run_installer(archive_dir, packages_dir=None, dry_run=False):
             return _cleanup_on_abort(yaml_path=str(yaml_path))
 
         rc = run_declarative(str(yaml_path), install_io, archive_dir,
-                             packages_dir, dry_run)
+                             packages_dir, dry_run, reach=reach)
 
         # Reboot prompt, after an install only: a dry run installed nothing.
         if rc == 0 and not dry_run:
@@ -1535,7 +1578,7 @@ def run_installer(archive_dir, packages_dir=None, dry_run=False):
 
     except KeyboardInterrupt:
         _reporter.info("")
-        _reporter.warning("Cancelled by user. No changes were made to the target disk.")
+        _reporter.warning(reach.interrupted_line())
         return 130
 
     except Exception as e:
