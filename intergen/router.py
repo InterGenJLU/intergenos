@@ -13458,8 +13458,8 @@ class ConversationRouter(RouterInterface):
             ),
             "what operating system": (
                 "This system runs InterGenOS — a Linux distribution built "
-                "entirely from source. I'm InterGen, the AI assistant "
-                "built into it."
+                "from source. I'm InterGen, the AI assistant built into "
+                "it."
             ),
         }
         # Alias phrasings → the canonical key whose answer they share. (These
