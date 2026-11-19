@@ -63,8 +63,8 @@ from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               names_another_account_place,
                               names_another_machine, names_own_account_facts,
                               own_account_arm, without_another_place)
-from intergen.memory import (MemoryManager, _FORGET_DECLINED, _ForgetDeclined,
-                             fact_cache_text, fact_key)
+from intergen.memory import (MemoryManager, _FORGET_DECLINED, _RESET_RE,
+                             _ForgetDeclined, fact_cache_text, fact_key)
 from intergen.interfaces.router import RouterInterface
 from intergen.interfaces.semantic import MatchResult
 from intergen.state_cache import _QUERY_TO_CACHE, StateCache
@@ -778,6 +778,17 @@ _TYPED_PKM_COMMAND_RE = re.compile(
     r"(?:^|`|\b(?:run|execute|type)\s+(?:the\s+)?)\s*" + _COMMAND_PREFIX
     + r"(pkm\s+(?:install|remove|uninstall|update|upgrade|sync|search|info|"
     r"verify|list)\b[^`\n]*?)\s*(?:`|$)", re.IGNORECASE)
+
+
+def _forget_asks_for_more(text: str, verdict: "str | None") -> bool:
+    """Whether the forget parser's verdict on the whole request says it asks
+    for more than the forget: a named forget with a clause beside it or a
+    second subject joined to the first (the parser's _ForgetDeclined), or the
+    reset phrase with anything else in the request (the parser declines the
+    reset phrase then; the reset alone reads as the reset). A forget that
+    names nothing, asked on its own, is not more: the memory entry answers it."""
+    return isinstance(verdict, _ForgetDeclined) or (
+        verdict == _FORGET_DECLINED and _RESET_RE.search(text) is not None)
 
 
 def _typed_package_command(text: str) -> "str | None":
@@ -10684,21 +10695,23 @@ class ConversationRouter(RouterInterface):
         # what's the weather right now" on the locked floor by the web-search
         # offer, and "forget my car and how do i check disk space" by a curated
         # how-to; the forget was dropped without a word in each.
+        #
+        # WHATEVER THE DECOMPOSER SAYS. A request the decomposer does not split
+        # can still ask for more than the forget: "tell me what is taking up
+        # the space on my disk and forget my car" and "what's my ip and forget
+        # my car" were answered by an entry ahead of the memory entry (the
+        # direct answer's disk reading, the IP handler), and "what time is it
+        # and clear my memories" by the direct answer, the forget dropped
+        # without a word and the thing kept. The forget parser reads the whole
+        # request and says so itself (its declined verdict for a forget with
+        # more beside it, for a second subject, or for the reset phrase with
+        # anything else in the request), so that verdict holds the request
+        # whole too, with a store or without one.
         verdict = MemoryManager.is_forget_request(turn.user_input)
-        forget_in_compound = (turn.decomposition.needs_decomposition
-                              and verdict is not None)
-        # A REQUEST IN FRONT OF THE FORGET IS HELD WHOLE TOO. "tell me what is
-        # taking up the space on my disk and forget my car" is not split by
-        # the decomposer, so this entry did not claim it, and an entry that
-        # stands ahead of the memory entry answered the front half (the
-        # direct answer's disk reading; the IP handler for "what's my ip and
-        # forget my car"): the forget was dropped without a word and the
-        # thing stayed kept. The parser reads such a request itself: its
-        # verdict is a decline that names the request beside the forget.
-        # With a memory store that verdict is this entry's to answer, split
-        # or not. With no store the turn goes on as it did.
-        beside_the_forget = bool(getattr(verdict, "beside", ""))
-        if (forget_in_compound or beside_the_forget) and self._memory:
+        forget_in_compound = verdict is not None and (
+            turn.decomposition.needs_decomposition
+            or _forget_asks_for_more(turn.user_input, verdict))
+        if forget_in_compound and self._memory:
             return Claim("forget_in_compound", "firm", answerer="code",
                          declining=(("turn:forget_in_compound", True),),
                          act=("forget_declined",))
@@ -10706,9 +10719,10 @@ class ConversationRouter(RouterInterface):
             "forget_in_compound",
             declining=(("turn:forget_in_compound", forget_in_compound),),
             why=("skipped", None, (("reason", (
-                "the request is not split" if not turn.decomposition.needs_decomposition
-                else "no forget in the request" if not forget_in_compound
-                else "no memory store (held whole instead)")),)))
+                "no memory store (held whole instead)" if forget_in_compound
+                else "the request is not split"
+                if not turn.decomposition.needs_decomposition
+                else "no forget in the request")),)))
 
     @staticmethod
     def _declined_forget(turn: "_LadderTurn") -> str:
@@ -10746,7 +10760,10 @@ class ConversationRouter(RouterInterface):
     def _act_forget_declined(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
         """The forget_in_compound entry's act: the memory slot's declined
         reply for the whole request, which names the request beside the
-        forget where there is one, with the entry's records."""
+        forget where there is one, with the entry's records. A request the
+        decomposer does not split is held by the parser's own verdict, and is
+        answered with that verdict's reply, as the memory entry would answer
+        it."""
         turn.forget_in_compound = True
         glass.emit("decision", "compound_route", detail={
             "is_compound": turn.decomposition.is_compound,
@@ -10754,6 +10771,8 @@ class ConversationRouter(RouterInterface):
             "sub_queries": turn.decomposition.sub_queries,
             "forget_in_compound": True,
             "decomposed": False})
+        # Only ever a declined verdict (_declined_forget): the reply to any other
+        # verdict performs the forget, and this act forgets nothing.
         result = RouteResult(
             text=self._memory.format_forget_response(
                 self._declined_forget(turn)),
