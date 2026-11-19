@@ -54,7 +54,12 @@ HELD = {
                                 ["can you install that without the internet?"]]),
     "typed command": ([], [["sudo pkm install steam; keep everything on this machine"],
                            ["run `sudo pkm install steam` for me but stay offline"],
-                           ["I want YOU to run the `sudo pkm install steam` command FOR me without the internet"]]),
+                           ["I want YOU to run the `sudo pkm install steam` command FOR me without the internet"],
+                           # A restriction inside the command's own clause, which the no-tools
+                           # reader does not read: only the whole-clause read holds these.
+                           ["run `sudo pkm install steam` for me offline"],
+                           ["can you run `sudo pkm install steam` for me without touching the network"],
+                           ["please run `sudo pkm install steam` for me and keep it on this machine"]]),
     "the one question's answer": (ASKED_WHICH, [["can you install that for me please?",
                                                  "steam, but nothing off this machine"]]),
     "do it": (TALKED_UPDATE, [["do it offline"], ["go ahead, but keep it on this machine"],
