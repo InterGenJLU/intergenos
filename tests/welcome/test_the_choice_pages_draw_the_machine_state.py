@@ -478,14 +478,17 @@ def bounds(widget, page):
 
 
 def laid_out(page, timeout=10.0):
-    """Wait until every example box on the shown page has a size: a page is
-    measured once it is drawn, never before (a run that times out measures
-    the zeros and fails)."""
+    """Wait until every example box on the shown page holds a drawn example:
+    a page is measured once it is laid out, never before. The box's own
+    border gives it a size before it is allocated, so what is waited for is
+    the size of the picture or placeholder inside it (a run that times out
+    measures the zeros and fails)."""
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         boxes = [x for x in walk(page) if isinstance(x, Gtk.Box) and x.has_css_class("theme-preview")]
-        sizes = [bounds(b, page) for b in boxes]
-        if boxes and all(r is not None and r[2] > 0 and r[3] > 0 for r in sizes):
+        inside = [b.get_first_child() for b in boxes]
+        if boxes and all(c is not None and c.get_width() > 0 and c.get_height() > 0
+                         for c in inside):
             return
         settle(0.1)
 
@@ -570,6 +573,7 @@ OUT["examples"] = examples(page)
 ''')
         ex = out["examples"]
         stock = ex[STOCK_ROW]
+        self.assertGreater(stock["box"][2], 100, "the page was measured before it was laid out")
         self.assertNotIn("placeholder", stock, "the stock row draws a placeholder")
         pic = stock.get("picture")
         self.assertIsNotNone(pic, "the stock row draws no picture")
@@ -618,6 +622,7 @@ for title, build in (("Layout", w.build_layout_page), ("Appearance", w.build_app
         for title, ex in out["pages"].items():
             self.assertTrue(ex, "the %s page drew no example box" % title)
             for name, entry in ex.items():
+                self.assertGreater(entry["box"][2], 100, "%s was measured before it was laid out" % title)
                 self.assertNotIn("picture", entry, "%s: %s drew a picture with no file" % (title, name))
                 ph = entry.get("placeholder")
                 self.assertIsNotNone(ph, "%s: %s drew no placeholder" % (title, name))
