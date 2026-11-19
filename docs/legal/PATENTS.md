@@ -111,8 +111,9 @@ are the typical opt-in channels.
 
 **InterGenOS disposition:**
 
-- The `packages/desktop/fdk-aac` package is **in the tree** as a
-  source dependency but is **not part of the default ffmpeg
+- The `packages/desktop/fdk-aac` package ships on the default
+  image: PipeWire and gst-plugins-bad take it as a build and
+  runtime dependency. It is **not part of the default ffmpeg
   build**.
 - `packages/desktop/ffmpeg/build.sh` is configured **without**
   `--enable-nonfree` and **without** `--enable-libfdk-aac` in
@@ -128,9 +129,10 @@ are the typical opt-in channels.
   - Records the user's acceptance in `/var/lib/intergen/legal/`
     so re-installation does not silently re-prompt
 
-**For redistributors:** Distributing the default InterGenOS ISO
-does not implicate the FDK-AAC patent posture (FDK-AAC is not
-linked into the ffmpeg binary). Distributing an installed system
+**For redistributors:** the default InterGenOS ISO ships the
+FDK-AAC library, which PipeWire and gst-plugins-bad link, so
+distributing it is subject to the FDK-AAC posture above; the
+default ffmpeg binary does not link it. Distributing an installed system
 where `ffmpeg-nonfree` has been used implicates whatever
 patent dispositions apply in the redistribution channel.
 
