@@ -226,6 +226,11 @@ class OneConsentRecordTests(unittest.TestCase):
             def get_tool(self, name):
                 return object()
 
+            def refusal_before_review(self, call, **kw):
+                # The page asks the registry's refusals before its card;
+                # this read is refused by none of them.
+                return None
+
             def execute(self, call, **kw):
                 captured["trust_state"] = kw.get("trust_state")
                 captured["ingress_tracker"] = kw.get("ingress_tracker")

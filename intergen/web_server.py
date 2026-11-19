@@ -2876,6 +2876,7 @@ class WebServer:
                 "summary": f"{tool_name} failed: {exc}",
             })
             return
+        ctx.conversation.record_execution(tr, call)
         await self._report_user_invoked_result(ctx, call, tr)
 
     async def _report_user_invoked_result(self, ctx: ConnectionContext,
@@ -2885,10 +2886,14 @@ class WebServer:
 
         One report for a result the registry's dispatch returned and for a
         refusal the registry made before the card, so the person reads the
-        same words for the same refusal on either path.
+        same words for the same refusal on either path. A dispatched result
+        is recorded first (record_execution) by the function that called the
+        registry's execute, as every place an execute result comes back is;
+        a refusal before the card reached no dispatch, so it is told and not
+        recorded, as this path's other outcomes that reach no dispatch (a
+        Deny, a block that no review can override, a failure to dispatch)
+        are.
         """
-        ctx.conversation.record_execution(tr, call)
-
         summary = tr.model_summary or (tr.content or "")[:256]
         payload: dict[str, Any] = {
             "type": "tool_executed",
