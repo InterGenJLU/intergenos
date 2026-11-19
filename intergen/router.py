@@ -3254,23 +3254,52 @@ def web_search_route_notice() -> str | None:
             "web right now. Connect to a network and ask again.")
 
 
+# The conversational sentences an explicit lookup request may follow, each
+# matched whole once its lead is removed. A closed list: they ask for nothing,
+# and the four that hold a negator ("I have no idea what that is") forbid
+# nothing.
+_WEB_SEARCH_FRAMING_RE = re.compile(
+    r"h+m+|oh|well|hello|hi|thanks|thank you|"
+    r"i (?:have no idea|do not know|don't know|don't understand) "
+    r"what (?:it|that|this) (?:is|means)", re.IGNORECASE)
+
+
+def _web_request_framing(text: str) -> "str | None":
+    """The conversational sentences before an explicit lookup request, as
+    written: the part of ``text`` that _web_request_text drops before the
+    request sentence. "" when no request sentence follows another; None when a
+    sentence before it is not one of the closed list's framings, and then
+    nothing is dropped. The explicit search's negator reader skips exactly
+    this part and reads the rest (ConversationRouter._run_staged_action)."""
+    parts = _WEB_SEARCH_SENTENCE_RE.split(text)
+    if len(parts) < 2:
+        return ""
+    prefix = text[:-len(parts[-1])]
+    # Drop only recognised conversational framing. An unknown clause may
+    # contain an independent request even when its verb is not in a list.
+    for clause in re.split(r"[.!?]+\s+", prefix):
+        clause = _WEB_SEARCH_LEAD_RE.sub("", clause, count=1).strip(" .!?")
+        if clause and not _WEB_SEARCH_FRAMING_RE.fullmatch(clause):
+            return None
+    return prefix
+
+
 def _web_request_text(text: str) -> str:
     """Remove conversational sentences before an explicit lookup request."""
-    parts = _WEB_SEARCH_SENTENCE_RE.split(text)
-    if len(parts) > 1:
-        prefix = text[:-len(parts[-1])]
-        # Drop only recognised conversational framing. An unknown clause may
-        # contain an independent request even when its verb is not in a list.
-        for clause in re.split(r"[.!?]+\s+", prefix):
-            clause = _WEB_SEARCH_LEAD_RE.sub("", clause, count=1).strip(" .!?")
-            if clause and not re.fullmatch(
-                    r"h+m+|oh|well|hello|hi|thanks|thank you|"
-                    r"i (?:have no idea|do not know|don't know|don't understand) "
-                    r"what (?:it|that|this) (?:is|means)", clause, re.IGNORECASE):
-                return text
-    text = _WEB_SEARCH_LEAD_RE.sub("", parts[-1], count=1)
+    framing = _web_request_framing(text)
+    if framing is None:
+        return text
+    text = _WEB_SEARCH_LEAD_RE.sub("", text[len(framing):], count=1)
     text = _WEB_SEARCH_REQUEST_FRAME_RE.sub("", text, count=1)
     return _WEB_SEARCH_LEAD_RE.sub("", text, count=1)
+
+
+def _without_search_framing(typed: str) -> str:
+    """``typed`` without the conversational sentences an explicit lookup drops
+    before its request (_web_request_framing), as typed; the whole text when
+    it drops none. Read only as the argument of the explicit search's negator
+    check (ConversationRouter._run_staged_action)."""
+    return typed[len(_web_request_framing(typed) or ""):]
 
 
 def _web_request_clauses(text: str) -> list[str]:
@@ -10153,7 +10182,8 @@ class ConversationRouter(RouterInterface):
                 turn.original_input, "dispatch_failed", call, tool_result,
                 source="explicit_web_search")
         else:
-            result = self._run_staged_action(target, "web_search", {"query": target})
+            result = self._run_staged_action(target, "web_search", {"query": target},
+                                             explicit_search=True)
             result.source = "explicit_web_search"
         self._record(result, turn.t0, "explicit_web_search")
         self._stage("explicit_web_search", "matched", since, result)
@@ -15555,8 +15585,13 @@ class ConversationRouter(RouterInterface):
             return self._gate_the_dispatch(call, CallOrigin.MODEL)
 
     def _run_staged_action(self, command: str, tool: str = "run_command",
-                           args: dict | None = None) -> RouteResult:
+                           args: dict | None = None, *,
+                           explicit_search: bool = False) -> RouteResult:
         """Execute a STAGED action — code-owned — through the safety-gated path.
+
+        ``explicit_search`` is True only for the explicit lookup
+        (_act_explicit_search_run): its negator reader skips the conversational
+        sentences that lookup drops (_web_request_framing) and nothing else.
 
         Generalizes the staged-run path (M8-4 script/file lifecycle) to any staged
         tool the offer machinery holds:
@@ -15608,7 +15643,17 @@ class ConversationRouter(RouterInterface):
         leaves = tool == "web_search" or (
             tool not in ("write_file", "manage_packages", "manage_services")
             and command_leaves_the_machine(command))
-        word = unattached_negator(self._turn_typed_text or "") if leaves else None
+        # THE EXPLICIT SEARCH SKIPS THE FRAMING IT DROPS, AND NOTHING WIDER.
+        # "I have no idea what that is. Search the web for X" is searched for
+        # its request sentence alone (_web_request_text), and the sentences
+        # before it are the closed list's framings, which forbid nothing. Its
+        # reader skips exactly those, found in the words as typed, and reads
+        # every other word: a negator in the request sentence, a sentence
+        # outside the list and a framing typed another way still stop it.
+        skip_framing = explicit_search and tool == "web_search"
+        word = (unattached_negator(_without_search_framing(self._turn_typed_text or "")
+                                   if skip_framing else self._turn_typed_text or "")
+                if leaves else None)
         if word is not None:
             what = (f"the search for \"{args.get('query', command) if args else command}\""
                     if tool == "web_search" else f"the command {command}")
