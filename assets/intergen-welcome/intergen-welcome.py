@@ -19,7 +19,8 @@ import sys
 
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
-from gi.repository import Gtk, Adw, Gio, GLib, Gdk, Pango
+gi.require_version('Graphene', '1.0')
+from gi.repository import Gtk, Adw, Gio, GLib, Gdk, GObject, Graphene, Pango
 
 
 # ---------------------------------------------------------------------------
@@ -1307,6 +1308,8 @@ def build_appearance_page():
             # Placeholder — show color swatch based on theme
             placeholder = Gtk.Label(label='Preview')
             placeholder.add_css_class('dim-label')
+            # Centred in the box, not at its left edge (the box is horizontal).
+            placeholder.set_hexpand(True)
             placeholder.set_halign(Gtk.Align.CENTER)
             placeholder.set_valign(Gtk.Align.CENTER)
             preview.append(placeholder)
@@ -1432,6 +1435,46 @@ def apply_layout(choice_id):
     return set_enabled_extensions(enabled)
 
 
+# The shape every layout example is measured at: the layout previews are
+# drawn at 400x250, the box's own 200x125 at twice the scale.
+LAYOUT_EXAMPLE_SIZE = (400, 250)
+
+
+class LayoutExample(GObject.Object, Gdk.Paintable):
+    """A layout's example image, drawn whole and centred in a box of the
+    example shape. It reports that shape as its own size, so a row whose
+    image has another shape (the stock layout's is a 1920x1080 screen
+    capture, wider than the box) is measured and drawn in the same box as
+    the rows whose images have the box's shape."""
+
+    def __init__(self, path, size=LAYOUT_EXAMPLE_SIZE):
+        super().__init__()
+        self.path = path
+        self.texture = Gdk.Texture.new_from_filename(path)
+        self.size = size
+
+    def do_get_intrinsic_width(self):
+        return self.size[0]
+
+    def do_get_intrinsic_height(self):
+        return self.size[1]
+
+    def drawn_rect(self, width, height):
+        """Where the image is drawn in a box of width by height: scaled to
+        fit whole, centred."""
+        tw, th = self.texture.get_width(), self.texture.get_height()
+        scale = min(width / tw, height / th)
+        w, h = tw * scale, th * scale
+        return ((width - w) / 2.0, (height - h) / 2.0, w, h)
+
+    def do_snapshot(self, snapshot, width, height):
+        x, y, w, h = self.drawn_rect(width, height)
+        snapshot.save()
+        snapshot.translate(Graphene.Point().init(x, y))
+        self.texture.snapshot(snapshot, w, h)
+        snapshot.restore()
+
+
 def build_layout_page():
     """Layout page (after Appearance): the GNOME top bar the image ships, a
     Windows-style taskbar, or the top bar with a dock, drawn as the machine
@@ -1518,13 +1561,19 @@ def build_layout_page():
         preview.set_valign(Gtk.Align.CENTER)
         preview_path = os.path.join(preview_dir, f"layout-{choice['id']}.png")
         if os.path.exists(preview_path):
-            picture = Gtk.Picture.new_for_filename(preview_path)
-            picture.set_content_fit(Gtk.ContentFit.COVER)
+            # Drawn whole and centred in the box: the stock layout's example is
+            # a capture of a 1920x1080 screen, wider than the box, and covering
+            # the box would cut both ends of its top bar off.
+            picture = Gtk.Picture.new_for_paintable(LayoutExample(preview_path))
+            picture.set_content_fit(Gtk.ContentFit.CONTAIN)
             picture.set_size_request(200, 125)
             preview.append(picture)
         else:
             placeholder = Gtk.Label(label='Preview')
             placeholder.add_css_class('dim-label')
+            # The box is horizontal: without hexpand the label keeps its own
+            # width at the box's left edge.
+            placeholder.set_hexpand(True)
             placeholder.set_halign(Gtk.Align.CENTER)
             placeholder.set_valign(Gtk.Align.CENTER)
             preview.append(placeholder)

@@ -242,8 +242,10 @@ class _ChoiceRun:
             raise unittest.SkipTest("glib-compile-schemas is not installed here")
 
     def run(self, scenario, bashrc=None, timeout=60, schemas_xml=None,
-            machine_schemas=True, backend="memory"):
-        """Run one scenario. schemas_xml replaces the schemas compiled for it;
+            machine_schemas=True, backend="memory", welcomer=None):
+        """Run one scenario. welcomer names a copy of the Welcomer to build the
+        pages from in place of the tree's (its example images are the files
+        beside that copy). schemas_xml replaces the schemas compiled for it;
         machine_schemas=False hides the schemas installed on the machine
         running the tests (XDG_DATA_DIRS names an empty directory), so only the
         compiled ones are found. bashrc is text, or bytes written as given.
@@ -272,6 +274,8 @@ class _ChoiceRun:
             code = _PRELUDE + scenario + "\nprint(json.dumps(OUT))\n"
             with _display._Broadway() as bw:
                 env = bw.env()
+                if welcomer is not None:
+                    env["IGOS_WELCOMER_SRC"] = str(welcomer)
                 env.update({"GSETTINGS_BACKEND": backend,
                             "GSETTINGS_SCHEMA_DIR": str(schemas),
                             "HOME": str(home)})
@@ -429,6 +433,149 @@ OUT["after_next"] = after_next
         self.assertIn(ARCMENU, out["after_next"])
         self.assertEqual(out["drawn"], [])
         self.assertEqual(out["writes_while_shown"], [], "showing the page applied a layout")
+
+
+# The capture of the stock layout the image ships (the GNOME top bar), taken on
+# an installed machine at 1920 by 1080 and used as given: the stock row's
+# example is this file, byte for byte.
+STOCK_CAPTURE_SHA256 = "3b9275ae974c4381fe200f2b99aa67e5ee4934709fdf50d9ef0b72266dff2c89"
+PREVIEWS = SCRIPT.parent / "previews"
+
+# Runs in the child after the prelude: each row's example box on a page that
+# is shown, with the picture or the placeholder drawn in it, in the page's
+# coordinates.
+_EXAMPLES = r'''
+from gi.repository import Gdk
+
+
+def bounds(widget, page):
+    ok, r = widget.compute_bounds(page)
+    return [r.get_x(), r.get_y(), r.get_width(), r.get_height()] if ok else None
+
+
+def laid_out(page, timeout=10.0):
+    """Wait until every example box on the shown page has a size: a page is
+    measured once it is drawn, never before (a run that times out measures
+    the zeros and fails)."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        boxes = [x for x in walk(page) if isinstance(x, Gtk.Box) and x.has_css_class("theme-preview")]
+        sizes = [bounds(b, page) for b in boxes]
+        if boxes and all(r is not None and r[2] > 0 and r[3] > 0 for r in sizes):
+            return
+        settle(0.1)
+
+
+def examples(page):
+    laid_out(page)
+    found = {}
+    for wdg in walk(page):
+        if not (isinstance(wdg, Gtk.Frame) and wdg.has_css_class("transparent-group")):
+            continue
+        head = next((x for x in walk(wdg) if isinstance(x, Gtk.Label)
+                     and x.has_css_class("heading")), None)
+        box = next((x for x in walk(wdg) if isinstance(x, Gtk.Box)
+                    and x.has_css_class("theme-preview")), None)
+        if head is None or box is None:
+            continue
+        entry = {"box": bounds(box, page)}
+        pic = next((x for x in walk(box) if isinstance(x, Gtk.Picture)), None)
+        if pic is not None:
+            f, paint = pic.get_file(), pic.get_paintable()
+            texture = getattr(paint, "texture", paint)
+            entry["picture"] = {
+                "bounds": bounds(pic, page),
+                "file": f.get_path() if f is not None else getattr(paint, "path", None),
+                "fit": pic.get_content_fit().value_nick,
+                "intrinsic": ([paint.get_intrinsic_width(), paint.get_intrinsic_height()]
+                              if paint is not None else None),
+                "image": ([texture.get_width(), texture.get_height()]
+                          if isinstance(texture, Gdk.Texture) else None),
+                # Where the image is drawn inside the picture, when the
+                # paintable says (a plain texture fills it).
+                "drawn": (list(paint.drawn_rect(pic.get_width(), pic.get_height()))
+                          if hasattr(paint, "drawn_rect") else None),
+                "size": [pic.get_width(), pic.get_height()]}
+        label = next((x for x in walk(box) if isinstance(x, Gtk.Label)), None)
+        if label is not None:
+            entry["placeholder"] = {"label": label.get_label(), "bounds": bounds(label, page)}
+        found[head.get_label()] = entry
+    return found
+'''
+
+
+def _centre(rect):
+    x, y, w, h = rect
+    return (x + w / 2.0, y + h / 2.0)
+
+
+class EachRowDrawsItsExampleCentredInItsBox(unittest.TestCase):
+    """The example beside each choice: the stock layout's is the capture of the
+    stock layout, drawn whole and centred; an example that is missing draws
+    its placeholder centred, not at the box's left edge."""
+
+    def test_the_stock_row_draws_the_capture_of_the_stock_layout(self):
+        out = _run(_EXAMPLES + '''
+page = w.build_layout_page()
+show(page, "Layout")
+settle(0.5)
+OUT["examples"] = examples(page)
+''')
+        ex = out["examples"]
+        stock = ex[STOCK_ROW]
+        self.assertNotIn("placeholder", stock, "the stock row draws a placeholder")
+        pic = stock.get("picture")
+        self.assertIsNotNone(pic, "the stock row draws no picture")
+        self.assertEqual(os.path.basename(pic["file"]), "layout-stock.png")
+        self.assertEqual(hashlib.sha256(Path(pic["file"]).read_bytes()).hexdigest(),
+                         STOCK_CAPTURE_SHA256, "the stock row's picture is not the capture as given")
+        self.assertEqual(pic["image"], [1920, 1080], "the capture is not drawn from its own size")
+        for axis in (0, 1):
+            self.assertAlmostEqual(_centre(pic["bounds"])[axis], _centre(stock["box"])[axis],
+                                   delta=1.0, msg="the stock row's picture is not centred in its box")
+        # Drawn whole and centred inside the picture: the capture is wider
+        # than the box, and covering the box would cut the top bar's two ends
+        # off.
+        self.assertIsNotNone(pic["drawn"], "the stock row's picture does not say where it draws")
+        x, y, dw, dh = pic["drawn"]
+        pw, ph = pic["size"]
+        self.assertTrue(abs(dw - pw) <= 1.0 or abs(dh - ph) <= 1.0, "the capture is not drawn to fit")
+        self.assertLessEqual(dw, pw + 1.0)
+        self.assertLessEqual(dh, ph + 1.0)
+        self.assertAlmostEqual(x, pw - dw - x, delta=1.0, msg="the capture is not centred across")
+        self.assertAlmostEqual(y, ph - dh - y, delta=1.0, msg="the capture is not centred down")
+        # The box is the other rows' box. Each row's own text takes its width
+        # first, so a box can differ from another by the few pixels its row's
+        # text is narrower or wider; the capture's own size (1920x1080) would
+        # make it over 30 pixels wider.
+        for name in (TASKBAR_ROW, DOCK_ROW):
+            for axis, what in ((2, "width"), (3, "height")):
+                self.assertAlmostEqual(stock["box"][axis], ex[name]["box"][axis], delta=4.0,
+                                       msg="the stock row's box %s is not the %s row's" % (what, name))
+
+    def test_a_missing_example_draws_its_placeholder_centred(self):
+        with tempfile.TemporaryDirectory(prefix="igos-no-previews-") as tmp:
+            # The Welcomer and the module it loads from beside itself, with no
+            # previews/ beside them.
+            copy = Path(tmp) / "intergen-welcome.py"
+            shutil.copy(SCRIPT, copy)
+            shutil.copy(REPO / "intergen" / "net_diagnostics.py", Path(tmp) / "net_diagnostics.py")
+            out = _run(_EXAMPLES + '''
+OUT["pages"] = {}
+for title, build in (("Layout", w.build_layout_page), ("Appearance", w.build_appearance_page)):
+    page = build()
+    show(page, title)
+    settle(0.5)
+    OUT["pages"][title] = examples(page)
+''', welcomer=copy)
+        for title, ex in out["pages"].items():
+            self.assertTrue(ex, "the %s page drew no example box" % title)
+            for name, entry in ex.items():
+                self.assertNotIn("picture", entry, "%s: %s drew a picture with no file" % (title, name))
+                ph = entry.get("placeholder")
+                self.assertIsNotNone(ph, "%s: %s drew no placeholder" % (title, name))
+                self.assertAlmostEqual(_centre(ph["bounds"])[0], _centre(entry["box"])[0], delta=1.0,
+                                       msg="%s: %s's placeholder is not centred in its box" % (title, name))
 
 
 # ---------------------------------------------------------------------------
