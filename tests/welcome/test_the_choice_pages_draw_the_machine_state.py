@@ -26,7 +26,10 @@ real GSettings on the in-memory backend, over schemas this run compiles with
 the image's own overrides (config/gsettings/90 and 91), so a first run reads
 exactly the defaults the image ships. The prompt page reads and writes a
 .bashrc in a home directory this run creates. Nothing on the machine running
-the tests is read or changed.
+the tests is read or changed. That holds under the suite's runner alone: the
+root conftest gives the run a private session bus that can activate nothing,
+and every child of a case inherits it. So the file has no entry of its own: run
+directly, its children would be handed the caller's session bus instead.
 
 The person's choice is the check button's own activation, the path a click on
 the row's check takes; the Extensions page's Next is the two calls the
@@ -636,6 +639,3 @@ class TheOverrideCommentCountsItsList(unittest.TestCase):
         self.assertIsNotNone(stated, "the comment no longer states a count")
         self.assertEqual(int(stated.group(1)), len(_image_default_list()))
 
-
-if __name__ == "__main__":
-    unittest.main()
