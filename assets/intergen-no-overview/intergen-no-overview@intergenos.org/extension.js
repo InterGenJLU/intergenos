@@ -49,9 +49,16 @@
 // once-per-user welcome animation overlay during the suppressed window.
 // Both extensions are default-enabled via
 // config/gsettings/91_intergenos-extensions.gschema.override per D-006.
-// Per D4 operator-ratification 2026-05-21: this extension is the SOLE
-// owner of Main.sessionMode.hasOverview mutation; intergen-firstboot
-// does NOT touch hasOverview, eliminating any extension-load-order race.
+// This extension is not the only one that writes
+// Main.sessionMode.hasOverview: three shipped extensions (dash-to-dock,
+// dash-to-panel and ArcMenu) each copy it while the shell starts and write
+// the copy back at startup-complete. One that starts after this extension
+// copies its false, and its handler, connected later, runs after the restore
+// below. The shell starts extensions in its scan order, not the enabled
+// list's (see the 91 gschema override), so this extension writes the value it
+// put back once more in its post-startup timer, after every startup-complete
+// handler has run, while the session is still in the mode it started in.
+// intergen-firstboot does NOT touch hasOverview.
 
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -66,6 +73,10 @@ export default class IntergenNoOverviewExtension extends Extension {
         this._originalShow = null;
         this._lateHideId = 0;
         this._postStartupHideId = 0;
+        // The value put back at startup-complete, and the session mode it
+        // was captured in, kept for the post-startup timer to write again.
+        this._restoredOverview = null;
+        this._capturedMode = null;
 
         // Enabled OUTSIDE the startup window. Two cases:
         //   (1) Warm logout->login race (GBC001.5, 2026-06-05): on a warm
@@ -98,6 +109,7 @@ export default class IntergenNoOverviewExtension extends Extension {
         // Save the original hasOverview value so the on-startup-complete
         // restore can return the session to its default-mode behavior.
         this._hadOverview = Main.sessionMode.hasOverview;
+        this._capturedMode = Main.sessionMode.currentMode;
 
         // ============================================================
         // LAYER 1: Declarative Pattern X1 (gate-check intercept)
@@ -215,6 +227,7 @@ export default class IntergenNoOverviewExtension extends Extension {
         // sees the real (non-dummy) overview.
         if (this._hadOverview !== null) {
             Main.sessionMode.hasOverview = this._hadOverview;
+            this._restoredOverview = this._hadOverview;
             this._hadOverview = null;
         }
 
@@ -238,6 +251,7 @@ export default class IntergenNoOverviewExtension extends Extension {
         if (!this._postStartupHideId) {
             this._postStartupHideId = GLib.timeout_add(
                 GLib.PRIORITY_DEFAULT, 300, () => {
+                    this._reassertOverview();
                     this._hideLateStartupOverview();
                     this._postStartupHideId = 0;
                     return GLib.SOURCE_REMOVE;
@@ -248,6 +262,20 @@ export default class IntergenNoOverviewExtension extends Extension {
             Main.layoutManager.disconnect(this._startupCompleteId);
             this._startupCompleteId = 0;
         }
+    }
+
+    _reassertOverview() {
+        // Every startup-complete handler has run by now (they run inside the
+        // signal's emission; this is a timeout after it). A handler of
+        // another extension may have written back a copy of the false set
+        // above, so the value put back is written once more, while the
+        // session is still in the mode it was captured in; a mode the
+        // session has moved to keeps its own value.
+        if (this._restoredOverview !== null &&
+            Main.sessionMode.currentMode === this._capturedMode)
+            Main.sessionMode.hasOverview = this._restoredOverview;
+        this._restoredOverview = null;
+        this._capturedMode = null;
     }
 
     disable() {
@@ -285,5 +313,7 @@ export default class IntergenNoOverviewExtension extends Extension {
             Main.sessionMode.hasOverview = this._hadOverview;
             this._hadOverview = null;
         }
+        this._restoredOverview = null;
+        this._capturedMode = null;
     }
 }
