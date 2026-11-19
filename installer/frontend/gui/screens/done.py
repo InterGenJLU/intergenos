@@ -22,6 +22,41 @@ from installer.frontend.install_warnings import completion_title, headed_groups
 
 from ._base import _ForgePage, _toast
 
+# The state styles a final page's icon alone takes: the theme's own error
+# style on a failure, its warning style on a success with warnings
+# (docs/VISUAL_LANGUAGE.md, State colors). A plain success and a cancel keep
+# the icon as it is; the title and the description take none.
+_STATE_STYLES = ("error", "warning")
+
+
+def _status_icon(status):
+    """The status page's icon: the one Gtk.Image under it with the class
+    icon. Adw.StatusPage has no accessor for it, so its own widgets are
+    read; the toolkit cases check that the page holds exactly one."""
+    found = []
+
+    def walk(widget):
+        child = widget.get_first_child()
+        while child is not None:
+            if isinstance(child, Gtk.Image) and child.has_css_class("icon"):
+                found.append(child)
+            walk(child)
+            child = child.get_next_sibling()
+
+    walk(status)
+    return found[0] if len(found) == 1 else None
+
+
+def _style_icon(status, style):
+    """Give the status page's icon the one state style named, or none."""
+    icon = _status_icon(status)
+    if icon is None:
+        return
+    for name in _STATE_STYLES:
+        icon.remove_css_class(name)
+    if style is not None:
+        icon.add_css_class(style)
+
 # Venue-aware media wording (live_media_kind() keys). A VM's virtual
 # CD/DVD drive presents as an optical device, so "cdrom" carries the
 # detach-the-ISO instruction; unknown venues fall back to the generic
@@ -144,6 +179,7 @@ class DonePage(_ForgePage):
             # landed in).
             self._on_success_path = False
             self._status.set_icon_name("process-stop-symbolic")
+            _style_icon(self._status, None)
             self._status.set_title("Install cancelled")
             err = state.install_error_message or "(no phase captured)"
             self._status.set_description(_as_markup(
@@ -158,6 +194,7 @@ class DonePage(_ForgePage):
         elif state.install_failed:
             self._on_success_path = False
             self._status.set_icon_name("dialog-error-symbolic")
+            _style_icon(self._status, "error")
             self._status.set_title("Install failed")
             err = state.install_error_message or "(no detail captured)"
             self._status.set_description(_as_markup(
@@ -173,6 +210,7 @@ class DonePage(_ForgePage):
             self._status.set_icon_name(
                 "dialog-warning-symbolic" if warnings
                 else "object-select-symbolic")
+            _style_icon(self._status, "warning" if warnings else None)
             self._status.set_title(completion_title(len(warnings)))
             # The two operator-specified display conditions for the
             # Secure-Boot re-enable reminder (both must hold): the machine

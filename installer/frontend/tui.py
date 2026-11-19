@@ -175,6 +175,31 @@ class _ForgeReporter:
         """An error: line — to stderr, led with the ✗ mark (bold red on a TTY)."""
         self._emit(self.err, f"✗ error: {text}", color=self._C_BOLD + self._C_RED)
 
+    # A final screen's state: its mark and its one state word, and the colour
+    # they alone take (docs/VISUAL_LANGUAGE.md, State colors), as the
+    # graphical Done page colours its icon alone.
+    _OUTCOMES = {"warning": ("⚠ warning:", _C_BOLD + _C_YELLOW),
+                 "error": ("✗ error:", _C_BOLD + _C_RED)}
+
+    def outcome(self, kind, text):
+        """A final screen's state line, to stderr: the mark and its one state
+        word in the state's colour on a TTY, the text after them in the
+        normal colour; without colour, the same words as warning() or
+        error() write."""
+        mark, color = self._OUTCOMES[kind]
+        stream = self.err
+        if _color_enabled(stream):
+            print(f"{self._C_DIM}{self._ts()}{self._C_RESET} "
+                  f"{color}{mark}{self._C_RESET} {text}", file=stream)
+        else:
+            print(f"{self._ts()} {mark} {text}", file=stream)
+
+    def plain_warning(self, text):
+        """A warning: line on a final screen, below its state line: the
+        words warning() writes, in the normal colour, so the state's mark
+        is the one coloured thing there."""
+        self._emit(self.err, f"⚠ warning: {text}")
+
 
 _reporter = _ForgeReporter()
 
@@ -1242,7 +1267,7 @@ def _report_warnings(warnings):
     for heading, group in headed_groups(warnings):
         _reporter.note(heading)
         for warning in group:
-            _reporter.warning(warning)
+            _reporter.plain_warning(warning)
 
 
 class _InstallReach:
@@ -1359,7 +1384,7 @@ def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run,
             # Fail-closed: real release media missing its trust set. Abort
             # BEFORE run_install (no disk write has happened — PHASE_VERIFY
             # itself runs before partitioning, and we never reach it).
-            _reporter.error("Refusing to install — install-media integrity check failed.")
+            _reporter.outcome("error", "Refusing to install — install-media integrity check failed.")
             _reporter.detail(str(e))
             _reporter.detail("No changes were made to the target disk.")
             return 1
@@ -1387,7 +1412,7 @@ def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run,
         dry = ("Dry run complete: the disk phase's destructive commands were "
                "logged and nothing was run; no later phase is previewed")
         if warnings:
-            _reporter.warning(f"{dry} ({count_phrase(len(warnings))}):")
+            _reporter.outcome("warning", f"{dry} ({count_phrase(len(warnings))}):")
             _report_warnings(warnings)
         else:
             _reporter.ok(dry)
@@ -1395,7 +1420,7 @@ def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run,
     if result.success:
         if warnings:
             # Never a plain success beside a warning.
-            _reporter.warning(f"{completion_title(len(warnings))}:")
+            _reporter.outcome("warning", f"{completion_title(len(warnings))}:")
             _report_warnings(warnings)
         else:
             _reporter.ok("Install complete.")
@@ -1415,7 +1440,7 @@ def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run,
                 "not this machine; anyone holding it can unlock this disk.")
             _reporter.info("")
         if result.integrity_overrides_granted:
-            _reporter.warning(
+            _reporter.plain_warning(
                 f"{result.integrity_overrides_granted} integrity override(s) granted during install."
             )
             _reporter.detail(f"Review {INTEGRITY_AUDIT_LOG} on the installed system for details.")
@@ -1460,7 +1485,8 @@ def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run,
         return 0
 
     if result.integrity_aborted_at:
-        _reporter.error(
+        _reporter.outcome(
+            "error",
             f"Install aborted during integrity verification at {result.integrity_aborted_at}."
         )
         _reporter.detail(str(result.error_message))
@@ -1468,7 +1494,8 @@ def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run,
         _report_warnings(warnings)
         return 1
 
-    _reporter.error(
+    _reporter.outcome(
+        "error",
         f"Install failed at phase {result.phase_completed or '<pre-validation>'}."
     )
     _reporter.detail(str(result.error_message))
@@ -1578,7 +1605,8 @@ def run_installer(archive_dir, packages_dir=None, dry_run=False):
 
     except KeyboardInterrupt:
         _reporter.info("")
-        _reporter.warning(reach.interrupted_line())
+        # A cancel is neither a failure nor a success with warnings: no state colour.
+        _reporter.plain_warning(reach.interrupted_line())
         return 130
 
     except Exception as e:
@@ -1588,7 +1616,7 @@ def run_installer(archive_dir, packages_dir=None, dry_run=False):
         # install failed.
         logged = _write_debug_log(type(e), e)
         _reporter.info("")
-        _reporter.error(f"Internal error: {type(e).__name__}: {e}")
+        _reporter.outcome("error", f"Internal error: {type(e).__name__}: {e}")
         _reporter.detail("Install was aborted; the target disk may be in a partial state.")
         if logged:
             _reporter.detail(f"Full traceback at {DEBUG_LOG_PATH}.")
