@@ -8,7 +8,8 @@ are on the install medium, and the in-tree Vulkan build of the inference
 engine serves the assistant on top of them. Two classes of hardware can do
 better with software that is NOT allowed on the medium:
 
-  * NVIDIA's proprietary driver, whose license forbids redistribution;
+  * NVIDIA's proprietary driver (open kernel modules and closed userspace),
+    mirror-only and a post-install opt-in;
   * the per-vendor compute engine builds (CUDA on NVIDIA, HIP/ROCm on AMD),
     which are mirror-only by design.
 
