@@ -18,7 +18,11 @@ provenance RFC's 3.2), and the Audit log line shows such refusals apart from
 the rest of its entries. The call asked about is still the call a yes
 dispatches, so the record's reason and the decision-path entry are the ones
 the same call refused as the person's own carries. A create the person named
-is recorded as their own request, as before.
+is recorded as their own request, as before. A call the floor holds because
+it leaves the machine (_offer_the_held_call) is offered through the same
+seam: when the registry refuses it before any card, nothing is staged, the
+refusal is told in the registry's words, and it is recorded once, under the
+same origin.
 
 Driven through the router's offer seam and through whole turns, with the
 real router, registry and tools and no model; the dispatch ledger is a
@@ -133,6 +137,40 @@ def test_a_withheld_offer_is_recorded_as_the_answers_offer(home, shape):
     assert rest(withheld) == rest(as_own)
     assert withheld_entries and withheld_entries == entries, (
         withheld_entries, entries)
+
+
+@pytest.mark.parametrize("residue", ["but keep everything on this machine", None])
+@pytest.mark.parametrize("shape", ["token-command", "token-read",
+                                   "never-list", "no-description"])
+def test_a_held_call_the_registry_refuses_is_recorded_once_as_the_answers_offer(
+        home, shape, residue):
+    # The floor's held call, offered: held by a clause of the turn, or chosen
+    # by the model (no residue). The registry refuses it before any card.
+    from intergen.interfaces.provenance import Provenance
+    from intergen.interfaces.types import ToolCall
+    from intergen.tool_registry import gate_refusal_message
+    command, tool, arguments = _offered(home, shape)
+    router = _turn_router()
+    held = ToolCall(name=tool,
+                    arguments=dict(arguments) if arguments else {"command": command},
+                    source_of_request=Provenance.USER_DIRECT)
+    words = router._offer_the_held_call(held, command, residue)
+    assert router._conv.pending_action_offer is None, words
+    assert router._conv.pending_search_offer is None, words
+    records = _records()
+    assert len(records) == 1, records
+    (record,) = records
+    assert (record["declared_provenance"], record["effective_provenance"]) == (
+        "user_implied", "user_implied"), record
+    assert (record["user_decision"], record["exit_code"]) == ("denied", 1), record
+    # Told in the registry's words for the call a yes would dispatch, decided
+    # on that call as given.
+    call, _ = ConversationRouter._staged_offer_call(command, tool, arguments)
+    refused = router._tools.refusal_before_review(
+        call, ingress_tracker=router._conv.ingress_tracker, count_call=False)
+    assert refused is not None, call
+    assert words == gate_refusal_message(
+        call, refused, router._tools.get_tool(call.name)), words
 
 
 def test_the_audit_line_shows_a_withheld_offer_apart(home, tmp_path):

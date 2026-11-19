@@ -14844,28 +14844,40 @@ class ConversationRouter(RouterInterface):
         the origin it has, an action the person did not name (user_implied),
         and not as the person's own request. A router with no registry
         offers nothing, since nothing could run the offer."""
-        from intergen.tool_registry import describe_call
-        if arguments and tool not in ("run_command", "manage_packages"):
-            offer = tool, dict(arguments), command
-        else:
-            args = (dict(arguments) if arguments and tool == "manage_packages"
-                    else _package_action_arguments(command))
-            if args is not None:
-                act = describe_call(ToolCall(
-                    name="manage_packages", arguments=args,
-                    source_of_request=Provenance.USER_DIRECT))
-                if not act.command_line:
-                    return None
-                offer = "manage_packages", args, act.command_line
-            elif tool == "write_file":
-                offer = tool, None, command
-            else:
-                offer = "run_command", None, command
+        offer = self._offer_shape(command, tool, arguments)
+        if offer is None:
+            return None
         if self._staged_offer_refused(
                 offer[2], offer[0], offer[1],
                 record_provenance=Provenance.USER_IMPLIED) is not None:
             return None
         return offer
+
+    @staticmethod
+    def _offer_shape(command: str, tool: str,
+                     arguments: "dict | None" = None
+                     ) -> "tuple[str, dict | None, str] | None":
+        """(tool, arguments, the command line the offer shows) of an offered
+        command, as _offer_act offers it, before the registry is asked: None
+        when a package action has no command line to show. A site that tells
+        the registry's refusal in its own answer (_offer_the_held_call) asks
+        the registry of this same shape once, and stages only what it did not
+        refuse."""
+        from intergen.tool_registry import describe_call
+        if arguments and tool not in ("run_command", "manage_packages"):
+            return tool, dict(arguments), command
+        args = (dict(arguments) if arguments and tool == "manage_packages"
+                else _package_action_arguments(command))
+        if args is not None:
+            act = describe_call(ToolCall(
+                name="manage_packages", arguments=args,
+                source_of_request=Provenance.USER_DIRECT))
+            if not act.command_line:
+                return None
+            return "manage_packages", args, act.command_line
+        if tool == "write_file":
+            return tool, None, command
+        return "run_command", None, command
 
     def _staged_offer_refused(self, command: str, tool: "str | None",
                               args: "dict | None", *,
@@ -16246,12 +16258,25 @@ class ConversationRouter(RouterInterface):
                     f"machine, and {why}. Say yes and I will search for exactly \"{query}\".")
         arguments = (dict(call.arguments) if call.name != "run_command" and call.arguments
                      else None)
+        # The registry is asked once, of the very call a yes would dispatch (the
+        # shape _offer_act offers; the held call itself when it has no command
+        # line to show), and a refusal is recorded under the origin of an offer
+        # the person has not yet accepted (user_implied): refused, it is told in
+        # the registry's words and nothing is staged.
+        offer = (self._offer_shape(shown, call.name, arguments)
+                 or (call.name, arguments, shown))
+        refused = self._staged_offer_refused(
+            offer[2], offer[0], offer[1], record_provenance=Provenance.USER_IMPLIED)
+        if refused is not None:
+            glass.emit("decision", "offer_withheld_refused", detail={"command": shown})
+            self._stage_single_offer()
+            return refused
         line = self._stage_action_offer_or_handoff(shown, call.name, shown, arguments)
         staged = self._conv.pending_action_offer
         if staged is None:
-            # Not offered: refused before any card, or handed over before.
-            return line or (self._staged_offer_refused(shown, call.name, arguments)
-                            or f"I have not run {shown}, and it cannot be offered here.")
+            # Not offered: handed over before (its words), or an act with no
+            # command line to show.
+            return line or f"I have not run {shown}, and it cannot be offered here."
         what = staged[0]
         reach = ("reaches the package mirror, off this machine" if staged[1] == "manage_packages"
                  else "sends a request off this machine")
