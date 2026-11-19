@@ -172,10 +172,29 @@ def switches(page):
 
 
 def press_next(page):
-    """The Welcomer's Next handler on leaving this page."""
-    if hasattr(page, "_collect_extensions"):
-        w.set_enabled_extensions(page._collect_extensions())
+    """The Welcomer's Next handler on leaving this page: its write, and the
+    reason it gives when the write could not be made (None when it was)."""
+    reason = page._apply_changes() if hasattr(page, "_apply_changes") else None
     settle()
+    return reason
+
+
+def description(page, name):
+    """The first caption line of the row headed name: its description, or the
+    reason a choice of that row could not be applied."""
+    for wdg in walk(page):
+        if isinstance(wdg, Gtk.Frame) and wdg.has_css_class("transparent-group"):
+            labels = [x for x in walk(wdg) if isinstance(x, Gtk.Label)]
+            if any(x.has_css_class("heading") and x.get_label() == name for x in labels):
+                return next(x.get_label() for x in labels if x.has_css_class("caption"))
+    raise SystemExit("the page draws no row named %r" % name)
+
+
+def not_applied(page):
+    """Every line the page draws that says a choice was not applied."""
+    return [x.get_label() for x in walk(page)
+            if isinstance(x, Gtk.Label) and x.get_visible()
+            and x.get_label().startswith("Not applied:")]
 
 
 def enabled():
@@ -223,11 +242,14 @@ class _ChoiceRun:
             raise unittest.SkipTest("glib-compile-schemas is not installed here")
 
     def run(self, scenario, bashrc=None, timeout=60, schemas_xml=None,
-            machine_schemas=True):
+            machine_schemas=True, backend="memory"):
         """Run one scenario. schemas_xml replaces the schemas compiled for it;
         machine_schemas=False hides the schemas installed on the machine
         running the tests (XDG_DATA_DIRS names an empty directory), so only the
-        compiled ones are found. bashrc is text, or bytes written as given."""
+        compiled ones are found. bashrc is text, or bytes written as given.
+        backend="null" is GSettings' backend that stores nothing: every key
+        reads its default and refuses every write, as a key an administrator
+        has locked does."""
         with tempfile.TemporaryDirectory(prefix="igos-choice-") as tmp:
             schemas = Path(tmp) / "schemas"
             schemas.mkdir()
@@ -250,7 +272,7 @@ class _ChoiceRun:
             code = _PRELUDE + scenario + "\nprint(json.dumps(OUT))\n"
             with _display._Broadway() as bw:
                 env = bw.env()
-                env.update({"GSETTINGS_BACKEND": "memory",
+                env.update({"GSETTINGS_BACKEND": backend,
                             "GSETTINGS_SCHEMA_DIR": str(schemas),
                             "HOME": str(home)})
                 if not machine_schemas:
@@ -516,7 +538,107 @@ OUT["enabled"] = enabled()
         body = src[src.index("def on_next(btn, idx=i):"):]
         body = body[:body.index("next_btn.connect('clicked', on_next)")]
         code = "\n".join(ln.split("#", 1)[0] for ln in body.splitlines())
-        self.assertRegex(code, r"set_enabled_extensions\(\s*leaving_widget\._collect_extensions\(\)\)")
+        self.assertRegex(code, r"if\s+leaving_widget\._apply_changes\(\)\s+is\s+not\s+None:\s*return\b")
+        self.assertLess(code.index("_apply_changes()"), code.index("nav.push("),
+                        "the Next moves on before its write is answered")
+
+
+# ---------------------------------------------------------------------------
+# A choice that cannot be applied
+# ---------------------------------------------------------------------------
+
+class AChoiceThatCannotBeAppliedIsPutBackAndSaysWhy(unittest.TestCase):
+    """Each page that applies a choice when it is made: when the write is
+    refused, the row drawn before is drawn again, the machine is as it was,
+    and the row the person chose says why. A locked key is GSettings' null
+    backend, which refuses every write."""
+
+    def test_the_appearance_page_puts_its_row_back_on_a_locked_look(self):
+        out = _run('''
+page = w.build_appearance_page()
+choose(page, "Orchis Dark")
+OUT["drawn"] = drawn(page)
+OUT["said"] = description(page, "Orchis Dark")
+OUT["gtk_theme"] = IFACE.get_string("gtk-theme")
+''', backend="null")
+        self.assertEqual(out["drawn"], ["InterGenOS"])
+        self.assertTrue(out["said"].startswith("Not applied:"), out["said"])
+        self.assertIn("locked", out["said"])
+        self.assertEqual(out["gtk_theme"], "InterGenOS")
+
+    def test_the_layout_page_puts_its_row_back_on_a_locked_list(self):
+        out = _run('''
+before = enabled()
+page = w.build_layout_page()
+choose(page, "Windows-style taskbar")
+OUT["drawn"] = drawn(page)
+OUT["said"] = description(page, "Windows-style taskbar")
+OUT["unchanged"] = enabled() == before
+''', backend="null")
+        self.assertEqual(out["drawn"], [STOCK_ROW])
+        self.assertTrue(out["said"].startswith("Not applied:"), out["said"])
+        self.assertTrue(out["unchanged"])
+
+    def test_the_extensions_next_keeps_the_page_and_draws_the_machine(self):
+        out = _run('''
+before = enabled()
+page = w.build_extensions_page()
+show(page, "Extensions")
+switches(page)["Caffeine"].set_active(True)
+OUT["reason"] = press_next(page)
+OUT["caffeine_drawn"] = switches(page)["Caffeine"].get_active()
+OUT["said"] = not_applied(page)
+OUT["unchanged"] = enabled() == before
+''', backend="null")
+        self.assertIsNotNone(out["reason"], "the Next reports no refusal")
+        self.assertFalse(out["caffeine_drawn"], "the switch is drawn on though nothing was written")
+        self.assertEqual(out["said"], [out["reason"]])
+        self.assertTrue(out["unchanged"])
+
+    def test_the_prompt_page_puts_its_row_back_when_bashrc_cannot_be_read(self):
+        unreadable = b"# the person's own lines\nexport NAME='caf\xe9'\n"
+        out = _run('''
+page = w.build_prompt_page()
+choose(page, "Starship")
+OUT["drawn"] = drawn(page)
+OUT["said"] = description(page, "Starship")
+''', bashrc=unreadable)
+        self.assertEqual(out["drawn"], [], "a row is drawn chosen though the file was not changed")
+        self.assertTrue(out["said"].startswith("Not applied:"), out["said"])
+        self.assertEqual(out["bashrc_after_sha256"], hashlib.sha256(unreadable).hexdigest())
+
+    def test_the_prompt_page_puts_its_row_back_when_bashrc_cannot_be_written(self):
+        mine = "# the person's own lines\nalias ll='ls -l'\n"
+        out = _run('''
+# A home the account cannot write: the file and its directory read-only.
+home = os.environ["HOME"]
+os.chmod(os.path.join(home, ".bashrc"), 0o444)
+os.chmod(home, 0o555)
+try:
+    page = w.build_prompt_page()
+    choose(page, "Starship")
+    OUT["drawn"] = drawn(page)
+    OUT["said"] = description(page, "Starship")
+    OUT["left_behind"] = sorted(n for n in os.listdir(home) if n != ".bashrc")
+finally:
+    os.chmod(home, 0o755)
+    os.chmod(os.path.join(home, ".bashrc"), 0o644)
+''', bashrc=mine)
+        self.assertEqual(out["drawn"], ["Stock"])
+        self.assertTrue(out["said"].startswith("Not applied:"), out["said"])
+        self.assertEqual(out["bashrc_after"], mine)
+        self.assertEqual(out["left_behind"], [])
+
+    def test_a_choice_that_is_applied_puts_the_rows_words_back(self):
+        out = _run('''
+page = w.build_layout_page()
+words = description(page, "Windows-style taskbar")
+choose(page, "Windows-style taskbar")
+OUT["kept"] = description(page, "Windows-style taskbar") == words
+OUT["drawn"] = drawn(page)
+''')
+        self.assertTrue(out["kept"])
+        self.assertEqual(out["drawn"], [TASKBAR_ROW])
 
 
 # ---------------------------------------------------------------------------

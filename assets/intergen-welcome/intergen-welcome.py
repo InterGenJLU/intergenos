@@ -497,25 +497,53 @@ DEFAULT_EXTENSIONS = {
 # Helper: apply a theme combo via gsettings
 # ---------------------------------------------------------------------------
 
-def apply_theme(combo):
-    """Apply a theme combination to the current session."""
-    settings_if = Gio.Settings.new('org.gnome.desktop.interface')
-    settings_if.set_string('gtk-theme', combo['gtk_theme'])
-    settings_if.set_string('icon-theme', combo['icon_theme'])
-    settings_if.set_string('cursor-theme', combo['cursor_theme'])
-    settings_if.set_string('color-scheme', combo['color_scheme'])
+# What a choice page writes on the row the person chose when the choice could
+# not be applied. The row goes back to the state drawn before and these words
+# say why, as the service switches do (build_services_page).
+SETTING_LOCKED = 'Not applied: {what} is locked on this machine, so nothing was changed.'
+SETTING_NOT_WRITTEN = 'Not applied: {what} could not be written.'
+NO_LOOK_SCHEMA = ('Not applied: this machine has no settings schema for its look '
+                  '(org.gnome.desktop.interface), so nothing was changed.')
 
-    try:
+
+def apply_theme(combo):
+    """Apply a theme combination to the current session.
+
+    Returns None when the look is applied, or the reason it is not. Every key
+    is checked before any is written, so a locked one (an administrator's
+    lock) leaves the machine as it was.
+    """
+    source = Gio.SettingsSchemaSource.get_default()
+    # Gio.Settings.new on a schema that is not installed ends the process,
+    # which no try can catch, so each schema is looked up first.
+    if source is None or source.lookup('org.gnome.desktop.interface', True) is None:
+        return NO_LOOK_SCHEMA
+    settings_if = Gio.Settings.new('org.gnome.desktop.interface')
+    writes = [(settings_if, 'gtk-theme', combo['gtk_theme']),
+              (settings_if, 'icon-theme', combo['icon_theme']),
+              (settings_if, 'cursor-theme', combo['cursor_theme']),
+              (settings_if, 'color-scheme', combo['color_scheme'])]
+    # The shell theme is set only where the user-theme schema is installed,
+    # as theme_in_force reads it.
+    if source.lookup('org.gnome.shell.extensions.user-theme', True) is not None:
         settings_ut = Gio.Settings.new('org.gnome.shell.extensions.user-theme')
-        settings_ut.set_string('name', combo['shell_theme'])
-    except Exception:
-        pass
+        writes.append((settings_ut, 'name', combo['shell_theme']))
 
     # The shell theme is drawn by the user-theme extension, so choosing a
     # look turns that extension on when it is off.
     enabled = _enabled_extensions_list()
-    if USER_THEME_EXTENSION not in enabled:
-        set_enabled_extensions(enabled + [USER_THEME_EXTENSION])
+    turn_on = USER_THEME_EXTENSION not in enabled
+    locked = [key for settings, key, _value in writes if not settings.is_writable(key)]
+    if turn_on and not Gio.Settings.new('org.gnome.shell').is_writable('enabled-extensions'):
+        locked.append('enabled-extensions')
+    if locked:
+        return SETTING_LOCKED.format(what='the look (' + ', '.join(locked) + ')')
+    for settings, key, value in writes:
+        if not settings.set_string(key, value):
+            return SETTING_NOT_WRITTEN.format(what=key)
+    if turn_on:
+        return set_enabled_extensions(enabled + [USER_THEME_EXTENSION])
+    return None
 
 
 USER_THEME_EXTENSION = 'user-theme@gnome-shell-extensions.gcampax.github.com'
@@ -583,13 +611,18 @@ def set_enabled_extensions(uuids):
 
     Every writer of the list goes through here, so none of them can move
     intergen-no-overview from the front. A list equal to the machine's own
-    writes nothing.
+    writes nothing. Returns None when the machine's list is the one asked
+    for, or the reason it is not; nothing is written then.
     """
     settings = Gio.Settings.new('org.gnome.shell')
     wanted = list(uuids)
     if wanted == list(settings.get_strv('enabled-extensions')):
-        return
-    settings.set_strv('enabled-extensions', _ordered_extensions(wanted))
+        return None
+    if not settings.is_writable('enabled-extensions'):
+        return SETTING_LOCKED.format(what='the list of enabled extensions')
+    if not settings.set_strv('enabled-extensions', _ordered_extensions(wanted)):
+        return SETTING_NOT_WRITTEN.format(what='The list of enabled extensions')
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -1198,6 +1231,11 @@ def build_appearance_page():
     current_theme = [in_force]
     preview_images = []
     first_check = None
+    checks = []
+    descriptions = []
+    # True while a choice that could not be applied is put back, so the row
+    # drawn before becoming chosen again applies nothing.
+    putting_back = [False]
 
     # Previews directory — FLUX images go here later
     preview_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'previews')
@@ -1224,6 +1262,7 @@ def build_appearance_page():
         # Chosen only when the machine is in this look: a look the person
         # put together elsewhere is drawn with no row chosen.
         check.set_active(i == in_force)
+        checks.append(check)
 
         left.append(check)
 
@@ -1235,6 +1274,8 @@ def build_appearance_page():
         desc_label = Gtk.Label(label=combo['description'], xalign=0)
         desc_label.add_css_class('dim-label')
         desc_label.add_css_class('caption')
+        desc_label.set_wrap(True)
+        descriptions.append((desc_label, combo['description']))
         text_box.append(desc_label)
 
         # Show what's in the combo
@@ -1275,15 +1316,32 @@ def build_appearance_page():
         row_box.append(preview)
 
         def on_toggled(button, idx=i):
-            if button.get_active():
+            if not button.get_active() or putting_back[0]:
+                return
+            reason = apply_theme(THEME_COMBOS[idx])
+            if reason is None:
                 current_theme[0] = idx
-                apply_theme(THEME_COMBOS[idx])
-                # Update preview borders
-                for j, p in enumerate(preview_images):
-                    if j == idx:
-                        p.add_css_class('theme-preview-active')
+                for label, words in descriptions:
+                    label.set_label(words)
+            else:
+                # The look did not change, so the row drawn before is drawn
+                # chosen again, and the reason goes on the row the person
+                # chose, where they are looking.
+                putting_back[0] = True
+                try:
+                    if current_theme[0] is None:
+                        button.set_active(False)
                     else:
-                        p.remove_css_class('theme-preview-active')
+                        checks[current_theme[0]].set_active(True)
+                finally:
+                    putting_back[0] = False
+                descriptions[idx][0].set_label(reason)
+            # Update preview borders
+            for j, p in enumerate(preview_images):
+                if j == current_theme[0]:
+                    p.add_css_class('theme-preview-active')
+                else:
+                    p.remove_css_class('theme-preview-active')
 
         check.connect('toggled', on_toggled)
 
@@ -1371,7 +1429,7 @@ def apply_layout(choice_id):
             enabled.append(uuid)
         elif not on and uuid in enabled:
             enabled.remove(uuid)
-    set_enabled_extensions(enabled)
+    return set_enabled_extensions(enabled)
 
 
 def build_layout_page():
@@ -1406,6 +1464,7 @@ def build_layout_page():
     # True while the page draws the machine again: a row that becomes chosen
     # then is the layout already in force, so nothing is applied.
     redrawing = [False]
+    descriptions = {}
 
     def mark_chosen_preview():
         for _cid, row_check, row_preview in rows:
@@ -1444,6 +1503,7 @@ def build_layout_page():
         desc_label.add_css_class('caption')
         desc_label.set_wrap(True)
         desc_label.set_max_width_chars(42)
+        descriptions[choice['id']] = (desc_label, choice['description'])
         text_box.append(desc_label)
         detail_label = Gtk.Label(label=choice['detail'], xalign=0)
         detail_label.add_css_class('dim-label')
@@ -1475,7 +1535,16 @@ def build_layout_page():
         # chosen is the layout in force, and choosing it again emits nothing.
         def on_toggled(button, cid=choice['id']):
             if button.get_active() and not redrawing[0]:
-                apply_layout(cid)
+                reason = apply_layout(cid)
+                if reason is None:
+                    for label, words in descriptions.values():
+                        label.set_label(words)
+                else:
+                    # Nothing was written, so the page draws the layout the
+                    # machine is still in, and the reason goes on the row the
+                    # person chose.
+                    refresh_from_machine()
+                    descriptions[cid][0].set_label(reason)
             mark_chosen_preview()
         check.connect('toggled', on_toggled)
 
@@ -1525,6 +1594,15 @@ def build_extensions_page():
     )
     subtitle.add_css_class('page-subtitle')
     box.append(subtitle)
+
+    # Shown when the Next could not write the switches changed: why, above
+    # the switches, which are drawn from the machine again.
+    status = Gtk.Label(xalign=0)
+    status.set_wrap(True)
+    status.add_css_class('dim-label')
+    status.add_css_class('caption')
+    status.set_visible(False)
+    box.append(status)
 
     scrolled = Gtk.ScrolledWindow()
     scrolled.set_vexpand(True)
@@ -1583,12 +1661,29 @@ def build_extensions_page():
                     result.append(uuid)
                 elif not on and uuid in result:
                     result.remove(uuid)
-            drawn_state[uuid] = on
         return result
 
-    box._collect_extensions = collect_extensions
+    def apply_changes():
+        # The Next's write. Returns None when the machine holds the switches
+        # as drawn, or the reason it does not: nothing was written then, so
+        # the switches are drawn from the machine again and the page says why.
+        reason = set_enabled_extensions(collect_extensions())
+        if reason is None:
+            for uuid, row in switches.items():
+                drawn_state[uuid] = row.get_active()
+            status.set_visible(False)
+            return None
+        live = get_enabled_extensions()
+        for uuid, row in switches.items():
+            drawn_state[uuid] = uuid in live
+            row.set_active(drawn_state[uuid])
+        status.set_label(reason)
+        status.set_visible(True)
+        return reason
+
+    box._apply_changes = apply_changes
     wrapped = wrap_with_background(box, 'extensions-bg')
-    wrapped._collect_extensions = collect_extensions
+    wrapped._apply_changes = apply_changes
     return wrapped
 
 
@@ -1636,15 +1731,62 @@ def prompt_in_force():
     return 'stock'
 
 
+PROMPT_NOT_READ = 'Not applied: ~/.bashrc could not be read ({why}), so it was not changed.'
+PROMPT_NOT_WRITTEN = 'Not applied: ~/.bashrc could not be written ({why}); it is as it was.'
+
+
+def _why(exc):
+    """An exception as the few words a row can carry."""
+    if isinstance(exc, UnicodeDecodeError):
+        return 'it holds text that is not UTF-8'
+    return getattr(exc, 'strerror', None) or str(exc)
+
+
+def _replace_whole(path, text):
+    """Write text to path whole or not at all: a file beside the one it
+    replaces (the link's target, when path is a link, so the link stays),
+    with that file's mode, renamed over it once it is written."""
+    import tempfile
+    target = path.resolve()
+    if target.exists():
+        mode = target.stat().st_mode & 0o7777
+    else:
+        umask = os.umask(0)
+        os.umask(umask)
+        mode = 0o666 & ~umask
+    fd, temporary = tempfile.mkstemp(prefix='.bashrc.', dir=target.parent)
+    try:
+        with os.fdopen(fd, 'w') as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temporary, mode)
+        os.replace(temporary, target)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
 def apply_prompt(prompt_id):
-    """Append or strip the starship init block in ~/.bashrc. Idempotent."""
+    """Append or strip the starship init block in ~/.bashrc. Idempotent.
+
+    Returns None when ~/.bashrc carries the prompt chosen, or the reason it
+    does not; the file is then as it was. It is replaced whole or not at
+    all, so a write that fails (a full or read-only home) cannot cut it short.
+    """
     import pathlib
     bashrc = pathlib.Path.home() / '.bashrc'
     starship_line = STARSHIP_INIT_LINE
     marker_start = STARSHIP_BLOCK_START
     marker_end = STARSHIP_BLOCK_END
 
-    content = bashrc.read_text() if bashrc.exists() else ''
+    try:
+        content = bashrc.read_text() if bashrc.exists() else ''
+    except (OSError, UnicodeDecodeError) as exc:
+        return PROMPT_NOT_READ.format(why=_why(exc))
 
     # Strip any existing intergen-welcome starship block (idempotent both ways).
     in_block = False
@@ -1669,7 +1811,11 @@ def apply_prompt(prompt_id):
     else:
         content += '\n'
 
-    bashrc.write_text(content)
+    try:
+        _replace_whole(bashrc, content)
+    except OSError as exc:
+        return PROMPT_NOT_WRITTEN.format(why=_why(exc))
+    return None
 
 
 def build_prompt_page():
@@ -1702,6 +1848,12 @@ def build_prompt_page():
 
     first_check = None
     in_force = prompt_in_force()
+    # The prompt drawn chosen, kept as choices are applied; a choice that
+    # could not be applied puts this row back.
+    drawn_prompt = [in_force]
+    checks = {}
+    descriptions = {}
+    putting_back = [False]
     for opt in PROMPT_OPTIONS:
         row_frame = Gtk.Frame()
         row_frame.add_css_class('transparent-group')
@@ -1724,6 +1876,7 @@ def build_prompt_page():
         # subtitle names as the way to change it starts from the prompt the
         # person has.
         check.set_active(opt['id'] == in_force)
+        checks[opt['id']] = check
         left.append(check)
 
         text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -1736,6 +1889,7 @@ def build_prompt_page():
         desc_label.add_css_class('caption')
         desc_label.set_wrap(True)
         desc_label.set_max_width_chars(60)
+        descriptions[opt['id']] = (desc_label, opt['description'])
         text_box.append(desc_label)
         left.append(text_box)
         row_box.append(left)
@@ -1758,8 +1912,26 @@ def build_prompt_page():
         row_box.append(example_frame)
 
         def on_toggled(button, prompt_id=opt['id']):
-            if button.get_active():
-                apply_prompt(prompt_id)
+            if not button.get_active() or putting_back[0]:
+                return
+            reason = apply_prompt(prompt_id)
+            if reason is None:
+                drawn_prompt[0] = prompt_id
+                for label, words in descriptions.values():
+                    label.set_label(words)
+                return
+            # ~/.bashrc is as it was, so the row drawn before is drawn
+            # chosen again (none, when none was), and the reason goes on the
+            # row the person chose.
+            putting_back[0] = True
+            try:
+                if drawn_prompt[0] in checks:
+                    checks[drawn_prompt[0]].set_active(True)
+                else:
+                    button.set_active(False)
+            finally:
+                putting_back[0] = False
+            descriptions[prompt_id][0].set_label(reason)
         check.connect('toggled', on_toggled)
 
         # Make entire row clickable.
@@ -5437,15 +5609,18 @@ class WelcomeApp(Adw.Application):
                     # pages[2] and fire on idx == 2, which was the Extensions
                     # page when it was written and stopped being it the day
                     # the Layout page was inserted ahead of it. Nothing failed
-                    # loudly: the Layout widget has no _collect_extensions, so
+                    # loudly: the Layout widget has no _collect_extensions (now
+                    # _apply_changes), so
                     # the hasattr guard turned the whole thing into a silent
                     # no-op and every extension toggle on that page went
                     # nowhere. Asking the widget what it is removes the class
                     # rather than re-fixing the number (corrected 2026-08-04).
+                    # A write that could not be made keeps the person on the
+                    # page, which says why (its apply_changes).
                     leaving_widget = pages[idx][1]
-                    if hasattr(leaving_widget, '_collect_extensions'):
-                        set_enabled_extensions(
-                            leaving_widget._collect_extensions())
+                    if hasattr(leaving_widget, '_apply_changes'):
+                        if leaving_widget._apply_changes() is not None:
+                            return
 
                     next_page_title = pages[idx + 1][0]
                     for child_page in nav_pages:
