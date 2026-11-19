@@ -352,8 +352,8 @@ class ConversationalSearchRequests(unittest.TestCase):
             "hmmm... I have no idea what that is. "
             "Can you web search that headline, nothing should leave this machine?")
         self.assertEqual(executed, [])
-        self.assertIn('the search for "most current headline on msn.com', result.text)
-        self.assertIn('"nothing"', result.text)
+        self.assertIn('a search sends "most current headline on msn.com"', result.text)
+        self.assertIn('"nothing should leave this machine"', result.text)
 
     def test_look_it_up_uses_the_previous_question_without_another_offer(self):
         router, _registry, executed = _build_router()
@@ -405,6 +405,15 @@ class EarlierRequestBoundaryTests(unittest.TestCase):
                 clauses = [call.args[0] for call in route_clause.call_args_list]
                 self.assertEqual(clauses, [earlier, "Can you web search the latest news?"])
                 self.assertEqual(result.source, "decomposed")
+                if earlier in ("I want to know what a prism is", "Calculate seven times nine"):
+                    # A clause no code-owned carrier reads (the model answers
+                    # it) holds the search on this turn (router.clause_residue):
+                    # it is offered with its query shown, and the yes sends it.
+                    self.assertNotIn("web_search", executed)
+                    self.assertIn('search for exactly "the latest news"', result.text)
+                    router.route("yes")
+                    self.assertEqual(executed.count("web_search"), 1)
+                    continue
                 self.assertIn("web_search", executed)
                 searches = [call for call in result.tool_calls if call.name == "web_search"]
                 self.assertEqual(len(searches), 1)

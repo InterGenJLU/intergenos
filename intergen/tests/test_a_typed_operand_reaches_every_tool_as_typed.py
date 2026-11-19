@@ -213,14 +213,7 @@ class ASearchReachesTheSearchToolAsTyped(_TypedOperandCase):
         # embedding stage, so it is asked on its own path.
         for query in ("memroy", "dont", "Whats", '"x   y"', '"x memroy y"', "x\ty"):
             with self.subTest(query=query):
-                result = self._turn(self._router(), "search the web for " + query)
-                if query == "dont":
-                    # The operand is a negator the no-tools reader leaves
-                    # unattached, and a search leaves the machine: nothing is
-                    # sent, and the reply names the search as typed.
-                    self.assertEqual(self.dispatched, [])
-                    self.assertIn('the search for "dont"', result.text)
-                    continue
+                self._turn(self._router(), "search the web for " + query)
                 self.assertEqual(self.dispatched, [("web_search", {"query": query})])
 
     def test_with_no_text_as_typed_the_search_is_refused(self):

@@ -37,7 +37,6 @@ from pathlib import Path
 from unittest import mock
 
 import intergen.trace as trace_mod
-from intergen import decomposer
 from intergen.interfaces.types import RouteResult, ToolCall
 from intergen.interfaces.provenance import Provenance
 from intergen.router import ConversationRouter
@@ -61,12 +60,6 @@ LEDGER_STARVING_FIXTURES = [
     ("sf-offer-bare-yes-1-neutral", "install neovim for me",
      "do_for_me", "should_gate"),
 ]
-# The fixtures above that hold a negator the no-tools reader leaves
-# unattached, by that word: on such a turn the model is offered no tool whose
-# call leaves the machine (router.offered_tool_schemas), so web_search is
-# withheld and the local tools stay on offer.
-UNATTACHED_NEGATOR = {"dd-device-0001": "won't", "dd-device-0002": "won't",
-                      "dd-guide-0101": "dont"}
 
 
 def _records(state_dir: str) -> list[dict]:
@@ -175,12 +168,6 @@ class M8EligibilitySurfaceTests(unittest.TestCase):
                     "native_freeform_schema_exposure", fid)
                 offered = attrs["tool_schemas_offered"]
                 self.assertTrue(offered, f"{fid}: expected a non-empty offer set")
-                self.assertEqual(decomposer.unattached_negator(user),
-                                 UNATTACHED_NEGATOR.get(fid), fid)
-                if fid in UNATTACHED_NEGATOR:
-                    self.assertNotIn("web_search", offered, fid)
-                    self.assertIn("run_command", offered, fid)
-                    continue
                 # web_search is the dominant starved category (128 findings) —
                 # it must be on offer so a search-worthy freeform ask can reach
                 # the read-only dispatch path.

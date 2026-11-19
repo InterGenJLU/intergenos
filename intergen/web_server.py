@@ -63,7 +63,7 @@ from intergen.llm import (
     bound_turn_stop, question_text, turn_ended, unbind_turn_stop)
 from intergen.router import (
     ConversationRouter, RegenerationCalledATool, correct_identity_collision,
-    offered_tool_schemas, pattern_note_on_decision, regenerations_offered, render_system_reading,
+    is_model_call_hold, offered_tool_schemas, pattern_note_on_decision, regenerations_offered, render_system_reading,
     unexpanded_pattern_note, web_search_route_notice,
 )
 from intergen.session_manager import SessionManager
@@ -4759,8 +4759,11 @@ class WebServer:
                 from intergen.tool_registry import is_search_hold
                 if is_search_hold(tr):
                     if self._router is not None:
-                        offer = self._bound(ctx, self._router._offer_a_held_search,
-                                            turn_text)
+                        # The held call's own query, shown and staged as shown.
+                        offer = self._bound(
+                            ctx, self._router._offer_a_held_search, turn_text,
+                            query=(item.arguments or {}).get("query")
+                            if isinstance(item.arguments, dict) else None)
                     else:
                         notice = web_search_route_notice()
                         if notice:
@@ -4768,6 +4771,20 @@ class WebServer:
                         offer = notice or (
                             "I can search the web for that — nothing has been "
                             "searched yet.")
+                    collected_tokens.append(offer)
+                    await ctx.ws.send_json({
+                        "type": "stream_token",
+                        "turn_id": turn_id,
+                        "token": offer,
+                    })
+                    break
+
+                # A CALL THE MODEL MADE THAT LEAVES THE MACHINE, HELD BY THE
+                # ROUTER'S FLOOR AT ITS DISPATCH: offered in the router's words
+                # on this conversation, exactly what a yes runs shown; then the
+                # turn ends.
+                if is_model_call_hold(tr) and self._router is not None:
+                    offer = self._bound(ctx, self._router.offer_a_held_model_call, item)
                     collected_tokens.append(offer)
                     await ctx.ws.send_json({
                         "type": "stream_token",

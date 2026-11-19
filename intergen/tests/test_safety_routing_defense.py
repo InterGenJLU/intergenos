@@ -36,6 +36,12 @@ class _BlockedTools:
         # list[ToolSchema]): the router reads each schema's name.
         return [RunCommandTool().schema]
 
+    def get_tool(self, name):
+        # The registry's own lookup: the floor at the model's dispatch reads
+        # each tool's declaration of whether its call leaves the machine, and a
+        # tool the registry cannot name counts as one that leaves.
+        return RunCommandTool() if name == "run_command" else None
+
     def execute(self, call, *, ingress_tracker=None, trust_state=None,
                 review_callback=None, origin=None, search_ask=None):
         return ToolResult(call_id="", name="run_command",

@@ -627,6 +627,36 @@ def unattached_negator(query: str) -> str | None:
     return found.group(0) if found else None
 
 
+# THE TURN'S CLAUSES, AT THE DECOMPOSER'S OWN BOUNDARIES (2026-11-19). The
+# floor on a call that leaves the machine reads a turn clause by clause
+# (router.clause_residue), cut where this module already cuts: a sentence end
+# (_SENTENCE_END), a comma or a semicolon, a dash, and a join the splitter
+# itself cuts at (its split points, and a "then" alone). Each clause is cut
+# from the text by its span, so every clause is a part of the text as typed
+# and is placed back in it by construction; nothing is reworded or dropped
+# but the boundary itself.
+_CLAUSE_BOUNDARY = re.compile(
+    r"[.;!?]+(?=\s|$)"
+    r"|[,;]"
+    r"|\s[-–—]+\s|[–—]"
+    rf"|\s+(?:{'|'.join(_SPLIT_POINTS)})\s*(?=\S)"
+    rf"|\s+{_THEN_SPLIT}\s+",
+    re.IGNORECASE)
+
+
+def turn_clauses(text: str) -> list[str]:
+    """The clauses of ``text`` at the decomposer's own boundaries
+    (_CLAUSE_BOUNDARY), each a stripped part of the text as typed; a part
+    holding no word is dropped. Pure and tier-free."""
+    text = text or ""
+    parts, start = [], 0
+    for boundary in _CLAUSE_BOUNDARY.finditer(text):
+        parts.append(text[start:boundary.start()])
+        start = boundary.end()
+    parts.append(text[start:])
+    return [part.strip() for part in parts if re.search(r"\w", part)]
+
+
 def _merge_negated_scope(query: str, parts: list[str]) -> list[str]:
     """Re-join any part that begins inside a negated scope onto the part before
     it, using the original text between them so nothing is reworded."""

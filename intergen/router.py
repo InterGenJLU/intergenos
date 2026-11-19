@@ -51,7 +51,7 @@ from intergen.conversation_state import (
 from intergen.dispatch_policy import is_system_category_conversation
 from intergen.decomposer import (RUN_CLAUSE_BOUNDARY, analysis_and_record, analyze_query, command_before_purpose,
                                  DecomposedQuery, decomposition_preface,
-                                 refers_back, turn_forbids_tools, unattached_negator)
+                                 refers_back, turn_clauses, turn_forbids_tools)
 from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               BRING_UP_TO_DATE_REQUEST,
                               SERVICE_CHECK_PATTERN, SERVICE_STATUS_OF_PATTERN,
@@ -91,7 +91,7 @@ from intergen.metrics import EventLogger, MetricsTracker
 from intergen.trace import get_tracer
 from intergen.safety import (
     _COMMAND_PREFIX,
-    classify_command, command_leaves_the_machine, get_blocked_response, honest_action_fallback,
+    classify_command, get_blocked_response, honest_action_fallback,
     is_destructive_execution, is_destructive_intent, sanitize_output,
     screen_execution_claim,
     screen_capability_claim, capability_grounding_note, honest_capability_fallback,
@@ -125,7 +125,7 @@ from intergen.request_frames import (
     read_request_frame, strip_command_frame)
 from intergen.semantic_health import _QUESTION_WORDS, _YES_NO_OPENERS
 from intergen.tool_registry import (
-    CallOrigin, SearchAsk, ToolRegistry, is_search_hold,
+    CallOrigin, SearchAsk, ToolRegistry, call_leaves_the_machine, declared_tool, is_search_hold,
 )
 # The service tool's own alias map ("ssh" is the unit sshd), imported rather
 # than re-listed so the unit the manager is asked about is by construction the
@@ -3216,30 +3216,27 @@ _WEB_SEARCH_SENTENCE_RE = re.compile(
     re.IGNORECASE)
 
 
-# A NEGATED TURN OFFERS THE MODEL NOTHING THAT LEAVES THE MACHINE (2026-11-18).
-# A prohibition the no-tools reader does not read leaves the turn eligible for
-# tools, so the model was offered web_search on a turn whose words said nothing
-# should leave the machine. The registry declares no tool as one that leaves, so
-# the rule is built from what it can tell: the tools whose every call sends a
-# request off the machine are web_search (its query goes to the search engine)
-# and every external handler (its server is not this machine), and they are not
-# offered; a tool that leaves only by its arguments (run_command) stays on
-# offer, and its call that leaves is refused at the model's dispatch
-# (ConversationRouter._model_call_held_to).
+# THE MODEL IS OFFERED ITS TOOLS; ITS CALL IS HELD AT THE DISPATCH (2026-11-19).
+# A turn whose words restrict the assistant to the machine kept web_search and
+# the external handlers out of the model's offer only when it held a negator
+# the no-tools reader did not read, a word list that missed every restriction
+# written without one. The rule is read at the dispatch instead, where the
+# call is in hand: a call the model makes that leaves the machine is held and
+# offered in the code's words (ConversationRouter._model_call_held_to; the
+# registry's own gate holds a search the person did not ask for), so nothing
+# is taken out of the offer and nothing leaves on the model's word alone. A
+# turn whose prohibition the no-tools reader reads is offered no tool at all
+# by its callers.
 def offered_tool_schemas(registry, typed: "str | None") -> list:
     """The tool schemas the model is offered on a turn whose text as typed is
-    ``typed``: the registry's (none while its offering is locked), less
-    web_search and every external handler when the turn holds a negator the
-    no-tools reader did not read as its prohibition
-    (decomposer.unattached_negator). The router's request and the panel's
-    stream both ask this."""
+    ``typed``: the registry's (none while its offering is locked). The turn's
+    words are read at the dispatch of the call the model makes, never here
+    (ConversationRouter._model_call_held_to). The router's request and the
+    panel's stream both ask this."""
+    del typed
     if registry is None:
         return []
-    schemas = registry.get_tool_schemas()
-    if unattached_negator(typed or "") is None:
-        return schemas
-    external = set(getattr(registry, "_external_handlers", None) or ())
-    return [s for s in schemas if s.name != "web_search" and s.name not in external]
+    return registry.get_tool_schemas()
 
 
 def web_search_route_notice() -> str | None:
@@ -3294,12 +3291,127 @@ def _web_request_text(text: str) -> str:
     return _WEB_SEARCH_LEAD_RE.sub("", text, count=1)
 
 
-def _without_search_framing(typed: str) -> str:
-    """``typed`` without the conversational sentences an explicit lookup drops
-    before its request (_web_request_framing), as typed; the whole text when
-    it drops none. Read only as the argument of the explicit search's negator
-    check (ConversationRouter._run_staged_action)."""
-    return typed[len(_web_request_framing(typed) or ""):]
+# THE FLOOR BY CLAUSES (2026-11-19). A call that leaves the machine (its tool's
+# own declaration, tool_registry.call_leaves_the_machine) is made on its turn
+# only when every clause of the turn (decomposer.turn_clauses: a sentence end,
+# a comma, a semicolon, a dash, a join the splitter cuts at) is a clause a
+# code-owned carrier reads as an ask. Any other clause is residue, and the call
+# is held and offered in the code's words, exactly what it would send shown, so
+# one yes sends it. No list of restriction words is read: a restriction
+# ("keep it local"), a negator, a second request and a word no carrier reads
+# are residue alike, so a wording no one listed is held and never sent. Each
+# carrier's reader reads a whole clause: the courtesy and the framing the
+# explicit search already drops (its lead, its tail, its closed list of
+# framings), a bare acceptance, the address question and nothing more, an
+# explicit search request (its target is free text, so a restriction typed
+# inside a target with no boundary is the target: the search's reply names the
+# query it sent), a reference to an earlier question, and a whole value
+# question about this machine (_whole_read_question). A site adds the clause
+# its own carrier claimed (``carried``).
+#
+# The address question's own words. A clause the address question reads is
+# its matches (_IP_QUERY_RE) and these words only; any other word in it
+# ("what is my ip locally") makes the clause residue, held and offered, never
+# sent.
+_ADDRESS_QUESTION_WORDS = frozenset({
+    "what", "what's", "whats", "which", "is", "are", "my", "your", "the", "address",
+    "addresses", "tell", "show", "give", "me", "get", "find", "check", "can", "could",
+    "would", "will", "you", "please", "i", "do", "have", "am", "current", "currently",
+    "now", "right", "today", "public", "external", "internal", "local", "private", "wan",
+    "lan", "ipv4", "v4", "ip", "of", "for", "on", "this", "machine", "computer", "here",
+    "again",
+})
+
+
+def _reads_as_the_address_question(clause: str) -> bool:
+    """True when ``clause`` is the address question of _is_ip_query and nothing
+    more: every word of it is inside one of _IP_QUERY_RE's matches or is one of
+    the question's own words (_ADDRESS_QUESTION_WORDS)."""
+    if not _is_ip_query(clause):
+        return False
+    rest = clause.replace("’", "'")
+    for pattern in _IP_QUERY_RE:
+        rest = pattern.sub(" ", rest)
+    return all(word in _ADDRESS_QUESTION_WORDS
+               for word in re.findall(r"[a-z0-9']+", rest.lower()))
+
+
+def _without_search_courtesy(clause: str) -> str:
+    """``clause`` without the lead and the tail the explicit search drops
+    (_WEB_SEARCH_LEAD_RE, _WEB_SEARCH_TAIL_RE) and its closing marks."""
+    text = _WEB_SEARCH_LEAD_RE.sub("", clause, count=1)
+    return _WEB_SEARCH_TAIL_RE.sub("", text).strip(" \t\n.,;:!?\"'")
+
+
+def _clause_read_as_an_ask(clause: str) -> bool:
+    """True when a code-owned carrier reads ``clause`` as an ask, or the clause
+    is only the courtesy, a framing or the explanation tail ("and tell me about
+    it") the carriers already drop."""
+    bare = _without_search_courtesy(clause)
+    if (not bare or _WEB_SEARCH_FRAMING_RE.fullmatch(bare)
+            or _WEB_SEARCH_EXPLANATION_TAIL_RE.fullmatch(" and " + clause.strip())):
+        return True
+    return bool(MemoryManager.is_bare_affirmative(clause)
+                or _reads_as_the_address_question(bare)
+                or _WEB_SEARCH_REFERENCE_RE.fullmatch(bare)
+                or _web_search_target(SemanticMatcher._normalize_input(bare)) is not None
+                or _whole_read_question(bare))
+
+
+def _clause_key(text: str) -> str:
+    return " ".join(text.lower().strip(" \t\n.,;:!?\"'").split())
+
+
+def clause_residue(text: str, *, carried: "tuple[str, ...]" = ()) -> "str | None":
+    """The first clause of ``text`` (decomposer.turn_clauses) that no
+    code-owned carrier reads as an ask, as typed; None when every clause is
+    read (the bare ask). ``carried``: the part of the turn a site's own carrier
+    claimed and is dispatching, read as an ask when it is a single clause."""
+    own = {_clause_key(part) for part in carried if len(turn_clauses(part)) == 1}
+    for clause in turn_clauses(text or ""):
+        if _clause_key(clause) in own or _clause_read_as_an_ask(clause):
+            continue
+        return clause
+    return None
+
+
+class _SearchQueryAsShown(str):
+    """A search query staged as the offer showed it: the offer's yes sends it
+    exactly (ConversationRouter._pending_search_reply), never a query
+    distilled again from a question."""
+
+
+class _ExternalIPv4Offer(str):
+    """The address question whose external IPv4 lookup was held, staged in the
+    IPv6 offer's slot: its yes runs exactly that lookup
+    (ConversationRouter._answer_external_ipv4)."""
+
+
+# The outcome of a call the model made that the floor held at its dispatch
+# (ConversationRouter._model_call_held_by_the_floor): the surfaces that dispatch
+# the model's calls offer it (ConversationRouter.offer_a_held_model_call).
+MODEL_CALL_HELD = "held_model_call_leaves"
+
+
+def _registry_names_no_such_tool(registry, name: str) -> bool:
+    """True only when ``registry`` answers that it has no tool ``name``; a
+    registry that cannot be asked, or raises, is not that answer."""
+    try:
+        return callable(getattr(registry, "get_tool", None)) and registry.get_tool(name) is None
+    except Exception:  # noqa: BLE001 — an unread registry is not an answer
+        return False
+
+
+def is_model_call_hold(result: "ToolResult | None") -> bool:
+    """True when the floor held this result's call at the model's dispatch."""
+    return (result is not None and not getattr(result, "executed", True)
+            and getattr(result, "outcome", "") == MODEL_CALL_HELD)
+
+
+# The address answer's two outside lookups, each a fixed line.
+_DIG_EXTERNAL_V4 = "dig -4 +short txt ch whoami.cloudflare @1.1.1.1 +time=2 +tries=1"
+_DIG_EXTERNAL_V6 = ("dig -6 +short txt ch whoami.cloudflare @2606:4700:4700::1111 "
+                    "+time=2 +tries=1")
 
 
 def _web_request_clauses(text: str) -> list[str]:
@@ -6674,7 +6786,10 @@ def _decline_answer(reason: str,
     because a helper that could turn a success into a refusal message would be a
     fabrication in the one direction that matters most.
     """
-    if reason != "dispatch_failed" or tool_result is None:
+    # A call the floor held (turn_holds_residue) is answered too: its result
+    # carries the offer the person is told, and handed down the ladder it
+    # would be answered without its call and without a word of the hold.
+    if reason not in ("dispatch_failed", "turn_holds_residue") or tool_result is None:
         return None
     if getattr(tool_result, "success", False):
         return None
@@ -6749,8 +6864,8 @@ _DECLINED_RUN_REASONS = {
     "dispatch_failed": "the tool ran and failed with no output",
     "dispatch_raised": "the tool's execution raised before it returned a result",
     "turn_text_forbids_tools": "the turn's own text forbids running tools",
-    "turn_holds_an_unread_negator": ("the call would leave the machine and the turn's own text holds a "
-                                     "negator the no-tools reader did not read"),
+    "turn_holds_residue": ("the call would leave the machine and the turn holds a clause no "
+                           "code-owned carrier reads as an ask, so it was held and offered"),
 }
 
 
@@ -9234,21 +9349,21 @@ class ConversationRouter(RouterInterface):
         _kind, since, offered, query = claim.act
         user_input = turn.original_input
         self._conv.pending_search_offer = None
-        # THE TURN THAT ASKED IS READ AT THE ACCEPTANCE. A bare "yes" holds no
-        # negator, so the staged dispatch's check (_run_staged_action) reads
-        # nothing in it; the question the offer was made for may hold one the
-        # no-tools reader did not read ("what is my ip, no outbound traffic"),
-        # and its words are the ones the search would send.
-        word = unattached_negator(offered)
-        if word is not None:
-            self._withhold_network_call(query, word, path="accepted_search_offer",
-                                        tool="web_search")
+        # THE QUESTION THAT ASKED IS READ AT THE ACCEPTANCE: one whose
+        # prohibition the no-tools reader reads sends nothing on its yes (no
+        # live-data offer is made on such a turn; one staged before, or on
+        # another path, stops here). The words the search sends are the staged
+        # question's, so its prohibition governs them.
+        if turn_forbids_tools(str(offered)):
+            self._trail_note("dispatch", "rejected", tool="web_search",
+                             reason="offered_question_forbids_tools")
+            glass.emit("decision", "dispatch_declined", detail={
+                "tool": "web_search", "reason": "offered_question_forbids_tools",
+                "path": "accepted_search_offer", "command": query})
             result = RouteResult(
-                text=(f"I did not run the search for \"{query}\": it sends your words "
-                      f"off this machine, and the question you asked it for says "
-                      f"\"{word}\", which I could not read for certain as allowing that, "
-                      "so nothing left the machine. Ask again without it and I will "
-                      "look it up."),
+                text=("I did not run the search: the question you asked it for said not to "
+                      "use tools, and that is the instruction I followed, so nothing left the "
+                      "machine. Ask for the search on its own and I will run it."),
                 source="explain_offer_run", handled=True,
                 answer_linkage=AnswerLinkage(kind="code", renderer="honest_fallback"))
             self._record(result, turn.t0, "search_offer_run")
@@ -9277,7 +9392,9 @@ class ConversationRouter(RouterInterface):
         # one (tool_registry, the section above CallOrigin). The original
         # sentence, as the two gates read it.
         _asked = self._recognised_web_dispatch(turn.original_input)
-        if _asked:
+        # Only on the bare ask: a search accompanied by another clause is
+        # held by the registry and offered with its query shown.
+        if _asked and clause_residue(turn.original_input) is None:
             self._turn_search_ask = SearchAsk(how="explicit_ask",
                                               target=_asked)
             glass.emit("decision", "search_asked", detail={
@@ -12474,8 +12591,44 @@ class ConversationRouter(RouterInterface):
         reg = getattr(self, "_tools", None)
         has_web = bool(reg is not None and "web_search" in reg.get_all_names())
         route_notice = web_search_route_notice() if has_web else None
+        # The clauses of the turn the live-data question reads, and the first
+        # clause no code-owned carrier reads (clause_residue's readers).
+        _clauses = turn_clauses(text)
+        _asks = [c for c in _clauses if _asks_for_external_data(c) and _first_named(c, (
+            ("_EXTERNAL_LIVE_SUBJECT_RE", _EXTERNAL_LIVE_SUBJECT_RE),
+            ("_CURRENCY_CONVERT_RE", _CURRENCY_CONVERT_RE),
+            ("_IMPLICIT_LIVE_RE", _IMPLICIT_LIVE_RE)))]
+        _residue = next((c for c in _clauses
+                         if c not in _asks and not _clause_read_as_an_ask(c)), None)
         if route_notice:
             answer, staged = route_notice, (None,)
+        elif has_web and turn_forbids_tools(text):
+            # NO LIVE-DATA OFFER ON A TURN WHOSE PROHIBITION IS READ: its yes
+            # would send a search the turn's own words forbade.
+            answer = ("That's live data I can't know from memory, and your message asks "
+                      "me not to use tools, so I have not searched for it. Ask for the "
+                      "search on its own and I will run it.")
+            staged = (None,)
+        elif has_web and _residue is not None and not _asks:
+            # NO CLAUSE OF THE TURN IS THE QUESTION BY ITSELF: the subject was
+            # read only across a clause no carrier reads ("what is my ip, no
+            # outbound traffic" names its traffic in that clause), so no query
+            # can be told apart from it, and nothing is staged.
+            answer = ("That's live data I can't know from memory, and I have not searched "
+                      f"for it: your message says more than the question (\"{_residue}\"). "
+                      "Ask for the search on its own and I will run it.")
+            staged = (None,)
+        elif has_web and _residue is not None:
+            # A TURN THAT SAYS MORE THAN THE QUESTION (the floor by clauses): the
+            # offer shows the query its yes sends, the question's own clauses
+            # distilled, and the yes sends exactly that (_SearchQueryAsShown);
+            # nothing of the other clauses leaves the machine.
+            query = _distilled_web_query(" ".join(_asks))
+            answer = (f"That's live data I can't know from memory — I can search the web "
+                      f"for \"{query}\", and nothing has been sent yet: your message says "
+                      f"more than the question (\"{_residue}\"). Say yes and I will search "
+                      "for exactly that.")
+            staged = (_SearchQueryAsShown(query),)
         elif has_web:
             answer = ("That's live data I can't know from memory — but I can search "
                       "the web for it right now. Want me to look it up?")
@@ -12510,7 +12663,7 @@ class ConversationRouter(RouterInterface):
         self._record(result, t0, "current_data_offer")
         return result
 
-    def _offer_a_held_search(self, user_input: str) -> str:
+    def _offer_a_held_search(self, user_input: str, query: "str | None" = None) -> str:
         """The offer made when the registry held a web search the model wanted
         and the person never asked for (tool_registry, the section above
         CallOrigin).
@@ -12521,6 +12674,11 @@ class ConversationRouter(RouterInterface):
         offer stages it, so "yes" on the next turn runs it through
         _resolve_pending_search_offer and "no" declines it. Returns the words
         for the person; every surface that can hold such a call renders these.
+
+        ``query``: the held call's own query. It is shown in the offer and
+        staged as shown (_SearchQueryAsShown), so the yes sends exactly the
+        query the model asked for and the person saw, never one distilled again
+        from the question.
         """
         # THE OFFER NAMES WHAT A YES WOULD SEARCH: the query the offer resolver
         # sends on a plain yes is the staged question with no place added,
@@ -12545,6 +12703,13 @@ class ConversationRouter(RouterInterface):
             glass.emit("decision", "held_search_unavailable", detail={
                 "reason": "no_default_route", "named": named})
             return f'Nothing has been searched for "{named}". {notice}'
+        if query and str(query).strip():
+            shown = str(query).strip()
+            self._conv.pending_search_offer = _SearchQueryAsShown(shown)
+            glass.emit("decision", "held_search_offer", detail={
+                "offered_query": shown, "held_call_query": True})
+            return (f"I can search the web for \"{shown}\" — nothing has been searched "
+                    "yet. Say yes and I will search for exactly that.")
         self._conv.pending_search_offer = question
         glass.emit("decision", "held_search_offer", detail={
             "offered_query": question, "named": named})
@@ -14996,8 +15161,12 @@ class ConversationRouter(RouterInterface):
             # new ask. The offer lapses and the new ask routes itself; the old
             # question is never searched on the strength of the word "yes".
             return "lapsed", offered, (("tail", tail), ("reason", "new_ask"))
-        return "accepted", offered, _distilled_web_query(
-            _merge_named_place(offered, tail))
+        # A QUERY THE OFFER SHOWED IS SENT EXACTLY AS SHOWN (_SearchQueryAsShown:
+        # a held search, offered with its query); a question is distilled to its
+        # query as before.
+        return "accepted", offered, (
+            str(offered) if isinstance(offered, _SearchQueryAsShown)
+            else _distilled_web_query(_merge_named_place(offered, tail)))
 
     def _pending_action_reply(self, user_input: str,
                               offer: "tuple | None" = None, *,
@@ -15590,8 +15759,10 @@ class ConversationRouter(RouterInterface):
         """Execute a STAGED action — code-owned — through the safety-gated path.
 
         ``explicit_search`` is True only for the explicit lookup
-        (_act_explicit_search_run): its negator reader skips the conversational
-        sentences that lookup drops (_web_request_framing) and nothing else.
+        (_act_explicit_search_run): its reply names the query it sent
+        (_naming_the_query), so a restriction typed inside the search's target,
+        with no boundary the floor reads, is shown to the person as the words
+        that left the machine.
 
         Generalizes the staged-run path (M8-4 script/file lifecycle) to any staged
         tool the offer machinery holds:
@@ -15635,38 +15806,26 @@ class ConversationRouter(RouterInterface):
                 source="explain_offer_run", handled=True,
                 answer_linkage=AnswerLinkage(
                     kind="code", renderer="honest_fallback"))
-        # A SEARCH, OR A COMMAND THAT LEAVES THE MACHINE, FAILS CLOSED ON AN
-        # UNREAD NEGATOR, as a fixed probe does (_run_fixed_command): the explicit
-        # search and an accepted offer reach the network through this dispatch,
-        # and a turn whose text holds a negator the no-tools reader did not read
-        # as its prohibition sends nothing; the answer names what it did not run.
-        leaves = tool == "web_search" or (
-            tool not in ("write_file", "manage_packages", "manage_services")
-            and command_leaves_the_machine(command))
-        # THE EXPLICIT SEARCH SKIPS THE FRAMING IT DROPS, AND NOTHING WIDER.
-        # "I have no idea what that is. Search the web for X" is searched for
-        # its request sentence alone (_web_request_text), and the sentences
-        # before it are the closed list's framings, which forbid nothing. Its
-        # reader skips exactly those, found in the words as typed, and reads
-        # every other word: a negator in the request sentence, a sentence
-        # outside the list and a framing typed another way still stop it.
-        skip_framing = explicit_search and tool == "web_search"
-        word = (unattached_negator(_without_search_framing(self._turn_typed_text or "")
-                                   if skip_framing else self._turn_typed_text or "")
-                if leaves else None)
-        if word is not None:
-            what = (f"the search for \"{args.get('query', command) if args else command}\""
-                    if tool == "web_search" else f"the command {command}")
-            self._withhold_network_call(command, word, path="staged_action", tool=tool)
-            return RouteResult(
-                text=(f"I did not run {what}: it sends a request off this machine, "
-                      f"and your message says \"{word}\", which I could not read for "
-                      "certain as allowing that, so nothing left the machine. Ask "
-                      "again without it and I will run it."),
-                source="explain_offer_run", handled=True,
-                answer_linkage=AnswerLinkage(
-                    kind="code", renderer="honest_fallback"))
+        # A CALL THAT LEAVES THE MACHINE IS MADE ON ITS TURN ONLY ON THE BARE
+        # ASK (clause_residue, the floor by clauses), as a fixed probe is
+        # (_run_fixed_command): the explicit search and an accepted offer reach
+        # the network through this dispatch. Whether it leaves is the
+        # declaration of the very call the yes dispatches (_staged_offer_call).
+        # On a turn holding a clause no code-owned carrier reads as an ask
+        # nothing is sent: the call is offered with what it would send shown,
+        # and one yes sends exactly that (_offer_the_held_call). A framing the
+        # explicit search drops ("I have no idea what that is.") is read.
         call, display = self._staged_offer_call(command, tool, args)
+        if call_leaves_the_machine(declared_tool(self._tools, call.name), call.arguments):
+            residue = clause_residue(self._turn_typed_text or "")
+            if residue is not None:
+                self._withhold_network_call(display, residue, path="staged_action",
+                                            tool=call.name)
+                return RouteResult(
+                    text=self._offer_the_held_call(call, display, residue),
+                    source="explain_offer_run", handled=True,
+                    answer_linkage=AnswerLinkage(
+                        kind="code", renderer="held_call_offer"))
         tool = call.name
         # A call id, stamped as the fast path stamps one (_execute_tool_call):
         # the answer's linkage takes it from the result, so the accepted
@@ -15786,7 +15945,8 @@ class ConversationRouter(RouterInterface):
         content_answer = self._content_result_route(
             display, call, tool_result, source="explain_offer_run")
         if content_answer is not None:
-            return content_answer
+            return (self._naming_the_query(content_answer, call)
+                    if explicit_search else content_answer)
         # Synthesize (template first for run_command, LLM fallback) — same shape as
         # the P1/P2 paths. A write_file success synthesizes from the tool's own
         # result ("Wrote N bytes to <path>"), which is TRUE — it executed + gated.
@@ -15809,6 +15969,8 @@ class ConversationRouter(RouterInterface):
             used_llm = True
             response, fallbacks = self._screen_synthesis(
                 display, response, tool_result, source="explain_offer_run")
+        if explicit_search:
+            response = self._naming_the_query(RouteResult(text=response), call).text
         self._append_history(display, response)
         return RouteResult(
             text=response,
@@ -15823,6 +15985,17 @@ class ConversationRouter(RouterInterface):
             answer_linkage=self._synthesis_linkage(
                 tool, tool_result, used_llm, fallbacks),
         )
+
+    @staticmethod
+    def _naming_the_query(result: RouteResult, call: ToolCall) -> RouteResult:
+        """``result`` with the query its search sent named first, when its text
+        does not already hold the query as sent: the explicit search's reply
+        names the words that left the machine."""
+        query = str((call.arguments or {}).get("query") or "").strip()
+        if call.name != "web_search" or not query or query in (result.text or ""):
+            return result
+        return dataclasses.replace(
+            result, text=f"I searched the web for \"{query}\".\n\n{result.text or ''}")
 
     def _run_fixed_command(self, command: str, *,
                            keep_failed: bool = False,
@@ -15859,17 +16032,19 @@ class ConversationRouter(RouterInterface):
                 "command": command,
             })
             return None
-        # A PROBE THAT LEAVES THE MACHINE FAILS CLOSED ON AN UNREAD NEGATOR. The
-        # reading above is a closed list, so a prohibition written another way
-        # ("what is my ip, nothing should leave this machine") is not read and
-        # the probe would run. A command that sends a request off the machine
-        # is not run when the turn's text holds a negator that reading did not
-        # read as its prohibition (decomposer.unattached_negator): the caller
-        # reads the stop from _network_withheld and says what it did not run.
-        if command_leaves_the_machine(command):
-            word = unattached_negator(self._turn_typed_text or "")
-            if word is not None:
-                self._withhold_network_call(command, word, path="code_owned_fixed_command")
+        # A PROBE THAT LEAVES THE MACHINE RUNS ON ITS TURN ONLY ON THE BARE ASK
+        # (clause_residue, the floor by clauses). The reading above is a closed
+        # list, so a turn that says more than the question ("what is my ip, keep
+        # it local") is not read by it and the probe would leave the machine.
+        # Whether it leaves is the tool's own declaration of this very call
+        # (tool_registry.call_leaves_the_machine); on a turn holding a clause no
+        # code-owned carrier reads as an ask it is held, and the caller reads
+        # the hold from _network_withheld and offers it.
+        if call_leaves_the_machine(declared_tool(getattr(self, "_tools", None), "run_command"),
+                                   {"command": command}):
+            residue = clause_residue(self._turn_typed_text or "")
+            if residue is not None:
+                self._withhold_network_call(command, residue, path="code_owned_fixed_command")
                 return None
         # A call id, stamped as the fast path stamps one, so an answer composed
         # from the probe's result names this run.
@@ -15908,23 +16083,78 @@ class ConversationRouter(RouterInterface):
                 return None
         return tr.content
 
-    def _withhold_network_call(self, command: str, word: str, *, path: str,
+    def _withhold_network_call(self, command: str, residue: str, *, path: str,
                                tool: str = "run_command") -> None:
-        """Record a call that leaves the machine and was not made because the
-        turn holds an unread negator: on the trail, on glass, and on the turn's
-        own record (_network_withheld), which lives and is cleared with the
-        turn's text (_turn_typed_text)."""
+        """Record a call that leaves the machine and was held because a clause
+        of the turn is residue (clause_residue): on the trail, on glass, and on
+        the turn's own record (_network_withheld), which lives and is cleared
+        with the turn's text (_turn_typed_text)."""
         self._trail_note("dispatch", "rejected", tool=tool,
-                         reason="turn_holds_an_unread_negator", negator=word)
+                         reason="turn_holds_residue", residue=residue)
         glass.emit("decision", "dispatch_declined", detail={
-            "tool": tool, "reason": "turn_holds_an_unread_negator",
-            "path": path, "command": command, "negator": word})
+            "tool": tool, "reason": "turn_holds_residue",
+            "path": path, "command": command, "residue": residue})
         local = self._typed_storage()
-        local.withheld = (getattr(local, "withheld", None) or ()) + ((command, word),)
+        local.withheld = (getattr(local, "withheld", None) or ()) + ((command, residue),)
+
+    def _offer_the_held_call(self, call: ToolCall, shown: str, residue: "str | None") -> str:
+        """THE HELD CALL, OFFERED, NEVER DROPPED (the floor by clauses). The words
+        for the person: what the call would send, that it leaves the machine,
+        the clause of the turn that held it, and the yes that sends exactly it.
+        A search is staged as the query shown (_SearchQueryAsShown), its yes
+        sending that query (_pending_search_reply); any other call is
+        staged as an action offer (_stage_action_offer_or_handoff), whose yes
+        dispatches the call _staged_offer_call builds from what was shown. An
+        act the registry would refuse before its card is not offered, and the
+        refusal is told; an act handed over before is not offered again.
+        ``residue`` is the clause that held it, or None for a call the model
+        chose (_model_call_held_by_the_floor)."""
+        if call.name == "web_search":
+            query = str((call.arguments or {}).get("query") or shown)
+            if residue is not None:
+                # A target that ran on past its clause (the search's target is
+                # free text) is cut back to its own clause's length, so the yes
+                # sends the bare ask's query and nothing of the residue; the
+                # words are the call's own (as typed), the clause only says
+                # where its target ends. A query taken from an earlier question
+                # is kept as it is.
+                for clause in turn_clauses(self._turn_typed_text or ""):
+                    target = _web_search_target(
+                        SemanticMatcher._normalize_input(_without_search_courtesy(clause)))
+                    if target and query != target and query.startswith(target):
+                        query = query[:len(target)]
+                        break
+            notice = web_search_route_notice()
+            self._stage_single_offer()
+            if notice:
+                self._conv.pending_search_offer = None
+                return notice
+            self._conv.pending_search_offer = _SearchQueryAsShown(query)
+            glass.emit("decision", "held_search_offer", detail={
+                "offered_query": query, "residue": residue})
+            why = (f"your message says more than the search (\"{residue}\")"
+                   if residue is not None else "the model chose it, not your words")
+            return (f"I have not searched the web yet: a search sends \"{query}\" off this "
+                    f"machine, and {why}. Say yes and I will search for exactly \"{query}\".")
+        arguments = (dict(call.arguments) if call.name != "run_command" and call.arguments
+                     else None)
+        line = self._stage_action_offer_or_handoff(shown, call.name, shown, arguments)
+        staged = self._conv.pending_action_offer
+        if staged is None:
+            # Not offered: refused before any card, or handed over before.
+            return line or (self._staged_offer_refused(shown, call.name, arguments)
+                            or f"I have not run {shown}, and it cannot be offered here.")
+        what = staged[0]
+        reach = ("reaches the package mirror, off this machine" if staged[1] == "manage_packages"
+                 else "sends a request off this machine")
+        why = (f"your message says more than asking for it (\"{residue}\")"
+               if residue is not None else "the model chose it, not your words")
+        return (f"I have not run {what} yet: it {reach}, and {why}. Say yes and I will run "
+                "exactly that.")
 
     def _network_withheld(self) -> "tuple[tuple[str, str], ...]":
-        """The calls that leave the machine this turn did not make, each with
-        the negator that stopped it, in the order they were stopped."""
+        """The calls that leave the machine this turn held, each with the
+        clause of the turn that held it, in the order they were held."""
         local = getattr(self, "_turn_typed", None)
         return (getattr(local, "withheld", None) or ()) if local is not None else ()
 
@@ -15961,7 +16191,7 @@ class ConversationRouter(RouterInterface):
             return result
         internal = _parse_internal_ip(output, v6=False)
         external = _valid_external_ip(_strip_dig_txt(self._run_fixed_command(
-            "dig -4 +short txt ch whoami.cloudflare @1.1.1.1 +time=2 +tries=1")), v6=False)
+            _DIG_EXTERNAL_V4)), v6=False)
         first = (f"Your internal IPv4 is {internal}" if internal
                  else "Your internal IPv4 is unavailable")
         second = (f"your external IPv4 is being reported as {external} (via Cloudflare)"
@@ -15969,17 +16199,20 @@ class ConversationRouter(RouterInterface):
                   else "your external IPv4 is unavailable (no internet / resolver unreachable)")
         # A TURN WHOSE PROBES WERE STOPPED STAGES NO IPv6 OFFER: its yes runs
         # another lookup, which the turn's own words stopped (a read prohibition
-        # stops every probe; an unread negator the ones that leave the machine).
+        # stops every probe). A HELD LOOKUP IS OFFERED, NEVER DROPPED: a turn
+        # that says more than the question (clause_residue) holds the external
+        # lookup, and it is offered in the IPv6 offer's shape, its yes running
+        # exactly the lookup held (_answer_external_ipv4).
         withheld = self._network_withheld()
         if withheld or getattr(self, "_turn_forbids_tools", False):
             self._stage_single_offer()
             text = f"{first}, and {second}."
             if withheld:
-                text = (f"{first}. I did not run the external lookup (dig, a query to "
-                        f"1.1.1.1): it sends a request off this machine, and your message "
-                        f"says \"{withheld[0][1]}\", which I could not read for certain as "
-                        "allowing that, so nothing left the machine. Ask again without it "
-                        "and I will look it up.")
+                self._stage_single_offer(ipv6=_ExternalIPv4Offer(user_input))
+                text = (f"{first}. I have not looked up your external IPv4 yet: that runs "
+                        f"dig, a query to 1.1.1.1 that leaves this machine, and your message "
+                        f"says more than the address question (\"{withheld[0][1]}\"). Say "
+                        "yes and I will look it up.")
             result = RouteResult(text=text, source="ip_answer", handled=True,
                                  answer_linkage=AnswerLinkage(kind="code", renderer="ip_handler"))
             self._record(result, t0, "ip_answer")
@@ -16015,22 +16248,49 @@ class ConversationRouter(RouterInterface):
         self._record(result, t0, "ip_answer")
         return result
 
-    def _answer_ipv6(self, t0: float) -> RouteResult:
+    def _answer_external_ipv4(self, question: str, t0: float) -> RouteResult:
+        """The held external IPv4 lookup, run on the yes to its offer
+        (_answer_ip_query): exactly the lookup that was held, and nothing else;
+        then the IPv6 offer the bare answer makes. A yes that says more than yes
+        holds it again, and it is offered again (clause_residue)."""
+        external = _valid_external_ip(_strip_dig_txt(self._run_fixed_command(
+            _DIG_EXTERNAL_V4)), v6=False)
+        withheld = self._network_withheld()
+        if withheld:
+            self._stage_single_offer(ipv6=_ExternalIPv4Offer(question))
+            text = ("I have not looked up your external IPv4 yet: that runs dig, a query to "
+                    "1.1.1.1 that leaves this machine, and your reply says more than yes "
+                    f"(\"{withheld[0][1]}\"). Say yes and I will look it up.")
+        else:
+            self._stage_single_offer(ipv6=str(question))
+            second = (f"Your external IPv4 is being reported as {external} (via Cloudflare)"
+                      if external
+                      else "Your external IPv4 is unavailable (no internet / resolver unreachable)")
+            text = f"{second}. Want your IPv6 too? (internal + external)"
+        result = RouteResult(text=text, source="ip_answer", handled=True,
+                             answer_linkage=AnswerLinkage(kind="code", renderer="ip_handler"))
+        self._record(result, t0, "ip_answer")
+        return result
+
+    def _answer_ipv6(self, t0: float, question: str = "") -> RouteResult:
         """The gated IPv6 follow-up (fired only on accept): internal global inet6
         (excl link-local) + external dig -6 via the Cloudflare v6 literal. Graceful:
         no global v6 and no external -> a clean 'no IPv6 connectivity' message."""
         internal = _parse_internal_ip(self._run_fixed_command("/usr/sbin/ifconfig") or "",
                                       v6=True)
         external = _valid_external_ip(_strip_dig_txt(self._run_fixed_command(
-            "dig -6 +short txt ch whoami.cloudflare @2606:4700:4700::1111 +time=2 +tries=1")), v6=True)
+            _DIG_EXTERNAL_V6)), v6=True)
         withheld = self._network_withheld()
         if withheld:
+            # A yes that says more than yes holds the lookup, and it is offered
+            # again in its own slot, so the next yes runs exactly it.
+            self._stage_single_offer(ipv6=question or "ipv6")
             first = (f"Your internal IPv6 is {internal}" if internal
                      else "Your internal IPv6 is unavailable")
-            text = (f"{first}. I did not run the external IPv6 lookup (dig, a query to "
-                    f"2606:4700:4700::1111): it sends a request off this machine, and your "
-                    f"message says \"{withheld[0][1]}\", which I could not read for certain "
-                    "as allowing that, so nothing left the machine.")
+            text = (f"{first}. I have not run the external IPv6 lookup yet: that runs dig, "
+                    f"a query to 2606:4700:4700::1111 that leaves this machine, and your "
+                    f"reply says more than yes (\"{withheld[0][1]}\"). Say yes and I will "
+                    "run it.")
         elif not internal and not external:
             text = ("No IPv6 connectivity here — no global IPv6 address and the "
                     "external IPv6 lookup returned nothing.")
@@ -16122,10 +16382,21 @@ class ConversationRouter(RouterInterface):
 
     def _answer_pending_ipv6_offer(self, accepted: bool, t0: float) -> RouteResult:
         """The reply to a staged IPv6 offer, made: the offer is consumed, then a
-        yes is answered by the IPv6 probes and a no by the declined line."""
-        self._conv.pending_ipv6_offer = None
+        yes is answered by the IPv6 probes and a no by the declined line. A held
+        external IPv4 lookup staged in the slot (_ExternalIPv4Offer) is run on
+        its yes (_answer_external_ipv4) and declined in its own words."""
+        offer, self._conv.pending_ipv6_offer = self._conv.pending_ipv6_offer, None
         if accepted:
-            return self._answer_ipv6(t0)
+            if isinstance(offer, _ExternalIPv4Offer):
+                return self._answer_external_ipv4(offer, t0)
+            return self._answer_ipv6(t0, str(offer))
+        if isinstance(offer, _ExternalIPv4Offer):
+            result = RouteResult(text="No problem — I won't look it up.",
+                                 source="ip_offer_declined", handled=True,
+                                 answer_linkage=AnswerLinkage(
+                                     kind="code", renderer="offer_declined"))
+            self._record(result, t0, "ip_offer_declined")
+            return result
         result = RouteResult(text="No problem — I'll leave IPv6 out.",
                              source="ip_offer_declined", handled=True,
                              answer_linkage=AnswerLinkage(
@@ -17904,11 +18175,10 @@ class ConversationRouter(RouterInterface):
                             checked: bool) -> "ToolResult | None":
         """The gate of _model_call_not_as_typed, asked with ``typed``, the
         turn's text as typed, by the model stage of this router and by the
-        panel (model_call_refused). A call that leaves the machine on a turn
-        holding an unread negator is refused first
-        (_model_call_leaves_on_a_negator)."""
+        panel (model_call_refused). The floor at the model's dispatch is asked
+        first (_model_call_held_by_the_floor)."""
         from intergen.semantic import typed_command_spans
-        leaving = self._model_call_leaves_on_a_negator(call, typed)
+        leaving = self._model_call_held_by_the_floor(call, typed)
         if leaving is not None:
             return leaving
         arguments = call.arguments if isinstance(call.arguments, dict) else {}
@@ -17934,47 +18204,75 @@ class ConversationRouter(RouterInterface):
                 refusal=words)
         return self._model_call_mark_ambiguous(call, typed)
 
-    def _model_call_leaves_on_a_negator(self, call: ToolCall, typed: "str | None"
-                                        ) -> "ToolResult | None":
-        """A CALL THE MODEL MADE THAT LEAVES THE MACHINE, ON A TURN HOLDING AN
-        UNREAD NEGATOR, IS NOT MADE (offered_tool_schemas, the offer's half of
-        the rule). It leaves when it is a search, or when the registry tiers it
-        NETWORK_EGRESS (tool_registry._classify_risk_tier: a command line that
-        sends a request off the machine, or an external handler); a tier that
-        cannot be read counts as leaving. None to go on to the other checks;
-        else the call not made, its refusal naming what it did not run."""
-        word = unattached_negator(typed or "")
-        if word is None:
-            return None
+    def _model_call_held_by_the_floor(self, call: ToolCall, typed: "str | None"
+                                      ) -> "ToolResult | None":
+        """THE FLOOR AT THE MODEL'S DISPATCH (the floor by clauses). A turn whose
+        prohibition the no-tools reader reads gets no call at all, whichever
+        tool the model asked for and whatever its offer held. A call that leaves
+        the machine (its tool's own declaration,
+        tool_registry.call_leaves_the_machine) is held: no code-owned carrier
+        reads a model's turn as the ask for the call the model chose, so it is
+        offered and never made on the model's word alone
+        (offer_a_held_model_call, the panel's and the model stage's one offer).
+        A search is the registry's to hold (no SearchAsk on a turn that is not
+        the bare ask) and its offer shows the query. None to go on to the other
+        checks; else the call not made."""
         arguments = call.arguments if isinstance(call.arguments, dict) else {}
-        leaves = call.name == "web_search"
-        if not leaves:
-            from intergen.interfaces.provenance import ToolRiskTier
-            from intergen.tool_registry import _classify_risk_tier
-            registry = getattr(self, "_tools", None)
-            try:
-                tool = registry.get_tool(call.name) if registry is not None else None
-                leaves = (_classify_risk_tier(tool, arguments, call.name)
-                          is ToolRiskTier.NETWORK_EGRESS)
-            except Exception:  # noqa: BLE001 — an unread tier is a call that may leave
-                leaves = True
-        if not leaves:
+        if typed is not None and turn_forbids_tools(typed):
+            words = ("the same message asked me not to run commands or use tools, and that "
+                     "is the instruction I followed")
+            self._trail_note("dispatch", "rejected", tool=call.name,
+                             reason="turn_text_forbids_tools")
+            glass.emit("decision", "dispatch_declined", detail={
+                "tool": call.name, "reason": "turn_text_forbids_tools", "path": "llm_tools"})
+            return ToolResult(
+                call_id=call.call_id, name=call.name,
+                content="This was not done: " + words + ".",
+                success=False, executed=False, outcome="turn_forbids_tools",
+                refusal=words)
+        if call.name == "web_search":
             return None
-        what = (f"the search for \"{arguments.get('query', '')}\"" if call.name == "web_search"
-                else f"the command {arguments.get('command')}" if call.name == "run_command"
+        registry = getattr(self, "_tools", None)
+        tool = declared_tool(registry, call.name)
+        if tool is None and _registry_names_no_such_tool(registry, call.name):
+            # The registry has no such tool, and refuses the call in its own
+            # words (unknown_tool); nothing could run to be offered.
+            return None
+        if not call_leaves_the_machine(tool, arguments):
+            return None
+        what = (f"the command {arguments.get('command')}" if call.name == "run_command"
                 else f"the call {call.name}")
-        words = (f"{what} sends a request off this machine, and your message says "
-                 f"\"{word}\", which I could not read for certain as allowing that")
-        self._trail_note("dispatch", "rejected", tool=call.name,
-                         reason="turn_holds_an_unread_negator", negator=word)
+        words = (f"{what} sends a request off this machine, and the model chose it, not "
+                 "your words")
+        self._trail_note("dispatch", "rejected", tool=call.name, reason=MODEL_CALL_HELD)
         glass.emit("decision", "dispatch_declined", detail={
-            "tool": call.name, "reason": "turn_holds_an_unread_negator",
-            "path": "llm_tools", "negator": word})
+            "tool": call.name, "reason": MODEL_CALL_HELD, "path": "llm_tools"})
         return ToolResult(
             call_id=call.call_id, name=call.name,
             content="This was not done: " + words + ".",
-            success=False, executed=False, outcome="unread_negator",
+            success=False, executed=False, outcome=MODEL_CALL_HELD,
             refusal=words)
+
+    def offer_a_held_model_call(self, call: ToolCall) -> str:
+        """The offer for a call the model made that the floor held at its
+        dispatch (_model_call_held_by_the_floor), staged on this router's
+        conversation and told in the code's words: exactly what a yes runs is
+        shown, and the yes dispatches the call _staged_offer_call builds from
+        what was shown and nothing else (an argument the person was not shown,
+        a model's timeout, is not staged: the registry's default stands). The
+        model stage returns these words as its answer; the panel sends them
+        through this method bound to its conversation."""
+        arguments = call.arguments if isinstance(call.arguments, dict) else {}
+        if call.name == "run_command":
+            shown = str(arguments.get("command") or "").strip()
+        else:
+            from intergen.tool_registry import describe_call
+            shown = describe_call(call).command_line or call.name
+        held = ToolCall(name=call.name,
+                        arguments=({"command": shown} if call.name == "run_command"
+                                   else dict(arguments)),
+                        call_id=call.call_id, source_of_request=Provenance.USER_DIRECT)
+        return self._offer_the_held_call(held, shown, None)
 
     def _answer_from_the_dispatch(self, user_input: str,
                                   messages: "list[Message]",
@@ -18021,10 +18319,13 @@ class ConversationRouter(RouterInterface):
                 get_tracer().current_span().set_attribute(
                     "search_held_offered", True)
                 # The question staged is the one the model was asked (the turn
-                # as typed, _try_llm_tools), not Layer 0's text.
+                # as typed, _try_llm_tools), not Layer 0's text; the held call's
+                # own query is shown and staged as shown.
                 response_text = self._offer_a_held_search(next(
                     (m.content for m in reversed(messages)
-                     if m.role == MessageRole.USER), user_input))
+                     if m.role == MessageRole.USER), user_input),
+                    query=(_tc.arguments or {}).get("query")
+                    if isinstance(_tc.arguments, dict) else None)
                 self._append_history(user_input, response_text)
                 return RouteResult(
                     text=response_text,
@@ -18038,6 +18339,20 @@ class ConversationRouter(RouterInterface):
                     answer_linkage=AnswerLinkage(
                         kind="code", renderer="held_search_offer"),
                 )
+
+        # A CALL THE MODEL MADE THAT LEAVES THE MACHINE IS OFFERED, NOT RUN (the
+        # floor at the model's dispatch held it): the offer shows exactly what
+        # a yes runs, and the yes runs it through the staged dispatch.
+        for _tc, _tr in zip(tool_calls, tool_results):
+            if is_model_call_hold(_tr):
+                response_text = self.offer_a_held_model_call(_tc)
+                self._append_history(user_input, response_text)
+                return RouteResult(
+                    text=response_text, source="llm_tools", handled=True,
+                    tool_calls=tool_calls, tool_results=tool_results, used_llm=True,
+                    # Code-owned words; the held call neither executed nor
+                    # succeeded, so the invariant skips it.
+                    answer_linkage=AnswerLinkage(kind="code", renderer="held_call_offer"))
 
         # Fix #1 (defense in depth): a HARD safety block is a deterministic
         # outcome — never let the model synthesize/narrate it, or it
@@ -21234,21 +21549,39 @@ class ConversationRouter(RouterInterface):
         refused = self._not_as_typed(tool_name, arguments)
         if refused is not None:
             return refused
-        # A CALL THAT LEAVES THE MACHINE FAILS CLOSED ON AN UNREAD NEGATOR here as
-        # at the fixed probes and the staged dispatch: a keyword or semantic match
-        # dispatches a search, or a command that sends a request off the machine,
-        # through this path (a compound turn's search clause among them), and a
-        # turn whose text holds a negator the no-tools reader did not read as its
-        # prohibition sends nothing; the turn goes on down the ladder.
-        command = arguments.get("command") if tool_name == "run_command" else None
-        if tool_name == "web_search" or (isinstance(command, str)
-                                         and command_leaves_the_machine(command)):
-            word = unattached_negator(self._turn_typed_text or "")
-            if word is not None:
-                self._last_dispatch_decline_reason = "turn_holds_an_unread_negator"
-                self._withhold_network_call(str(command or arguments.get("query", "")), word,
-                                            path="code_owned_intent", tool=tool_name)
-                return None, None
+        # A CALL THAT LEAVES THE MACHINE IS MADE ON ITS TURN ONLY ON THE BARE ASK
+        # (clause_residue), here as at the fixed probes and the staged dispatch: a
+        # keyword or semantic match dispatches a search, a package act or a
+        # command that sends a request off the machine through this path (a
+        # compound turn's search clause among them). Whether it leaves is the
+        # tool's own declaration of this call. The clause this carrier claimed
+        # is read as an ask when it is one clause; every other clause of the
+        # turn must be one a code-owned carrier reads. The clause is carried as
+        # Layer 0 made it and as typed (_text_as_typed), since the floor reads
+        # the turn as typed: "install memroy" is claimed as "install memory".
+        # A held call is answered as the staged dispatch answers it, offered
+        # with what it would send shown, never handed down the ladder in
+        # silence: its result is the refusal the caller tells (_decline_answer),
+        # the call not made.
+        if call_leaves_the_machine(declared_tool(self._tools, tool_name), arguments):
+            carried = tuple(part for part in (user_input, self._text_as_typed(user_input)) if part)
+            residue = clause_residue(self._turn_typed_text or "", carried=carried)
+            if residue is not None:
+                held = ToolCall(name=tool_name, arguments=arguments,
+                                call_id=uuid.uuid4().hex[:16],
+                                source_of_request=Provenance.USER_DIRECT)
+                from intergen.tool_registry import describe_call
+                shown = str(arguments.get("query") if tool_name == "web_search"
+                            else arguments.get("command") if tool_name == "run_command"
+                            else describe_call(held).command_line or tool_name)
+                self._last_dispatch_decline_reason = "turn_holds_residue"
+                self._withhold_network_call(shown, residue, path="code_owned_intent",
+                                            tool=tool_name)
+                words = self._offer_the_held_call(held, shown, residue)
+                return held, ToolResult(
+                    call_id=held.call_id, name=tool_name,
+                    content="Held: " + words, success=False, executed=False,
+                    outcome="held_offered", refusal=words)
         # P1/P2 keyword/semantic match paths are direct-user-intent
         # dispatches: the user typed a phrase that matched a tool's
         # keyword or semantic pattern, so source_of_request is

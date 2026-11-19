@@ -1,24 +1,27 @@
-"""The explicit search reads no negator in the framing it drops, and nothing wider.
+"""The explicit search reads the framing it drops as part of the ask, and nothing wider.
 
 An explicit lookup typed after a conversational sentence ("I have no idea what
 that is. Search the web for X") is searched for its request sentence alone:
 _web_request_text drops the sentences before it when each is one of a closed
 list of framings, and four of them hold a negator ("I have no idea what that
-is", "I don't know what that means"). The staged dispatch's negator reader
-(ConversationRouter._run_staged_action) read the whole turn, so the "no" of a
-framing the search had already dropped stopped the search.
+is", "I don't know what that means").
 
-The explicit search's reader now skips exactly the sentences
-_web_request_framing names, found in the words as typed, and nothing wider: a
-negator in the request sentence, a sentence outside the closed list and a
-framing typed another way ("I dont know what that means") are read and stop
-the search as before, and the answer names the word it read.
+The search leaves the machine on its turn only when every clause of the turn
+is one a code-owned carrier reads as the ask (router.clause_residue, the floor
+by clauses, at the staged dispatch, ConversationRouter._run_staged_action). A
+framing of the closed list is such a clause, so it does not hold the search,
+whatever its negator. Anything wider is read and holds it: a clause of the
+request sentence that holds a negator, a sentence outside the closed list, a
+framing typed another way ("I dont know what that means"). The held search is
+offered with the query it would send shown and the clause that held it named,
+and one yes sends exactly that query.
 """
 
 from __future__ import annotations
 
 import pytest
 
+from intergen import net_diagnostics
 from intergen import router
 from intergen.safety import command_leaves_the_machine
 from intergen.tests.routing_suite import harness
@@ -31,15 +34,18 @@ NEGATED_FRAMINGS = (("I have no idea what that is", "no"), ("I don't know what t
 REQUESTS = (f"Search the web for {SUBJECT}", f"Can you search the web for {SUBJECT}", f"Look up {SUBJECT}")
 # Before the framing: nothing, a framing sentence of its own, a lead word.
 OPENINGS = ("", "Hmm. ", "Ok, ")
-# Turns whose words before the request are not the closed list's framing, or
-# whose request sentence holds the negator: each is read, and nothing leaves.
+# Turns whose words before the request are not the closed list's framing, each
+# with the clause that holds the search: nothing leaves on the turn.
 READ_AS_TYPED = (
-    (f"I dont know what that means. Search the web for {SUBJECT}", "dont"),
-    (f"I have no idea what that is. Do not send anything off this machine. Search the web for {SUBJECT}", None),
-    (f"I have no idea what that is and I do not want it sent. Search the web for {SUBJECT}", None),
-    (f"I don't want this to leave the machine. Search the web for {SUBJECT}", None),
-    (f"No idea what that is. Search the web for {SUBJECT}", None),
+    (f"I dont know what that means. Search the web for {SUBJECT}", "I dont know what that means"),
+    (f"I have no idea what that is. Do not send anything off this machine. Search the web for {SUBJECT}",
+     "Do not send anything off this machine"),
+    (f"I have no idea what that is and I do not want it sent. Search the web for {SUBJECT}",
+     "I have no idea what that is and I do not want it sent"),
+    (f"I don't want this to leave the machine. Search the web for {SUBJECT}", "I don't want this to leave the machine"),
+    (f"No idea what that is. Search the web for {SUBJECT}", "No idea what that is"),
 )
+THE_SEARCH = [("web_search", {"query": SUBJECT})]
 
 
 @pytest.fixture(scope="module", params=["locked", "native"])
@@ -52,16 +58,23 @@ def h(request):
         made.close()
 
 
-def _route(h, text):
-    """A turn on a fresh conversation: (its result, every dispatched call that
-    leaves the machine, as (name, arguments))."""
-    h.router.reset_conversation_state()
+def _route(h, text, fresh=True):
+    """A turn, on a fresh conversation unless ``fresh`` is false: (its result,
+    every dispatched call that leaves the machine, as (name, arguments))."""
+    if fresh:
+        h.router.reset_conversation_state()
     del h.calls[:]
     result = h.router.route(text, decide_only=True)
     leaving = [(call[0], call[1]) for call in h.calls
                if call[0] == "web_search"
                or (call[0] == "run_command" and command_leaves_the_machine(call[1].get("command") or ""))]
     return result, leaving
+
+
+# A held search is offered only on a machine with a default route
+# (web_search_route_notice), so the cases that stage one state the route.
+def _state_the_default_route(monkeypatch):
+    monkeypatch.setattr(net_diagnostics, "has_default_route", lambda *a, **k: True)
 
 
 @pytest.mark.parametrize("opening", OPENINGS)
@@ -73,29 +86,32 @@ def test_a_dropped_framing_that_holds_a_negator_does_not_stop_the_search(h, fram
     assert word in framing
     result, leaving = _route(h, text)
     assert result.source == "explicit_web_search", result
-    assert leaving == [("web_search", {"query": SUBJECT})], (leaving, result.text)
+    assert leaving == THE_SEARCH, (leaving, result.text)
 
 
-def test_a_negator_in_the_request_sentence_still_stops_it_and_is_the_word_named(h):
+def test_a_negated_clause_of_the_request_sentence_holds_it_and_its_yes_sends_exactly_the_query(h, monkeypatch):
+    _state_the_default_route(monkeypatch)
     result, leaving = _route(h, f"I have no idea what that is. Search the web for {SUBJECT}, "
                                 "nothing should leave this machine")
     assert leaving == [], leaving
-    assert result.text.startswith("I did not run the search for "), result.text
-    assert 'your message says "nothing"' in result.text, result.text
+    assert result.text.startswith(f'I have not searched the web yet: a search sends "{SUBJECT}"'), result.text
+    assert '("nothing should leave this machine")' in result.text, result.text
+    assert _route(h, "yes", fresh=False)[1] == THE_SEARCH
 
 
-@pytest.mark.parametrize("text, word", READ_AS_TYPED)
-def test_words_outside_the_dropped_framing_are_read_and_nothing_leaves(h, text, word):
+@pytest.mark.parametrize("text, clause", READ_AS_TYPED)
+def test_words_outside_the_dropped_framing_hold_the_search_and_the_offer_names_them(h, text, clause, monkeypatch):
+    _state_the_default_route(monkeypatch)
     result, leaving = _route(h, text)
     assert leaving == [], (leaving, result.text)
-    if word is not None:
-        assert result.source == "explicit_web_search", result
-        assert f'your message says "{word}"' in result.text, result.text
+    assert f'I have not searched the web yet: a search sends "{SUBJECT}"' in result.text, result.text
+    assert f'("{clause}")' in result.text, result.text
+    assert _route(h, "yes", fresh=False)[1] == THE_SEARCH
 
 
 def test_the_bare_search_still_sends(h):
     _result, leaving = _route(h, f"Search the web for {SUBJECT}")
-    assert leaving == [("web_search", {"query": SUBJECT})], leaving
+    assert leaving == THE_SEARCH, leaving
 
 
 @pytest.mark.parametrize("text, framing", [
