@@ -162,7 +162,7 @@ The practical consequences:
 
 - **Where Secure Boot enforcement is on and your MOK is enrolled**, an attacker cannot substitute a fake unlock prompt that captures your passphrase: the prompt code is inside the signed UKI, and firmware refuses to load a tampered or resigned one. This protection depends on firmware enforcement, which is optional and ships off by default on current target hardware — with enforcement off, nothing in the firmware rejects a substituted UKI, so an attacker with write access to the EFI system partition can install one that captures the passphrase. Enrolling your MOK and turning Secure Boot on is what closes that path; see [Secure Boot and MOK](secure-boot-and-mok.md).
 - A kernel upgrade rebuilds the UKI with the new kernel and a freshly generated FDE initramfs, signed with your machine's MOK. The unlock experience is intended to remain the same.
-- On an encrypted R001.2 install, Forge withholds stock bare-vmlinuz entries while `/boot/initramfs.img` is only the placeholder; the MOK-signed UKI is then the only generated InterGenOS entry. Do not assume a UKI signing failure leaves a bootable fallback. Use live media to repair the installation and rebuild the UKI.
+- On an encrypted install, Forge withholds stock bare-vmlinuz entries while `/boot/initramfs.img` is only the placeholder; the MOK-signed UKI is then the only generated InterGenOS entry. Do not assume a UKI signing failure leaves a bootable fallback. Use live media to repair the installation and rebuild the UKI.
 
 For the full signed-boot model, see [Secure Boot and MOK](secure-boot-and-mok.md), particularly the "Composition with LUKS encryption" section there.
 
@@ -233,7 +233,7 @@ cryptsetup luksHeaderRestore /dev/disk/by-uuid/<uuid> \
 
 ### "A kernel upgrade did not leave a bootable UKI"
 
-R001.2 suppresses the stock bare-vmlinuz entries on an encrypted install when `/boot/initramfs.img` is only the placeholder. Boot live media, unlock and mount the root volume, inspect `/var/log/intergen-kernel-postinstall.log`, and rebuild the signed UKI. A regenerated bare fallback is not claimed bootable until it has passed a real cold boot.
+The installer suppresses the stock bare-vmlinuz entries on an encrypted install when `/boot/initramfs.img` is only the placeholder. Boot live media, unlock and mount the root volume, inspect `/var/log/intergen-kernel-postinstall.log`, and rebuild the signed UKI. A regenerated bare fallback is not claimed bootable until it has passed a real cold boot.
 
 ### "Boot drops me to the FDE recovery shell"
 
@@ -262,7 +262,7 @@ The recovery shell has no network access and no logs. It is intentionally minima
 | TPM2-sealed unlock falls through to passphrase | PCR0 or PCR7 has changed (firmware update, Secure Boot reconfiguration, shim/MOK update) | Enter the passphrase to boot. The early-boot console carries the specific outcome; the current initramfs does not persist it to the post-boot journal. |
 | FIDO2 unlock does not detect the token | Token not plugged in early enough, or token battery dead | The FDE initramfs waits up to 30 seconds for the device to enumerate. Plug the token in before boot. For battery-dead tokens, fall back to the passphrase. The early-boot console carries the outcome. |
 | `cryptsetup luksAddKey` says "No key available with this passphrase" | The passphrase you entered does not match any existing slot | Try other passphrases you have set. If none work, you are in the [forgot-passphrase](#i-forgot-my-passphrase) case. |
-| The ESP filled up on a kernel upgrade and the new UKI was not written | UKI generation logs ESP-full and skips; the previous kernel's UKI remains the default | There is no version-suffixed kernel package to remove. The installed keep-two helper normally prunes superseded files. After verified old artifacts are safely removed, run `sudo pkm reinstall linux-kernel` and inspect `/var/log/intergen-kernel-postinstall.log`. |
+| The ESP filled up on a kernel upgrade and the new UKI was not written | The boot-image build fails for lack of space; the kernel hook logs the builder's output and stops, and the previous kernel's UKI remains the default | There is no version-suffixed kernel package to remove. The installed keep-two helper normally prunes superseded files. After verified old artifacts are safely removed, run `sudo pkm reinstall linux-kernel` and inspect `/var/log/intergen-kernel-postinstall.log`. |
 
 ## Further reading
 
