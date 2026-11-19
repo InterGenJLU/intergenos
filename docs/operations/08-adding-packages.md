@@ -256,8 +256,8 @@ run_package "<pkg-dir>" "<name>" "<version>" \
 Real example (from `chroot-build-base.sh`):
 
 ```sh
-run_package "bind-utils" "bind-utils" "9.20.19" \
-    "bind-9.20.19.tar.xz" \
+run_package "bind-utils" "bind-utils" "9.20.30" \
+    "bind-9.20.30.tar.xz" \
     "BIND DNS client utilities (dig, host, nslookup)"
 ```
 

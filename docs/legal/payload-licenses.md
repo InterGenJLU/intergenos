@@ -464,7 +464,7 @@ entry as `LicenseRef-FDK-AAC` (`FDK-AAC` is the SPDX identifier).
 **Canonical URL:** `https://github.com/mstorsjo/fdk-aac/blob/master/NOTICE`
 (the reference the helper's prompt gives)
 
-**Distribution endpoint:** `https://ffmpeg.org/releases/ffmpeg-8.0.1.tar.xz`,
+**Distribution endpoint:** `https://ffmpeg.org/releases/ffmpeg-8.0.3.tar.xz`,
 checked against the sha256 pinned in
 `packages/extra/ffmpeg-nonfree/build.sh`; the codec library comes from
 the InterGenOS `fdk-aac` package.
