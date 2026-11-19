@@ -38,9 +38,9 @@ What it does **not** give you on a default install is a hardware-rooted guarante
         │  trusts Microsoft 3rd-party CA   (only checked when Secure Boot is ON)
         ▼
    Fedora-signed shim                  (we piggyback Fedora's shim
-        │                               for v1.0; a parallel
-        │  trusts InterGenOS vendor     submission produces our own
-        │  cert (loaded as MOK)         MS-signed shim for later)
+        │                               for v1.0; our own MS-signed
+        │  trusts InterGenOS vendor     shim is in preparation, not
+        │  cert (loaded as MOK)         yet submitted for review)
         ▼
    InterGenOS GRUB                     (signed by the release key for
         │                               the live ISO and install media,
@@ -48,14 +48,14 @@ What it does **not** give you on a default install is a hardware-rooted guarante
         │  verification on UKIs         GRUB written to your disk
         ▼                               during install)
    InterGenOS UKI                      (vmlinuz + initramfs +
-   (or kernel + initramfs)              cmdline, bundled and signed
-        │                               as a single Authenticode
-        │  Linux kernel handoff         binary by systemd-stub)
-        ▼
+   (or kernel + initramfs)              cmdline, bundled in a
+        │                               systemd-stub image that
+        │  Linux kernel handoff         ukify signs as a single
+        ▼                               Authenticode binary)
    InterGenOS userspace
 ```
 
-A Unified Kernel Image (UKI) is a single signed file that bundles the kernel, the initramfs, and the kernel command-line. Signing the UKI envelope signs all three at once; nothing inside can be swapped without breaking the signature. The chain above is enforced from the firmware downward only when Secure Boot is enabled; with it disabled (the default on the current fleet), the same artifacts are present but the firmware does not gate on them.
+A Unified Kernel Image (UKI) is a single signed file that bundles the kernel, the initramfs, and the kernel command-line. Signing the UKI envelope signs all three at once; nothing inside can be swapped without breaking the signature. The chain above is enforced from the firmware downward only when Secure Boot is enabled; with it disabled (the default), the same artifacts are present but the firmware does not gate on them.
 
 The live ISO and install media use UKIs signed by our release subkey (held on a hardware token at our offline signing workstation). Once you install to disk, every kernel you install or upgrade is rebuilt into a UKI on your machine and signed with your machine's MOK.
 
@@ -82,14 +82,14 @@ Removing them is the only way that list gets shorter, and it is deliberately a d
 
 **Install with Secure Boot turned OFF.** The installed system's boot chain is signed with a MOK your firmware does not trust yet, so the supported order is: disable Secure Boot in UEFI setup before installing, set the enrollment password in Forge, then re-enable Secure Boot on the first reboot — that re-enable is what triggers enrollment. The three steps in full are in the [MOK enrollment runbook](../mok-enrollment.md).
 
-Forge asks you for two things on this subject — the enrollment password and the signing key's passphrase, which the signing key section below explains; when keys from earlier installs are trusted, it also offers to retire them, as described above (the text installer asks once an enrollment password is set, because the firmware asks for that password to confirm a removal). With those in hand, the bootloader stage does the following without asking you any further questions:
+Forge asks you for two things on this subject — the enrollment password and the signing key's passphrase, which the signing key section below explains; when keys from earlier installs are trusted, it also offers to retire them, as described above (the text installer asks once an enrollment password is set, because the firmware asks for that password to confirm a removal). With those in hand, the install does the following without asking you any further questions:
 
-1. **Generates a per-machine MOK keypair** (RSA-2048, matching the kernel module-signing default) at `/var/lib/intergen/mok/mok.key` (private key), `/var/lib/intergen/mok/mok.crt` (PEM-format X.509 cert — `ukify` signs the UKI with it, and `sbsign` signs the EFI binaries and kernel images with it), and `/var/lib/intergen/mok/mok.der` (DER-format X.509 cert, the binary form MokManager wants for enrollment).
-2. **Prompts you to set an enrollment password** in the **Secure Boot enrollment** section of the installer (a password you choose; printable-ASCII, 8–256 characters — leave it blank to skip MOK enrollment) and stages it for the first-boot enrollment step.
+1. **Generates a per-machine MOK keypair** in its configuration step, before the packages are installed, so the kernel package's hook can sign the first UKI (RSA-2048, matching the kernel module-signing default) at `/var/lib/intergen/mok/mok.key` (private key), `/var/lib/intergen/mok/mok.crt` (PEM-format X.509 cert — `ukify` signs the UKI with it, and `sbsign` signs the EFI binaries and kernel images with it), and `/var/lib/intergen/mok/mok.der` (DER-format X.509 cert, the binary form MokManager wants for enrollment).
+2. **Stages the enrollment password you set** in the **Secure Boot enrollment** section of the installer (a password you choose; printable-ASCII, 8–256 characters — leave it blank to skip MOK enrollment) for the first-boot enrollment step, at the end of the install.
 3. **Stages the MOK for enrollment** so MokManager picks it up on the next reboot.
-4. **Ensures the UKI tooling is present** — `ukify`, an ordinary installed package that ships with the systemd tooling, so the linux-kernel package's post-install hook can build and sign UKIs at kernel install or upgrade time.
-5. **Installs an initial UKI** built from the kernel the installer just dropped on the system, signed with the freshly-generated MOK.
-6. **Configures bare-vmlinuz entries only when they have a usable initramfs.** On an encrypted install with only the placeholder `/boot/initramfs.img`, R001.2 withholds those entries and pins the UKI by name.
+4. **Ensures the UKI tooling is present** — `ukify`, which the `systemd-pass2` package ships, is installed before the kernel package, so the linux-kernel package's post-install hook can build and sign UKIs at kernel install or upgrade time.
+5. **Installs an initial UKI** in the bootloader stage, built from the kernel the installer just dropped on the system, signed with the freshly-generated MOK.
+6. **Configures bare-vmlinuz entries only when they have a usable initramfs.** On an encrypted install with only the placeholder `/boot/initramfs.img`, the installer withholds those entries and pins the UKI by name.
 
 The password is the one **you chose** during install — Forge never generates one, never displays it back, and never writes it to any log. Remember it (or note it somewhere safe before you reboot); you will need it once, during MokManager enrollment at first boot.
 
@@ -135,7 +135,7 @@ When pkm installs, reinstalls, or upgrades `linux-kernel` (for example, `sudo pk
 
 1. Reads the kernel, the standard initramfs (and an additional FDE initramfs if your system is LUKS-encrypted — see below), and the canonical command-line for your system.
 2. Runs `ukify` to bundle them into a single UKI in the systemd-stub envelope.
-3. Signs that UKI with your machine's MOK. `ukify` does the signing itself, in the same invocation, from `/var/lib/intergen/mok/mok.key` and the PEM certificate `/var/lib/intergen/mok/mok.crt`; the `.der` form generated alongside is for MokManager enrollment only, never for signing. If no MOK key pair is present the UKI is built unsigned and the hook records that in its log.
+3. Signs that UKI with your machine's MOK. `ukify` does the signing itself, in the same invocation, from `/var/lib/intergen/mok/mok.key` and the PEM certificate `/var/lib/intergen/mok/mok.crt`; the `.der` form generated alongside is for MokManager enrollment only, never for signing. If no MOK key pair is present, the hook refuses when Secure Boot is on, because an unsigned image could not boot there; with Secure Boot off it builds the UKI unsigned and says so in its log.
 4. Writes the signed UKI to `/boot/efi/EFI/Linux/intergenos-<kernel-version>.efi`.
 5. Updates the GRUB menu so the new kernel is the default boot entry.
 6. Runs a keep-two retention helper. An older UKI is exposed as a fallback only while its matching module tree remains usable; otherwise it is quarantined.
@@ -258,8 +258,8 @@ On a default install (Secure Boot off) nothing stops you, but the supported path
 | Boot stops at "Verification failed" with no *Enroll MOK* entry | The MokManager window passed unseen and the queued request was dropped | *Enroll key from disk* → EFI → InterGenOS → mok.der; see [I missed the MokManager prompt](#i-missed-the-mokmanager-prompt). |
 | A new UKI will not boot under Secure Boot | The UKI is signed with a MOK shim does not trust | Enroll the current MOK, or rebuild the UKI after enrollment. |
 | GRUB shows no usable InterGenOS UKI entry | UKI generation or signing failed | Inspect `/var/log/intergen-kernel-postinstall.log`. ESP-full and missing MOK material are two causes; do not assume a bare entry can unlock an encrypted root. |
-| `ukify` is missing on the installed system | The package providing it was removed | Reinstall the `systemd` tooling, which provides `ukify`, with `sudo pkm reinstall systemd`, then run `sudo pkm reinstall linux-kernel`. On an encrypted install, missing `ukify` does not guarantee a usable bare-kernel fallback. |
-| `sbsign` is missing on the installed system | `sbsigntool` was removed | Run `sudo pkm reinstall sbsigntool`. It is what signs EFI binaries and kernel images with your MOK — the installer uses it, and so does the NVIDIA module-signing hook. |
+| `ukify` is missing on the installed system | The package providing it was removed | Reinstall `systemd-pass2`, the package that provides `ukify`, with `sudo pkm reinstall systemd-pass2`, then run `sudo pkm reinstall linux-kernel`. On an encrypted install, missing `ukify` does not guarantee a usable bare-kernel fallback. |
+| `sbsign` is missing on the installed system | `sbsigntool` was removed | Run `sudo pkm reinstall sbsigntool`. It is what signs EFI binaries and kernel images with your MOK — the installer uses it; the NVIDIA module-signing hook signs kernel modules with the kernel's `sign-file` instead. |
 | Secure Boot toggle in firmware is greyed out | Some firmware (especially OEM laptops) makes Secure Boot read-only outside Setup Mode | See your hardware vendor's documentation for entering Setup Mode. InterGenOS runs fine with Secure Boot off (the default); enabling it is optional. |
 
 ## Further reading
