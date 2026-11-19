@@ -111,13 +111,19 @@ class _Broadway:
 
     def __exit__(self, *exc):
         try:
-            if self.proc is not None and self.proc.poll() is None:
-                self.proc.terminate()
-                try:
-                    self.proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    self.proc.kill()
-                    self.proc.wait(timeout=5)
+            if self.proc is not None:
+                if self.proc.poll() is None:
+                    self.proc.terminate()
+                    try:
+                        self.proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        self.proc.kill()
+                        self.proc.wait(timeout=5)
+                # The daemon's output is read only when it fails to start
+                # (_start reads it for the reason). On every other path the
+                # pipe is closed here, so no descriptor outlives the display.
+                if self.proc.stdout is not None:
+                    self.proc.stdout.close()
         finally:
             if self._runtime is not None:
                 self._runtime.cleanup()
@@ -173,6 +179,16 @@ class TheDisplayIsCleanedUp(unittest.TestCase):
             process = display.proc
         self.assertIsNotNone(process.poll())
         self.assertFalse(display_socket.exists())
+
+    def test_the_daemons_output_pipe_is_closed_after_the_display_ends(self):
+        # The daemon's output goes to a pipe that is read only when it fails
+        # to start. Left open on the success path, each display leaks a file
+        # descriptor, which Python reports as a ResourceWarning.
+        with _Broadway() as display:
+            process = display.proc
+            self.assertFalse(process.stdout.closed)
+        self.assertTrue(process.stdout.closed,
+                        "the daemon's output pipe is still open after the display ended")
 
 
 def _tcp_listeners(pid):
