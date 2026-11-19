@@ -108,8 +108,29 @@ do_install() {
     # pre-squashfs audit instead of reaching a user with a Welcomer that
     # cannot start.
     install -m644 net_diagnostics.py "${libexec}/net_diagnostics.py"
-    if [ -d previews ] && [ "$(ls -A previews 2>/dev/null)" ] ; then
-        cp -a previews/. "${libexec}/previews/" 2>/dev/null || true
+    # The previews are the examples the Appearance and Layout pages draw for
+    # each choice, so they are required: a source tree without previews/, with
+    # an empty or unreadable one, and a copy that fails each end the install
+    # with a line that names it. The copy's own errors stay in the build log.
+    # Each failure returns at once, so the step's status is the failure's
+    # whether or not the caller runs it under set -e.
+    if [ ! -d previews ]; then
+        echo "intergen-welcome: the source tree has no previews/ directory; the Appearance and Layout pages draw their examples from it" >&2
+        return 1
+    fi
+    if [ ! -r previews ] || [ ! -x previews ]; then
+        echo "intergen-welcome: previews/ in the source tree cannot be read" >&2
+        return 1
+    fi
+    if [ -z "$(ls -A previews)" ]; then
+        echo "intergen-welcome: previews/ in the source tree is empty; the Appearance and Layout pages draw their examples from it" >&2
+        return 1
+    fi
+    local previews_copied=no
+    cp -a previews/. "${libexec}/previews/" && previews_copied=yes
+    if [ "${previews_copied}" != yes ]; then
+        echo "intergen-welcome: copying previews/ into ${libexec}/previews/ failed" >&2
+        return 1
     fi
 
     # Wrapper script: marker-gated by default, bypassed by --force/-f.
