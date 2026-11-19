@@ -41,8 +41,9 @@ SECURITY_SITES = {
     "test-account scrub failed ({}: {})",
 }
 
-#: Every place install.py appends a warning, counted on this tree.
-APPEND_SITES = 19
+#: Every place install.py appends a warning, counted on this tree (the checksum
+#: reconcile's is one of them, and not one of the six above).
+APPEND_SITES = 20
 
 
 def _parents(tree):
