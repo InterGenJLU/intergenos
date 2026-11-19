@@ -144,6 +144,7 @@ def _after_the_install(result):
     progress._current_state = state
 
     client = dbus_client.ForgeInstallerClient()
+    progress._client = client  # the page's own client, as start_install leaves it
     client._complete_cb = progress._on_bus_complete
     client._dispatch_complete(None, None, None, None, None, params)
 
