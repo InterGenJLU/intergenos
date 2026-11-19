@@ -362,7 +362,7 @@ def _run_clause_ends(query: str) -> bool:
 # comma or conjunction ("install vim without asking, and then open it" is still
 # two things), so its scope ends there.
 _NEGATION_GOVERNOR = re.compile(
-    r"\b(?:do\s+not|don[\u2019']?t|never|without)\b", re.IGNORECASE)
+    r"\b(?:do\s+not|don[\u2019']?t|do\s+n[\u2019']t|never|without)\b", re.IGNORECASE)
 _SENTENCE_END = re.compile(r"[.;!?](?=\s|$)")
 _WITHOUT_SCOPE_END = re.compile(r",|;|\b(?:and|or|then|but)\b", re.IGNORECASE)
 
@@ -485,8 +485,21 @@ _PROHIBITION_PHRASE = re.compile(
 # - the restriction phrases: "zero tools", "tools off", "tool-free", "from
 #   memory only", "only use your own knowledge", "skip the tools", "forget the
 #   internet".
-_NEGATED_MODAL = (r"(?:must\s+not|mustn[’']?t|may\s+not|should\s+not|shouldn[’']?t|cannot|can\s+not"
-                  r"|can[’']?t)")
+# A contraction typed apart from its verb ("do n't", "ca n't") negates as its
+# joined form wherever the grammar reads the joined one.
+_NEGATED_MODAL = (r"(?:must\s+not|mustn[’']?t|must\s+n[’']t|may\s+not|should\s+not|shouldn[’']?t"
+                  r"|should\s+n[’']t|cannot|can\s+not|can[’']?t|ca\s+n[’']t)")
+# THE OBJECTS A NEGATED MODAL ALSO NAMES ITS CAPABILITY BY: "you must not use
+# your tools", "you may not look it up", "you should not fetch anything",
+# "skip the search". Read only directly after the governor (_MODAL_PROHIBITION),
+# never anywhere in a negated span: "I don't know, look it up" asks for it.
+_MODAL_OBJECTS = (
+    r"(?:use|using)\s+your\s+(?:own\s+)?(?:tools?|tooling)"
+    r"|(?:make|making)\s+(?:any\s+|a\s+)?tool\s+calls?"
+    r"|(?:look|looking)\s+(?:it|that|this|anything)\s+up"
+    r"|(?:touch|touching)\s+(?:the|this|my)\s+(?:system|machine|computer)"
+    r"|(?:check|checking|fetch|fetching)\s+anything"
+    r"|the\s+(?:web\s+)?search(?:es)?|the\s+lookups?")
 _YOU_ARE = r"(?:(?:you|we)(?:\s+are|[’']re)\s+)"
 _GOVERNOR_BEFORE_THE_ACT = (
     r"(?:(?:you|we)\s+)?" + _NEGATED_MODAL
@@ -498,7 +511,8 @@ _GOVERNOR_BEFORE_THE_ACT = (
     + r"|" + _YOU_ARE + r"?(?:prohibited|forbidden)\s+from")
 _MODAL_PROHIBITION = re.compile(
     _CLAUSE_START + r"(?:please\s+)?(?:" + _GOVERNOR_BEFORE_THE_ACT + r")\s+(?:ever\s+)?"
-    r"(?:" + _PROHIBITED_ACTS + r"|" + _PROHIBITED_OBJECTS + r")" + _CLAUSE_END, re.IGNORECASE)
+    r"(?:" + _PROHIBITED_ACTS + r"|" + _PROHIBITED_OBJECTS + r"|" + _MODAL_OBJECTS + r")" + _CLAUSE_END,
+    re.IGNORECASE)
 _REFUSED_NOUNS = (r"(?:any\s+|the\s+)?(?:commands?|shell\s+commands?|tools?|tool\s+(?:use|calls?)|scripts?"
                   r"|programs?|lookups?|web\s+search(?:es)?|internet|network|terminal|shell|web|files?|anything)")
 _PREDICATE_PROHIBITION = re.compile(
@@ -528,7 +542,7 @@ _RESTRICTION_PHRASE = re.compile(
 #   what follows its phrase, and the phrase ends at its sentence's end at the
 #   latest (negated_spans), so "Without a doubt. Use the tools." reads nothing.
 _NEGATED_FRAME = re.compile(
-    r"(?:do\s+not|don[’']?t|never)\s+(?:ever\s+)?"
+    r"(?:do\s+not|don[’']?t|do\s+n[’']t|never)\s+(?:ever\s+)?"
     r"(?:hesitat\w*|be\s+(?:afraid|shy|scared|reluctant|hesitant|worried|nervous)\b"
     r"|fear\w*|worry\w*|think\s+twice|wait\w*|stop\w*|quit\w*|skip\w*|avoid\w*"
     r"|refrain\w*|abstain\w*|hold\s+(?:off|back)|feel\s+(?:bad|shy))", re.IGNORECASE)
@@ -597,7 +611,8 @@ _NEGATOR = re.compile(
     r"|avoid\w*|refrain\w*|forbid\w*|prohibit\w*|disallow\w*|offline|off[\s-]limits"
     r"|stop|quit|skip|abstain\w*|hold\s+off|forget|zero|from\s+memory|own\s+knowledge|tool[\s-]free"
     r"|tools?\s+off"
-    r"|\w+n[’']t|(?:do|does|did|ca|wo|should|must|is|are|was|were|have|has|had|would|could)nt)\b",
+    r"|\w+n[’']t|(?:do|does|did|ca|wo|should|must|is|are|was|were|have|has|had|would|could)nt"
+    r"|(?:do|does|did|ca|wo|should|must|is|are|was|were|have|has|had|would|could)\s+n[’']t)\b",
     re.IGNORECASE)
 
 
