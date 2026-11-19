@@ -30,10 +30,11 @@ prints the product and where the vendor's terms are published, then
 asks the user to type `I ACCEPT` (exact match, capitals). Any other
 answer exits without installing.
 
-Every helper asks before it downloads its payload except the CUDA
-toolkit helper: NVIDIA's EULA ships inside the runfile, so that helper
-downloads the runfile, verifies its SHA-256 and extracts it first, and
-keeps the EULA text it shows (see its entry below).
+Every helper asks before it downloads its payload, the CUDA toolkit
+helper included. NVIDIA's EULA text ships inside the runfile, so that
+helper names the EULA's published address when it asks, and writes the
+text from the verified runfile to disk once the download arrives (see
+its entry below).
 
 If the user accepts, the helper writes an acceptance record to
 `/var/lib/intergen/legal/<helper>-<version>-accepted.json`

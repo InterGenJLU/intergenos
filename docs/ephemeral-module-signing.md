@@ -44,7 +44,7 @@ Because the signing keypair is discarded after each kernel build, **every kernel
 
 ## User-Side Out-of-Tree Modules
 
-InterGenOS does not ship kernel modules outside the in-tree set. When a user opts in to a third-party kernel module (common example: the NVIDIA proprietary driver, if a user installs it via a download helper), the distro's ephemeral key plays no role. The flow instead is:
+InterGenOS does not ship kernel modules outside the in-tree set. When a user opts in to a third-party kernel module (common example: the NVIDIA proprietary driver, if a user installs the opt-in `nvidia` package), the distro's ephemeral key plays no role. The flow instead is:
 
 1. The Forge installer generates a Machine Owner Key (MOK) on the end user's machine at install time.
 2. On first boot, the user confirms enrollment of their MOK in the firmware via MokManager.

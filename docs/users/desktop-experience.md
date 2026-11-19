@@ -133,7 +133,7 @@ Some proprietary or distribution-restricted applications are available through d
 - `claude-code` — Claude Code CLI
 - `vscode` — Microsoft VS Code (proprietary build)
 
-The NVIDIA proprietary driver follows the same opt-in pattern under the package name `nvidia`. `sudo pkm install nvidia` downloads and verifies the signed helper archive, then presents the NVIDIA license before any vendor payload is fetched or installed.
+The NVIDIA proprietary driver is opt-in too, under the package name `nvidia`, but it is not a download helper: its archive on the mirror carries NVIDIA's userspace. `sudo pkm install nvidia` downloads that archive from the mirror and verifies it, then shows the NVIDIA license from it and installs nothing until you accept. If you decline, the downloaded archive stays in `/var/cache/pkm/packages` until `sudo pkm cache clean` removes it.
 
 ## 4. The Wayland Posture
 
