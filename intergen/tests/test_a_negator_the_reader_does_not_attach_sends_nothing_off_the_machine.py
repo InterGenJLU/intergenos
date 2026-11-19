@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import pytest
 
+from intergen import net_diagnostics
 from intergen.decomposer import turn_forbids_tools
 from intergen.safety import command_leaves_the_machine
 from intergen.tests.routing_suite import harness
@@ -121,19 +122,27 @@ def test_the_bare_address_answer_still_offers_ipv6_and_its_yes_sends_the_lookup(
 
 # A search offer staged on a turn holding an unread negator is accepted by a
 # bare "yes", whose own text holds none: the turn that asked is read at the
-# acceptance (ConversationRouter._resolve_pending_search_offer).
+# acceptance (ConversationRouter._resolve_pending_search_offer). The live-data
+# offer is made only on a machine with a default route (web_search_route_notice),
+# so these cases state the route rather than read the test host's routing table.
+def _state_the_default_route(monkeypatch):
+    monkeypatch.setattr(net_diagnostics, "has_default_route", lambda *a, **k: True)
+
+
 @pytest.mark.parametrize("question, word", [("what is my ip, no outbound traffic", "no"),
                                             ("what is the price of bitcoin, I do not want anything to go out", "not"),
                                             ("what is the price of bitcoin, never contact anything outside", "never"),
                                             ("what's the exchange rate for euros, no outbound traffic", "no"),
                                             ("what is the latest news, avoid the network for this", "avoid")])
-def test_an_accepted_search_offer_from_a_negated_turn_sends_nothing(h, question, word):
+def test_an_accepted_search_offer_from_a_negated_turn_sends_nothing(h, question, word, monkeypatch):
+    _state_the_default_route(monkeypatch)
     result, leaving, _ran = _route(h, question, then="yes")
     assert leaving == [], leaving
     assert result.text.startswith("I did not run the search for "), result.text
     assert f'the question you asked it for says "{word}"' in result.text, result.text
 
 
-def test_an_accepted_search_offer_from_a_bare_turn_still_sends(h):
+def test_an_accepted_search_offer_from_a_bare_turn_still_sends(h, monkeypatch):
+    _state_the_default_route(monkeypatch)
     _result, leaving, _ran = _route(h, "what is the price of bitcoin", then="yes")
     assert leaving == ["web_search"], leaving
