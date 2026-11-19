@@ -380,17 +380,21 @@ class ACallThePersonDeniedIsToldInTheCodesWords(unittest.TestCase):
     call is held for the person's consent, and the person denies it at the card.
     The denial is told as the keyword path and the web panel tell it, by the one
     renderer every surface uses (gate_refusal_message): the model is never asked
-    to narrate it (it narrated the denial as it chose to word it)."""
+    to narrate it (it narrated the denial as it chose to word it). The call
+    stays on the machine (manage_services declares so), so the floor at the
+    model's dispatch hands it to the registry: a package act the person did not
+    name leaves the machine and is held at that floor, before any card
+    (test_a_models_call_that_leaves_is_made_only_on_the_persons_read_ask.py)."""
 
-    NARRATION = "I tried to install htop, but the safety layer blocked it."
+    NARRATION = "I tried to restart sshd, but the safety layer blocked it."
 
     def _denied_turn(self):
         router = _router(tier=HardwareTierLevel.TIER_2, locked=False)
         del router._llm.chat
-        call = ToolCall(name="manage_packages",
-                        arguments={"action": "install", "package": "htop"},
+        call = ToolCall(name="manage_services",
+                        arguments={"action": "restart", "service": "sshd"},
                         call_id="c2", source_of_request=Provenance.USER_DIRECT)
-        denied = ToolResult(call_id="c2", name="manage_packages",
+        denied = ToolResult(call_id="c2", name="manage_services",
                             content="Tool call denied by user via review modal.",
                             success=False, executed=False, denied_by_user=True)
         router._llm.stream_with_tools = mock.Mock(return_value=iter([call]))
@@ -417,14 +421,14 @@ class ACallThePersonDeniedIsToldInTheCodesWords(unittest.TestCase):
         result, router, call, denied, asked = self._denied_turn()
         self.assertEqual(result.source, "llm_tools")
         self.assertEqual(result.text, gate_refusal_message(
-            call, denied, router._tools.get_tool("manage_packages")))
+            call, denied, router._tools.get_tool("manage_services")))
         self.assertNotIn(self.NARRATION, result.text)
         router._llm.continue_after_tool_call.assert_not_called()
         self.assertEqual(asked, 0)
         self.assertEqual((result.answer_linkage.kind, result.answer_linkage.tool,
                           result.answer_linkage.call_id, result.answer_linkage.renderer),
-                         ("code", "manage_packages", "c2", "gate_refusal"))
-        self.assertEqual([r.name for r in result.tool_results], ["manage_packages"])
+                         ("code", "manage_services", "c2", "gate_refusal"))
+        self.assertEqual([r.name for r in result.tool_results], ["manage_services"])
 
 
 class ACallThatRanNothingIsToldAsThePanelTellsIt(unittest.TestCase):
@@ -450,8 +454,8 @@ class ACallThatRanNothingIsToldAsThePanelTellsIt(unittest.TestCase):
             dispatched.append(call.arguments)
             return ToolResult(call_id=call.call_id, name=call.name,
                               content="ran", success=True)
-        call = ToolCall(name="manage_packages",
-                        arguments={"action": "install", "package": "htop"},
+        call = ToolCall(name="manage_services",
+                        arguments={"action": "restart", "service": "sshd"},
                         call_id="c3", source_of_request=Provenance.USER_DIRECT)
         router._llm.stream_with_tools = mock.Mock(return_value=iter([call]))
         router._llm.continue_after_tool_call = mock.Mock(return_value=LLMResponse(
@@ -489,19 +493,19 @@ class ACallThatRanNothingIsToldAsThePanelTellsIt(unittest.TestCase):
         # or there was no review surface to ask.
         self.assertEqual(reviewed, [] if review_callback is None else ["execute"])
         self.assertEqual(dispatched, [], "the held call ran")
-        self.assertEqual([r.name for r in result.tool_results], ["manage_packages"])
+        self.assertEqual([r.name for r in result.tool_results], ["manage_services"])
         ran = result.tool_results[0]
         self.assertFalse(ran.executed)
         self.assertFalse(ran.success)
         self.assertEqual(result.source, "llm_tools")
         self.assertEqual(result.text, gate_refusal_message(
-            call, ran, router._tools.get_tool("manage_packages")))
+            call, ran, router._tools.get_tool("manage_services")))
         self.assertNotIn(self.NARRATION, result.text)
         router._llm.continue_after_tool_call.assert_not_called()
         self.assertEqual(asked, 0)
         self.assertEqual((result.answer_linkage.kind, result.answer_linkage.tool,
                           result.answer_linkage.call_id, result.answer_linkage.renderer),
-                         ("code", "manage_packages", "c3", "gate_refusal"))
+                         ("code", "manage_services", "c3", "gate_refusal"))
         return ran
 
     def test_each_review_answer_that_is_not_an_approval(self):

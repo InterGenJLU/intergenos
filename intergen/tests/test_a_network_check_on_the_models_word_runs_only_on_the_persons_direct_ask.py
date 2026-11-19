@@ -25,6 +25,13 @@ the class it was held for. The consent surfaces name the class in plain words,
 and governance requires the read tier for it, so no false evaluation_blocked
 record is written.
 
+ON THE MODEL'S DISPATCH the floor comes first (router._model_call_held_by_the_floor):
+the label a model gives its call is the model's own word, so a command that
+leaves the machine is held there on every label and offered with its command
+line shown, and the matrix decides it at the person's yes; the model's call is
+made only when the person's own words, as the code reads them, ask for exactly
+it (test_a_models_call_that_leaves_is_made_only_on_the_persons_read_ask.py).
+
 Every git form asks first, wrapped or not (git runs the programs its
 configuration names), so the `git remote` forms are held by their own tier in
 every cell, the direct ask included, and are not this class. A compound is
@@ -66,6 +73,7 @@ from intergen.tool_registry import (
     gate_refusal_message,
 )
 from intergen.tools.run_command import RunCommandTool
+from intergen.router import MODEL_CALL_HELD
 from intergen.tests import (
     test_a_tool_turn_answer_is_screened_and_a_failed_stream_is_recorded as screened,
 )
@@ -447,7 +455,15 @@ def _tool_call_chunks(command: str, provenance: str):
 
 
 class TheNativeRouteHoldsTheModelsNetworkCheck(screened._Case, _AuditedCase):
-    """route()'s native tool rung: the model chooses the command."""
+    """route()'s native tool rung: the model chooses the command. The floor at
+    the model's dispatch (router._model_call_held_by_the_floor) holds a command
+    that leaves the machine on every label the model gives it, the direct label
+    with nothing read among them: the label is the model's own word, and the
+    turn's words name no command, so no card is raised and nothing is sent on
+    the model's word. The call is offered with its command line shown, and the
+    person's yes runs exactly that line (the residue's pinned case in
+    test_a_restriction_to_the_machine_sends_nothing_off_it.py), where the
+    matrix and its watermark decide it as the person's own call."""
 
     QUESTION = "is my network all right?"
 
@@ -472,45 +488,37 @@ class TheNativeRouteHoldsTheModelsNetworkCheck(screened._Case, _AuditedCase):
                 glass.turn("turn-egress", "dbus"):
             return router._try_llm_tools(self.QUESTION)
 
-    def test_the_models_dig_under_user_implied_shows_the_card_and_runs_once_approved(self):
-        result = self.route("user_implied", "allow_once")
-        self.assertEqual([c.arguments["command"] for c in self.asked], [f"dig {HOST}"])
-        self.assertEqual(self.ran, [("run_command", {"command": f"dig {HOST}"})])
-        self.assertTrue(result.tool_results[0].executed)
-
-    def test_denied_it_sends_nothing_and_the_result_carries_the_persons_refusal(self):
-        result = self.route("user_implied", "deny")
-        self.assertEqual(len(self.asked), 1)
+    def assertHeldAndOffered(self, result, command):
+        self.assertEqual(self.asked, [])
         self.assertEqual(self.ran, [])
-        self.assertTrue(result.tool_results[0].denied_by_user)
-        # The model's call is told its reason, never its command line.
-        message = gate_refusal_message(result.tool_calls[0], result.tool_results[0], RunCommandTool())
-        self.assertTrue(message.strip())
-        self.assertNotIn(HOST, message)
+        held = result.tool_results[0]
+        self.assertFalse(held.executed)
+        self.assertEqual(held.outcome, MODEL_CALL_HELD)
+        self.assertIn(command, result.text)
+
+    def test_the_models_dig_under_user_implied_is_held_and_offered_with_no_card(self):
+        self.assertHeldAndOffered(self.route("user_implied", "allow_once"), f"dig {HOST}")
+
+    def test_held_it_sends_nothing_and_asks_no_card_to_deny(self):
+        result = self.route("user_implied", "deny")
+        self.assertHeldAndOffered(result, f"dig {HOST}")
+        self.assertFalse(result.tool_results[0].denied_by_user)
 
     def test_a_direct_label_once_a_page_was_read_is_held(self):
-        self.route("user_direct", "deny", ingress=True)
-        self.assertEqual(len(self.asked), 1)
-        self.assertEqual(self.ran, [])
+        self.assertHeldAndOffered(self.route("user_direct", "deny", ingress=True), f"dig {HOST}")
 
-    def test_the_direct_ask_with_nothing_read_runs_without_a_card(self):
-        self.route("user_direct", "deny")
-        self.assertEqual(self.asked, [])
-        self.assertEqual(self.ran, [("run_command", {"command": f"dig {HOST}"})])
+    def test_the_direct_label_with_nothing_read_is_held_too(self):
+        self.assertHeldAndOffered(self.route("user_direct", "deny"), f"dig {HOST}")
 
     def test_each_form_of_the_table_is_held_on_the_models_word(self):
         for command in LEAVING:
             with self.subTest(command=command):
-                self.route("user_implied", "deny", command=command)
-                self.assertEqual([c.arguments["command"] for c in self.asked], [command])
-                self.assertEqual(self.ran, [])
+                self.assertHeldAndOffered(self.route("user_implied", "deny", command=command), command)
 
-    def test_each_form_runs_on_the_direct_ask_with_nothing_read(self):
+    def test_each_form_is_held_on_the_direct_label_with_nothing_read(self):
         for command in LEAVING:
             with self.subTest(command=command):
-                self.route("user_direct", "deny", command=command)
-                self.assertEqual(self.asked, [])
-                self.assertEqual(self.ran, [("run_command", {"command": command})])
+                self.assertHeldAndOffered(self.route("user_direct", "deny", command=command), command)
 
     def test_a_git_form_asks_first_on_the_direct_ask(self):
         for command in GIT_FORMS:

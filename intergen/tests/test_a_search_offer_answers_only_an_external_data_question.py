@@ -151,13 +151,51 @@ def test_a_local_task_or_unresolved_reference_gets_no_search_offer(locked, text)
     assert router._conv.pending_search_offer is None
     assert search.ran == []
 
+# An external question beside a clause no carrier reads (router.clause_residue): the offer shows and stages the
+# query of the question's own clause, never the whole turn, and names the clause it left out; when no clause is
+# the question by itself, nothing is staged and the answer names the clause and asks for the search on its own.
+# text: (the query staged and shown, or None; the clause the answer names)
+TWO_CLAUSE = {
+    "I feel so disconnected, what's happening in the news today?": (
+        'happening in the news today', 'I feel so disconnected'),
+    "I feel so out of the loop, what's trending right now?": ('trending', 'I feel so out of the loop'),
+    "I need this fast, what's today's dollar to euro rate?": ("today's dollar to euro rate", 'I need this fast'),
+    "I need to know now, what's the current price of gold?": ('current price of gold', 'I need to know now'),
+    "I'm dying to know, what's the score of the game right now?!": ('score of the game', "I'm dying to know"),
+    "ugh I really need to know if it's raining right now, is it?": (
+        "ugh I really need to know if it's raining right now", 'is it'),
+    'what is a chest freezer and how much does one usually cost?': (None, 'what is a chest freezer'),
+    'when is the next f1 race and where': ('when is the next f1 race', 'where'),
+}
+assert set(TWO_CLAUSE) <= set(EXTERNAL)
+
+
 @pytest.mark.parametrize('locked', (True, False))
-@pytest.mark.parametrize('text', EXTERNAL)
+@pytest.mark.parametrize('text', [t for t in EXTERNAL if t not in TWO_CLAUSE])
 def test_external_questions_keep_the_offer_without_dispatch(locked, text):
     router, search, model = _router(locked)
     answer = router._try_current_data_offer(text, 0)
     assert answer is not None and answer.source == 'current_data_offer'
     assert router._conv.pending_search_offer == text.strip()
+    assert search.ran == []
+
+
+@pytest.mark.parametrize('locked', (True, False))
+@pytest.mark.parametrize('text', sorted(TWO_CLAUSE))
+def test_a_question_beside_another_clause_offers_only_its_own_query(locked, text):
+    from intergen.router import _SearchQueryAsShown
+    staged, residue = TWO_CLAUSE[text]
+    router, search, model = _router(locked)
+    answer = router._try_current_data_offer(text, 0)
+    assert answer is not None and answer.source == 'current_data_offer', answer
+    assert f'("{residue}")' in answer.text, answer.text
+    if staged is None:
+        assert router._conv.pending_search_offer is None
+        assert 'Ask for the search on its own' in answer.text, answer.text
+    else:
+        assert router._conv.pending_search_offer == staged
+        assert isinstance(router._conv.pending_search_offer, _SearchQueryAsShown)
+        assert f'I can search the web for "{staged}"' in answer.text, answer.text
     assert search.ran == []
 
 @pytest.mark.parametrize('text', (

@@ -53,6 +53,8 @@ from intergen.tool_registry import ToolRegistry
 # Her sentences, verbatim.
 WEATHER_ASK = "when is the weather supposed to cool off in Gardendale, AL?"
 WEATHER_YES = "yes, please look up the weather cooling for Gardendale, AL."
+# The query the offer shows and stages for WEATHER_ASK: its question's own clause.
+WEATHER_SHOWN = "when is the weather supposed to cool off in Gardendale"
 GENERATOR_ASK = "how much can a whole house generator cost?"
 GENERATOR_YES = "please do"
 SUNSET_ASK = "What time will the sun set in Mount Olive, AL, today?"
@@ -164,16 +166,24 @@ class TheAffirmativeRunsTheOfferedSearch(_RoutedExchange):
         self.assertEqual(results[0].source, OFFER_SOURCE)
         self.assertIn("search", results[0].text.lower())
 
-    def test_yes_naming_the_place_searches_for_that_place(self) -> None:
+    def test_yes_naming_the_place_sends_nothing_and_names_the_query(self) -> None:
+        """Her question is two clauses by its comma ("AL?" is a clause of its
+        own that no code-owned carrier reads), so the offer stages the query of
+        the question's own clause, exactly as it shows it. Her yes says more
+        than yes to that query, so nothing is sent, and the reply names the
+        query a yes would send; a bare yes sends exactly it (the next case)."""
         results, recorder = self._exchange([WEATHER_ASK, WEATHER_YES])
+        self.assertNotIn("web_search", recorder.names, (
+            f"a yes that says more than yes sent a search: {results[1].text[:160]!r}"))
+        self.assertIn("I have not searched the web yet", results[1].text)
+        self.assertIn(f'"{WEATHER_SHOWN}"', results[1].text)
+
+    def test_a_bare_yes_sends_exactly_the_place_question_shown(self) -> None:
+        results, recorder = self._exchange([WEATHER_ASK, "yes"])
+        self.assertIn(f'"{WEATHER_SHOWN}"', results[0].text)
         self.assertIn("web_search", recorder.names, (
-            "she accepted the offer and no search was dispatched. The reply "
-            f"was: {results[1].text[:160]!r}"))
-        query = recorder.query_of("web_search")
-        self.assertIn("Gardendale", query,
-                      f"the search ran without the town she named twice: {query!r}")
-        self.assertIn("weather", query.lower(),
-                      f"the search ran without the subject she asked about: {query!r}")
+            f"a bare yes to the shown query sent nothing: {results[1].text[:160]!r}"))
+        self.assertEqual(recorder.query_of("web_search"), WEATHER_SHOWN)
 
     def test_the_reply_does_not_claim_it_has_no_location(self) -> None:
         results, _ = self._exchange([WEATHER_ASK, WEATHER_YES])

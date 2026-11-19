@@ -56,6 +56,11 @@ def _cap_router(*, with_web: bool):
     return r
 
 
+
+# An explicit search's reply opens by naming the query it sent (the person reads what left the machine).
+NAMED_QUERY = 'I searched the web for "observatory opening hours".\n\n'
+
+
 class M8CapabilityQuestionTests(unittest.TestCase):
     def test_grounded_yes_when_web_search_registered(self):
         r = _cap_router(with_web=True)
@@ -324,7 +329,7 @@ class SearchPageEvidenceTests(unittest.TestCase):
         router._llm.stream = lambda *_args, **_kwargs: iter(["Closed today."])
         with self._network(b"<article><p>Closed today.</p></article>"):
             result = router.route("search the web for observatory opening hours")
-        self.assertEqual(result.text, "Closed today.\n\nSource: https://example.com/news")
+        self.assertEqual(result.text, NAMED_QUERY + "Closed today.\n\nSource: https://example.com/news")
 
 
 class LocalPageBoundaryTests(unittest.TestCase):
@@ -502,7 +507,7 @@ class LocalPageBoundaryTests(unittest.TestCase):
                         result = router.route("search the web for observatory opening hours")
                     self.assertEqual(prompts, [], "the model was asked")
                     self.assertEqual(result.text,
-                                     "The page returned no readable text. From the search "
+                                     NAMED_QUERY + "The page returned no readable text. From the search "
                                      "snippets:\n" + snippet + "\n\nSource: " + url)
                     self.assertIn(snippet, result.tool_results[0].content)
 
@@ -674,7 +679,7 @@ class LocalPageBoundaryTests(unittest.TestCase):
                     mock.patch("intergen.tools.web_search.http_deadline.open_url", return_value=io.BytesIO(search)):
                 result = router.route("search the web for observatory opening hours")
             self.assertEqual(asked, [], "the model was asked")
-            self.assertEqual(result.text, "The page returned no readable text. From the search "
+            self.assertEqual(result.text, NAMED_QUERY + "The page returned no readable text. From the search "
                              "snippets:\n" + fact + "\n\nSource: " + url)
             self.assertNotIn("is available at", result.text)
 

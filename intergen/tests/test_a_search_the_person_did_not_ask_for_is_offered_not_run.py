@@ -54,14 +54,19 @@ from intergen.tool_registry import ToolRegistry
 
 INTERGEN_DIR = pathlib.Path(__file__).resolve().parents[1]
 
-#: The words the code offers a held search in (router._offer_a_held_search).
-OFFER_WORDS = "Want me to look it up?"
+#: The words the code offers a held search in (router._offer_a_held_search):
+#: the held call's own query is shown, and the yes sends exactly it.
+OFFER_WORDS = "Say yes and I will search for exactly that."
 #: The locked floor's own live-data offer, verbatim, which must not move.
 LOCKED_OFFER = ("That's live data I can't know from memory — but I can search "
                 "the web for it right now. Want me to look it up?")
 
 #: A conversational question the model may decide to search on.
 CONVERSATIONAL = "who won the world cup in 1998?"
+#: The query the model builds for it (_model_search): the held call's own query, which the offer shows and stages.
+MODEL_QUERY = "1998 world cup winner"
+#: The offer's own line for that query, as the person reads it.
+SHOWN = f'I can search the web for "{MODEL_QUERY}"'
 #: The recognised explicit word orders (the recogniser's own; see router.py
 #: _recognised_web_dispatch and _web_search_target).
 EXPLICIT_ASKS = (
@@ -139,7 +144,7 @@ class _RecordingClock(BaseTool):
         return ToolResult(call_id="", name="get_time", content="12:00")
 
 
-def _model_search(query="1998 world cup winner", **extra):
+def _model_search(query=MODEL_QUERY, **extra):
     """A web_search exactly as the model emits one; the label is the model's."""
     arguments = {"query": query}
     arguments.update(extra)
@@ -314,8 +319,9 @@ class TheConsoleOffersWhatItHeldTests(unittest.TestCase):
         self.assertTrue(model["offered"], "the turn never reached the tool path")
         self.assertEqual(search.ran, [], "the model's query was sent")
         self.assertIn(OFFER_WORDS, result.text)
-        self.assertEqual(router._conv.pending_search_offer,
-                         router._semantic._normalize_input(CONVERSATIONAL))
+        # The held call's own query is shown and staged, never the turn's words.
+        self.assertIn(SHOWN, result.text)
+        self.assertEqual(router._conv.pending_search_offer, MODEL_QUERY)
         self.assertTrue(self.rec.glass_rows("dispatch_held"))
         self.assertTrue(self.rec.glass_rows("held_search_offer"))
 
@@ -325,7 +331,8 @@ class TheConsoleOffersWhatItHeldTests(unittest.TestCase):
         self.assertEqual(search.ran, [])
         router.route("yes")
         self.assertEqual(len(search.ran), 1, search.ran)
-        self.assertIn("world cup", search.ran[0]["query"])
+        # The yes sends exactly the query the offer showed.
+        self.assertEqual(search.ran[0]["query"], MODEL_QUERY)
 
     def test_an_explicit_ask_still_searches(self):
         for sentence, target in EXPLICIT_ASKS:
@@ -486,7 +493,8 @@ class TheBrowserStreamOffersWhatItHeldTests(unittest.TestCase):
         tokens = "".join(m.get("token", "") for m in ctx.ws.sent
                          if m.get("type") == "stream_token")
         self.assertIn(OFFER_WORDS, tokens)
-        self.assertEqual(ctx.conversation.pending_search_offer, CONVERSATIONAL)
+        self.assertIn(SHOWN, tokens)
+        self.assertEqual(ctx.conversation.pending_search_offer, MODEL_QUERY)
 
     def test_the_persons_word_runs_it_on_the_stream(self):
         SearchAsk = _fix("SearchAsk")

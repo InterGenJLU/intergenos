@@ -202,11 +202,17 @@ class TheToolRouteTellsTheBoundarysWords(_Checks):
                                          str(entry))
 
     def test_the_dispatchs_unit_directory_is_named_with_its_remedy(self):
+        # A privileged change that stays on the machine: the floor at the
+        # model's dispatch hands it to the registry. A package update the
+        # turn's words do not ask for leaves the machine and is held at that
+        # floor, before the dispatch
+        # (test_a_models_call_that_leaves_is_made_only_on_the_persons_read_ask.py).
         with _install_home() as (home, _gone):
             entry = home / "units" / "intergen-privileged-.service.d"
             entry.mkdir(parents=True)
             result = _route_through_the_dispatch(
-                ToolCall(name="manage_packages", arguments={"action": "update"},
+                ToolCall(name="manage_services",
+                         arguments={"action": "daemon-reload"},
                          source_of_request=D), units=entry.parent)
         self.assertToldInItsOwnWords(result.text, str(entry), "Remove it",
                                      "no password was asked for")

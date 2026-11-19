@@ -200,7 +200,9 @@ class TheToolRouteReadsTheTextAsTyped(unittest.TestCase):
                 result = turns.route(turn)
                 self.assertEqual(turns.handed, [turn])
                 self.assertEqual(turns.calls, [])
-                self.assertIn("Want me to look it up?", result.text)
+                # The held call's own query is shown, and the yes sends exactly it.
+                self.assertIn(f'I can search the web for "{turn}"', result.text)
+                self.assertIn("Say yes and I will search for exactly that.", result.text)
                 self.assertEqual(turns.router._conv.pending_search_offer, turn)
 
 
