@@ -18,8 +18,9 @@ outside every ( ) and $( ), and the bodies of the functions it calls there,
 followed through the functions they call - is read command by command with
 tests/init_pid1_reader.py, the reader this test shares with the unlock init's:
 it runs no `set -e`, no `exit`, no other command that can end its script (a
-return outside every function, set -u, eval, trap, . or source, a redirection
-on a special built-in), and no `exec` but the last one, the switch to the root;
+word, an operand or an expansion form outside the reader's allowlist, a return
+outside every function, a redirection on a special built-in), and no
+`exec` but the last one, the switch to the root;
 the boot steps run in a child under `set -e`; the recovery shell is
 started as a child, never exec'd; every stop the steps make says what typing
 exit does, and the stops read are as many as the script writes; the four verity
@@ -248,6 +249,20 @@ SHAPES = (
     ("command eval", pid1_ends_without_exit, CHILD,
      "    [ \"$rc\" -eq 0 ] || command eval 'exit 1'\n"),
     ("command exit", _exits, CHILD, '    [ "$rc" -eq 0 ] || command exit 1\n'),
+    ("export of a word that is not a name", pid1_ends_without_exit, CHILD, "    export 1x=2\n"),
+    ("local outside every function", pid1_ends_without_exit, CHILD, "    local rc\n"),
+    ("unset with an option it does not take", pid1_ends_without_exit, CHILD, "    unset -z rc\n"),
+    ("break 0", pid1_ends_without_exit, CHILD, "    break 0\n"),
+    ("continue 0", pid1_ends_without_exit, CHILD, "    continue 0\n"),
+    ("shift with a word that is not a number", pid1_ends_without_exit, CHILD, "    shift x\n"),
+    ("a ${1:=word} expansion, an assignment to a positional parameter", pid1_ends_without_exit, CHILD,
+     '    : "${1:=none}"\n'),
+    ("a ${name:offset} expansion whose arithmetic fails", pid1_ends_without_exit, CHILD,
+     '    : "${rc:1/0}"\n'),
+    ("a quoted command word", pid1_ends_without_exit, CHILD, "    \"eval\" 'exit 1'\n"),
+    ("an escaped command word", pid1_ends_without_exit, CHILD, "    \\eval 'exit 1'\n"),
+    ("an expansion PID 1 does not run in the word of a ${name:-word}", pid1_ends_without_exit, CHILD,
+     '    : "${failed_step:-${rc:1/0}}"\n'),
 )
 
 

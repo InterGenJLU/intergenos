@@ -19,11 +19,26 @@ a name not set, an arithmetic expansion that fails, a name made readonly and
 then assigned or unset, and command eval or command exit end it too, and the
 reader passed them: it dropped assignments from PID 1's commands, so an
 expansion in one was never read, and it took `command` for the command run.
+Read a fourth time, seven more forms end it, each a special built-in's own
+error or an expansion error the reader had no rule for: export of a word that
+is not a name, local outside every function, unset with an option it does not
+take, break 0 or continue 0, shift with a word that is not a number, ${1:=word},
+and a ${name:offset} whose arithmetic fails; and a command word in quotes was
+not read at all. A list of the endings found so far is always one short, so
+PID 1's own level is read against an allowlist (PID1_WORDS, PID1_OPERANDS,
+PID1_EXPANSIONS): the words and expansion forms the shipped inits run there,
+each fired through busybox sh as running on, and anything else is refused with
+its call named. A word or form a shipped init gains fails its test at test time,
+the call named, never at boot; it joins the allowlist once busybox sh is shown
+to run on after it.
 
 WHAT IT READS. A shell script written with column-0 function definitions, the
 way both inits are. Continuation lines are joined first. A line is read with
 its quoted text and its comment blanked out to the same length, so a word found
-in it is run, not printed, and sits where it sits in the line. A command starts
+in it is run, not printed, and sits where it sits in the line; the words of a
+command are read with its quoted text and escaped characters standing in them
+(as NUL characters), so a quoted or escaped command word is a word the
+allowlist refuses, never one the reader misses. A command starts
 a line, or follows one of ; & | ( ) { } && || ;; -- past any leading reserved
 word (if, then, else, elif, while, until, do, !), variable assignment and
 `command`, which runs the word after it (command -v and -V only look a name
@@ -43,6 +58,7 @@ _DEFINITION = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\(\)")
 _OPERATOR = re.compile(r"\|\||&&|;;|[;&|(){}]")
 _LEADING = {"!", "if", "then", "else", "elif", "while", "until", "do"}
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_QUOTED = "\0"  # what quoted text and an escaped character stand as in the words a command is read from
 
 
 def split(text):
@@ -79,21 +95,23 @@ def joined(text):
     return re.sub(r"\\\n[^\S\n]*", " ", text)
 
 
-def masked(line):
+def masked(line, fill=" "):
     """The line with its quoted text, its escaped characters and its comment
-    blanked to spaces, the same length: a position in it is a position in the
-    line, and a word in it is a word the shell runs."""
+    blanked, the same length: a position in it is a position in the line, and a
+    word in it is a word the shell runs. Quoted text and escaped characters are
+    blanked to `fill`, a space unless one is named (_segments names _QUOTED, so
+    a quoted word stays a word); the comment always to spaces."""
     out, i, n = [], 0, len(line)
     while i < n:
         c = line[i]
         if c == "\\":
-            out.append(" " * min(2, n - i))
+            out.append(fill * min(2, n - i))
             i += 2
             continue
         if c == "'":
             j = line.find("'", i + 1)
             j = n - 1 if j < 0 else j
-            out.append(" " * (j - i + 1))
+            out.append(fill * (j - i + 1))
             i = j + 1
             continue
         if c == '"':
@@ -101,7 +119,7 @@ def masked(line):
             while j < n and line[j] != '"':
                 j += 2 if line[j] == "\\" else 1
             j = min(j, n - 1)
-            out.append(" " * (j - i + 1))
+            out.append(fill * (j - i + 1))
             i = j + 1
             continue
         if c == "#" and (i == 0 or line[i - 1] in " \t;&|()"):
@@ -148,7 +166,7 @@ def _as_words(m):
 def _segments(line):
     """The masked line and its commands' spans: [(depth, start, end)], depth
     being how many ( or $( the span sits inside."""
-    m = _as_words(masked(line))
+    m = _as_words(masked(line, _QUOTED))
     m = re.sub(r"[<>]&", "  ", m)  # 2>&1 is a redirection, not an operator
     m = _DEFINITION.sub(lambda d: " " * len(d.group(0)), m)  # name() defines
     spans, depth, pos = [], 0, 0
@@ -295,6 +313,103 @@ def expanded(call):
     return "".join(out)
 
 
+# THE ALLOWLIST. The words PID 1's own process runs in the shipped inits
+# (installer/init/init.sh and installer/init/fde-init.sh, read with this
+# reader), each fired through busybox sh 1.37.0 as running on after it, its own
+# failure included where it can fail. Anything else PID 1 runs is refused with
+# its call named, whether busybox would end there or not. command and return
+# are here for the cases the suites write: a lookup, and a return in a function
+# PID 1 calls.
+PID1_WORDS = frozenset({
+    "=",                         # an assignment: its expansions are read against PID1_EXPANSIONS
+    ":", "[", "echo", "read", "rm", "sleep", "true",
+    "break",                     # bare (PID1_OPERANDS): break 0 ends the script
+    "done", "fi",                # the reserved words that close a loop and an if
+    "/bin/sh",                   # a shell started as a child
+    "exec",                      # the switch to the root, the one exec the exec tests allow
+    "info", "restore_console",   # the inits' own functions, whose bodies are read as PID 1's
+    "command",                   # -v or -V, a lookup (PID1_OPERANDS); command NAME is read as NAME
+    "return",                    # with a number (PID1_OPERANDS), in a function; refused at the top level
+})
+
+# The operands a word in PID1_WORDS is run with where its own error ends the
+# script (break 0, return x): the whole call, read with its quoted text standing
+# in it, matches.
+PID1_OPERANDS = {
+    "break": re.compile(r"break"),
+    "command": re.compile(r"command\s+-[vV](\s.*)?"),
+    "return": re.compile(r"return(\s+[0-9]+)?"),
+}
+
+# The expansion forms PID 1's own process runs in the shipped inits, each fired
+# through busybox sh as running on after it, named as expansions() names them;
+# ${name:-word} is here for the case the suites write, and its word is read
+# too. A $( ) or ` ` substitution is a child's text, which expanded() blanks;
+# "$(" is the $ left where the reader splits a line at an unquoted $(.
+PID1_EXPANSIONS = frozenset({"$name", "$?", "$*", "$(", "${name:-word}"})
+
+_PARAMETER = r"[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-]"
+_BRACED_OPERATORS = (":-", ":=", ":?", ":+", "-", "=", "?", "+", "%%", "%", "##", "#", "//", "/", ":")
+
+
+def expansions(own):
+    """The expansion forms in a call's expanded() text, named as PID1_EXPANSIONS
+    names them: $name, $N, $? and the other special parameters, ${name} and
+    ${name<operator>word} with the operator written (${name:-word}, ${N:=word},
+    ${name:word} for an offset), ${#name}, $((...)), $[...], "$(" for the $ left
+    where the reader split the line at an unquoted $(, and "$" for a $ no form
+    is read in; the word of a ${...} is read for its own forms too."""
+    found, i, n = [], 0, len(own)
+    while i < n:
+        if own[i] != "$":
+            i += 1
+            continue
+        after = own[i + 1:]
+        if after.startswith("(("):
+            found.append("$((...))")
+            i = _close(own, i + 1, "(", ")")
+        elif after.startswith("{"):
+            j = _close(own, i + 1, "{", "}")
+            body = own[i + 2:j - 1]
+            m = re.match(_PARAMETER, body)
+            if re.fullmatch(rf"#(?:{_PARAMETER})", body):
+                found.append("${#name}")
+            elif not m:
+                found.append("${...}")
+            else:
+                parameter, rest = m.group(0), body[m.end():]
+                kind = ("name" if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", parameter)
+                        else "N" if parameter.isdigit() else parameter)
+                op = next((o for o in _BRACED_OPERATORS if rest.startswith(o)), None)
+                if not rest:
+                    found.append("${%s}" % kind)
+                elif op is None:
+                    found.append("${%s...}" % kind)
+                else:
+                    found.append("${%s%sword}" % (kind, op))
+                    found.extend(expansions(rest[len(op):]))
+            i = j
+        elif after.startswith("["):
+            found.append("$[...]")
+            i += 2
+        elif not after:
+            found.append("$(")
+            i += 1
+        elif after[0] in "@*#?$!-":
+            found.append("$" + after[0])
+            i += 2
+        elif after[0].isdigit():
+            found.append("$N")
+            i += 2
+        elif re.match(r"[A-Za-z_]", after):
+            found.append("$name")
+            i += 1 + re.match(r"[A-Za-z_][A-Za-z0-9_]*", after).end()
+        else:
+            found.append("$")
+            i += 1
+    return found
+
+
 def pid1_ends_without_exit(text):
     """(where, call text, why) of every command PID 1's own process runs that
     can end busybox sh's script, and so PID 1, without the word exit: a return
@@ -308,7 +423,10 @@ def pid1_ends_without_exit(text):
     fails (a division by zero, a word that is not a number). Read through
     `command`, a command is refused as it would be without it, though busybox
     sh runs on after `command :` whose redirection fails: the reader refuses
-    more than busybox ends, never less."""
+    more than busybox ends, never less. Beyond those, PID 1's own level is read
+    against the allowlist: a command whose word is not in PID1_WORDS, a word of
+    PID1_OPERANDS run with other operands, and an expansion form not in
+    PID1_EXPANSIONS are refused, each with its call named."""
     found = []
     for where, word, call in pid1_commands(text):
         if word == "return" and where == "the top level":
@@ -331,6 +449,13 @@ def pid1_ends_without_exit(text):
                           "a ${name?} or ${name:?} expansion ends the script when the name is not set"))
         if "$((" in own:
             found.append((where, call, "an arithmetic expansion that fails ends the script"))
+        if word not in PID1_WORDS:
+            found.append((where, call, "PID 1 runs no such command today: its word is not in PID1_WORDS"))
+        elif word in PID1_OPERANDS and not PID1_OPERANDS[word].fullmatch(masked(call, _QUOTED).strip()):
+            found.append((where, call,
+                          f"PID 1 runs {word} only as PID1_OPERANDS allows ({PID1_OPERANDS[word].pattern})"))
+        for form in sorted(set(expansions(own)) - PID1_EXPANSIONS):
+            found.append((where, call, f"PID 1 runs no {form} expansion today: it is not in PID1_EXPANSIONS"))
     return found
 
 
