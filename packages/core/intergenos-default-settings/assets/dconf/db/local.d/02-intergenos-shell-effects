@@ -79,16 +79,18 @@
 # ---------------------------------------------------------------------------
 
 [org/gnome/shell/extensions/blur-my-shell/panel]
-# The panel is blurred on the default image, because the image ships the stock
-# top-panel layout and enables the extension. This is the one surface where the
-# binding above is created for every user on every login.
+# The panel is blurred on the default image, because the image's layout keeps
+# the top bar and the image enables the extension, so the binding above is
+# created for the panel for every user on every login.
 static-blur=false
 
 [org/gnome/shell/extensions/blur-my-shell/dash-to-dock]
-# Not on the default image — the dock layout is opt-in through the welcome
-# application — but it takes the identical code path in dash_to_dock.js (the
-# same zero-sized group at line 304, the same monitor.index call at line 316),
-# so it is pinned here rather than left to be rediscovered by whoever turns the
-# dock on. This is the surface that produced the measured failures, because the
-# machine they were measured on has the dock enabled.
+# On the default image too: the image's layout is the top bar with Dash to Dock
+# (config/gsettings/91_intergenos-extensions.gschema.override lists
+# dash-to-dock@micxgx.gmail.com in enabled-extensions), and the dock takes the
+# identical code path in dash_to_dock.js (the same zero-sized group at line
+# 304, the same monitor.index call at line 316), so the binding above is
+# created for the dock as well, for every user on every login. This is the
+# surface that produced the measured failures, because the machine they were
+# measured on has the dock enabled.
 static-blur=false
