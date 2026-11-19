@@ -12,21 +12,27 @@ title and subtitle of an ActionRow, ExpanderRow and SwitchRow; the title of an
 EntryRow and PasswordEntryRow; a PreferencesGroup's title and description; a
 StatusPage description; a Toast's title. SpinRow (an ActionRow) and
 PreferencesRow (the rows' base) are read the same way, and so is a Gtk.Label's
-text under set_markup or use_markup.
+text under set_markup or use_markup. Measured the same way with '<b>x</b>' as a
+second text, a Banner's title and a ComboRow's title and subtitle show their
+text as written: the widget's own use-markup reads False, and they parse markup
+only once set_use_markup(True) is called on the widget (PLAIN below).
 
 The census reads the chronicle package by its syntax tree. Every value given
 such a property is a literal without '&' or '<', a value that passes
 GLib.markup_escape_text on its way - the escape's own call, or an f-string each
 of whose values is one - or a value RECORDED below, by its function, widget,
-property and source, with the reason its text holds neither character. A new
-runtime value fails the case until it is escaped or recorded, a record no
-census row uses fails it, and so does a markup property written in a form the
-census does not read. Each escaped value is also fired through the window's own
+property and source, with the reason its text holds neither character. A row
+whose widget is set plain by set_use_markup(False), a direct statement of the
+function that builds it, is recorded as plain (PLAIN_ROWS). A new runtime value
+fails the case until it is escaped or recorded, a record no census row uses
+fails it, and so does a markup property, or the use-markup switch itself,
+written in a form the census does not read. Each escaped value is also fired through the window's own
 method with a text holding both characters, and what the widget shows is read
 back through Pango.
 """
 
 import ast
+import collections
 import re
 import types
 from pathlib import Path
@@ -53,6 +59,9 @@ MARKUP = {
     "PreferencesGroup": {"title", "description"},
     "Toast": {"title"},
 }
+#: Shown as written unless set_use_markup(True) is called on the widget (measured on libadwaita 1.8.4: each kind
+#: built with 'a & <b' and with '<b>x</b>' and every label read back; the widget's own use-markup reads False).
+PLAIN = {"Banner": {"title"}, "ComboRow": {"title", "subtitle"}}
 SETTERS = {"set_title": "title", "set_subtitle": "subtitle",
            "set_description": "description", "set_markup": "markup"}
 ESCAPES = {"markup_escape_text"}
@@ -105,6 +114,11 @@ RECORDED = {
         "the remediation options' literal action names (enumerate.py _non_posix_remediation)",
 }
 
+#: (file, function, widget, property, the value's source, its first 80 characters) -> why the row shows it as
+#: written: its widget is set plain by set_use_markup(False), a direct statement of the function that builds the row.
+#: The package sets no widget plain today.
+PLAIN_ROWS = {}
+
 
 def _ctor_kind(call):
     f = call.func
@@ -148,31 +162,75 @@ def _calls(module):
     return found
 
 
+def _bound_names(node):
+    """The names a node binds: assignment, loop, with and walrus targets."""
+    targets = []
+    if isinstance(node, ast.Assign):
+        targets = node.targets
+    elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.For, ast.AsyncFor, ast.NamedExpr)):
+        targets = [node.target]
+    elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+        targets = [node.optional_vars]
+    return [ast.unparse(target) for target in targets]
+
+
+def _plain_setter_calls(module):
+    """The setter calls on a widget set plain by set_use_markup(False), when that call is a direct statement of the
+    function's body and the function binds the widget's name at most once (nested functions are not followed)."""
+    found = set()
+    for func in [n for n in ast.walk(module) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+        inner, stack = [], list(ast.iter_child_nodes(func))
+        while stack:
+            node = stack.pop()
+            inner.append(node)
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                stack.extend(ast.iter_child_nodes(node))
+        bound = collections.Counter(name for node in inner for name in _bound_names(node))
+        for stmt in func.body:
+            call = stmt.value if isinstance(stmt, ast.Expr) else None
+            if not (isinstance(call, ast.Call) and getattr(call.func, "attr", None) == "set_use_markup" and call.args
+                    and isinstance(call.args[0], ast.Constant) and call.args[0].value is False):
+                continue
+            receiver = ast.unparse(call.func.value)
+            if bound[receiver] <= 1:
+                found |= {id(n) for n in inner if isinstance(n, ast.Call) and getattr(n.func, "attr", None) in SETTERS
+                          and n.func.attr != "set_markup" and ast.unparse(n.func.value) == receiver}
+    return found
+
+
 def census():
-    """Every value the chronicle package gives a markup-parsed property:
-    (file, line, function, widget, property, form, source)."""
+    """Every value the chronicle package gives a markup-parsed property, and every value it gives a property that
+    shows its text as written by its widget's use-markup: (file, line, function, widget, property, form, source)."""
     rows = []
     for path in sorted(CHRONICLE.rglob("*.py")):
         rel = str(path.relative_to(ROOT))
         module = ast.parse(path.read_text(encoding="utf-8"))
-        kinds = {}
-        markup_labels = set()
+        kinds = collections.defaultdict(set)  # every kind the module builds under a name
+        markup_on = set()
         for node in ast.walk(module):
             if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and _ctor_kind(node.value):
                 for target in node.targets:
-                    kinds[ast.unparse(target)] = _ctor_kind(node.value)
-            if (isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "set_use_markup"
-                    and node.args and isinstance(node.args[0], ast.Constant) and node.args[0].value is True):
-                markup_labels.add(ast.unparse(node.func.value))
+                    kinds[ast.unparse(target)].add(_ctor_kind(node.value))
+            if (isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "set_use_markup" and node.args
+                    and not (isinstance(node.args[0], ast.Constant) and node.args[0].value is False)):
+                markup_on.add(ast.unparse(node.func.value))
+        plain_calls = _plain_setter_calls(module)
         for owner, node in _calls(module):
             kind = _ctor_kind(node)
             if kind:
                 props = set(MARKUP.get(kind, ()))
-                if kind == "Label" and any(k.arg == "use_markup" for k in node.keywords):
+                plain = set(PLAIN.get(kind, ()))
+                use = [k.value for k in node.keywords if k.arg == "use_markup"]
+                if kind == "Label" and use:
                     props.add("label")
+                if plain and use and not (isinstance(use[0], ast.Constant) and use[0].value is False):
+                    props |= plain
                 for kw in node.keywords:
                     if kw.arg in props:
                         rows.append((rel, node.lineno, owner, kind, kw.arg, _form(kw.value), ast.unparse(kw.value)))
+                    elif kw.arg in plain:
+                        rows.append((rel, node.lineno, owner, kind, kw.arg, f"plain ({kind} default)",
+                                     ast.unparse(kw.value)))
                 if kind == "Toast" and node.args:
                     rows.append((rel, node.lineno, owner, kind, "title", _form(node.args[0]),
                                  ast.unparse(node.args[0])))
@@ -180,15 +238,27 @@ def census():
             f = node.func
             if isinstance(f, ast.Attribute) and node.args:
                 receiver = ast.unparse(f.value)
-                if f.attr == "set_label" and receiver in markup_labels:
+                if f.attr == "set_label" and receiver in markup_on:
                     rows.append((rel, node.lineno, owner, f"Label ({receiver})", "label",
                                  _form(node.args[0]), ast.unparse(node.args[0])))
                 elif f.attr in SETTERS:
-                    kind = kinds.get(receiver, "?")
+                    # a name the module builds as more than one kind: the property parses where any of them parses it
+                    built = kinds.get(receiver, set())
+                    kind = "/".join(sorted(built)) or "?"
                     prop = SETTERS[f.attr]
-                    if kind == "?" or prop in MARKUP.get(kind, ()) or f.attr == "set_markup":
-                        rows.append((rel, node.lineno, owner, f"{kind} ({receiver})", prop,
-                                     _form(node.args[0]), ast.unparse(node.args[0])))
+                    widget = f"{kind} ({receiver})"
+                    parses = (not built or f.attr == "set_markup" or any(prop in MARKUP.get(k, ()) for k in built)
+                              or (receiver in markup_on and any(prop in PLAIN.get(k, ()) for k in built)))
+                    if (f.attr != "set_markup" and built and receiver not in markup_on
+                            and all(prop in PLAIN.get(k, ()) for k in built)):
+                        form = f"plain ({kind} default)"
+                    elif id(node) in plain_calls:
+                        form = "plain (set_use_markup(False))"
+                    elif parses:
+                        form = _form(node.args[0])
+                    else:
+                        continue
+                    rows.append((rel, node.lineno, owner, widget, prop, form, ast.unparse(node.args[0])))
     return rows
 
 
@@ -235,8 +305,19 @@ def test_the_recorded_sources_hold_neither_character():
     assert holding == [], f"a recorded source holds '&' or '<': {holding}"
 
 
+def test_every_plain_row_is_recorded_and_every_plain_record_is_read():
+    rows = census()
+    plain = {_key(r) for r in rows if r[5] == "plain (set_use_markup(False))"}
+    assert plain == set(PLAIN_ROWS), (
+        f"rows set plain that are not recorded: {sorted(plain - set(PLAIN_ROWS))}; "
+        f"records no plain row uses: {sorted(set(PLAIN_ROWS) - plain)}")
+    site = (GUI, "_render_banner", "Banner (self._banner)", "title", "plain (Banner default)")
+    assert site in {(r[0], r[2], r[3], r[4], r[5]) for r in rows}, f"the census no longer reads {site}"
+
+
 def test_no_markup_property_is_written_in_a_form_the_census_does_not_read():
-    props = "|".join(sorted({p for v in MARKUP.values() for p in v} | {"label", "markup"}))
+    props = "|".join(sorted({p for v in (*MARKUP.values(), *PLAIN.values()) for p in v}
+                            | {"label", "markup", "use_markup", "use-markup"}))
     forms = re.compile(rf"\.props\.({props})\s*=|\.set_property\(\s*['\"]({props})['\"]"
                        rf"|\.bind_property\([^)]*['\"]({props})['\"]|Gtk\.Builder")
     found = [f"{p.relative_to(ROOT)}:{n}" for p in sorted(CHRONICLE.rglob("*.py"))
