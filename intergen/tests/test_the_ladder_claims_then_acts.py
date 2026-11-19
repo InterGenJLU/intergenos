@@ -477,8 +477,9 @@ PHRASINGS = (
     ("how much free space is on the disk", "keyword", "keyword", ["direct_answer", "keyword"], ""),
     ("sudo pkm install steam", "keyword", "typed_package_command", ["direct_answer", "typed_package_command"], ""),
     ("open the application calculator", "keyword", "follow_up_action",
-     ["direct_answer", "direct_answer", "follow_up_action"], "what is the capital of peru"),
-    ("install it", "keyword", "follow_up_action", ["direct_answer", "direct_answer", "follow_up_action"], "hello there"),
+     ["direct_answer", "file_lifecycle", "direct_answer", "follow_up_action"], "what is the capital of peru"),
+    ("install it", "keyword", "follow_up_action",
+     ["direct_answer", "file_lifecycle", "direct_answer", "follow_up_action"], "hello there"),
     ("what is my ip", "ip_answer", "ip", ["direct_answer", "ip"], ""),
     ("what's my ip on that server?", "ip_answer", "ip", ["direct_answer", "ip"], ""),
     ("how do i take a screenshot", "explain", "explain", ["direct_answer", "explain"], ""),
@@ -490,7 +491,7 @@ PHRASINGS = (
     ("can you restart the bluetooth service?", "capability_question", "capability_question",
      ["capability_question"], ""),
     ("what time is it and how much memory do i have", "decomposed", "decomposed", ["decomposed"], ""),
-    ("who wrote hamlet and what year was linux created", "llm_freeform", "llm_freeform", [], ""),
+    ("who wrote hamlet and what year was linux created", "llm_freeform", "llm_freeform", ["file_lifecycle"], ""),
 )
 
 
@@ -5189,6 +5190,262 @@ def test_the_state_question_guard_entry_stands_where_its_step_stood_and_the_old_
     steps = router_mod.LADDER_STEPS
     at = steps.index("_claim_state_question_guard")
     assert steps[at - 1:at + 2] == (
-        "_claim_destructive_decline", "_claim_state_question_guard", "_ladder_file_lifecycle")
+        "_claim_destructive_decline", "_claim_state_question_guard", "_claim_file_lifecycle")
     assert not hasattr(ConversationRouter, "_ladder_state_question_guard")
     assert router_mod.LADDER_ACTS.count("state_question_run") == 1
+
+
+# ---------------------------------------------------------------------------------------- the file_lifecycle entry
+
+FILE_LIFECYCLE = "file_lifecycle"
+A_CREATE_THE_CODE_REFUSES = "create a file in /etc"          # it names no new file: refused, and nothing is staged
+A_REQUEST_WITH_AN_OPENING_IN_CAPITALS = "Please tell me a JOKE"
+NO_CREATE_OR_SAVE_ASK = "no create-or-save ask it can resolve"
+FILE_DECLINED = ("path_stage", (FILE_LIFECYCLE, "declined"), None)
+THE_FILE_ACT_ANSWERS = [("span", ("file_lifecycle_offer", True)), ("path_stage", (FILE_LIFECYCLE, "matched"))]
+THE_HELPER_ITSELF = object()                                 # no stand-in: the helper itself answers
+
+
+def _the_file_lifecycle_spied(h, monkeypatch, written: list, handed: list, returned: list, asked: list,
+                              answer=THE_HELPER_ITSELF, clocks=None) -> None:
+    """The create-or-save helper as the entry's act calls it: onto `handed` where it is entered (how many writes
+    stood, the request, the clock) and onto `returned` where it returns (how many writes stood). With `answer`, a
+    stand-in that returns it. Each ask of the detector goes onto `asked`: (how many writes stood, the request, the
+    prior draft). The turn's record and every attribute set on a span go onto `written`. With `clocks`, the start
+    each note of the stage is written with goes onto it: (the note's word, the start)."""
+    router = h.router
+    real, real_record, real_detector = (
+        router._try_file_lifecycle, router._record, router_mod.detect_file_lifecycle_intent)
+
+    def helper(text, t0):
+        handed.append((len(written), text, t0))
+        result = real(text, t0) if answer is THE_HELPER_ITSELF else answer
+        returned.append(len(written))
+        return result
+
+    def detector(text, *more, **named):
+        asked.append((len(written), text, named.get("prior_draft")))
+        return real_detector(text, *more, **named)
+
+    if clocks is not None:
+        real_stage = router._stage
+
+        def stage(name, word, since, *more, **fields):
+            if name == FILE_LIFECYCLE:
+                clocks.append((word, since))
+            return real_stage(name, word, since, *more, **fields)
+
+        monkeypatch.setattr(router, "_stage", stage)
+    monkeypatch.setattr(router, "_try_file_lifecycle", helper)
+    monkeypatch.setattr(router_mod, "detect_file_lifecycle_intent", detector)
+    monkeypatch.setattr(router, "_record", lambda result, t0, source: (
+        written.append(("record", (source,))), real_record(result, t0, source))[1])
+    for kind in (trace_mod.Span, trace_mod._NoopSpan):
+        monkeypatch.setattr(kind, "set_attribute", lambda self, name, value, _real=kind.set_attribute: (
+            written.append(("span", (name, value))), _real(self, name, value))[1])
+
+
+def _the_file_lifecycle_claim(claims: list) -> int:
+    """The entry's one claim, held to its shape: conditional, the code's answer, no tool and no gate, the one act.
+    Asked twice it says the same and writes nothing. How many writes stood before it."""
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written, "the entry wrote while it claimed"
+    assert claim == Claim(FILE_LIFECYCLE, "conditional", answerer="code",
+                          act=("file_lifecycle_attempt", claim.act[1])), claim
+    assert _timeless(again) == _timeless(claim)
+    return stood
+
+
+def _the_file_lifecycle_note(notes: list) -> tuple:
+    (word, fields), = [(note[1], note[2]) for note in notes if note[0] == FILE_LIFECYCLE]
+    return word, fields
+
+
+@pytest.mark.parametrize("text", [NO_RULES_REQUEST, HELD_WHOLE],
+                         ids=["a request no rule reads", "a compound held whole for the model"])
+def test_a_request_that_is_no_create_or_save_ask_is_claimed_by_the_file_lifecycle_entry_and_its_act_notes_it_declined(
+        h, monkeypatch, text):
+    """Every turn that reaches the entry is claimed, and the claim asks nothing. Its act hands the request and the
+    turn's clock to the helper, which asks the detector once; the helper answers nothing, so the act notes the stage
+    declined from the start the claim took, marks no span, and the ladder resumes."""
+    written, claims, after, handed, returned, asked, notes, clocks = [], [], [], [], [], [], [], []
+    _said_before(h)
+    calls = len(h.calls)
+    _the_walk_at(h, monkeypatch, "_claim_file_lifecycle", written, claims, after)
+    _the_file_lifecycle_spied(h, monkeypatch, written, handed, returned, asked, clocks=clocks)
+    _path_notes(monkeypatch, notes)
+    h.router.route(text, decide_only=True)
+    stood = _the_file_lifecycle_claim(claims)
+    assert clocks == [("declined", claims[0][0].act[1])], clocks
+    reached, _turn_notes, turn = after[0]
+    (at_the_act, given, clock), = handed
+    assert (written[stood:at_the_act], given, clock) == ([], turn.user_input, turn.t0), handed
+    assert asked == [(at_the_act, turn.user_input, None)], asked     # the detector: once, under the act
+    assert h.calls[calls:] == [], h.calls[calls:]
+    ending = [w for w in written[returned[0]:reached] if w[:2] != LADDER_ENTRY]
+    assert ending == [FILE_DECLINED], ending                         # the act's own write, and nothing else
+    word, fields = _the_file_lifecycle_note(notes)
+    assert (word, fields[:-1], fields[-1][0]) == ("declined", [("reason", NO_CREATE_OR_SAVE_ASK)], "dur_ms"), fields
+    assert 0 <= fields[-1][1] < 60_000, fields                       # measured from the clock, where the entry claimed
+
+
+def test_the_file_lifecycle_act_hands_the_helper_the_text_as_the_turn_holds_it_and_the_clock_of_the_turn(
+        h, monkeypatch):
+    """The helper, and the detector under it, are given the text as the turn holds it below the opening readings:
+    not the lowered text, and not the text as it was typed."""
+    written, claims, after, handed, returned, asked = [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_file_lifecycle", written, claims, after)
+    _the_file_lifecycle_spied(h, monkeypatch, written, handed, returned, asked)
+    h.router.route(A_REQUEST_WITH_AN_OPENING_IN_CAPITALS, decide_only=True)
+    _the_file_lifecycle_claim(claims)
+    _reached, _turn_notes, turn = after[0]
+    (_at_the_act, given, clock), = handed
+    assert (given, clock) == (turn.user_input, turn.t0), handed
+    assert given not in (turn.lower_input, turn.original_input), "the wording does not tell the three texts apart"
+    assert [text for _n, text, _prior in asked] == [given], asked
+
+
+def test_a_create_that_names_no_new_file_is_refused_in_code_under_the_file_lifecycle_act_and_nothing_is_staged(
+        h, monkeypatch):
+    """A refusal by the helper itself: it answers in the code's own words, records the turn and stages nothing. The
+    act's own writes follow the helper's return, in the step's order: the span's mark, then the stage's matched
+    note. The answer is the turn's and the walk goes no further."""
+    router = h.router
+    written, claims, after, handed, returned, asked, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    calls = len(h.calls)
+    _the_walk_at(h, monkeypatch, "_claim_file_lifecycle", written, claims, after)
+    _the_file_lifecycle_spied(h, monkeypatch, written, handed, returned, asked)
+    _path_notes(monkeypatch, notes)
+    result = router.route(A_CREATE_THE_CODE_REFUSES, decide_only=True)
+    stood = _the_file_lifecycle_claim(claims)
+    assert after == [] and len(asked) == 1, "the walk went on, or the detector was not asked once"
+    (at_the_act, given, _clock), = handed
+    assert (written[stood:at_the_act], given) == ([], A_CREATE_THE_CODE_REFUSES), handed
+    assert (result.handled, result.source) == (True, "file_lifecycle_refusal"), result
+    assert router._conv.pending_action_offer is None and h.calls[calls:] == [], "an offer was staged, or a call made"
+    within = [w[:2] for w in written[at_the_act:returned[0]]]
+    assert within.index(("emit", ("decision", "file_lifecycle_refusal"))) < within.index(
+        ("record", ("file_lifecycle_refusal",))), within
+    ending = [w[:2] for w in written[returned[0]:] if w[:2] != LADDER_ENTRY]
+    assert ending[:2] == THE_FILE_ACT_ANSWERS, ending
+    word, fields = _the_file_lifecycle_note(notes)
+    assert word == "matched" and [name for name, _value in fields] == ["dur_ms", "source", "linkage"], fields
+
+
+@pytest.mark.parametrize("decide_only", [True, False], ids=["a caller that streams", "a caller that does not"])
+def test_a_create_ask_is_answered_under_the_file_lifecycle_act_with_a_staged_offer_and_nothing_is_dispatched(
+        h, monkeypatch, tmp_path, decide_only):
+    """An offer by the helper itself: it stages the one create, answers with the offer's line and records the turn.
+    Nothing is dispatched and nothing is created: the create runs only where a later turn accepts the offer. The
+    act's own writes follow the helper's return: the span's mark, then the stage's matched note."""
+    router = h.router
+    text = f"create a file called notes.txt in {tmp_path}"
+    written, claims, after, handed, returned, asked, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    calls = len(h.calls)
+    _the_walk_at(h, monkeypatch, "_claim_file_lifecycle", written, claims, after)
+    _the_file_lifecycle_spied(h, monkeypatch, written, handed, returned, asked)
+    _path_notes(monkeypatch, notes)
+    result = router.route(text, decide_only=decide_only)
+    stood = _the_file_lifecycle_claim(claims)
+    assert after == [] and len(asked) == 1, "the walk went on, or the detector was not asked once"
+    (at_the_act, given, _clock), = handed
+    assert (written[stood:at_the_act], given) == ([], text), handed
+    assert (result.handled, result.source) == (True, "file_lifecycle_offer"), result
+    offer = router._conv.pending_action_offer
+    assert offer is not None and (offer[1], offer[2]) == ("write_file", text), offer
+    assert h.calls[calls:] == [] and not (tmp_path / "notes.txt").exists(), "the create was dispatched"
+    within = [w[:2] for w in written[at_the_act:returned[0]]]
+    assert (within.index(("emit", ("decision", "offer_stage")))
+            < within.index(("emit", ("decision", "file_lifecycle_offer")))
+            < within.index(("record", ("file_lifecycle_offer",)))), within
+    ending = [w[:2] for w in written[returned[0]:] if w[:2] != LADDER_ENTRY]
+    assert ending[:2] == THE_FILE_ACT_ANSWERS, ending
+    word, fields = _the_file_lifecycle_note(notes)
+    assert word == "matched" and [name for name, _value in fields] == ["dur_ms", "source", "linkage"], fields
+    _said_before(h)                                                  # no offer is left live for a later case
+    assert router._conv.pending_action_offer is None
+
+
+def test_a_create_asked_of_another_place_is_answered_in_code_under_the_file_lifecycle_act_and_nothing_is_staged(
+        h, monkeypatch, tmp_path):
+    """A create asked of another machine: the helper answers in code about the other place, under the entry's name,
+    and stages nothing. On this path the helper writes no record of the turn, and the act writes none: the case
+    holds the path as the step left it. The act's own writes follow: the span's mark, the stage's matched note."""
+    router = h.router
+    text = f"on web1, create a file called notes.txt in {tmp_path}"
+    written, claims, after, handed, returned, asked, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    calls = len(h.calls)
+    _the_walk_at(h, monkeypatch, "_claim_file_lifecycle", written, claims, after)
+    _the_file_lifecycle_spied(h, monkeypatch, written, handed, returned, asked)
+    _path_notes(monkeypatch, notes)
+    result = router.route(text, decide_only=True)
+    stood = _the_file_lifecycle_claim(claims)
+    assert after == [] and len(asked) == 1, "the walk went on, or the detector was not asked once"
+    (at_the_act, given, _clock), = handed
+    assert (written[stood:at_the_act], given) == ([], text), handed
+    assert (result.handled, result.source) == (True, FILE_LIFECYCLE), result
+    assert router._conv.pending_action_offer is None and h.calls[calls:] == [], "an offer was staged, or a call made"
+    within = [w[:2] for w in written[at_the_act:returned[0]]]
+    assert ("emit", ("decision", "another_place")) in within, within
+    assert [w for w in written[stood:] if w[0] == "record"] == [], "a record of the turn on the other-place path"
+    ending = [w[:2] for w in written[returned[0]:] if w[:2] != LADDER_ENTRY]
+    assert ending[:2] == THE_FILE_ACT_ANSWERS, ending
+    word, _fields = _the_file_lifecycle_note(notes)
+    assert word == "matched"
+
+
+def test_where_the_helper_answers_the_file_lifecycle_act_marks_the_span_notes_the_stage_and_records_nothing_itself(
+        h, monkeypatch):
+    """Constructed: the helper is made to return an answer for a request it would not answer. The act decides by
+    the helper's answer alone and asks the detector nothing itself. Its own writes follow the helper's return, in
+    the step's order: the span's mark, then the stage's matched note with what the answer carries. The turn's
+    record is the helper's to write, not the act's. The answer is the turn's and the walk goes no further."""
+    router = h.router
+    written, claims, after, handed, returned, asked, notes, clocks = [], [], [], [], [], [], [], []
+    answer = RouteResult(text="a stand-in answer", source="file_lifecycle_offer", handled=True)
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_file_lifecycle", written, claims, after)
+    _the_file_lifecycle_spied(h, monkeypatch, written, handed, returned, asked, answer=answer, clocks=clocks)
+    _path_notes(monkeypatch, notes)
+    result = router.route(NO_RULES_REQUEST, decide_only=True)
+    stood = _the_file_lifecycle_claim(claims)
+    assert clocks == [("matched", claims[0][0].act[1])], clocks        # the start the claim took
+    assert (result.text, result.source, result.handled) == ("a stand-in answer", "file_lifecycle_offer", True), result
+    assert after == [] and len(handed) == 1 and asked == [], (after, handed, asked)
+    ending = [w[:2] for w in written[returned[0]:] if w[:2] != LADDER_ENTRY]
+    assert ending[:2] == THE_FILE_ACT_ANSWERS, ending
+    assert [w for w in written[stood:] if w[0] == "record"] == [], "the act recorded the turn itself"
+    word, fields = _the_file_lifecycle_note(notes)
+    assert word == "matched" and fields[1:] == [("source", "file_lifecycle_offer"), ("linkage", None)], fields
+
+
+def test_where_the_helper_answers_nothing_the_file_lifecycle_act_notes_the_stage_declined_and_the_ladder_resumes(
+        h, monkeypatch):
+    """Constructed: the helper is made to answer nothing for a create it would refuse in code. The act decides by
+    the helper's answer alone: it notes the stage declined, marks no span, and the ladder resumes."""
+    router = h.router
+    written, claims, after, handed, returned, asked, notes = [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_file_lifecycle", written, claims, after)
+    _the_file_lifecycle_spied(h, monkeypatch, written, handed, returned, asked, answer=None)
+    _path_notes(monkeypatch, notes)
+    router.route(A_CREATE_THE_CODE_REFUSES, decide_only=True)
+    _the_file_lifecycle_claim(claims)
+    assert len(handed) == 1 and len(after) == 1 and asked == [], (handed, after, asked)
+    ending = [w for w in written[returned[0]:after[0][0]] if w[:2] != LADDER_ENTRY]
+    assert ending == [FILE_DECLINED], ending
+    word, fields = _the_file_lifecycle_note(notes)
+    assert (word, fields[:-1]) == ("declined", [("reason", NO_CREATE_OR_SAVE_ASK)]), fields
+
+
+def test_the_file_lifecycle_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
+    steps = router_mod.LADDER_STEPS
+    at = steps.index("_claim_file_lifecycle")
+    assert steps[at - 1:at + 2] == (
+        "_claim_state_question_guard", "_claim_file_lifecycle", "_ladder_llm_tools")
+    assert not hasattr(ConversationRouter, "_ladder_file_lifecycle")
+    assert router_mod.LADDER_ACTS.count("file_lifecycle_attempt") == 1

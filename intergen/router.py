@@ -5347,7 +5347,7 @@ LADDER_STEPS = (
     "_claim_state_cache", "_claim_identity", "_claim_memory",
     "_claim_system_noun_teach", "_claim_keyword", "_claim_semantic",
     "_claim_system_map", "_claim_destructive_decline",
-    "_claim_state_question_guard", "_ladder_file_lifecycle",
+    "_claim_state_question_guard", "_claim_file_lifecycle",
     "_ladder_llm_tools", "_ladder_llm_freeform",
 )
 
@@ -5364,7 +5364,7 @@ LADDER_ACTS = (
     "ip_answer", "memory_operation", "how_to_answer", "model_explanation",
     "assistant_template_answer", "clause_re_entry", "keyword_route",
     "semantic_route", "system_map_answer", "destructive_decline_answer",
-    "state_question_run",
+    "state_question_run", "file_lifecycle_attempt",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -8594,9 +8594,21 @@ class ConversationRouter(RouterInterface):
                                "read-only command"))
         return None
 
-    def _ladder_file_lifecycle(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's file_lifecycle stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_file_lifecycle(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's file_lifecycle entry: a request to create or save a
+        file or a folder that the entries above left unanswered. The entry
+        has no reading of its own to decline by: whether the request is such
+        an ask is the detector's to say (detect_file_lifecycle_intent), which
+        reads this machine's filesystem and the conversation's last reply,
+        and it is asked once, where the answer is made
+        (_try_file_lifecycle). So every turn that reaches the entry is
+        claimed, and the claim is conditional: its act may answer nothing,
+        and the ladder then resumes at the next entry. The answer is the
+        code's own (the line of a staged offer, a refusal, or a reply about
+        another place). No tool is named and no gate: nothing is dispatched
+        in this turn, and a staged create runs only where a later turn
+        accepts the offer, at the offer's own entry and past its gates. The
+        claim reads nothing of the request and writes nothing."""
         # M8-4 SCRIPT/FILE LIFECYCLE: a deterministic create/save ask stages a
         # gated write_file / mkdir OFFER rather than falling to the model, where a
         # narrated "I've saved the file" fabrication rode (the fabrication_action
@@ -8606,12 +8618,27 @@ class ConversationRouter(RouterInterface):
         # impossible. Declines (returns None) on anything it can't resolve, so the
         # ask falls through to the model (M8-1 native tool-call, itself gated).
         _s = time.monotonic()
+        return Claim("file_lifecycle", "conditional", answerer="code",
+                     act=("file_lifecycle_attempt", _s))
+
+    def _act_file_lifecycle_attempt(self, turn: "_LadderTurn", claim: "Claim"
+                                    ) -> "RouteResult | None":
+        """The file_lifecycle entry's act: the request is handed to the
+        create-or-save helper (_try_file_lifecycle), which asks the detector
+        once and, for an ask it resolves, stages the offer and answers with
+        its line, refuses in the code's own words, or answers in code about
+        another place. Where it answers, the answer is the turn's: the span
+        is marked and the stage is noted matched (the helper has appended
+        the history and recorded the turn where it records one). Where it
+        answers nothing the stage is noted declined and nothing is answered:
+        the ladder resumes at the next entry."""
+        _kind, since = claim.act
         file_offer = self._try_file_lifecycle(turn.user_input, turn.t0)
         if file_offer is not None:
             turn.span.set_attribute("file_lifecycle_offer", True)
-            self._stage("file_lifecycle", "matched", _s, file_offer)
+            self._stage("file_lifecycle", "matched", since, file_offer)
             return file_offer
-        self._stage("file_lifecycle", "declined", _s,
+        self._stage("file_lifecycle", "declined", since,
                     reason="no create-or-save ask it can resolve")
         return None
 
