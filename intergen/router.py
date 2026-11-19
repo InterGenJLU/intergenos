@@ -17665,7 +17665,8 @@ class ConversationRouter(RouterInterface):
         local = getattr(self, "_turn_typed", None)
         return (getattr(local, "withheld", None) or ()) if local is not None else ()
 
-    def _answer_ip_query(self, user_input: str, t0: float) -> RouteResult:
+    def _answer_ip_query(self, user_input: str, t0: float, *,
+                         record: bool = True) -> RouteResult:
         """Answer "what's my IP" — internal + external IPv4 AUTO, IPv6 OFFERED.
 
         decided privacy split: the IPv4 answer auto-fires (the
@@ -17673,7 +17674,11 @@ class ConversationRouter(RouterInterface):
         IPv6 is gated behind an explicit offer because a global v6 (SLAAC/EUI-64) can
         pin a device. Composed in CODE — the external value is third-party display-
         only data, never re-executed. Graceful fail: a missing/timed-out external
-        lookup still returns the internal answer, never a hang or opaque error."""
+        lookup still returns the internal answer, never a hang or opaque error.
+
+        ``record``: the turn's record is written here unless the caller writes
+        it (record=False): a clause of a compound, a re-entry and a re-route
+        are recorded by the stage that routed them, once for the turn."""
         from intergen.intents import _place_phrase, _is_local_interface
         place = _place_phrase(user_input)
         # The interface the question names, wherever it stands in its phrase
@@ -17698,7 +17703,8 @@ class ConversationRouter(RouterInterface):
                     f"No IPv4 address was reported for {interface}.")
             result = RouteResult(text=text, source="ip_answer", handled=True,
                                  answer_linkage=AnswerLinkage(kind="code", renderer="ip_handler"))
-            self._record(result, t0, "ip_answer")
+            if record:
+                self._record(result, t0, "ip_answer")
             return result
         internal = _parse_internal_ip(output, v6=False)
         external = _valid_external_ip(_strip_dig_txt(self._run_fixed_command(
@@ -17735,7 +17741,8 @@ class ConversationRouter(RouterInterface):
                         "yes and I will look it up.")
             result = RouteResult(text=text, source="ip_answer", handled=True,
                                  answer_linkage=AnswerLinkage(kind="code", renderer="ip_handler"))
-            self._record(result, t0, "ip_answer")
+            if record:
+                self._record(result, t0, "ip_answer")
             return result
         self._stage_single_offer(ipv6=user_input)
         result = RouteResult(
@@ -17744,7 +17751,8 @@ class ConversationRouter(RouterInterface):
             # Composed in CODE (the docstring's own words) from the fixed
             # ifconfig/dig probes; the external value is display-only data.
             answer_linkage=AnswerLinkage(kind="code", renderer="ip_handler"))
-        self._record(result, t0, "ip_answer")
+        if record:
+            self._record(result, t0, "ip_answer")
         return result
 
     def _answer_ip_elsewhere(self, user_input: str, place: str, t0: float
@@ -18828,7 +18836,10 @@ class ConversationRouter(RouterInterface):
             _note("llm_freeform", "won", explain_prior=True)
             return answer
         if _is_ip_query(user_input):
-            result = self._answer_ip_query(user_input, time.monotonic())
+            # The stage that routed this text records the turn, once: the
+            # compound's owner, the re-entry, the re-route.
+            result = self._answer_ip_query(user_input, time.monotonic(),
+                                           record=False)
             _note("ip", "won")
             return result
         reading = self._try_system_reading(user_input, time.monotonic(), record=False)
