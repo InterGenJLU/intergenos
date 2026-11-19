@@ -56,7 +56,7 @@ Packages are built from source in an isolated build VM, apart from the binary in
 
 - **Zero-PyPI Methodology**: To protect the supply chain during active attack windows targeting Python packages, InterGenOS sources critical dependencies from verified GitHub release tags rather than relying on PyPI. For an example of this pattern, see the maturin package definition (`packages/core/maturin/`).
 - **Reproducible Vendor Pipelines**: Rust and Go packages use a reproducible cargo-vendor (or equivalent) pipeline. Dependencies are fetched, verified, and packaged offline, so upstream ecosystem volatility cannot break the build or inject compromised code during a compile step.
-- **Software Bill of Materials (SBOM)**: Each release publishes a deterministic SPDX 2.3 JSON SBOM for the ISO's exact package set. The source tree also contains a separate SBOM for the prospective InterGenOS shim-review build; that document does not describe the Fedora-signed shim binary the current release packages.
+- **Software Bill of Materials (SBOM)**: Each release publishes a deterministic SPDX 2.3 JSON SBOM for the ISO's exact package set. The source tree also contains a separate SBOM for the prospective InterGenOS shim-review build; that document does not describe Fedora's Microsoft-signed shim binary the current release packages.
 
 ## 5. What We Don't Do
 

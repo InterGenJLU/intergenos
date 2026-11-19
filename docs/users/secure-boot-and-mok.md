@@ -8,7 +8,7 @@ It is written for users who want to understand the boot-chain security model: wh
 
 - InterGenOS ships a Microsoft-signed shim and signs the installed GRUB and UKIs it creates. Forge also signs the bare kernel images present during installation; later kernel upgrades MOK-sign the UKI, not the new bare vmlinuz. Being precise about what that *buys* you matters more than a reassuring headline, so this page is exact about what is **signed** versus what is **enforced**.
 - **On the current target hardware, UEFI Secure Boot is left disabled by default, and no Machine Owner Key (MOK) is enrolled.** The signatures are present and verifiable, but firmware does not enforce them on a default install today. Secure Boot is *opportunistic*: the chain is ready for hardware where you choose to turn it on.
-- The boot chain is: Microsoft CA → Fedora-signed shim → InterGenOS GRUB → InterGenOS kernel (or Unified Kernel Image).
+- The boot chain is: Microsoft CA → Fedora's Microsoft-signed shim → InterGenOS GRUB → InterGenOS kernel (or Unified Kernel Image).
 - With Secure Boot enabled, the verified path accepts only images trusted through shim and the enrolled MOK. With Secure Boot disabled, firmware does not reject an unsigned kernel selected manually.
 - The **release signing key never leaves our hardware**. We sign the live ISO and the install-mode images on our offline workstation; that key never touches your machine.
 - When you install InterGenOS to disk, the Forge installer generates a per-machine **Machine Owner Key (MOK)** that lives only on your machine.
@@ -37,7 +37,7 @@ What it does **not** give you on a default install is a hardware-rooted guarante
         │
         │  trusts Microsoft 3rd-party CA   (only checked when Secure Boot is ON)
         ▼
-   Fedora-signed shim                  (we piggyback Fedora's shim
+   Fedora's Microsoft-signed shim      (we piggyback Fedora's shim
         │                               for v1.0; our own MS-signed
         │  trusts InterGenOS vendor     shim is in preparation, not
         │  cert (loaded as MOK)         yet submitted for review)
