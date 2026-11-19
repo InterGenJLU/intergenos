@@ -134,9 +134,19 @@ class _WorktreeFixture(unittest.TestCase):
             "# scratch\n\n<!-- ANCHOR: public-master HEAD deadbeef -->\n")
         _git(self.private_main, "add", self.ledger_name, env=self.env)
         _git(self.private_main, "commit", "-qm", "initial", env=self.env)
+        # The anchor step pushes to the private branch's remote and checks that
+        # remote before it writes, so the private stand-in has one: a local bare
+        # repository. A dry run pushes nothing.
+        self.private_bare = self.tmp / "private-bare.git"
+        _git(self.tmp, "init", "-q", "--bare", str(self.private_bare), env=self.env)
+        _git(self.private_main, "remote", "add", "origin", str(self.private_bare),
+             env=self.env)
+        _git(self.private_main, "push", "-q", "-u", "origin", "master", env=self.env)
         self.private_wt = self.tmp / "private-worktree"
         _git(self.private_main, "worktree", "add", str(self.private_wt),
              "-b", "anchor-side", "HEAD", env=self.env)
+        _git(self.private_main, "push", "-q", "-u", "origin", "anchor-side",
+             env=self.env)
 
     @staticmethod
     def _ledger_filename() -> str:
@@ -214,6 +224,8 @@ class TheGateAcceptsAWorktree(_WorktreeFixture):
         home_private = self.home / PRIVATE_DIRNAME
         _git(self.private_main, "worktree", "add", str(home_private),
              "-b", "home-side", "HEAD", env=self.env)
+        _git(self.private_main, "push", "-q", "-u", "origin", "home-side",
+             env=self.env)
         env = dict(self.env)
         env["INTERGENOS_PUBLIC_REPO"] = str(self.public_wt)
         env.pop("INTERGENOS_PRIVATE_REPO", None)
