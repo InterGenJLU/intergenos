@@ -198,7 +198,8 @@ JetBrains Mono as the monospace font.
 
 The visual system is **line-forward**. Most symbolic assets are built
 from strokes, not fills. The logo is a stroke. Icons will be strokes.
-Cursors will be strokes.
+First-party cursors, which are design intent (the shipped default is
+Bibata-Modern-Classic), will be strokes.
 
 ### Stroke anatomy
 
@@ -658,7 +659,9 @@ What we never do:
   project's mark.
 - **No text in icons.** "T" for terminal, "A" for apps, etc. are forbidden.
 - **No mascots.** InterGenOS does not have a mascot character. The pulse
-  is the identity. That is enough.
+  is the identity. That is enough. The one approved exception is the
+  Sentinel figure in the wiki's assistant section: it stands for InterGen
+  Sentinel, a part of the assistant's code, not for the OS.
 - **No "cute."** The visual system is serious. Not cold, but serious.
   This is a power-user system for people who understand their machines.
 - **No copying.** If a proposed design resembles an existing theme, the
@@ -737,7 +740,7 @@ the compiled corpus, not the vendor set.
 
 ### Versioning
 
-The visual language is versioned. This is v1. Major changes to the
+The visual language is versioned. This is v2. Major changes to the
 palette, typography, or core primitives bump the major version. Minor
 additions (new icon categories, expanded cursor inventory) bump the
 minor version. Bug fixes to the document (clarifying existing rules)
