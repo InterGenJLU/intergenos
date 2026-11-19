@@ -166,9 +166,10 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
         # call), and written in the ladder's opening alone; the hand-over's
         # check reads the cut's note of it. Beside them the floor on a call that
         # leaves the machine reads it, and only as the argument of clause_residue
-        # or turn_clauses (whether a call is held, and where a held search's own
-        # target ends) or of offered_tool_schemas: a check that holds a call,
-        # never the text a call is built from.
+        # or turn_clauses (whether a call is held, where a held search's own
+        # target ends, and which typed clauses a follow-up's reader read whole)
+        # or of offered_tool_schemas: a check that holds a call, never the text
+        # a call is built from.
         source = inspect.getsource(router_module)
         uses, through_a_check = {}, {}
         for node in ast.walk(ast.parse(source)):
@@ -190,7 +191,8 @@ class ATypedCommandIsDispatchedAsTyped(TypedCommandCase):
         self.assertEqual(set(through_a_check),
                          {"_claim_llm_tools", "_run_staged_action", "_run_fixed_command",
                           "_execute_tool_for_intent", "_offer_the_held_call", "_try_llm_tools",
-                          "_turn_reach"})
+                          "_turn_reach", "_act_referent_gap_resolved", "_act_pro_verb_resolved",
+                          "_act_typed_command_re_entry", "_act_follow_up_re_entry"})
         self.assertEqual(uses, {"_ladder_opening": {"write"}, "_act_llm_tools_route": {"read"},
                                 "_typed_command": {"read"},
                                 "_typed_arguments": {"read"}, "_typed_search": {"read"},

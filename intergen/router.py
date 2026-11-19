@@ -3387,6 +3387,83 @@ def _clauses_made_into(text: str, clauses: "list[str]") -> "tuple[str, ...]":
                  if key and _clause_key(SemanticMatcher._normalize_input(clause)) == key)
 
 
+# THE CLAUSES A RE-ENTRY'S READER READS WHOLE. A reader that makes the turn into
+# the text a code-owned route acts on (the follow-up action, the typed pkm
+# command, the answer to the one question) hands the floor (clause_residue) the
+# typed clauses it reads every word of, and only those are carried
+# (ConversationRouter._act_on_resolved): a clause with a word the reader does
+# not read is not carried, so a restriction never rides on a call drawn from an
+# earlier turn ("do it offline", "install it without the internet").
+# The follow-up action's clause: its own lead-in words, a request or challenge
+# frame, an action verb in any form, the word that refers back (or the action
+# noun, "that install"), the courtesy.
+_FOLLOW_UP_LEAD_IN = (r"(?:so|and|but|well|ok(?:ay)?|hey|hi|also|please|just|now|"
+                      r"go\s+ahead\s+and)")
+_FOLLOW_UP_CLAUSE_RE = re.compile(
+    r"^\s*(?:" + _FOLLOW_UP_LEAD_IN + r"[\s,]+)*"
+    r"(?:(?:(?:can|could|would|will)\s+you(?:\s+please)?"
+    r"|i\s+(?:need|want|would\s+like|'d\s+like)\s+you\s+to"
+    r"|you\s+(?:need|have)\s+to"
+    r"|are\s+you\s+(?:going\s+to|gonna)"
+    r"|you\s+(?:can't|cannot|can\s+not|won't|will\s+not|didn't|did\s+not|haven't|"
+    r"have\s+not|never)"
+    r"|you(?:'re|\s+are)\s+(?:still\s+)?not"
+    r"|you\s+still\s+(?:haven't|have\s+not|didn't|did\s+not|won't|will\s+not))\s+)?"
+    r"(?:" + "|".join(sorted(_ACTION_VERB_BASE, key=len, reverse=True)) + r")\s+"
+    r"(?:(?:the|that|this)\s+)?(?:it|that|this|them|those|these|one|package|command|"
+    r"app|application|service|program|install(?:ation)?|update|upgrade|removal|uninstall)"
+    r"(?:\s+(?:for\s+me|please|now|again|already|yet|too))*\s*[?.!]*\s*$", re.IGNORECASE)
+# Beside a clause it reads, a clause of its lead-in words alone ("so, are you
+# going to install it?") and the challenge's own question ("..., why not?").
+_FOLLOW_UP_LEAD_IN_CLAUSE_RE = re.compile(
+    r"^\s*" + _FOLLOW_UP_LEAD_IN + r"(?:[\s,]+" + _FOLLOW_UP_LEAD_IN + r")*\s*[,.!]*\s*$",
+    re.IGNORECASE)
+_FOLLOW_UP_CHALLENGE_TAIL_RE = re.compile(
+    r"^\s*(?:but\s+)?(?:why(?:\s+not)?|how\s+come)\s*[?!.]*\s*$", re.IGNORECASE)
+
+
+def _follow_up_clauses_read(clauses: "list[str]") -> "tuple[str, ...]":
+    """The ``clauses`` of the turn as typed (decomposer.turn_clauses) that the
+    follow-up action's reader reads whole (_FOLLOW_UP_CLAUSE_RE), with a
+    lead-in clause and a challenge's question beside one; () when it reads none
+    whole."""
+    if not any(_FOLLOW_UP_CLAUSE_RE.match(clause) for clause in clauses):
+        return ()
+    return tuple(clause for clause in clauses
+                 if _FOLLOW_UP_CLAUSE_RE.match(clause)
+                 or _FOLLOW_UP_LEAD_IN_CLAUSE_RE.match(clause)
+                 or _FOLLOW_UP_CHALLENGE_TAIL_RE.match(clause))
+
+
+# The typed pkm command's clause: the command alone as typed, or inside
+# backticks or after run, execute or type with nothing around it but a request
+# frame, the word command, the courtesy, and a tail that restates the command's
+# own action and its one package ("... to install the steam package").
+_TYPED_COMMAND_HEAD_RE = re.compile(
+    r"^\s*(?:" + _FOLLOW_UP_LEAD_IN + r"[\s,]+)*"
+    r"(?:(?:(?:can|could|would|will)\s+you(?:\s+please)?|i\s+(?:need|want|would\s+like|"
+    r"'d\s+like)\s+you\s+to)\s+)?(?:(?:run|execute|type)\s+(?:the\s+)?)?\s*$", re.IGNORECASE)
+
+
+def _typed_command_clauses_read(clauses: "list[str]") -> "tuple[str, ...]":
+    """The ``clauses`` of the turn as typed (decomposer.turn_clauses) that the
+    typed-command reader (_typed_package_command) reads whole; () when it reads
+    none whole."""
+    read = []
+    for clause in clauses:
+        cmd = _typed_package_command(clause)
+        m = _TYPED_PKM_COMMAND_RE.search(clause)
+        if cmd is None or m is None or not _TYPED_COMMAND_HEAD_RE.match(clause[:m.start()]):
+            continue
+        parts = cmd.split()
+        tail = (r"(?:\s+to\s+" + re.escape(parts[1]) + r"\s+(?:the\s+)?" + re.escape(parts[2])
+                + r"(?:\s+package)?)?" if len(parts) == 3 else "")
+        if re.match(r"^`?(?:\s+command)?(?:\s+(?:for\s+me|please))*" + tail + r"\s*[?.!]*\s*$",
+                    clause[m.end():], re.IGNORECASE):
+            read.append(clause)
+    return tuple(read)
+
+
 class _SearchQueryAsShown(str):
     """A search query staged as the offer showed it: the offer's yes sends it
     exactly (ConversationRouter._pending_search_reply), never a query
@@ -9458,10 +9535,15 @@ class ConversationRouter(RouterInterface):
         gap = turn.pending_referent_gap
         # The re-entry's text as typed: the name the same reader reads from
         # the turn as typed (the cut applies it, _typed_arguments).
+        # The answer is the name alone, every word of it read
+        # (_bare_name), so each of its typed clauses is carried.
+        answer = turn_clauses(self._turn_typed_text or "")
+        name = _bare_name(turn.user_input)
         answered = self._act_on_resolved(
             resolved, turn.user_input, turn.t0,
             origin="referent_gap_answered", decide_only=turn.decide_only,
-            typed=_the_name_as_typed(gap[0], _bare_name) if gap else None)
+            typed=_the_name_as_typed(gap[0], _bare_name) if gap else None,
+            read=(tuple(answer) if name and _bare_name(" ".join(answer)) == name else ()))
         if answered is not None:
             self._stage("referent_gap_answer", "matched", since, answered,
                         resolved=resolved)
@@ -9536,7 +9618,8 @@ class ConversationRouter(RouterInterface):
                 turn.user_input, asks_back=self._turn_asks_back):
             done = self._act_on_resolved(
                 previous, turn.user_input, turn.t0, origin="follow_up:previous_ask",
-                decide_only=turn.decide_only, typed=previous)
+                decide_only=turn.decide_only, typed=previous,
+                read=_follow_up_clauses_read(turn_clauses(self._turn_typed_text or "")))
         if done is not None:
             self._stage("pro_verb_follow_up", "matched", since, done,
                         pattern="_PRO_VERB_AFFIRMATIVE_RE", resolved=previous)
@@ -9987,7 +10070,8 @@ class ConversationRouter(RouterInterface):
         _kind, since, typed = claim.act
         acted = self._act_on_resolved(
             typed, turn.user_input, turn.t0, origin="typed_command",
-            decide_only=turn.decide_only)
+            decide_only=turn.decide_only,
+            read=_typed_command_clauses_read(turn_clauses(self._turn_typed_text or "")))
         if acted is not None:
             self._stage("typed_package_command", "matched", since, acted,
                         command=typed)
@@ -10142,7 +10226,8 @@ class ConversationRouter(RouterInterface):
                 turn.user_input, asks_back=self._turn_asks_back):
             acted = self._act_on_resolved(
                 resolved, turn.user_input, turn.t0, origin=origin,
-                decide_only=turn.decide_only, typed=typed)
+                decide_only=turn.decide_only, typed=typed,
+                read=_follow_up_clauses_read(turn_clauses(self._turn_typed_text or "")))
         if acted is not None:
             self._stage("follow_up_action", "matched", since, acted,
                         carried_subject=carried)
@@ -15067,7 +15152,8 @@ class ConversationRouter(RouterInterface):
 
     def _act_on_resolved(self, resolved: str, user_input: str, t0: float, *,
                          origin: str, decide_only: bool = False,
-                         typed: "str | Callable[[str], str | None] | None" = None
+                         typed: "str | Callable[[str], str | None] | None" = None,
+                         read: "tuple[str, ...]" = ()
                          ) -> "RouteResult | None":
         """Re-enter the code-owned ladder with the resolved text — the same
         keyword routes, the same gate, the same screens. Returns the handled
@@ -15081,19 +15167,27 @@ class ConversationRouter(RouterInterface):
         that makes it from the turn's text as typed (_the_name_as_typed). While
         the re-entry routes, a tool that takes what the person typed reads its
         operands from it (_typed_arguments), so a call is handed over only as
-        that text holds it. None leaves the turn's text as typed the one read."""
+        that text holds it. None leaves the turn's text as typed the one read.
+
+        ``read`` is the typed clauses of the turn the re-entry's reader reads
+        whole (_follow_up_clauses_read, _typed_command_clauses_read, the one
+        question's answer): while the re-entry routes, the floor at every site
+        carries them (_reentry_clauses_read), and no other clause."""
         glass.emit("decision", "follow_up_resolved", detail={
             "user_msg": user_input, "resolved": resolved, "origin": origin})
         self._trail_note("follow_up", "resolved", origin=origin,
                          resolved=resolved)
         local = self._typed_storage()
         outer = getattr(local, "reentry", None)
+        outer_read = getattr(local, "reentry_read", ())
         local.reentry = typed
+        local.reentry_read = tuple(outer_read) + tuple(read)
         try:
             result = self._route_single(resolved, trail_scope="follow_up",
                                         decide_only=decide_only)
         finally:
             local.reentry = outer
+            local.reentry_read = outer_read
         if not result.handled or result.source == "llm_freeform":
             self._trail_note("follow_up", "rejected", origin=origin,
                              resolved=resolved, route=result.source)
@@ -15829,7 +15923,8 @@ class ConversationRouter(RouterInterface):
         # explicit search drops ("I have no idea what that is.") is read.
         call, display = self._staged_offer_call(command, tool, args)
         if call_leaves_the_machine(declared_tool(self._tools, call.name), call.arguments):
-            residue = clause_residue(self._turn_typed_text or "")
+            residue = clause_residue(self._turn_typed_text or "",
+                                     carried=self._reentry_clauses_read())
             if residue is not None:
                 self._withhold_network_call(display, residue, path="staged_action",
                                             tool=call.name)
@@ -16054,7 +16149,8 @@ class ConversationRouter(RouterInterface):
         # the hold from _network_withheld and offers it.
         if call_leaves_the_machine(declared_tool(getattr(self, "_tools", None), "run_command"),
                                    {"command": command}):
-            residue = clause_residue(self._turn_typed_text or "")
+            residue = clause_residue(self._turn_typed_text or "",
+                                     carried=self._reentry_clauses_read())
             if residue is not None:
                 self._withhold_network_call(command, residue, path="code_owned_fixed_command")
                 return None
@@ -21055,6 +21151,11 @@ class ConversationRouter(RouterInterface):
             local = self._turn_typed = threading.local()
         return local
 
+    def _reentry_clauses_read(self) -> "tuple[str, ...]":
+        """The typed clauses of this turn that the reader of the re-entry now
+        routing read whole (_act_on_resolved's ``read``); () outside one."""
+        return tuple(getattr(self._typed_storage(), "reentry_read", ()) or ())
+
     def _text_as_typed(self, text: str) -> "str | None":
         """``text``, a text this turn routes as Layer 0 made it (a compound
         clause, a reply's tail), as the person typed it: the one run of the
@@ -21607,7 +21708,10 @@ class ConversationRouter(RouterInterface):
         # the turn as typed: "install memroy" is claimed as "install memory";
         # and the typed clause Layer 0 made it from is carried with it, frame
         # and all (_clauses_made_into): "Could you install htop?" is claimed
-        # as "install htop".
+        # as "install htop". On a re-entry, the typed clauses its reader read
+        # whole are carried too (_reentry_clauses_read): "so, are you going to
+        # install it?" is claimed as "install steam", and "install it offline"
+        # is not read whole, so it is held.
         # A held call is answered as the staged dispatch answers it, offered
         # with what it would send shown, never handed down the ladder in
         # silence: its result is the refusal the caller tells (_decline_answer),
@@ -21615,7 +21719,8 @@ class ConversationRouter(RouterInterface):
         if call_leaves_the_machine(declared_tool(self._tools, tool_name), arguments):
             carried = tuple(part for part in (user_input, self._text_as_typed(user_input),
                                                *_clauses_made_into(
-                                                   user_input, turn_clauses(self._turn_typed_text or "")))
+                                                   user_input, turn_clauses(self._turn_typed_text or "")),
+                                               *self._reentry_clauses_read())
                             if part)
             residue = clause_residue(self._turn_typed_text or "", carried=carried)
             if residue is not None:
