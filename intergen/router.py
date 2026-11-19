@@ -5346,7 +5346,7 @@ LADDER_STEPS = (
     "_claim_explain", "_claim_ip", "_claim_decomposed",
     "_claim_state_cache", "_claim_identity", "_claim_memory",
     "_claim_system_noun_teach", "_claim_keyword", "_claim_semantic",
-    "_claim_system_map", "_ladder_destructive_decline",
+    "_claim_system_map", "_claim_destructive_decline",
     "_ladder_state_question_guard", "_ladder_file_lifecycle",
     "_ladder_llm_tools", "_ladder_llm_freeform",
 )
@@ -5363,7 +5363,7 @@ LADDER_ACTS = (
     "typed_command_re_entry", "follow_up_re_entry", "follow_up_question",
     "ip_answer", "memory_operation", "how_to_answer", "model_explanation",
     "assistant_template_answer", "clause_re_entry", "keyword_route",
-    "semantic_route", "system_map_answer",
+    "semantic_route", "system_map_answer", "destructive_decline_answer",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -8405,9 +8405,23 @@ class ConversationRouter(RouterInterface):
                     reason="the grounded synthesis did not answer")
         return None
 
-    def _ladder_destructive_decline(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's destructive_decline stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_destructive_decline(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's destructive_decline entry: a clear destructive request
+        is declined by code, before the model's tool path. Two deterministic
+        barriers read the request's own text (_destructive_barrier). Where
+        neither holds, the entry declines and the walk writes the screen's
+        clean verdict with the path-stage note. Where the execution barrier
+        holds, the claim is firm and its answerer is the decline. Where the
+        intent barrier holds, the request may be a package's removal, which is
+        the package route's: whether it is one is a question of the package
+        index, and that question is the act's and not the claim's. Asking it
+        constructs the package manager's resolver, which makes its cache
+        directories, and the request's reading keeps the router's notes; a
+        claim stores nothing. So the claim there is a re-entry: the tool is
+        not known before the act, and a dispatch under the act passes every
+        gate the claim names. It is firm all the same: its act answers on
+        every path, with the package route's result or with the decline. The
+        claim reads the turn's text and writes nothing."""
         # Fix #2 (defense in depth, HG rule 5): a clear destructive request is
         # declined deterministically BEFORE the LLM tool path — the model never
         # emits the destructive call, and a would-be-blocked round-trip becomes an
@@ -8425,6 +8439,36 @@ class ConversationRouter(RouterInterface):
         # judgment alone.
         _s = time.monotonic()
         _barrier = _destructive_barrier(turn.user_input)
+        if not _barrier:
+            # The barrier's verdict is a screen of its own on every turn that
+            # reaches the entry: here, that neither barrier fired.
+            return Claim(
+                "destructive_decline",
+                notes=(("path_entry", ("screens",), (
+                    ("screen", "destructive_barrier"), ("verdict", "clean"),
+                    ("barrier", None))),),
+                why=("declined", _s, ((
+                    "reason", "neither destructive barrier fired"),)))
+        if _barrier[0] != "is_destructive_intent":
+            return Claim("destructive_decline", "firm", answerer="decline",
+                         decline=_barrier[0],
+                         act=("destructive_decline_answer", _s, _barrier))
+        return Claim("destructive_decline", "firm", answerer="re-entry",
+                     arguments=(("text", turn.user_input),), gates=LADDER_GATES,
+                     act=("destructive_decline_answer", _s, _barrier))
+
+    def _act_destructive_decline_answer(self, turn: "_LadderTurn", claim: "Claim"
+                                        ) -> "RouteResult":
+        """The destructive_decline entry's act: the answer to a request one of
+        the two destructive barriers holds. Under the intent barrier the
+        removal's package question is asked here, ONCE (the keyword route's
+        own reading of the request, then the package index), and every path
+        below is made from that one answer. The screen's verdict is written
+        on every path, after that question and after the package route. The
+        act answers on every path: the package route's handled result, or
+        the decline, which is noted matched, kept in the history and
+        recorded as the turn."""
+        _kind, since, barrier = claim.act
         # A package's removal is the package route's, whatever place it names
         # as the one the package leaves: "Can you help me remove Audacity from
         # the system?" read "the system" as the removal's object, and declined
@@ -8434,8 +8478,7 @@ class ConversationRouter(RouterInterface):
         # device or a system object keeps the decline, and so does a removal
         # the package route does not carry.
         _removal = (self._package_the_removal_names(turn.user_input)
-                    if _barrier and _barrier[0] == "is_destructive_intent"
-                    else "")
+                    if barrier[0] == "is_destructive_intent" else "")
         _routed = None
         if _removal and not is_destructive_intent(turn.user_input, package=_removal):
             _routed = self._try_keyword_match(turn.user_input, match=MatchResult(
@@ -8443,40 +8486,36 @@ class ConversationRouter(RouterInterface):
                 tool_name="manage_packages"))
             if not _routed.handled:
                 _routed = None
-        # The barrier's verdict, every turn that reaches it, as a screen of its
-        # own: which of the two fired, or that neither did, and a removal the
-        # package route took.
+        # The barrier's verdict, as a screen of its own: which of the two
+        # fired, and whether the package route took a removal. (Where neither
+        # fired the walk writes the clean verdict from the claim's note.)
         glass.path_entry("screens", screen="destructive_barrier",
                          verdict=("package_route" if _routed is not None
-                                  else "declined" if _barrier else "clean"),
-                         barrier=_barrier[0] if _barrier else None)
+                                  else "declined"),
+                         barrier=barrier[0])
         if _routed is not None:
-            self._stage("destructive_decline", "declined", _s,
+            self._stage("destructive_decline", "declined", since,
                         reason=f"the removal's object is the package {_removal}")
             return _routed
-        if _barrier:
-            self._stage("destructive_decline", "matched", _s,
-                        pattern=_barrier[0], source="safety_decline")
-            turn.span.set_attribute("destructive_execution_declined", True)
-            # The person's own words, read as the gate would read a call the
-            # code built from them (a page read earlier in the conversation
-            # makes it user_implied, and the decline then names no packages).
-            decline = get_blocked_response(
-                turn.user_input, provenance=self._own_ask_provenance().value)
-            self._append_history(turn.user_input, decline)
-            result = RouteResult(
-                text=decline, source="safety_decline", handled=True,
-                # A refusal is a deterministic code-owned string; declaring it
-                # keeps a REFUSAL's provenance on the record — a refusal
-                # delivered with its composition undeclared is the sharpest
-                # form of the undeclared class.
-                answer_linkage=AnswerLinkage(
-                    kind="code", renderer="safety_decline"))
-            self._record(result, turn.t0, "safety_decline")
-            return result
-        self._stage("destructive_decline", "declined", _s,
-                    reason="neither destructive barrier fired")
-        return None
+        self._stage("destructive_decline", "matched", since,
+                    pattern=barrier[0], source="safety_decline")
+        turn.span.set_attribute("destructive_execution_declined", True)
+        # The person's own words, read as the gate would read a call the
+        # code built from them (a page read earlier in the conversation
+        # makes it user_implied, and the decline then names no packages).
+        decline = get_blocked_response(
+            turn.user_input, provenance=self._own_ask_provenance().value)
+        self._append_history(turn.user_input, decline)
+        result = RouteResult(
+            text=decline, source="safety_decline", handled=True,
+            # A refusal is a deterministic code-owned string; declaring it
+            # keeps a REFUSAL's provenance on the record — a refusal
+            # delivered with its composition undeclared is the sharpest
+            # form of the undeclared class.
+            answer_linkage=AnswerLinkage(
+                kind="code", renderer="safety_decline"))
+        self._record(result, turn.t0, "safety_decline")
+        return result
 
     def _ladder_state_question_guard(self, turn: "_LadderTurn") -> "RouteResult | None":
         """The ladder's state_question_guard stage: its answer, or None when the stage does not

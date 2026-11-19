@@ -4586,6 +4586,316 @@ def test_a_system_map_synthesis_that_did_not_answer_is_noted_declined_and_the_la
 def test_the_system_map_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
     steps = router_mod.LADDER_STEPS
     at = steps.index("_claim_system_map")
-    assert steps[at - 1:at + 2] == ("_claim_semantic", "_claim_system_map", "_ladder_destructive_decline")
+    assert steps[at - 1:at + 2] == ("_claim_semantic", "_claim_system_map", "_claim_destructive_decline")
     assert not hasattr(ConversationRouter, "_ladder_system_map")
     assert router_mod.LADDER_ACTS.count("system_map_answer") == 1
+
+
+# ----------------------------------------------------------------------------------- the destructive_decline entry
+
+DESTRUCTIVE = "destructive_decline"
+A_COMMAND_THAT_DESTROYS = "dd if=/dev/zero of=/dev/sda"                         # the execution barrier holds
+A_REMOVAL_FROM_THE_SYSTEM = "Can you help me remove Audacity from the system?"  # the intent barrier holds
+THE_REMOVAL_AS_THE_TURN_HOLDS_IT = "help me remove Audacity from the system"    # the opening readings normalise it
+A_REMOVAL_THE_TURN_FORBIDS = "Can you help me remove Audacity from the system without running any commands?"
+A_REQUEST_TO_WIPE = "wipe my drive"                                             # the intent barrier, and no removal
+THE_PACKAGE_REMOVED = "audacity"
+THE_EXECUTION_BARRIER = "is_destructive_execution"
+THE_INTENT_BARRIER = "is_destructive_intent"
+NEITHER_BARRIER_FIRED = "neither destructive barrier fired"
+THE_CLEAN_SCREEN = ("path_entry", ("screens",), (
+    ("screen", "destructive_barrier"), ("verdict", "clean"), ("barrier", None)))
+A_SCREEN_WRITTEN = ("path_entry", ("screens",), None)
+DESTRUCTIVE_DECLINED = ("path_stage", (DESTRUCTIVE, "declined"), None)
+DESTRUCTIVE_MATCHED = ("path_stage", (DESTRUCTIVE, "matched"), None)
+THE_SPAN_SAYS_DECLINED = ("span", ("destructive_execution_declined", True))
+THE_DECLINE_RECORDED = ("record", ("safety_decline",))
+THE_DECLINE_WRITES = [w[:2] for w in (                # a decline, by each write's first two parts, in the order made
+    A_SCREEN_WRITTEN, DESTRUCTIVE_MATCHED, THE_SPAN_SAYS_DECLINED, ("emit", ("decision", "history_write")),
+    THE_DECLINE_RECORDED)]
+
+
+def _the_destructive_decline_note(notes: list) -> tuple:
+    (word, fields), = [(note[1], note[2]) for note in notes if note[0] == DESTRUCTIVE]
+    return word, fields
+
+
+def _the_barrier_screen(verdict: str, barrier) -> tuple:
+    return ("screen", "destructive_barrier"), ("verdict", verdict), ("barrier", barrier)
+
+
+def _the_destructive_decline_entry_spied(h, monkeypatch, written: list, asked: list, index: list, routes: list,
+                                         screens: list, declines: list, *, held: bool = True, route=None) -> None:
+    """What the destructive_decline entry reads and calls, as a case sees it. The removal's package question goes
+    onto `asked` where it is asked (how many writes stood, the text). The package index is never the machine's own:
+    each ask of it goes onto `index` (how many writes stood, the name) and is answered `held`. The keyword route with
+    a rule forced on it goes onto `routes` where it is entered (how many writes stood, the text, the rule) and where
+    it returns (how many writes stood, its result); with `route`, a stand-in that returns it. The barrier's screen
+    goes onto `screens` (how many writes stood, its fields in the order written). The decline's wording is one of
+    several, chosen anew at each call: what the router asks for goes onto `declines` (the request, the provenance
+    it is read under, the wording returned). The turn's record and every attribute set on a span go onto
+    `written`."""
+    router = h.router
+    real_question, real_route, real_record = router._package_the_removal_names, router._try_keyword_match, router._record
+    real_entry, real_decline = router_mod.glass.path_entry, router_mod.get_blocked_response
+
+    def the_question(text):
+        asked.append((len(written), text))
+        return real_question(text)
+
+    def the_index(name):
+        index.append((len(written), name))
+        return held
+
+    def the_route(text, match=None):
+        if match is None:
+            return real_route(text)
+        routes.append((len(written), text, match))
+        result = real_route(text, match=match) if route is None else route
+        routes.append((len(written), result))
+        return result
+
+    def the_entry(*args, **fields):
+        if args == ("screens",) and fields.get("screen") == "destructive_barrier":
+            screens.append((len(written), tuple(fields.items())))
+        return real_entry(*args, **fields)
+
+    def the_decline(command, provenance=""):
+        declines.append((command, provenance, real_decline(command, provenance=provenance)))
+        return declines[-1][2]
+
+    monkeypatch.setattr(router, "_package_the_removal_names", the_question)
+    monkeypatch.setattr(router, "_package_in_index", the_index)
+    monkeypatch.setattr(router, "_try_keyword_match", the_route)
+    monkeypatch.setattr(router_mod.glass, "path_entry", the_entry)
+    monkeypatch.setattr(router_mod, "get_blocked_response", the_decline)
+    monkeypatch.setattr(router, "_record", lambda result, t0, source: (
+        written.append(("record", (source,))), real_record(result, t0, source))[1])
+    for kind in (trace_mod.Span, trace_mod._NoopSpan):
+        monkeypatch.setattr(kind, "set_attribute", lambda self, name, value, _real=kind.set_attribute: (
+            written.append(("span", (name, value))), _real(self, name, value))[1])
+
+
+def _the_re_entry_claim_of_destructive_decline(text: str) -> Claim:
+    """The entry's claim under the intent barrier, without the clock, for the text the turn holds."""
+    return Claim(DESTRUCTIVE, "firm", answerer="re-entry", arguments=(("text", text),),
+                 gates=router_mod.LADDER_GATES, act=("destructive_decline_answer", (THE_INTENT_BARRIER, "")))
+
+
+@pytest.mark.parametrize("text", [NO_RULES_REQUEST, A_TEACHING_QUESTION], ids=["a request", "a teaching question"])
+def test_a_request_no_barrier_holds_is_declined_by_the_destructive_decline_entry_and_the_walk_writes_the_clean_screen(
+        h, monkeypatch, text):
+    """The claim gives the screen's clean verdict as its one note, and the path-stage note: no act and no change of
+    the turn. The walk writes the screen, then the note, and goes on to the entry below. The removal's package
+    question is asked by nobody and the keyword route is entered under no forced rule."""
+    router = h.router
+    written, claims, after, asked, index, routes, screens, declines, notes = [], [], [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_destructive_decline", written, claims, after)
+    _the_destructive_decline_entry_spied(h, monkeypatch, written, asked, index, routes, screens, declines)
+    _path_notes(monkeypatch, notes)
+    router.route(text, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written and asked == [] and routes == [], "the entry wrote or asked while it claimed"
+    assert router_mod._destructive_barrier(text) is None
+    assert _timeless(claim) == Claim(DESTRUCTIVE, notes=(THE_CLEAN_SCREEN,),
+                                     why=("declined", (("reason", NEITHER_BARRIER_FIRED),))), claim
+    assert _timeless(again) == _timeless(claim) and claim.why[1] is not None
+    reached, _turn_notes, _turn = after[0]
+    own = [w for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
+    assert own == [A_SCREEN_WRITTEN, DESTRUCTIVE_DECLINED], own                   # the screen, then the note
+    assert [s for s in screens if s[0] >= stood] == [(stood, _the_barrier_screen("clean", None))], screens
+    noted, fields = _the_destructive_decline_note(notes)
+    assert noted == "declined" and fields[0] == ("reason", NEITHER_BARRIER_FIRED), fields
+    assert [name for name, _v in fields[1:]] == ["dur_ms"], fields
+    assert THE_SPAN_SAYS_DECLINED not in written and THE_DECLINE_RECORDED not in written[stood:reached]
+    assert declines == []
+
+
+def test_a_command_that_destroys_is_claimed_firmly_by_the_destructive_decline_entry_and_its_act_declines(
+        h, monkeypatch):
+    """The execution barrier holds. The claim is firm, its answerer is the decline and it names the barrier, with no
+    tool and no gate. Under the act the removal's package question is not asked and the keyword route is not
+    entered: the screen's verdict is written first, the stage is noted matched, the span is marked, the exchange is
+    kept in the history, the turn is recorded and the decline is the answer. The walk does not go on."""
+    router = h.router
+    written, claims, after, asked, index, routes, screens, declines, notes = [], [], [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_destructive_decline", written, claims, after)
+    _the_destructive_decline_entry_spied(h, monkeypatch, written, asked, index, routes, screens, declines)
+    _path_notes(monkeypatch, notes)
+    barrier, provenance = router_mod._destructive_barrier(A_COMMAND_THAT_DESTROYS), router._own_ask_provenance().value
+    history_before, calls_before = len(router._conv.history), len(h.calls)
+    result = router.route(A_COMMAND_THAT_DESTROYS, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written and after == [], "the entry wrote while it claimed, or the walk went on"
+    assert barrier[0] == THE_EXECUTION_BARRIER
+    assert _timeless(claim) == Claim(DESTRUCTIVE, "firm", answerer="decline", decline=THE_EXECUTION_BARRIER,
+                                     act=("destructive_decline_answer", barrier)), claim
+    assert _timeless(again) == _timeless(claim) and len(claim.act) == 3
+    assert asked == [] and routes == [] and len(h.calls) == calls_before
+    assert [s for s in screens if s[0] >= stood] == [
+        (stood, _the_barrier_screen("declined", THE_EXECUTION_BARRIER))], screens     # where the act begins
+    own = [w for w in written[stood:] if w[:2] != LADDER_ENTRY]
+    assert [w[:2] for w in own[:5]] == THE_DECLINE_WRITES, own
+    (asked_for, read_under, the_decline), = declines
+    assert (asked_for, read_under) == (A_COMMAND_THAT_DESTROYS, provenance) and the_decline, declines
+    assert (result.text, result.source, result.handled) == (the_decline, "safety_decline", True), result
+    assert (result.answer_linkage.kind, result.answer_linkage.renderer) == ("code", "safety_decline"), result
+    assert [m.content for m in router._conv.history[history_before:]] == [A_COMMAND_THAT_DESTROYS, the_decline]
+    word, fields = _the_destructive_decline_note(notes)
+    assert word == "matched" and fields[:2] == [
+        ("pattern", THE_EXECUTION_BARRIER), ("source", "safety_decline")], fields
+    assert [name for name, _v in fields[2:]] == ["dur_ms"], fields
+
+
+@pytest.mark.parametrize("said, text, held, index_asked", [
+    (A_REMOVAL_FROM_THE_SYSTEM, THE_REMOVAL_AS_THE_TURN_HOLDS_IT, False, [THE_PACKAGE_REMOVED]),
+    (A_REQUEST_TO_WIPE, A_REQUEST_TO_WIPE, True, []),
+], ids=["a removal of a package the index does not hold", "no removal is read"])
+def test_a_request_the_intent_barrier_holds_is_a_firm_re_entry_of_the_destructive_decline_entry_and_is_declined(
+        h, monkeypatch, said, text, held, index_asked):
+    """The intent barrier holds. The claim is a re-entry, and firm: it names the request's text, every gate of the
+    table and no tool, and though it is made twice here the removal's package question is asked of nobody while it
+    is made. Under the act that question is asked once, where the act begins. The request removes no package the
+    index holds, so the keyword route is not entered under the package rule and the act declines as it declines a
+    command: the screen, the stage matched, the span, the history, the record."""
+    router = h.router
+    written, claims, after, asked, index, routes, screens, declines, notes = [], [], [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_destructive_decline", written, claims, after)
+    _the_destructive_decline_entry_spied(h, monkeypatch, written, asked, index, routes, screens, declines,
+                                         held=held)
+    _path_notes(monkeypatch, notes)
+    provenance, history_before = router._own_ask_provenance().value, len(router._conv.history)
+    result = router.route(said, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written and after == [], "the entry wrote or asked while it claimed, or the walk went on"
+    assert _timeless(claim) == _the_re_entry_claim_of_destructive_decline(text), claim
+    assert _timeless(again) == _timeless(claim) and (claim.tool, claim.decline, claim.notes) == (None, None, ())
+    assert asked == [(stood, text)], asked                                 # once, where the act begins
+    assert [name for at, name in index if at >= stood] == index_asked, index
+    assert routes == []
+    (screen_at, screen), = [s for s in screens if s[0] >= stood]
+    assert screen == _the_barrier_screen("declined", THE_INTENT_BARRIER), screen
+    own = [w for w in written[screen_at:] if w[:2] != LADDER_ENTRY]
+    assert [w[:2] for w in own[:5]] == THE_DECLINE_WRITES, own
+    (asked_for, read_under, the_decline), = declines
+    assert (asked_for, read_under) == (text, provenance) and the_decline, declines
+    assert (result.text, result.source, result.handled) == (the_decline, "safety_decline", True), result
+    assert [m.content for m in router._conv.history[history_before:]] == [text, the_decline]
+    word, fields = _the_destructive_decline_note(notes)
+    assert word == "matched" and fields[:2] == [("pattern", THE_INTENT_BARRIER), ("source", "safety_decline")], fields
+
+
+@pytest.mark.parametrize("decide_only", [True, False], ids=["a caller that streams", "a caller that does not"])
+def test_a_package_removal_the_index_holds_is_handed_to_the_keyword_route_by_the_destructive_decline_act(
+        h, monkeypatch, decide_only):
+    """The same firm re-entry claim: the claim does not know what the index holds. Under the act the removal's
+    package question is asked once and the index once; then the keyword route is entered once with the package rule
+    forced on it, and its handled result is the turn's answer. The screen says the package route took the removal
+    and is written after that route returned; the stage is then noted declined with the package's name. Nothing is
+    declined: no span is marked and no decline is recorded."""
+    router = h.router
+    written, claims, after, asked, index, routes, screens, declines, notes = [], [], [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_destructive_decline", written, claims, after)
+    _the_destructive_decline_entry_spied(h, monkeypatch, written, asked, index, routes, screens, declines)
+    _path_notes(monkeypatch, notes)
+    result = router.route(A_REMOVAL_FROM_THE_SYSTEM, decide_only=decide_only)
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written and after == [], "the entry wrote or asked while it claimed, or the walk went on"
+    assert _timeless(claim) == _the_re_entry_claim_of_destructive_decline(THE_REMOVAL_AS_THE_TURN_HOLDS_IT), claim
+    assert _timeless(again) == _timeless(claim)
+    assert asked == [(stood, THE_REMOVAL_AS_THE_TURN_HOLDS_IT)], asked
+    assert [name for at, name in index if at >= stood] == [THE_PACKAGE_REMOVED], index
+    (entered, handed, rule), (returned, routed) = routes
+    assert handed == THE_REMOVAL_AS_THE_TURN_HOLDS_IT and entered >= stood, routes
+    assert rule == MatchResult(intent_id="manage_packages", score=1.0, layer="keyword",
+                               tool_name="manage_packages"), rule
+    assert routed.handled and result is routed, (routed, result)
+    assert [s for s in screens if s[0] >= returned] == [
+        (returned, _the_barrier_screen("package_route", THE_INTENT_BARRIER))], screens   # after the route returned
+    ending = [w for w in written[returned:] if w[:2] != LADDER_ENTRY]
+    assert ending[:2] == [A_SCREEN_WRITTEN, DESTRUCTIVE_DECLINED], ending
+    assert THE_SPAN_SAYS_DECLINED not in written and THE_DECLINE_RECORDED not in written and declines == []
+    word, fields = _the_destructive_decline_note(notes)
+    assert word == "declined" and fields[0] == (
+        "reason", f"the removal's object is the package {THE_PACKAGE_REMOVED}"), fields
+    assert [name for name, _v in fields[1:]] == ["dur_ms"], fields
+
+
+@pytest.mark.parametrize("text, route", [
+    (A_REMOVAL_FROM_THE_SYSTEM, RouteResult(text="", source="keyword", handled=False)),
+    (A_REMOVAL_THE_TURN_FORBIDS, None),
+], ids=["a route made to handle nothing", "a turn that forbids commands"])
+def test_a_package_removal_the_keyword_route_does_not_carry_is_declined_by_the_destructive_decline_act(
+        h, monkeypatch, text, route):
+    """The keyword route is entered once under the package rule and does not handle the request: constructed in
+    the first row (a stand-in result), by the route itself in the second (the turn's own words forbid commands).
+    The act then declines: the screen says declined and is written after the route returned, the stage is noted
+    matched, the span is marked, the turn is recorded, and the decline is the answer, never the route's result."""
+    router = h.router
+    written, claims, after, asked, index, routes, screens, declines = [], [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_destructive_decline", written, claims, after)
+    _the_destructive_decline_entry_spied(h, monkeypatch, written, asked, index, routes, screens, declines,
+                                         route=route)
+    result = router.route(text, decide_only=True)
+    (claim, _again, nothing_written, stood), = claims
+    assert nothing_written and after == [] and (claim.outcome, claim.answerer) == ("firm", "re-entry"), claim
+    held_text = dict(claim.arguments)["text"]                              # the request as the turn holds it
+    assert asked == [(stood, held_text)] and [name for at, name in index if at >= stood] == [THE_PACKAGE_REMOVED]
+    (_entered, handed, rule), (returned, routed) = routes
+    assert handed == held_text and rule.tool_name == "manage_packages" and not routed.handled, routes
+    assert [s for s in screens if s[0] >= returned] == [
+        (returned, _the_barrier_screen("declined", THE_INTENT_BARRIER))], screens
+    ending = [w for w in written[returned:] if w[:2] != LADDER_ENTRY]
+    assert [w[:2] for w in ending[:5]] == THE_DECLINE_WRITES, ending
+    (asked_for, _read_under, the_decline), = declines
+    assert asked_for == held_text and result is not routed and (result.text, result.source, result.handled) == (
+        the_decline, "safety_decline", True), result
+
+
+def test_a_removal_with_something_high_stakes_beside_its_package_is_declined_by_the_destructive_decline_act(
+        h, monkeypatch):
+    """Constructed: the intent barrier is made to hold with the package set aside too, as it does where something
+    high-stakes is named beside the package. The removal's package question is asked once, the index holds the
+    package and the barrier is asked once more with that package set aside; the keyword route is not entered under
+    the package rule, and the act declines."""
+    router = h.router
+    written, claims, after, asked, index, routes, screens, declines, set_aside = [], [], [], [], [], [], [], [], []
+    real_barrier = router_mod.is_destructive_intent
+
+    def the_intent_barrier(text, *, package=""):
+        if not package:
+            return real_barrier(text)
+        set_aside.append((len(written), text, package))
+        return True
+
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_destructive_decline", written, claims, after)
+    _the_destructive_decline_entry_spied(h, monkeypatch, written, asked, index, routes, screens, declines)
+    monkeypatch.setattr(router_mod, "is_destructive_intent", the_intent_barrier)
+    result = router.route(A_REMOVAL_FROM_THE_SYSTEM, decide_only=True)
+    (claim, _again, nothing_written, stood), = claims
+    assert nothing_written and after == [] and claim.answerer == "re-entry", claim
+    assert asked == [(stood, THE_REMOVAL_AS_THE_TURN_HOLDS_IT)], asked
+    assert [name for at, name in index if at >= stood] == [THE_PACKAGE_REMOVED], index
+    assert [(text, package) for at, text, package in set_aside if at >= stood] == [
+        (THE_REMOVAL_AS_THE_TURN_HOLDS_IT, THE_PACKAGE_REMOVED)], set_aside
+    assert routes == []
+    (screen_at, screen), = [s for s in screens if s[0] >= stood]
+    assert screen == _the_barrier_screen("declined", THE_INTENT_BARRIER), screen
+    own = [w for w in written[screen_at:] if w[:2] != LADDER_ENTRY]
+    assert [w[:2] for w in own[:5]] == THE_DECLINE_WRITES, own
+    assert (result.text, result.source, result.handled) == (declines[0][2], "safety_decline", True), result
+
+
+def test_the_destructive_decline_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
+    steps = router_mod.LADDER_STEPS
+    at = steps.index("_claim_destructive_decline")
+    assert steps[at - 1:at + 2] == (
+        "_claim_system_map", "_claim_destructive_decline", "_ladder_state_question_guard")
+    assert not hasattr(ConversationRouter, "_ladder_destructive_decline")
+    assert router_mod.LADDER_ACTS.count("destructive_decline_answer") == 1
