@@ -36,6 +36,7 @@ the row's check takes; the Extensions page's Next is the two calls the
 Welcomer's Next handler makes (asserted against its source below).
 """
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -120,7 +121,11 @@ w = importlib.util.module_from_spec(spec); spec.loader.exec_module(w)
 Adw.init()
 SHELL = Gio.Settings.new("org.gnome.shell")
 IFACE = Gio.Settings.new("org.gnome.desktop.interface")
-UT = Gio.Settings.new("org.gnome.shell.extensions.user-theme")
+# None when a case compiles no user-theme schema: Gio.Settings.new would end
+# the process on a schema that is not installed.
+UT = (Gio.Settings.new("org.gnome.shell.extensions.user-theme")
+      if Gio.SettingsSchemaSource.get_default().lookup(
+          "org.gnome.shell.extensions.user-theme", True) is not None else None)
 WRITES = []
 SHELL.connect("changed::enabled-extensions",
               lambda s, k: WRITES.append(list(s.get_strv(k))))
@@ -217,11 +222,17 @@ class _ChoiceRun:
         if shutil.which("glib-compile-schemas") is None:
             raise unittest.SkipTest("glib-compile-schemas is not installed here")
 
-    def run(self, scenario, bashrc=None, timeout=60):
+    def run(self, scenario, bashrc=None, timeout=60, schemas_xml=None,
+            machine_schemas=True):
+        """Run one scenario. schemas_xml replaces the schemas compiled for it;
+        machine_schemas=False hides the schemas installed on the machine
+        running the tests (XDG_DATA_DIRS names an empty directory), so only the
+        compiled ones are found. bashrc is text, or bytes written as given."""
         with tempfile.TemporaryDirectory(prefix="igos-choice-") as tmp:
             schemas = Path(tmp) / "schemas"
             schemas.mkdir()
-            (schemas / "igos-choice-test.gschema.xml").write_text(_SCHEMAS)
+            (schemas / "igos-choice-test.gschema.xml").write_text(
+                _SCHEMAS if schemas_xml is None else schemas_xml)
             for name in ("90_intergenos.gschema.override",
                          "91_intergenos-extensions.gschema.override"):
                 shutil.copy(GSETTINGS / name, schemas / name)
@@ -232,7 +243,9 @@ class _ChoiceRun:
                                      + compiled.stderr)
             home = Path(tmp) / "home"
             home.mkdir()
-            if bashrc is not None:
+            if isinstance(bashrc, bytes):
+                (home / ".bashrc").write_bytes(bashrc)
+            elif bashrc is not None:
                 (home / ".bashrc").write_text(bashrc)
             code = _PRELUDE + scenario + "\nprint(json.dumps(OUT))\n"
             with _display._Broadway() as bw:
@@ -240,6 +253,10 @@ class _ChoiceRun:
                 env.update({"GSETTINGS_BACKEND": "memory",
                             "GSETTINGS_SCHEMA_DIR": str(schemas),
                             "HOME": str(home)})
+                if not machine_schemas:
+                    no_data = Path(tmp) / "no-data-dirs"
+                    no_data.mkdir()
+                    env["XDG_DATA_DIRS"] = str(no_data)
                 try:
                     r = subprocess.run([sys.executable, "-c", code], env=env,
                                        capture_output=True, text=True,
@@ -252,8 +269,14 @@ class _ChoiceRun:
                 raise AssertionError("the scenario failed (status %s):\n%s"
                                      % (r.returncode, r.stderr[-3000:]))
             out = json.loads(lines[-1])
-            out["bashrc_after"] = ((home / ".bashrc").read_text()
-                                   if (home / ".bashrc").exists() else None)
+            after = home / ".bashrc"
+            raw = after.read_bytes() if after.exists() else None
+            out["bashrc_after_sha256"] = (hashlib.sha256(raw).hexdigest()
+                                          if raw is not None else None)
+            try:
+                out["bashrc_after"] = raw.decode("utf-8") if raw is not None else None
+            except UnicodeDecodeError:
+                out["bashrc_after"] = None
             return out
 
 
@@ -414,6 +437,40 @@ OUT["writes"] = WRITES
 ''')
         self.assertEqual(out["writes"], [])
 
+    def test_next_with_nothing_changed_turns_no_extension_on(self):
+        # The cases above start from the image's list, which holds the
+        # user-theme extension; here it is off, so a Next that turned it on
+        # (or anything else) would write.
+        out = _run('''
+SHELL.set_strv("enabled-extensions",
+               [u for u in enabled() if u != "user-theme@gnome-shell-extensions.gcampax.github.com"])
+extensions = w.build_extensions_page()
+show(extensions, "Extensions")
+WRITES.clear()
+press_next(extensions)
+OUT["writes"] = WRITES
+OUT["enabled"] = enabled()
+''')
+        self.assertEqual(out["writes"], [])
+        self.assertNotIn("user-theme@gnome-shell-extensions.gcampax.github.com", out["enabled"])
+
+    def test_next_keeps_a_change_made_elsewhere_while_the_page_was_shown(self):
+        # The list changes while the page is shown (another program, or the
+        # Layout page in another window): the switches the person did not
+        # touch are not applied, so that change survives the Next.
+        out = _run('''
+extensions = w.build_extensions_page()
+show(extensions, "Extensions")
+OUT["caffeine_drawn"] = switches(extensions)["Caffeine"].get_active()
+SHELL.set_strv("enabled-extensions", enabled() + ["caffeine@patapon.info"])
+settle()
+press_next(extensions)
+OUT["enabled"] = enabled()
+''')
+        self.assertFalse(out["caffeine_drawn"], "the image's list enables Caffeine; pick another switch")
+        self.assertIn("caffeine@patapon.info", out["enabled"],
+                      "the Next applied a switch the person did not change")
+
     def test_shown_after_a_layout_choice_it_draws_the_machine(self):
         out = _run('''
 layout = w.build_layout_page()
@@ -560,6 +617,22 @@ OUT["drawn"] = drawn(w.build_appearance_page())
 ''')
         self.assertEqual(out["drawn"], [])
 
+    def test_a_machine_without_the_user_theme_schema_draws_its_look(self):
+        # Without the user-theme extension's schema the shell theme cannot be
+        # read (Gio.Settings.new would end the process), so the look is drawn
+        # by the interface keys alone. The machine's own schemas are hidden:
+        # one that ships the extension would otherwise supply it.
+        without = re.sub(r'\s*<schema id="org\.gnome\.shell\.extensions\.user-theme".*?</schema>',
+                         "", _SCHEMAS, flags=re.S)
+        self.assertNotIn("user-theme", without)
+        out = _run('''
+OUT["user_theme_schema"] = Gio.SettingsSchemaSource.get_default().lookup(
+    "org.gnome.shell.extensions.user-theme", True) is not None
+OUT["drawn"] = drawn(w.build_appearance_page())
+''', schemas_xml=without, machine_schemas=False)
+        self.assertFalse(out["user_theme_schema"], "the user-theme schema is still installed for the run")
+        self.assertEqual(out["drawn"], ["InterGenOS"])
+
     def test_a_look_that_is_no_row_draws_none_chosen(self):
         out = _run('''
 IFACE.set_string("gtk-theme", "Adwaita")
@@ -609,6 +682,14 @@ for frame in walk(w.build_prompt_page()):
 OUT["drawn"] = drawn(w.build_prompt_page())
 ''')
         self.assertEqual(out["drawn"], ["Stock"])
+
+    def test_a_bashrc_that_cannot_be_read_draws_no_prompt_chosen(self):
+        # Bytes that are not UTF-8: the page cannot tell which prompt the
+        # file starts, so it draws neither as chosen.
+        out = _run('''
+OUT["drawn"] = drawn(w.build_prompt_page())
+''', bashrc=b"# the person's own lines\nexport NAME='caf\xe9'\n")
+        self.assertEqual(out["drawn"], [])
 
     def test_a_re_run_after_starship_draws_starship(self):
         out = _run('''
