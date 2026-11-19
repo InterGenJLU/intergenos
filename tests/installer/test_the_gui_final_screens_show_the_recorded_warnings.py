@@ -66,6 +66,10 @@ class _RecordingStatusPage:
         self.title = None
         self.description = None
 
+    def get_first_child(self):
+        """It holds no child widgets: the Done page finds no icon here to style."""
+        return None
+
     def set_icon_name(self, value):
         self.icon_name = value
 
