@@ -263,6 +263,8 @@ SHAPES = (
     ("an escaped command word", pid1_ends_without_exit, CHILD, "    \\eval 'exit 1'\n"),
     ("an expansion PID 1 does not run in the word of a ${name:-word}", pid1_ends_without_exit, CHILD,
      '    : "${failed_step:-${rc:1/0}}"\n'),
+    ("return with a word that is not a number, in a function PID 1 calls", pid1_ends_without_exit,
+     "info() {\n", "    return x\n"),
 )
 
 
