@@ -522,7 +522,7 @@ def test_a_turn_stopped_while_waiting_for_the_router_starts_no_route(monkeypatch
 
 
 def test_a_stop_keeps_the_receipt_of_a_tool_that_already_finished():
-    from unittest.mock import MagicMock
+    from unittest.mock import MagicMock, patch
     from intergen.interfaces.types import RouteResult, ToolCall
     from intergen.interfaces.provenance import Provenance
     from intergen.llm import bound_turn_stop
@@ -574,7 +574,23 @@ def test_a_stop_keeps_the_receipt_of_a_tool_that_already_finished():
         assert end['source'] == 'stopped-by-user'
         assert frames.index(receipts[0]) < frames.index(end)
 
-    asyncio.run(scenario())
+    # The stand-in answers the one tool call above and nothing else. Every other
+    # request of the model client is refused at the client's transport and
+    # recorded, so a change in the turn's path fails this case instead of
+    # reaching a model server on the default endpoint. The record is read
+    # first, even when the scenario fails: a model call names the change.
+    requests = []
+
+    def refuse(request, *, timeout):
+        requests.append(request.full_url)
+        raise AssertionError('unexpected model call to ' + request.full_url)
+
+    with patch('intergen.llm._open_model_request', refuse):
+        try:
+            asyncio.run(scenario())
+        finally:
+            assert requests == [], (
+                'the turn made a model call the stand-in does not answer: %r' % requests)
 
 
 if __name__ == '__main__':
