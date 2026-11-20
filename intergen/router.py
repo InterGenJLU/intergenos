@@ -5348,7 +5348,7 @@ LADDER_STEPS = (
     "_claim_system_noun_teach", "_claim_keyword", "_claim_semantic",
     "_claim_system_map", "_claim_destructive_decline",
     "_claim_state_question_guard", "_claim_file_lifecycle",
-    "_ladder_llm_tools", "_ladder_llm_freeform",
+    "_claim_llm_tools", "_ladder_llm_freeform",
 )
 
 # THE KINDS OF ACT the walk's one call site runs (ConversationRouter._act). A
@@ -5364,7 +5364,8 @@ LADDER_ACTS = (
     "ip_answer", "memory_operation", "how_to_answer", "model_explanation",
     "assistant_template_answer", "clause_re_entry", "keyword_route",
     "semantic_route", "system_map_answer", "destructive_decline_answer",
-    "state_question_run", "file_lifecycle_attempt",
+    "state_question_run", "file_lifecycle_attempt", "llm_tools_decision",
+    "llm_tools_route",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -8642,9 +8643,28 @@ class ConversationRouter(RouterInterface):
                     reason="no create-or-save ask it can resolve")
         return None
 
-    def _ladder_llm_tools(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's llm_tools stage: its answer, or None when the stage does not
-        answer the turn."""
+    def _claim_llm_tools(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's llm_tools entry: a turn the entries above left
+        unanswered, handed to the model with the tool schemas on offer where
+        the turn is eligible for them. The eligibility is read here, once:
+        the dispatch lock, the turn's own prohibition of tools (taken at the
+        top of the turn) and, for an eligible turn, the names of the schemas
+        the registry has on offer (a reading: the registry stores nothing
+        when it is asked). What the reading owes the trace rides the claim on
+        every path, in the order the step wrote it: six attributes of the
+        root span, the route trail's eligibility note and the eligibility
+        record.
+
+        A turn that is not eligible is not claimed, and the stage is noted
+        skipped with the reason. An eligible turn is claimed for the model.
+        For a caller that streams (decide_only) the claim is firm: its act
+        hands the decision on and generates nothing. Otherwise the claim is
+        conditional: its act runs the tool route, which may answer nothing,
+        and the ladder then resumes at the next entry. No tool is named: the
+        model proposes one, and a call it makes passes the gates the claim
+        names, each where the tool route evaluates it (the turn's
+        prohibition at the route's own entry, the registry's gate at
+        execute). The claim reads the turn and writes nothing."""
         # P3: LLM with tool calling — eligibility threshold (not skip threshold).
         # Queries are eligible for tools if: semantic score suggests relevance,
         # OR the adaptive classifier tagged them as diagnostic or safety.
@@ -8662,7 +8682,6 @@ class ConversationRouter(RouterInterface):
         # 2026-06-30: the native path was reachable on the 2B from two ungated
         # call sites.)
         _locked = getattr(self, "_lock_dispatch", True)
-        turn.span.set_attribute("dispatch_locked", _locked)
         # M8-1 ELIGIBILITY REDESIGN (wave 1 — the structural unlock). Under the
         # NATIVE (unlocked) posture, freeform/conversational turns GET the tool
         # schemas: the review gate in ToolRegistry.execute — NOT starvation — is
@@ -8709,78 +8728,110 @@ class ConversationRouter(RouterInterface):
         # The schemas actually on offer for this turn (honours the registry's
         # own offering-lock backstop, so glass shows what the model will really
         # see, not an intent). Empty on the locked floor.
-        _reg = getattr(self, "_tools", None)
         tool_schemas_offered = (
-            [s.name for s in _reg.get_tool_schemas()]
-            if (eligible_for_tools and _reg is not None) else [])
-        turn.span.set_attribute("eligible_for_tools", eligible_for_tools)
-        turn.span.set_attribute("eligibility_reason", eligibility_reason)
-        turn.span.set_attribute("tool_schemas_offered", tool_schemas_offered)
-        turn.span.set_attribute("eligibility_inputs", {
-            "semantic_score": self._last_semantic_score,
-            "query_type": self._current_query_type,
-        })
-        turn.span.set_attribute("turn_text_forbids_tools", _forbidden)
-        self._trail_note("eligibility",
-                         "info" if eligible_for_tools else "rejected",
-                         eligible=eligible_for_tools, reason=eligibility_reason,
-                         dispatch_locked=_locked,
-                         turn_text_forbids_tools=_forbidden)
-        glass.emit("route", "eligibility", detail={
-            "dispatch_locked": _locked, "eligible_for_tools": eligible_for_tools,
-            "eligibility_reason": eligibility_reason,
-            "turn_text_forbids_tools": _forbidden,
-            "tool_schemas_offered": tool_schemas_offered,
-            "semantic_score": self._last_semantic_score,
-            "query_type": self._current_query_type})
+            [s.name for s in self._tools.get_tool_schemas()]
+            if (eligible_for_tools
+                and getattr(self, "_tools", None) is not None) else [])
+        _score, _query_type = self._last_semantic_score, self._current_query_type
+        owes = (
+            ("span", ("dispatch_locked", _locked), ()),
+            ("span", ("eligible_for_tools", eligible_for_tools), ()),
+            ("span", ("eligibility_reason", eligibility_reason), ()),
+            ("span", ("tool_schemas_offered", _held(tool_schemas_offered)), ()),
+            ("span", ("eligibility_inputs", _held({
+                "semantic_score": _score, "query_type": _query_type})), ()),
+            ("span", ("turn_text_forbids_tools", _forbidden), ()),
+            ("trail", ("eligibility",
+                       "info" if eligible_for_tools else "rejected"), (
+                ("eligible", eligible_for_tools),
+                ("reason", eligibility_reason),
+                ("dispatch_locked", _locked),
+                ("turn_text_forbids_tools", _forbidden))),
+            ("emit", ("route", "eligibility"), (("detail", _held({
+                "dispatch_locked": _locked,
+                "eligible_for_tools": eligible_for_tools,
+                "eligibility_reason": eligibility_reason,
+                "turn_text_forbids_tools": _forbidden,
+                "tool_schemas_offered": tool_schemas_offered,
+                "semantic_score": _score, "query_type": _query_type})),)),
+        )
         _s = time.monotonic()
-        if eligible_for_tools:
-            if turn.decide_only:
-                # Generation happens once, in the streaming caller. (d)-closure:
-                # emit the verdict the streamed path used to drop before _record.
-                self._stage("llm_tools", "matched", _s, source="llm_tools",
-                            streamed=True, reason=eligibility_reason,
-                            tool_schemas_offered=tool_schemas_offered)
-                glass.emit("route", "decided", detail={
-                    "source": "llm_tools", "decide_only": True, "streamed": True,
-                    "query_type": self._current_query_type,
-                    "semantic_score": self._last_semantic_score})
-                # What _try_llm_tools would ground its own request on — the
-                # installed-tool facts, or a verified wiki passage with its
-                # page's citation — goes with the decision to the caller that
-                # builds the request.
-                _g, _kind, _citation, _passage = self._tool_route_grounding(
-                    turn.user_input, to="the caller's assembly")
-                return RouteResult(
-                    text="", source="llm_tools", handled=False,
-                    handed_on=HandedOn(grounding=_g, grounding_kind=_kind,
-                                       citation=_citation, passage=_passage))
-            with get_tracer().span("router.llm_tools", kind="llm") as _llm_span, \
-                    glass.calling("llm_tools"):
-                result = self._try_llm_tools(turn.user_input)
-                _llm_span.set_attribute("tool_calls", [tc.name for tc in result.tool_calls])
-                # Named without the substring "token": the trace record is
-                # redacted at as_record(), and its credential-key pattern
-                # matches "token" as a substring, so a key named
-                # "tokens_prompt" would have this integer count replaced by a
-                # placeholder. The same rule already applies to the turn
-                # record's detail keys (see intergen/llm.py). These are counts,
-                # not secrets. Do not rename them back.
-                _llm_span.set_attribute("prompt_tok_count", result.tokens_prompt)
-                _llm_span.set_attribute("completion_tok_count", result.tokens_completion)
-                _llm_span.set_attribute("used_llm", result.used_llm)
-            if result.handled:
-                self._stage("llm_tools", "matched", _s, result,
-                            reason=eligibility_reason,
-                            tool_calls=[{"tool": tc.name,
-                                         "arguments": tc.arguments}
-                                        for tc in result.tool_calls])
-                self._record(result, turn.t0, "llm_tools")
-                return result
-            self._stage("llm_tools", "declined", _s, reason=eligibility_reason,
-                        detail="the tool route returned no answer")
-        else:
-            self._stage("llm_tools", "skipped", _s, reason=eligibility_reason)
+        if not eligible_for_tools:
+            return Claim("llm_tools", why=("skipped", _s, (
+                ("reason", eligibility_reason),)), notes=owes)
+        if turn.decide_only:
+            return Claim("llm_tools", "firm", answerer="model", notes=owes,
+                         act=("llm_tools_decision", _s, eligibility_reason,
+                              tuple(tool_schemas_offered), _score, _query_type))
+        return Claim("llm_tools", "conditional", answerer="model",
+                     gates=("turn_forbids_tools", "registry"), notes=owes,
+                     act=("llm_tools_route", _s, eligibility_reason))
+
+    def _act_llm_tools_decision(self, turn: "_LadderTurn", claim: "Claim"
+                                ) -> "RouteResult":
+        """The llm_tools entry's act for a caller that streams (decide_only):
+        nothing is generated here. The stage is noted matched with the
+        eligibility's reason and the schemas on offer as the claim read them,
+        the route's decision is written, and what the tool route would ground
+        its own request on is asked once and handed on with the decision, to
+        the caller that builds the request."""
+        _kind, since, reason, offered, score, query_type = claim.act
+        # Generation happens once, in the streaming caller. (d)-closure:
+        # emit the verdict the streamed path used to drop before _record.
+        self._stage("llm_tools", "matched", since, source="llm_tools",
+                    streamed=True, reason=reason,
+                    tool_schemas_offered=list(offered))
+        glass.emit("route", "decided", detail={
+            "source": "llm_tools", "decide_only": True, "streamed": True,
+            "query_type": query_type,
+            "semantic_score": score})
+        # What _try_llm_tools would ground its own request on — the
+        # installed-tool facts, or a verified wiki passage with its
+        # page's citation — goes with the decision to the caller that
+        # builds the request.
+        _g, _grounding_kind, _citation, _passage = self._tool_route_grounding(
+            turn.user_input, to="the caller's assembly")
+        return RouteResult(
+            text="", source="llm_tools", handled=False,
+            handed_on=HandedOn(grounding=_g, grounding_kind=_grounding_kind,
+                               citation=_citation, passage=_passage))
+
+    def _act_llm_tools_route(self, turn: "_LadderTurn", claim: "Claim"
+                             ) -> "RouteResult | None":
+        """The llm_tools entry's act where the answer is made here: the
+        request is handed to the tool route (_try_llm_tools), which passes
+        its own entry gates, asks the model with the schemas on offer,
+        dispatches a call the model makes through the registry's gate and
+        answers from the result or from the model's text. Where it answers,
+        the stage is noted matched with the calls made, the turn is recorded
+        and the answer is the turn's. Where it answers nothing the stage is
+        noted declined and nothing is answered: the ladder resumes at the
+        next entry."""
+        _kind, since, reason = claim.act
+        with get_tracer().span("router.llm_tools", kind="llm") as _llm_span, \
+                glass.calling("llm_tools"):
+            result = self._try_llm_tools(turn.user_input)
+            _llm_span.set_attribute("tool_calls", [tc.name for tc in result.tool_calls])
+            # Named without the substring "token": the trace record is
+            # redacted at as_record(), and its credential-key pattern
+            # matches "token" as a substring, so a key named
+            # "tokens_prompt" would have this integer count replaced by a
+            # placeholder. The same rule already applies to the turn
+            # record's detail keys (see intergen/llm.py). These are counts,
+            # not secrets. Do not rename them back.
+            _llm_span.set_attribute("prompt_tok_count", result.tokens_prompt)
+            _llm_span.set_attribute("completion_tok_count", result.tokens_completion)
+            _llm_span.set_attribute("used_llm", result.used_llm)
+        if result.handled:
+            self._stage("llm_tools", "matched", since, result,
+                        reason=reason,
+                        tool_calls=[{"tool": tc.name,
+                                     "arguments": tc.arguments}
+                                    for tc in result.tool_calls])
+            self._record(result, turn.t0, "llm_tools")
+            return result
+        self._stage("llm_tools", "declined", since, reason=reason,
+                    detail="the tool route returned no answer")
         return None
 
     def _ladder_llm_freeform(self, turn: "_LadderTurn") -> "RouteResult | None":

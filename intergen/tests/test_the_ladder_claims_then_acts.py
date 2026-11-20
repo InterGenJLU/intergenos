@@ -99,7 +99,8 @@ import pytest
 from intergen import router as router_mod
 from intergen import trace as trace_mod
 from intergen.interfaces.semantic import MatchResult
-from intergen.interfaces.types import RouteResult
+from intergen.interfaces.provenance import Provenance
+from intergen.interfaces.types import HandedOn, LLMResponse, RouteResult, ToolCall
 from intergen.router import Claim, ConversationRouter
 from intergen.state_cache import StateCache
 from intergen.tests.routing_suite import harness
@@ -3191,6 +3192,7 @@ READINGS_THROUGH_ANOTHER_OBJECT = frozenset({
     ("self._semantic", "_normalize_input"),
     ("self._semantic", "set_aside_urgency_and_tone"),                       # the matcher: text in, a value out
     ("self._state_cache", "lookup_for_query"),                              # the state cache: a dictionary's get
+    ("self._tools", "get_tool_schemas"),                # the registry: the schemas on offer, listed from its tools
     ("self", "_read_service_unit"),         # the service tool's reader, bound to the class: it asks the machine's
                                             # service manager with two read-only commands and stores nothing
     ("turn.user_input", "lower"),                                           # a string
@@ -5446,6 +5448,500 @@ def test_the_file_lifecycle_entry_stands_where_its_step_stood_and_the_old_step_i
     steps = router_mod.LADDER_STEPS
     at = steps.index("_claim_file_lifecycle")
     assert steps[at - 1:at + 2] == (
-        "_claim_state_question_guard", "_claim_file_lifecycle", "_ladder_llm_tools")
+        "_claim_state_question_guard", "_claim_file_lifecycle", "_claim_llm_tools")
     assert not hasattr(ConversationRouter, "_ladder_file_lifecycle")
     assert router_mod.LADDER_ACTS.count("file_lifecycle_attempt") == 1
+
+
+# ------------------------------------------------------------------------------------------- the llm_tools entry
+
+LLM_TOOLS = "llm_tools"
+A_TURN_THAT_FORBIDS_EVERY_TOOL = ("Tell me a joke about penguins. Do not use tools, run commands, access files, "
+                                  "or contact external services.")
+LOCKED_FLOOR, TEXT_FORBIDS, NATIVE_EXPOSURE = (
+    "locked_floor_code_owned", "turn_text_forbids_tools", "native_freeform_schema_exposure")
+NO_ANSWER_FROM_THE_TOOL_ROUTE = "the tool route returned no answer"
+THE_ROUTE_GATES = ("turn_forbids_tools", "registry")
+THE_GROUNDING = ("a stand-in grounding", "tool_facts", "a stand-in citation", "a stand-in passage")
+THE_TOOL_ROUTE_ITSELF = object()                             # no stand-in: the tool route itself answers
+
+
+def _the_eligibility_owed(locked: bool, forbidden: bool, reason: str, offered, score, query_type) -> tuple:
+    """What the entry's reading owes the trace, as its claim holds it: six attributes of the root span, the route
+    trail's note and the eligibility record, in the order the step wrote them."""
+    eligible, held = reason == NATIVE_EXPOSURE, router_mod._held
+    return (
+        ("span", ("dispatch_locked", locked), ()),
+        ("span", ("eligible_for_tools", eligible), ()),
+        ("span", ("eligibility_reason", reason), ()),
+        ("span", ("tool_schemas_offered", held(list(offered))), ()),
+        ("span", ("eligibility_inputs", held({"semantic_score": score, "query_type": query_type})), ()),
+        ("span", ("turn_text_forbids_tools", forbidden), ()),
+        ("trail", ("eligibility", "info" if eligible else "rejected"), (
+            ("eligible", eligible), ("reason", reason), ("dispatch_locked", locked),
+            ("turn_text_forbids_tools", forbidden))),
+        ("emit", ("route", "eligibility"), (("detail", held({
+            "dispatch_locked": locked, "eligible_for_tools": eligible, "eligibility_reason": reason,
+            "turn_text_forbids_tools": forbidden, "tool_schemas_offered": list(offered),
+            "semantic_score": score, "query_type": query_type})),)),
+    )
+
+
+def _the_eligibility_written(locked: bool, forbidden: bool, reason: str, offered, score, query_type) -> list:
+    """The same eight notes as the walk writes them, in the shapes the spies record."""
+    eligible = reason == NATIVE_EXPOSURE
+    return [
+        ("span", ("dispatch_locked", locked)),
+        ("span", ("eligible_for_tools", eligible)),
+        ("span", ("eligibility_reason", reason)),
+        ("span", ("tool_schemas_offered", list(offered))),
+        ("span", ("eligibility_inputs", {"semantic_score": score, "query_type": query_type})),
+        ("span", ("turn_text_forbids_tools", forbidden)),
+        ("trail", ("eligibility", "info" if eligible else "rejected"), {
+            "eligible": eligible, "reason": reason, "dispatch_locked": locked,
+            "turn_text_forbids_tools": forbidden}),
+        ("emit", ("route", "eligibility"), {
+            "dispatch_locked": locked, "eligible_for_tools": eligible, "eligibility_reason": reason,
+            "turn_text_forbids_tools": forbidden, "tool_schemas_offered": list(offered),
+            "semantic_score": score, "query_type": query_type}),
+    ]
+
+
+def _the_llm_tools_spied(h, monkeypatch, written: list, handed: list, returned: list, asked: list, seen: list,
+                         answer=THE_TOOL_ROUTE_ITSELF, grounds=None, records=None, after_the_claim=None,
+                         marks=None) -> None:
+    """The tool route as the entry's act calls it: onto `handed` where it is entered (how many writes stood, the
+    request) and onto `returned` where it returns (how many writes stood). With `answer`, a stand-in that returns
+    it. Each ask of the registry's schemas goes onto `asked` (how many writes stood). Each note of the stage goes
+    onto `seen` where it is written: (the note's word, its start, the turn the walk acts on or None, the score and
+    the query type the router holds then); `after_the_claim` is called before the first of them is taken, once.
+    With `grounds`, the route's grounding is a stand-in that returns THE_GROUNDING, and each ask of it goes onto
+    `grounds`: (how many writes stood, the request, who it is for). The turn's record and every attribute set on a
+    span go onto `written`; with `records`, each record's (result, clock) goes onto it. With `marks`, each span
+    the tracer opens goes onto it as ("span", its name, its kind, how many writes stood) and each naming of the
+    code that calls the model as ("calling", the name, how many writes stood)."""
+    router = h.router
+    real, real_record, real_schemas = router._try_llm_tools, router._record, router._tools.get_tool_schemas
+    real_stage, real_act, acted = router._stage, router._act, []
+
+    def helper(text):
+        handed.append((len(written), text))
+        result = real(text) if answer is THE_TOOL_ROUTE_ITSELF else answer
+        returned.append(len(written))
+        return result
+
+    def schemas(*names):
+        asked.append(len(written))
+        return real_schemas(*names)
+
+    def stage(name, word, since=None, *more, **fields):
+        if name == LLM_TOOLS:
+            seen.append((word, since, acted[-1] if acted else None,
+                         router._last_semantic_score, router._current_query_type))
+            if after_the_claim is not None and len(seen) == 1:
+                after_the_claim()
+        return real_stage(name, word, since, *more, **fields)
+
+    def act(turn, claim):
+        acted.append(turn)
+        return real_act(turn, claim)
+
+    def record(result, t0, source):
+        written.append(("record", (source,)))
+        if records is not None:
+            records.append((result, t0))
+        return real_record(result, t0, source)
+
+    def grounding(text, *, to):
+        grounds.append((len(written), text, to))
+        return THE_GROUNDING
+
+    monkeypatch.setattr(router, "_try_llm_tools", helper)
+    monkeypatch.setattr(router._tools, "get_tool_schemas", schemas)
+    monkeypatch.setattr(router, "_stage", stage)
+    monkeypatch.setattr(router, "_act", act)
+    monkeypatch.setattr(router, "_record", record)
+    if grounds is not None:
+        monkeypatch.setattr(router, "_tool_route_grounding", grounding)
+    if marks is not None:
+        monkeypatch.setattr(trace_mod.Tracer, "span", lambda self, name, *a, _real=trace_mod.Tracer.span, **k: (
+            marks.append(("span", name, k.get("kind"), len(written))), _real(self, name, *a, **k))[1])
+        monkeypatch.setattr(router_mod.glass, "calling", lambda name, _real=router_mod.glass.calling: (
+            marks.append(("calling", name, len(written))), _real(name))[1])
+    for kind in (trace_mod.Span, trace_mod._NoopSpan):
+        monkeypatch.setattr(kind, "set_attribute", lambda self, name, value, _real=kind.set_attribute: (
+            written.append(("span", (name, value))), _real(self, name, value))[1])
+
+
+def _the_llm_tools_note(notes: list) -> tuple:
+    (word, fields), = [(note[1], note[2]) for note in notes if note[0] == LLM_TOOLS]
+    return word, fields
+
+
+def _a_call_of_the_model():
+    return ToolCall(name="run_command", arguments={"command": "uptime"}, call_id="a-call-of-the-model",
+                    source_of_request=Provenance.USER_DIRECT)
+
+
+@pytest.mark.parametrize("locked, text, reason, forbidden, decide_only", [
+    (True, NO_RULES_REQUEST, LOCKED_FLOOR, False, True),
+    (True, NO_RULES_REQUEST, LOCKED_FLOOR, False, False),
+    (False, A_TURN_THAT_FORBIDS_EVERY_TOOL, TEXT_FORBIDS, True, True),
+    (True, A_TURN_THAT_FORBIDS_EVERY_TOOL, LOCKED_FLOOR, True, True),
+], ids=["the locked floor", "the locked floor, a caller that does not stream",
+        "a turn whose own text forbids tools", "the locked floor before the text's prohibition"])
+def test_a_turn_that_is_not_eligible_for_tools_is_not_claimed_by_the_llm_tools_entry_and_the_stage_is_noted_skipped(
+        h, monkeypatch, locked, text, reason, forbidden, decide_only):
+    """The eligibility is read in the claim: the dispatch lock first, then the turn's own prohibition. A turn that
+    is not eligible is not claimed. The registry is not asked for its schemas, the walk writes the eight notes the
+    reading owes, in the step's order, then the stage's skipped note with the reason and the start the claim took,
+    and the entry below is reached. The tool route is not entered."""
+    router = h.router
+    written, claims, after, handed, returned, asked, seen, notes = [], [], [], [], [], [], [], []
+    monkeypatch.setattr(router, "_lock_dispatch", locked)
+    _said_before(h)
+    calls = len(h.calls)
+    _the_walk_at(h, monkeypatch, "_claim_llm_tools", written, claims, after)
+    _the_llm_tools_spied(h, monkeypatch, written, handed, returned, asked, seen)
+    _path_notes(monkeypatch, notes)
+    before = time.monotonic()
+    router.route(text, decide_only=decide_only)
+    (claim, again, nothing_written, stood), = claims
+    assert before <= claim.why[1] <= time.monotonic(), claim.why      # the start the claim took, in this turn
+    reached, _turn_notes, turn = after[0]
+    assert nothing_written, "the entry wrote while it claimed"
+    (word, since, _acted, score, query_type), = seen
+    assert claim == Claim(LLM_TOOLS, why=("skipped", since, (("reason", reason),)),
+                          notes=_the_eligibility_owed(locked, forbidden, reason, [], score, query_type)), claim
+    assert _timeless(again) == _timeless(claim) and word == "skipped"
+    assert asked == [] and handed == [] and h.calls[calls:] == [], (asked, handed)
+    between = [w for w in written[stood:reached] if w[:2] != LADDER_ENTRY]
+    assert between == _the_eligibility_written(locked, forbidden, reason, [], score, query_type) + [
+        ("path_stage", (LLM_TOOLS, "skipped"), None)], between
+    word, fields = _the_llm_tools_note(notes)
+    assert (word, fields[:-1], fields[-1][0]) == ("skipped", [("reason", reason)], "dur_ms"), fields
+    assert turn.decide_only is decide_only
+
+
+def test_an_eligible_turn_of_a_caller_that_streams_is_claimed_firmly_by_the_llm_tools_entry_and_its_act_hands_the_decision_on(
+        h, monkeypatch):
+    """Off the locked floor, a turn that does not forbid tools is eligible, and for a caller that streams the claim
+    is firm: the model's, with no tool and no gate, since nothing is dispatched here. The registry is asked for its
+    schemas where the entry claims and never under the act. The walk writes the eight notes, then the act writes
+    the stage's matched note and the route's decision from what the CLAIM read (the score and the query type are
+    changed on the router after the claim, and the decision does not follow them), asks the route's grounding once,
+    for the caller's assembly, and hands it on with the decision. Nothing is generated, dispatched or recorded."""
+    router = h.router
+    written, claims, after, handed, returned, asked, seen, notes, grounds = [], [], [], [], [], [], [], [], []
+    monkeypatch.setattr(router, "_lock_dispatch", False)
+    _said_before(h)
+    calls, models = len(h.calls), h.model_calls["n"]
+    offered = tuple(schema.name for schema in router._tools.get_tool_schemas())
+    assert len(offered) > 1 and all(type(name) is str for name in offered), offered
+
+    def changed():
+        router._last_semantic_score, router._current_query_type = 0.8125, "changed after the claim"
+
+    _the_walk_at(h, monkeypatch, "_claim_llm_tools", written, claims, after)
+    _the_llm_tools_spied(h, monkeypatch, written, handed, returned, asked, seen, grounds=grounds,
+                         after_the_claim=changed)
+    _path_notes(monkeypatch, notes)
+    before = time.monotonic()
+    result = router.route(NO_RULES_REQUEST, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    assert before <= claim.act[1] <= time.monotonic(), claim.act      # the start the claim took, in this turn
+    assert nothing_written, "the entry wrote while it claimed"
+    (word, since, turn, score, query_type), = seen
+    assert (score, query_type) != (0.8125, "changed after the claim") and query_type is not None
+    assert claim == Claim(
+        LLM_TOOLS, "firm", answerer="model",
+        notes=_the_eligibility_owed(False, False, NATIVE_EXPOSURE, offered, score, query_type),
+        act=("llm_tools_decision", since, NATIVE_EXPOSURE, offered, score, query_type)), claim
+    assert _timeless(again) == _timeless(claim) and word == "matched"
+    assert asked == [stood, stood], asked                            # where the entry claims (twice here), never after
+    (at_the_grounding, given, to), = grounds
+    assert (given, to) == (turn.user_input, "the caller's assembly"), grounds
+    under = [w for w in written[stood:at_the_grounding] if w[:2] != LADDER_ENTRY]
+    assert under == _the_eligibility_written(False, False, NATIVE_EXPOSURE, offered, score, query_type) + [
+        ("path_stage", (LLM_TOOLS, "matched"), None),
+        ("emit", ("route", "decided"), {"source": LLM_TOOLS, "decide_only": True, "streamed": True,
+                                        "query_type": query_type, "semantic_score": score})], under
+    assert [w for w in written[stood:] if w[0] == "record"] == [], "a record of a turn nothing answered yet"
+    assert (result.text, result.source, result.handled) == ("", LLM_TOOLS, False), result
+    assert result.handed_on == HandedOn(grounding=THE_GROUNDING[0], grounding_kind=THE_GROUNDING[1],
+                                        citation=THE_GROUNDING[2], passage=THE_GROUNDING[3]), result.handed_on
+    assert after == [] and handed == [], "the walk went on, or the tool route was entered"
+    assert h.calls[calls:] == [] and h.model_calls["n"] == models, "something was dispatched or generated"
+    word, fields = _the_llm_tools_note(notes)
+    assert (word, fields[:-1], fields[-1][0]) == ("matched", [
+        ("source", LLM_TOOLS), ("streamed", True), ("reason", NATIVE_EXPOSURE),
+        ("tool_schemas_offered", list(offered))], "dur_ms"), fields
+
+
+def test_an_eligible_turn_is_claimed_conditionally_by_the_llm_tools_entry_and_its_act_runs_the_tool_route(
+        h, monkeypatch):
+    """For a caller that does not stream the claim is conditional and names the gates a call of the model passes.
+    Its act hands the request to the tool route itself, which asks the model with the schemas on offer and answers
+    with the model's text: the act marks the route's span, notes the stage matched with the reason the claim read
+    and the calls made (none), records the turn with the turn's clock, and the answer is the turn's."""
+    router = h.router
+    written, claims, after, handed, returned, asked, seen, notes, records = [], [], [], [], [], [], [], [], []
+    monkeypatch.setattr(router, "_lock_dispatch", False)
+    _said_before(h)
+    calls, models = len(h.calls), h.model_calls["n"]
+    _the_walk_at(h, monkeypatch, "_claim_llm_tools", written, claims, after)
+    _the_llm_tools_spied(h, monkeypatch, written, handed, returned, asked, seen, records=records)
+    _path_notes(monkeypatch, notes)
+    before = time.monotonic()
+    result = router.route(NO_RULES_REQUEST, decide_only=False)
+    (claim, again, nothing_written, stood), = claims
+    assert before <= claim.act[1] <= time.monotonic(), claim.act      # the start the claim took, in this turn
+    assert nothing_written, "the entry wrote while it claimed"
+    (word, since, turn, score, query_type), = seen
+    offered = claim.notes[3][1][1]
+    assert claim == Claim(
+        LLM_TOOLS, "conditional", answerer="model", gates=THE_ROUTE_GATES,
+        notes=_the_eligibility_owed(False, False, NATIVE_EXPOSURE, offered, score, query_type),
+        act=("llm_tools_route", since, NATIVE_EXPOSURE)), claim
+    assert _timeless(again) == _timeless(claim) and word == "matched" and len(offered) > 1
+    (at_the_act, given), = handed
+    assert given == turn.user_input and asked[:2] == [stood, stood], (handed, asked)
+    assert all(at_the_act <= at <= returned[0] for at in asked[2:]), asked    # every later ask is the route's own
+    assert [w for w in written[stood:at_the_act] if w[:2] != LADDER_ENTRY] == _the_eligibility_written(
+        False, False, NATIVE_EXPOSURE, offered, score, query_type), written[stood:at_the_act]
+    assert (result.handled, result.source, result.used_llm) == (True, LLM_TOOLS, True), result
+    assert h.model_calls["n"] > models and h.calls[calls:] == [] and after == [], "not the model's own text"
+    ending = [w[:2] for w in written[returned[0]:] if w[:2] != LADDER_ENTRY]
+    assert ending[:6] == [
+        ("span", ("tool_calls", [])), ("span", ("prompt_tok_count", result.tokens_prompt)),
+        ("span", ("completion_tok_count", result.tokens_completion)), ("span", ("used_llm", True)),
+        ("path_stage", (LLM_TOOLS, "matched")), ("record", (LLM_TOOLS,))], ending
+    assert len(records) == 1 and records[0][0] is result and records[0][1] == turn.t0, records
+    word, fields = _the_llm_tools_note(notes)
+    assert word == "matched" and [name for name, _value in fields] == [
+        "reason", "tool_calls", "dur_ms", "source", "linkage"], fields
+    assert fields[:2] == [("reason", NATIVE_EXPOSURE), ("tool_calls", [])], fields
+
+
+def test_where_the_tool_route_answers_the_llm_tools_act_marks_its_span_notes_the_stage_and_records_the_turn(
+        h, monkeypatch):
+    """Constructed: the tool route is made to return an answer with a call and its counts. The act decides by the
+    route's answer alone. Its own writes follow the route's return, in the step's order: the four attributes of
+    the route's span from the answer, the stage's matched note with the reason and the call, then the turn's
+    record, with the answer itself and the turn's clock. The answer is the turn's and the walk goes no further."""
+    router = h.router
+    written, claims, after, handed, returned, asked, seen, notes, records = [], [], [], [], [], [], [], [], []
+    answer = RouteResult(text="a stand-in answer", source=LLM_TOOLS, handled=True, tool_calls=[_a_call_of_the_model()],
+                         used_llm=True, tokens_prompt=7, tokens_completion=3)
+    monkeypatch.setattr(router, "_lock_dispatch", False)
+    _said_before(h)
+    calls, models = len(h.calls), h.model_calls["n"]
+    _the_walk_at(h, monkeypatch, "_claim_llm_tools", written, claims, after)
+    marks = []
+    _the_llm_tools_spied(h, monkeypatch, written, handed, returned, asked, seen, answer=answer, records=records,
+                         marks=marks)
+    _path_notes(monkeypatch, notes)
+    result = router.route(NO_RULES_REQUEST, decide_only=False)
+    (claim, _again, nothing_written, stood), = claims
+    (word, since, turn, _score, _query_type), = seen
+    # the route is asked inside its own span, under the name of the code that calls the model there
+    assert [mark for mark in marks if mark[1] in ("router.llm_tools", LLM_TOOLS)] == [
+        ("span", "router.llm_tools", "llm", handed[0][0]), ("calling", LLM_TOOLS, handed[0][0])], marks
+    assert nothing_written and claim.outcome == "conditional" and claim.act == (
+        "llm_tools_route", since, NATIVE_EXPOSURE), claim
+    assert result is answer and after == [] and len(handed) == 1 and asked == [stood, stood], (after, handed, asked)
+    assert h.calls[calls:] == [] and h.model_calls["n"] == models, "the act dispatched or generated itself"
+    ending = [w[:2] for w in written[returned[0]:] if w[:2] != LADDER_ENTRY]
+    assert ending[:6] == [
+        ("span", ("tool_calls", ["run_command"])), ("span", ("prompt_tok_count", 7)),
+        ("span", ("completion_tok_count", 3)), ("span", ("used_llm", True)),
+        ("path_stage", (LLM_TOOLS, "matched")), ("record", (LLM_TOOLS,))], ending
+    assert records == [(answer, turn.t0)] and records[0][0] is answer, records
+    word, fields = _the_llm_tools_note(notes)
+    assert word == "matched" and fields[:2] == [("reason", NATIVE_EXPOSURE), ("tool_calls", [
+        {"tool": "run_command", "arguments": {"command": "uptime"}}])], fields
+    assert fields[3:] == [("source", LLM_TOOLS), ("linkage", None)] and fields[2][0] == "dur_ms", fields
+
+
+def test_where_the_tool_route_answers_nothing_the_llm_tools_act_notes_the_stage_declined_and_the_ladder_resumes(
+        h, monkeypatch):
+    """Constructed: the tool route is made to answer nothing. The act marks the route's span from what the route
+    returned, notes the stage declined with the reason and the detail, records nothing itself, and the ladder
+    resumes at the entry below, which answers the turn."""
+    router = h.router
+    written, claims, after, handed, returned, asked, seen, notes = [], [], [], [], [], [], [], []
+    answer = RouteResult(handled=False, used_llm=True, tokens_prompt=5, tokens_completion=2)
+    monkeypatch.setattr(router, "_lock_dispatch", False)
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_llm_tools", written, claims, after)
+    _the_llm_tools_spied(h, monkeypatch, written, handed, returned, asked, seen, answer=answer)
+    _path_notes(monkeypatch, notes)
+    result = router.route(NO_RULES_REQUEST, decide_only=False)
+    (claim, _again, nothing_written, _stood), = claims
+    (word, since, _turn, _score, _query_type), = seen
+    assert nothing_written and claim.outcome == "conditional" and word == "declined" and since == claim.act[1]
+    assert len(handed) == 1 and len(after) == 1 and result is not answer, (handed, after)
+    assert (result.handled, result.source) == (True, "llm_freeform"), result
+    ending = [w for w in written[returned[0]:after[0][0]] if w[:2] != LADDER_ENTRY]
+    assert ending == [
+        ("span", ("tool_calls", [])), ("span", ("prompt_tok_count", 5)), ("span", ("completion_tok_count", 2)),
+        ("span", ("used_llm", True)), ("path_stage", (LLM_TOOLS, "declined"), NO_ANSWER_FROM_THE_TOOL_ROUTE)], ending
+    word, fields = _the_llm_tools_note(notes)
+    assert (word, fields[:-1], fields[-1][0]) == ("declined", [
+        ("reason", NATIVE_EXPOSURE), ("detail", NO_ANSWER_FROM_THE_TOOL_ROUTE)], "dur_ms"), fields
+
+
+def test_a_call_the_model_makes_under_the_llm_tools_act_is_dispatched_at_the_registrys_gate_and_noted_on_the_stage(
+        h, monkeypatch):
+    """The model answers the tool route with a call. The claim named no tool: the call is the model's, made under
+    the act, and it is dispatched once through the registry's execute, the gate the claim names; the model is then
+    asked once for its words on what ran. The act notes the stage matched with the call and records the turn."""
+    router = h.router
+    written, claims, after, handed, returned, asked, seen, notes = [], [], [], [], [], [], [], []
+    continued = []
+    monkeypatch.setattr(router, "_lock_dispatch", False)
+    _said_before(h)
+    calls = len(h.calls)
+    monkeypatch.setattr(router._llm, "stream_with_tools", lambda messages, **given: iter([_a_call_of_the_model()]))
+    monkeypatch.setattr(router._llm, "continue_after_tool_call", lambda messages, call, content, **given: (
+        continued.append(call.name), LLMResponse(text="up for two days", model="stub"))[1])
+    _the_walk_at(h, monkeypatch, "_claim_llm_tools", written, claims, after)
+    _the_llm_tools_spied(h, monkeypatch, written, handed, returned, asked, seen)
+    _path_notes(monkeypatch, notes)
+    result = router.route(NO_RULES_REQUEST, decide_only=False)
+    (claim, _again, nothing_written, _stood), = claims
+    assert nothing_written and (claim.tool, claim.arguments, claim.gates) == (None, None, THE_ROUTE_GATES), claim
+    assert h.calls[calls:] == [["run_command", {"command": "uptime"}]], h.calls[calls:]
+    assert continued == ["run_command"], continued
+    assert (result.handled, result.source, [call.name for call in result.tool_calls]) == (
+        True, LLM_TOOLS, ["run_command"]), result
+    assert after == [] and len(handed) == 1, (after, handed)
+    ending = [w[:2] for w in written[returned[0]:] if w[:2] != LADDER_ENTRY]
+    assert ending[0] == ("span", ("tool_calls", ["run_command"])) and ending[4:6] == [
+        ("path_stage", (LLM_TOOLS, "matched")), ("record", (LLM_TOOLS,))], ending
+    word, fields = _the_llm_tools_note(notes)
+    assert word == "matched" and fields[1] == ("tool_calls", [
+        {"tool": "run_command", "arguments": {"command": "uptime"}}]), fields
+
+
+def test_a_turn_that_forbids_tools_has_the_llm_tools_route_stopped_at_its_own_entry_gate(h, monkeypatch):
+    """The gate the claim names is evaluated where the tool route evaluates it, at every call: here the turn's
+    prohibition is raised after the entry claimed, so the claim stands as it was made and the route's own entry
+    gate stops it. The model is not asked and nothing is dispatched; the route leaves its own note on the trail,
+    the act notes the stage declined, and the ladder resumes."""
+    router = h.router
+    written, claims, after, handed, returned, asked, seen, notes = [], [], [], [], [], [], [], []
+    monkeypatch.setattr(router, "_lock_dispatch", False)
+    _said_before(h)
+    calls, models = len(h.calls), h.model_calls["n"]
+    asked_of_the_model = []
+    monkeypatch.setattr(router._llm, "stream_with_tools", lambda messages, **given: (
+        asked_of_the_model.append(len(messages)), iter(["a text the model must not be asked for"]))[1])
+
+    def forbidden():
+        router._turn_forbids_tools = True
+
+    _the_walk_at(h, monkeypatch, "_claim_llm_tools", written, claims, after)
+    _the_llm_tools_spied(h, monkeypatch, written, handed, returned, asked, seen)
+    _path_notes(monkeypatch, notes)
+    real_act = router._act
+    monkeypatch.setattr(router, "_act", lambda turn, claim: (
+        forbidden() if claim.stage == LLM_TOOLS else None, real_act(turn, claim))[1])
+    router.route(NO_RULES_REQUEST, decide_only=False)
+    (claim, _again, nothing_written, stood), = claims
+    assert nothing_written and claim.outcome == "conditional" and claim.gates == THE_ROUTE_GATES, claim
+    assert claim.notes[5] == ("span", ("turn_text_forbids_tools", False), ()), claim.notes[5]
+    assert len(handed) == 1 and len(after) == 1 and asked == [stood, stood], (handed, after, asked)
+    assert asked_of_the_model == [] and h.calls[calls:] == [], "the model was asked, or a call was dispatched"
+    within = [w for w in written[handed[0][0]:returned[0]] if w[0] == "trail"]
+    assert within == [("trail", (LLM_TOOLS, "rejected"), {"reason": TEXT_FORBIDS})], within
+    word, fields = _the_llm_tools_note(notes)
+    assert (word, fields[:-1]) == ("declined", [
+        ("reason", NATIVE_EXPOSURE), ("detail", NO_ANSWER_FROM_THE_TOOL_ROUTE)]), fields
+    assert h.model_calls["n"] > models, "the entry below did not answer"
+
+
+@pytest.mark.parametrize("decide_only", [True, False], ids=["a caller that streams", "a caller that does not"])
+def test_the_llm_tools_acts_hand_on_the_text_as_the_turn_holds_it(h, monkeypatch, decide_only):
+    """The route's grounding (for a caller that streams) and the tool route (for one that does not) are given the
+    text as the turn holds it below the opening readings: not the lowered text, and not the text as it was typed."""
+    router = h.router
+    written, claims, after, handed, returned, asked, seen, grounds = [], [], [], [], [], [], [], []
+    answer = RouteResult(text="a stand-in answer", source=LLM_TOOLS, handled=True)
+    monkeypatch.setattr(router, "_lock_dispatch", False)
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_llm_tools", written, claims, after)
+    _the_llm_tools_spied(h, monkeypatch, written, handed, returned, asked, seen, answer=answer, grounds=grounds)
+    router.route(A_REQUEST_WITH_AN_OPENING_IN_CAPITALS, decide_only=decide_only)
+    (_word, _since, turn, _score, _query_type), = seen
+    given = [text for _at, text, _to in grounds] if decide_only else [text for _at, text in handed]
+    assert given == [turn.user_input], (grounds, handed)
+    assert turn.user_input not in (turn.lower_input, turn.original_input), "the wording does not tell the three apart"
+    assert (len(grounds), len(handed)) == ((1, 0) if decide_only else (0, 1)), (grounds, handed)
+
+
+@pytest.mark.parametrize("decide_only, outcome, kind", [
+    (True, "firm", "llm_tools_decision"), (False, "conditional", "llm_tools_route")],
+    ids=["a caller that streams", "a caller that does not"])
+def test_the_llm_tools_claim_holds_the_score_the_query_type_and_the_schemas_as_the_router_and_the_registry_gave_them(
+        h, monkeypatch, decide_only, outcome, kind):
+    """The claim alone, asked outside the walk: its notes hold the semantic score and the query type the router
+    held when it claimed and the schemas' names in the registry's order, the decision's act is given the same
+    three, and a registry that offers nothing (its offering lock) leaves an eligible turn with no schema named."""
+    router = h.router
+    monkeypatch.setattr(router, "_lock_dispatch", False)
+    _said_before(h)
+    router._last_semantic_score, router._current_query_type = 0.4375, "diagnostic"
+    router._turn_forbids_tools = False
+    turn = router_mod._LadderTurn(NO_RULES_REQUEST, decide_only=decide_only, review_callback=None)
+    monkeypatch.setattr(router._tools, "get_tool_schemas", lambda: [
+        types.SimpleNamespace(name="second_tool"), types.SimpleNamespace(name="a_first_tool")])
+    before = _digest(router)
+    claim = router._claim_llm_tools(turn)
+    offered = ("second_tool", "a_first_tool")
+    assert _digest(router) == before, "the entry wrote while it claimed"
+    assert (claim.stage, claim.outcome, claim.answerer, claim.act[0]) == (LLM_TOOLS, outcome, "model", kind), claim
+    assert claim.notes == _the_eligibility_owed(False, False, NATIVE_EXPOSURE, offered, 0.4375, "diagnostic"), claim
+    assert claim.act[2:] == ((NATIVE_EXPOSURE, offered, 0.4375, "diagnostic") if decide_only
+                             else (NATIVE_EXPOSURE,)), claim.act
+    assert claim.gates == (() if decide_only else THE_ROUTE_GATES), claim.gates
+    monkeypatch.setattr(router._tools, "get_tool_schemas", lambda: [])
+    locked_offer = router._claim_llm_tools(turn)
+    assert locked_offer.outcome == outcome and locked_offer.notes == _the_eligibility_owed(
+        False, False, NATIVE_EXPOSURE, (), 0.4375, "diagnostic"), locked_offer
+
+
+@pytest.mark.parametrize("decide_only", [True, False], ids=["a caller that streams", "a caller that does not"])
+def test_where_the_registrys_ask_raises_the_llm_tools_claim_raises_and_nothing_of_the_entry_is_written(
+        h, monkeypatch, decide_only):
+    """The names of the schemas are the registry's to give, and the claim asks for them before anything of the
+    entry is written. Where that ask raises, the exception reaches the caller of the route as it is, the tool
+    route is not entered, and nothing of the entry is on the trace: none of the six attributes of the root span
+    and no note of the stage. (The step it replaced had set the span's dispatch_locked before it asked.)"""
+    router = h.router
+    written, handed, returned, asked, seen, notes = [], [], [], [], [], []
+    monkeypatch.setattr(router, "_lock_dispatch", False)
+    _said_before(h)
+    _the_llm_tools_spied(h, monkeypatch, written, handed, returned, asked, seen)
+    _path_notes(monkeypatch, notes)
+
+    def raises(*names):
+        raise RuntimeError("the registry cannot say")
+
+    monkeypatch.setattr(router._tools, "get_tool_schemas", raises)
+    with pytest.raises(RuntimeError, match="the registry cannot say"):
+        router.route(NO_RULES_REQUEST, decide_only=decide_only)
+    assert handed == [] and seen == [], (handed, seen)
+    assert [w for w in written if w[0] == "span" and w[1][0] in (
+        "dispatch_locked", "eligible_for_tools", "eligibility_reason", "tool_schemas_offered",
+        "eligibility_inputs", "turn_text_forbids_tools")] == [], written
+    assert [note for note in notes if note[0] == LLM_TOOLS] == [], notes
+
+
+def test_the_llm_tools_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
+    steps = router_mod.LADDER_STEPS
+    at = steps.index("_claim_llm_tools")
+    assert steps[at - 1:at + 2] == (
+        "_claim_file_lifecycle", "_claim_llm_tools", "_ladder_llm_freeform")
+    assert not hasattr(ConversationRouter, "_ladder_llm_tools")
+    assert [router_mod.LADDER_ACTS.count(kind) for kind in ("llm_tools_decision", "llm_tools_route")] == [1, 1]
