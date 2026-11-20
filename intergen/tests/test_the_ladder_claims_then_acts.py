@@ -495,6 +495,7 @@ PHRASINGS = (
     ("what time is it and how much memory do i have", "decomposed", "decomposed", ["decomposed"], ""),
     ("who wrote hamlet and what year was linux created", "llm_freeform", "llm_freeform",
      ["file_lifecycle", "llm_freeform"], ""),
+    ("what is my home directory and my shell on that server", "keyword", "keyword", ["keyword"], ""),
 )
 
 
@@ -6240,4 +6241,206 @@ def test_the_llm_freeform_entry_stands_where_its_step_stood_and_the_old_step_is_
     assert not hasattr(ConversationRouter, "_ladder_llm_freeform")
     assert [router_mod.LADDER_ACTS.count(kind) for kind in (
         "llm_freeform_decision", "llm_freeform_answer")] == [1, 1]
-    assert router_mod.LADDER_ACTS[-2:] == ("llm_freeform_decision", "llm_freeform_answer")
+    assert router_mod.LADDER_ACTS[-3:-1] == ("llm_freeform_decision", "llm_freeform_answer")
+
+
+# --------------------------------------------------------------------------------------- the account_place entry
+
+THE_ACCOUNT_ELSEWHERE = "what is my home directory and my shell on that server"
+THE_CODES_OWN_WORDS = "I only read this machine, and no reading here answers this."
+THE_SHARED_REPLY_ITSELF = object()                           # no stand-in: the shared reply itself answers
+ACCOUNT_PLACE_TURNS = [                  # the request as the turn holds it; the place the claim names (None: no claim)
+    (THE_ACCOUNT_ELSEWHERE, "on that server"),
+    ("what's my shell, my home directory and my uid on github", "on github"),
+    ("What Is My Home Directory And My Shell On That Server", "on that server"),
+    ("what groups am i in and am i an admin on aws", "on aws"),
+    ("what is my home directory and my shell in paris", None),           # a place no account is at
+    ("what is my home directory and my shell at home", None),            # the whole request asks the facts
+    ("what is my home directory on that server", None),                  # one fact: the keyword route's own
+    ("what is my home directory and my shell", None),                    # no other place
+    (NO_RULES_REQUEST, None),
+]
+ACCOUNT_PLACE_ANSWERED = [asked for asked in ACCOUNT_PLACE_TURNS if asked[1]]
+
+
+def _the_account_place_spied(h, monkeypatch, written: list, handed: list, returned: list, seen: list,
+                             recorded: list, beyond: list, *, answer=THE_SHARED_REPLY_ITSELF) -> None:
+    """The account_place entry's act under spies. Each call of the shared reply for another place
+    (_another_place_read), onto `handed`: (how many writes stood, what it was given); what it returned, onto
+    `returned`: (how many writes stood, the reply, the clock). `answer` stands in for the FIRST call of the turn,
+    the entry's own: None answers nothing, an exception is raised; every later call is the reply's own. Each note
+    written through _stage, onto `seen`: (stage, word, since, the result, the fields, the clock). Each turn
+    recorded, onto `recorded` and onto `written`. And each step of the reply's dispatching branch (this machine's
+    read chosen, a tool run for an intent, the disk probe, a template's synthesis), onto `beyond`."""
+    router = h.router
+    real_reply, real_stage, real_record = router._another_place_read, router._stage, router._record
+
+    def reply(*given):
+        handed.append((len(written), given))
+        first = len(handed) == 1
+        if first and isinstance(answer, Exception):
+            raise answer
+        got = None if first and answer is None else real_reply(*given)
+        returned.append((len(written), got, time.monotonic()))
+        return got
+
+    def stage(name, word, since=None, result=None, **fields):
+        seen.append((name, word, since, result, dict(fields), time.monotonic()))
+        return real_stage(name, word, since, result, **fields)
+
+    def record(result, t0, source):
+        recorded.append((len(written), result, t0, source))
+        written.append(("record", (source,), None))
+        return real_record(result, t0, source)
+
+    monkeypatch.setattr(router, "_another_place_read", reply)
+    monkeypatch.setattr(router, "_stage", stage)
+    monkeypatch.setattr(router, "_record", record)
+    for name in ("_this_machines_read", "_execute_tool_for_intent", "_da_disk_usage", "_template_synthesis"):
+        real = getattr(router, name)
+
+        def stepped(*given, _real=real, _name=name, **more):
+            beyond.append(_name)
+            return _real(*given, **more)
+
+        monkeypatch.setattr(router, name, stepped)
+
+
+def _the_account_place_act_seen(h, monkeypatch, acts: list) -> None:
+    """The turn the account_place entry's act is given, onto `acts`."""
+    real_act = h.router._act_account_place_read
+    monkeypatch.setattr(h.router, "_act_account_place_read",
+                        lambda turn, claim: acts.append(turn) or real_act(turn, claim))
+
+
+@pytest.mark.parametrize("text, place", ACCOUNT_PLACE_TURNS, ids=[asked[0] for asked in ACCOUNT_PLACE_TURNS])
+def test_the_account_place_entry_claims_from_three_readings_of_the_text_the_turn_holds_and_writes_nothing(
+        h, monkeypatch, text, place):
+    """The claim alone, asked outside the walk. A request about two or more of the account's facts that closes on a
+    machine, a service or a site is claimed conditionally for the code, under the keyword stage's name, with the
+    place as its act's one input and no tool, no gate and no note. Any other request is not claimed and the
+    decision path is owed nothing for it. The readings are taken from the text the turn holds, never from the text
+    as it was typed (here a text the entry would read the other way), and the shared reply is not asked while the
+    entry claims."""
+    router = h.router
+    asked = []
+    _said_before(h)
+    monkeypatch.setattr(router, "_another_place_read", lambda *given: asked.append(given))
+    turn = _a_turn(text)
+    turn.original_input = NO_RULES_REQUEST if place else THE_ACCOUNT_ELSEWHERE
+    digest = _digest(router)
+    claim, again = router._claim_account_place(turn), router._claim_account_place(turn)
+    assert _digest(router) == digest and asked == [], "the entry wrote, or asked the shared reply, while it claimed"
+    assert claim == again == (Claim("keyword", "conditional", answerer="code", act=("account_place_read", place))
+                              if place else Claim(None)), claim
+
+
+@pytest.mark.parametrize("text, place", ACCOUNT_PLACE_ANSWERED, ids=[asked[0] for asked in ACCOUNT_PLACE_ANSWERED])
+def test_a_request_the_account_place_entry_claims_is_answered_in_code_and_noted_as_the_keyword_stage(
+        h, monkeypatch, text, place):
+    """A claimed request under the walk. The walk writes nothing for the claim; the act asks the shared reply once,
+    with the turn's text, for the command tool's table and as the keyword stage's, and writes nothing before it.
+    The reply answers in the code's own words and none of its dispatching branch is taken. Then, in this order,
+    the act names the keyword stage the winner with the place, notes the stage matched with the place and the
+    reply, timed from where the note is written, and records the turn with the turn's own clock. The reply is the
+    turn's answer; nothing is dispatched or generated and no entry below is reached."""
+    router = h.router
+    written, claims, after, handed, returned, seen, recorded, beyond = [], [], [], [], [], [], [], []
+    notes, acts = [], []
+    _said_before(h)
+    calls, models = len(h.calls), h.model_calls["n"]
+    _the_walk_at(h, monkeypatch, "_claim_account_place", written, claims, after)
+    _the_account_place_spied(h, monkeypatch, written, handed, returned, seen, recorded, beyond)
+    _the_account_place_act_seen(h, monkeypatch, acts)
+    _path_notes(monkeypatch, notes)
+    result = router.route(text, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    assert nothing_written and claim == again == Claim(
+        "keyword", "conditional", answerer="code", act=("account_place_read", place)), claim
+    (turn,) = acts
+    (entered, given), = handed
+    (left, answer, answered_at), = returned
+    assert given == (turn.user_input, "run_command", "keyword") and turn.user_input == text, handed
+    assert [w for w in written[stood:entered] if w[:2] != LADDER_ENTRY] == [], written[stood:entered]
+    assert [w[:2] for w in written[left:] if w[0] in ("trail", "path_stage", "record")][:3] == [
+        ("trail", ("keyword", "won")), ("path_stage", ("keyword", "matched")), ("record", ("keyword",))], written[left:]
+    assert [w[2] for w in written[left:] if w[:2] == ("trail", ("keyword", "won"))][:1] == [{"place": place}]
+    (_name, word, since, noted_with, fields, noted_at), = [note for note in seen if note[0] == "keyword"]
+    assert (word, fields) == ("matched", {"place": place}) and answered_at <= since <= noted_at, seen
+    (_at, recorded_result, t0, source), = recorded
+    assert (t0, source) == (turn.t0, "keyword"), recorded
+    assert result is answer and noted_with is answer and recorded_result is answer, "not the shared reply's answer"
+    assert (result.text, result.source, result.handled, result.tool_calls) == (
+        THE_CODES_OWN_WORDS, "keyword", True, []), result
+    assert after == [] and beyond == [] and h.calls[calls:] == [] and h.model_calls["n"] == models, (after, beyond)
+    (_stage, outcome, noted), = [note for note in notes if note[0] == "keyword"]
+    assert (outcome, [field[0] for field in noted], noted[0], noted[2]) == (
+        "matched", ["place", "dur_ms", "source", "linkage"], ("place", place), ("source", "keyword")), noted
+    assert (noted[3][1]["kind"], noted[3][1]["renderer"]) == ("code", "another_place"), noted
+
+
+def test_where_the_shared_reply_answers_nothing_the_account_place_act_writes_nothing_and_the_ladder_resumes(
+        h, monkeypatch):
+    """The claim is conditional: where the shared reply answers nothing the act names no winner, notes no stage and
+    records no turn, and the walk goes on to the entry below with nothing written since the claim."""
+    router = h.router
+    written, claims, after, handed, returned, seen, recorded, beyond = [], [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_account_place", written, claims, after)
+    _the_account_place_spied(h, monkeypatch, written, handed, returned, seen, recorded, beyond, answer=None)
+    router.route(THE_ACCOUNT_ELSEWHERE, decide_only=True)
+    claim, _again, nothing_written, stood = claims[0]
+    assert nothing_written and (claim.outcome, claim.act[0]) == ("conditional", "account_place_read"), claim
+    resumed, _notes, _turn = after[0]
+    assert handed[0][1] == (THE_ACCOUNT_ELSEWHERE, "run_command", "keyword") and returned[0][1] is None, handed
+    assert [w for w in written[stood:resumed] if w[:2] != LADDER_ENTRY] == [], written[stood:resumed]
+    assert [note for note in seen if note[0] == "keyword" and "place" in note[4]] == [], "the entry's own note"
+
+
+def test_where_the_shared_reply_raises_the_account_place_act_raises_and_nothing_of_the_stage_is_written(
+        h, monkeypatch):
+    """The claim asks nothing that writes. Where the shared reply raises under the act, the exception reaches the
+    caller of the route as it is: no winner is named, no note of the keyword stage is written, no turn is recorded
+    and no entry below is reached, as with the step this entry replaced."""
+    router = h.router
+    written, claims, after, handed, returned, seen, recorded, beyond, notes = [], [], [], [], [], [], [], [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_account_place", written, claims, after)
+    _the_account_place_spied(h, monkeypatch, written, handed, returned, seen, recorded, beyond,
+                             answer=RuntimeError("the shared reply cannot say"))
+    _path_notes(monkeypatch, notes)
+    with pytest.raises(RuntimeError, match="the shared reply cannot say"):
+        router.route(THE_ACCOUNT_ELSEWHERE, decide_only=True)
+    (_claim, _again, nothing_written, stood), = claims
+    assert nothing_written and len(handed) == 1 and returned == [] and after == [], (handed, returned, after)
+    assert [w for w in written[stood:] if w[0] in ("trail", "record") and w[1][0] == "keyword"] == [], written[stood:]
+    assert [note for note in notes if note[0] == "keyword"] == [] and recorded == [], (notes, recorded)
+
+
+def test_the_account_place_act_hands_on_the_text_as_the_turn_holds_it(h, monkeypatch):
+    """A polite opening and a question mark are taken off above the entry: the act's one question is given the text
+    the turn holds, not the text as it was typed, and the request is answered as the plain wording is."""
+    router = h.router
+    written, claims, after, handed, returned, seen, recorded, beyond, acts = [], [], [], [], [], [], [], [], []
+    typed = "please, " + THE_ACCOUNT_ELSEWHERE + "?"
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_account_place", written, claims, after)
+    _the_account_place_spied(h, monkeypatch, written, handed, returned, seen, recorded, beyond)
+    _the_account_place_act_seen(h, monkeypatch, acts)
+    result = router.route(typed, decide_only=True)
+    (turn,) = acts
+    assert turn.user_input == THE_ACCOUNT_ELSEWHERE and turn.original_input != turn.user_input, vars(turn)
+    assert [given for _stood, given in handed] == [(THE_ACCOUNT_ELSEWHERE, "run_command", "keyword")], handed
+    assert (result.text, result.source, result.handled) == (THE_CODES_OWN_WORDS, "keyword", True), result
+
+
+def test_the_account_place_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
+    steps = router_mod.LADDER_STEPS
+    at = steps.index("_claim_account_place")
+    assert steps[at - 1:at + 2] == (
+        "_claim_bare_affirmative_guard", "_claim_account_place", "_ladder_decomposition")
+    assert steps.count("_claim_account_place") == 1 and not hasattr(ConversationRouter, "_ladder_account_place")
+    assert router_mod.LADDER_ACTS.count("account_place_read") == 1
+    assert router_mod.LADDER_ACTS[-1] == "account_place_read"
+    assert [name for name in steps if name.startswith("_ladder_")] == [
+        "_ladder_opening", "_ladder_opening_readings", "_ladder_search_word", "_ladder_decomposition"]

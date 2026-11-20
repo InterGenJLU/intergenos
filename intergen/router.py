@@ -5324,7 +5324,9 @@ LADDER_STAGES = (
 )
 
 # THE WALK'S STEPS, in the order _route_impl takes them: every stage of
-# LADDER_STAGES and, between them, the readings later stages share (the turn's
+# LADDER_STAGES, one entry the decision path records under the keyword stage's
+# name (the account's facts asked of another place) and, between them, the
+# readings later stages share (the turn's
 # opening, the person's word for a web search, the request's split). Each names
 # a method of ConversationRouter that takes the turn. An entry that has been
 # separated (_claim_<stage>) returns a Claim: what it knows about the turn
@@ -5338,7 +5340,7 @@ LADDER_STEPS = (
     "_claim_pending_action_offer", "_claim_pending_ipv6_offer",
     "_claim_pending_search_offer", "_ladder_search_word",
     "_claim_referent_gap_answer", "_claim_pro_verb_follow_up",
-    "_claim_bare_affirmative_guard", "_ladder_account_place",
+    "_claim_bare_affirmative_guard", "_claim_account_place",
     "_ladder_decomposition", "_claim_capability_question",
     "_claim_forget_in_compound", "_claim_direct_answer",
     "_claim_typed_package_command", "_claim_follow_up_action",
@@ -5366,6 +5368,7 @@ LADDER_ACTS = (
     "semantic_route", "system_map_answer", "destructive_decline_answer",
     "state_question_run", "file_lifecycle_attempt", "llm_tools_decision",
     "llm_tools_route", "llm_freeform_decision", "llm_freeform_answer",
+    "account_place_read",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -7077,9 +7080,21 @@ class ConversationRouter(RouterInterface):
         self._stage("bare_affirmative_guard", "matched", since, result)
         return result
 
-    def _ladder_account_place(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """A question about the account's own facts in another place: answered as the
-        keyword stage, or None."""
+    def _claim_account_place(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's account_place entry: a question about two or more of
+        the account's own facts, asked of a machine, a service or a site its
+        closing phrase names, is this entry's. The decision path keeps no
+        stage of this entry's own: where its act answers, the answer is the
+        keyword stage's, and the claim names that stage; where the entry does
+        not claim the turn the path records nothing of it. The closing place
+        is read from the whole request, above the entry that splits it. The
+        act hands the request to the shared reply for another place
+        (_another_place_read), which may answer nothing, so the claim is
+        conditional and the ladder then resumes at the next entry. For a
+        request this entry claims, that reply is the code's own words: it
+        reads no table of this machine and dispatches nothing, so the claim
+        names no tool and no gate. The claim reads the turn and writes
+        nothing."""
         # M8 wave 6 CAPABILITY-QUESTION GROUNDING (unified, generalizes M8-3): a
         # capability QUESTION — about web search ("can you search the internet?"), a
         # pkm command ("how do I use pkm add"), or a live tool ("can you start and stop
@@ -7113,14 +7128,28 @@ class ConversationRouter(RouterInterface):
         if (names_another_account_place(account_place)
                 and not names_own_account_facts(turn.user_input)
                 and names_own_account_facts(without_another_place(turn.user_input) or "")):
-            account_reply = self._another_place_read(turn.user_input, "run_command", "keyword")
-            if account_reply is not None:
-                self._won("keyword", place=account_place)
-                self._stage("keyword", "matched", time.monotonic(), account_reply,
-                            place=account_place)
-                self._record(account_reply, turn.t0, "keyword")
-                return account_reply
-        return None
+            return Claim("keyword", "conditional", answerer="code",
+                         act=("account_place_read", account_place))
+        return Claim(None)
+
+    def _act_account_place_read(self, turn: "_LadderTurn", claim: "Claim"
+                                ) -> "RouteResult | None":
+        """The account_place entry's act: the request is handed to the shared
+        reply for another place (_another_place_read) as the keyword stage's.
+        Where it answers, the answer is the turn's: the winner's note and the
+        keyword stage's matched note carry the place, the note timed from
+        where it is written, and the turn is recorded. Where it answers
+        nothing, nothing is noted and nothing is answered: the ladder resumes
+        at the next entry."""
+        _kind, account_place = claim.act
+        account_reply = self._another_place_read(turn.user_input, "run_command", "keyword")
+        if account_reply is None:
+            return None
+        self._won("keyword", place=account_place)
+        self._stage("keyword", "matched", time.monotonic(), account_reply,
+                    place=account_place)
+        self._record(account_reply, turn.t0, "keyword")
+        return account_reply
 
     def _ladder_decomposition(self, turn: "_LadderTurn") -> "RouteResult | None":
         """The request's split into clauses, read once for the stages after it. It answers
