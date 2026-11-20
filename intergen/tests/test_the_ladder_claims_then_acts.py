@@ -6528,6 +6528,40 @@ def test_a_request_the_account_place_entry_claims_is_answered_in_code_and_noted_
     assert (noted[3][1]["kind"], noted[3][1]["renderer"]) == ("code", "another_place"), noted
 
 
+THE_HOSTNAME_ELSEWHERE = "what's my hostname on that server?"    # the text without the place names no account fact
+
+
+def test_a_request_whose_remainder_names_no_fact_of_the_account_is_not_claimed_and_no_step_is_taken_for_it(
+        h, monkeypatch):
+    """A request that closes on another place and asks nothing of the user's own account, under the walk. The entry
+    does not claim it, so its act is never entered and no step of the shared reply's dispatching branch (this
+    machine's read chosen, a tool run for an intent, the disk probe, a template's synthesis) is taken on the entry's
+    behalf: a claim that dropped its third reading would hand the request to the act, and the act to that branch.
+    What the entries below do with the request is theirs."""
+    router = h.router
+    written, claims, after, handed, returned, seen, recorded, beyond = [], [], [], [], [], [], [], []
+    acts, taken = [], []
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_account_place", written, claims, after)
+    _the_account_place_spied(h, monkeypatch, written, handed, returned, seen, recorded, beyond)
+    real_act = router._act_account_place_read
+
+    def act(turn, claim):
+        acts.append(turn)
+        stood = len(beyond)
+        try:
+            return real_act(turn, claim)
+        finally:
+            taken.extend(beyond[stood:])
+
+    monkeypatch.setattr(router, "_act_account_place_read", act)
+    router.route(THE_HOSTNAME_ELSEWHERE, decide_only=True)
+    assert taken == [], taken
+    assert acts == [], "the act was entered for a request the entry does not claim"
+    (claim, again, nothing_written, _stood), = claims
+    assert nothing_written and claim == again == Claim(None), claim
+
+
 def test_where_the_shared_reply_answers_nothing_the_account_place_act_writes_nothing_and_the_ladder_resumes(
         h, monkeypatch):
     """The claim is conditional: where the shared reply answers nothing the act names no winner, notes no stage and
