@@ -5348,7 +5348,7 @@ LADDER_STEPS = (
     "_claim_system_noun_teach", "_claim_keyword", "_claim_semantic",
     "_claim_system_map", "_claim_destructive_decline",
     "_claim_state_question_guard", "_claim_file_lifecycle",
-    "_claim_llm_tools", "_ladder_llm_freeform",
+    "_claim_llm_tools", "_claim_llm_freeform",
 )
 
 # THE KINDS OF ACT the walk's one call site runs (ConversationRouter._act). A
@@ -5365,7 +5365,7 @@ LADDER_ACTS = (
     "assistant_template_answer", "clause_re_entry", "keyword_route",
     "semantic_route", "system_map_answer", "destructive_decline_answer",
     "state_question_run", "file_lifecycle_attempt", "llm_tools_decision",
-    "llm_tools_route",
+    "llm_tools_route", "llm_freeform_decision", "llm_freeform_answer",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -8834,29 +8834,61 @@ class ConversationRouter(RouterInterface):
                     detail="the tool route returned no answer")
         return None
 
-    def _ladder_llm_freeform(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The ladder's llm_freeform stage: its answer, or None when the stage does not
-        answer the turn."""
-        # P4: LLM free response (fallback)
+    def _claim_llm_freeform(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's llm_freeform entry, the last one: the model's free
+        answer (P4, the fallback). It asks nothing of its own: every turn
+        that reaches it is claimed firmly for the model, with no tool and no
+        gate, since nothing is dispatched here. The entry's one question
+        (what grounds the answer, or the pointer to the system's
+        documentation) reads the machine and is asked where the answer is
+        made, in the freeform route its acts call. For a caller that streams
+        (decide_only) the claim holds the semantic score and the query type
+        as the router held them here, for the decision its act writes."""
         _s = time.monotonic()
         if turn.decide_only:
-            # Generation happens once, in the streaming caller. (d)-closure: the
-            # streamed freeform verdict — where session_7074c444's fabrication
-            # rode — is now recorded instead of dropped before _record.
-            glass.emit("route", "decided", detail={
-                "source": "llm_freeform", "decide_only": True, "streamed": True,
-                "query_type": self._current_query_type,
-                "semantic_score": self._last_semantic_score})
-            _ff = self._try_llm_freeform(turn.user_input, decide_only=True,
-                                         record_started_at=turn.t0)
-            self._stage("llm_freeform", "matched", _s, _ff,
-                        streamed=not _ff.handled)
-            return _ff
+            return Claim("llm_freeform", "firm", answerer="model",
+                         act=("llm_freeform_decision", _s,
+                              self._last_semantic_score,
+                              self._current_query_type))
+        return Claim("llm_freeform", "firm", answerer="model",
+                     act=("llm_freeform_answer", _s))
+
+    def _act_llm_freeform_decision(self, turn: "_LadderTurn", claim: "Claim"
+                                   ) -> "RouteResult":
+        """The llm_freeform entry's act for a caller that streams
+        (decide_only): the route's decision is written first, from what the
+        claim read, then the freeform route is asked with the turn's start.
+        The route answers here only with its pointer to the system's
+        documentation, a turn it records itself; otherwise nothing is
+        generated and what it found for the model goes with the decision to
+        the caller that builds the request. The stage is noted matched either
+        way, as streamed where the route did not answer."""
+        _kind, since, score, query_type = claim.act
+        # Generation happens once, in the streaming caller. (d)-closure: the
+        # streamed freeform verdict — where session_7074c444's fabrication
+        # rode — is now recorded instead of dropped before _record.
+        glass.emit("route", "decided", detail={
+            "source": "llm_freeform", "decide_only": True, "streamed": True,
+            "query_type": query_type,
+            "semantic_score": score})
+        _ff = self._try_llm_freeform(turn.user_input, decide_only=True,
+                                     record_started_at=turn.t0)
+        self._stage("llm_freeform", "matched", since, _ff,
+                    streamed=not _ff.handled)
+        return _ff
+
+    def _act_llm_freeform_answer(self, turn: "_LadderTurn", claim: "Claim"
+                                 ) -> "RouteResult":
+        """The llm_freeform entry's act where the answer is made here: the
+        freeform route is asked inside its own span, the span is marked with
+        the answer's two counts, the stage is noted matched, the turn is
+        recorded and the answer is the turn's."""
+        _kind, since = claim.act
         with get_tracer().span("router.llm_freeform", kind="llm") as _llm_span:
             result = self._try_llm_freeform(turn.user_input)
             _llm_span.set_attribute("prompt_tok_count", result.tokens_prompt)
             _llm_span.set_attribute("completion_tok_count", result.tokens_completion)
-        self._stage("llm_freeform", "matched", _s, result)
+        self._stage("llm_freeform", "matched", since, result)
         self._record(result, turn.t0, "llm_freeform")
         return result
 

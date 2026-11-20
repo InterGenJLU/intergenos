@@ -478,9 +478,10 @@ PHRASINGS = (
     ("how much free space is on the disk", "keyword", "keyword", ["direct_answer", "keyword"], ""),
     ("sudo pkm install steam", "keyword", "typed_package_command", ["direct_answer", "typed_package_command"], ""),
     ("open the application calculator", "keyword", "follow_up_action",
-     ["direct_answer", "file_lifecycle", "direct_answer", "follow_up_action"], "what is the capital of peru"),
+     ["direct_answer", "file_lifecycle", "llm_freeform", "direct_answer", "follow_up_action"],
+     "what is the capital of peru"),
     ("install it", "keyword", "follow_up_action",
-     ["direct_answer", "file_lifecycle", "direct_answer", "follow_up_action"], "hello there"),
+     ["direct_answer", "file_lifecycle", "llm_freeform", "direct_answer", "follow_up_action"], "hello there"),
     ("what is my ip", "ip_answer", "ip", ["direct_answer", "ip"], ""),
     ("what's my ip on that server?", "ip_answer", "ip", ["direct_answer", "ip"], ""),
     ("how do i take a screenshot", "explain", "explain", ["direct_answer", "explain"], ""),
@@ -492,7 +493,8 @@ PHRASINGS = (
     ("can you restart the bluetooth service?", "capability_question", "capability_question",
      ["capability_question"], ""),
     ("what time is it and how much memory do i have", "decomposed", "decomposed", ["decomposed"], ""),
-    ("who wrote hamlet and what year was linux created", "llm_freeform", "llm_freeform", ["file_lifecycle"], ""),
+    ("who wrote hamlet and what year was linux created", "llm_freeform", "llm_freeform",
+     ["file_lifecycle", "llm_freeform"], ""),
 )
 
 
@@ -2986,10 +2988,13 @@ def _the_walk_at(h, monkeypatch, entry: str, written: list, claims: list, after:
     nothing was written between the two, how many writes stood before it). Every trail step WRITTEN, onto `written`
     with the trace writes in the order made (a step held while a question is asked as a reading is not written).
     And where the walk reaches the entry after it, onto `after`: (how many writes stood, the turn's notes, the
-    turn). An act that asks its own entry again, with more than the turn, reaches the entry itself."""
+    turn). An act that asks its own entry again, with more than the turn, reaches the entry itself. No entry follows
+    the ladder's last one: `after` stays empty there."""
     router = h.router
-    following = router_mod.LADDER_STEPS[router_mod.LADDER_STEPS.index(entry) + 1]
-    real_trail, real_claim, real_next = router._trail_note, getattr(router, entry), getattr(router, following)
+    steps = router_mod.LADDER_STEPS
+    following = None if entry == steps[-1] else steps[steps.index(entry) + 1]
+    real_trail, real_claim = router._trail_note, getattr(router, entry)
+    real_next = following and getattr(router, following)
 
     def trail(stage, what, **why):
         if router._held_records is None:
@@ -3014,7 +3019,8 @@ def _the_walk_at(h, monkeypatch, entry: str, written: list, claims: list, after:
     _trace_writes(monkeypatch, written)
     monkeypatch.setattr(router, "_trail_note", trail)
     monkeypatch.setattr(router, entry, asked)
-    monkeypatch.setattr(router, following, next_entry)
+    if following:
+        monkeypatch.setattr(router, following, next_entry)
 
 
 def _the_walk_at_explain(h, monkeypatch, written: list, claims: list, after: list) -> None:
@@ -5942,6 +5948,296 @@ def test_the_llm_tools_entry_stands_where_its_step_stood_and_the_old_step_is_gon
     steps = router_mod.LADDER_STEPS
     at = steps.index("_claim_llm_tools")
     assert steps[at - 1:at + 2] == (
-        "_claim_file_lifecycle", "_claim_llm_tools", "_ladder_llm_freeform")
+        "_claim_file_lifecycle", "_claim_llm_tools", "_claim_llm_freeform")
     assert not hasattr(ConversationRouter, "_ladder_llm_tools")
     assert [router_mod.LADDER_ACTS.count(kind) for kind in ("llm_tools_decision", "llm_tools_route")] == [1, 1]
+
+
+# ---------------------------------------------------------------------------------------- the llm_freeform entry
+
+LLM_FREEFORM = "llm_freeform"
+THE_FREEFORM_ROUTE_ITSELF = object()                         # no stand-in: the freeform route itself answers
+A_READING_CHANGED_AFTER_THE_CLAIM = (0.8125, "changed after the claim")
+THE_ROUTES_OWN_POINTER = "wiki_uncovered"                    # the source of the one answer the route makes in code
+A_QUESTION_THE_DOCUMENTATION_IS_POINTED_AT = "witout searching the web, how does pkm work"   # the corpus's wording
+
+
+def _the_llm_freeform_spied(h, monkeypatch, written: list, handed: list, returned: list, seen: list,
+                            answer=THE_FREEFORM_ROUTE_ITSELF, records=None, marks=None, after_the_claim=None) -> None:
+    """The freeform route as the entry's act calls it: onto `handed` where it is entered (how many writes stood, the
+    request, the keyword arguments it was given) and onto `returned` where it returns (how many writes stood, its
+    answer). With `answer`, a stand-in that returns it, or raises it where it is an exception. Each note of the
+    stage goes onto `seen` where it is written: (the note's word, its start, the turn the walk acts on or None, the
+    answer the note was given or None, the note's own fields). `after_the_claim` is called once the walk hands the
+    entry's claim to its act, before the act runs. The turn's record and every attribute set on a span go onto
+    `written`; with `records`, each record's (result, clock) goes onto it. With `marks`, each span the tracer opens
+    goes onto it as ("span", its name, its kind, how many writes stood)."""
+    router = h.router
+    real, real_record, real_stage, real_act, acted = (
+        router._try_llm_freeform, router._record, router._stage, router._act, [])
+
+    def helper(text, **given):
+        handed.append((len(written), text, given))
+        if isinstance(answer, Exception):
+            raise answer
+        result = real(text, **given) if answer is THE_FREEFORM_ROUTE_ITSELF else answer
+        returned.append((len(written), result))
+        return result
+
+    def stage(name, word, since=None, *more, **fields):
+        if name == LLM_FREEFORM:
+            seen.append((word, since, acted[-1] if acted else None, more[0] if more else None, dict(fields)))
+        return real_stage(name, word, since, *more, **fields)
+
+    def act(turn, claim):
+        if claim.stage == LLM_FREEFORM:
+            acted.append(turn)
+            if after_the_claim is not None:
+                after_the_claim()
+        return real_act(turn, claim)
+
+    def record(result, t0, source):
+        written.append(("record", (source,)))
+        if records is not None:
+            records.append((result, t0))
+        return real_record(result, t0, source)
+
+    monkeypatch.setattr(router, "_try_llm_freeform", helper)
+    monkeypatch.setattr(router, "_stage", stage)
+    monkeypatch.setattr(router, "_act", act)
+    monkeypatch.setattr(router, "_record", record)
+    if marks is not None:
+        monkeypatch.setattr(trace_mod.Tracer, "span", lambda self, name, *a, _real=trace_mod.Tracer.span, **k: (
+            marks.append(("span", name, k.get("kind"), len(written))), _real(self, name, *a, **k))[1])
+    for kind in (trace_mod.Span, trace_mod._NoopSpan):
+        monkeypatch.setattr(kind, "set_attribute", lambda self, name, value, _real=kind.set_attribute: (
+            written.append(("span", (name, value))), _real(self, name, value))[1])
+
+
+def _the_llm_freeform_note(notes: list) -> tuple:
+    (word, fields), = [(note[1], note[2]) for note in notes if note[0] == LLM_FREEFORM]
+    return word, fields
+
+
+def test_a_turn_of_a_caller_that_streams_is_claimed_firmly_by_the_llm_freeform_entry_and_its_act_hands_the_decision_on(
+        h, monkeypatch):
+    """The ladder's last entry asks nothing: a turn that reaches it is claimed firmly for the model, with no tool, no
+    gate and no note. For a caller that streams the act writes the route's decision FIRST, from what the CLAIM read
+    (the score and the query type are changed on the router after the claim, and the decision does not follow them),
+    then asks the freeform route once, with the turn's text, deciding only and with the turn's clock, and notes the
+    stage matched and streamed with the route's own answer, which is the turn's. Nothing is generated, dispatched
+    or recorded."""
+    router = h.router
+    written, claims, after, handed, returned, seen, notes, held = [], [], [], [], [], [], [], []
+    monkeypatch.setattr(router, "_lock_dispatch", True)
+    _said_before(h)
+    calls, models = len(h.calls), h.model_calls["n"]
+
+    def changed():
+        held.append((router._last_semantic_score, router._current_query_type))
+        router._last_semantic_score, router._current_query_type = A_READING_CHANGED_AFTER_THE_CLAIM
+
+    _the_walk_at(h, monkeypatch, "_claim_llm_freeform", written, claims, after)
+    _the_llm_freeform_spied(h, monkeypatch, written, handed, returned, seen, after_the_claim=changed)
+    _path_notes(monkeypatch, notes)
+    before = time.monotonic()
+    result = router.route(NO_RULES_REQUEST, decide_only=True)
+    (claim, again, nothing_written, stood), = claims
+    assert before <= claim.act[1] <= time.monotonic(), claim.act      # the start the claim took, in this turn
+    assert nothing_written, "the entry wrote while it claimed"
+    (word, since, turn, noted_with, fields), = seen
+    (score, query_type), = held
+    assert (score, query_type) != A_READING_CHANGED_AFTER_THE_CLAIM and query_type is not None, held
+    assert claim == Claim(LLM_FREEFORM, "firm", answerer="model",
+                          act=("llm_freeform_decision", since, score, query_type)), claim
+    assert _timeless(again) == _timeless(claim) and (word, fields) == ("matched", {"streamed": True}), seen
+    (entered, given, keywords), = handed
+    (left, answer), = returned
+    assert (given, keywords) == (turn.user_input, {"decide_only": True, "record_started_at": turn.t0}), handed
+    assert [w for w in written[stood:entered] if w[:2] != LADDER_ENTRY] == [
+        ("emit", ("route", "decided"), {"source": LLM_FREEFORM, "decide_only": True, "streamed": True,
+                                        "query_type": query_type, "semantic_score": score})], written[stood:entered]
+    assert [w[:2] for w in written[left:] if w[:2] != LADDER_ENTRY][:1] == [
+        ("path_stage", (LLM_FREEFORM, "matched"))], written[left:]
+    assert result is answer and noted_with is answer, "the route's answer is not the turn's, or not the note's"
+    assert (result.text, result.source, result.handled) == ("", LLM_FREEFORM, False), result
+    assert [w for w in written[stood:] if w[0] == "record"] == [], "a record of a turn nothing answered yet"
+    assert after == [] and h.calls[calls:] == [] and h.model_calls["n"] == models, "dispatched or generated"
+    word, fields = _the_llm_freeform_note(notes)
+    assert (word, fields[0], fields[1][0], fields[2:]) == (
+        "matched", ("streamed", True), "dur_ms", [("source", LLM_FREEFORM), ("linkage", None)]), fields
+
+
+@pytest.mark.parametrize("handled, source, streamed", [
+    (False, LLM_FREEFORM, True), (True, THE_ROUTES_OWN_POINTER, False)],
+    ids=["the route hands the decision on", "the route answers with its own pointer"])
+def test_the_llm_freeform_decision_act_notes_the_stage_streamed_only_where_the_route_did_not_answer(
+        h, monkeypatch, handled, source, streamed):
+    """Constructed: the freeform route is made to return a decision handed on, or an answer of its own. The act
+    decides nothing: it notes the stage matched with the route's answer, streamed exactly where the route did not
+    answer, and returns that answer. It records no turn itself: a turn the route answers for a caller that streams
+    is the route's to record, with the clock the act gave it."""
+    router = h.router
+    written, claims, after, handed, returned, seen, notes = [], [], [], [], [], [], []
+    answer = RouteResult(text="a stand-in pointer" if handled else "", source=source, handled=handled)
+    monkeypatch.setattr(router, "_lock_dispatch", True)
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_llm_freeform", written, claims, after)
+    _the_llm_freeform_spied(h, monkeypatch, written, handed, returned, seen, answer=answer)
+    _path_notes(monkeypatch, notes)
+    result = router.route(NO_RULES_REQUEST, decide_only=True)
+    (_claim, _again, nothing_written, stood), = claims
+    (word, _since, turn, noted_with, fields), = seen
+    (_entered, given, keywords), = handed
+    assert nothing_written and (given, keywords) == (
+        turn.user_input, {"decide_only": True, "record_started_at": turn.t0}), handed
+    assert (word, fields) == ("matched", {"streamed": streamed}) and result is answer and noted_with is answer, seen
+    assert [w for w in written[stood:] if w[0] == "record"] == [], "the act recorded a turn that is the route's"
+    word, fields = _the_llm_freeform_note(notes)
+    assert (word, fields[0], fields[2:]) == ("matched", ("streamed", streamed), [
+        ("source", source), ("linkage", None)]), fields
+
+
+@pytest.mark.parametrize("source", [LLM_FREEFORM, THE_ROUTES_OWN_POINTER],
+                         ids=["the model's answer", "the route's own pointer"])
+def test_a_turn_of_a_caller_that_does_not_stream_is_claimed_firmly_by_the_llm_freeform_entry_and_its_act_records_it(
+        h, monkeypatch, source):
+    """Constructed: the freeform route is made to return an answer with its counts. For a caller that does not
+    stream the claim is firm and its act is given the start alone. Nothing of the entry is written before the route
+    is asked, inside its own span, with the turn's text and no keyword. The act's own writes follow the route's
+    return, in the step's order: the two counts on the route's span, the stage's matched note with the answer, then
+    the turn's record under the entry's name, whatever the answer's own source, with the answer itself and the
+    turn's clock. The answer is the turn's."""
+    router = h.router
+    written, claims, after, handed, returned, seen, notes, records, marks = [], [], [], [], [], [], [], [], []
+    answer = RouteResult(text="a stand-in answer", source=source, handled=True, used_llm=source == LLM_FREEFORM,
+                         tokens_prompt=7, tokens_completion=3)
+    monkeypatch.setattr(router, "_lock_dispatch", True)
+    _said_before(h)
+    calls, models = len(h.calls), h.model_calls["n"]
+    _the_walk_at(h, monkeypatch, "_claim_llm_freeform", written, claims, after)
+    _the_llm_freeform_spied(h, monkeypatch, written, handed, returned, seen, answer=answer, records=records,
+                            marks=marks)
+    _path_notes(monkeypatch, notes)
+    result = router.route(NO_RULES_REQUEST, decide_only=False)
+    (claim, again, nothing_written, stood), = claims
+    (word, since, turn, noted_with, fields), = seen
+    assert nothing_written and claim == Claim(LLM_FREEFORM, "firm", answerer="model",
+                                              act=("llm_freeform_answer", since)), claim
+    assert _timeless(again) == _timeless(claim) and (word, fields) == ("matched", {}), seen
+    (entered, given, keywords), = handed
+    (left, _answer), = returned
+    assert (given, keywords) == (turn.user_input, {}), handed
+    assert [mark for mark in marks if mark[1] == "router.llm_freeform"] == [
+        ("span", "router.llm_freeform", "llm", entered)], marks
+    assert [w for w in written[stood:entered] if w[:2] != LADDER_ENTRY] == [], written[stood:entered]
+    ending = [w[:2] for w in written[left:] if w[:2] != LADDER_ENTRY]
+    assert ending[:4] == [
+        ("span", ("prompt_tok_count", 7)), ("span", ("completion_tok_count", 3)),
+        ("path_stage", (LLM_FREEFORM, "matched")), ("record", (LLM_FREEFORM,))], ending
+    assert records == [(answer, turn.t0)] and records[0][0] is answer, records
+    assert result is answer and noted_with is answer and after == [], (result, after)
+    assert h.calls[calls:] == [] and h.model_calls["n"] == models, "the act dispatched or generated itself"
+    word, fields = _the_llm_freeform_note(notes)
+    assert (word, fields[0][0], fields[1:]) == ("matched", "dur_ms", [("source", source), ("linkage", None)]), fields
+
+
+@pytest.mark.parametrize("decide_only", [True, False], ids=["a caller that streams", "a caller that does not"])
+def test_the_freeform_routes_own_pointer_is_recorded_once_under_the_llm_freeform_entry(h, monkeypatch, decide_only):
+    """The route itself, no stand-in: a question it answers with its pointer to the system's documentation. For a
+    caller that streams the route records the turn, inside the act's ask and under the pointer's own name, the
+    stage is noted matched and not streamed, and the act records nothing more. For a caller that does not, the act
+    records it after the stage's note, under the entry's name. One record either way, and no model call."""
+    router = h.router
+    written, claims, after, handed, returned, seen = [], [], [], [], [], []
+    monkeypatch.setattr(router, "_lock_dispatch", True)
+    _said_before(h)
+    models = h.model_calls["n"]
+    _the_walk_at(h, monkeypatch, "_claim_llm_freeform", written, claims, after)
+    _the_llm_freeform_spied(h, monkeypatch, written, handed, returned, seen)
+    result = router.route(A_QUESTION_THE_DOCUMENTATION_IS_POINTED_AT, decide_only=decide_only)
+    (_claim, _again, nothing_written, stood), = claims
+    (word, _since, _turn, noted_with, fields), = seen
+    (entered, _given, _keywords), = handed
+    (left, answer), = returned
+    assert nothing_written and result is answer and noted_with is answer, result
+    assert (result.source, result.handled, result.used_llm) == (THE_ROUTES_OWN_POINTER, True, False), result
+    assert (word, fields) == ("matched", {"streamed": False} if decide_only else {}), seen
+    recorded = [(at, w[1]) for at, w in enumerate(written) if w[0] == "record" and at >= stood]
+    assert len(recorded) == 1 and h.model_calls["n"] == models, recorded
+    (at, named), = recorded
+    assert (named, entered <= at < left) == (
+        ((THE_ROUTES_OWN_POINTER,), True) if decide_only else ((LLM_FREEFORM,), False)), (recorded, entered, left)
+
+
+@pytest.mark.parametrize("decide_only", [True, False], ids=["a caller that streams", "a caller that does not"])
+def test_the_llm_freeform_acts_hand_on_the_text_as_the_turn_holds_it(h, monkeypatch, decide_only):
+    """The freeform route is given the text as the turn holds it below the opening readings: not the lowered text,
+    and not the text as it was typed."""
+    router = h.router
+    written, claims, after, handed, returned, seen = [], [], [], [], [], []
+    answer = RouteResult(text="a stand-in answer", source=LLM_FREEFORM, handled=True)
+    monkeypatch.setattr(router, "_lock_dispatch", True)
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_llm_freeform", written, claims, after)
+    _the_llm_freeform_spied(h, monkeypatch, written, handed, returned, seen, answer=answer)
+    router.route(A_REQUEST_WITH_AN_OPENING_IN_CAPITALS, decide_only=decide_only)
+    (_word, _since, turn, _noted_with, _fields), = seen
+    assert [text for _at, text, _keywords in handed] == [turn.user_input], handed
+    assert turn.user_input not in (turn.lower_input, turn.original_input), "the wording does not tell the three apart"
+
+
+@pytest.mark.parametrize("decide_only, kind, inputs", [
+    (True, "llm_freeform_decision", (0.4375, "diagnostic")), (False, "llm_freeform_answer", ())],
+    ids=["a caller that streams", "a caller that does not"])
+def test_the_llm_freeform_claim_asks_nothing_and_holds_the_score_and_the_query_type_as_the_router_gave_them(
+        h, monkeypatch, decide_only, kind, inputs):
+    """The claim alone, asked outside the walk: firm and the model's on either caller, with no tool, no gate, no
+    note and nothing to commit. The freeform route is not asked while the entry claims. The decision's act is given
+    the semantic score and the query type the router held when it claimed, the answering act the start alone."""
+    router = h.router
+    asked = []
+    _said_before(h)
+    monkeypatch.setattr(router, "_last_semantic_score", 0.4375, raising=False)
+    monkeypatch.setattr(router, "_current_query_type", "diagnostic", raising=False)
+    monkeypatch.setattr(router, "_try_llm_freeform", lambda *given, **keywords: asked.append((given, keywords)))
+    turn = router_mod._LadderTurn(NO_RULES_REQUEST, decide_only=decide_only, review_callback=None)
+    digest, before = _digest(router), time.monotonic()
+    claim = router._claim_llm_freeform(turn)
+    assert _digest(router) == digest and asked == [], "the entry wrote, or asked the route, while it claimed"
+    assert before <= claim.act[1] <= time.monotonic(), claim.act
+    assert claim == Claim(LLM_FREEFORM, "firm", answerer="model", act=(kind, claim.act[1]) + inputs), claim
+
+
+@pytest.mark.parametrize("decide_only", [True, False], ids=["a caller that streams", "a caller that does not"])
+def test_where_the_freeform_route_raises_the_llm_freeform_act_raises_and_no_note_of_the_stage_is_written(
+        h, monkeypatch, decide_only):
+    """The claim asks nothing that can fail. Where the freeform route raises under the act, the exception reaches
+    the caller of the route as it is, with no note of the stage and no record under the entry's name. For a caller
+    that streams the route's decision stands written, since the act writes it before it asks the route, as the
+    step it replaced did; for a caller that does not, nothing of the entry is written at all."""
+    router = h.router
+    written, claims, after, handed, returned, seen, notes = [], [], [], [], [], [], []
+    monkeypatch.setattr(router, "_lock_dispatch", True)
+    _said_before(h)
+    _the_walk_at(h, monkeypatch, "_claim_llm_freeform", written, claims, after)
+    _the_llm_freeform_spied(h, monkeypatch, written, handed, returned, seen,
+                            answer=RuntimeError("the freeform route cannot say"))
+    _path_notes(monkeypatch, notes)
+    with pytest.raises(RuntimeError, match="the freeform route cannot say"):
+        router.route(NO_RULES_REQUEST, decide_only=decide_only)
+    (_claim, _again, nothing_written, stood), = claims
+    assert nothing_written and len(handed) == 1 and returned == [] and seen == [], (handed, returned, seen)
+    decided = [w for w in written[stood:] if w[:2] == ("emit", ("route", "decided"))]
+    assert [w[2]["source"] for w in decided] == ([LLM_FREEFORM] if decide_only else []), decided
+    assert [w for w in written[stood:] if w == ("record", (LLM_FREEFORM,))] == [], written[stood:]
+    assert [note for note in notes if note[0] == LLM_FREEFORM] == [], notes
+
+
+def test_the_llm_freeform_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
+    steps = router_mod.LADDER_STEPS
+    assert steps[-2:] == ("_claim_llm_tools", "_claim_llm_freeform") and steps.count("_claim_llm_freeform") == 1
+    assert not hasattr(ConversationRouter, "_ladder_llm_freeform")
+    assert [router_mod.LADDER_ACTS.count(kind) for kind in (
+        "llm_freeform_decision", "llm_freeform_answer")] == [1, 1]
+    assert router_mod.LADDER_ACTS[-2:] == ("llm_freeform_decision", "llm_freeform_answer")
