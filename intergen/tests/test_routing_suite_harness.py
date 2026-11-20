@@ -15,7 +15,10 @@ nothing where the turn was not handled or has no text, and refused on a tree who
 A value a route reads from the live machine is pinned while a harness is open: a disk answer states the one fixed
 filesystem reading whatever the machine holds, the model's prompt states the one fixed day and time, the memory summary
 states the one fixed table, and the listening ports and the pending updates are read from the fixed tables and the
-fixed record; the machine's own reads are back when the last open harness closes.
+fixed record; the machine's own reads are back when the last open harness closes. The package manager is answered
+from the stated record at the router's two seams, its resolver and its database never built; a name, a pair of a
+question and a name or a field of a row that the record does not state is kept and stops the run, at the ask and at
+the end of the turn where a handler of the tree took the refusal.
 """
 from __future__ import annotations
 
@@ -201,7 +204,7 @@ except harness.HarnessError as exc:
 
 
 def test_the_network_is_refused_only_inside_the_harnesss_run():
-    done = subprocess.run([sys.executable, "-I", "-c", _ONLY_INSIDE_THE_RUN, str(harness.OWN_TREE)],
+    done = subprocess.run([sys.executable, "-I", "-B", "-c", _ONLY_INSIDE_THE_RUN, str(harness.OWN_TREE)],
                           capture_output=True, text=True, timeout=600, env=dict(os.environ))
     assert done.returncode == 0, done.stderr[-2000:]
     lines = done.stdout.splitlines()
@@ -285,6 +288,153 @@ def test_a_harness_without_an_inventory_is_refused():
         harness.Harness(harness.OWN_TREE, "locked")
 
 
+NOT_STATED_NAME = "notstatedpkg"
+
+
+def test_the_package_manager_is_answered_from_the_stated_record_and_never_built(harnesses, monkeypatch):
+    import pkm.database
+    import pkm.repo
+    h = harnesses["locked"]
+    assert h.package_index_seam is True and h.package_record_seam is True
+    built: list[str] = []
+    asked: list[tuple] = []
+
+    def records(name):  # noqa: ANN001, ANN202 — a constructor that RECORDS and builds nothing
+        return lambda _self, *_a, **_kw: built.append(name)
+
+    monkeypatch.setattr(pkm.repo.RepoManager, "__init__", records("RepoManager"))
+    monkeypatch.setattr(pkm.database.PackageDB, "__init__", records("PackageDB"))
+    pkm.repo.RepoManager(), pkm.database.PackageDB(read_only=True)   # the control: both recorders fire
+    assert built == ["RepoManager", "PackageDB"]
+    del built[:]
+    stated_index, stated_answer = h.router._package_in_index, harness.StatedPackageRecord._answer
+    monkeypatch.setattr(h.router, "_package_in_index",
+                        lambda name: asked.append(("index", name)) or stated_index(name))
+    monkeypatch.setattr(harness.StatedPackageRecord, "_answer",
+                        lambda self, question, name: asked.append((question, name)) or stated_answer(
+                            self, question, name))
+    for text in ("remove bash from the system", "get me mpv", "is steam available", "is htop up to date?",
+                 "roll back firefox to the previous version", "roll back the kernel"):
+        for run in (h.whole, h.walk):
+            row, _ms = run(text)
+            assert "error" not in row, (text, row)
+    assert built == [] and h.package_asks_not_stated == []
+    assert {("index", "bash"), ("index", "mpv"), ("installed", "steam"), ("index_entry", "steam"),
+            ("installed", "htop"), ("index_entry", "htop"), ("installed", "firefox"), ("history", "firefox"),
+            ("installed", "kernel"), ("index_entry", "kernel")} <= set(asked)
+    record = h.router._pkm_record
+    assert stated_index("mpv") is True and stated_index("root") is False
+    assert record.installed("htop")["version"] == "3.4.1" and record.installed("steam") is None
+    assert record.index_entry("steam")["release"] == 11 and record.history("htop")[0]["timestamp"] == "2026-10-27"
+    assert record.installed("htop") is not record.installed("htop")     # a row is built anew at every ask
+
+
+def test_an_ask_the_stated_record_does_not_hold_is_kept_and_stops_the_run(harnesses):
+    h = harnesses["locked"]
+    assert not issubclass(harness.PackageNameNotStated, Exception)   # no handler of the tree may answer for it
+    name = NOT_STATED_NAME
+    assert name not in harness.PACKAGE_INDEX_ANSWERS
+    assert not [pair for pair in harness.PACKAGE_RECORD_ANSWERS if name in pair or pair[0] == "rollback_copies"]
+    assert h.package_asks_not_stated == []
+    try:
+        with pytest.raises(harness.PackageNameNotStated, match=f"holds no answer for '{name}'"):
+            h.router._package_in_index(name)
+        with pytest.raises(harness.PackageNameNotStated, match=f"holds no answer for \\('installed', '{name}'\\)"):
+            h.router._pkm_record.installed(name)
+        with pytest.raises(harness.PackageNameNotStated, match="holds no answer for \\('rollback_copies', 'htop'\\)"):
+            h.router._pkm_record.rollback_copies("htop")
+        assert h.package_asks_not_stated == [("index", name), ("installed", name), ("rollback_copies", "htop")]
+        for run in (h.whole, h.walk):       # and every turn after it stops, whatever it asks
+            with pytest.raises(harness.PackageNameNotStated, match="went on past an ask of the package manager"):
+                run("what time is it")
+    finally:
+        del h.package_asks_not_stated[:]
+
+
+@pytest.mark.parametrize("swallowed", [Exception, BaseException])
+@pytest.mark.parametrize("text, ask", [(f"get me {NOT_STATED_NAME}", ("index", NOT_STATED_NAME)),
+                                       (f"is {NOT_STATED_NAME} installed", ("installed", NOT_STATED_NAME))])
+def test_a_handler_that_takes_the_refusal_does_not_answer_for_an_ask_not_stated(harnesses, monkeypatch, swallowed,
+                                                                                text, ask):
+    h = harnesses["locked"]
+    stated_index, stated_record = h.router._package_in_index, h.router._pkm_record
+
+    def index_with_a_handler(name):  # noqa: ANN001, ANN202 — THE PLANTED HANDLER: it answers for what is refused
+        try:
+            return stated_index(name)
+        except swallowed:
+            return False
+
+    class RecordWithAHandler:
+        def __getattr__(self, question):  # noqa: ANN001, ANN204
+            def answer(name):  # noqa: ANN001, ANN202
+                try:
+                    return getattr(stated_record, question)(name)
+                except swallowed:
+                    return None
+            return answer
+
+    monkeypatch.setattr(h.router, "_package_in_index", index_with_a_handler)
+    monkeypatch.setattr(h.router, "_pkm_record", RecordWithAHandler())
+    assert h.package_asks_not_stated == []
+    try:
+        for run in (h.whole, h.walk):
+            with pytest.raises(harness.PackageNameNotStated) as stopped:
+                run(text)
+            assert ask in h.package_asks_not_stated, (run.__name__, h.package_asks_not_stated)
+            assert ("went on past an ask" in str(stopped.value)) is (swallowed is BaseException), str(stopped.value)
+            del h.package_asks_not_stated[:]
+    finally:
+        del h.package_asks_not_stated[:]
+
+
+def test_a_turn_that_fails_after_a_refusal_it_took_still_stops_the_run(harnesses, monkeypatch):
+    h = harnesses["locked"]
+
+    def route(_text, **_kw):  # noqa: ANN001, ANN202 — a route that takes the refusal, then fails on its own
+        try:
+            h.router._package_in_index(NOT_STATED_NAME)
+        except BaseException:  # noqa: BLE001 — THE PLANTED HANDLER
+            pass
+        raise RuntimeError("the tree's own failure after the refusal it took")
+
+    monkeypatch.setattr(h.router, "route", route)
+    assert h.package_asks_not_stated == []
+    try:
+        with pytest.raises(harness.PackageNameNotStated, match="went on past an ask of the package manager"):
+            h.whole("what time is it")       # never the error row a turn the ladder cannot route is given
+        assert h.package_asks_not_stated == [("index", NOT_STATED_NAME)]
+    finally:
+        del h.package_asks_not_stated[:]
+
+
+def test_a_field_the_stated_row_names_without_a_value_is_kept_and_stops_the_run(harnesses):
+    h = harnesses["locked"]
+    record = h.router._pkm_record
+    row = record.installed("htop")
+    assert row["version"] == "3.4.1" and row.get("payload_version") is None and "archive_path" in row
+    assert row.get("a-field-no-row-holds") is None and row.get("a-field-no-row-holds", 3) == 3   # as a dict reads
+    with pytest.raises(KeyError):
+        row["a-field-no-row-holds"]
+    assert h.package_asks_not_stated == []
+    try:
+        for read in (lambda: row["archive_path"], lambda: row.get("archive_path"),
+                     lambda: record.history("htop")[0].get("id"),
+                     lambda: record.index_entry("steam")["description"]):
+            with pytest.raises(harness.PackageNameNotStated, match="holds no value for the field"):
+                read()
+        assert h.package_asks_not_stated == [
+            ("installed", "htop", "archive_path"), ("installed", "htop", "archive_path"), ("history", "htop", "id"),
+            ("index_entry", "steam", "description")]
+        with pytest.raises(harness.PackageNameNotStated, match="went on past an ask of the package manager"):
+            h.whole("what time is it")
+    finally:
+        del h.package_asks_not_stated[:]
+    rows = [row for answer in harness.PACKAGE_RECORD_ANSWERS.values() if answer
+            for row in (answer if isinstance(answer, list) else [answer])]
+    assert len(rows) == 7 and all(harness.NOT_STATED in row.values() for row in rows)   # no row is a bare selection
+
+
 def test_the_recorded_inventory_names_what_recorded_it_and_is_read_only_at_its_hash(tmp_path, monkeypatch):
     real_run = subprocess.run
     listed = {"list-unit-files": "sshd.service enabled enabled\ncups.socket enabled enabled\n",
@@ -352,7 +502,7 @@ def test_the_script_path_drives_a_tree_with_nothing_of_intergen_imported_first(t
     corpus = _corpus(tmp_path, fixed[:2])
     out = tmp_path / "rows.jsonl"
     inventory, sha = _inventory(tmp_path)
-    cmd = [sys.executable, "-I", str(Path(harness.__file__)), "--tree", str(harness.OWN_TREE),
+    cmd = [sys.executable, "-I", "-B", str(Path(harness.__file__)), "--tree", str(harness.OWN_TREE),
            "--state", str(tmp_path / "state"), "--corpus", str(corpus), "--out", str(out), "--floor", "locked",
            "--service-inventory", str(inventory), "--service-inventory-sha256", sha]
     done = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=dict(os.environ))
@@ -372,7 +522,7 @@ def test_every_shard_replays_the_one_inventory_the_run_asserted(tmp_path, fixed)
     corpus = _corpus(tmp_path, fixed[:2])
     out = tmp_path / "rows.jsonl"
     inventory, sha = _inventory(tmp_path)
-    cmd = [sys.executable, "-I", str(Path(harness.__file__)), "--tree", str(harness.OWN_TREE),
+    cmd = [sys.executable, "-I", "-B", str(Path(harness.__file__)), "--tree", str(harness.OWN_TREE),
            "--state", str(tmp_path / "state"), "--corpus", str(corpus), "--out", str(out), "--floor", "locked",
            "--service-inventory", str(inventory), "--service-inventory-sha256", sha, "--jobs", "2"]
     done = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=dict(os.environ))
@@ -400,7 +550,7 @@ def test_every_shard_runs_the_trace_and_the_limit_its_parent_was_given(tmp_path,
     inventory, sha = _inventory(tmp_path)
     for limit, indexes in ((0, [1, 2, 3]), (1, [1])):
         run = tmp_path / f"limit-{limit}"
-        cmd = [sys.executable, "-I", str(Path(harness.__file__)), "--tree", str(harness.OWN_TREE),
+        cmd = [sys.executable, "-I", "-B", str(Path(harness.__file__)), "--tree", str(harness.OWN_TREE),
                "--state", str(run / "state"), "--corpus", str(corpus), "--out", str(run / "rows.jsonl"),
                "--floor", "locked", "--service-inventory", str(inventory), "--service-inventory-sha256", sha,
                "--jobs", "2", "--trace", "yes", "--limit", str(limit)]
@@ -576,7 +726,7 @@ print("after the run:", state())
 
 
 def test_the_readings_are_pinned_only_inside_the_harnesss_run():
-    done = subprocess.run([sys.executable, "-I", "-c", _PINNED_ONLY_INSIDE_THE_RUN, str(harness.OWN_TREE)],
+    done = subprocess.run([sys.executable, "-I", "-B", "-c", _PINNED_ONLY_INSIDE_THE_RUN, str(harness.OWN_TREE)],
                           capture_output=True, text=True, timeout=600, env=dict(os.environ))
     assert done.returncode == 0, done.stderr[-2000:]
     assert done.stdout.splitlines() == [

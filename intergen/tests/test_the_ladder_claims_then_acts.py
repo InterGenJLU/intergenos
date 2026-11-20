@@ -3184,8 +3184,9 @@ def test_the_entrys_shared_readings_reach_the_turn_where_it_does_not_claim(h, mo
     assert turn.decomposition.sub_queries[1].startswith("how do I "), turn.decomposition.sub_queries
 
 
-# THE READINGS A CLAIM MAY ASK THROUGH ANOTHER OBJECT. The static reach follows the router's own methods and no
-# other object's, so a call made through a field of the router, of the conversation or of the turn is counted as a
+# THE READINGS A CLAIM MAY ASK THROUGH ANOTHER OBJECT. The static reach follows the router's own methods, the
+# functions of its module and the questions asked as readings, and no other object's, so a call made through a
+# field of the router, of the conversation or of the turn (or through a local name bound to one) is counted as a
 # write unless its (owner, method) pair stands here. The table is closed and measured: these are every such call the
 # separated entries reach, and each is a reading by the syntax tree of its own class (no field and no item of the
 # object is stored on any path of the method). The memory store has no row: a claim may ask whether the store is
@@ -3203,8 +3204,36 @@ READINGS_THROUGH_ANOTHER_OBJECT = frozenset({
     ("self", "_read_service_unit"),         # the service tool's reader, bound to the class: it asks the machine's
                                             # service manager with two read-only commands and stores nothing
     ("turn.user_input", "lower"),                                           # a string
+    ("self._COMPOUND_ACTION_RE", "search"), ("self._COMPOUND_MEMORY_RE", "search"),     # met inside a question
+    ("self._COMPOUND_TEMPORAL_RE", "search"),                               # asked as a reading: three patterns,
+    ("self._semantic", "_expand_fragment"), ("self._semantic", "base_form"),            # two more of the matcher's
+    ("self._state_cache", "matches_state_keyword"),                         # and the state cache's table of words
+    ("self._tools", "get_all_names"), ("self._tools", "get_tool"),          # the registry asked through a local
+                                                                            # name: the keys and one tool by name
+})
+
+# THE GLASS CALLS A CLAIM MAY MAKE. Every call of the glass module is counted as a write but these. One row: the
+# explain entry's reading takes the path note that the how-to search leaves where it has nothing to say
+# (self._howto.retrieve, a row above; path_take_note hands the note over and removes it), so the pair leaves the
+# decision path as it found it.
+GLASS_READINGS = frozenset({"path_take_note"})
+
+# WRITES THE REACH FINDS THAT THE HOLD CANNOT KEEP, closed both ways. Two functions of the router's module write a
+# record on the glass trace directly, and both are reached inside a question that these entries ask as a reading,
+# so the record is written while the entry claims. The repair writes each record through the hold (_decision); the
+# cases that read this table then fail until its rows are removed.
+WRITES_THE_HOLD_CANNOT_KEEP = frozenset({
+    ("_claim_capability_question", "_readonly_command_available() calls glass.emit"),
+    ("_claim_capability_question", "_readonly_state_requires() calls glass.emit"),
+    ("_claim_explain", "_readonly_command_available() calls glass.emit"),
+    ("_claim_explain", "_readonly_state_requires() calls glass.emit"),
 })
 _ROOTS = ("self", "conv", "turn")
+_HOLDING = ("_trail_step", "_decision")         # the writers that hold while a question is asked as a reading
+
+
+def _left_to_the_repair(entry: str) -> list[str]:
+    return sorted(writer for claiming, writer in WRITES_THE_HOLD_CANNOT_KEEP if claiming == entry)
 
 
 def _chain(node: ast.AST) -> "list[str] | None":
@@ -3241,89 +3270,138 @@ def _only_asked_whether_it_is_there(node: ast.AST, parent: dict) -> bool:
 
 def _writers_reached(entry: str, source: "str | None" = None, asked: "set | None" = None) -> list[str]:
     """By the syntax tree: every write the router's method `entry` can reach through its own methods (each
-    self.NAME it calls or hands on by name; a property read is not followed, and neither is a question handed to
-    _asked_as_a_reading):
+    self.NAME it calls or hands on by name; a property read is not followed), through the functions of the
+    router's module (called or handed on by name; written NAME() in a writer's line) and through each question
+    it hands to _asked_as_a_reading:
 
       a field of the router, of the conversation or of the turn stored or deleted, at any depth, and an item of
       such a field stored or deleted (a reading the later entries share reaches the turn through the walk, never
       from a claim);
-      a record written on the glass trace;
+      a call of the glass module, unless it is one of GLASS_READINGS;
       a call through another object: one made through a field of the router, the conversation or the turn, or of
       a field of the router that is not one of its methods, unless it is one of READINGS_THROUGH_ANOTHER_OBJECT
-      (such a call is not followed, so it is refused unless it is a known reading);
+      (such a call is not followed, so it is refused unless it is a known reading); a local name bound to such a
+      field stands for the field;
       setattr or delattr on the router, the conversation or the turn, and their dictionary of fields;
       the memory store under any use but a test of its presence: called, read, bound to a name or handed on.
 
-    A line written to the program's log is not counted: the explicit-search entry's reading of its target
-    (the decomposer's analysis_and_record) logs one line where a compound is split.
+    Inside a question asked as a reading the three kinds the hold keeps are not counted: a step written through
+    _trail_step, a record written through _decision, and a note of the turn stored (a _TurnNote of the class, or
+    an item of the conversation's turn, which is a copy while the question is asked). Every other write inside a
+    question is counted.
 
-    `source` stands in for the class's own text where a case constructs one, and `asked` collects the readings of
-    the table that the reach met."""
-    text = inspect.getsource(ConversationRouter) if source is None else source
-    tree = ast.parse(textwrap.dedent(text))
+    A line written to the program's log is not counted: the explicit-search entry's reading of its target
+    (the decomposer's analysis_and_record) logs one line where a compound is split. A call into another module
+    but glass is neither followed nor counted, and neither is a call made through a parameter that the caller
+    bound to a field.
+
+    `source` stands in for the module's own text where a case constructs one, and `asked` collects the readings of
+    the two tables that the reach met (a glass reading as ("glass", NAME))."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(router_mod) if source is None else source))
+    router = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "ConversationRouter")
+    functions = {f.name: f for f in tree.body if isinstance(f, ast.FunctionDef)}
+    notes = {target.id for n in router.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
+             and isinstance(n.value.func, ast.Name) and n.value.func.id == "_TurnNote"
+             for target in n.targets if isinstance(target, ast.Name)}
 
     def marked(f: ast.FunctionDef, *names: str) -> bool:
         return any((d.attr if isinstance(d, ast.Attribute) else getattr(d, "id", None)) in names
                    for d in f.decorator_list)
 
-    defined = [f for f in tree.body[0].body if isinstance(f, ast.FunctionDef)]
+    defined = [f for f in router.body if isinstance(f, ast.FunctionDef)]
     methods = {f.name: f for f in defined if not marked(f, "setter", "deleter")}
     properties = {f.name for f in defined if marked(f, "property", "cached_property")}
-    reached, queue, writers = {entry}, [entry], set()
+    start = (entry, True, False)                # (name, a method of the router, inside a question)
+    reached, queue, writers = {start}, [start], set()
+
+    def follow(name: str, method: bool, inside: bool) -> None:
+        if (name, method, inside) not in reached:
+            reached.add((name, method, inside))
+            queue.append((name, method, inside))
+
     while queue:
-        name = queue.pop()
-        parent = {child: node for node in ast.walk(methods[name]) for child in ast.iter_child_nodes(node)}
-        for node in ast.walk(methods[name]):
+        name, method, inside = queue.pop()
+        walked = methods[name] if method else functions[name]
+        here = name if method else f"{name}()"
+        parent = {child: node for node in ast.walk(walked) for child in ast.iter_child_nodes(node)}
+        bound = {}                              # a local name bound to a field: tools = self._tools
+        for node in ast.walk(walked):
+            if not (isinstance(node, ast.Assign) and len(node.targets) == 1
+                    and isinstance(node.targets[0], ast.Name) and node.targets[0].id not in _ROOTS):
+                continue
+            held, value = _chain(node.value), node.value
+            if held and held[0] in _ROOTS and len(held) > 1 and not (held[0] == "self" and held[1] in methods):
+                bound[node.targets[0].id] = held
+            elif isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "getattr" \
+                    and len(value.args) >= 2 and _chain(value.args[0]) == ["self"] \
+                    and isinstance(value.args[1], ast.Constant):
+                bound[node.targets[0].id] = ["self", value.args[1].value]
+
+        def whole(node: ast.AST) -> "list[str] | None":
+            held = _chain(node)
+            return bound[held[0]] + held[1:] if held and held[0] in bound else held
+
+        def a_copy(held: "list[str] | None") -> bool:       # the turn's notes while a question is asked
+            return inside and held is not None \
+                and (held[:3] == ["self", "_conv", "turn"] or held[:2] == ["conv", "turn"])
+
+        for node in ast.walk(walked):
             if isinstance(node, ast.Attribute) and isinstance(node.ctx, (ast.Store, ast.Del)) \
-                    and (_chain(node.value) or [None])[0] in _ROOTS:
-                writers.add(f"{name} stores {ast.unparse(node)}")
+                    and (whole(node.value) or [None])[0] in _ROOTS:
+                held = whole(node.value)
+                if not (inside and held == ["self"] and node.attr in notes) and not a_copy(held):
+                    writers.add(f"{here} stores {'.'.join(held)}.{node.attr}")
             if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and node.attr in methods \
                     and node.attr not in properties and _chain(node.value) == ["self"] and not (
                         isinstance(parent[node], ast.Call) and parent[node].func is node):
-                held_for = parent[node]         # a method named and not called: followed, unless it is the question
-                if not (isinstance(held_for, ast.Call) and _chain(held_for.func) == ["self", "_asked_as_a_reading"]) \
-                        and node.attr not in reached:
-                    reached.add(node.attr)
-                    queue.append(node.attr)
+                held_for = parent[node]         # a method named and not called: followed; the question, as one
+                if isinstance(held_for, ast.Call) and _chain(held_for.func) == ["self", "_asked_as_a_reading"]:
+                    follow(node.attr, True, True)
+                elif not (inside and node.attr in _HOLDING):
+                    follow(node.attr, True, inside)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in functions:
+                follow(node.id, False, inside)
             if isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)):
-                held = _chain(node.value)
-                if held and held[0] in _ROOTS and len(held) > 1:
-                    writers.add(f"{name} stores an item of {'.'.join(held)}")
-            if isinstance(node, ast.Attribute) and node.attr == "__dict__" and _chain(node.value) \
-                    and _chain(node.value)[0] in _ROOTS:
-                writers.add(f"{name} reaches the fields of {ast.unparse(node.value)}")
+                held = whole(node.value)
+                if held and held[0] in _ROOTS and len(held) > 1 and not a_copy(held):
+                    writers.add(f"{here} stores an item of {'.'.join(held)}")
+            if isinstance(node, ast.Attribute) and node.attr == "__dict__" and whole(node.value) \
+                    and whole(node.value)[0] in _ROOTS:
+                writers.add(f"{here} reaches the fields of {ast.unparse(node.value)}")
             if _is_the_store(node) and not _only_asked_whether_it_is_there(node, parent):
                 up = parent[node]
                 called = isinstance(up, ast.Attribute) and isinstance(parent[up], ast.Call) and parent[up].func is up
-                writers.add(f"{name} calls self._memory.{up.attr}" if called else f"{name} hands the store on")
+                writers.add(f"{here} calls self._memory.{up.attr}" if called else f"{here} hands the store on")
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
                     and node.func.id in ("setattr", "delattr", "vars") and node.args \
-                    and _chain(node.args[0]) and _chain(node.args[0])[0] in _ROOTS:
-                writers.add(f"{name} calls {node.func.id} on {ast.unparse(node.args[0])}")
+                    and whole(node.args[0]) and whole(node.args[0])[0] in _ROOTS:
+                writers.add(f"{here} calls {node.func.id} on {ast.unparse(node.args[0])}")
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
                 continue
-            held, called = _chain(node.func.value), node.func.attr
+            held, called = whole(node.func.value), node.func.attr
             if held is None:
                 continue
             owner = ".".join(held)
-            if owner == "glass" and called in ("emit", "path_entry", "path_stage", "path_why"):
-                writers.add(f"{name} calls glass.{called}")
+            if owner == "glass":
+                if called not in GLASS_READINGS:
+                    writers.add(f"{here} calls glass.{called}")
+                elif asked is not None:
+                    asked.add(("glass", called))
             elif owner == "self" and called in methods:
-                if called not in reached and called != "_asked_as_a_reading":
-                    reached.add(called)
-                    queue.append(called)
-            elif held[0] in _ROOTS:
+                if called != "_asked_as_a_reading" and not (inside and called in _HOLDING):
+                    follow(called, True, inside)
+            elif held[0] in _ROOTS and not a_copy(held):
                 if (owner, called) in READINGS_THROUGH_ANOTHER_OBJECT:
                     if asked is not None:
                         asked.add((owner, called))
                 else:
-                    writers.add(f"{name} calls {owner}.{called}")
+                    writers.add(f"{here} calls {owner}.{called}")
     return sorted(writers)
 
 
 def test_the_explain_entry_reaches_no_writer_but_through_a_question_asked_as_a_reading():
     _the_explain_entry_is_separated()
-    assert _writers_reached("_claim_explain") == []
+    assert _writers_reached("_claim_explain") == _left_to_the_repair("_claim_explain")
     assert _writers_reached("_keyword_stage_carries") != []         # the reach finds the question's own writers
 
 
@@ -3454,7 +3532,7 @@ CAPABILITY_ANSWERED = ("emit", ("decision", "capability_question"))
 
 @pytest.mark.parametrize("entry", _separated())
 def test_no_separated_entry_reaches_a_writer_but_through_a_question_asked_as_a_reading(entry):
-    assert _writers_reached(entry) == []
+    assert _writers_reached(entry) == _left_to_the_repair(entry)
 
 
 def test_what_the_capability_entrys_keyword_question_owes_is_written_by_the_walk_and_its_notes_set_by_the_act(
@@ -3531,14 +3609,23 @@ def test_a_claim_settled_by_the_act_that_does_not_win_has_its_changes_made_by_th
 
 # -------------------------------------------------- the static reach counts a write made through another object
 
-def _reach_of(*lines: str, helper: tuple = ()) -> list[str]:
-    """The reach from a constructed entry whose body is `lines`, in a class that also holds `_helper`."""
+def _reach_of(*lines: str, helper: tuple = (), function: tuple = (), more: str = "") -> list[str]:
+    """The reach from a constructed entry whose body is `lines`, in a module whose router also holds `_helper`, one
+    note of the turn, the two writers that hold and the method that asks a question as a reading, and whose own
+    function `_aside` has the body `function`; `more` is further text of the class."""
     body = "".join(f"        {line}\n" for line in lines)
     aside = "".join(f"        {line}\n" for line in helper) or "        return None\n"
+    apart = "".join(f"    {line}\n" for line in function) or "    return None\n"
     return _writers_reached("_claim_constructed", (
         "class ConversationRouter:\n"
+        "    _referent_gap = _TurnNote(default='')\n"
         "    def _claim_constructed(self, turn):\n" + body
-        + "    def _helper(self, turn):\n" + aside))
+        + "    def _helper(self, turn):\n" + aside
+        + "    def _trail_step(self, stage, outcome):\n        self._route_trail = [(stage, outcome)]\n"
+        + "    def _decision(self, event, detail):\n        glass.emit('decision', event, detail=detail)\n"
+        + "    def _asked_as_a_reading(self, ask, *args):\n        return ask(*args)\n"
+        + more
+        + "def _aside(registry):\n" + apart))
 
 
 @pytest.mark.parametrize("lines, writer", [
@@ -3600,13 +3687,75 @@ def test_the_reach_finds_the_store_written_by_the_methods_of_the_router_that_wri
             "_memory_performed calls self._memory.extract_and_store"} <= set(performed), performed
 
 
+@pytest.mark.parametrize("lines, writer", [
+    (("glass.path_note('claimed', turn.user_input)",), "calls glass.path_note"),    # any glass call but a reading
+    (("with glass.calling('a tool'):", "    return None"), "calls glass.calling"),
+    (("tools = self._tools", "return tools.register(turn)"), "calls self._tools.register"),
+    (("tools = getattr(self, '_tools', None)", "return tools.register(turn)"), "calls self._tools.register"),
+    (("split = turn.decomposition", "split.clauses = ()"), "stores turn.decomposition.clauses"),
+])
+def test_the_reach_counts_a_glass_call_and_a_write_through_a_local_name_bound_to_a_field(lines, writer):
+    assert _reach_of(*lines) == [f"_claim_constructed {writer}"]
+
+
+def test_the_reach_passes_the_glass_reading_and_the_registrys_readings_through_a_local_name():
+    assert _reach_of("return glass.path_take_note('how-to')") == []
+    assert _reach_of("tools = self._tools", "return [tools.get_tool(name) for name in tools.get_all_names()]") == []
+
+
+def test_the_reach_follows_the_functions_of_the_routers_module():
+    assert _reach_of("return _aside(self)", function=("glass.emit('decision', 'gate')",)) \
+        == ["_aside() calls glass.emit"]
+    assert _reach_of("return sorted(turn.clauses, key=_aside)", function=("glass.path_note('a', 'b')",)) \
+        == ["_aside() calls glass.path_note"]                                 # handed on by name, never called here
+    assert _reach_of("return self._helper(turn)", helper=("return _aside(turn)",),
+                     function=("glass.emit('decision', 'gate')",)) == ["_aside() calls glass.emit"]
+
+
+THE_THREE_HELD = ("self._trail_step('keyword', 'declined')", "self._decision('declined', {})",
+                  "self._referent_gap = 'it'", "self._conv.turn['_last_dispatch_decline_reason'] = 'unit'")
+
+
+def test_the_reach_follows_a_question_asked_as_a_reading_and_counts_every_write_there_but_the_three_held():
+    asked = "return self._asked_as_a_reading(self._helper, turn)"
+    assert _reach_of(asked, helper=THE_THREE_HELD) == []
+    assert _reach_of("return self._helper(turn)", helper=THE_THREE_HELD) == [     # the same, not asked: all written
+        "_decision calls glass.emit", "_helper stores an item of self._conv.turn", "_helper stores self._referent_gap",
+        "_trail_step stores self._route_trail"]
+    for line, writer in [("glass.emit('decision', 'gate')", "_helper calls glass.emit"),
+                         ("self._memory.store('a', 'b')", "_helper calls self._memory.store"),
+                         ("self._offered = turn", "_helper stores self._offered"),
+                         ("self._state_cache.invalidate()", "_helper calls self._state_cache.invalidate"),
+                         ("return _aside(turn)", "_aside() calls glass.emit")]:
+        assert _reach_of(asked, helper=(*THE_THREE_HELD, line), function=("glass.emit('decision', 'gate')",)) \
+            == [writer], line
+
+
+def test_three_forms_of_a_write_the_reach_does_not_see():
+    """What the reach's empty answer does NOT say. Each of these holds a write and the reach reads it as nothing:
+    the cases that route a turn and the paired runs over the request rows are what see such a write."""
+    # a call into another module but glass is neither followed nor counted
+    assert _reach_of("return safety.record(turn.user_input)") == []
+    # a field handed to a method or a function and called there through the parameter
+    assert _reach_of("return _aside(self._tools)", function=("registry.register('a tool')",)) == []
+    # a property's getter is not followed
+    assert _reach_of("return self._kept", more=(
+        "    @property\n    def _kept(self):\n        return self._memory.store('a', 'b')\n")) == []
+
+
 def test_the_table_of_readings_holds_what_the_separated_entries_reach_and_nothing_more():
-    """Closed both ways: no separated entry reaches a call through another object outside the table (or any other
-    write), and every row of the table is reached by one of them. The memory store has no row."""
+    """Closed both ways: no separated entry reaches a call through another object outside the table, a glass call
+    outside the glass table or any other write but the rows of WRITES_THE_HOLD_CANNOT_KEEP, and every row of the
+    three tables is reached by one of them. The memory store has no row."""
     asked: set = set()
+    found = set()
     for entry in _separated():
-        assert _writers_reached(entry, asked=asked) == [], entry
-    assert asked == READINGS_THROUGH_ANOTHER_OBJECT, sorted(asked ^ READINGS_THROUGH_ANOTHER_OBJECT)
+        found |= {(entry, writer) for writer in _writers_reached(entry, asked=asked)}
+    assert found == WRITES_THE_HOLD_CANNOT_KEEP, sorted(found ^ WRITES_THE_HOLD_CANNOT_KEEP)
+    through_an_object = {pair for pair in asked if pair[0] != "glass"}
+    assert through_an_object == READINGS_THROUGH_ANOTHER_OBJECT, sorted(
+        through_an_object ^ READINGS_THROUGH_ANOTHER_OBJECT)
+    assert {name for owner, name in asked if owner == "glass"} == GLASS_READINGS, sorted(asked)
     assert not [owner for owner, _method in READINGS_THROUGH_ANOTHER_OBJECT if "_memory" in owner.split(".")]
 
 

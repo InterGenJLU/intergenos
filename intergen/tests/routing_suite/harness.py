@@ -58,7 +58,13 @@ process and at every tree:
 * the port tables: the router's ``_PROC_NET`` (its own seam) points at the four tables of ``PORT_TABLES``, written
   under the private state directory (the listening ports, in their own answer and in the posture answer);
 * the update record: the router's ``_PKM_ADVISORY`` (its own seam) points at ``UPDATE_RECORD``, written beside them
-  (the pending updates and the time of the last check, which the machine's daily check moves).
+  (the pending updates and the time of the last check, which the machine's daily check moves);
+* the package manager's record: the router's ``_package_in_index`` and ``_pkm_record`` (its own seams) answer from
+  ``PACKAGE_INDEX_ANSWERS`` and ``PACKAGE_RECORD_ANSWERS``, one stated answer for every name and for every pair of a
+  question and a name that a corpus line or a supplementary row asks, so pkm's resolver and database are never built
+  and no routed or declined count depends on the machine that runs the suite. A name, a pair or a field of a row
+  that the tables do not state is no answer at all: the ask is kept in ``Harness.package_asks_not_stated`` and the
+  run stops there (``PackageNameNotStated``), whatever a handler of the tree under test makes of the refusal.
 
 The live reads and their error paths are outside what the suite measures.
 
@@ -117,6 +123,59 @@ PORT_TABLES = {
 # THE PINNED UPDATE RECORD, the daily check's own shape: nothing pending at 09:30:00 UTC on 2026-01-05.
 UPDATE_RECORD = ('{"checked_at": 1767605400, "count": 0, "packages": [], "skipped": [], "skipped_count": 0, '
                  '"timestamp": "2026-01-05T09:30:00Z"}\n')
+# THE STATED PACKAGE RECORD: what the package manager answered where a corpus line or a supplementary row asked it,
+# from one recorded run of the whole corpus and the 24 supplementary files in which every ask was written down
+# (cs1-asked.jsonl, sha256 32d918bceab4c9f6e39c0fb1a1996ade51b5292bc4175105d07de5835fbdcbaf: the 9 names the router's
+# index seam was asked; cq1-asked.jsonl, sha256 684d85e00bcefb05ea7ade8c8db6e1a5eee2ba82c51fd5da0f7cc140c9019fce: the
+# 21 pairs of a question and a name the package record was asked). A row states the fields an answer reads, a time cut
+# to the day it reads; every other field the recorded row held stands by its name alone (NOT_STATED), and a read of
+# one stops the run.
+NOT_STATED = object()
+PACKAGE_INDEX_ANSWERS = {"audacity": True, "bash": True, "encryption": False, "hellp": False, "help": False,
+                         "htop": True, "mpv": True, "root": False, "steam": True}
+PACKAGE_RECORD_ANSWERS = {
+    ("history", "firefox"): [{"operation": "install", "success": 1, "old_version": None, "new_version": "140.9.0esr",
+        "package_name": "firefox", "timestamp": "2026-10-27", "id": NOT_STATED, "method": NOT_STATED}],
+    ("history", "htop"): [{"operation": "install", "success": 1, "old_version": None, "new_version": "3.4.1",
+        "package_name": "htop", "timestamp": "2026-10-27", "id": NOT_STATED, "method": NOT_STATED}],
+    ("index_entry", "htop"): {"version": "3.4.1", "release": 1, "build_date": NOT_STATED, "depends": NOT_STATED,
+        "description": NOT_STATED, "filename": NOT_STATED, "installed_size": NOT_STATED, "license": NOT_STATED,
+        "name": NOT_STATED, "repo": NOT_STATED, "sha256": NOT_STATED, "size": NOT_STATED,
+        "source_filename": NOT_STATED, "source_sha256": NOT_STATED, "tier": NOT_STATED},
+    ("index_entry", "kenrel"): None,
+    ("index_entry", "kernel"): None,
+    ("index_entry", "ngiinx"): None,
+    ("index_entry", "nginx"): {"version": "1.29.8", "release": 4, "build_date": NOT_STATED, "depends": NOT_STATED,
+        "description": NOT_STATED, "filename": NOT_STATED, "installed_size": NOT_STATED, "license": NOT_STATED,
+        "name": NOT_STATED, "repo": NOT_STATED, "sha256": NOT_STATED, "size": NOT_STATED,
+        "source_filename": NOT_STATED, "source_sha256": NOT_STATED, "tier": NOT_STATED},
+    ("index_entry", "ngnx"): None,
+    ("index_entry", "nignx"): None,
+    ("index_entry", "steam"): {"version": "1.0", "release": 11, "build_date": NOT_STATED, "depends": NOT_STATED,
+        "description": NOT_STATED, "filename": NOT_STATED, "installed_size": NOT_STATED, "license": NOT_STATED,
+        "name": NOT_STATED, "repo": NOT_STATED, "sha256": NOT_STATED, "size": NOT_STATED, "tier": NOT_STATED},
+    ("index_entry", "wifi"): None,
+    ("installed", "firefox"): {"version": "140.9.0esr", "release": 4, "payload_version": None,
+        "install_date": "2026-10-27", "archive_path": NOT_STATED, "build_date": NOT_STATED,
+        "compressed_size": NOT_STATED, "degraded": NOT_STATED, "description": NOT_STATED, "held": NOT_STATED,
+        "id": NOT_STATED, "install_method": NOT_STATED, "install_reason": NOT_STATED, "license": NOT_STATED,
+        "manifest_sha256": NOT_STATED, "name": NOT_STATED, "reboot_required": NOT_STATED, "superseded_at": NOT_STATED,
+        "superseded_by": NOT_STATED, "tier": NOT_STATED, "uncompressed_size": NOT_STATED},
+    ("installed", "htop"): {"version": "3.4.1", "release": 1, "payload_version": None, "install_date": "2026-10-27",
+        "archive_path": NOT_STATED, "build_date": NOT_STATED, "compressed_size": NOT_STATED, "degraded": NOT_STATED,
+        "description": NOT_STATED, "held": NOT_STATED, "id": NOT_STATED, "install_method": NOT_STATED,
+        "install_reason": NOT_STATED, "license": NOT_STATED, "manifest_sha256": NOT_STATED, "name": NOT_STATED,
+        "reboot_required": NOT_STATED, "superseded_at": NOT_STATED, "superseded_by": NOT_STATED, "tier": NOT_STATED,
+        "uncompressed_size": NOT_STATED},
+    ("installed", "kenrel"): None,
+    ("installed", "kernel"): None,
+    ("installed", "ngiinx"): None,
+    ("installed", "nginx"): None,
+    ("installed", "ngnx"): None,
+    ("installed", "nignx"): None,
+    ("installed", "steam"): None,
+    ("installed", "wifi"): None,
+}
 VOLATILE_KEYS = frozenset({"dur_ms", "t_ms", "trace_id"})   # timings and per-call identifiers never enter a row
 STUBS = {
     "network": "every socket connect refused and counted",
@@ -175,6 +234,13 @@ HERE = Path(__file__).resolve().parent
 OWN_TREE = HERE.parents[2]
 _PACKAGE_MODULES = frozenset({"intergen", "intergen.tests", "intergen.tests.routing_suite",
                               "intergen.tests.routing_suite.harness"})
+
+
+class PackageNameNotStated(BaseException):
+    """A route asked the package manager for a name, a pair of a question and a name or a field of a row that
+    ``PACKAGE_INDEX_ANSWERS`` and ``PACKAGE_RECORD_ANSWERS`` do not state. Not an Exception: no handler of the tree
+    under test may turn the missing answer into a route; a handler that takes it all the same finds the ask kept,
+    and the harness stops at the end of that turn."""
 
 
 class HarnessError(RuntimeError):
@@ -485,6 +551,74 @@ def inventory_service_reader(inventory: frozenset[str]):  # noqa: ANN201
     return _harness_service_unit
 
 
+def stated_package_index(not_stated: list):  # noqa: ANN201
+    """_package_in_index's contract answered from the stated table: (name) -> bool. A name the table does not
+    state is recorded in ``not_stated`` first, then refused."""
+    def _harness_package_in_index(name: str) -> bool:
+        if name not in PACKAGE_INDEX_ANSWERS:
+            not_stated.append(("index", name))
+            raise PackageNameNotStated(f"the stated package index holds no answer for {name!r}: state one in "
+                                       "PACKAGE_INDEX_ANSWERS (no answer may depend on this machine's index)")
+        return PACKAGE_INDEX_ANSWERS[name]
+    return _harness_package_in_index
+
+
+class _StatedRow(dict):
+    """One row of the stated package record, as the package manager's own row answers ``[]`` and ``get``: a field
+    the row states gives its value, a field the package manager's row does not hold reads as it does there, and a
+    field the row names without a value (``NOT_STATED``) is recorded in ``not_stated`` first, then refused."""
+
+    def __init__(self, row: dict, pair: tuple, not_stated: list) -> None:
+        super().__init__(row)
+        self._pair, self._not_stated = pair, not_stated
+
+    def _refuse_a_field_without_a_value(self, field) -> None:  # noqa: ANN001
+        if dict.get(self, field) is NOT_STATED:
+            self._not_stated.append((*self._pair, field))
+            raise PackageNameNotStated(f"the stated package record holds no value for the field {field!r} of "
+                                       f"{self._pair!r}: state it in PACKAGE_RECORD_ANSWERS")
+
+    def __getitem__(self, field):  # noqa: ANN001, ANN204
+        self._refuse_a_field_without_a_value(field)
+        return super().__getitem__(field)
+
+    def get(self, field, default=None):  # noqa: ANN001, ANN201
+        self._refuse_a_field_without_a_value(field)
+        return super().get(field, default)
+
+
+class StatedPackageRecord:
+    """package_questions.PackageRecord's four questions answered from the stated table: (question, name) -> the
+    answer, its rows built anew at every ask. A pair the table does not state is recorded in ``not_stated`` first,
+    then refused."""
+
+    def __init__(self, not_stated: list) -> None:
+        self._not_stated = not_stated
+
+    def _answer(self, question: str, name: str):  # noqa: ANN202
+        pair = (question, name)
+        if pair not in PACKAGE_RECORD_ANSWERS:
+            self._not_stated.append(pair)
+            raise PackageNameNotStated(f"the stated package record holds no answer for {pair!r}: state one in "
+                                       "PACKAGE_RECORD_ANSWERS (no answer may depend on this machine's packages)")
+        answer = PACKAGE_RECORD_ANSWERS[pair]
+        if isinstance(answer, list):
+            return [_StatedRow(row, pair, self._not_stated) for row in answer]
+        return answer if answer is None else _StatedRow(answer, pair, self._not_stated)
+
+    def installed(self, name: str):  # noqa: ANN201
+        return self._answer("installed", name)
+
+    def history(self, name: str):  # noqa: ANN201
+        return self._answer("history", name)
+
+    def index_entry(self, name: str):  # noqa: ANN201
+        return self._answer("index_entry", name)
+
+    def rollback_copies(self, name: str):  # noqa: ANN201
+        return self._answer("rollback_copies", name)
+
+
 class Harness:
     """One router at one floor, with its captured dispatch and model calls and the walk built from its own ladder."""
 
@@ -558,6 +692,11 @@ class Harness:
             self.router._DISK_USAGE_BUDGET_S = DISK_USAGE_BUDGET_S
             self.service_seam = hasattr(ConversationRouter, "_read_service_unit")
             self.router._read_service_unit = inventory_service_reader(service_inventory)
+            self.package_index_seam = hasattr(ConversationRouter, "_package_in_index")
+            self.package_record_seam = hasattr(ConversationRouter, "_pkm_record")
+            self.package_asks_not_stated: list[tuple] = []
+            self.router._package_in_index = stated_package_index(self.package_asks_not_stated)
+            self.router._pkm_record = StatedPackageRecord(self.package_asks_not_stated)
             self.stages = tuple(getattr(router_module, "LADDER_STAGES", ()))
             self.records_stages = _OBSERVED["path_stage"] and bool(self.stages)
             self._walk = _build_walk(router_module, ConversationRouter, RouteResult)
@@ -615,6 +754,13 @@ class Harness:
                                "as the delivering service writes it")
         append(prior, said.text)
 
+    def _stop_where_an_ask_was_not_stated(self) -> None:
+        """An ask of the package manager that the stated record does not hold ends the run at the turn that made it,
+        and at every turn after it: the refusal a handler of the tree took is raised again here."""
+        if self.package_asks_not_stated:
+            raise PackageNameNotStated("the tree under test went on past an ask of the package manager that the "
+                                       f"stated record does not hold: {self.package_asks_not_stated!r}")
+
     def whole(self, text: str, prior: str = "") -> tuple[dict, float]:
         self._fresh(prior)
         random.seed(SEED)
@@ -622,7 +768,9 @@ class Harness:
         try:
             r = self.router.route(text, decide_only=True)
         except Exception as exc:  # a turn the ladder itself cannot route is a row, never a stop
+            self._stop_where_an_ask_was_not_stated()
             return {"error": _scrub(f"{type(exc).__name__}: {exc}")}, (time.perf_counter() - t0) * 1000.0
+        self._stop_where_an_ask_was_not_stated()
         wall_ms = (time.perf_counter() - t0) * 1000.0
         top = [e for e in _RECORDS if "scope" not in e]
         matched = [e["stage"] for e in top if e.get("outcome") == "matched"]
@@ -685,6 +833,7 @@ class Harness:
             self._walk(self.router, text, claim, guard)
         except Exception as exc:
             walk_error = {"error": _scrub(f"{type(exc).__name__}: {exc}"), "at": len(_RECORDS)}
+        self._stop_where_an_ask_was_not_stated()
         wall_ms = (time.perf_counter() - t0) * 1000.0
         return _verdicts(self.stages, _RECORDS, claims, errors, walk_error), wall_ms
 
@@ -876,7 +1025,9 @@ def summarize(rows: list[dict], h: Harness | None, extra: dict) -> dict:
             "tree_has_disk_budget_seam": h.disk_budget_seam if h else None,
             "tree_has_service_seam": h.service_seam if h else None,
             "tree_has_port_tables_seam": h.port_tables_seam if h else None,
-            "tree_has_update_record_seam": h.update_record_seam if h else None, **extra}
+            "tree_has_update_record_seam": h.update_record_seam if h else None,
+            "tree_has_package_index_seam": h.package_index_seam if h else None,
+            "tree_has_package_record_seam": h.package_record_seam if h else None, **extra}
 
 
 def _shard(rows: list[dict], spec: str | None) -> list[dict]:
@@ -932,6 +1083,8 @@ def merge_shards(args, replay: dict, given: dict) -> int:  # noqa: ANN001
     summary["tree_has_service_seam"] = sorted({s["tree_has_service_seam"] for s in summaries}, key=str)
     summary["tree_has_port_tables_seam"] = sorted({s["tree_has_port_tables_seam"] for s in summaries}, key=str)
     summary["tree_has_update_record_seam"] = sorted({s["tree_has_update_record_seam"] for s in summaries}, key=str)
+    summary["tree_has_package_index_seam"] = sorted({s["tree_has_package_index_seam"] for s in summaries}, key=str)
+    summary["tree_has_package_record_seam"] = sorted({s["tree_has_package_record_seam"] for s in summaries}, key=str)
     Path(f"{out}.summary.json").write_text(json.dumps(summary, sort_keys=True, indent=1) + "\n", encoding="utf-8")
     print(json.dumps({k: summary[k] for k in ("rows", "whole_errors", "walk_errors", "connect_attempts",
                                               "service_inventory_sha256")}), file=sys.stderr)

@@ -83,7 +83,12 @@ replays it, and its sha256, `--service-inventory-sha256`, is asserted before eve
 run and by every shard and named in every summary), so no route depends on the
 machine that replays it, and every run of a corpus replays one file. The inventory
 answers at one router seam (`_read_service_unit`): the live service-manager read
-and its timeout path are outside what the suite measures. A value a route reads from
+and its timeout path are outside what the suite measures. The package manager is
+answered from two stated tables at two router seams (`_package_in_index` and
+`_pkm_record`): one answer for every name and for every pair of a question and a
+name that a corpus line or a supplementary row asks, each row holding the fields an
+answer reads, so the package manager's resolver and database are never built; an ask
+the tables do not state stops the run. A value a route reads from
 the live machine is pinned while a harness is open: the filesystem totals
 (`os.statvfs`), the clock as `datetime.datetime` gives it at the call, the memory
 table (`/proc/meminfo`, through the router module's own name `open`), the port
