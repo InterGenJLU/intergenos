@@ -124,15 +124,15 @@ PORT_TABLES = {
 UPDATE_RECORD = ('{"checked_at": 1767605400, "count": 0, "packages": [], "skipped": [], "skipped_count": 0, '
                  '"timestamp": "2026-01-05T09:30:00Z"}\n')
 # THE STATED PACKAGE RECORD: what the package manager answered where a corpus line or a supplementary row asked it,
-# from one recorded run of the whole corpus and the 24 supplementary files in which every ask was written down
-# (cs1-asked.jsonl, sha256 32d918bceab4c9f6e39c0fb1a1996ade51b5292bc4175105d07de5835fbdcbaf: the 9 names the router's
-# index seam was asked; cq1-asked.jsonl, sha256 684d85e00bcefb05ea7ade8c8db6e1a5eee2ba82c51fd5da0f7cc140c9019fce: the
-# 21 pairs of a question and a name the package record was asked). A row states the fields an answer reads, a time cut
-# to the day it reads; every other field the recorded row held stands by its name alone (NOT_STATED), and a read of
-# one stops the run.
+# from two recorded runs of the whole corpus and the 24 supplementary files in which every ask was written down, one
+# of them this file run as a script over both floors (close3-union-asked.jsonl,
+# sha256 2e1498faf381c275af61570cd94dc977b5b70e881880d3fc48e0d6a6ec64dc04: the 10 names the router's index seam was
+# asked and the 21 pairs of a question and a name the package record was asked). A row states the fields an answer
+# reads, a time cut to the day it reads; every other field the recorded row held stands by its name alone
+# (NOT_STATED), and a read of one stops the run.
 NOT_STATED = object()
 PACKAGE_INDEX_ANSWERS = {"audacity": True, "bash": True, "encryption": False, "hellp": False, "help": False,
-                         "htop": True, "mpv": True, "root": False, "steam": True}
+                         "htop": True, "kernel": False, "mpv": True, "root": False, "steam": True}
 PACKAGE_RECORD_ANSWERS = {
     ("history", "firefox"): [{"operation": "install", "success": 1, "old_version": None, "new_version": "140.9.0esr",
         "package_name": "firefox", "timestamp": "2026-10-27", "id": NOT_STATED, "method": NOT_STATED}],
