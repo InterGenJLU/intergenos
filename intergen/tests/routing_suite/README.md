@@ -166,3 +166,35 @@ the result; the exit status is 0 only when every mutant is CAUGHT and the copy
 is GREEN. A later ladder change lands through the same gate with its own
 mutants. `test_routing_suite_mutation.py` keeps the fixed mutant set applying
 exactly once to the tree and fires one mutant end to end.
+
+## classify.py — the claims driver and its counts
+
+`classify.py` asks every entry of the ladder for its claim on every phrasing of
+the corpus, through the harness beside it (its private home, its stubs, its
+seed, its stated package record, its stop where an ask of the package manager
+was not stated). It writes one row for each phrasing and floor, with two
+passes: the claims alone, where no act is run and every write is counted (a
+claim's evaluation is to write nothing, and this pass is where a write shows),
+and the suite's own walk. Its docstring states the row and the summary.
+
+    python3 -I intergen/tests/routing_suite/classify.py --tree <tree> \
+        --state <empty dir> --corpus <corpus.tsv> --out <claims.jsonl> \
+        --service-inventory <units.txt> --service-inventory-sha256 <its sha256> \
+        [--jobs N]
+
+**The counts.** `--counts <file>` writes, from the rows as written, the rows
+each pattern `entry/outcome/answerer/intent/tool` stands in by labelled class
+and the rows of each class by kind, with the sha256 of the rows and of the
+corpus they were counted from. `claims_counts.json` is that file for the corpus
+at the seed of record. The table of `intergen/route_classifier.py` is stated
+from it, and `intergen/tests/test_the_classifier_is_a_table.py` recomputes the
+table's criterion from it: a pattern is a feature of its largest class where at
+least 0.95 of its rows carry that class, and a feature on fewer than 20 rows
+names no class.
+
+**The check.** `--check-counts claims_counts.json`, with the command above,
+runs the measure again, compares the counts byte for byte and exits 1 on a
+difference. A change that moves what an entry claims moves the rows, their
+sha256 and the counts; the check then fails until the counts are written again
+and the table is restated from them. It belongs wherever
+`scripts/gen-capability-surface.py --check` is run.

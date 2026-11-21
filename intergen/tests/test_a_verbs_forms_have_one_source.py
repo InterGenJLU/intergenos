@@ -1,0 +1,397 @@
+"""A verb's forms are written in one place.
+
+intergen/verb_forms.py is the one module that writes the forms of a verb the
+keyword tables read. These cases hold that: the module imports nothing of the
+package; each of its tables is read-only and named by one registry; the tables
+the matcher holds after the registrations are its tables, tool by tool, none
+more and none fewer; intents.py hands its tables over by name and writes none;
+the package table the record reader reads is its object and no copy.
+
+Every other table of a verb's forms that still stands in the package is on the
+closed list below. An instrument over the package's syntax trees finds them
+under two criteria, taken together:
+
+  D  a container literal that holds two or more strings verb_forms.py maps to
+     one verb;
+  M  a container literal that holds a word and its -ing form (the final e
+     dropped, the final consonant doubled, ie to ying), whatever verb_forms.py
+     holds.
+
+A container literal is a dict (its keys and its string values), a list, a
+tuple or a set, read by its direct string elements and reported once, at the
+outermost literal that is one or holds one, by its file, the name it is bound
+to and the function it stands in. The tests and verb_forms.py itself are not
+read. The list is held both ways: a table the instrument finds that is not
+listed fails, and so does a listed row the instrument no longer finds. Each
+row says whether the table moves into verb_forms.py, stays where it is because
+it is no table of a verb's forms, or is undecided, and why. The -ing rule also
+finds word sets that are no table of forms; they stay listed with that reason.
+
+Two more stand by name, because no criterion finds their shape: verbs written
+inside the text of a pattern, and a rule that derives forms. The instrument
+does not find forms that stand in separate rows of a table, one string a row;
+its control says so.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+from types import MappingProxyType
+
+import pytest
+
+from intergen import intents, verb_forms
+from intergen.semantic import SemanticMatcher
+
+PACKAGE = Path(verb_forms.__file__).resolve().parent
+LEAF = "verb_forms.py"
+REGISTRIES = ("LEADING_FORMS", "READ_FORMS")
+CONTAINERS = (ast.Dict, ast.List, ast.Tuple, ast.Set)
+FATES = ("moves", "stays", "undecided")
+
+# (file, the name the literal is bound to, the function it stands in):
+#     (the criteria that find it, what becomes of it, why)
+OUTSIDE_THE_LEAF = {
+    ("config.py", "(unbound)", "_validate_log_level"): (
+        "M", "stays",
+        "the names of the log levels: WARN beside WARNING reads as a word and "
+        "its -ing form"),
+    ("howto.py", "_SUBJECT_STOPWORDS", "-"): (
+        "D M", "stays",
+        "the stop words of a how-to subject: a set of words, no mapping of a "
+        "form to its verb"),
+    ("reference.py", "KEYWORD_FORMS", "-"): (
+        "M", "stays",
+        "the word family of a grounding keyword: nouns and prefixed or "
+        "opposite acts beside the forms of a verb (unmount grounds the facts "
+        "of mount, and in a dispatch it is the opposite act)"),
+    ("router.py", "_GENERIC_ACTION_OBJECTS", "-"): (
+        "M", "stays",
+        "generic object words: the beside thing reads as a word and its -ing "
+        "form"),
+    ("router.py", "_ACTION_VERB_FORMS", "-"): (
+        "D M", "moves",
+        "the forms of the action verbs, the same kind of table: it moves with "
+        "the change that makes the code-owned answers read verb_forms.py"),
+    ("router.py", "_STATE_ACT_VERBS", "-"): (
+        "D M", "moves",
+        "derived from _ACTION_VERB_FORMS, less the forms of do, which it "
+        "writes out: it moves with that table"),
+    ("router.py", "_REQUEST_FIT_OPERATION_WORDS", "-"): (
+        "D M", "undecided",
+        "the words an operation is asked by, synonyms and nouns beside the "
+        "forms: decided with the change that moves _ACTION_VERB_FORMS"),
+    ("router.py", "(unbound)", "_request_fit_parts_from_readers"): (
+        "D M", "undecided",
+        "the words an operation is asked by, read for the request fit: "
+        "decided with _REQUEST_FIT_OPERATION_WORDS"),
+    ("router.py", "_WEB_SEARCH_EMPTY_WORDS", "-"): (
+        "D M", "stays",
+        "the words that leave a web search empty: a set of words, no mapping "
+        "of a form to its verb"),
+    ("router.py", "_FACT_MATCH_STOPWORDS", "-"): (
+        "D M", "stays",
+        "the stop words of a fact match: a set of words, no mapping of a form "
+        "to its verb"),
+    ("router.py", "_SPECIFIC_TARGET_NOUNS", "-"): (
+        "M", "stays",
+        "the nouns of a device: dock beside docking reads as a word and its "
+        "-ing form"),
+}
+
+# (file, the function): (what becomes of it, why no criterion finds it)
+BY_NAME = {
+    ("router.py", "_action_place"): (
+        "moves",
+        "the verbs of a table-built action, written inside the text of a "
+        "pattern for each tool: it moves with _ACTION_VERB_FORMS"),
+    ("safety.py", "_act_forms"): (
+        "moves",
+        "a rule that derives the forms of a command word and writes no table: "
+        "it comes to read verb_forms.py with the change that makes the "
+        "code-owned answers read it"),
+}
+
+
+def _leaf_tables():
+    """The tables of verb_forms.py by name, its two registries apart."""
+    return {name: value for name, value in vars(verb_forms).items()
+            if name.endswith("_FORMS") and name not in REGISTRIES}
+
+
+def _name_of(table):
+    names = [name for name, value in _leaf_tables().items() if value is table]
+    assert len(names) == 1, f"a table verb_forms.py names {names!r}"
+    return names[0]
+
+
+def _verb_of():
+    """Each string verb_forms.py maps to a verb: a form, or the verb itself."""
+    verb_of = {}
+    for table in _leaf_tables().values():
+        for form, verb in table.items():
+            verb_of[form.lower()] = verb.lower()
+            verb_of.setdefault(verb.lower(), verb.lower())
+    return verb_of
+
+
+def _strings(node):
+    if isinstance(node, ast.Dict):
+        items = [key for key in node.keys if key is not None] + list(node.values)
+    else:
+        items = list(node.elts)
+    return [item.value.lower() for item in items
+            if isinstance(item, ast.Constant) and isinstance(item.value, str)]
+
+
+def _is_the_ing_form(word, form):
+    return form in (
+        word + "ing",
+        word[:-1] + "ing" if word.endswith("e") else None,
+        word + word[-1] + "ing" if word else None,
+        word[:-2] + "ying" if word.endswith("ie") else None)
+
+
+def _criteria(strings, verb_of):
+    """The criteria under which these strings are a table of forms."""
+    forms_of = {}
+    for string in set(strings):
+        if string in verb_of:
+            forms_of.setdefault(verb_of[string], set()).add(string)
+    words = {string for string in strings if string.isalpha()}
+    found = []
+    if any(len(forms) >= 2 for forms in forms_of.values()):
+        found.append("D")
+    if any(_is_the_ing_form(word, form) for word in words for form in words
+           if form.endswith("ing") and form != word):
+        found.append("M")
+    return found
+
+
+def _tables_of_forms(path, text, verb_of):
+    """{(path, name, function): the criteria of each table found there}."""
+    module = ast.parse(text)
+    parent = {child: node for node in ast.walk(module)
+              for child in ast.iter_child_nodes(node)}
+    outermost = {}
+    for node in ast.walk(module):
+        if not isinstance(node, CONTAINERS):
+            continue
+        found = _criteria(_strings(node), verb_of)
+        if not found:
+            continue
+        top, up, name, function = node, node, None, None
+        while up in parent:
+            up = parent[up]
+            if isinstance(up, CONTAINERS):
+                top = up
+            if name is None and isinstance(up, ast.keyword):
+                name = f"{up.arg}="
+            if name is None and isinstance(up, (ast.Assign, ast.AnnAssign)):
+                target = up.targets[0] if isinstance(up, ast.Assign) else up.target
+                name = (getattr(target, "id", None)
+                        or getattr(target, "attr", None) or "?")
+            if function is None and isinstance(
+                    up, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                function = up.name
+        key = (path, name or "(unbound)", function or "-")
+        outermost.setdefault((top.lineno, top.col_offset), (key, set()))[1].update(found)
+    tables = {}
+    for key, found in outermost.values():
+        tables.setdefault(key, []).append(" ".join(sorted(found)))
+    return {key: tuple(sorted(found)) for key, found in tables.items()}
+
+
+def _product_sources():
+    """The text of each module of the package, the tests and the leaf apart."""
+    sources = {}
+    for path in sorted(PACKAGE.rglob("*.py")):
+        relative = path.relative_to(PACKAGE).as_posix()
+        if relative != LEAF and not relative.startswith("tests/"):
+            sources[relative] = path.read_text(encoding="utf-8")
+    return sources
+
+
+def _found_in(sources):
+    verb_of = _verb_of()
+    found = {}
+    for path, text in sources.items():
+        found.update(_tables_of_forms(path, text, verb_of))
+    return found
+
+
+def _held_against(found, listed):
+    """(the tables found that the list does not hold so, the rows of the list
+    that are not found so)."""
+    wanted = {key: (row[0],) for key, row in listed.items()}
+    unlisted = sorted(f"{key} found under {found[key]}" for key in found
+                      if wanted.get(key) != found[key])
+    gone = sorted(f"{key} listed under {wanted[key]}" for key in wanted
+                  if found.get(key) != wanted[key])
+    return unlisted, gone
+
+
+def _defs(text, name):
+    return [node for node in ast.walk(ast.parse(text))
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == name]
+
+
+@pytest.fixture(scope="module")
+def sources():
+    return _product_sources()
+
+
+@pytest.fixture(scope="module")
+def found(sources):
+    return _found_in(sources)
+
+
+def test_the_leaf_imports_nothing_of_the_package():
+    module = ast.parse((PACKAGE / LEAF).read_text(encoding="utf-8"))
+    imported = []
+    for node in ast.walk(module):
+        if isinstance(node, ast.Import):
+            imported += [(0, alias.name) for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            imported.append((node.level, node.module or ""))
+    assert imported, "the module was not read"
+    of_the_package = [(level, name) for level, name in imported
+                      if level or name.split(".")[0] == "intergen"]
+    assert of_the_package == []
+
+
+def test_each_table_of_the_leaf_is_read_only_and_named_by_one_registry():
+    tables = _leaf_tables()
+    assert tables
+    for name, table in tables.items():
+        assert isinstance(table, MappingProxyType), name
+        with pytest.raises(TypeError):
+            table["a form"] = "a verb"
+    for registry in REGISTRIES:
+        assert isinstance(getattr(verb_forms, registry), MappingProxyType)
+    named = [_name_of(table) for registry in REGISTRIES
+             for table in getattr(verb_forms, registry).values()]
+    assert sorted(named) == sorted(tables)
+
+
+def test_the_matcher_holds_the_tables_of_the_leaf_tool_by_tool():
+    matcher = SemanticMatcher()
+    intents.register_all_intents(matcher)
+    held = {"leading_forms": {}, "read_forms": {}}
+    for intent in matcher._keyword_intents:
+        for kind, by_tool in held.items():
+            forms = getattr(intent, kind)
+            if forms:
+                by_tool.setdefault(intent.tool_name, []).append(dict(forms))
+    assert held["leading_forms"] == {
+        tool: [dict(table)] for tool, table in verb_forms.LEADING_FORMS.items()}
+    assert held["read_forms"] == {
+        tool: [dict(table)] for tool, table in verb_forms.READ_FORMS.items()}
+
+
+def test_intents_hands_its_tables_over_by_name_and_writes_none():
+    module = ast.parse((PACKAGE / "intents.py").read_text(encoding="utf-8"))
+    handed = [(keyword.arg, keyword.value) for node in ast.walk(module)
+              if isinstance(node, ast.Call) for keyword in node.keywords
+              if keyword.arg in ("leading_forms", "read_forms")]
+
+
+    def of_the_leaf(value):
+        return (isinstance(value, ast.Attribute)
+                and isinstance(value.value, ast.Name)
+                and value.value.id == "verb_forms")
+
+    # A name intents.py binds to a table of the leaf at its top level
+    # (PACKAGE_LEADING_FORMS, which the record reader reads) is that table.
+    bound = {node.targets[0].id: node.value.attr for node in module.body
+             if isinstance(node, ast.Assign) and of_the_leaf(node.value)
+             and isinstance(node.targets[0], ast.Name)}
+    by_name = [(kind, value.attr if of_the_leaf(value) else bound[value.id])
+               for kind, value in handed
+               if of_the_leaf(value)
+               or (isinstance(value, ast.Name) and value.id in bound)]
+    assert len(by_name) == len(handed), (
+        "a registration hands the matcher a table it does not read from "
+        "verb_forms.py by name")
+    assert sorted(by_name) == sorted(
+        [("leading_forms", _name_of(table))
+         for table in verb_forms.LEADING_FORMS.values()]
+        + [("read_forms", _name_of(table))
+           for table in verb_forms.READ_FORMS.values()])
+
+
+def test_the_package_table_the_record_reader_reads_is_the_object_of_the_leaf():
+    assert intents.PACKAGE_LEADING_FORMS is verb_forms.PACKAGE_LEADING_FORMS
+    assert (verb_forms.LEADING_FORMS["manage_packages"]
+            is verb_forms.PACKAGE_LEADING_FORMS)
+
+
+PLANTED = '''
+BOTH = ("find", "finding")
+BY_THE_RULE = {"zzplant": 1, "zzplanting": 2}
+ROWS_OF_PAIRS = [("execute", "executing"), ("other", "words")]
+
+
+def reader(word):
+    return word in ["execute", "executing"]
+
+
+NEITHER = ("alpha", "beta", "sing")
+ONE_STRING_A_ROW = (("find", 1), ("finding", 2))
+'''
+
+
+def test_the_instrument_finds_a_planted_table_under_each_criterion():
+    assert _tables_of_forms("planted.py", PLANTED, _verb_of()) == {
+        ("planted.py", "BOTH", "-"): ("D M",),
+        ("planted.py", "BY_THE_RULE", "-"): ("M",),
+        ("planted.py", "ROWS_OF_PAIRS", "-"): ("D M",),
+        ("planted.py", "(unbound)", "reader"): ("D M",),
+        # NEITHER holds no form, and the forms of ONE_STRING_A_ROW stand in
+        # separate rows: neither criterion finds that shape.
+    }
+
+
+def test_the_list_is_held_both_ways(sources, found):
+    planted = dict(sources, **{"planted.py": 'SPARE = {"finding": "find"}\n'})
+    unlisted, gone = _held_against(_found_in(planted), OUTSIDE_THE_LEAF)
+    assert unlisted == ["('planted.py', 'SPARE', '-') found under ('D M',)"]
+    assert gone == []
+
+    one_more = dict(OUTSIDE_THE_LEAF)
+    one_more[("router.py", "_NO_SUCH_TABLE", "-")] = ("D", "moves", "planted")
+    unlisted, gone = _held_against(found, one_more)
+    assert unlisted == []
+    assert gone == ["('router.py', '_NO_SUCH_TABLE', '-') listed under ('D',)"]
+
+    another_way = dict(OUTSIDE_THE_LEAF)
+    key = ("router.py", "_ACTION_VERB_FORMS", "-")
+    another_way[key] = ("M",) + OUTSIDE_THE_LEAF[key][1:]
+    unlisted, gone = _held_against(found, another_way)
+    assert unlisted == [f"{key} found under ('D M',)"]
+    assert gone == [f"{key} listed under ('M',)"]
+
+
+def test_every_table_of_forms_outside_the_leaf_is_on_the_closed_list(found):
+    unlisted, gone = _held_against(found, OUTSIDE_THE_LEAF)
+    assert unlisted == [], "a table of a verb's forms stands outside the list"
+    assert gone == [], "a listed table no longer stands as listed"
+
+
+def test_each_row_says_what_becomes_of_its_table():
+    rows = ([row[1:] for row in OUTSIDE_THE_LEAF.values()]
+            + list(BY_NAME.values()))
+    assert len(rows) == len(OUTSIDE_THE_LEAF) + len(BY_NAME)
+    for fate, why in rows:
+        assert fate in FATES
+        assert len(why.split()) >= 6, why
+    for criteria, _fate, _why in OUTSIDE_THE_LEAF.values():
+        assert criteria in ("D", "M", "D M")
+
+
+def test_the_rows_by_name_stand_and_no_criterion_finds_them(sources, found):
+    for (path, name), _row in BY_NAME.items():
+        assert len(_defs(sources[path], name)) == 1, (path, name)
+        assert [key for key in found if key[0] == path and key[2] == name] == []

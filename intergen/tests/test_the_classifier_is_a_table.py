@@ -1,0 +1,324 @@
+"""The routing classifier is a table a reviewer reads and one pure function.
+
+intergen/route_classifier.py states the ten classes of the routing contract as
+rows and, beside them, the features that name a class. These cases hold the
+table to what it is stated from and the function to its shape:
+
+* the classes are the ten of routing_suite/contract.tsv, none more and none
+  fewer; every feature reads fields a claim holds, of an entry the ladder has;
+  the module imports nothing that acts;
+* THE CRITERION IS RECOMPUTED: routing_suite/claims_counts.json holds, for the
+  corpus at the seed of record, the rows each pattern stands in by labelled
+  class (the claims driver beside it writes that file, and its --check-counts
+  holds the file to a fresh run of the measure). From those counts and the
+  module's own SHARE and LEAST_ROWS the features are computed again, with
+  their counts and their LOW SUPPORT marks, and so are the marks of the
+  classes: NO FEATURE where no feature names the class, PROVISIONAL where the
+  class holds no positive row;
+* the function is pure: the same answer on a second call and in any order of
+  the claims or of the table, nothing written; and it fails closed, one case
+  for each way: ABSTAIN with its reason;
+* NO MARKED ROW STANDS BESIDE A SET MARGIN: while a class is PROVISIONAL or has
+  NO FEATURE, or a feature has LOW SUPPORT, the function's one constant stays
+  unset. A table with an assumption in it cannot gate a route.
+
+The driver's own counting is held here too, on planted rows.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import dataclasses
+import importlib.util
+import json
+import re
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+from intergen import route_classifier as rc
+from intergen import router
+
+SUITE = Path(__file__).resolve().parent / "routing_suite"
+COUNTS = SUITE / "claims_counts.json"
+
+EXPLAIN = ("explain", "firm", "model", None, None)
+IDENTITY = ("identity", "firm", "code", None, None)
+DECLINE = ("destructive_decline", "firm", "decline", None, None)
+BARE_YES = ("bare_affirmative_guard", "firm", "code", None, None)
+NO_FEATURE_OF_IT = ("keyword", "conditional", "tool", "system_info", "run_command")
+
+
+def _feature(claim):
+    (feature,) = [f for f in rc.FEATURES if f[:len(rc.FIELDS)] == claim]
+    return feature
+
+
+def _pattern(feature):
+    """A feature as the counts file writes its pattern."""
+    return "/".join([feature.entry, feature.outcome[0], str(feature.answerer),
+                     str(feature.intent), str(feature.tool)])
+
+
+@pytest.fixture(scope="module")
+def counts():
+    return json.loads(COUNTS.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def driver():
+    spec = importlib.util.spec_from_file_location(
+        "routing_suite_claims_driver", SUITE / "classify.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_classes_are_the_ten_of_the_contract():
+    lines = (SUITE / "contract.tsv").read_text(encoding="utf-8").splitlines()
+    head = lines[0].split("\t")
+    rows = [dict(zip(head, line.split("\t"))) for line in lines[1:]]
+    contract = sorted((int(row["class"]), row["name"], row["group"]) for row in rows)
+    assert len(contract) == 10
+    assert sorted((c.number, c.name, c.group) for c in rc.CLASSES) == contract
+    assert [c.number for c in rc.CLASSES] == sorted({c.number for c in rc.CLASSES})
+
+
+def test_every_feature_reads_fields_a_claim_holds():
+    held = {field.name for field in dataclasses.fields(router.Claim)}
+    assert rc.Feature._fields[:len(rc.FIELDS)] == rc.FIELDS
+    assert rc.FIELDS[0] == "entry" and set(rc.FIELDS[1:]) <= held
+    numbers = {c.number for c in rc.CLASSES}
+    for feature in rc.FEATURES:
+        assert f"_claim_{feature.entry}" in router.LADDER_STEPS, feature
+        assert feature.outcome in rc.OUTCOMES, feature
+        assert all(field is None or isinstance(field, str)
+                   for field in feature[:len(rc.FIELDS)]), feature
+        assert feature.names in numbers, feature
+        assert feature.mark in (None, rc.LOW_SUPPORT), feature
+    patterns = [feature[:len(rc.FIELDS)] for feature in rc.FEATURES]
+    assert len(patterns) == len(set(patterns))
+
+
+def test_the_classifier_imports_nothing_that_acts():
+    module = ast.parse(Path(rc.__file__).read_text(encoding="utf-8"))
+    of_the_package = []
+    for node in ast.walk(module):
+        if isinstance(node, ast.Import):
+            of_the_package += [alias.name for alias in node.names
+                               if alias.name.split(".")[0] == "intergen"]
+        elif isinstance(node, ast.ImportFrom) and (
+                node.level or (node.module or "").split(".")[0] == "intergen"):
+            of_the_package += [f"{node.module or ''}.{alias.name}"
+                               for alias in node.names]
+    assert set(of_the_package) <= {"intergen.verb_forms"}
+
+
+def _recomputed_features(counts):
+    """{pattern: (class, rows, rows of the class, mark)} by the criterion."""
+    features = {}
+    for pattern, by_class in counts["patterns"].items():
+        rows = sum(by_class.values())
+        largest = min(by_class, key=lambda label: (-by_class[label], int(label)))
+        if Fraction(by_class[largest], rows) >= rc.SHARE:
+            features[pattern] = (
+                int(largest), rows, by_class[largest],
+                None if rows >= rc.LEAST_ROWS else rc.LOW_SUPPORT)
+    return features
+
+
+def test_the_criterion_is_written_in_the_head_of_the_table():
+    assert rc.SHARE == Fraction(95, 100)
+    assert rc.LEAST_ROWS == 20
+    # The least count at which one row of another class leaves the share.
+    assert Fraction(rc.LEAST_ROWS - 1, rc.LEAST_ROWS) >= rc.SHARE
+    assert Fraction(rc.LEAST_ROWS - 2, rc.LEAST_ROWS - 1) < rc.SHARE
+
+
+def test_the_features_are_recomputed_from_the_counts(counts):
+    stated = {_pattern(f): (f.names, f.rows, f.of_the_class, f.mark)
+              for f in rc.FEATURES}
+    assert stated == _recomputed_features(counts)
+    assert [f.mark for f in rc.FEATURES].count(rc.LOW_SUPPORT) == 2
+
+
+def test_the_marks_of_the_classes_are_recomputed_from_the_counts(counts):
+    named = {names for names, _rows, _hits, mark
+             in _recomputed_features(counts).values() if mark is None}
+    by_kind = counts["rows_by_class_and_kind"]
+    assert sorted(by_kind, key=int) == [str(c.number) for c in rc.CLASSES]
+    for row in rc.CLASSES:
+        marks = ()
+        if not by_kind[str(row.number)].get("positive"):
+            marks += (rc.PROVISIONAL,)
+        if row.number not in named:
+            marks += (rc.NO_FEATURE,)
+        assert row.marks == marks, row
+    assert [c.number for c in rc.CLASSES if not c.marks] == [6, 9]
+
+
+def test_the_counts_name_the_rows_they_were_counted_from(counts):
+    counted_from = counts["counted_from"]
+    assert sorted(counted_from) == [
+        "corpus_sha256", "floors", "order", "rows", "rows_sha256", "seed"]
+    for key in ("rows_sha256", "corpus_sha256"):
+        assert re.fullmatch(r"[0-9a-f]{64}", counted_from[key]), key
+    assert counted_from["order"] == "ab" and len(counted_from["floors"]) == 2
+    by_kind = counts["rows_by_class_and_kind"]
+    assert sum(sum(kinds.values()) for kinds in by_kind.values()) == counted_from["rows"]
+    for pattern, by_class in counts["patterns"].items():
+        entry, outcome, _answerer, _intent, _tool = pattern.split("/")
+        assert f"_claim_{entry}" in router.LADDER_STEPS, pattern
+        assert outcome in {word[0] for word in rc.OUTCOMES}, pattern
+        for label, rows in by_class.items():
+            assert 0 < rows <= sum(by_kind[label].values()), pattern
+
+
+def test_a_class_is_named_by_the_features_that_fire():
+    one = rc.classify([EXPLAIN, NO_FEATURE_OF_IT])
+    assert one == rc.Classification(
+        6, 1, (_feature(EXPLAIN),), "the class most features name")
+    two = rc.classify([EXPLAIN, IDENTITY])
+    assert (two.names, two.margin) == (6, 2)
+    assert two.fired == (_feature(EXPLAIN), _feature(IDENTITY))
+    more = rc.classify([DECLINE, EXPLAIN, IDENTITY])
+    assert (more.names, more.margin) == (6, 1)
+    assert len(more.fired) == 3
+
+
+FAILS_CLOSED = {
+    "no claims": ([], "no entry claims the turn"),
+    "not a sequence": (None, "the claims are not a sequence of claims"),
+    "a claim that is no sequence": ([5], "the claims are not a sequence of claims"),
+    "a claim of two fields": ([("explain", "firm")],
+                              "a claim is not five fields, each a word or None"),
+    "a field that is no word": ([("explain", "firm", "model", None, 3)],
+                                "a claim is not five fields, each a word or None"),
+    "a field that is a list": ([("explain", "firm", "model", None, [])],
+                               "a claim is not five fields, each a word or None"),
+    "no feature of the claims": ([NO_FEATURE_OF_IT],
+                                 "no feature that names a class fired"),
+    "a feature with low support alone": ([BARE_YES],
+                                         "no feature that names a class fired"),
+    "a tie": ([EXPLAIN, DECLINE], "two classes are named by as many features"),
+}
+
+
+@pytest.mark.parametrize("way", sorted(FAILS_CLOSED))
+def test_it_fails_closed(way):
+    claims, why = FAILS_CLOSED[way]
+    said = rc.classify(claims)
+    assert said.names is rc.ABSTAIN and rc.ABSTAIN is None
+    assert (said.margin, said.why) == (0, why)
+
+
+def test_a_feature_with_low_support_fires_and_names_no_class():
+    alone = rc.classify([BARE_YES])
+    assert alone.fired == (_feature(BARE_YES),) and alone.names is rc.ABSTAIN
+    beside = rc.classify([BARE_YES, EXPLAIN])
+    assert (beside.names, beside.margin) == (6, 1)
+    assert _feature(BARE_YES) in beside.fired
+    tie_but_for_it = rc.classify([BARE_YES, DECLINE, EXPLAIN])
+    assert tie_but_for_it.names is rc.ABSTAIN
+
+
+def test_a_margin_below_a_set_margin_fails_closed(monkeypatch):
+    monkeypatch.setattr(rc, "MARGIN", 2)
+    below = rc.classify([EXPLAIN])
+    assert (below.names, below.margin, below.why) == (
+        rc.ABSTAIN, 0, "the margin is below the least margin")
+    assert below.fired == (_feature(EXPLAIN),)
+    at_it = rc.classify([EXPLAIN, IDENTITY])
+    assert (at_it.names, at_it.margin) == (6, 2)
+
+
+def test_the_function_is_pure(monkeypatch):
+    claims = [DECLINE, EXPLAIN, NO_FEATURE_OF_IT, IDENTITY, BARE_YES]
+    before = (list(claims), rc.FEATURES, rc.CLASSES, rc.MARGIN)
+    first = rc.classify(claims)
+    assert rc.classify(claims) == first
+    assert (claims, rc.FEATURES, rc.CLASSES, rc.MARGIN) == before
+    assert rc.classify(reversed(claims)) == first
+    assert rc.classify(tuple(claims) + tuple(claims)) == first
+    assert rc.classify(claim for claim in claims) == first
+    monkeypatch.setattr(rc, "FEATURES", tuple(reversed(rc.FEATURES)))
+    turned = rc.classify(claims)
+    assert (turned.names, turned.margin) == (first.names, first.margin)
+    assert sorted(turned.fired) == sorted(first.fired)
+
+
+def _marked_beside_a_set_margin(margin, classes, features):
+    """The marked rows, where the margin is set: an empty list is wanted."""
+    if margin is None:
+        return []
+    return ([f"class {c.number}: {' and '.join(c.marks)}" for c in classes if c.marks]
+            + [f"{_pattern(f)}: {f.mark}" for f in features if f.mark])
+
+
+def test_no_marked_row_stands_beside_a_set_margin():
+    assert rc.MARGIN is None or (isinstance(rc.MARGIN, int) and rc.MARGIN >= 1)
+    assert _marked_beside_a_set_margin(rc.MARGIN, rc.CLASSES, rc.FEATURES) == []
+    # The case bites: with the margin set, every marked row of today's table
+    # is named, and a table without a mark passes.
+    named = _marked_beside_a_set_margin(1, rc.CLASSES, rc.FEATURES)
+    assert named[0] == "class 1: PROVISIONAL and NO FEATURE"
+    assert named[-1] == "follow_up_action/f/question/None/None: LOW SUPPORT"
+    assert len(named) == (len([c for c in rc.CLASSES if c.marks])
+                          + len([f for f in rc.FEATURES if f.mark])) == 10
+    assert _marked_beside_a_set_margin(
+        1, [c for c in rc.CLASSES if not c.marks],
+        [f for f in rc.FEATURES if not f.mark]) == []
+
+
+STEPS = ["_ladder_opening", "_claim_identity", "_claim_explain"]
+CODE = ["f", "code", None, None, "an_act", [], [], False]
+MODEL = ["f", "model", None, None, None, [], [], False]
+PLANTED_ROWS = [
+    {"label_class": "6", "kind": "positive", "a": ["-", CODE, "s"]},
+    {"label_class": "10", "kind": "negative", "a": ["-", CODE, MODEL]},
+    {"label_class": "6", "kind": "followup", "a": ["!", "d", "-"]},
+]
+
+
+def test_the_driver_counts_each_pattern_by_labelled_class(driver):
+    assert driver.counts_of(PLANTED_ROWS, STEPS) == {
+        "patterns": {"identity/f/code/None/None": {"6": 1, "10": 1},
+                     "explain/f/model/None/None": {"10": 1}},
+        "rows_by_class_and_kind": {"6": {"positive": 1, "followup": 1},
+                                   "10": {"negative": 1}},
+    }
+
+
+def test_the_check_form_of_the_driver_tells_a_difference(driver, tmp_path, capsys):
+    rows = tmp_path / "claims.jsonl"
+    rows.write_text("".join(json.dumps(row) + "\n" for row in PLANTED_ROWS),
+                    encoding="utf-8")
+    corpus = tmp_path / "corpus.tsv"
+    corpus.write_text("a corpus\n", encoding="utf-8")
+    kept = tmp_path / "counts.json"
+    summary = {"steps": STEPS, "seed": 1, "floors": ["locked", "native"], "order": "ab"}
+
+    def forms(**given):
+        args = argparse.Namespace(out=str(rows), corpus=str(corpus),
+                                  counts=None, check_counts=None)
+        vars(args).update(given)
+        return driver.counts_forms(args, summary)
+
+    assert forms() == 0 and not kept.exists()
+    assert forms(check_counts=str(kept)) == 1, "a kept file that is not there"
+    assert forms(counts=str(kept)) == 0
+    written = json.loads(kept.read_text(encoding="utf-8"))
+    assert written["counted_from"]["rows"] == 3
+    assert written["patterns"] == driver.counts_of(PLANTED_ROWS, STEPS)["patterns"]
+    assert forms(check_counts=str(kept)) == 0
+    assert "COUNTS EQUAL" in capsys.readouterr().err
+    kept.write_text(kept.read_text(encoding="utf-8").replace('"10": 1', '"10": 2', 1),
+                    encoding="utf-8")
+    assert forms(check_counts=str(kept)) == 1
+    assert "COUNTS DIFFERENT" in capsys.readouterr().err
+    rows.write_text(rows.read_text(encoding="utf-8") + json.dumps(PLANTED_ROWS[0]) + "\n",
+                    encoding="utf-8")
+    assert forms(counts=str(kept)) == 0
+    assert json.loads(kept.read_text(encoding="utf-8"))["counted_from"]["rows"] == 4

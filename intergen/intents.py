@@ -15,6 +15,7 @@ import re
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
 from intergen.request_frames import READ_FILE_REQUEST
 from intergen.safety import _COMMAND_PREFIX
+from intergen import verb_forms
 
 
 # WD-1 (2026-07-09): an optional leading courtesy / show-me / imperative prefix so a
@@ -956,8 +957,7 @@ def _register_run_command(matcher: SemanticMatcher) -> None:
             r"^copy\s+\S+\s+(?:in)?to\s+~?/\S",
         ],
         tool_name="run_command",
-        leading_forms={"executing": "execute", "finding": "find",
-                       "putting": "put", "copying": "copy", "moving": "move"},
+        leading_forms=verb_forms.RUN_COMMAND_LEADING_FORMS,
     )
     matcher.register_intent(
         "run_command",
@@ -990,9 +990,7 @@ def _register_read_file(matcher: SemanticMatcher) -> None:
             READ_FILE_REQUEST,
         ],
         tool_name="read_file",
-        leading_forms={"showing": "show", "reading": "read",
-                       "displaying": "display", "printing": "print",
-                       "viewing": "view"},
+        leading_forms=verb_forms.READ_FILE_LEADING_FORMS,
     )
     matcher.register_intent(
         "read_file",
@@ -1027,8 +1025,7 @@ def _register_write_file(matcher: SemanticMatcher) -> None:
             WRITE_THE_FOLLOWING,
         ],
         tool_name="write_file",
-        leading_forms={"writing": "write", "saving": "save",
-                       "appending": "append", "creating": "create"},
+        leading_forms=verb_forms.WRITE_FILE_LEADING_FORMS,
     )
     matcher.register_intent(
         "write_file",
@@ -1227,10 +1224,7 @@ PACKAGE_THERE_QUESTION = (
 # installed check reads the forms of its own verbs from here
 # (package_questions.INSTALLED_CHECK_FORMS), so the table and the record read
 # "checking if htop is installed" alike: one list, never a copy.
-PACKAGE_LEADING_FORMS = {"checking": "check", "seeing": "see",
-                         "finding": "find", "getting": "get",
-                         "grabbing": "grab", "fetching": "fetch",
-                         "giving": "give"}
+PACKAGE_LEADING_FORMS = verb_forms.PACKAGE_LEADING_FORMS
 
 
 def _register_manage_packages(matcher: SemanticMatcher) -> None:
@@ -1321,7 +1315,7 @@ def _register_manage_packages(matcher: SemanticMatcher) -> None:
         ],
         tool_name="manage_packages",
         leading_forms=PACKAGE_LEADING_FORMS,
-        read_forms={"updating": "update"},
+        read_forms=verb_forms.MANAGE_PACKAGES_READ_FORMS,
     )
     matcher.register_intent(
         "manage_packages",
@@ -1408,8 +1402,7 @@ def _register_take_screenshot(matcher: SemanticMatcher) -> None:
             r"\buse\s+(?:it|that|this)\s+to\s+capture\s+(?:my|the)\s+screen\b",
         ],
         tool_name="take_screenshot",
-        leading_forms={"capturing": "capture", "getting": "get",
-                       "screenshotting": "screenshot", "using": "use"},
+        leading_forms=verb_forms.TAKE_SCREENSHOT_LEADING_FORMS,
     )
     matcher.register_intent(
         "take_screenshot",
@@ -1442,8 +1435,7 @@ def _register_manage_services(matcher: SemanticMatcher) -> None:
             r"what services?\s+are\s+running",
         ],
         tool_name="manage_services",
-        read_forms={"starting": "start", "enabling": "enable",
-                    "disabling": "disable"},
+        read_forms=verb_forms.MANAGE_SERVICES_READ_FORMS,
     )
     matcher.register_intent(
         "manage_services",
@@ -1545,10 +1537,8 @@ def _register_web_search(matcher: SemanticMatcher) -> None:
             + r"(?:find|look\s+for|search\s+for)\s+" + WEB_DOCUMENT_OBJECT,
         ],
         tool_name="web_search",
-        leading_forms={"looking": "look", "finding": "find", "doing": "do",
-                       "running": "run", "performing": "perform",
-                       "making": "make", "showing": "show"},
-        read_forms={"searching": "search"},
+        leading_forms=verb_forms.WEB_SEARCH_LEADING_FORMS,
+        read_forms=verb_forms.WEB_SEARCH_READ_FORMS,
     )
     matcher.register_intent(
         "web_search",
@@ -1655,8 +1645,7 @@ def _register_open_application(matcher: SemanticMatcher) -> None:
             r"^(?:open|launch|show)\s+(?:the\s+)?(?:\w+\s+)?settings\b",
         ],
         tool_name="open_application",
-        leading_forms={"opening": "open", "launching": "launch",
-                       "starting": "start", "running": "run", "showing": "show"},
+        leading_forms=verb_forms.OPEN_APPLICATION_LEADING_FORMS,
     )
     matcher.register_intent(
         "open_application",
@@ -1870,9 +1859,7 @@ def _register_analyze_file(matcher: SemanticMatcher) -> None:
             r"^(?:is there (?:anything|something) wrong with|check)\s+/",
         ],
         tool_name="analyze_file",
-        leading_forms={"explaining": "explain", "analyzing": "analyze",
-                       "diagnosing": "diagnose", "summarizing": "summarize",
-                       "describing": "describe", "checking": "check"},
+        leading_forms=verb_forms.ANALYZE_FILE_LEADING_FORMS,
     )
     matcher.register_intent(
         "analyze_file",

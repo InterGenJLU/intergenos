@@ -1,0 +1,411 @@
+"""The routing suite's claims driver: every entry of the ladder asked for its claim on every phrasing (the generated
+routing suite, the measure a classifier's table is stated from).
+
+    python3 -I <tree>/intergen/tests/routing_suite/classify.py --tree <tree> --state <empty dir> --corpus <corpus.tsv> \
+        --out <claims.jsonl> --service-inventory <file> --service-inventory-sha256 <sha256>
+
+For every phrasing of the corpus, on each floor, ONE JSON row: the corpus columns and two passes over the ladder, both
+through the harness beside this file (its private home, its stubs, its pinned readings, its seed, its stated package
+record, its stop where an ask of the package manager was not stated):
+
+* ``a``, THE CLAIMS ALONE: a turn is made and every step of ``LADDER_STEPS`` is called on it in order. A step that
+  returns a claim is noted by one cell; a claim that does not claim the turn has its changes committed by the walk's
+  own ``_commit_declining``, as the ladder commits them; NO ACT IS RUN and no note of a claim is written. While a step
+  runs, every call of the trace's writers, of the router's trail and history writers, of a tool, of the model and of a
+  socket is counted, and a step that made one is named in ``a_writes`` with its counts: a claim's evaluation is to
+  write nothing, and this pass is where a write shows (``TRACE_READINGS`` names the one counted call that is a
+  reading; the summary counts it apart). A step that raises is the cell ``!`` and is named in
+  ``a_errors``; the pass goes on to the next step.
+* ``b``, THE SUITE'S OWN WALK: the harness's ``walk`` (the tree's ``_route_impl`` with every return a recorded claim,
+  each act run under the harness's stubs), with every claim the walk notes on its own turn kept as a cell, in the
+  order of the steps that return a claim. A claim noted on another turn while the walk runs (an act that walks the
+  ladder again for a text of its own) is counted (``b_nested``) and is no cell; the claims of a follow-up's prior
+  turn, which the harness routes whole before the walk, are neither.
+
+A cell: ``-`` a step that returned no claim; ``s`` or ``d`` a claim that does not claim the turn (its path-stage note
+says skipped or declined; ``n`` where it gives none); ``!`` a step that raised (pass ``a``); for a claim that claims
+the turn the list ``[outcome, answerer, intent, tool, act, gates, argument names, decline]``, the outcome ``f`` (firm)
+or ``c`` (conditional), the act by its kind, and whether a decline is already made.
+
+The summary (``<out>.summary.json``) names the steps in their order, the writers counted, and the counts of rows
+with an error, a write, an ask the stated record does not hold, and a walk that ended early. ``--plant write`` is the
+control: one step is made to write a trace record before it answers, so every row names that step in ``a_writes``.
+``--order ba`` runs pass ``b`` before pass ``a`` on every row: the rows are the same where neither pass leaves
+anything behind for the other. Determinism is the harness's: two runs of one corpus at one tree are byte-equal.
+
+THE COUNTS (``--counts <file>``, ``--check-counts <file>``): from the rows as written, for pass ``a``, the rows each
+pattern entry/outcome/answerer/intent/tool stands in by labelled class, and the rows of each class by kind, with the
+sha256 of the rows and of the corpus they were counted from. ``claims_counts.json`` beside this file is that file
+for the corpus at the seed of record: the table of intergen/route_classifier.py is stated from it, and its test
+recomputes the table's criterion from it. ``--check-counts`` runs the measure again, compares the counts byte for
+byte and exits 1 on a difference, so the kept file is the counts of the tree it stands in or the check fails. Both
+forms want the whole measure: both floors in the order ab, with no --limit, --shard or --plant.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+# The trace's functions a route calls, counted while a step runs (each passed on).
+TRACE_WRITERS = ("emit", "calling", "called", "path_entry", "path_note", "path_take_note", "path_why", "path_stages",
+                 "path_stage", "path_final", "route_path", "model_request", "bind_context")
+# The router's own writers below the hold, counted the same way.
+ROUTER_WRITERS = ("_trail_note", "_append_history")
+# A counted call that the claims' own static reach names a reading, not a write (the note a retrieval left for its
+# caller, handed over and removed inside the one question): counted apart.
+TRACE_READINGS = ("trace.path_take_note",)
+PLANTED_STEP = "_claim_identity"
+SUMMED = ("rows", "a_rows_with_errors", "a_error_cells", "a_write_cells_in_claims", "a_reading_cells_in_claims",
+          "a_write_cells_in_other_steps", "a_rows_not_stated", "b_rows_ended_early", "b_nested_claims",
+          "connect_attempts")
+
+
+def load_harness():  # noqa: ANN201
+    """The harness beside this file, loaded by its path: it imports nothing of the package at its head, so the tree
+    rule is its own to keep."""
+    spec = importlib.util.spec_from_file_location("routing_suite_harness", HERE / "harness.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+class Counts:
+    """How often each counted writer was called, and what the harness itself captured."""
+
+    def __init__(self, h, harness):  # noqa: ANN001
+        self.h, self.harness, self.calls, self._undo = h, harness, {}, []
+
+    def _counted(self, name, real):  # noqa: ANN001, ANN202
+        def counted(*args, **kwargs):  # noqa: ANN002, ANN003
+            self.calls[name] = self.calls.get(name, 0) + 1
+            return real(*args, **kwargs)
+        return counted
+
+    def install(self, trace) -> list[str]:  # noqa: ANN001
+        names = []
+        for name in TRACE_WRITERS:
+            real = getattr(trace, name, None)
+            if callable(real):
+                setattr(trace, name, self._counted(f"trace.{name}", real))
+                self._undo.append((trace, name, real, True))
+                names.append(f"trace.{name}")
+        for name in ROUTER_WRITERS:
+            real = getattr(self.h.router, name, None)
+            if callable(real):
+                setattr(self.h.router, name, self._counted(f"router.{name}", real))
+                self._undo.append((self.h.router, name, real, False))
+                names.append(f"router.{name}")
+        return names + ["dispatch", "model", "connect"]
+
+    def remove(self) -> None:
+        for owner, name, real, put_back in reversed(self._undo):
+            if put_back:
+                setattr(owner, name, real)
+            else:
+                delattr(owner, name)
+        del self._undo[:]
+
+    def now(self) -> dict:
+        return dict(self.calls, dispatch=len(self.h.calls), model=self.h.model_calls["n"],
+                    connect=len(self.harness._CONNECTS))
+
+    @staticmethod
+    def since(before: dict, after: dict) -> dict:
+        return {name: after[name] - before.get(name, 0) for name in sorted(after)
+                if after[name] != before.get(name, 0)}
+
+
+def cell(router_module, said):  # noqa: ANN001, ANN201
+    """What one step said, as a cell (the module's docstring)."""
+    if not isinstance(said, router_module.Claim):
+        return "-" if said is None else "answered"
+    if said.outcome == "none":
+        return said.why[0][0] if said.why else "n"
+    arguments = [a[0] if isinstance(a, tuple) and a else str(a) for a in (said.arguments or ())]
+    return [said.outcome[0], said.answerer, said.intent, said.tool, said.act[0] if said.act else None,
+            list(said.gates), arguments, bool(said.decline)]
+
+
+def claims_alone(h, harness, counts, text: str, prior: str) -> dict:  # noqa: ANN001
+    """Pass ``a``: every step asked on one turn, no act run."""
+    router_module, router = h.router_module, h.router
+    h._fresh(prior)
+    random.seed(harness.SEED)
+    turn = router_module._LadderTurn(text, decide_only=True, review_callback=None)
+    cells, errors, writes, not_stated = [], [], [], []
+    for name in router_module.LADDER_STEPS:
+        before = counts.now()
+        try:
+            said = getattr(router, name)(turn)
+            if isinstance(said, router_module.Claim) and said.outcome == "none":
+                router._commit_declining(turn, said)
+            cells.append(cell(router_module, said))
+        except (Exception, harness.PackageNameNotStated) as exc:
+            cells.append("!")
+            errors.append([name, harness._scrub(f"{type(exc).__name__}: {exc}")[:160]])
+        wrote = counts.since(before, counts.now())
+        if wrote:
+            writes.append([name, wrote])
+        if h.package_asks_not_stated:
+            not_stated.append([name, harness._scrub(repr(h.package_asks_not_stated))[:160]])
+            del h.package_asks_not_stated[:]
+    return {"a": cells, "a_errors": errors, "a_writes": writes, "a_not_stated": not_stated}
+
+
+def suites_walk(h, harness, text: str, prior: str) -> dict:  # noqa: ANN001
+    """Pass ``b``: the harness's walk, with every claim it notes kept as a cell."""
+    router_module, router = h.router_module, h.router
+    seen, turns, nested, walking = [], [], [], []
+    real, fresh = router._note_claim, h._fresh
+
+    def note(turn, claim):  # noqa: ANN001, ANN202
+        if walking:
+            if not turns:
+                turns.append(turn)
+            if turn is turns[0]:
+                seen.append(cell(router_module, claim))
+            else:   # an act that walks the ladder again does it on a turn of its own
+                nested.append(claim.stage)
+        return real(turn, claim)
+
+    def fresh_then_walking(before: str) -> None:
+        fresh(before)   # a follow-up's prior turn is routed here, whole: its claims are not this walk's
+        walking.append(True)
+
+    router._note_claim = note
+    h._fresh = fresh_then_walking
+    try:
+        walk, _ms = h.walk(text, prior)
+    finally:
+        del router._note_claim
+        del h._fresh
+    first = walk["first_claim"]
+    return {"b": seen, "b_first": [first["stage"], first["source"]] if first else None,
+            "b_error": walk["walk_error"], "b_stage_errors": len(walk["errors"]), "b_nested": len(nested)}
+
+
+def run_floor(h, harness, rows: list[dict], order: str, plant: str) -> tuple[list[dict], list[str]]:  # noqa: ANN001
+    from intergen import glass as trace
+    counts = Counts(h, harness)
+    counted = counts.install(trace)
+    planted = None
+    if plant == "write":
+        planted = getattr(h.router, PLANTED_STEP)
+
+        def writes_first(turn):  # noqa: ANN001, ANN202
+            trace.emit("decision", "planted_by_the_control", detail={"control": True})
+            return planted(turn)
+
+        setattr(h.router, PLANTED_STEP, writes_first)
+    out = []
+    try:
+        for row in rows:
+            prior = row.get("prior_text", "")
+            if order == "ab":
+                a = claims_alone(h, harness, counts, row["text"], prior)
+                b = suites_walk(h, harness, row["text"], prior)
+            else:
+                b = suites_walk(h, harness, row["text"], prior)
+                a = claims_alone(h, harness, counts, row["text"], prior)
+            out.append({**row, "floor": h.floor, **a, **b})
+    finally:
+        if planted is not None:
+            delattr(h.router, PLANTED_STEP)
+        counts.remove()
+    return out, counted
+
+
+def summarize(rows: list[dict]) -> dict:
+    cells = [(step, set(wrote) - set(TRACE_READINGS), set(wrote) & set(TRACE_READINGS))
+             for r in rows for step, wrote in r["a_writes"]]
+    in_claims = sum(1 for step, wrote, _ in cells if wrote and step.startswith("_claim_"))
+    readings = sum(1 for step, _, read in cells if read and step.startswith("_claim_"))
+    in_other = sum(1 for step, wrote, _ in cells if wrote and not step.startswith("_claim_"))
+    return {"rows": len(rows),
+            "a_rows_with_errors": sum(1 for r in rows if r["a_errors"]),
+            "a_error_cells": sum(len(r["a_errors"]) for r in rows),
+            "a_write_cells_in_claims": in_claims, "a_reading_cells_in_claims": readings,
+            "a_write_cells_in_other_steps": in_other,
+            "a_rows_not_stated": sum(1 for r in rows if r["a_not_stated"]),
+            "b_rows_ended_early": sum(1 for r in rows if r["b_error"] is not None),
+            "b_nested_claims": sum(r["b_nested"] for r in rows)}
+
+
+def counts_of(rows: list[dict], steps: list[str]) -> dict:
+    """For pass ``a``: the rows each pattern stands in by labelled class, and the rows of each class by kind."""
+    entries = [(i, step[len("_claim_"):]) for i, step in enumerate(steps) if step.startswith("_claim_")]
+    patterns: dict = {}
+    by_class: dict = {}
+    for row in rows:
+        label = str(row["label_class"])
+        kinds = by_class.setdefault(label, {})
+        kinds[row["kind"]] = kinds.get(row["kind"], 0) + 1
+        for pattern in {f"{entry}/" + "/".join(str(field) for field in row["a"][i][:4])
+                        for i, entry in entries if isinstance(row["a"][i], list)}:
+            stands = patterns.setdefault(pattern, {})
+            stands[label] = stands.get(label, 0) + 1
+    return {"patterns": patterns, "rows_by_class_and_kind": by_class}
+
+
+def counts_text(out: Path, corpus: Path, summary: dict) -> str:
+    """The text of the counts file, counted from the rows AS WRITTEN (``out`` is read back)."""
+    written = out.read_bytes()
+    rows = [json.loads(line) for line in written.decode("utf-8").splitlines()]
+    counted_from = {"rows": len(rows), "rows_sha256": hashlib.sha256(written).hexdigest(),
+                    "corpus_sha256": hashlib.sha256(corpus.read_bytes()).hexdigest(),
+                    "seed": summary["seed"], "floors": summary["floors"], "order": summary["order"]}
+    return json.dumps(dict(counts_of(rows, summary["steps"]), counted_from=counted_from),
+                      sort_keys=True, indent=1) + "\n"
+
+
+def counts_differ(text: str, kept: Path) -> bool:
+    """Is ``kept`` anything but ``text``, byte for byte? A file that is not there differs."""
+    return not kept.is_file() or kept.read_bytes() != text.encode("utf-8")
+
+
+def counts_forms(args, summary: dict) -> int:  # noqa: ANN001
+    """``--counts`` writes the counts of this run; ``--check-counts`` holds a kept file to them (exit 1)."""
+    if not (args.counts or args.check_counts):
+        return 0
+    text = counts_text(Path(args.out), Path(args.corpus), summary)
+    sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    if args.counts:
+        Path(args.counts).write_text(text, encoding="utf-8")
+        print(f"COUNTS WRITTEN {args.counts} sha256 {sha256}", file=sys.stderr)
+    if args.check_counts:
+        if counts_differ(text, Path(args.check_counts)):
+            print(f"COUNTS DIFFERENT: {args.check_counts} is not the counts of this run (sha256 {sha256})",
+                  file=sys.stderr)
+            return 1
+        print(f"COUNTS EQUAL {args.check_counts} sha256 {sha256}", file=sys.stderr)
+    return 0
+
+
+def parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--tree", required=True, help="the tree to drive")
+    ap.add_argument("--state", required=True, help="an empty directory: the private root of HOME and XDG")
+    ap.add_argument("--corpus", required=True, help="the corpus TSV (grammar.py's columns)")
+    ap.add_argument("--out", required=True, help="the JSONL to write (one row per phrasing and floor)")
+    ap.add_argument("--service-inventory", required=True, help="the recorded unit names the harness answers from")
+    ap.add_argument("--service-inventory-sha256", required=True, help="the inventory's sha256, asserted by every shard")
+    ap.add_argument("--floor", choices=("locked", "native", "both"), default="both")
+    ap.add_argument("--jobs", type=int, default=1, help="child processes, each a shard of the corpus")
+    ap.add_argument("--shard", help="k/n: only every n-th row from row k (a child of --jobs)")
+    ap.add_argument("--limit", type=int, default=0, help="only the first N corpus rows (0 = all)")
+    ap.add_argument("--order", choices=("ab", "ba"), default="ab", help="which pass runs first on every row")
+    ap.add_argument("--plant", choices=("none", "write"), default="none", help="the control: one step writes")
+    ap.add_argument("--counts", help="write the counts of this run's rows to this file (the whole measure)")
+    ap.add_argument("--check-counts", help="hold this file to the counts of this run's rows, byte for byte: "
+                                           "exit 1 on a difference")
+    return ap
+
+
+def run_jobs(args, harness) -> int:  # noqa: ANN001
+    """Split the corpus over N child processes, each with its own router and private root, then merge their rows in
+    corpus order and sum their counts. A shard that fails ends the run with nothing merged."""
+    out = Path(args.out).resolve()
+    children = []
+    for k in range(args.jobs):
+        cmd = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), "--tree", args.tree,
+               "--state", str(Path(args.state).resolve() / f"shard-{k}"), "--corpus", args.corpus,
+               "--floor", args.floor, "--limit", str(args.limit), "--order", args.order, "--plant", args.plant,
+               "--service-inventory", args.service_inventory,
+               "--service-inventory-sha256", args.service_inventory_sha256,
+               "--shard", f"{k}/{args.jobs}", "--out", f"{out}.shard-{k}"]
+        children.append((k, subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)))
+    failed = 0
+    for k, proc in children:
+        _, err = proc.communicate()
+        if proc.returncode != 0:
+            failed += 1
+            print(f"shard {k} exited {proc.returncode}\n{err[-2000:]}", file=sys.stderr)
+    if failed:
+        return 2
+    merged, summaries = [], []
+    for k in range(args.jobs):
+        with open(f"{out}.shard-{k}", encoding="utf-8") as handle:
+            merged.extend(json.loads(line) for line in handle)
+        with open(f"{out}.shard-{k}.summary.json", encoding="utf-8") as handle:
+            summaries.append(json.load(handle))
+    same = {json.dumps([s[key] for key in ("steps", "counted", "floors", "order", "plant", "seed", "limit",
+                                           "service_inventory_sha256")]) for s in summaries}
+    if len(same) != 1:
+        print("REFUSED: the shards did not run with one set of options", file=sys.stderr)
+        return 2
+    floors = list(harness.FLOORS)
+    merged.sort(key=lambda r: (floors.index(r["floor"]), r["index"]))
+    with out.open("w", encoding="utf-8") as handle:
+        for row in merged:
+            handle.write(harness.dumps(row) + "\n")
+    summary = dict(summaries[0], jobs=args.jobs, shard=None)
+    for key in SUMMED:
+        summary[key] = sum(s[key] for s in summaries)
+    summary["seconds"] = round(max(s["seconds"] for s in summaries), 1)
+    Path(f"{out}.summary.json").write_text(json.dumps(summary, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+    print(json.dumps({key: summary[key] for key in SUMMED}), file=sys.stderr)
+    return counts_forms(args, summary)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    harness = load_harness()
+    if (args.counts or args.check_counts) and (args.limit or args.shard or args.plant != "none"
+                                                or args.order != "ab" or args.floor != "both"):
+        raise harness.HarnessError("the counts are of the whole measure: both floors in the order ab, with no "
+                                   "--limit, --shard or --plant")
+    inventory, replay = harness.inventory_replay(Path(args.service_inventory), args.service_inventory_sha256)
+    tree = Path(args.tree).resolve()
+    os.environ["INTERGEN_TRACE"] = ""
+    rows = harness.read_corpus(Path(args.corpus))
+    if args.limit:
+        rows = rows[:args.limit]
+    rows = harness._shard(rows, args.shard)
+    if args.jobs > 1:
+        if args.shard:
+            raise harness.HarnessError("--jobs and --shard together")
+        Path(args.state).mkdir(parents=True, exist_ok=True)
+        harness.private_environment(Path(args.state) / "parent")
+        return run_jobs(args, harness)
+    harness.private_environment(Path(args.state))
+    harness.put_tree_first(tree)
+    imported_from = harness.assert_tree_imported(tree)
+    floors = list(harness.FLOORS) if args.floor == "both" else [args.floor]
+    all_rows, counted, steps = [], [], []
+    t0 = time.perf_counter()
+    for floor in floors:
+        with harness.Harness(tree, floor, inventory) as h:
+            steps = list(h.router_module.LADDER_STEPS)
+            out_rows, counted = run_floor(h, harness, rows, args.order, args.plant)
+        all_rows.extend(out_rows)
+    with open(args.out, "w", encoding="utf-8") as handle:
+        for row in all_rows:
+            handle.write(harness.dumps(row) + "\n")
+    summary = dict(summarize(all_rows), steps=steps, counted=counted, floors=floors, order=args.order,
+                   plant=args.plant, seed=harness.SEED, limit=args.limit, shard=args.shard, tree=str(tree),
+                   intergen=imported_from, corpus=str(Path(args.corpus).resolve()),
+                   connect_attempts=len(harness._CONNECTS), seconds=round(time.perf_counter() - t0, 1),
+                   service_inventory_sha256=replay["service_inventory_sha256"])
+    Path(f"{args.out}.summary.json").write_text(json.dumps(summary, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+    print(json.dumps({key: summary[key] for key in SUMMED}), file=sys.stderr)
+    return counts_forms(args, summary)
+
+
+if __name__ == "__main__":
+    harness_error = None
+    try:
+        sys.exit(main())
+    except RuntimeError as exc:   # the harness's own refusals (HarnessError)
+        harness_error = exc
+    print(f"REFUSED: {harness_error}", file=sys.stderr)
+    sys.exit(64)
