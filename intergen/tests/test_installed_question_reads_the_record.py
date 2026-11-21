@@ -55,7 +55,7 @@ def test_the_answer_reads_the_database_pkm_writes(turn, tmp_path, monkeypatch,
     repo = SimpleNamespace(indexes={"test": {}}, get_package=lambda name: (
         {"name": "steam", "version": "1.0", "release": 11}
         if name == "steam" else None))
-    monkeypatch.setattr(pkm.repo, "RepoManager", lambda: repo)
+    monkeypatch.setattr(pkm.repo, "RepoManager", lambda **_: repo)
     assert _answered_in_code(*turn(f"is {name} installed?", PackageRecord())) == expected
 
 

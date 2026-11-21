@@ -78,7 +78,7 @@ STILL_TWO = (
 def _keyword_table() -> "dict[str, str | None]":
     """The selector's phrase table, read from the selector's own source."""
     source = textwrap.dedent(
-        inspect.getsource(ConversationRouter._natural_language_to_command))
+        inspect.getsource(ConversationRouter._command_selected))
     for node in ast.walk(ast.parse(source)):
         if (isinstance(node, ast.Assign) and len(node.targets) == 1
                 and isinstance(node.targets[0], ast.Name)

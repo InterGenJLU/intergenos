@@ -41,6 +41,9 @@ def _stand_in(index):
     """pkm's resolver (pkm.repo.RepoManager) stood in: its index holds `index`."""
 
     class _StandIn:
+        def __init__(self, root=None, *, make_cache_dirs=True):
+            pass
+
         def get_package(self, name):
             return {"name": name, "repo": "stand-in"} if name in index else None
 

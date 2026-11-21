@@ -166,7 +166,7 @@ class PackageRecord:
         none. RecordUnreadable when pkm will not read the index at all."""
         try:
             from pkm.repo import RepoManager
-            repo = RepoManager()
+            repo = RepoManager(make_cache_dirs=False)
             entry = repo.get_package(name)
             indexes = repo.indexes
         except Exception as exc:  # noqa: BLE001 — pkm's refusal is the reason
@@ -183,7 +183,7 @@ class PackageRecord:
         metadata reader identifies the package, version and release."""
         try:
             from pkm.repo import ArchiveReadError, RepoManager, _read_package_meta
-            directory = Path(RepoManager().rollback_dir())
+            directory = Path(RepoManager(make_cache_dirs=False).rollback_dir())
         except Exception as exc:  # noqa: BLE001 — an unread cache is said
             raise RecordUnreadable(
                 f"pkm's rollback cache could not be read "

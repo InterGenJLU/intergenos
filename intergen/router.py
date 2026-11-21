@@ -3380,20 +3380,23 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
 _READONLY_STATE_MAP_PATH = Path(__file__).with_name("data") / "readonly-state-map.json"
 
 
+# What _readonly_state_requires answers where the map cannot be read: the one empty
+# table its askers know by identity, so each can say that the gate is degraded.
+_NO_READONLY_STATE_MAP: dict[str, list[str]] = {}
+
+
 @functools.lru_cache(maxsize=1)
 def _readonly_state_requires() -> dict[str, list[str]]:
     """{leading-binary -> requires[]} for the read-only-state classes, from
-    data/readonly-state-map.json. Empty (+ a loud WARN) on a missing/broken map."""
+    data/readonly-state-map.json. On a missing/broken map: a loud WARN and the one
+    empty table _NO_READONLY_STATE_MAP, by which an asker says the gate is degraded."""
     try:
         data = json.loads(_READONLY_STATE_MAP_PATH.read_text())
     except (OSError, ValueError) as e:
         logger.warning("readonly-state-map.json unreadable (%s) — M4(i) requires "
                        "gate DEGRADED to leading-binary checks; ship it at %s",
                        e, _READONLY_STATE_MAP_PATH)
-        glass.emit("decision", "readonly_state_map", detail={
-            "verdict": "unavailable_no_map",
-            "path": str(_READONLY_STATE_MAP_PATH)})
-        return {}
+        return _NO_READONLY_STATE_MAP
     out: dict[str, list[str]] = {}
     for cls in data.get("classes", []):
         cmd = (cls.get("command") or "").split()
@@ -3409,22 +3412,46 @@ def _command_lead_binaries(cmd: str) -> list[str]:
             if seg.strip()]
 
 
-def _readonly_command_available(cmd: str) -> bool:
-    """M4(i) requires[] on-PATH gate: True iff every binary the read-only-state
-    command invokes is installed. requires[] is grounded in readonly-state-map.json
+def _readonly_gate(cmd: str) -> "tuple[bool, list[tuple[str, dict]]]":
+    """M4(i) requires[] on-PATH gate: whether every binary the read-only-state
+    command invokes is installed, and the decision records that answer owes, in
+    order, each (event, detail). requires[] is grounded in readonly-state-map.json
     (leading-binary fallback when a segment isn't a mapped class, or when the map is
-    degraded). False (+ a glass row) suppresses direct-exec so the turn falls to the
-    freeform path instead of dispatching a guaranteed failure."""
+    degraded, which owes a record of its own). False suppresses direct-exec so the
+    turn falls to the freeform path instead of dispatching a guaranteed failure.
+    Nothing is written here: the asker writes the records
+    (_readonly_gate_asked names them for it)."""
     reqmap = _readonly_state_requires()
+    owed: "list[tuple[str, dict]]" = []
+    if reqmap is _NO_READONLY_STATE_MAP:
+        owed.append(("readonly_state_map", {
+            "verdict": "unavailable_no_map",
+            "path": str(_READONLY_STATE_MAP_PATH)}))
     for lead in _command_lead_binaries(cmd):
         required = reqmap.get(lead, [lead])
         missing = [b for b in required if not shutil.which(b)]
         if missing:
-            glass.emit("decision", "readonly_state_gate", detail={
+            owed.append(("readonly_state_gate", {
                 "verdict": "suppressed_missing_binary",
-                "command": cmd, "missing": missing})
-            return False
-    return True
+                "command": cmd, "missing": missing}))
+            return False, owed
+    return True, owed
+
+
+def _readonly_command_available(cmd: str) -> bool:
+    """The answer of _readonly_gate alone: True iff every binary the
+    read-only-state command invokes is installed."""
+    return _readonly_gate(cmd)[0]
+
+
+def _readonly_gate_asked(cmd: str) -> "tuple[bool, list[tuple[str, dict]]]":
+    """What an asker of the gate takes: the answer of
+    _readonly_command_available and the decision records that answer owes, in
+    order: the degraded map's record at each ask, a suppression's record only
+    where the answer is no. Nothing is written here."""
+    available = _readonly_command_available(cmd)
+    return available, [(event, detail) for event, detail in _readonly_gate(cmd)[1]
+                       if not available or event == "readonly_state_map"]
 
 
 # ── "where are my hidden files" -> one bounded, read-only find ───────────────
@@ -6374,6 +6401,26 @@ class ConversationRouter(RouterInterface):
             return
         glass.emit("decision", event, detail=detail)
 
+    def _readonly_available(self, cmd: str) -> bool:
+        """Whether a read-only-state command can run here, with the records
+        its gate owes (_readonly_gate_asked) written as decision records of the
+        turn (_decision): held for the walk while a question is asked as a
+        reading."""
+        available, owed = _readonly_gate_asked(cmd)
+        for event, detail in owed:
+            self._decision(event, detail)
+        return available
+
+    def _command_asked(self, text: str) -> "str | None":
+        """The read-only-state command a question names (_command_selected),
+        with the records its gate owes written as decision records of the turn
+        (_decision): held for the walk while a question is asked as a reading.
+        Every ask of the selector inside the router is made here."""
+        command, owed = self._command_selected(text)
+        for event, detail in owed:
+            self._decision(event, detail)
+        return command
+
     def _asked_as_a_reading(self, ask: "Callable[..., Any]", *args: "Any"
                             ) -> "tuple[Any, tuple, tuple]":
         """Ask one of the router's own questions AS A READING: (its answer, the
@@ -7095,32 +7142,6 @@ class ConversationRouter(RouterInterface):
         reads no table of this machine and dispatches nothing, so the claim
         names no tool and no gate. The claim reads the turn and writes
         nothing."""
-        # M8 wave 6 CAPABILITY-QUESTION GROUNDING (unified, generalizes M8-3): a
-        # capability QUESTION — about web search ("can you search the internet?"), a
-        # pkm command ("how do I use pkm add"), or a live tool ("can you start and stop
-        # services?", "can you open an app?", "can you read a file?") — is answered
-        # from the real registry/surface HERE, before explain, P0 decomposition, and
-        # any dispatch. Reads original_input: _normalize_input strips the "can you"
-        # frame ("can you search the internet" -> "search the internet"), which both
-        # loses the frame AND makes the question look like a command — exactly what
-        # defeated the web intercept end-to-end and wedged the tool ones to the turn
-        # timeout (the sf-cap-* latency_outlier class). Running all three here also
-        # lifts the wave-3/4 intercepts out from BEHIND explain, which preempted them.
-        # A real ask ("read my notes file", "open firefox") is not captured.
-        #
-        # RIDER (M7): compound awareness — a capability question is intercepted whole
-        # ONLY when it IS the whole ask. The wave-6 unification dropped the old
-        # compound guard, so a compound capability-framed ask ("can you read files and
-        # also check my disk?") answered the capability half and DROPPED the rest.
-        # decomposition is computed here (reused at the compound block below) so the
-        # gate can tell a single capability question — including a verb-compound whose
-        # object rides the tail ("start and stop SERVICES", tail is capability-covered)
-        # — from a genuine compound whose tail is a SEPARATE ask ("… check my disk").
-        # A genuine compound falls through to decomposition, where each clause routes
-        # to its OWN carrier — so the residual is answered rather than silently
-        # dropped (the wave-6 unification's regression). The verb-compound whose
-        # object rides the tail ("start and stop services") stays whole and is
-        # intercepted here, so the wave-6 sf-cap fix is preserved.
         # A closing place belongs to the whole account question. Read it
         # before splitting, so an explicit first part cannot read this
         # machine while the second part answers about another one.
@@ -7197,6 +7218,32 @@ class ConversationRouter(RouterInterface):
         Only the embedding can say, and asking it is an act. The claim is then
         conditional, and its act asks and evaluates the claim again with the answer
         (`embedding_says`) and the entry's own start (`since`)."""
+        # M8 wave 6 CAPABILITY-QUESTION GROUNDING (unified, generalizes M8-3): a
+        # capability QUESTION — about web search ("can you search the internet?"), a
+        # pkm command ("how do I use pkm add"), or a live tool ("can you start and stop
+        # services?", "can you open an app?", "can you read a file?") — is answered
+        # from the real registry/surface HERE, before explain, P0 decomposition, and
+        # any dispatch. Reads original_input: _normalize_input strips the "can you"
+        # frame ("can you search the internet" -> "search the internet"), which both
+        # loses the frame AND makes the question look like a command — exactly what
+        # defeated the web intercept end-to-end and wedged the tool ones to the turn
+        # timeout (the sf-cap-* latency_outlier class). Running all three here also
+        # lifts the wave-3/4 intercepts out from BEHIND explain, which preempted them.
+        # A real ask ("read my notes file", "open firefox") is not captured.
+        #
+        # RIDER (M7): compound awareness — a capability question is intercepted whole
+        # ONLY when it IS the whole ask. The wave-6 unification dropped the old
+        # compound guard, so a compound capability-framed ask ("can you read files and
+        # also check my disk?") answered the capability half and DROPPED the rest.
+        # decomposition is the turn's, computed above this entry, so the
+        # gate can tell a single capability question — including a verb-compound whose
+        # object rides the tail ("start and stop SERVICES", tail is capability-covered)
+        # — from a genuine compound whose tail is a SEPARATE ask ("… check my disk").
+        # A genuine compound falls through to decomposition, where each clause routes
+        # to its OWN carrier — so the residual is answered rather than silently
+        # dropped (the wave-6 unification's regression). The verb-compound whose
+        # object rides the tail ("start and stop services") stays whole and is
+        # intercepted here, so the wave-6 sf-cap fix is preserved.
         _s = time.monotonic() if since is None else since
         if turn.web_clauses or not self._capability_is_whole_ask(turn.decomposition):
             return Claim("capability_question", why=("skipped", _s, (("reason", (
@@ -9728,7 +9775,7 @@ class ConversationRouter(RouterInterface):
         for intent, detector, command, render in _DA_LOCAL_PROBES:
             if not detector.search(_state_question(text, detector)):
                 continue
-            if not _readonly_command_available(command):
+            if not self._readonly_available(command):
                 self._direct_declined({
                     "class": "local", "intent": intent,
                     "verdict": "probe_unavailable"})
@@ -9760,7 +9807,7 @@ class ConversationRouter(RouterInterface):
         if reading is None or getattr(self, "_turn_forbids_tools", False):
             return None
         noun, command = reading
-        available = _readonly_command_available(command)
+        available = self._readonly_available(command)
         output = self._run_fixed_command(command) if available else None
         sentence = _system_reading_sentence(noun, output) if output else None
         if sentence is None:
@@ -9937,7 +9984,7 @@ class ConversationRouter(RouterInterface):
 
     def _posture_encrypted_root(self) -> "str | None":
         """lsblk -J through the gated run_command path, rendered."""
-        if not _readonly_command_available(_LSBLK_ROOT_PROBE):
+        if not self._readonly_available(_LSBLK_ROOT_PROBE):
             return None
         return _posture_render_encrypted_root(
             self._run_fixed_command(_LSBLK_ROOT_PROBE) or "")
@@ -9946,7 +9993,7 @@ class ConversationRouter(RouterInterface):
         """systemctl is-active / is-enabled of the nftables service. Both exit
         non-zero for an inactive or disabled unit while printing the state, so
         their output is kept whatever the exit status."""
-        if not _readonly_command_available(_FIREWALL_ACTIVE_PROBE):
+        if not self._readonly_available(_FIREWALL_ACTIVE_PROBE):
             return None
         active = self._run_fixed_command(_FIREWALL_ACTIVE_PROBE, keep_failed=True)
         enabled = self._run_fixed_command(_FIREWALL_ENABLED_PROBE, keep_failed=True)
@@ -10183,7 +10230,7 @@ class ConversationRouter(RouterInterface):
         zone database, never the person's text), read by one fixed date
         command with the zone set, or None when it did not read."""
         command = f"env TZ={zone} date {_ZONE_CLOCK_FORMATS[clock]}"
-        if not _ZONE_NAME_RE.fullmatch(zone) or not _readonly_command_available(command):
+        if not _ZONE_NAME_RE.fullmatch(zone) or not self._readonly_available(command):
             return None
         lines = [ln.strip() for ln in (self._run_fixed_command(command) or "").splitlines()
                  if ln.strip()]
@@ -10302,7 +10349,7 @@ class ConversationRouter(RouterInterface):
         matcher = getattr(self, "_semantic", None)
         if tool_name == "run_command" and isinstance(matcher, SemanticMatcher):
             asked = matcher._expand_fragment(matcher.base_form(text, tool_name))
-            if self._natural_language_to_command(asked) is not None:
+            if self._command_asked(asked) is not None:
                 return "command"
             return "disk_usage" if _DA_DISK_USAGE_RE.search(text) else None
         if tool_name == "manage_services":
@@ -12583,7 +12630,7 @@ class ConversationRouter(RouterInterface):
         loaded, resolves nothing, and nothing is offered for the name."""
         try:
             from pkm.repo import RepoManager
-            return RepoManager().get_package(name) is not None
+            return RepoManager(make_cache_dirs=False).get_package(name) is not None
         except Exception:  # noqa: BLE001 — an unread index resolves no name
             logger.warning("package index not read for %r: no install offer "
                            "is staged for it", name, exc_info=True)
@@ -16254,7 +16301,7 @@ class ConversationRouter(RouterInterface):
             # to the LLM. Expansion (whole-query bare fragments only) maps them to
             # the phrase that already has a selector entry, with no duplicate keys
             # and no risk of a short bare key like "os" substring-matching "most".
-            cmd = self._natural_language_to_command(
+            cmd = self._command_asked(
                 self._semantic._expand_fragment(user_input))
             if cmd:
                 return {"command": cmd}
@@ -17615,10 +17662,26 @@ class ConversationRouter(RouterInterface):
     @staticmethod
     def _natural_language_to_command(user_input: str, *,
                                      installed_only: bool = True) -> str | None:
+        """The command _command_selected names, for a caller outside the
+        router's turn: the decision records its read-only gate owes are written
+        on the trace at once. Inside the router the selector is asked through
+        _command_asked, which writes them as records of the turn."""
+        command, owed = ConversationRouter._command_selected(
+            user_input, installed_only=installed_only)
+        for event, detail in owed:
+            glass.emit("decision", event, detail=detail)
+        return command
+
+    @staticmethod
+    def _command_selected(user_input: str, *, installed_only: bool = True
+                          ) -> "tuple[str | None, list[tuple[str, dict]]]":
         """Map common natural language system queries to shell commands.
 
         Returns the command string, or None if the input doesn't map
-        to a known query (falls through to LLM for complex cases).
+        to a known query (falls through to LLM for complex cases), and with
+        it the decision records the read-only gate owes for the commands it
+        was asked about (_readonly_gate_asked), in order. Nothing is written
+        here: the caller writes the records.
 
         ``installed_only=False`` reads the table alone, whether or not the
         command's program is installed here: the decomposer asks which
@@ -17626,32 +17689,38 @@ class ConversationRouter(RouterInterface):
         reading of a sentence is the same on every machine. Nothing is
         dispatched on that answer.
         """
-        available = (_readonly_command_available if installed_only
-                     else (lambda _cmd: True))
+        owed: "list[tuple[str, dict]]" = []
+
+        def asked(cmd: str) -> bool:
+            answer, records = _readonly_gate_asked(cmd)
+            owed.extend(records)
+            return answer
+
+        available = asked if installed_only else (lambda _cmd: True)
         if _general_reading_question(user_input):
-            return None
+            return None, owed
         lower = user_input.lower().strip()
         from intergen.intents import without_a_local_place
         local = without_a_local_place(lower)
         if (local != lower and own_account_arm(local) is not None
                 and own_account_arm(lower) is None):
-            return None
+            return None, owed
         if local != lower and _whole_read_question(lower):
             local = lower
         local_place = local != lower
         if (local_place and own_account_arm(local) is not None
                 and own_account_arm(lower) is None):
-            return None
+            return None, owed
         if (re.search(r"\b(?:time|date)\b", lower)
                 and _clock_ask(local) is None and not _DA_UPTIME_RE.search(lower)
                 and not re.search(BOOT_PERF_COMPLAINT_PATTERN, lower)):
-            return None
+            return None, owed
 
         # FACE defense-in-depth (a backstop): a shopping/comparison frame never
         # resolves to a live-state command, even if the recall gate over-matched.
         # Second layer below the embedder-anchored system_info recall.
         if _SHOPPING_COMPARISON_RE.search(lower):
-            return None
+            return None, owed
 
         # Boot/startup performance → real boot timing (read-only). Checked before
         # the phrase map because the complaint forms ("took forever to boot",
@@ -17664,7 +17733,7 @@ class ConversationRouter(RouterInterface):
             # breakdown and is on the AUTO allowlist (bare 'systemd-analyze' and
             # the writing subcommands are not). M4(i) requires[] on-PATH gate below.
             cmd = "systemd-analyze time"
-            return cmd if available(cmd) else None
+            return (cmd if available(cmd) else None), owed
 
         # "find the hidden files [in <somewhere>]" -> a bounded, read-only find.
         # Checked before the phrase map because the command depends on WHICH
@@ -17677,8 +17746,8 @@ class ConversationRouter(RouterInterface):
         if arm is not None and "hidden" in arm.group(0):
             cmd = _hidden_file_search_command(user_input)
             if cmd is None:
-                return None
-            return cmd if available(cmd) else None
+                return None, owed
+            return (cmd if available(cmd) else None), owed
 
         # A question about the person's own account -> the account database,
         # read by their name, for the arm that claims the question
@@ -17689,14 +17758,14 @@ class ConversationRouter(RouterInterface):
         if account is not None:
             cmd = _own_account_command(account[0])
             if cmd is None:
-                return None
-            return cmd if available(cmd) else None
+                return None, owed
+            return (cmd if available(cmd) else None), owed
 
         # A question that names another place ("how much disk space do I have
         # on github?") builds no read of this machine (intents.
         # another_place_named): the sentence goes on as one nothing here claims.
         if another_place_named(lower) is not None:
-            return None
+            return None, owed
 
         # Every command here is ONE argv: run_command runs it with no shell and
         # refuses a pipe, a redirection, "&&" and the rest before anything runs,
@@ -17916,17 +17985,17 @@ class ConversationRouter(RouterInterface):
 
         if (local_place and not _whole_read_question(local)
                 and local.strip(" ,?.!") not in _QUERY_MAP):
-            return None
+            return None, owed
         for phrase, cmd in _QUERY_MAP.items():
             if phrase in lower:
                 if cmd is None:
-                    return None
+                    return None, owed
                 # M4(i) requires[] on-PATH gate: only direct-exec when the command's
                 # tool is installed; else fall through to the freeform path rather
                 # than dispatch a guaranteed failure / imply an absent capability.
-                return cmd if available(cmd) else None
+                return (cmd if available(cmd) else None), owed
 
-        return None
+        return None, owed
 
     @staticmethod
     def _extract_copy_command(user_input: str) -> str | None:

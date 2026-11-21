@@ -412,7 +412,7 @@ class RepoManager:
     cache_ready = True
     cache_error = None
 
-    def __init__(self, root=None):
+    def __init__(self, root=None, *, make_cache_dirs=True):
         # The install root whose cache this manager reads and writes. None is
         # the running system, which is what every caller meant before the
         # install-root option existed, and the paths below are then identical
@@ -426,7 +426,12 @@ class RepoManager:
         self.root = Path(root) if root is not None else None
         self.repos = self._load_repos()
         self.indexes = {}  # name -> RepoIndex
-        self.cache_ready = self._ensure_cache_dirs()
+        # A caller that only reads (a question asked of the index or of the
+        # rollback cache) builds the manager with make_cache_dirs=False: no
+        # directory is created and no mode is set, and the cache is read where
+        # it stands.
+        if make_cache_dirs:
+            self.cache_ready = self._ensure_cache_dirs()
 
     # The cache paths, resolved at CALL time rather than captured in __init__.
     # Two reasons, both load-bearing. An instance built without __init__ (the

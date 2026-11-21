@@ -43,7 +43,7 @@ class _Record(package_questions.PackageRecord):
 @pytest.fixture
 def cache(tmp_path, monkeypatch):
     import pkm.repo
-    monkeypatch.setattr(pkm.repo, "RepoManager", lambda: SimpleNamespace(
+    monkeypatch.setattr(pkm.repo, "RepoManager", lambda **_: SimpleNamespace(
         rollback_dir=lambda: tmp_path))
     return tmp_path
 

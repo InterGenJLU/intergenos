@@ -3218,16 +3218,14 @@ READINGS_THROUGH_ANOTHER_OBJECT = frozenset({
 # decision path as it found it.
 GLASS_READINGS = frozenset({"path_take_note"})
 
-# WRITES THE REACH FINDS THAT THE HOLD CANNOT KEEP, closed both ways. Two functions of the router's module write a
-# record on the glass trace directly, and both are reached inside a question that these entries ask as a reading,
-# so the record is written while the entry claims. The repair writes each record through the hold (_decision); the
-# cases that read this table then fail until its rows are removed.
-WRITES_THE_HOLD_CANNOT_KEEP = frozenset({
-    ("_claim_capability_question", "_readonly_command_available() calls glass.emit"),
-    ("_claim_capability_question", "_readonly_state_requires() calls glass.emit"),
-    ("_claim_explain", "_readonly_command_available() calls glass.emit"),
-    ("_claim_explain", "_readonly_state_requires() calls glass.emit"),
-})
+# WRITES THE REACH FINDS THAT THE HOLD CANNOT KEEP, closed both ways: none. A row here names a write an entry
+# reaches while it claims that is not held for the walk (the entry, then the writer as the reach names it), and
+# the cases that read this table fail until the write is repaired. The read-only gate's two records were such
+# writes: the gate and the command selector now hand them to their asker, which inside the router writes them
+# through the hold (_readonly_available, _command_asked). The selector's outer name
+# (_natural_language_to_command), which writes them at once for a caller outside the router, is such a write for
+# any entry that reaches it.
+WRITES_THE_HOLD_CANNOT_KEEP: frozenset = frozenset()
 _ROOTS = ("self", "conv", "turn")
 _HOLDING = ("_trail_step", "_decision")         # the writers that hold while a question is asked as a reading
 
@@ -6627,3 +6625,66 @@ def test_the_account_place_entry_stands_where_its_step_stood_and_the_old_step_is
     assert router_mod.LADDER_ACTS[-1] == "account_place_read"
     assert [name for name in steps if name.startswith("_ladder_")] == [
         "_ladder_opening", "_ladder_opening_readings", "_ladder_search_word", "_ladder_decomposition"]
+
+
+def test_the_read_only_gates_record_is_held_while_a_question_is_asked_as_a_reading(h, monkeypatch):
+    """A read-only command whose binary is not installed owes a decision record. Asked as a reading, the gate
+    writes nothing on the glass trace: the record comes back with the answer, in the shape of a claim's note, and
+    asked outside a reading it is written at once."""
+    router = h.router
+    _said_before(h)
+    written: list = []
+    monkeypatch.setattr(router_mod.shutil, "which", lambda name: None)
+    monkeypatch.setattr(router_mod.glass, "emit", lambda *args, **fields: written.append((args, fields)))
+    answer, records, notes = router._asked_as_a_reading(router._posture_firewall)
+    assert (answer, written, notes) == (None, [], ())
+    assert [(writer, args) for writer, args, _fields in records] == [("emit", ("decision", "readonly_state_gate"))]
+    assert dict(dict(records[0][2])["detail"])["verdict"] == "suppressed_missing_binary"
+    assert router._posture_firewall() is None
+    assert [(args, fields["detail"]["verdict"]) for args, fields in written] == [
+        (("decision", "readonly_state_gate"), "suppressed_missing_binary")]
+
+
+def test_the_selectors_gate_record_is_returned_held_inside_the_router_and_written_at_once_by_its_outer_name(
+        h, monkeypatch):
+    """The command selector asks the read-only gate for each command of its table and RETURNS the records the gate
+    owes: it writes nothing. Asked by the router as a reading (_command_asked), a command whose binary is not
+    installed writes nothing on the glass trace and its record comes back held; asked by its outer name, as a
+    caller outside the router asks it, the record is written at once."""
+    router = h.router
+    _said_before(h)
+    written: list = []
+    monkeypatch.setattr(router_mod.shutil, "which", lambda name: None)
+    monkeypatch.setattr(router_mod.glass, "emit", lambda *args, **fields: written.append((args, fields)))
+    command, owed = ConversationRouter._command_selected("what printers are set up")
+    assert (command, written) == (None, [])
+    assert [(event, detail["verdict"]) for event, detail in owed] == [
+        ("readonly_state_gate", "suppressed_missing_binary")]
+    answer, records, notes = router._asked_as_a_reading(router._command_asked, "what printers are set up")
+    assert (answer, written, notes) == (None, [], ())
+    assert [(writer, args) for writer, args, _fields in records] == [("emit", ("decision", "readonly_state_gate"))]
+    assert dict(dict(records[0][2])["detail"])["verdict"] == "suppressed_missing_binary"
+    assert ConversationRouter._natural_language_to_command("what printers are set up") is None
+    assert [(args, fields["detail"]["verdict"]) for args, fields in written] == [
+        (("decision", "readonly_state_gate"), "suppressed_missing_binary")]
+
+
+def test_a_question_of_the_package_index_builds_its_reader_without_making_a_directory(h, monkeypatch, tmp_path):
+    """The three questions that read the package index or its rollback cache build the package manager's
+    repository as a reader: the constructor's making of the cache directories, with the mode it sets, is not run."""
+    import pkm.repo
+    from intergen.package_questions import PackageRecord, RecordUnreadable
+    made: list = []
+    monkeypatch.setattr(pkm.repo.RepoManager, "_ensure_cache_dirs", lambda self: made.append("made") or True)
+    monkeypatch.setattr(pkm.repo.RepoManager, "_load_repos", lambda self: {})
+    monkeypatch.setattr(pkm.repo, "REPO_ROLLBACK_DIR", tmp_path / "no-rollback-cache")
+    record = PackageRecord()
+    asked = 0
+    for ask in (lambda: record.index_entry("a-name"), lambda: record.rollback_copies("a-name"),
+                lambda: ConversationRouter._package_in_index(h.router, "a-name")):
+        try:
+            ask()
+        except RecordUnreadable:
+            pass
+        asked += 1
+    assert (asked, made) == (3, [])
