@@ -33,6 +33,8 @@ import dataclasses
 import importlib.util
 import json
 import re
+import subprocess
+import sys
 from fractions import Fraction
 from pathlib import Path
 
@@ -308,6 +310,8 @@ def test_the_check_form_of_the_driver_tells_a_difference(driver, tmp_path, capsy
 
     assert forms() == 0 and not kept.exists()
     assert forms(check_counts=str(kept)) == 1, "a kept file that is not there"
+    assert (f"COUNTS DIFFERENT: {kept} is absent or is not the counts of this run"
+            in capsys.readouterr().err)
     assert forms(counts=str(kept)) == 0
     written = json.loads(kept.read_text(encoding="utf-8"))
     assert written["counted_from"]["rows"] == 3
@@ -322,3 +326,21 @@ def test_the_check_form_of_the_driver_tells_a_difference(driver, tmp_path, capsy
                     encoding="utf-8")
     assert forms(counts=str(kept)) == 0
     assert json.loads(kept.read_text(encoding="utf-8"))["counted_from"]["rows"] == 4
+
+
+def test_the_driver_refuses_the_two_forms_of_the_counts_together(tmp_path):
+    """One path under both forms would be written and then held to itself: the
+    driver refuses the pair (exit 64) before it reads anything, and writes nothing."""
+    kept = tmp_path / "counts.json"
+    cmd = [sys.executable, "-I", "-B", str(SUITE / "classify.py"),
+           "--tree", str(tmp_path), "--state", str(tmp_path / "state"),
+           "--corpus", str(tmp_path / "corpus.tsv"),
+           "--out", str(tmp_path / "claims.jsonl"),
+           "--service-inventory", str(tmp_path / "inventory"),
+           "--service-inventory-sha256", "0" * 64,
+           "--counts", str(kept), "--check-counts", str(kept)]
+    done = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    assert done.returncode == 64, done.stderr[-2000:]
+    assert done.stderr.startswith(
+        "REFUSED: --counts and --check-counts together"), done.stderr[-2000:]
+    assert list(tmp_path.iterdir()) == [], "the refusal wrote nothing"

@@ -39,7 +39,8 @@ sha256 of the rows and of the corpus they were counted from. ``claims_counts.jso
 for the corpus at the seed of record: the table of intergen/route_classifier.py is stated from it, and its test
 recomputes the table's criterion from it. ``--check-counts`` runs the measure again, compares the counts byte for
 byte and exits 1 on a difference, so the kept file is the counts of the tree it stands in or the check fails. Both
-forms want the whole measure: both floors in the order ab, with no --limit, --shard or --plant.
+forms want the whole measure: both floors in the order ab, with no --limit, --shard or --plant. The two forms together
+are refused (exit 64): the check holds a KEPT file to the run, and a file the same run wrote is no kept file.
 """
 from __future__ import annotations
 
@@ -284,8 +285,8 @@ def counts_forms(args, summary: dict) -> int:  # noqa: ANN001
         print(f"COUNTS WRITTEN {args.counts} sha256 {sha256}", file=sys.stderr)
     if args.check_counts:
         if counts_differ(text, Path(args.check_counts)):
-            print(f"COUNTS DIFFERENT: {args.check_counts} is not the counts of this run (sha256 {sha256})",
-                  file=sys.stderr)
+            print(f"COUNTS DIFFERENT: {args.check_counts} is absent or is not the counts of this run "
+                  f"(sha256 {sha256})", file=sys.stderr)
             return 1
         print(f"COUNTS EQUAL {args.check_counts} sha256 {sha256}", file=sys.stderr)
     return 0
@@ -360,6 +361,9 @@ def run_jobs(args, harness) -> int:  # noqa: ANN001
 def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     harness = load_harness()
+    if args.counts and args.check_counts:
+        raise harness.HarnessError("--counts and --check-counts together: the check holds a KEPT file to this run, "
+                                   "and a file this run wrote is no kept file")
     if (args.counts or args.check_counts) and (args.limit or args.shard or args.plant != "none"
                                                 or args.order != "ab" or args.floor != "both"):
         raise harness.HarnessError("the counts are of the whole measure: both floors in the order ab, with no "

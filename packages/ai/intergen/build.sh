@@ -69,11 +69,13 @@ do_install() {
     cp -a /mnt/intergenos/intergen/tests/scenario/seeds/*.json "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests/scenario/seeds/"
     # tests/routing_suite/ is a real import package (intergen.tests.routing_suite)
     # that the shipped routing-suite tests import, with its data beside it: the
-    # contract table (TSV) and the grammars; the *.py glob above cannot pick up a
-    # directory (same class as scenario/). The curated regression set is the
-    # TSV the contract test and the curated-route test read.
+    # contract table (TSV), the kept counts of the claims (JSON, read by the
+    # shipped test of the classifier's table) and the grammars; the *.py glob
+    # above cannot pick up a directory (same class as scenario/). The curated
+    # regression set is the TSV the contract test and the curated-route test read.
     install -dm755 "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests/routing_suite/grammars"
     cp -a /mnt/intergenos/intergen/tests/routing_suite/*.py /mnt/intergenos/intergen/tests/routing_suite/*.tsv \
+          /mnt/intergenos/intergen/tests/routing_suite/*.json \
           "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests/routing_suite/"
     cp -a /mnt/intergenos/intergen/tests/routing_suite/grammars/*.grammar \
           "${DESTDIR}/usr/lib/python3.14/site-packages/intergen/tests/routing_suite/grammars/"

@@ -194,7 +194,9 @@ names no class.
 
 **The check.** `--check-counts claims_counts.json`, with the command above,
 runs the measure again, compares the counts byte for byte and exits 1 on a
-difference. A change that moves what an entry claims moves the rows, their
+difference (a kept file that is absent is a difference). `--counts` and
+`--check-counts` together are refused, exit 64: a file the same run wrote is
+no kept file. A change that moves what an entry claims moves the rows, their
 sha256 and the counts; the check then fails until the counts are written again
 and the table is restated from them. It belongs wherever
 `scripts/gen-capability-surface.py --check` is run.
