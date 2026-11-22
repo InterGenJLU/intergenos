@@ -429,9 +429,9 @@ class RepoManager:
         # A caller that only reads (a question asked of the index or of the
         # rollback cache) builds the manager with make_cache_dirs=False: no
         # directory is created and no mode is set, and the cache is read where
-        # it stands.
-        if make_cache_dirs:
-            self.cache_ready = self._ensure_cache_dirs()
+        # it stands; cache_ready is then None, a readiness this manager never
+        # checked.
+        self.cache_ready = self._ensure_cache_dirs() if make_cache_dirs else None
 
     # The cache paths, resolved at CALL time rather than captured in __init__.
     # Two reasons, both load-bearing. An instance built without __init__ (the

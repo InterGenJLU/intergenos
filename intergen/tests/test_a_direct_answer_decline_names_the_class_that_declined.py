@@ -95,8 +95,8 @@ def test_a_class_that_matched_and_ran_nothing_says_so(
         read.append(condition)
         return None
     if condition in ("no_command", "no_posture_reading"):
-        monkeypatch.setattr(router_module, "_readonly_command_available",
-                            lambda command: False)
+        monkeypatch.setattr(router_module, "_readonly_gate",
+                            lambda command: (False, []))
     if condition == "no_battery_reading":
         # The sysfs read failed: _read_battery_state's None.
         monkeypatch.setattr(router_module.ConversationRouter,

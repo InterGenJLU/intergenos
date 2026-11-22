@@ -82,7 +82,7 @@ def reading_cell(noun, form, provenance, surface="console", entry="turn", altern
         router._current_query_type = router._classify_query_type(question)
     call = ToolCall(name="run_command", arguments={"command": command},
                     source_of_request=provenance or Provenance.USER_DIRECT)
-    with mock.patch("intergen.router._readonly_command_available", return_value=True):
+    with mock.patch("intergen.router._readonly_gate", return_value=(True, [])):
         if provenance is None:
             result = (router._route_single(question, trail_scope="sub_query:1")
                       if entry == "clause" else
@@ -210,7 +210,7 @@ class SystemNounReadingTests(unittest.TestCase):
     def test_a_failed_read_is_reported_without_a_guessed_value(self):
         router, _, _ = _router(True)
         router._tools.register(RecordingReading())
-        with mock.patch("intergen.router._readonly_command_available", return_value=True), \
+        with mock.patch("intergen.router._readonly_gate", return_value=(True, [])), \
                 mock.patch.object(RecordingReading, "execute", return_value=ToolResult(
                     call_id="", name="run_command", content="42G", success=False)):
             result = router._try_system_reading("check disk", 0)

@@ -93,7 +93,7 @@ def _clause(verb: str, phrase: str) -> str:
 
 def _named(clause: str) -> "str | None":
     """The command the table names for a clause alone, wherever these cells run."""
-    with mock.patch("intergen.router._readonly_command_available", return_value=True):
+    with mock.patch("intergen.router._readonly_gate", return_value=(True, [])):
         return ConversationRouter._natural_language_to_command(clause)
 
 
@@ -187,7 +187,7 @@ class TheTypedCommandCarriesTheTablesCommand(unittest.TestCase):
                 self.assertIsNone(decomposer.typed_run_command(sentence))
 
     def test_the_reading_is_the_same_where_the_program_is_not_installed(self) -> None:
-        with mock.patch("intergen.router._readonly_command_available", return_value=False):
+        with mock.patch("intergen.router._readonly_gate", return_value=(False, [])):
             for sentence, parts in RECORDED:
                 with self.subTest(sentence=sentence):
                     self.assertEqual(split_compound(sentence), parts)

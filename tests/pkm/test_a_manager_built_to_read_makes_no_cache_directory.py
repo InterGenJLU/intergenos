@@ -17,7 +17,7 @@ def test_a_manager_built_to_read_makes_no_cache_directory(tmp_path, monkeypatch)
     monkeypatch.setattr(RepoManager, "_load_repos", lambda self: {})
     reader = RepoManager(root=tmp_path, make_cache_dirs=False)
     assert not reader.cache_dir().exists()
-    assert (reader.cache_ready, reader.cache_error) == (True, None)
+    assert (reader.cache_ready, reader.cache_error) == (None, None)
     writer = RepoManager(root=tmp_path)
     assert writer.cache_ready is True
     assert reader.db_cache().is_dir() and reader.pkg_cache().is_dir()

@@ -159,7 +159,7 @@ def _direct_reading(text):
     r._posture_firewall = lambda: "FW-READING"
     r._privacy_answer = lambda: "PRIVACY-FACTS"
     with mock.patch.multiple(
-            "intergen.router", _readonly_command_available=lambda cmd: True,
+            "intergen.router", _readonly_gate=lambda cmd: (True, []),
             _posture_secure_boot=lambda: "SB-READING", _posture_apparmor=lambda: "AA-READING",
             _posture_pending_updates=lambda: "PU-READING", _read_listeners=lambda: [],
             _posture_render_listeners=lambda found: "LS-READING"), \

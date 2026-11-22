@@ -294,8 +294,8 @@ def failing_probes(monkeypatch):
 
     monkeypatch.setattr(RunCommandTool, "execute", execute)
     # The probes' binaries are taken as installed, whatever this machine has.
-    monkeypatch.setattr(router_mod, "_readonly_command_available",
-                        lambda command: True)
+    monkeypatch.setattr(router_mod, "_readonly_gate",
+                        lambda command: (True, []))
     # The posture list's readings that are not dispatches: one taken, the
     # rest unreadable, so the failed dispatches are the ones the case reads.
     monkeypatch.setattr(router_mod, "_posture_secure_boot",

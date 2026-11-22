@@ -3210,6 +3210,10 @@ READINGS_THROUGH_ANOTHER_OBJECT = frozenset({
     ("self._state_cache", "matches_state_keyword"),                         # and the state cache's table of words
     ("self._tools", "get_all_names"), ("self._tools", "get_tool"),          # the registry asked through a local
                                                                             # name: the keys and one tool by name
+    ("self._ID_RECORD_RE", "match"), ("self._PASSWD_RECORD_RE", "match"),   # five more of the class's compiled
+    ("self._UNIT_NOT_FOUND_RE", "match"),                                   # patterns, which two static methods
+    ("self._UNIT_STATUS_FIELD_RE", "match"),                                # (the account's summary, a unit's
+    ("self._UNIT_STATUS_HEADER_RE", "match"),                               # status sentence) name through the class
 })
 
 # THE GLASS CALLS A CLAIM MAY MAKE. Every call of the glass module is counted as a write but these. One row: the
@@ -3224,7 +3228,7 @@ GLASS_READINGS = frozenset({"path_take_note"})
 # writes: the gate and the command selector now hand them to their asker, which inside the router writes them
 # through the hold (_readonly_available, _command_asked). The selector's outer name
 # (_natural_language_to_command), which writes them at once for a caller outside the router, is such a write for
-# any entry that reaches it.
+# any entry that reaches it, named through self or through the class (the reach follows both).
 WRITES_THE_HOLD_CANNOT_KEEP: frozenset = frozenset()
 _ROOTS = ("self", "conv", "turn")
 _HOLDING = ("_trail_step", "_decision")         # the writers that hold while a question is asked as a reading
@@ -3241,6 +3245,22 @@ def _chain(node: ast.AST) -> "list[str] | None":
         parts.append(node.attr)
         node = node.value
     return [node.id, *reversed(parts)] if isinstance(node, ast.Name) else None
+
+
+def _named_through_the_class(node: ast.AST, in_a_classmethod: bool) -> "list[str] | None":
+    """_chain, with the router's class read as the router: ConversationRouter.x, type(self).x and, inside a
+    classmethod, cls.x are ['self', 'x'], so what is named through the class is what self names."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "type" \
+            and not node.keywords and len(node.args) == 1 and _chain(node.args[0]) == ["self"]:
+        return ["self", *reversed(parts)]
+    if not isinstance(node, ast.Name):
+        return None
+    the_class = node.id == "ConversationRouter" or (in_a_classmethod and node.id == "cls")
+    return ["self" if the_class else node.id, *reversed(parts)]
 
 
 def _is_the_store(node: ast.AST) -> bool:
@@ -3268,7 +3288,8 @@ def _only_asked_whether_it_is_there(node: ast.AST, parent: dict) -> bool:
 
 def _writers_reached(entry: str, source: "str | None" = None, asked: "set | None" = None) -> list[str]:
     """By the syntax tree: every write the router's method `entry` can reach through its own methods (each
-    self.NAME it calls or hands on by name; a property read is not followed), through the functions of the
+    self.NAME it calls or hands on by name, and the same named through the class: ConversationRouter.NAME,
+    type(self).NAME, and cls.NAME inside a classmethod; a property read is not followed), through the functions of the
     router's module (called or handed on by name; written NAME() in a writer's line) and through each question
     it hands to _asked_as_a_reading:
 
@@ -3321,22 +3342,27 @@ def _writers_reached(entry: str, source: "str | None" = None, asked: "set | None
         name, method, inside = queue.pop()
         walked = methods[name] if method else functions[name]
         here = name if method else f"{name}()"
+        in_a_classmethod = marked(walked, "classmethod")
+
+        def chain(node: ast.AST, within: bool = in_a_classmethod) -> "list[str] | None":
+            return _named_through_the_class(node, within)
+
         parent = {child: node for node in ast.walk(walked) for child in ast.iter_child_nodes(node)}
         bound = {}                              # a local name bound to a field: tools = self._tools
         for node in ast.walk(walked):
             if not (isinstance(node, ast.Assign) and len(node.targets) == 1
                     and isinstance(node.targets[0], ast.Name) and node.targets[0].id not in _ROOTS):
                 continue
-            held, value = _chain(node.value), node.value
+            held, value = chain(node.value), node.value
             if held and held[0] in _ROOTS and len(held) > 1 and not (held[0] == "self" and held[1] in methods):
                 bound[node.targets[0].id] = held
             elif isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "getattr" \
-                    and len(value.args) >= 2 and _chain(value.args[0]) == ["self"] \
+                    and len(value.args) >= 2 and chain(value.args[0]) == ["self"] \
                     and isinstance(value.args[1], ast.Constant):
                 bound[node.targets[0].id] = ["self", value.args[1].value]
 
         def whole(node: ast.AST) -> "list[str] | None":
-            held = _chain(node)
+            held = chain(node)
             return bound[held[0]] + held[1:] if held and held[0] in bound else held
 
         def a_copy(held: "list[str] | None") -> bool:       # the turn's notes while a question is asked
@@ -3350,10 +3376,10 @@ def _writers_reached(entry: str, source: "str | None" = None, asked: "set | None
                 if not (inside and held == ["self"] and node.attr in notes) and not a_copy(held):
                     writers.add(f"{here} stores {'.'.join(held)}.{node.attr}")
             if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and node.attr in methods \
-                    and node.attr not in properties and _chain(node.value) == ["self"] and not (
+                    and node.attr not in properties and chain(node.value) == ["self"] and not (
                         isinstance(parent[node], ast.Call) and parent[node].func is node):
                 held_for = parent[node]         # a method named and not called: followed; the question, as one
-                if isinstance(held_for, ast.Call) and _chain(held_for.func) == ["self", "_asked_as_a_reading"]:
+                if isinstance(held_for, ast.Call) and chain(held_for.func) == ["self", "_asked_as_a_reading"]:
                     follow(node.attr, True, True)
                 elif not (inside and node.attr in _HOLDING):
                     follow(node.attr, True, inside)
@@ -3739,6 +3765,49 @@ def test_three_forms_of_a_write_the_reach_does_not_see():
     # a property's getter is not followed
     assert _reach_of("return self._kept", more=(
         "    @property\n    def _kept(self):\n        return self._memory.store('a', 'b')\n")) == []
+
+
+@pytest.mark.parametrize("lines, more, writer", [
+    (("return ConversationRouter._helper(self, turn)",), "", "_helper calls self._memory.store"),
+    (("return type(self)._helper(self, turn)",), "", "_helper calls self._memory.store"),
+    (("return sorted(turn.clauses, key=ConversationRouter._helper)",), "", "_helper calls self._memory.store"),
+    (("return self._through(turn)",),
+     "    @classmethod\n    def _through(cls, turn):\n        return cls._helper(cls, turn)\n",
+     "_helper calls self._memory.store"),
+    (("return ConversationRouter._callback(turn)",), "", "_claim_constructed calls self._callback"),
+    (("ConversationRouter._offered = turn",), "", "_claim_constructed stores self._offered"),
+    (("return type(self)._state_cache.invalidate()",), "", "_claim_constructed calls self._state_cache.invalidate"),
+])
+def test_the_reach_follows_a_name_through_the_class_as_it_follows_self(lines, more, writer):
+    """The router named through its class is the router: a method called or handed on as ConversationRouter.NAME,
+    as type(self).NAME, or as cls.NAME inside a classmethod is followed to the write behind it, and a call or a
+    store through a field named that way is counted as it is through self."""
+    assert _reach_of(*lines, helper=("self._memory.store('a', 'b')",), more=more) == [writer]
+
+
+def test_the_reach_passes_a_known_reading_named_through_the_class():
+    assert _reach_of("return ConversationRouter._STATUS_IS_RE.match(turn.user_input)") == []
+    assert _reach_of("return self._through(turn)", more=(
+        "    @classmethod\n    def _through(cls, turn):\n        return cls._STATUS_IS_RE.match(turn.user_input)\n")) == []
+    # outside a classmethod cls is a name like any other, and a local bound to a field stands for the field
+    assert _reach_of("cls = turn.span", "return cls.set_attribute('claimed', True)") == [
+        "_claim_constructed calls turn.span.set_attribute"]
+
+
+def test_the_asked_gate_reads_the_gate_once_and_owes_the_record_of_the_answer_it_gives(monkeypatch):
+    """One read of the gate for each ask: where a program is missing at the first look and found at a second, the
+    answer is no and the record of that suppression is owed with it."""
+    looked = []
+
+    def which(binary):
+        looked.append(binary)
+        return None if looked.count(binary) == 1 else f"/usr/bin/{binary}"
+
+    monkeypatch.setattr(router_mod.shutil, "which", which)
+    monkeypatch.setattr(router_mod, "_readonly_state_requires", lambda: {})
+    assert router_mod._readonly_gate_asked("lsblk -f") == (False, [("readonly_state_gate", {
+        "verdict": "suppressed_missing_binary", "command": "lsblk -f", "missing": ["lsblk"]})])
+    assert looked == ["lsblk"]
 
 
 def test_the_table_of_readings_holds_what_the_separated_entries_reach_and_nothing_more():

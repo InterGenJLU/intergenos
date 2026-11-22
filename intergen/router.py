@@ -3438,19 +3438,13 @@ def _readonly_gate(cmd: str) -> "tuple[bool, list[tuple[str, dict]]]":
     return True, owed
 
 
-def _readonly_command_available(cmd: str) -> bool:
-    """The answer of _readonly_gate alone: True iff every binary the
-    read-only-state command invokes is installed."""
-    return _readonly_gate(cmd)[0]
-
-
 def _readonly_gate_asked(cmd: str) -> "tuple[bool, list[tuple[str, dict]]]":
-    """What an asker of the gate takes: the answer of
-    _readonly_command_available and the decision records that answer owes, in
-    order: the degraded map's record at each ask, a suppression's record only
-    where the answer is no. Nothing is written here."""
-    available = _readonly_command_available(cmd)
-    return available, [(event, detail) for event, detail in _readonly_gate(cmd)[1]
+    """What an asker of the gate takes, from ONE read of the gate: its answer
+    and the decision records that answer owes, in order: the degraded map's
+    record at each ask, a suppression's record only where the answer is no.
+    Nothing is written here."""
+    available, owed = _readonly_gate(cmd)
+    return available, [(event, detail) for event, detail in owed
                        if not available or event == "readonly_state_map"]
 
 
