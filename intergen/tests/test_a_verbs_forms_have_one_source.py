@@ -2,10 +2,13 @@
 
 intergen/verb_forms.py is the one module that writes the forms of a verb the
 keyword tables read. These cases hold that: the module imports nothing of the
-package; each of its tables is read-only and named by one registry; the tables
-the matcher holds after the registrations are its tables, tool by tool, none
-more and none fewer; intents.py hands its tables over by name and writes none;
-the package table the record reader reads is its object and no copy.
+package; each of its tables is read-only, and each table of -ing forms is
+named by one registry; the tables the matcher holds after the registrations
+are its tables, tool by tool, none more and none fewer; intents.py hands its
+tables over by name and writes none; the package table the record reader reads
+is its object and no copy; the table of the action verbs, the one table that
+maps a verb to its forms, is the object router.py reads, and router.py writes
+none of those forms itself.
 
 Every other table of a verb's forms that still stands in the package is on the
 closed list below. An instrument over the package's syntax trees finds them
@@ -41,12 +44,15 @@ from types import MappingProxyType
 
 import pytest
 
-from intergen import intents, verb_forms
+from intergen import intents, router, verb_forms
 from intergen.semantic import SemanticMatcher
 
 PACKAGE = Path(verb_forms.__file__).resolve().parent
 LEAF = "verb_forms.py"
 REGISTRIES = ("LEADING_FORMS", "READ_FORMS")
+# The tables of the leaf that map a verb to its forms; every other table maps
+# a form to its verb, and a registry names it.
+BY_VERB = ("ACTION_VERB_FORMS",)
 CONTAINERS = (ast.Dict, ast.List, ast.Tuple, ast.Set)
 FATES = ("moves", "stays", "undecided")
 
@@ -67,21 +73,18 @@ OUTSIDE_THE_LEAF = {
         "opposite acts beside the forms of a verb (unmount grounds the facts "
         "of mount, and in a dispatch it is the opposite act)"),
     ("router.py", "_GENERIC_ACTION_OBJECTS", "-"): (
-        "M", "stays",
+        "D M", "stays",
         "generic object words: the beside thing reads as a word and its -ing "
-        "form"),
-    ("router.py", "_ACTION_VERB_FORMS", "-"): (
-        "D M", "moves",
-        "the forms of the action verbs, the same kind of table: it moves with "
-        "the change that makes the code-owned answers read verb_forms.py"),
-    ("router.py", "_STATE_ACT_VERBS", "-"): (
-        "D M", "moves",
-        "derived from _ACTION_VERB_FORMS, less the forms of do, which it "
-        "writes out: it moves with that table"),
+        "form, and updates beside update is a noun beside a verb"),
+    ("router.py", "_SUBJECT_STOPWORDS", "-"): (
+        "D", "stays",
+        "words too common to prove two sentences share a subject: a set of "
+        "words that holds do, does and did, no mapping of a form to its verb"),
     ("router.py", "_REQUEST_FIT_OPERATION_WORDS", "-"): (
         "D M", "undecided",
         "the words an operation is asked by, synonyms and nouns beside the "
-        "forms: decided with the change that moves _ACTION_VERB_FORMS"),
+        "forms: decided with the change that makes the code-owned answers "
+        "read verb_forms.py"),
     ("router.py", "(unbound)", "_request_fit_parts_from_readers"): (
         "D M", "undecided",
         "the words an operation is asked by, read for the request fit: "
@@ -90,6 +93,10 @@ OUTSIDE_THE_LEAF = {
         "D M", "stays",
         "the words that leave a web search empty: a set of words, no mapping "
         "of a form to its verb"),
+    ("router.py", "_CMD_Q_STOPWORDS", "-"): (
+        "D", "stays",
+        "the stop words after a command's name: a set of words that holds do "
+        "beside does, no mapping of a form to its verb"),
     ("router.py", "_FACT_MATCH_STOPWORDS", "-"): (
         "D M", "stays",
         "the stop words of a fact match: a set of words, no mapping of a form "
@@ -98,6 +105,29 @@ OUTSIDE_THE_LEAF = {
         "M", "stays",
         "the nouns of a device: dock beside docking reads as a word and its "
         "-ing form"),
+    ("safety.py", "_COMPLETION_REPORT", "-"): (
+        "D", "undecided",
+        "the words a completion report is read by, an act's past form written "
+        "as the text of a pattern: decided with the change that makes the "
+        "code-owned answers read verb_forms.py"),
+    ("safety.py", "_GENERAL_SUBJECTS", "-"): (
+        "D", "stays",
+        "the words before a state's verb that name nothing that changed: "
+        "updates beside update is a noun beside a verb"),
+    ("safety.py", "_PROSE_OPENERS", "-"): (
+        "D", "stays",
+        "words that open a sentence about a tool: a set of words that holds "
+        "do, does and did, no mapping of a form to its verb"),
+    ("tool_acts.py", "TOOL_ACTS", "-"): (
+        "D", "undecided",
+        "every act of a tool with its verb, past and participle, the claim "
+        "screen's vocabulary, held to the code by its own test: whether it "
+        "reads verb_forms.py is decided with the change that makes the "
+        "code-owned answers read it"),
+    ("wiki_retrieval.py", "_STOPWORDS", "-"): (
+        "D", "stays",
+        "the stop words of a wiki search: a set of words that holds do beside "
+        "does, no mapping of a form to its verb"),
 }
 
 # (file, the function): (what becomes of it, why no criterion finds it)
@@ -105,7 +135,8 @@ BY_NAME = {
     ("router.py", "_action_place"): (
         "moves",
         "the verbs of a table-built action, written inside the text of a "
-        "pattern for each tool: it moves with _ACTION_VERB_FORMS"),
+        "pattern for each tool: it comes to read verb_forms.py with the change "
+        "that makes the code-owned answers read it"),
     ("safety.py", "_act_forms"): (
         "moves",
         "a rule that derives the forms of a command word and writes no table: "
@@ -129,8 +160,10 @@ def _name_of(table):
 def _verb_of():
     """Each string verb_forms.py maps to a verb: a form, or the verb itself."""
     verb_of = {}
-    for table in _leaf_tables().values():
-        for form, verb in table.items():
+    for name, table in _leaf_tables().items():
+        pairs = table.items() if name not in BY_VERB else [
+            (form, verb) for verb, forms in table.items() for form in forms]
+        for form, verb in pairs:
             verb_of[form.lower()] = verb.lower()
             verb_of.setdefault(verb.lower(), verb.lower())
     return verb_of
@@ -273,7 +306,22 @@ def test_each_table_of_the_leaf_is_read_only_and_named_by_one_registry():
         assert isinstance(getattr(verb_forms, registry), MappingProxyType)
     named = [_name_of(table) for registry in REGISTRIES
              for table in getattr(verb_forms, registry).values()]
-    assert sorted(named) == sorted(tables)
+    assert sorted(named) == sorted(set(tables) - set(BY_VERB))
+    assert set(BY_VERB) <= set(tables)
+
+
+def test_the_router_reads_the_action_verbs_forms_from_the_leaf():
+    table = verb_forms.ACTION_VERB_FORMS
+    assert router._ACTION_VERB_FORMS is table
+    assert len(table) == 16 and sum(len(forms) for forms in table.values()) == 65
+    for verb, forms in table.items():
+        assert isinstance(forms, tuple) and forms[0] == verb, verb
+    assert router._ACTION_VERB_BASE == {
+        form: verb for verb, forms in table.items() for form in forms}
+    acts = set(router._STATE_ACT_VERBS)
+    assert acts.isdisjoint(table["do"])
+    assert {form for verb, forms in table.items() if verb != "do"
+            for form in forms} <= acts
 
 
 def test_the_matcher_holds_the_tables_of_the_leaf_tool_by_tool():
@@ -367,7 +415,7 @@ def test_the_list_is_held_both_ways(sources, found):
     assert gone == ["('router.py', '_NO_SUCH_TABLE', '-') listed under ('D',)"]
 
     another_way = dict(OUTSIDE_THE_LEAF)
-    key = ("router.py", "_ACTION_VERB_FORMS", "-")
+    key = ("router.py", "_REQUEST_FIT_OPERATION_WORDS", "-")
     another_way[key] = ("M",) + OUTSIDE_THE_LEAF[key][1:]
     unlisted, gone = _held_against(found, another_way)
     assert unlisted == [f"{key} found under ('D M',)"]

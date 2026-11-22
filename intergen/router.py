@@ -40,6 +40,7 @@ from intergen import glass
 from intergen import persona
 from intergen import capability_registry
 from intergen import turn_work
+from intergen import verb_forms
 from intergen.conversation_state import (
     ConversationState, new_conversation_state,
 )
@@ -961,24 +962,8 @@ _PRO_VERB_AFFIRMATIVE_RE = re.compile(
 
 # The action verbs a follow-up can carry, every form the person writes them in,
 # and what KIND of thing each one acts on (what the resolver looks for).
-_ACTION_VERB_FORMS = {
-    "install": ("install", "installing", "installed", "installs"),
-    "remove": ("remove", "removing", "removed", "removes"),
-    "uninstall": ("uninstall", "uninstalling", "uninstalled", "uninstalls"),
-    "update": ("update", "updating", "updated", "updates"),
-    "upgrade": ("upgrade", "upgrading", "upgraded", "upgrades"),
-    "run": ("run", "running", "ran", "runs"),
-    "execute": ("execute", "executing", "executed", "executes"),
-    "start": ("start", "starting", "started", "starts"),
-    "stop": ("stop", "stopping", "stopped", "stops"),
-    "restart": ("restart", "restarting", "restarted", "restarts"),
-    "enable": ("enable", "enabling", "enabled", "enables"),
-    "disable": ("disable", "disabling", "disabled", "disables"),
-    "open": ("open", "opening", "opened", "opens"),
-    "launch": ("launch", "launching", "launched", "launches"),
-    "do": ("do", "doing", "did", "does", "done"),
-    "try": ("try", "trying", "tried", "tries"),
-}
+# The forms are written once, in verb_forms.py: this name is that table.
+_ACTION_VERB_FORMS = verb_forms.ACTION_VERB_FORMS
 _ACTION_VERB_BASE = {form: base for base, forms in _ACTION_VERB_FORMS.items()
                      for form in forms}
 _ACTION_VERB_RE = re.compile(
@@ -1160,7 +1145,7 @@ _STATE_MODAL_PERSON_RE = re.compile(
     r"(?:please\s+)?([a-z]+)", re.IGNORECASE)
 _STATE_ACT_VERBS = (
     sorted({form for forms in _ACTION_VERB_FORMS.values() for form in forms}
-           - {"do", "doing", "did", "does", "done"})
+           - set(_ACTION_VERB_FORMS["do"]))
     + ["change", "delete", "fix", "set", "close", "block", "shut", "kill",
        "allow", "deny", "unblock", "forward", "configure", "encrypt", "decrypt",
        "reboot", "reset", "rename", "clean", "wipe", "erase", "turn"])

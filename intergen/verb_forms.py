@@ -1,7 +1,8 @@
 """The forms of a verb that the keyword tables read, written in one place.
 
-Each table maps a form as a person writes it (the -ing form of a verb) to the
-verb. A registration in intents.py hands its tables to the matcher from here
+Each table but one maps a form as a person writes it (the -ing form of a verb)
+to the verb; ACTION_VERB_FORMS maps each action verb to every form a person
+writes it in, and the router reads it. A registration in intents.py hands its tables to the matcher from here
 and writes none of its own; any other reader of a verb's forms imports this
 module too. It imports nothing of the package, so every module of the package
 can read it without an import cycle. Every table is a read-only mapping.
@@ -106,6 +107,27 @@ ANALYZE_FILE_LEADING_FORMS: Mapping[str, str] = MappingProxyType({
     "summarizing": "summarize",
     "describing": "describe",
     "checking": "check",
+})
+
+# The action verbs a follow-up can carry, each with every form a person writes
+# it in: the one table here that maps a verb to its forms. The router reads it.
+ACTION_VERB_FORMS: Mapping[str, tuple[str, ...]] = MappingProxyType({
+    "install": ("install", "installing", "installed", "installs"),
+    "remove": ("remove", "removing", "removed", "removes"),
+    "uninstall": ("uninstall", "uninstalling", "uninstalled", "uninstalls"),
+    "update": ("update", "updating", "updated", "updates"),
+    "upgrade": ("upgrade", "upgrading", "upgraded", "upgrades"),
+    "run": ("run", "running", "ran", "runs"),
+    "execute": ("execute", "executing", "executed", "executes"),
+    "start": ("start", "starting", "started", "starts"),
+    "stop": ("stop", "stopping", "stopped", "stops"),
+    "restart": ("restart", "restarting", "restarted", "restarts"),
+    "enable": ("enable", "enabling", "enabled", "enables"),
+    "disable": ("disable", "disabling", "disabled", "disables"),
+    "open": ("open", "opening", "opened", "opens"),
+    "launch": ("launch", "launching", "launched", "launches"),
+    "do": ("do", "doing", "did", "does", "done"),
+    "try": ("try", "trying", "tried", "tries"),
 })
 
 LEADING_FORMS: Mapping[str, Mapping[str, str]] = MappingProxyType({
