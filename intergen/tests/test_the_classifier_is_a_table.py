@@ -19,10 +19,12 @@ table to what it is stated from and the function to its shape:
   the claims or of the table, nothing written; and it fails closed, one case
   for each way: ABSTAIN with its reason;
 * NO MARKED ROW STANDS BESIDE A SET MARGIN: while a class is PROVISIONAL or has
-  NO FEATURE, or a feature has LOW SUPPORT, the function's one constant stays
+  NO FEATURE, or a feature carries a mark, the function's one constant stays
   unset. A table with an assumption in it cannot gate a route.
 
-The driver's own counting is held here too, on planted rows.
+The driver's own counting is held here too, on planted rows. The features of
+the turn's own text have their cases in
+test_the_classifier_reads_the_turns_own_text.py.
 """
 
 from __future__ import annotations
@@ -104,18 +106,26 @@ def test_every_feature_reads_fields_a_claim_holds():
     assert len(patterns) == len(set(patterns))
 
 
-def test_the_classifier_imports_nothing_that_acts():
-    module = ast.parse(Path(rc.__file__).read_text(encoding="utf-8"))
-    of_the_package = []
-    for node in ast.walk(module):
+def _of_the_package(path):
+    """The modules of the package a file imports, each by its name."""
+    found = set()
+    for node in ast.walk(ast.parse(Path(path).read_text(encoding="utf-8"))):
         if isinstance(node, ast.Import):
-            of_the_package += [alias.name for alias in node.names
-                               if alias.name.split(".")[0] == "intergen"]
+            found |= {alias.name for alias in node.names
+                      if alias.name.split(".")[0] == "intergen"}
+        elif isinstance(node, ast.ImportFrom) and node.level:
+            found.add("a relative import")
         elif isinstance(node, ast.ImportFrom) and (
-                node.level or (node.module or "").split(".")[0] == "intergen"):
-            of_the_package += [f"{node.module or ''}.{alias.name}"
-                               for alias in node.names]
-    assert set(of_the_package) <= {"intergen.verb_forms"}
+                node.module or "").split(".")[0] == "intergen":
+            found |= ({f"intergen.{alias.name}" for alias in node.names}
+                      if node.module == "intergen" else {node.module})
+    return found
+
+
+def test_the_classifier_imports_nothing_that_acts():
+    """It reads the leaf of the verbs' forms, and the leaf reads nothing."""
+    assert _of_the_package(rc.__file__) == {"intergen.verb_forms"}
+    assert _of_the_package(Path(rc.__file__).with_name("verb_forms.py")) == set()
 
 
 def _recomputed_features(counts):
@@ -146,9 +156,22 @@ def test_the_features_are_recomputed_from_the_counts(counts):
     assert [f.mark for f in rc.FEATURES].count(rc.LOW_SUPPORT) == 2
 
 
+def _named_by_the_text(counts):
+    """The classes a feature of the text names: no mark, by the counts."""
+    text = counts["text"]
+    sides = text["sides_by_class_and_kind"]
+    return {names for _kind, _word, names, _read, _of_it, _on, held, of_the_class,
+            templates in text["features"]
+            if held >= rc.LEAST_ROWS and templates >= rc.LEAST_TEMPLATES
+            and Fraction(of_the_class, held) >= rc.SHARE
+            and sides[str(names)]["negative"]["HELD"][1] > 0}
+
+
 def test_the_marks_of_the_classes_are_recomputed_from_the_counts(counts):
     named = {names for names, _rows, _hits, mark
              in _recomputed_features(counts).values() if mark is None}
+    assert _named_by_the_text(counts) == {2, 3, 8}
+    named |= _named_by_the_text(counts)
     by_kind = counts["rows_by_class_and_kind"]
     assert sorted(by_kind, key=int) == [str(c.number) for c in rc.CLASSES]
     for row in rc.CLASSES:
@@ -158,7 +181,7 @@ def test_the_marks_of_the_classes_are_recomputed_from_the_counts(counts):
         if row.number not in named:
             marks += (rc.NO_FEATURE,)
         assert row.marks == marks, row
-    assert [c.number for c in rc.CLASSES if not c.marks] == [6, 9]
+    assert [c.number for c in rc.CLASSES if not c.marks] == [2, 3, 6, 8, 9]
 
 
 def test_the_counts_name_the_rows_they_were_counted_from(counts):
@@ -251,27 +274,31 @@ def test_the_function_is_pure(monkeypatch):
     assert sorted(turned.fired) == sorted(first.fired)
 
 
-def _marked_beside_a_set_margin(margin, classes, features):
+def _marked_beside_a_set_margin(margin, classes, features, of_the_text):
     """The marked rows, where the margin is set: an empty list is wanted."""
     if margin is None:
         return []
     return ([f"class {c.number}: {' and '.join(c.marks)}" for c in classes if c.marks]
-            + [f"{_pattern(f)}: {f.mark}" for f in features if f.mark])
+            + [f"{_pattern(f)}: {f.mark}" for f in features if f.mark]
+            + [f"{f.kind} {f.word}: {' and '.join(f.marks)}" for f in of_the_text if f.marks])
 
 
 def test_no_marked_row_stands_beside_a_set_margin():
     assert rc.MARGIN is None or (isinstance(rc.MARGIN, int) and rc.MARGIN >= 1)
-    assert _marked_beside_a_set_margin(rc.MARGIN, rc.CLASSES, rc.FEATURES) == []
+    assert _marked_beside_a_set_margin(
+        rc.MARGIN, rc.CLASSES, rc.FEATURES, rc.TEXT_FEATURES) == []
     # The case bites: with the margin set, every marked row of today's table
     # is named, and a table without a mark passes.
-    named = _marked_beside_a_set_margin(1, rc.CLASSES, rc.FEATURES)
+    named = _marked_beside_a_set_margin(1, rc.CLASSES, rc.FEATURES, rc.TEXT_FEATURES)
     assert named[0] == "class 1: PROVISIONAL and NO FEATURE"
-    assert named[-1] == "follow_up_action/f/question/None/None: LOW SUPPORT"
+    assert named[6] == "follow_up_action/f/question/None/None: LOW SUPPORT"
     assert len(named) == (len([c for c in rc.CLASSES if c.marks])
-                          + len([f for f in rc.FEATURES if f.mark])) == 10
+                          + len([f for f in rc.FEATURES if f.mark])
+                          + len([f for f in rc.TEXT_FEATURES if f.marks])) == 5 + 2 + 54
     assert _marked_beside_a_set_margin(
         1, [c for c in rc.CLASSES if not c.marks],
-        [f for f in rc.FEATURES if not f.mark]) == []
+        [f for f in rc.FEATURES if not f.mark],
+        [f for f in rc.TEXT_FEATURES if not f.marks]) == []
 
 
 STEPS = ["_ladder_opening", "_claim_identity", "_claim_explain"]
@@ -293,14 +320,23 @@ def test_the_driver_counts_each_pattern_by_labelled_class(driver):
     }
 
 
-def test_the_check_form_of_the_driver_tells_a_difference(driver, tmp_path, capsys):
+def test_the_check_form_of_the_driver_tells_a_difference(
+        driver, tmp_path, capsys, monkeypatch):
+    # The text pass rides the counts: it reads the classifier of the tree the
+    # summary names, through the harness beside the driver, and each row's
+    # own floor, template and text.
+    monkeypatch.setitem(sys.modules, "routing_suite_harness", None)
+    driver.load_harness()
+    planted = [dict(row, floor="locked", template_id=f"t{at}", text="what is it")
+               for at, row in enumerate(PLANTED_ROWS)]
     rows = tmp_path / "claims.jsonl"
-    rows.write_text("".join(json.dumps(row) + "\n" for row in PLANTED_ROWS),
+    rows.write_text("".join(json.dumps(row) + "\n" for row in planted),
                     encoding="utf-8")
     corpus = tmp_path / "corpus.tsv"
     corpus.write_text("a corpus\n", encoding="utf-8")
     kept = tmp_path / "counts.json"
-    summary = {"steps": STEPS, "seed": 1, "floors": ["locked", "native"], "order": "ab"}
+    summary = {"steps": STEPS, "seed": 1, "floors": ["locked"], "order": "ab",
+               "tree": str(Path(rc.__file__).resolve().parents[1])}
 
     def forms(**given):
         args = argparse.Namespace(out=str(rows), corpus=str(corpus),
@@ -316,13 +352,16 @@ def test_the_check_form_of_the_driver_tells_a_difference(driver, tmp_path, capsy
     written = json.loads(kept.read_text(encoding="utf-8"))
     assert written["counted_from"]["rows"] == 3
     assert written["patterns"] == driver.counts_of(PLANTED_ROWS, STEPS)["patterns"]
+    assert written["text"]["features"] == []
+    assert (written["text"]["sets_counted_on_the_held_side"]
+            == rc.SETS_COUNTED_ON_THE_HELD_SIDE)
     assert forms(check_counts=str(kept)) == 0
     assert "COUNTS EQUAL" in capsys.readouterr().err
     kept.write_text(kept.read_text(encoding="utf-8").replace('"10": 1', '"10": 2', 1),
                     encoding="utf-8")
     assert forms(check_counts=str(kept)) == 1
     assert "COUNTS DIFFERENT" in capsys.readouterr().err
-    rows.write_text(rows.read_text(encoding="utf-8") + json.dumps(PLANTED_ROWS[0]) + "\n",
+    rows.write_text(rows.read_text(encoding="utf-8") + json.dumps(planted[0]) + "\n",
                     encoding="utf-8")
     assert forms(counts=str(kept)) == 0
     assert json.loads(kept.read_text(encoding="utf-8"))["counted_from"]["rows"] == 4

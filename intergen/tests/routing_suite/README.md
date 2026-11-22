@@ -192,6 +192,13 @@ table's criterion from it: a pattern is a feature of its largest class where at
 least 0.95 of its rows carry that class, and a feature on fewer than 20 rows
 names no class.
 
+The counts carry the text pass too (`text`): the classifier's second family
+reads each phrasing's own text. A template is on the READ side or the HELD side
+by its own id; the set of the text's features is fixed from the READ rows
+alone, its sha256 is printed, and only then is the HELD side counted.
+`intergen/tests/test_the_classifier_reads_the_turns_own_text.py` recomputes
+every mark of that table from the counts.
+
 **The check.** `--check-counts claims_counts.json`, with the command above,
 runs the measure again, compares the counts byte for byte and exits 1 on a
 difference (a kept file that is absent is a difference). `--counts` and

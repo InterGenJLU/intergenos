@@ -41,6 +41,19 @@ recomputes the table's criterion from it. ``--check-counts`` runs the measure ag
 byte and exits 1 on a difference, so the kept file is the counts of the tree it stands in or the check fails. Both
 forms want the whole measure: both floors in the order ab, with no --limit, --shard or --plant. The two forms together
 are refused (exit 64): the check holds a KEPT file to the run, and a file the same run wrote is no kept file.
+
+THE TEXT PASS rides the counts (``text`` in the counts file). The classifier's second family reads the turn's own text:
+its tokens, and its verbs through the forms of the leaf, by the one rule of intergen/route_classifier.py, the module OF
+THE TREE. A row's text is the corpus's own, so nothing here asks the router. A template is on the HELD side where the
+last byte of the sha256 of the classifier's SIDE_CONSTANT, a colon and the template's id is odd, and on the READ side
+otherwise. THE SET is fixed from the READ rows alone, which are all that the function that fixes it is handed: every
+word and every verb that stands in at least LEAST_ROWS read phrasings, at least SHARE of them labelled one class, on at
+least LEAST_TEMPLATES read templates of that class (a row counts by its label, whatever its kind; a feature of a class
+the text names none of is counted and left out). The set's sha256 is printed, and ONLY THEN is the held side counted:
+for each feature its held phrasings, those of its class and the held templates of its class it stands on. The counts
+carry that sha256 beside the number of sets counted on the held side so far, and for each labelled class and kind the
+templates and the phrasings of each side, 0 written as 0. Every floor must give the one set and the one count, or the
+run is refused: a text reads nothing a floor changes.
 """
 from __future__ import annotations
 
@@ -53,6 +66,7 @@ import random
 import subprocess
 import sys
 import time
+from fractions import Fraction
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -258,6 +272,114 @@ def counts_of(rows: list[dict], steps: list[str]) -> dict:
     return {"patterns": patterns, "rows_by_class_and_kind": by_class}
 
 
+TEXT_COLUMNS = ("kind", "word", "class", "read phrasings", "read phrasings of the class",
+                "read templates of the class", "held phrasings", "held phrasings of the class",
+                "held templates of the class")
+
+
+def load_classifier(tree: Path):  # noqa: ANN201
+    """intergen/route_classifier.py OF THE TREE: the tree is put first on the path where nothing of the package is
+    imported yet (the parent of --jobs), and what was imported is asserted to be the tree's own."""
+    harness = sys.modules["routing_suite_harness"]
+    if not harness.intergen_modules():
+        harness.put_tree_first(tree)
+    harness.assert_tree_imported(tree)
+    from intergen import route_classifier
+    if not Path(route_classifier.__file__).resolve().is_relative_to(tree.resolve()):
+        raise harness.HarnessError(f"the classifier was imported from {route_classifier.__file__}, not from {tree}")
+    return route_classifier
+
+
+def side_of(template_id: str, constant: str) -> str:
+    """HELD or READ: a function of the template's own id and the one constant."""
+    return "HELD" if hashlib.sha256(f"{constant}:{template_id}".encode("utf-8")).digest()[-1] & 1 else "READ"
+
+
+def text_stands(rows: list[dict], classifier) -> dict:  # noqa: ANN001
+    """For each feature of the text: the rows it stands in, by labelled class, and the templates of each class."""
+    stands: dict = {}
+    for row in rows:
+        label = int(row["label_class"])
+        for feature in classifier.text_features(row["text"]):
+            seen = stands.setdefault(feature, {"rows": 0, "by_class": {}, "templates": {}})
+            seen["rows"] += 1
+            seen["by_class"][label] = seen["by_class"].get(label, 0) + 1
+            seen["templates"].setdefault(label, set()).add(row["template_id"])
+    return stands
+
+
+def text_set(read_rows: list[dict], classifier) -> tuple[list[list], int]:  # noqa: ANN001
+    """THE SET, from the READ rows alone: [kind, word, class, read phrasings, those of the class, read templates of
+    the class] for every feature the rule takes, and how many more the rule would take for a class the text names
+    none of."""
+    taken, silent = [], 0
+    for (kind, word), seen in sorted(text_stands(read_rows, classifier).items()):
+        names, most = sorted(seen["by_class"].items(), key=lambda of: (-of[1], of[0]))[0]
+        if seen["rows"] < classifier.LEAST_ROWS or Fraction(most, seen["rows"]) < classifier.SHARE \
+                or len(seen["templates"][names]) < classifier.LEAST_TEMPLATES:
+            continue
+        if names in classifier.TEXT_NAMES_NO:
+            silent += 1
+            continue
+        taken.append([kind, word, names, seen["rows"], most, len(seen["templates"][names])])
+    return taken, silent
+
+
+def text_held(features: list[list], held_rows: list[dict], classifier) -> list[list]:  # noqa: ANN001
+    """Each feature of the set with its held phrasings, those of its class and the held templates of its class."""
+    stands = text_stands(held_rows, classifier)
+    nothing = {"rows": 0, "by_class": {}, "templates": {}}
+    counted = []
+    for feature in features:
+        seen = stands.get((feature[0], feature[1]), nothing)
+        counted.append([*feature, seen["rows"], seen["by_class"].get(feature[2], 0),
+                        len(seen["templates"].get(feature[2], ()))])
+    return counted
+
+
+def text_sides(rows: list[dict], constant: str) -> dict:
+    """For each labelled class and kind: [templates, phrasings] of the READ side and of the HELD side, 0 as 0."""
+    kinds = sorted({row["kind"] for row in rows})
+    labels = sorted({int(row["label_class"]) for row in rows})
+    seen = {(label, kind, side): [set(), 0] for label in labels for kind in kinds for side in ("READ", "HELD")}
+    for row in rows:
+        on = seen[(int(row["label_class"]), row["kind"], side_of(row["template_id"], constant))]
+        on[0].add(row["template_id"])
+        on[1] += 1
+    return {str(label): {kind: {side: [len(seen[(label, kind, side)][0]), seen[(label, kind, side)][1]]
+                                for side in ("READ", "HELD")} for kind in kinds} for label in labels}
+
+
+def text_counts(rows: list[dict], floors: list[str], classifier) -> dict:  # noqa: ANN001
+    """The text pass (the module's docstring): the set from the READ rows alone, its sha256 printed, and only then
+    the held side counted; every floor gives the one set and the one count or the run is refused."""
+    harness = sys.modules["routing_suite_harness"]
+    constant = classifier.SIDE_CONSTANT
+    by_floor = [[row for row in rows if row["floor"] == floor] for floor in floors]
+    sets = [text_set([row for row in of_floor if side_of(row["template_id"], constant) == "READ"], classifier)
+            for of_floor in by_floor]
+    if any(found != sets[0] for found in sets[1:]):
+        raise harness.HarnessError("the floors do not give one set of the text's features")
+    features, silent = sets[0]
+    set_sha256 = hashlib.sha256(json.dumps([feature[:3] for feature in features]).encode("utf-8")).hexdigest()
+    print(f"TEXT SET {classifier.SETS_COUNTED_ON_THE_HELD_SIDE} sha256 {set_sha256}: {len(features)} features fixed "
+          f"from the READ rows alone, {silent} more left out for a class the text names none of; NO HELD ROW IS "
+          f"COUNTED YET", file=sys.stderr)
+    held = [text_held(features, [row for row in of_floor if side_of(row["template_id"], constant) == "HELD"],
+                      classifier) for of_floor in by_floor]
+    sides = [text_sides(of_floor, constant) for of_floor in by_floor]
+    if any(found != held[0] for found in held[1:]) or any(found != sides[0] for found in sides[1:]):
+        raise harness.HarnessError("the floors do not give one held count of the text's features")
+    print(f"TEXT HELD SIDE COUNTED for the set {set_sha256}: {len(held[0])} features on {len(floors)} floors, one "
+          f"count", file=sys.stderr)
+    return {"side_constant": constant, "least_rows": classifier.LEAST_ROWS,
+            "least_templates": classifier.LEAST_TEMPLATES, "share": str(classifier.SHARE),
+            "names_no_class_of": sorted(classifier.TEXT_NAMES_NO),
+            "sets_counted_on_the_held_side": classifier.SETS_COUNTED_ON_THE_HELD_SIDE, "set_sha256": set_sha256,
+            "read_features_left_out_for_a_class_the_text_names_none_of": silent,
+            "sides_by_class_and_kind": sides[0], "feature_columns": list(TEXT_COLUMNS), "features": held[0]}
+
+
 def counts_text(out: Path, corpus: Path, summary: dict) -> str:
     """The text of the counts file, counted from the rows AS WRITTEN (``out`` is read back)."""
     written = out.read_bytes()
@@ -265,7 +387,8 @@ def counts_text(out: Path, corpus: Path, summary: dict) -> str:
     counted_from = {"rows": len(rows), "rows_sha256": hashlib.sha256(written).hexdigest(),
                     "corpus_sha256": hashlib.sha256(corpus.read_bytes()).hexdigest(),
                     "seed": summary["seed"], "floors": summary["floors"], "order": summary["order"]}
-    return json.dumps(dict(counts_of(rows, summary["steps"]), counted_from=counted_from),
+    text = text_counts(rows, summary["floors"], load_classifier(Path(summary["tree"])))
+    return json.dumps(dict(counts_of(rows, summary["steps"]), counted_from=counted_from, text=text),
                       sort_keys=True, indent=1) + "\n"
 
 
