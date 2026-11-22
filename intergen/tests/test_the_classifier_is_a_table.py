@@ -33,6 +33,7 @@ import argparse
 import ast
 import dataclasses
 import importlib.util
+import fnmatch
 import json
 import re
 import subprocess
@@ -383,3 +384,54 @@ def test_the_driver_refuses_the_two_forms_of_the_counts_together(tmp_path):
     assert done.stderr.startswith(
         "REFUSED: --counts and --check-counts together"), done.stderr[-2000:]
     assert list(tmp_path.iterdir()) == [], "the refusal wrote nothing"
+
+
+def _copies_of_the_suite(script):
+    """(pattern, into) of each source a copy statement of the build script
+    takes from the routing suite: the pattern below the suite's directory and
+    the directory below the installed suite it is copied into."""
+    held, copies = "", []
+    for line in script.splitlines():
+        if line.endswith("\\"):
+            held += line[:-1].strip() + " "
+            continue
+        words, held = (held + line.strip()).split(), ""
+        if words[:2] != ["cp", "-a"]:
+            continue
+        _, under, into = words[-1].strip('"').partition(
+            "/intergen/tests/routing_suite/")
+        copies += [(word.partition("/intergen/tests/routing_suite/")[2], into)
+                   for word in words[2:-1]
+                   if under and "/intergen/tests/routing_suite/" in word]
+    return copies
+
+
+def _copied(name, copies):
+    folder, _, base = name.rpartition("/")
+    return any(pattern.rpartition("/")[0] == folder
+               and into == (folder and folder + "/")
+               and fnmatch.fnmatchcase(base, pattern.rpartition("/")[2])
+               for pattern, into in copies)
+
+
+def test_the_build_script_copies_every_file_of_the_suite():
+    """The suite's files reach an installed tree only by the globs of the
+    build script's copy statements, which no run of the tree reads: each file
+    of the suite's directory is matched by one of them, into its own
+    directory, or is named here as one that stays in the source tree, and a
+    name that stays is not copied."""
+    script = (Path(__file__).resolve().parents[2]
+              / "packages/ai/intergen/build.sh")
+    if not script.is_file():
+        pytest.skip("the packaging source is not present in this installation")
+    copies = _copies_of_the_suite(script.read_text(encoding="utf-8"))
+    files = sorted(path.relative_to(SUITE).as_posix()
+                   for path in SUITE.rglob("*")
+                   if path.is_file() and "__pycache__" not in path.parts)
+    opened = {"claims_counts.json", "contract.tsv", "grammars/_common.grammar"}
+    assert opened <= set(files), "the files the shipped modules open"
+    stays = {"README.md"}
+    assert stays <= set(files), "a name that stays stands in the directory"
+    assert [name for name in files
+            if _copied(name, copies) == (name in stays)] == [], (
+        "copied by the build script, or named as one that stays")
