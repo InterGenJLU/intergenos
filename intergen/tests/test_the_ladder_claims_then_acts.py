@@ -3309,7 +3309,8 @@ def _writers_reached(entry: str, source: "str | None" = None, asked: "set | None
       a call through another object: one made through a field of the router, the conversation or the turn, or of
       a field of the router that is not one of its methods, unless it is one of READINGS_THROUGH_ANOTHER_OBJECT
       (such a call is not followed, so it is refused unless it is a known reading); a local name bound to a root
-      or to such a field stands for it, in whatever order the bindings are met;
+      or to such a field stands for it, in whatever order the bindings are met, and a name bound to more than
+      one of them is counted as a write itself (which of them it holds where it is used is not read);
       setattr or delattr on the router, the conversation or the turn, and their dictionary of fields;
       the memory store under any use but a test of its presence: called, read, bound to a name or handed on.
 
@@ -3365,7 +3366,7 @@ def _writers_reached(entry: str, source: "str | None" = None, asked: "set | None
         if method and name in again:            # a subclass may answer this name with a method not read here
             writers.add(f"{here} is defined again by {again[name]}")
         parent = {child: node for node in ast.walk(walked) for child in ast.iter_child_nodes(node)}
-        bound = {}                              # a local name bound to a root or a field: me = self, tools = me._tools
+        bound, met = {}, {}                     # a local name bound to a root or a field: me = self, tools = me._tools
         assigned = [node for node in ast.walk(walked) if isinstance(node, ast.Assign) and len(node.targets) == 1
                     and isinstance(node.targets[0], ast.Name) and node.targets[0].id not in _ROOTS]
 
@@ -3383,8 +3384,14 @@ def _writers_reached(entry: str, source: "str | None" = None, asked: "set | None
                         and value.func.id == "getattr" and len(value.args) >= 2 \
                         and whole(value.args[0]) == ["self"] and isinstance(value.args[1], ast.Constant):
                     bound[node.targets[0].id] = ["self", value.args[1].value]
+                else:
+                    continue
+                met.setdefault(node.targets[0].id, set()).add(".".join(map(str, bound[node.targets[0].id])))
             if bound == before:
                 break
+        for local, chains in sorted(met.items()):           # which of them the name holds where it is used
+            if len(chains) > 1:                             # is not read: the name is counted as a write
+                writers.add(f"{here} binds {local} to more than one of {', '.join(sorted(chains))}")
 
         def a_copy(held: "list[str] | None") -> bool:       # the turn's notes while a question is asked
             return inside and held is not None \
@@ -3862,6 +3869,41 @@ def test_the_reach_counts_a_method_that_a_subclass_of_the_router_defines_again()
     again = "class _Narrowed(ConversationRouter):\n    def _helper(self, turn):\n        return None\n"
     assert _reach_of("return self._helper(turn)", more=again) == ["_helper is defined again by _Narrowed"]
     assert _reach_of("return turn.user_input", more=again) == []
+
+
+@pytest.mark.parametrize("lines, writers", [
+    # the binding met last is the registry's, and the call through the other field read as its known reading
+    (("if turn.decide_only:", "    tools = self._state_cache", "else:", "    tools = self._tools",
+      "return tools.get_tool_schemas()"),
+     ["_claim_constructed binds tools to more than one of self._state_cache, self._tools"]),
+    (("if turn.decide_only:", "    tools = self._tools", "else:", "    tools = self._state_cache",
+      "return tools.get_tool_schemas()"),
+     ["_claim_constructed binds tools to more than one of self._state_cache, self._tools",
+      "_claim_constructed calls self._state_cache.get_tool_schemas"]),
+    (("tools = getattr(self, '_state_cache', None)", "tools = self._tools", "return tools.get_tool_schemas()"),
+     ["_claim_constructed binds tools to more than one of self._state_cache, self._tools"]),
+    (("where = turn.span", "where = where.parent", "return where"),
+     ["_claim_constructed binds where to more than one of turn.span, turn.span.parent"]),
+    (("who = self", "if turn.decide_only:", "    who = turn", "who.route_compound_whole = True"),
+     ["_claim_constructed binds who to more than one of self, turn",
+      "_claim_constructed stores turn.route_compound_whole"]),
+])
+def test_the_reach_counts_a_local_name_bound_to_more_than_one_chain(lines, writers):
+    """A local name that plain assignments bind to two different chains is read by the binding met last, so a
+    call through the other field would be read as a call through that one, and as nothing where that one is a
+    known reading: such a name is counted as a write itself, whichever binding is met last."""
+    assert _reach_of(*lines) == writers
+
+
+def test_the_reach_reads_a_local_name_bound_again_to_one_chain_as_that_chain():
+    """Bound twice to the chain it holds, by an assignment or by getattr, a name is one name of one chain; a name
+    that no assignment binds to a chain is no name of the reach's."""
+    in_two_branches = ("if turn.decide_only:", "    me = self", "else:", "    me = self", "return me._helper(turn)")
+    assert _reach_of(*in_two_branches, helper=("self._memory.store('a', 'b')",)) == [
+        "_helper calls self._memory.store"]
+    assert _reach_of("tools = getattr(self, '_tools', None)", "tools = self._tools",
+                     "return tools.register('a tool')") == ["_claim_constructed calls self._tools.register"]
+    assert _reach_of("said = str(turn.user_input)", "said = said or 'nothing'", "return said") == []
 
 
 def test_a_name_bound_another_way_is_not_followed_to_the_router():
