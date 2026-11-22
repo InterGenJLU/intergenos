@@ -3229,10 +3229,11 @@ GLASS_READINGS = frozenset({"path_take_note"})
 # through the hold (_readonly_available, _command_asked). The selector's outer name
 # (_natural_language_to_command), which writes them at once for a caller outside the router, is such a write for
 # any entry that reaches it named through self, through the class (ConversationRouter.NAME, type(self).NAME,
-# cls.NAME inside a classmethod, or the name of a subclass written at the top of the router's module) or through
-# a local name that a plain assignment binds to one of these. The reach follows these forms and no other: a name
-# bound another way (an unpacking, a with or for target, a walrus, a parameter's default) and a subclass written
-# anywhere else are not followed.
+# cls.NAME inside a classmethod, the name of a subclass written at the top of the router's module, or a name
+# that an assignment of that one name alone binds to the class at the top of that module) or through a local
+# name that an assignment of that one name alone binds to one of these. The reach follows these forms and no
+# other: a name bound another way (an unpacking, an annotated or chained assignment, a with or for target, a
+# comprehension's target, a walrus, a parameter's default) and a subclass written anywhere else are not followed.
 WRITES_THE_HOLD_CANNOT_KEEP: frozenset = frozenset()
 _ROOTS = ("self", "conv", "turn")
 _HOLDING = ("_trail_step", "_decision")         # the writers that hold while a question is asked as a reading
@@ -3296,21 +3297,26 @@ def _only_asked_whether_it_is_there(node: ast.AST, parent: dict) -> bool:
 def _writers_reached(entry: str, source: "str | None" = None, asked: "set | None" = None) -> list[str]:
     """By the syntax tree: every write the router's method `entry` can reach through its own methods (each
     self.NAME it calls or hands on by name, and the same named through the class: ConversationRouter.NAME,
-    type(self).NAME, cls.NAME inside a classmethod and the name of a subclass written at the top of the module, and
-    through a local name that a plain assignment binds to self or to the class; a method that such a subclass
-    defines again is counted as a write where it is followed; a property read is not followed), through the
+    type(self).NAME, cls.NAME inside a classmethod, the name of a subclass written at the top of the module and a
+    name that an assignment of that one name alone binds to the class there, and through a local name that such
+    an assignment binds to self or to the class; a name that the body of such a subclass binds (by a def, an
+    async def, an assignment or an annotated assignment), or that a class of the module it names before the
+    router binds, is counted as a write where it is followed; a property read is not followed), through the
     functions of the router's module (called or handed on by name; written NAME() in a writer's line) and through
     each question it hands to _asked_as_a_reading:
 
       a field of the router, of the conversation or of the turn stored or deleted, at any depth, and an item of
       such a field stored or deleted (a reading the later entries share reaches the turn through the walk, never
       from a claim);
+      an augmented assignment to a local name that is bound to such a root or field (what the name holds may be
+      changed in place);
       a call of the glass module, unless it is one of GLASS_READINGS;
       a call through another object: one made through a field of the router, the conversation or the turn, or of
       a field of the router that is not one of its methods, unless it is one of READINGS_THROUGH_ANOTHER_OBJECT
-      (such a call is not followed, so it is refused unless it is a known reading); a local name bound to a root
-      or to such a field stands for it, in whatever order the bindings are met, and a name bound to more than
-      one of them is counted as a write itself (which of them it holds where it is used is not read);
+      (such a call is not followed, so it is refused unless it is a known reading); a local name that plain
+      assignments of one name bind to a root or to such a field stands for it, in whatever order the bindings are met,
+      and a name they bind to more than one of them is counted as a write itself (which of them it holds where it is
+      used is not read; a binding of another form is not read);
       setattr or delattr on the router, the conversation or the turn, and their dictionary of fields;
       the memory store under any use but a test of its presence: called, read, bound to a name or handed on.
 
@@ -3328,12 +3334,31 @@ def _writers_reached(entry: str, source: "str | None" = None, asked: "set | None
     the two tables that the reach met (a glass reading as ("glass", NAME))."""
     tree = ast.parse(textwrap.dedent(inspect.getsource(router_mod) if source is None else source))
     router = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "ConversationRouter")
-    routers = {"ConversationRouter"}            # the router and, by their bases, its subclasses at the module's top
-    for n in tree.body:
+    routers = {"ConversationRouter"}            # the router and, at the module's top, its subclasses by their bases
+    for n in tree.body:                         # and each name an assignment of that one name binds to one of them
         if isinstance(n, ast.ClassDef) and any(isinstance(b, ast.Name) and b.id in routers for b in n.bases):
             routers.add(n.name)
-    again = {f.name: n.name for n in tree.body if isinstance(n, ast.ClassDef) and n.name in routers
-             and n is not router for f in n.body if isinstance(f, ast.FunctionDef)}
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) \
+                and isinstance(n.value, ast.Name) and n.value.id in routers:
+            routers.add(n.targets[0].id)
+    tops = {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
+
+    def answered(n: ast.ClassDef) -> set:
+        """Every name the body of a class binds by a def, an async def, an assignment or an annotated assignment,
+        and those of each class of the module that it names before the router."""
+        names = {f.name for f in n.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        for f in n.body:
+            if isinstance(f, (ast.Assign, ast.AnnAssign)):
+                names.update(t.id for t in ast.walk(f) if isinstance(t, ast.Name) and isinstance(t.ctx, ast.Store))
+        for b in n.bases:
+            if isinstance(b, ast.Name) and b.id in routers:
+                break
+            if isinstance(b, ast.Name) and b.id in tops:
+                names |= answered(tops[b.id])
+        return names
+
+    again = {name: n.name for n in tree.body if isinstance(n, ast.ClassDef) and n.name in routers
+             and n is not router for name in sorted(answered(n))}
     functions = {f.name: f for f in tree.body if isinstance(f, ast.FunctionDef)}
     notes = {target.id for n in router.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
              and isinstance(n.value.func, ast.Name) and n.value.func.id == "_TurnNote"
@@ -3413,6 +3438,8 @@ def _writers_reached(entry: str, source: "str | None" = None, asked: "set | None
                     follow(node.attr, True, inside)
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in functions:
                 follow(node.id, False, inside)
+            if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name) and node.target.id in bound:
+                writers.add(f"{here} stores {'.'.join(map(str, bound[node.target.id]))}")
             if isinstance(node, ast.Subscript) and isinstance(node.ctx, (ast.Store, ast.Del)):
                 held = whole(node.value)
                 if held and held[0] in _ROOTS and len(held) > 1 and not a_copy(held):
@@ -3904,6 +3931,48 @@ def test_the_reach_reads_a_local_name_bound_again_to_one_chain_as_that_chain():
     assert _reach_of("tools = getattr(self, '_tools', None)", "tools = self._tools",
                      "return tools.register('a tool')") == ["_claim_constructed calls self._tools.register"]
     assert _reach_of("said = str(turn.user_input)", "said = said or 'nothing'", "return said") == []
+
+
+@pytest.mark.parametrize("lines, more", [
+    (("return _Alias._helper(self, turn)",), "_Alias = ConversationRouter\n"),
+    (("return _Narrowed._helper(self, turn)",), "_Alias = ConversationRouter\nclass _Narrowed(_Alias):\n    pass\n"),
+])
+def test_the_reach_reads_a_name_the_module_binds_to_the_class_as_the_router(lines, more):
+    """A name that an assignment of that one name alone binds to the class at the top of the router's module
+    stands for the router, and so does a subclass that names it as its base: a method called through either is
+    followed to the write behind it."""
+    assert _reach_of(*lines, helper=("self._memory.store('a', 'b')",), more=more) == [
+        "_helper calls self._memory.store"]
+
+
+@pytest.mark.parametrize("more", [
+    "class _Narrowed(ConversationRouter):\n    _helper = None\n",
+    "class _Narrowed(ConversationRouter):\n    _helper: object = None\n",
+    "class _Narrowed(ConversationRouter):\n    async def _helper(self, turn):\n        return None\n",
+    "class _Mixed:\n    def _helper(self, turn):\n        return None\n"
+    "class _Narrowed(_Mixed, ConversationRouter):\n    pass\n",
+    "class _Under:\n    _helper = None\nclass _Mixed(_Under):\n    pass\n"
+    "class _Narrowed(_Mixed, ConversationRouter):\n    pass\n",
+])
+def test_the_reach_counts_a_name_a_subclass_answers_by_any_binding_or_by_a_base_before_the_router(more):
+    """Read as the router, a subclass answers a followed name with whatever its body binds to it (an assignment,
+    an annotated assignment or an async def as much as a def) and with what a class it names before the router
+    binds, that class's own bases with it: such a name is counted as a write where it is followed. A class named
+    after the router answers nothing that the router answers itself."""
+    behind = ("self._memory.store('a', 'b')",)
+    assert _reach_of("return self._helper(turn)", helper=behind, more=more) == [
+        "_helper calls self._memory.store", "_helper is defined again by _Narrowed"]
+    after = "class _Mixed:\n    _helper = None\nclass _Narrowed(ConversationRouter, _Mixed):\n    pass\n"
+    assert _reach_of("return self._helper(turn)", helper=behind, more=after) == ["_helper calls self._memory.store"]
+
+
+def test_the_reach_counts_an_augmented_assignment_to_a_local_name_bound_to_a_field():
+    """An augmented assignment to a name may change in place what the name holds (a list is extended): through
+    a local name bound to a field it is the store of that field, as it is where the field is named; a name bound
+    to no field is no name of the reach's."""
+    assert _reach_of("said = turn.clauses", "said += ['x']") == ["_claim_constructed stores turn.clauses"]
+    assert _reach_of("turn.clauses += ['x']") == ["_claim_constructed stores turn.clauses"]
+    assert _reach_of("count = len(turn.clauses)", "count += 1", "return count") == []
 
 
 def test_a_name_bound_another_way_is_not_followed_to_the_router():
