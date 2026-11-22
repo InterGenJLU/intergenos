@@ -2,10 +2,11 @@
 
 Each table but one maps a form as a person writes it (the -ing form of a verb)
 to the verb; ACTION_VERB_FORMS maps each action verb to every form a person
-writes it in, and the router reads it. A registration in intents.py hands its tables to the matcher from here
-and writes none of its own; any other reader of a verb's forms imports this
-module too. It imports nothing of the package, so every module of the package
-can read it without an import cycle. Every table is a read-only mapping.
+writes it in, and the router reads it. A registration in intents.py hands its
+tables to the matcher from here and writes none of its own; any other reader of
+a verb's forms imports this module too. It imports nothing of the package, so
+every module of the package can read it without an import cycle. Every table is
+a read-only mapping.
 
 LEADING_FORMS and READ_FORMS name, for each tool, the table its registration
 hands to the matcher: the forms a table claims by where they lead a request,
