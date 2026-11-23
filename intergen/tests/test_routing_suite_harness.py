@@ -432,7 +432,7 @@ def test_a_field_the_stated_row_names_without_a_value_is_kept_and_stops_the_run(
         del h.package_asks_not_stated[:]
     rows = [row for answer in harness.PACKAGE_RECORD_ANSWERS.values() if answer
             for row in (answer if isinstance(answer, list) else [answer])]
-    assert len(rows) == 7 and all(harness.NOT_STATED in row.values() for row in rows)   # no row is a bare selection
+    assert len(rows) == 220 and all(harness.NOT_STATED in row.values() for row in rows)   # no row is a bare selection
 
 
 def test_the_recorded_inventory_names_what_recorded_it_and_is_read_only_at_its_hash(tmp_path, monkeypatch):
