@@ -3230,10 +3230,11 @@ GLASS_READINGS = frozenset({"path_take_note"})
 # (_natural_language_to_command), which writes them at once for a caller outside the router, is such a write for
 # any entry that reaches it named through self, through the class (ConversationRouter.NAME, type(self).NAME,
 # cls.NAME inside a classmethod, the name of a subclass written at the top of the router's module, or a name
-# that an assignment of that one name alone binds to the class at the top of that module) or through a local
-# name that an assignment of that one name alone binds to one of these. The reach follows these forms and no
-# other: a name bound another way (an unpacking, an annotated or chained assignment, a with or for target, a
-# comprehension's target, a walrus, a parameter's default) and a subclass written anywhere else are not followed.
+# that an assignment of that one name alone binds at the top of that module to the class, to such a subclass or
+# to another such name) or through a local name that an assignment of that one name alone binds to one of these.
+# The reach follows these forms and no other: a name bound another way (an unpacking, an annotated or chained
+# assignment, a with or for target, a comprehension's target, a walrus, a parameter's default) and a subclass
+# written anywhere else are not followed.
 WRITES_THE_HOLD_CANNOT_KEEP: frozenset = frozenset()
 _ROOTS = ("self", "conv", "turn")
 _HOLDING = ("_trail_step", "_decision")         # the writers that hold while a question is asked as a reading
@@ -3298,12 +3299,14 @@ def _writers_reached(entry: str, source: "str | None" = None, asked: "set | None
     """By the syntax tree: every write the router's method `entry` can reach through its own methods (each
     self.NAME it calls or hands on by name, and the same named through the class: ConversationRouter.NAME,
     type(self).NAME, cls.NAME inside a classmethod, the name of a subclass written at the top of the module and a
-    name that an assignment of that one name alone binds to the class there, and through a local name that such
-    an assignment binds to self or to the class; a name that the body of such a subclass binds (by a def, an
-    async def, an assignment or an annotated assignment), or that a class of the module it names before the
-    router binds, is counted as a write where it is followed; a property read is not followed), through the
-    functions of the router's module (called or handed on by name; written NAME() in a writer's line) and through
-    each question it hands to _asked_as_a_reading:
+    name that an assignment of that one name alone binds there to the class, to such a subclass or to another such
+    name, and through a local name that such an assignment binds to self or to the class; a name that the body of
+    such a subclass binds in the class (by a def, an async def, a class statement, an import, a target of any
+    statement, a walrus or a capture of a match, at the top of the body or inside a compound statement), or that
+    a class of the module it names before the router binds (that class's own bases with it), is counted as a write
+    where it is followed; a property read is not followed), through the functions of the router's module (called
+    or handed on by name; written NAME() in a writer's line) and through each question it hands to
+    _asked_as_a_reading:
 
       a field of the router, of the conversation or of the turn stored or deleted, at any depth, and an item of
       such a field stored or deleted (a reading the later entries share reaches the turn through the walk, never
@@ -3344,12 +3347,35 @@ def _writers_reached(entry: str, source: "str | None" = None, asked: "set | None
     tops = {n.name: n for n in tree.body if isinstance(n, ast.ClassDef)}
 
     def answered(n: ast.ClassDef) -> set:
-        """Every name the body of a class binds by a def, an async def, an assignment or an annotated assignment,
-        and those of each class of the module that it names before the router."""
-        names = {f.name for f in n.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        for f in n.body:
-            if isinstance(f, (ast.Assign, ast.AnnAssign)):
-                names.update(t.id for t in ast.walk(f) if isinstance(t, ast.Name) and isinstance(t.ctx, ast.Store))
+        """Every name the body of a class binds in the class, at its top or inside a compound statement (an if, a
+        try, a with, a loop, a match): by a def, an async def, a class statement, an import, a target of any
+        statement, a walrus or a capture of a match; and those of each class of the module that it names before
+        the router. Not such a name: what a nested def, class, lambda or comprehension binds for itself (of the
+        first three, what they evaluate in the class is read: a decorator, a default, a base), a name the body
+        declares global, the name of an exception handler and an annotation with no value. A name the body binds
+        and deletes again is counted all the same."""
+        names, outside, met = set(), set(), list(n.body)
+        while met:
+            f = met.pop()
+            if isinstance(f, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)) \
+                    or (isinstance(f, ast.AnnAssign) and f.value is None):
+                continue
+            if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names.add(f.name)
+            elif isinstance(f, ast.alias):
+                names.add((f.asname or f.name).partition(".")[0])
+            elif isinstance(f, ast.Name) and isinstance(f.ctx, ast.Store):
+                names.add(f.id)
+            elif isinstance(f, (ast.MatchAs, ast.MatchStar)):
+                names.add(f.name)
+            elif isinstance(f, ast.MatchMapping):
+                names.add(f.rest)
+            elif isinstance(f, ast.Global):
+                outside.update(f.names)
+            own = f.body if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) else \
+                [f.body] if isinstance(f, ast.Lambda) else []
+            met.extend(child for child in ast.iter_child_nodes(f) if all(child is not held for held in own))
+        names -= outside | {None}
         for b in n.bases:
             if isinstance(b, ast.Name) and b.id in routers:
                 break
@@ -3936,11 +3962,13 @@ def test_the_reach_reads_a_local_name_bound_again_to_one_chain_as_that_chain():
 @pytest.mark.parametrize("lines, more", [
     (("return _Alias._helper(self, turn)",), "_Alias = ConversationRouter\n"),
     (("return _Narrowed._helper(self, turn)",), "_Alias = ConversationRouter\nclass _Narrowed(_Alias):\n    pass\n"),
+    (("return _Alias._helper(self, turn)",), "class _Narrowed(ConversationRouter):\n    pass\n_Alias = _Narrowed\n"),
+    (("return _Other._helper(self, turn)",), "_Alias = ConversationRouter\n_Other = _Alias\n"),
 ])
 def test_the_reach_reads_a_name_the_module_binds_to_the_class_as_the_router(lines, more):
-    """A name that an assignment of that one name alone binds to the class at the top of the router's module
-    stands for the router, and so does a subclass that names it as its base: a method called through either is
-    followed to the write behind it."""
+    """A name that an assignment of that one name alone binds at the top of the router's module to the class, to
+    a subclass written there or to another such name stands for the router, and so does a subclass that names it
+    as its base: a method called through any of them is followed to the write behind it."""
     assert _reach_of(*lines, helper=("self._memory.store('a', 'b')",), more=more) == [
         "_helper calls self._memory.store"]
 
@@ -3966,11 +3994,66 @@ def test_the_reach_counts_a_name_a_subclass_answers_by_any_binding_or_by_a_base_
     assert _reach_of("return self._helper(turn)", helper=behind, more=after) == ["_helper calls self._memory.store"]
 
 
+def _narrowed(body: str) -> str:
+    """A subclass of the router written at the top of its module, with `body` as its body."""
+    return "class _Narrowed(ConversationRouter):\n" + textwrap.indent(body, "    ") + "\n"
+
+
+@pytest.mark.parametrize("body", [
+    "class _helper:\n    pass",
+    "import os as _helper",
+    "import _helper.path",
+    "from os import path as _helper",
+    "for _helper in ():\n    pass",
+    "if turn:\n    def _helper(self, turn):\n        return None",
+    "try:\n    def _helper(self, turn):\n        return None\nexcept Exception:\n    pass",
+    "with open(os.devnull) as _helper:\n    pass",
+    "while False:\n    pass\nelse:\n    _helper = None",
+    "match turn:\n    case _helper:\n        pass",
+    "match turn:\n    case [*_helper]:\n        pass",
+    "match turn:\n    case {**_helper}:\n        pass",
+    "_helper, _other = None, None",
+    "_other = (_helper := None)",
+    "_helper += 1",
+    "def _other(self, turn=(_helper := None)):\n    return turn",
+    "_other = lambda self, turn=(_helper := None): turn",
+    "@(_helper := staticmethod)\ndef _other():\n    return None",
+])
+def test_the_reach_counts_a_name_a_subclass_binds_by_any_statement_at_any_depth_of_its_body(body):
+    """Read as the router, a subclass answers a followed name with whatever its body binds to it in the class, at
+    the top of the body or inside a compound statement (an if, a try, a with, a loop, a match): by a class
+    statement, an import (its other name, or the first name of a dotted one), a target of a loop, of a with, of
+    an unpacking or of an augmented assignment, a walrus, a capture of a match, and by what a def or a lambda
+    evaluates in the class (a default, a decorator). Such a name is counted as a write where it is followed."""
+    assert _reach_of("return self._helper(turn)", helper=("self._memory.store('a', 'b')",), more=_narrowed(body)) == [
+        "_helper calls self._memory.store", "_helper is defined again by _Narrowed"]
+
+
+@pytest.mark.parametrize("body", [
+    "_other = [_helper for _helper in ()]",
+    "_helper: object",
+    "def _other(self):\n    _helper = None",
+    "class _Other:\n    _helper = None",
+    "_other = lambda self: (_helper := None)",
+    "global _helper\n_helper = None",
+    "try:\n    pass\nexcept Exception as _helper:\n    pass",
+    "_other = _helper",
+])
+def test_the_reach_counts_no_name_that_a_subclass_does_not_bind_in_its_class(body):
+    """A subclass answers nothing with a name that its body does not bind in the class: a comprehension's target,
+    an annotation with no value, a name that a nested def, class or lambda binds for itself, a name declared
+    global (the module's), the name of an exception handler (unbound again where the handler ends) and a name that
+    is only read. None of them is counted as a write where the name is followed."""
+    assert _reach_of("return self._helper(turn)", helper=("self._memory.store('a', 'b')",), more=_narrowed(body)) == [
+        "_helper calls self._memory.store"]
+
+
 def test_the_reach_counts_an_augmented_assignment_to_a_local_name_bound_to_a_field():
     """An augmented assignment to a name may change in place what the name holds (a list is extended): through
-    a local name bound to a field it is the store of that field, as it is where the field is named; a name bound
-    to no field is no name of the reach's."""
+    a local name bound to a field it is the store of that field, as it is where the field is named, and through
+    one bound to the turn itself the store of the turn; a name bound to no field is no name of the reach's."""
     assert _reach_of("said = turn.clauses", "said += ['x']") == ["_claim_constructed stores turn.clauses"]
+    assert _reach_of("spoken = turn", "spoken += ['x']") == ["_claim_constructed stores turn"]
     assert _reach_of("turn.clauses += ['x']") == ["_claim_constructed stores turn.clauses"]
     assert _reach_of("count = len(turn.clauses)", "count += 1", "return count") == []
 
@@ -3985,6 +4068,9 @@ def test_a_name_bound_another_way_is_not_followed_to_the_router():
     assert _reach_of("for me in (self,):", "    return me._helper(turn)", helper=behind) == []
     assert _reach_of("return (me := self)._helper(turn)", helper=behind) == []
     assert _reach_of("return (lambda me=self: me._helper(turn))()", helper=behind) == []
+    # a chained assignment of the name at the top of the module
+    assert _reach_of("return _Alias._helper(self, turn)", helper=behind,
+                     more="_Alias = _Other = ConversationRouter\n") == []
     # a subclass of the router that is not written at the top of this module
     assert _reach_of("return elsewhere.Narrowed._helper(self, turn)", helper=behind) == []
     assert _reach_of("return Narrowed._helper(self, turn)", helper=behind) == []
