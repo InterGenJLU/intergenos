@@ -1,6 +1,6 @@
 name: bash
 version: '5.3'
-release: 2  # r2: runtime deps renamed to shipped namespace (F25 gate wave 2026-07-21)
+release: 3  # r3: a login shell started with -c reads the login profile, so the desktop session carries what /etc/profile.d adds (NON_INTERACTIVE_LOGIN_SHELLS); a shell started with no PATH searches the PATH every login session gets, never its working directory (DEFAULT_PATH_VALUE) # r2: runtime deps renamed to shipped namespace (F25 gate wave 2026-07-21)
 description: The GNU Bourne Again Shell
 license: GPL-3.0-or-later
 homepage: https://www.gnu.org/software/bash/
