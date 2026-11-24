@@ -7616,6 +7616,13 @@ class ConversationRouter(RouterInterface):
             return Claim("pro_verb_follow_up", why=("declined", _s, (
                 ("pattern", "_PRO_VERB_AFFIRMATIVE_RE"),
                 ("reason", "no previous ask to act on"))))
+        if not _reply_names_the_staged_object(turn.user_input, previous, "", None):
+            # "do it for htop" after "please update this system": the pro-verb
+            # opens a reply that names another object than the previous ask's,
+            # so the previous ask is not what it asks for.
+            return Claim("pro_verb_follow_up", why=("declined", _s, (
+                ("pattern", "_PRO_VERB_AFFIRMATIVE_RE"),
+                ("reason", "the reply names another object than the previous ask"))))
         # The tool the previous ask reaches is not known before the act: the
         # re-entered ladder's own routes choose it, and a dispatch there
         # passes every gate the claim names.
