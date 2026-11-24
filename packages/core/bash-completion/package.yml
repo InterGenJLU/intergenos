@@ -16,6 +16,8 @@ dependencies:
   runtime: []
 configure_flags:
 - --prefix=/usr
+- --sysconfdir=/etc
 
 verify_paths:
   - /usr/share/bash-completion
+  - /etc/profile.d/bash_completion.sh

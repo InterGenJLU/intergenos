@@ -7,7 +7,10 @@
 
 configure() {
     set -e
-    ./configure --prefix=/usr
+    # The loader goes to /etc/profile.d, which /etc/profile and /etc/bashrc
+    # read; with the default sysconfdir it lands under /usr/etc, which
+    # nothing reads, and no shell loads a completion.
+    ./configure --prefix=/usr --sysconfdir=/etc
 }
 
 build() {
