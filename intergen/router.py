@@ -1566,6 +1566,15 @@ def _reply_names_the_staged_object(text: str, command: str, tool: str,
 _REFUSES_THE_ACT_RE = re.compile(r"^\s*(?:don'?t|don’t|do\s+not|never)\b",
                                  re.IGNORECASE)
 
+# The words of a reply that accept the staged act itself: a pro-verb for it
+# ("do it", "run that", "try it") or a word that proceeds with it ("go ahead",
+# "proceed", "please do"). A reply made only of courtesy and filler ("thanks",
+# "thank you") or of a word for looking ("check it", "look", "verify it")
+# carries none of them and accepts nothing.
+_ACCEPTS_THE_ACT_RE = re.compile(
+    r"\b(?:go\s+ahead|go\s+for\s+it|proceed|please\s+do|do\s+(?:it|that|so)|"
+    r"run\s+(?:it|that)|try\s+(?:it|that))\b", re.IGNORECASE)
+
 
 def _command_as_request(cmd: str) -> str:
     """A shown command as the text the ladder acts on: a pkm command is its own
@@ -12602,7 +12611,13 @@ class ConversationRouter(RouterInterface):
             # offer is declined; nothing after the negation is routed, since a
             # routed "install it" would resolve to the very object refused.
             return ("declined", command)
-        if (MemoryManager.is_acceptance_restating_tail(user_input)
+        # The reader of the words after a yes holds courtesy and words for
+        # looking as well as acceptances, since the yes before them is the
+        # acceptance. Read on a whole reply it took "thanks", "check it" and
+        # "look" for one, so here the reply must also carry an acceptance word
+        # of its own; a reply with none lapses below and runs nothing.
+        if ((MemoryManager.is_acceptance_restating_tail(user_input)
+             and _ACCEPTS_THE_ACT_RE.search(user_input))
                 or _names_the_staged_action(user_input, command, _tool, _args)):
             return ("run", command, _tool, _held(_args), _fields(
                 command=command, user_msg=user_input, dispatched=True,
