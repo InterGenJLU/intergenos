@@ -5529,7 +5529,7 @@ LADDER_ACTS = (
     "search_offer_run", "bare_reply", "capability_answer", "forget_declined",
     "state_cache_answer", "identity_answer", "current_data_offer_made",
     "explicit_search_run", "action_offer_run", "action_offer_declined",
-    "referent_gap_resolved", "pro_verb_resolved", "direct_answer_attempt",
+    "action_offer_ask_once", "referent_gap_resolved", "pro_verb_resolved", "direct_answer_attempt",
     "typed_command_re_entry", "follow_up_re_entry", "follow_up_question",
     "ip_answer", "memory_operation", "how_to_answer", "model_explanation",
     "assistant_template_answer", "clause_re_entry", "keyword_route",
@@ -7367,6 +7367,11 @@ class ConversationRouter(RouterInterface):
         if reading[0] == "declined":
             return Claim("pending_action_offer", "firm", answerer="code",
                          act=("action_offer_declined", _s, reading[1]))
+        if reading[0] == "ask":
+            # "No, go ahead": a refusal and an acceptance at once. The code asks
+            # once and the offer stays staged; nothing below sees the tail.
+            return Claim("pending_action_offer", "firm", answerer="code",
+                         act=("action_offer_ask_once", _s, reading[1]))
         if reading[0] == "lapsed":
             # The follow-up resolver, later this turn, may name exactly this
             # command ("run that install"): what lapsed is kept until the turn
@@ -7421,6 +7426,15 @@ class ConversationRouter(RouterInterface):
         cleared and the declined line answered, with the entry's records."""
         _kind, since, command = claim.act
         result = self._decline_action_offer(command, turn.user_input, turn.t0)
+        self._stage("pending_action_offer", "matched", since, result)
+        return result
+
+    def _act_action_offer_ask_once(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
+        """The pending_action_offer entry's act on a reply that refuses and
+        accepts the staged action at once ("no, go ahead"): nothing runs, the
+        offer stays staged and the person is asked once, yes or no."""
+        _kind, since, command = claim.act
+        result = self._ask_action_offer_once(command, turn.user_input, turn.t0)
         self._stage("pending_action_offer", "matched", since, result)
         return result
 
@@ -12542,6 +12556,9 @@ class ConversationRouter(RouterInterface):
               action as it was staged (its structured arguments held as pairs,
               or None) and the detail of its offer_consume record;
           ("declined", command)                       a bare no;
+          ("ask", command)                            a no whose tail accepts
+              the staged action ("no, go ahead"): nothing runs, the offer
+              stays staged and the person is asked once, yes or no;
           ("tail", kept, tail, event, record, reminder)
               a yes or a no with something more after it: the tail to route on
               its own, whether the offer stays armed (a prefixed yes) with the
@@ -12568,6 +12585,8 @@ class ConversationRouter(RouterInterface):
         #                          reminder (decision 1)
         #   LIVE × bare-no      -> decline + clear
         #   LIVE × prefixed-no  -> clear (no run); route the tail
+        #   LIVE × prefixed-no, a tail that accepts the staged action ("no, go
+        #                          ahead") -> no run; KEEP the offer; ask once
         #   LIVE × neither      -> lapse + clear; route the input
         # is_bare_* is a strict subset of the prefix matcher, so bare is tested
         # FIRST: only an utterance that is ENTIRELY yes/no (± politeness) or a
@@ -12625,9 +12644,19 @@ class ConversationRouter(RouterInterface):
         if MemoryManager.is_bare_negative(user_input):
             return ("declined", command)
         if MemoryManager.is_negative(user_input):
+            tail = MemoryManager.strip_negative_prefix(user_input)
+            # "No, go ahead" / "no, install it": a refusal and an acceptance of
+            # the staged action in one reply. Split, the tail reached the
+            # pro-verb entry, which resolved the earlier ask and ran the very
+            # action the reply had just refused. Neither half is taken: the
+            # offer stays staged and the person is asked once, yes or no. A
+            # tail that names another object is no acceptance of this one.
+            if tail and _reply_names_the_staged_object(tail, command, _tool, _args) \
+                    and (_ACCEPTS_THE_ACT_RE.search(tail)
+                         or _names_the_staged_action(tail, command, _tool, _args)):
+                return ("ask", command)
             # Prefixed "No, <tail>": clear the offer (nothing runs), route the tail.
-            return ("tail", False,
-                    MemoryManager.strip_negative_prefix(user_input) or user_input,
+            return ("tail", False, tail or user_input,
                     "offer_decline", _fields(command=command, user_msg=user_input,
                                              prefixed=True), None)
         # Neither yes nor no — the offer lapses; route this input on its own merits.
@@ -12661,6 +12690,21 @@ class ConversationRouter(RouterInterface):
         self._record(result, t0, "explain_offer_declined")
         return result
 
+    def _ask_action_offer_once(self, command: str, user_input: str, t0: float
+                               ) -> RouteResult:
+        """A no and an acceptance of the staged action in one reply: the offer
+        is kept, its record written and the person asked once, yes or no."""
+        glass.emit("decision", "offer_reoffer", detail={
+            "command": command, "user_msg": user_input, "dispatched": False,
+            "asked_once": True})
+        result = RouteResult(
+            text=(f"I heard both a no and a go-ahead in that, so I haven't run "
+                  f"anything. Should I run `{command}`? Please answer yes or no."),
+            source="explain_offer_ask_once", handled=True,
+            answer_linkage=AnswerLinkage(kind="code", renderer="offer_ask_once"))
+        self._record(result, t0, "explain_offer_ask_once")
+        return result
+
     def _resolve_pending_action_offer(self, user_input: str, t0: float
                                       ) -> "RouteResult | None":
         """Resolve an outstanding explain-first action offer on a yes/no reply
@@ -12680,6 +12724,8 @@ class ConversationRouter(RouterInterface):
             return self._run_accepted_action_offer(command, tool, arguments, record, t0)
         if reading[0] == "declined":
             return self._decline_action_offer(reading[1], user_input, t0)
+        if reading[0] == "ask":
+            return self._ask_action_offer_once(reading[1], user_input, t0)
         if reading[0] == "lapsed":
             glass.emit("decision", "offer_lapse", detail={
                 "command": reading[1], "user_msg": user_input})
