@@ -23,8 +23,9 @@ configure_flags:
 - --with-installed-readline
 - --prefix=/usr
 - --host=${IGOS_TARGET}
-# A login shell started with -c reads the login profile (see build.sh).
-- CPPFLAGS=-DNON_INTERACTIVE_LOGIN_SHELLS
+# A login shell started with -c reads the login profile, and a shell started
+# with no PATH gets the session's PATH, not its working directory (see build.sh).
+- CPPFLAGS=-DNON_INTERACTIVE_LOGIN_SHELLS -DDEFAULT_PATH_VALUE='"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"'
 patches: []
 verify_paths:
   - /usr/bin/bash

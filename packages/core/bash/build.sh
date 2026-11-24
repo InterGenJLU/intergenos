@@ -9,13 +9,17 @@
 # (argv[0] beginning with '-') reads /etc/profile and the login profile, as
 # one started with --login does. The desktop session relaunches itself that
 # way, so what /etc/profile.d adds reaches the apps started from it.
+# DEFAULT_PATH_VALUE (config-top.h): the PATH a shell sets when its
+# environment has none. Upstream's ends in '.', so such a shell would run a
+# program from its working directory by name; this is the PATH
+# /etc/environment gives every login session (intergenos-default-settings).
 configure() {
     set -e
     ./configure --prefix=/usr             \
         --without-bash-malloc             \
         --with-installed-readline         \
         --docdir=/usr/share/doc/bash-5.3  \
-        CPPFLAGS=-DNON_INTERACTIVE_LOGIN_SHELLS
+        CPPFLAGS="-DNON_INTERACTIVE_LOGIN_SHELLS -DDEFAULT_PATH_VALUE='\"/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\"'"
 }
 
 build() {
