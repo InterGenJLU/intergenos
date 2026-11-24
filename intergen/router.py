@@ -1566,20 +1566,127 @@ def _reply_words(text: str) -> "list[str]":
     return [w.rstrip(".-") for w in words if w.rstrip(".-")]
 
 
+# The kinds of thing a reply names before the name itself ("install the
+# package make", "run the command yes"): the word after one is the name.
+_REPLY_KIND_NOUNS = frozenset({
+    "package", "packages", "command", "commands", "program", "programs",
+    "app", "apps", "application", "applications", "service", "services",
+    "unit", "units", "tool", "tools",
+})
+# The words that point back at what was said or at the person ("install it",
+# "do it for me"): in a name's position they name nothing.
+_REPLY_REFERRING_WORDS = frozenset({
+    "it", "this", "that", "these", "those", "them", "one", "ones", "so",
+    "same", "me", "us", "you", "him", "her", "myself", "yourself",
+    "ourselves",
+})
+_REPLY_DETERMINERS = frozenset({
+    "the", "a", "an", "my", "your", "our", "his", "her", "their", "this",
+    "that", "these", "those", "some", "any",
+})
+# The words that follow a name's position without being a name: courtesy,
+# time and the joining words ("install the package now", "do it for me
+# please"). The real names inside the non-object set (as, at, file, go,
+# install, just, make, more, script, users, yes) are not among them.
+_REPLY_NOT_A_NAME = _REPLY_REFERRING_WORDS | _REPLY_DETERMINERS | frozenset({
+    "now", "please", "pls", "again", "already", "then", "too", "also",
+    "anyway", "instead", "first", "later", "today", "tonight", "tomorrow",
+    "asap", "right", "for", "to", "on", "in", "with", "from", "of", "by",
+    "and", "or", "but", "if", "when", "here", "there", "thanks", "thank",
+    "ok", "okay",
+})
+# Fixed phrases whose first word would otherwise sit in a name's position:
+# "install the package as well", "do it for me right now".
+_REPLY_FIXED_PHRASE_RE = re.compile(
+    r"\b(?:as\s+well|at\s+once|at\s+all|just\s+now|just\s+in\s+case|"
+    r"right\s+now|right\s+away)\b")
+_REPLY_TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9.+@_-]*|[:,]")
+# A pro-verb with a preposition after it: "do it for make", "go ahead with
+# make", "run it on make".
+_PRO_VERB_PREPOSITION_RE = re.compile(
+    r"\b(?:do\s+(?:it|that|so)|go\s+ahead|run\s+(?:it|that)|"
+    r"try\s+(?:it|that))\s+(?:for|with|on)\s+(?P<rest>.*)$")
+
+
+def _reply_position_names(text: str) -> "set[str]":
+    """The words a reply holds in a NAME's position, whatever word set holds
+    them: after a kind noun ("install the package make", "run the command
+    yes"), after an apposition ("install this instead: make", "install that
+    package, make") and right after a pro-verb's preposition ("do it for
+    make", "go ahead with install"). Courtesy, time and referring words
+    there name nothing ("install the package now", "do it for me"), and
+    after a determiner neither does a kind of thing or the act's own noun
+    ("do it on my machine", "go ahead with the install")."""
+    lowered = _REPLY_FIXED_PHRASE_RE.sub(
+        " ", (text or "").lower().replace("'", "").replace("’", ""))
+    toks = [t.rstrip(".-") for t in _REPLY_TOKEN_RE.findall(lowered)]
+    toks = [t for t in toks if t]
+    names: "set[str]" = set()
+    for i, tok in enumerate(toks[:-1]):
+        nxt = toks[i + 1]
+        if nxt in (":", ",") or nxt in _REPLY_NOT_A_NAME:
+            continue
+        prev = toks[i - 1] if i else ""
+        if tok in _REPLY_KIND_NOUNS and (prev in _REPLY_DETERMINERS
+                                         or prev in _ACTION_VERB_BASE):
+            names.add(nxt)
+        elif tok == ":" or (tok == "," and prev in _REPLY_KIND_NOUNS):
+            names.add(nxt)
+    m = _PRO_VERB_PREPOSITION_RE.search(" ".join(toks))
+    if m:
+        rest = [t for t in m.group("rest").split() if t not in (":", ",")]
+        if rest and rest[0] not in _REPLY_NOT_A_NAME:
+            names.add(rest[0])
+        else:
+            after = [t for t in rest if t not in _REPLY_DETERMINERS]
+            if (rest and rest[0] in _REPLY_DETERMINERS and after
+                    and after[0] not in _REPLY_NOT_A_NAME
+                    and after[0] not in _GENERIC_ACTION_OBJECTS
+                    and after[0] not in _ACTION_NOUN_VERB):
+                names.add(after[0])
+    return names
+
+
+def _staged_object_words(command: str, args: "dict | None") -> "set[str]":
+    """The words of the staged OBJECT alone: the structured arguments' object
+    (the package, the command, the unit, the name, the path), none for an
+    action staged without one (the whole-system update), else the shell
+    line's words without its options ("--yes" in "pkm install --yes steam"
+    is no object the person could name)."""
+    if isinstance(args, dict):
+        values = [str(args.get(key) or "")
+                  for key in ("package", "command", "unit", "name", "path")]
+        if any(values):
+            return {w for v in values for w in _reply_words(v)}
+        if args.get("action"):
+            return set()
+    line = " ".join(t for t in (command or "").split() if not t.startswith("-"))
+    return set(_reply_words(line))
+
+
 def _reply_names_the_staged_object(text: str, command: str, tool: str,
                                    args: "dict | None") -> bool:
     """True when the reply names no concrete object ("install it", "run that
     install", "do it") or names only the staged one ("install steam" over a
     staged steam install); False when it names any other ("install the
     package htop", "run the command ls" over a staged steam install). The
-    staged object is read from the staged action's arguments and command."""
-    named = {w for w in _reply_words(text) if w not in _REPLY_NON_OBJECT_WORDS}
-    if not named:
-        return True
+    staged object is read from the staged action's arguments and command.
+    A word in a name's position is a name whatever word set holds it ("remove
+    the package make" over a staged steam removal names make), and it names
+    the staged object only as the object itself, never as its verb ("do it
+    for install" over a staged steam install names another package)."""
     staged = set(_reply_words(command))
     if isinstance(args, dict):
         for key in ("package", "command", "unit", "name", "path"):
             staged.update(_reply_words(str(args.get(key) or "")))
+    by_position = _reply_position_names(text)
+    objects = _staged_object_words(command, args)
+    if any(w not in objects or w in _ACTION_VERB_BASE or w in ("sudo", "pkm")
+           for w in by_position):
+        return False
+    named = {w for w in _reply_words(text) if w not in _REPLY_NON_OBJECT_WORDS}
+    if not named:
+        return True
     return named <= staged
 
 
