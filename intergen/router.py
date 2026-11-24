@@ -1788,6 +1788,60 @@ def _is_the_staged_act_with_words_unread(text: str, command: str, tool: str,
             and not _reply_names_the_staged_object(text, command, tool, args))
 
 
+# The words that close a request without being part of its object ("run
+# htop instead", "search for it tomorrow"), and the words that are never the
+# object a person named ("run it", "install the other one").
+_TRAILING_NOT_THE_OBJECT = frozenset({
+    "instead", "please", "pls", "now", "again", "already", "too", "also",
+    "tomorrow", "later", "today", "tonight", "asap", "then", "anyway",
+    "thanks",
+})
+_NEVER_A_NAMED_OBJECT = _REPLY_REFERRING_WORDS | frozenset({
+    "other", "another", "the", "a", "an", "something", "anything", "stuff",
+    "thing", "things", "whatever",
+})
+# The argument that holds the object each keyword action acts on.
+_OBJECT_ARGUMENT = {"run_command": "command", "manage_packages": "package",
+                    "open_application": "name", "manage_services": "unit",
+                    "web_search": "query"}
+
+
+def _the_object_the_person_named(tool: str, arguments: dict) -> "dict | None":
+    """The keyword route's arguments with the object as the person named it,
+    or None when the object it read is no name at all. Closing words that are
+    not the object are dropped from it ("htop instead" is htop; for a command
+    only when every word after the program is one of them, so a command line
+    keeps its own words); an object that is then empty, or opens with a
+    referring or function word ("it", "other one"), names nothing. A search's
+    free text names nothing only when every word of it is such a word."""
+    if not isinstance(arguments, dict):
+        return arguments
+    out = dict(arguments)
+    keys = [k for k in (_OBJECT_ARGUMENT.get(tool), "query") if k and k in out]
+    for key in keys:
+        value = str(out.get(key) or "")
+        words = value.split()
+        if not words:
+            continue
+        lowered = [w.lower().strip(".,!?") for w in words]
+        if tool == "run_command" and len(words) > 1:
+            if all(w in _TRAILING_NOT_THE_OBJECT for w in lowered[1:]):
+                words, lowered = words[:1], lowered[:1]
+        else:
+            while lowered and lowered[-1] in _TRAILING_NOT_THE_OBJECT:
+                words, lowered = words[:-1], lowered[:-1]
+        if not lowered:
+            return None
+        if tool == "web_search":
+            if all(w in _NEVER_A_NAMED_OBJECT or w in _TRAILING_NOT_THE_OBJECT
+                   for w in lowered):
+                return None
+        elif lowered[0] in _NEVER_A_NAMED_OBJECT:
+            return None
+        out[key] = " ".join(words)
+    return out
+
+
 def _command_as_request(cmd: str) -> str:
     """A shown command as the text the ladder acts on: a pkm command is its own
     carrier ("pkm install steam"); anything else is "run <command>"."""
@@ -18407,6 +18461,23 @@ class ConversationRouter(RouterInterface):
         arguments = self._extract_arguments(tool_name, user_input)
         if arguments is None:
             return None, None
+        named = _the_object_the_person_named(tool_name, arguments)
+        if named is None:
+            # "please run it already", "install the other one", "search for
+            # it": the object the route read is a referring or function word,
+            # so the person named nothing for it to act on. Nothing runs that
+            # the person did not name; the turn goes on.
+            self._last_dispatch_decline_reason = "no_object_named"
+            self._trail_note("dispatch", "rejected", tool=tool_name,
+                             reason="no_object_named")
+            glass.emit("decision", "dispatch_declined", detail={
+                "tool": tool_name,
+                "reason": "no_object_named",
+                "path": "code_owned_intent",
+                "sub_query": user_input,
+            })
+            return None, None
+        arguments = named
         # A typed command leaves only as typed (the note above _turn_typed_text).
         refused = self._not_as_typed(tool_name, arguments)
         if refused is not None:
