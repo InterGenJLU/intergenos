@@ -154,6 +154,16 @@ PUBLIC_REPO="${INTERGENOS_PUBLIC_REPO:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 # and keeps the literal to a single line.
 PRIVATE_REPO_DIRNAME="intergenos-private"
 
+# The private repository's own URL, as its clones' origin names it, built from
+# the name stated once above: the anchor step's push allow list, of one. Every
+# push URL of the private branch's remote must name this repository in the one
+# spelling url_key gives below (scheme, user, port, a trailing slash and .git
+# dropped, case folded, ssh.github.com read as github.com), or the step refuses
+# before it writes. The private repository's pre-push hook applies the same
+# rule, but a clone whose hooks are not active has no such hook, so this check
+# stands alone.
+PRIVATE_REPO_URL="git@github.com:InterGenJLU/${PRIVATE_REPO_DIRNAME}.git"
+
 # Private-repo discovery chain (first match wins):
 #   1. $INTERGENOS_PRIVATE_REPO env var (explicit override)
 #   2. $HOME/intergenos-private (common layout — home-dir sibling)
@@ -248,11 +258,15 @@ PRIV_MERGE=$(git -C "$PRIVATE_REPO" config --get "branch.$PRIV_BRANCH.merge") \
 # A push goes to EVERY push URL of the remote, so every one is checked. One is
 # refused when, in one spelling, it names the public repository on any host
 # (an ssh host alias or a mirror included), or equals the public repository
-# itself or any URL of the public repository's own remotes. The private
-# repository's own pre-push hook refuses every target that is not the private
-# repository; this check keeps the anchor step itself from naming the public one.
+# itself or any URL of the public repository's own remotes; those refusals say
+# so by name. Every other one that is not the private repository's own URL
+# (PRIVATE_REPO_URL above) is refused as well: a local path, a mirror, another
+# repository of the same owner. The private repository's own pre-push hook
+# applies the same rule where its hooks are active; this check does not rely
+# on it.
 PRIV_URLS=$(git -C "$PRIVATE_REPO" remote get-url --push --all "$PRIV_REMOTE") \
     || refuse "private remote" "remote $PRIV_REMOTE of $PRIVATE_REPO has no push URL"
+PRIV_URL_KEY=$(url_key "$PRIVATE_REPO_URL")
 PUB_KEYS="$(url_key "$PUBLIC_REPO")"$'\n'"$(url_key "$PUB_GIT")"$'\n'
 _pub_remotes=$(git -C "$PUBLIC_REPO" remote) \
     || refuse "push target" "git cannot list the remotes of $PUBLIC_REPO"
@@ -274,6 +288,8 @@ while IFS= read -r _url; do
         *$'\n'"$_key"$'\n'*)
             refuse "push target" "the private remote $PRIV_REMOTE pushes to $_url, a URL of the public repository" ;;
     esac
+    [ "$_key" = "$PRIV_URL_KEY" ] \
+        || refuse "push target" "the private remote $PRIV_REMOTE pushes to $_url, which is not the private repository ($PRIVATE_REPO_URL)"
 done <<< "$PRIV_URLS"
 PRIV_HEAD_BEFORE=$(git -C "$PRIVATE_REPO" rev-parse HEAD)
 PUB_HEAD_BEFORE=$(git -C "$PUBLIC_REPO" rev-parse HEAD)
