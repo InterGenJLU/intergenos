@@ -1,20 +1,26 @@
 # Begin /etc/profile
 
-for i in $(locale); do
-  unset ${i%=*}
-done
-
-if [[ "$TERM" = linux ]]; then
-  export LANG=C.UTF-8
-else
-  source /etc/locale.conf
-
+# The locale. A shell keeps the locale its launcher passed in LANG: a desktop
+# login passes the person's language there. A shell started without LANG
+# takes the system's from /etc/locale.conf. On the Linux console a shell
+# takes C.UTF-8, which the console font can draw.
+if [[ "$TERM" = linux || -z "${LANG:-}" ]]; then
   for i in $(locale); do
-    key=${i%=*}
-    if [[ -v $key ]]; then
-      export $key
-    fi
+    unset ${i%=*}
   done
+
+  if [[ "$TERM" = linux ]]; then
+    export LANG=C.UTF-8
+  else
+    source /etc/locale.conf
+
+    for i in $(locale); do
+      key=${i%=*}
+      if [[ -v $key ]]; then
+        export $key
+      fi
+    done
+  fi
 fi
 
 # Source profile.d drop-ins
