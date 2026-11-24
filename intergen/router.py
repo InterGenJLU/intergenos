@@ -13253,10 +13253,17 @@ class ConversationRouter(RouterInterface):
         the slot and changes nothing."""
         if self._conv.pending_ipv6_offer is None:
             return None
+        # The action offer's own yes-table: a yes is the acceptance only when
+        # nothing but its restatement follows it, and a no is the refusal on
+        # the same terms. A reply that carries another ask ("yes, what time is
+        # it") is no answer to the offer: it lapses, and the reply routes on
+        # its own (the probes once ran and the ask was dropped).
         if MemoryManager.is_affirmative(user_input):
-            return True
+            tail = MemoryManager.strip_affirmative_prefix(user_input)
+            return True if MemoryManager.is_acceptance_restating_tail(tail) else None
         if MemoryManager.is_negative(user_input):
-            return False
+            tail = MemoryManager.strip_negative_prefix(user_input)
+            return False if MemoryManager.is_acceptance_restating_tail(tail) else None
         return None
 
     def _answer_pending_ipv6_offer(self, accepted: bool, t0: float) -> RouteResult:
