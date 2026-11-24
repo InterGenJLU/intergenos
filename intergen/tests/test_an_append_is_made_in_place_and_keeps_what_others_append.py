@@ -13,8 +13,9 @@ meanwhile is lost, and the earlier content is never written.
 These cells hold that, by run:
 
 * another program appending numbered lines (open, append, close) all through a
-  large append loses none of them, and the words added are whole, in order,
-  after the earlier content;
+  large append, from the moment its check is made and its own descriptor is
+  open, loses none of them, and the words added are whole, in order, after
+  the earlier content;
 * a stop at half (the manager's SIGTERM to the person-side writer) leaves the
   earlier content whole with a part of the words added, whole lines of it, and
   the answer says how many bytes were added; a kill leaves the same and
@@ -25,10 +26,21 @@ These cells hold that, by run:
   names), something mounted on it, a set-ID bit, and another program holding
   it open for writing at its own place (its next write would land over the
   addition), with the next step;
+* where not every process's descriptors can be read under /proc, as inside
+  the person's own tool service, a program holding the file open for writing
+  is refused all the same, by the kernel's read lease asked before the
+  append's own descriptor exists: at its own place, or appending, which the
+  append cannot then tell apart; where the kernel is not asked (a filesystem
+  without leases) the append is declined in words that say what could not
+  be checked; and a file replaced between
+  that question and the append's own open is refused. In process these are
+  not the product's path: the person-side service's own cells are fired
+  through the real launch outside this suite, which starts no service;
 * everywhere else it appends in place and keeps what the person had: another
   account's file this account may write, a file of another group, user
-  attributes, an access list, a file another program reads or appends to, a
-  file in a folder this account cannot add to.
+  attributes, an access list, a file another program reads, a file another
+  program appends to where every process is seen (the privileged runner's
+  view, given in process), a file in a folder this account cannot add to.
 
 Hermetic: every file lives in a throwaway directory, and in process the signed
 never-list is pinned absent, as the other write_file cells pin it.
@@ -37,6 +49,8 @@ never-list is pinned absent, as the other write_file cells pin it.
 from __future__ import annotations
 
 import contextlib
+import errno
+import fcntl
 import json
 import os
 import re
@@ -57,6 +71,38 @@ from intergen.tools import write_file as write_file_tool
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EARLIER = "EARLIER CONTENT\n" * 4
 ADDED = "ADDED LINE\n"
+
+_REAL_STAT = os.stat
+_REAL_FCNTL = fcntl.fcntl
+
+
+def _blind_to_other_processes():
+    """In process, /proc's answer inside the person's own tool service: another
+    process's open descriptors cannot be looked at (EACCES)."""
+    def stat_refusing_other_descriptors(path, *args, **kwargs):
+        if isinstance(path, str) and re.fullmatch(r"/proc/\d+/fd/\d+", path):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
+        return _REAL_STAT(path, *args, **kwargs)
+    return mock.patch("os.stat", stat_refusing_other_descriptors)
+
+
+def _no_lease_taken(code: int = errno.EINVAL):
+    """The kernel's answer on a filesystem that takes no lease (EINVAL)."""
+    def fcntl_refusing_leases(fd, cmd, *args):
+        if cmd == fcntl.F_SETLEASE and args and args[0] != fcntl.F_UNLCK:
+            raise OSError(code, os.strerror(code))
+        return _REAL_FCNTL(fd, cmd, *args)
+    return mock.patch("fcntl.fcntl", fcntl_refusing_leases)
+
+
+def _not_every_process_is_seen(case: unittest.TestCase) -> None:
+    """Skip unless this account cannot read some process's descriptors (pid 1's
+    is another account's), as a person's account cannot."""
+    try:
+        os.listdir("/proc/1/fd")
+    except PermissionError:
+        return
+    case.skipTest("this account reads every process's descriptors")
 
 
 def _beside(directory: Path) -> list[str]:
@@ -118,7 +164,9 @@ class _InProcess(unittest.TestCase):
 class AnotherProgramsLinesAreKept(_InProcess):
     """Another program appends numbered lines by open, append, close all
     through a large append, as a shell's >> or a logger that opens per line
-    does."""
+    does, from the moment the append's check is made and its own descriptor
+    is open: a program holding the file open for writing when the check is
+    made is refused unless every process is seen."""
 
     # Lines of 1000 bytes, which do not divide the most bytes one write of an
     # append takes (1 MiB), so a piece that ended anywhere but at a line end
@@ -130,6 +178,7 @@ class AnotherProgramsLinesAreKept(_InProcess):
     RACER = (
         "import os, sys, time\n"
         "path, stop, least = sys.argv[1], sys.argv[2], int(sys.argv[3])\n"
+        "sys.stdin.readline()\n"
         "i = 0\n"
         "while i < least or not os.path.exists(stop):\n"
         "    with open(path, 'ab') as f:\n"
@@ -149,11 +198,19 @@ class AnotherProgramsLinesAreKept(_InProcess):
         racer = subprocess.Popen(
             [sys.executable, "-I", "-c", self.RACER, str(target), str(stop),
              str(self.LEAST_RACING_LINES)],
-            stdout=subprocess.PIPE, text=True)
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         self.addCleanup(racer.wait)
         self.addCleanup(lambda: racer.poll() is None and racer.kill())
-        self.assertEqual(racer.stdout.readline().strip(), "racing")
-        result = self._append(target, added)
+        appended_in_place = write_file_tool._appended_in_place
+
+        def racing_from_here(*args, **kwargs):
+            racer.stdin.write("go\n")
+            racer.stdin.flush()
+            self.assertEqual(racer.stdout.readline().strip(), "racing")
+            return appended_in_place(*args, **kwargs)
+        with mock.patch.object(write_file_tool, "_appended_in_place", racing_from_here):
+            result = self._append(target, added)
+        racer.stdin.close()
         stop.touch()
         racer_lines = int(racer.stdout.readline().strip())
         self.assertEqual(racer.wait(timeout=60), 0)
@@ -299,6 +356,80 @@ class AnAppendThatWouldReachMoreThanItsFileIsRefusedBeforeAnyWrite(_InProcess):
         self.assertTrue(result.content.endswith(
             "nothing was written. Close it there and ask again."), result.content)
 
+    def _held_for_writing(self, target: Path, flags: int) -> subprocess.Popen:
+        holder = subprocess.Popen(
+            [sys.executable, "-I", "-c",
+             "import os, sys; fd = os.open(sys.argv[1], int(sys.argv[2])); "
+             "print('open', flush=True); sys.stdin.readline(); "
+             "os.write(fd, b'ITS OWN LINE\\n')", str(target), str(flags)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.wait)
+        self.addCleanup(lambda: holder.poll() is None and holder.kill())
+        self.assertEqual(holder.stdout.readline().strip(), "open")
+        return holder
+
+    def _its_own_line_after(self, holder: subprocess.Popen) -> None:
+        holder.stdin.write("write\n")
+        holder.stdin.close()
+        self.assertEqual(holder.wait(timeout=30), 0)
+
+    def test_a_program_writing_it_at_its_own_place_is_refused_where_its_descriptors_cannot_be_read(self):
+        # In process, not the product's path: /proc's refusal inside the
+        # person's own tool service is simulated; the kernel's lease is real.
+        target = self._file("notes.txt")
+        holder = self._held_for_writing(target, os.O_WRONLY)
+        with _blind_to_other_processes():
+            result = self._refused(
+                target, "is open for writing in another program",
+                "cannot tell whether that program writes at its own place",
+                "could write over what an append adds")
+        self.assertTrue(result.refusal.endswith(
+            "nothing was written. Close it there and ask again"), result.refusal)
+        self._its_own_line_after(holder)
+
+    def test_a_file_another_program_appends_to_is_refused_where_not_every_process_is_seen(self):
+        # A writer the kernel counts may be one /proc does not show, so an
+        # appending holder cannot be told from one at its own place.
+        _not_every_process_is_seen(self)
+        target = self._file("notes.txt")
+        holder = self._held_for_writing(target, os.O_WRONLY | os.O_APPEND)
+        self._refused(target, "is open for writing in another program",
+                      "cannot tell whether that program writes at its own place")
+        self._its_own_line_after(holder)
+        self.assertEqual(target.read_text(encoding="utf-8"), EARLIER + "ITS OWN LINE\n")
+
+    def test_a_file_the_kernel_takes_no_lease_on_is_declined_where_not_every_process_is_seen(self):
+        # In process, not the product's path: a filesystem without leases is
+        # simulated (EINVAL); none a default install writes to is one.
+        _not_every_process_is_seen(self)
+        target = self._file("notes.txt")
+        with _no_lease_taken():
+            result = self._refused(
+                target, "this tool could not check whether another program has",
+                "open for writing (the filesystem it is on does not answer that)")
+        self.assertTrue(result.refusal.endswith(
+            "nothing was written. You can make the change yourself once no "
+            "other program has it open"), result.refusal)
+
+    def test_a_file_replaced_between_the_check_and_the_append_is_refused(self):
+        target = self._file("notes.txt")
+        other = self._file("other.txt", "OTHER CONTENT\n")
+        asked_before_appending = write_file_tool._asked_before_appending
+
+        def replaced_after_the_check(path):
+            asked = asked_before_appending(path)
+            os.rename(other, target)
+            return asked
+        with mock.patch.object(write_file_tool, "_asked_before_appending",
+                               replaced_after_the_check):
+            result = self._append(target)
+        self.assertFalse(result.success, result.content)
+        self.assertEqual(result.outcome, "path_refused", result.content)
+        self.assertIn("was replaced while this write was being made", result.refusal)
+        self.assertIn("nothing was written", result.refusal)
+        self.assertEqual(target.read_text(encoding="utf-8"), "OTHER CONTENT\n",
+                         "the file now at the name must be left as it was")
+
     def test_a_file_something_is_mounted_on_is_refused(self):
         payload = (
             "import json, os, subprocess, sys\n"
@@ -398,7 +529,10 @@ class AnAppendInPlaceKeepsWhatThePersonHad(_InProcess):
         self.assertEqual(holder.stdout.readline().strip(), repr(EARLIER + ADDED),
                          "the program holding the file must read the words added")
 
-    def test_a_file_another_program_appends_to_is_appended_to(self):
+    def test_a_file_another_program_appends_to_is_appended_to_where_every_process_is_seen(self):
+        # The privileged runner's view of /proc, which reads every process's
+        # descriptors and their flags, is given in process: the holder seen
+        # appends, so it is no reason to refuse.
         target = self._file("notes.txt")
         holder = subprocess.Popen(
             [sys.executable, "-I", "-c",
@@ -409,7 +543,8 @@ class AnAppendInPlaceKeepsWhatThePersonHad(_InProcess):
         self.addCleanup(holder.wait)
         self.addCleanup(lambda: holder.poll() is None and holder.kill())
         self.assertEqual(holder.stdout.readline().strip(), "open")
-        self._appended_in_place(target)
+        with mock.patch.object(write_file_tool, "_holders", return_value=([], True)):
+            self._appended_in_place(target)
         holder.stdin.write("write\n")
         holder.stdin.close()
         self.assertEqual(holder.wait(timeout=30), 0)

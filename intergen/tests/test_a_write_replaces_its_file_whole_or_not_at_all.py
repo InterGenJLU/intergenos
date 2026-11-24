@@ -23,6 +23,14 @@ These cells hold that, by run:
   no new file, another account's file (that account's identity answered in
   process), and a file something is mounted on (in a user and mount namespace
   of the test's own);
+* a program holding the file open is refused where its descriptors cannot be
+  read under /proc, as inside the person's own tool service (that refusal
+  simulated in process): the kernel, asked by a write lease, still counts
+  it; where the kernel takes no lease the write is declined in words that
+  say what could not be checked, unless every process is seen; and the
+  signal a lease's break sends is ignored while a lease is held. In process
+  these are not the product's path: the person-side service's own cells are
+  fired through the real launch outside this suite, which starts no service;
 * what a rename does replace keeps what the person sees: a link's file is
   replaced and the link stays a link, the mode stays, a new file gets the mode
   it always got, an append keeps the earlier bytes exactly, and a new file's
@@ -42,8 +50,11 @@ never-list is pinned absent, as the other write_file cells pin it.
 from __future__ import annotations
 
 import contextlib
+import errno
+import fcntl
 import json
 import os
+import re
 import signal
 import stat
 import subprocess
@@ -59,6 +70,38 @@ from intergen.tools import write_file as write_file_tool
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EARLIER = "EARLIER CONTENT\n" * 4
+
+_REAL_STAT = os.stat
+_REAL_FCNTL = fcntl.fcntl
+
+
+def _blind_to_other_processes():
+    """In process, /proc's answer inside the person's own tool service: another
+    process's open descriptors cannot be looked at (EACCES)."""
+    def stat_refusing_other_descriptors(path, *args, **kwargs):
+        if isinstance(path, str) and re.fullmatch(r"/proc/\d+/fd/\d+", path):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), path)
+        return _REAL_STAT(path, *args, **kwargs)
+    return mock.patch("os.stat", stat_refusing_other_descriptors)
+
+
+def _no_lease_taken(code: int = errno.EINVAL):
+    """The kernel's answer on a filesystem that takes no lease (EINVAL)."""
+    def fcntl_refusing_leases(fd, cmd, *args):
+        if cmd == fcntl.F_SETLEASE and args and args[0] != fcntl.F_UNLCK:
+            raise OSError(code, os.strerror(code))
+        return _REAL_FCNTL(fd, cmd, *args)
+    return mock.patch("fcntl.fcntl", fcntl_refusing_leases)
+
+
+def _not_every_process_is_seen(case: unittest.TestCase) -> None:
+    """Skip unless this account cannot read some process's descriptors (pid 1's
+    is another account's), as a person's account cannot."""
+    try:
+        os.listdir("/proc/1/fd")
+    except PermissionError:
+        return
+    case.skipTest("this account reads every process's descriptors")
 
 
 def _beside(directory: Path) -> list[str]:
@@ -241,6 +284,76 @@ class TheCasesARenameCannotReplaceAreRefusedBeforeTheWrite(_InProcess):
             "nothing was written. Close it there and ask again"), result.refusal)
         self.assertTrue(result.content.endswith(
             "nothing was written. Close it there and ask again."), result.content)
+
+    def _held_open(self, target: Path, mode: str = "r") -> subprocess.Popen:
+        holder = subprocess.Popen(
+            [sys.executable, "-I", "-c",
+             "import sys, time; f = open(sys.argv[1], sys.argv[2]); "
+             "print('open', flush=True); time.sleep(60)", str(target), mode],
+            stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline().strip(), "open")
+        return holder
+
+    def test_a_program_holding_the_file_open_is_refused_where_its_descriptors_cannot_be_read(self):
+        # In process, not the product's path: /proc's refusal inside the
+        # person's own tool service is simulated; the kernel's lease is real.
+        for mode in ("r", "a"):
+            with self.subTest(held=mode):
+                target = self._file(f"notes-{mode}.txt")
+                self._held_open(target, mode)
+                with _blind_to_other_processes():
+                    result = self._refused(
+                        target, "is open in another program",
+                        "a replacement would not reach the file that program holds")
+                self.assertTrue(result.refusal.endswith(
+                    "nothing was written. Close it there and ask again"), result.refusal)
+
+    def test_a_file_the_kernel_takes_no_lease_on_is_declined_where_not_every_process_is_seen(self):
+        # In process, not the product's path: a filesystem without leases is
+        # simulated (EINVAL); none a default install writes to is one.
+        _not_every_process_is_seen(self)
+        target = self._file("notes.txt")
+        with _no_lease_taken():
+            result = self._refused(
+                target, "this tool could not check whether another program has",
+                "open (the filesystem it is on does not answer that)")
+        self.assertTrue(result.refusal.endswith(
+            "nothing was written. You can make the change yourself once no "
+            "other program has it open"), result.refusal)
+
+    def test_where_every_process_is_seen_a_file_no_program_holds_is_replaced_without_a_lease(self):
+        # The privileged runner's view of /proc, which reads every process's
+        # descriptors, is given in process.
+        target = self._file("notes.txt")
+        with _no_lease_taken(), mock.patch.object(
+                write_file_tool, "_holders", return_value=([], True)):
+            result = self._execute(target)
+        self.assertTrue(result.success, result.content)
+        self.assertEqual(target.read_text(encoding="utf-8"), "NEW CONTENT\n")
+
+    def test_the_signal_a_leases_break_sends_is_ignored_while_the_lease_is_held(self):
+        # Another program's open while a lease is held signals the holder
+        # (SIGIO), and that signal's default ends a process.
+        seen = []
+
+        def recording(fd, cmd, *args):
+            if cmd == fcntl.F_SETLEASE and args and args[0] != fcntl.F_UNLCK:
+                seen.append(signal.getsignal(signal.SIGIO))
+            return _REAL_FCNTL(fd, cmd, *args)
+        before = signal.getsignal(signal.SIGIO)
+        for append in (False, True):
+            with self.subTest(append=append):
+                seen.clear()
+                target = self._file(f"notes-{append}.txt")
+                with mock.patch("fcntl.fcntl", recording):
+                    result = self._execute(target, append=append)
+                self.assertTrue(result.success, result.content)
+                self.assertEqual(seen, [signal.SIG_IGN],
+                                 "one lease is asked, with SIGIO ignored")
+                self.assertIs(signal.getsignal(signal.SIGIO), before,
+                              "SIGIO's handling is set back after the lease")
 
     def test_a_folder_that_takes_no_new_file_is_refused(self):
         folder = self.root / "locked"

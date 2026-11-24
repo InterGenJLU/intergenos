@@ -7,6 +7,7 @@ from __future__ import annotations
 import ctypes
 import difflib
 import errno
+import fcntl
 import grp
 import json
 import locale
@@ -494,7 +495,11 @@ def refused_locations() -> tuple[str, ...]:
 # for the same file, another account's file, a group or extended attributes
 # the new file would not carry, a set-ID bit, something mounted on it, or a
 # file another program holds open) is refused before anything is written; no
-# case falls back to writing over the target in place.
+# case falls back to writing over the target in place. Whether another program
+# holds the file open is asked of the kernel by a lease (_asked_by_a_lease),
+# which counts the programs the person's own tool service cannot see under
+# /proc; a program that opens the file after that question, before the
+# rename, is not seen.
 
 #: The end of the name a write gives the file it makes beside its target: the
 #: target's own name, hidden, then a random part, then this.
@@ -583,6 +588,10 @@ class AppendEndedPartWay(Exception):
 
 #: The next step a refusal of a file another program holds open tells.
 _CLOSE_AND_ASK_AGAIN = "Close it there and ask again"
+
+#: The next step a write tells when it could not check whether another program
+#: has its file open: asking again would meet the same answer.
+_MAKE_IT_YOURSELF = "You can make the change yourself once no other program has it open"
 
 
 def _refused_words(words: str, next_step: str) -> str:
@@ -692,31 +701,112 @@ def _writes_at_its_own_place(pid: str, descriptor: str) -> bool:
     return True
 
 
+#: The kernel's answers to a lease asked of a file (_asked_by_a_lease): no
+#: other descriptor that the lease counts holds it; one does; or it was not
+#: asked, with the words for why.
+_NONE_OPEN = "none open"
+_OPEN = "open"
+_NOT_ASKED = "not asked"
+
+
+def _asked_by_a_lease(fd: int, kind: int) -> tuple[str, str]:
+    """Whether another descriptor holds the file open as `fd`, asked of the
+    kernel by taking a lease of `kind` on `fd` and releasing it at once
+    (fcntl F_SETLEASE). A read lease (F_RDLCK, on a read-only descriptor) is
+    refused while any descriptor has the file open for writing, this
+    process's own included; a write lease (F_WRLCK, on a write descriptor) is
+    refused while any descriptor but `fd` has it open at all. The kernel
+    counts the descriptors of every process, in every namespace, so the answer
+    holds where this process cannot read another's descriptors under /proc:
+    inside the person's own tool service, which the user manager runs in a
+    user namespace of its own, the person's other programs are not shown.
+
+    Returns (_NONE_OPEN, ""), (_OPEN, ""), or (_NOT_ASKED, why) where the
+    kernel takes no lease on this file: only its owner may ask (EACCES), or
+    its filesystem takes none (EINVAL). Another program's open while a lease
+    is held signals this process (SIGIO), and that signal's default ends it:
+    SIGIO is ignored for the lease's life, which only the main thread can
+    set; elsewhere a lease is asked only where SIGIO is already ignored or
+    handled from Python, and otherwise it is not asked. Between the lease's
+    release and the write another program can still open the file: the
+    answer is the kernel's at the moment it was asked."""
+    before = signal.getsignal(signal.SIGIO)
+    main = threading.current_thread() is threading.main_thread()
+    if before is None or (before is signal.SIG_DFL and not main):
+        return (_NOT_ASKED, "the check could not be made safely from here")
+    if before is signal.SIG_DFL:
+        signal.signal(signal.SIGIO, signal.SIG_IGN)
+    try:
+        try:
+            fcntl.fcntl(fd, fcntl.F_SETLEASE, kind)
+        except OSError as e:
+            if e.errno == errno.EAGAIN:
+                return (_OPEN, "")
+            if e.errno == errno.EACCES:
+                return (_NOT_ASKED, "only the file's owner can ask the system that")
+            if e.errno == errno.EINVAL:
+                return (_NOT_ASKED, "the filesystem it is on does not answer that")
+            raise
+        fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_UNLCK)
+        return (_NONE_OPEN, "")
+    finally:
+        if before is signal.SIG_DFL:
+            signal.signal(signal.SIGIO, signal.SIG_DFL)
+
+
+def _asked_before_appending(path: Path) -> tuple[str, str, tuple[int, int]]:
+    """Whether another descriptor holds `path` open for writing, asked by a
+    read lease on a read-only descriptor of it before the append's own write
+    descriptor exists (a read lease counts this process's writers too), with
+    the identity (device, inode) of the file asked about, which the append's
+    own open must find again. The install's secret files are refused by this
+    open as every write's open refuses them, and its own error (a file this
+    account may not read) is the write's."""
+    fd = dispatch_token.opened_refusing_install_secrets(
+        path, os.O_RDONLY | os.O_CLOEXEC)
+    try:
+        st = os.fstat(fd)
+        answer, why = _asked_by_a_lease(fd, fcntl.F_RDLCK)
+        return (answer, why, (st.st_dev, st.st_ino))
+    finally:
+        os.close(fd)
+
+
 def _holders(st: os.stat_result, *,
-             only_writing_at_their_own_place: bool = False) -> list[str]:
+             only_writing_at_their_own_place: bool = False
+             ) -> tuple[list[str], bool]:
     """The other processes this account can see holding the file `st` open,
     each as its name and pid, read from their open descriptors (/proc); with
     `only_writing_at_their_own_place`, only those holding it open for writing
-    without O_APPEND (_writes_at_its_own_place). A process whose descriptors
-    this account cannot list (another account's, or one this process's /proc
-    does not show) is not seen."""
+    without O_APPEND (_writes_at_its_own_place). Also whether every other
+    process's descriptors were read: False when any could not be listed or
+    looked at (another account's, or, inside the person's own tool service,
+    every other program of the person's), whose holders are not seen; True
+    only where this process reads them all (the privileged runner)."""
     found: list[str] = []
+    every = True
     me = str(os.getpid())
     try:
         pids = [entry for entry in os.listdir("/proc") if entry.isdigit()]
     except OSError:
-        return found
+        return found, False
     for pid in pids:
         if pid == me:
             continue
         try:
             descriptors = os.listdir(f"/proc/{pid}/fd")
+        except FileNotFoundError:
+            continue
         except OSError:
+            every = False
             continue
         for descriptor in descriptors:
             try:
                 there = os.stat(f"/proc/{pid}/fd/{descriptor}")
+            except FileNotFoundError:
+                continue
             except OSError:
+                every = False
                 continue
             if (there.st_dev, there.st_ino) == (st.st_dev, st.st_ino):
                 if (only_writing_at_their_own_place
@@ -730,7 +820,7 @@ def _holders(st: os.stat_result, *,
                     name = "a program"
                 found.append(f"{name} (pid {pid})")
                 break
-    return found
+    return found, every
 
 
 def _replace_refusal(path: Path, target_fd: int, st: os.stat_result,
@@ -738,7 +828,15 @@ def _replace_refusal(path: Path, target_fd: int, st: os.stat_result,
     """Why the existing file `st` (open as `target_fd`, named `name` in the
     directory `dir_fd`) cannot be replaced whole by a new file renamed over it,
     with the next step the person can take ("" when the words name none), or
-    None when it can. Asked before anything is written."""
+    None when it can. Asked before anything is written.
+
+    A file another program holds open, for reading or writing, is refused:
+    that program would go on holding the earlier file. The kernel is asked by
+    a write lease on `target_fd`, the one descriptor of the file this process
+    holds (_asked_by_a_lease); the holders /proc shows are named. Where the
+    kernel takes no lease, /proc answers alone when it shows every process,
+    and otherwise the write is declined in words that say what could not be
+    checked."""
     shown = repr(str(path))
     if st.st_nlink > 1:
         return ((f"{shown} is one of {st.st_nlink} names for the same file (hard "
@@ -767,15 +865,22 @@ def _replace_refusal(path: Path, target_fd: int, st: os.stat_result,
     if _mount_id(target_fd) != _mount_id(dir_fd):
         return ((f"something is mounted on {shown}, and a mounted file cannot be "
                  f"replaced by a rename"), "")
-    holders = _holders(st)
-    if holders:
-        return ((f"{shown} is open in {', '.join(holders)}; a replacement would "
-                 f"not reach the file that program holds"), _CLOSE_AND_ASK_AGAIN)
-    return None
+    answer, why = _asked_by_a_lease(target_fd, fcntl.F_WRLCK)
+    if answer == _NONE_OPEN:
+        return None
+    holders, every = _holders(st)
+    if answer == _OPEN or holders:
+        return ((f"{shown} is open in {', '.join(holders) or 'another program'}; "
+                 f"a replacement would not reach the file that program holds"),
+                _CLOSE_AND_ASK_AGAIN)
+    if every:
+        return None
+    return ((f"this tool could not check whether another program has {shown} "
+             f"open ({why})"), _MAKE_IT_YOURSELF)
 
 
 def _append_refusal(path: Path, target_fd: int, st: os.stat_result,
-                    dir_fd: int) -> tuple[str, str] | None:
+                    dir_fd: int, asked: tuple[str, str]) -> tuple[str, str] | None:
     """Why the existing file `st` (open as `target_fd` in the directory
     `dir_fd`) is not appended to in place, with the next step the person can
     take ("" when the words name none), or None when it is. Asked before
@@ -784,7 +889,18 @@ def _append_refusal(path: Path, target_fd: int, st: os.stat_result,
     file written. Only what an append in place would change beyond the one
     file this name was checked as is refused: an append through this name
     keeps the file's owner, group, mode, attributes and access list, reaches
-    every program holding it and needs no new file in the folder."""
+    every program holding it and needs no new file in the folder.
+
+    A program holding the file open for writing at its own place (without
+    O_APPEND) is refused: its next write would land over the addition.
+    `asked` is the kernel's answer, by a read lease taken before the append's
+    own descriptor was opened (_asked_before_appending), to whether any
+    program had it open for writing. Where /proc shows every process (the
+    privileged runner), its holders' own flags decide, and one that appends
+    is no reason to refuse. Elsewhere a writer the kernel counts may be one
+    /proc does not show, and an append, unable to tell an appending writer
+    from one at its own place, is refused; where the kernel was not asked,
+    the append is declined in words that say what could not be checked."""
     shown = repr(str(path))
     if st.st_nlink > 1:
         # The places never written (_never_written) are known by their
@@ -803,12 +919,21 @@ def _append_refusal(path: Path, target_fd: int, st: os.stat_result,
                  f"change what it runs"
                  + ("" if os.geteuid() == 0 else
                     ", and the kernel would clear the bit")), "")
-    writers = _holders(st, only_writing_at_their_own_place=True)
+    writers, every = _holders(st, only_writing_at_their_own_place=True)
     if writers:
         return ((f"{shown} is open for writing in {', '.join(writers)}, "
                  f"which writes at its own place in the file and could write "
                  f"over what an append adds"), _CLOSE_AND_ASK_AGAIN)
-    return None
+    answer, why = asked
+    if every or answer == _NONE_OPEN:
+        return None
+    if answer == _OPEN:
+        return ((f"{shown} is open for writing in another program, and this "
+                 f"tool cannot tell whether that program writes at its own "
+                 f"place in the file, where it could write over what an "
+                 f"append adds"), _CLOSE_AND_ASK_AGAIN)
+    return ((f"this tool could not check whether another program has {shown} "
+             f"open for writing ({why})"), _MAKE_IT_YOURSELF)
 
 
 def _piece_end(data: memoryview) -> int:
@@ -862,7 +987,10 @@ def _write_whole(path: Path, content: str, *, append: bool,
     An existing target is opened first, as every write opened it, so the
     install's secret files and, under the privileged runner, a path that no
     longer names what was checked are refused before anything else; that
-    descriptor is the file's identity for every check after it. A new target's
+    descriptor is the file's identity for every check after it. An append
+    asks first, through a read-only open of its own, whether another program
+    has the file open for writing (_asked_before_appending), and its write
+    descriptor must then open that same file. A new target's
     name is asked the secret question of its canonical directory, and the new
     file is given it only if nothing has taken it meanwhile.
 
@@ -898,10 +1026,18 @@ def _write_whole(path: Path, content: str, *, append: bool,
                 if made is not None:
                     made.close()
                     made = None
+                if append:
+                    # Asked before this process holds the file for writing:
+                    # a read lease counts every writer, this process's own too.
+                    answer, why, asked_about = _asked_before_appending(path)
                 target_fd = dispatch_token.opened_refusing_install_secrets(
                     path, (os.O_WRONLY | os.O_APPEND if append else os.O_WRONLY)
                     | os.O_CLOEXEC)
                 st = os.fstat(target_fd)
+                if append and asked_about != (st.st_dev, st.st_ino):
+                    raise NotAppendedInPlace(
+                        f"{shown} was replaced while this write was being made; "
+                        f"nothing was written")
                 kernel_path = os.readlink(f"/proc/self/fd/{target_fd}")
                 if kernel_path != os.fspath(path):
                     raise NotReplacedWhole(
@@ -915,7 +1051,8 @@ def _write_whole(path: Path, content: str, *, append: bool,
                         f"{shown} was replaced while this write was being made; "
                         f"nothing was written")
                 if append:
-                    refusal = _append_refusal(path, target_fd, st, dir_fd)
+                    refusal = _append_refusal(path, target_fd, st, dir_fd,
+                                              (answer, why))
                     if refusal is not None:
                         raise NotAppendedInPlace(_refused_words(*refusal))
                     _appended_in_place(target_fd, content.encode(
