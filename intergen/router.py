@@ -8123,6 +8123,22 @@ class ConversationRouter(RouterInterface):
                 resolved, origin = f"{verb} {named}", "named_in_turn"
             else:
                 resolved, origin = self._resolve_follow_up_referent(verb, kind or "")
+        if resolved and not _reply_names_the_staged_object(
+                turn.user_input, resolved, "", None):
+            # "install this instead: htop" over a lapsed steam offer, "install
+            # that package, htop" after steam was named: the reply names
+            # another object than the one its referring word resolved to, so
+            # that object is not what it asks for. The turn goes on, on the
+            # person's own words.
+            return Claim(
+                "follow_up_action",
+                declining=(("turn:carried_subject", carried),),
+                why=("declined", _s, (
+                    ("carried_subject", carried),
+                    ("reason", "the reply names another object than its referent"))),
+                after_why=((("emit", ("route", "carried_subject"), (
+                    ("detail", _held(self._carried_subject_detail(turn))),)),)
+                           if carried else ()))
         if resolved:
             # The tool the resolved text reaches is not known before the act:
             # the re-entered ladder's own routes choose it, and a dispatch
