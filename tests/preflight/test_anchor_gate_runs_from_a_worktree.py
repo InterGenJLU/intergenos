@@ -79,6 +79,26 @@ def _private_repo_dirname() -> str:
 
 PRIVATE_DIRNAME = _private_repo_dirname()
 COAUTHOR_VALUE = "Worktree Gate Test <noreply@example.invalid>"
+MATCHER = REPO / "scripts" / "anchor-remote-is-public-origin.sh"
+
+
+def _public_origin() -> str:
+    """host/owner/repository of the public origin, read from the matcher."""
+    for line in MATCHER.read_text().splitlines():
+        s = line.strip()
+        if s.startswith("readonly PUBLIC_ORIGIN="):
+            value = s.split("=", 1)[1].strip().strip('"')
+            if value.count("/") == 2:
+                return value
+    raise AssertionError(
+        "could not read PUBLIC_ORIGIN from %s — the assignment this test reads "
+        "it from has changed shape" % MATCHER)
+
+
+# The private repository's URL, the one push target the anchor step accepts:
+# on the public origin's host, under its owner, by the name the script states.
+_HOST, _OWNER, _ = _public_origin().split("/")
+PRIVATE_URL = "git@%s:%s/%s.git" % (_HOST, _OWNER, PRIVATE_DIRNAME)
 
 
 def _git(cwd, *args, env=None):
@@ -111,6 +131,10 @@ class _WorktreeFixture(unittest.TestCase):
         self.env.pop("INTERGENOS_PUBLIC_REPO", None)
         self.env.pop("INTERGENOS_PRIVATE_REPO", None)
         self.env[COAUTHOR_ENV] = COAUTHOR_VALUE
+        # No transport at all: every run here is a dry run, which pushes
+        # nothing, and a push or fetch that were attempted would fail before
+        # it connected anywhere.
+        self.env["GIT_ALLOW_PROTOCOL"] = "none"
 
         # Public side: a normal clone, plus a worktree of it.
         self.public_main = self.tmp / "public"
@@ -134,19 +158,23 @@ class _WorktreeFixture(unittest.TestCase):
             "# scratch\n\n<!-- ANCHOR: public-master HEAD deadbeef -->\n")
         _git(self.private_main, "add", self.ledger_name, env=self.env)
         _git(self.private_main, "commit", "-qm", "initial", env=self.env)
-        # The anchor step pushes to the private branch's remote and checks that
-        # remote before it writes, so the private stand-in has one: a local bare
-        # repository. A dry run pushes nothing.
-        self.private_bare = self.tmp / "private-bare.git"
-        _git(self.tmp, "init", "-q", "--bare", str(self.private_bare), env=self.env)
-        _git(self.private_main, "remote", "add", "origin", str(self.private_bare),
-             env=self.env)
-        _git(self.private_main, "push", "-q", "-u", "origin", "master", env=self.env)
+        # The anchor step checks the private branch's remote before it writes
+        # and accepts only the private repository's own URL, so the private
+        # stand-in's remote is that URL, with each branch's upstream set in its
+        # config. Nothing is pushed: no transport is allowed in this file.
+        _git(self.private_main, "remote", "add", "origin", PRIVATE_URL, env=self.env)
+        self._set_upstream("master")
         self.private_wt = self.tmp / "private-worktree"
         _git(self.private_main, "worktree", "add", str(self.private_wt),
              "-b", "anchor-side", "HEAD", env=self.env)
-        _git(self.private_main, "push", "-q", "-u", "origin", "anchor-side",
+        self._set_upstream("anchor-side")
+
+    def _set_upstream(self, branch: str) -> None:
+        """Give a branch of the private stand-in its upstream on origin."""
+        _git(self.private_main, "config", "branch.%s.remote" % branch, "origin",
              env=self.env)
+        _git(self.private_main, "config", "branch.%s.merge" % branch,
+             "refs/heads/%s" % branch, env=self.env)
 
     @staticmethod
     def _ledger_filename() -> str:
@@ -224,8 +252,7 @@ class TheGateAcceptsAWorktree(_WorktreeFixture):
         home_private = self.home / PRIVATE_DIRNAME
         _git(self.private_main, "worktree", "add", str(home_private),
              "-b", "home-side", "HEAD", env=self.env)
-        _git(self.private_main, "push", "-q", "-u", "origin", "home-side",
-             env=self.env)
+        self._set_upstream("home-side")
         env = dict(self.env)
         env["INTERGENOS_PUBLIC_REPO"] = str(self.public_wt)
         env.pop("INTERGENOS_PRIVATE_REPO", None)

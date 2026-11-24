@@ -37,15 +37,23 @@ WHAT IS ASSERTED
   through the matcher;
 * ``anchor-tracker.sh`` refuses, loudly and by a named reason, when the
   co-author environment variable is unset or malformed, and uses it when set;
-* ``anchor-tracker.sh --dry-run`` changes nothing in either repository.
+* ``anchor-tracker.sh --dry-run`` changes nothing in either repository;
+* ``anchor-tracker.sh`` pushes only to the private repository's own URL: a
+  private remote with any push URL that is not that repository, in any
+  spelling, is refused before anything is written (the dry run included), and
+  every spelling of the private repository is accepted;
+* a real anchor run pushes through an ssh stand-in that serves the private
+  repository's URL from a local bare repository, and lands there.
 
 Every check below runs the REAL scripts as subprocesses.  Nothing here is a
 re-implementation of the logic under test.
 """
 
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -97,6 +105,81 @@ def _ledger_filename() -> str:
 
 
 LEDGER_FILENAME = _ledger_filename()
+
+
+def _public_origin() -> str:
+    """host/owner/repository of the public origin, read from the matcher.
+
+    The private repository sits beside it, on the same host and under the same
+    owner, so its URL below is built from this and from the repository name
+    anchor-tracker.sh states, rather than written out here: a rename reaches
+    this file from the script that holds the value.
+    """
+    for line in MATCHER.read_text().splitlines():
+        stripped = line.strip()
+        if stripped.startswith("readonly PUBLIC_ORIGIN="):
+            value = stripped.split("=", 1)[1].strip().strip('"')
+            if value.count("/") == 2:
+                return value
+    raise AssertionError(
+        "could not read PUBLIC_ORIGIN out of %s — the assignment this test "
+        "reads it from has changed shape" % MATCHER
+    )
+
+
+def _private_repo_dirname() -> str:
+    """The private repository's name, read from anchor-tracker.sh."""
+    for line in TRACKER_SH.read_text().splitlines():
+        stripped = line.strip()
+        if stripped.startswith("PRIVATE_REPO_DIRNAME="):
+            value = stripped.split("=", 1)[1].strip().strip('"')
+            if value:
+                return value
+    raise AssertionError(
+        "could not read PRIVATE_REPO_DIRNAME out of %s — the assignment this "
+        "test reads it from has changed shape" % TRACKER_SH
+    )
+
+
+_HOST, _OWNER, _PUBLIC_NAME = _public_origin().split("/")
+_PRIVATE_NAME = _private_repo_dirname()
+
+# The private repository's URL: the one push target the anchor step accepts.
+PRIVATE_URL = "git@%s:%s/%s.git" % (_HOST, _OWNER, _PRIVATE_NAME)
+# The one spelling the ssh stand-in below serves: host/owner/repository with
+# any .git dropped, case folded.
+_PRIVATE_KEY = ("%s/%s/%s" % (_HOST, _OWNER, _PRIVATE_NAME)).lower()
+
+# The ssh program every push and fetch in this file runs (GIT_SSH_COMMAND, with
+# GIT_SSH_VARIANT=simple, so git calls it as: <program> <host> <command>). It
+# opens no connection: it serves ONE repository of ONE host from a local bare
+# repository, refuses every other host, path and service, and logs each call.
+_SSH_STAND_IN = '''\
+import shlex
+import subprocess
+import sys
+
+bare, served, log = sys.argv[1], sys.argv[2], sys.argv[3]
+host, command = sys.argv[-2], sys.argv[-1]
+words = shlex.split(command)
+service = words[0] if len(words) == 2 else ""
+path = words[1].strip("/") if len(words) == 2 else ""
+if path.endswith(".git"):
+    path = path[:-len(".git")]
+hostname = host.rsplit("@", 1)[-1].lower()
+served_host = served.split("/", 1)[0]
+if hostname == "ssh." + served_host:
+    hostname = served_host
+key = (hostname + "/" + path).lower()
+with open(log, "a", encoding="utf-8") as f:
+    if service in ("git-receive-pack", "git-upload-pack") and key == served:
+        f.write("served %s %s\\n" % (service, key))
+    else:
+        f.write("refused %s %s\\n" % (host, command))
+        sys.stderr.write("ssh stand-in: refused %s %r\\n" % (host, command))
+        sys.exit(128)
+sys.exit(subprocess.call(["git", service[len("git-"):], bare]))
+'''
 
 
 def _git(cwd, *args, env=None):
@@ -262,7 +345,14 @@ class TestPrePushHookRoutesTheAnchorThroughTheMatcher(unittest.TestCase):
 
 
 class _TrackerHarness(unittest.TestCase):
-    """Two throwaway repositories and a contained bare remote for the private one."""
+    """Two throwaway repositories, the private one with a contained remote.
+
+    The private repository's remote is the private repository's own URL, the
+    one push target the anchor step accepts. Every ssh call goes to the stand-in
+    above, which serves that URL from a LOCAL bare repository, and no other
+    transport is allowed, so a real push in this test cannot leave the scratch
+    tree.
+    """
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="anchor-gate-test-"))
@@ -285,10 +375,19 @@ class _TrackerHarness(unittest.TestCase):
             self.public, "rev-parse", "--short=8", "HEAD", env=self.env
         ).stdout.strip()
 
-        # Throwaway private repository with an ANCHOR line, and a LOCAL bare
-        # remote so a real push in this test cannot leave the scratch tree.
+        # Throwaway private repository with an ANCHOR line. Its remote is the
+        # private repository's URL, which the ssh stand-in serves from a LOCAL
+        # bare repository.
         self.private_bare = self.tmp / "private-bare.git"
         _git(self.tmp, "init", "-q", "--bare", str(self.private_bare), env=self.env)
+        self.ssh_log = self.tmp / "ssh-stand-in.log"
+        stand_in = self.tmp / "ssh-stand-in.py"
+        stand_in.write_text(_SSH_STAND_IN)
+        self.env["GIT_SSH_COMMAND"] = " ".join(shlex.quote(part) for part in (
+            sys.executable, str(stand_in), str(self.private_bare),
+            _PRIVATE_KEY, str(self.ssh_log)))
+        self.env["GIT_SSH_VARIANT"] = "simple"
+        self.env["GIT_ALLOW_PROTOCOL"] = "ssh"
         self.private = self.tmp / "private"
         self.private.mkdir()
         _git(self.private, "init", "-q", "-b", "master", env=self.env)
@@ -299,8 +398,7 @@ class _TrackerHarness(unittest.TestCase):
         )
         _git(self.private, "add", LEDGER_FILENAME, env=self.env)
         _git(self.private, "commit", "-qm", "initial", env=self.env)
-        _git(self.private, "remote", "add", "origin", str(self.private_bare),
-             env=self.env)
+        _git(self.private, "remote", "add", "origin", PRIVATE_URL, env=self.env)
         _git(self.private, "push", "-q", "-u", "origin", "master", env=self.env)
         self.private_head_before = _git(
             self.private, "rev-parse", "HEAD", env=self.env
@@ -380,6 +478,20 @@ class TestAnchorTrackerCoauthorTrailer(_TrackerHarness):
         self.assertEqual(
             trailers[0], "Co-Authored-By: " + stated,
             "the anchor commit's co-author is not the one that was stated",
+        )
+        # The push went to the private repository's URL and landed through the
+        # stand-in: the private remote's master is the anchor commit.
+        remote_master = _git(
+            self.private_bare, "rev-parse", "refs/heads/master", env=self.env
+        ).stdout.strip()
+        self.assertEqual(
+            remote_master, self.private_head(),
+            "the anchor commit did not reach the private remote's master",
+        )
+        self.assertIn(
+            "served git-receive-pack " + _PRIVATE_KEY, self.ssh_log.read_text(),
+            "the anchor push did not go through the ssh stand-in to the "
+            "private repository's URL",
         )
 
     def test_the_script_composes_the_trailer_from_a_variable(self):
@@ -488,6 +600,137 @@ class TestAnchorTrackerDryRun(_TrackerHarness):
             "refused before reaching that check\nstdout=%r stderr=%r"
             % (r.stdout, r.stderr),
         )
+
+
+class TestAnchorTrackerStatesItsPushTarget(unittest.TestCase):
+    def test_the_script_allows_the_url_this_file_builds(self):
+        """The allow list and this file name one repository.
+
+        This file builds the private repository's URL from the scripts that
+        state its parts; anchor-tracker.sh states the URL it allows. Were the
+        two to drift apart, the acceptance test below would fail without
+        saying why, so their agreement is checked by name.
+        """
+        # The script builds the URL from the repository name it states once
+        # (PRIVATE_REPO_DIRNAME), so that one reference is expanded here.
+        stated = [
+            line.strip().split("=", 1)[1].strip().strip('"')
+            .replace("${PRIVATE_REPO_DIRNAME}", _PRIVATE_NAME)
+            for line in TRACKER_SH.read_text().splitlines()
+            if line.strip().startswith("PRIVATE_REPO_URL=")
+        ]
+        self.assertEqual(
+            stated, [PRIVATE_URL],
+            "anchor-tracker.sh should state exactly one PRIVATE_REPO_URL, the "
+            "private repository's own, as the allow list for its push target",
+        )
+
+
+class TestAnchorTrackerPushesOnlyToThePrivateRepository(_TrackerHarness):
+    """The anchor step's own push-target check stands alone.
+
+    The private repository's pre-push hook refuses a push to any other place,
+    but a clone whose hooks are not active has no such hook. So before it
+    writes, the anchor step refuses a private remote with ANY push URL that is
+    not the private repository's own, in whatever spelling, and the dry run
+    applies the same check. Every case here is a dry run, so a refusal can only
+    come from the check, never from a push that failed.
+    """
+
+    COAUTHOR = "Test Author <noreply@example.invalid>"
+
+    def set_push_urls(self, *urls):
+        # Exit 5 means there was no push URL to unset, which is fine here.
+        subprocess.run(
+            ["git", "config", "--unset-all", "remote.origin.pushurl"],
+            cwd=str(self.private), capture_output=True, text=True,
+            env=self.env,
+        )
+        for url in urls:
+            _git(self.private, "config", "--add", "remote.origin.pushurl", url,
+                 env=self.env)
+
+    def dry_run(self):
+        return self.run_tracker(
+            "--dry-run", self.public_head, coauthor=self.COAUTHOR)
+
+    def test_the_stand_in_serves_the_private_repository_and_nothing_else(self):
+        """The fixture's premise, with a true positive and a true negative."""
+        served = subprocess.run(
+            ["git", "ls-remote", PRIVATE_URL],
+            capture_output=True, text=True, env=self.env,
+        )
+        self.assertEqual(served.returncode, 0, served.stderr)
+        self.assertIn("refs/heads/master", served.stdout)
+        other = "git@%s:%s/%s-other.git" % (_HOST, _OWNER, _PRIVATE_NAME)
+        refused = subprocess.run(
+            ["git", "ls-remote", other],
+            capture_output=True, text=True, env=self.env,
+        )
+        self.assertNotEqual(
+            refused.returncode, 0,
+            "the ssh stand-in served a repository it does not stand in for, "
+            "so it cannot show where a push went",
+        )
+        log = self.ssh_log.read_text()
+        self.assertIn("served git-upload-pack " + _PRIVATE_KEY, log)
+        self.assertIn("refused", log)
+
+    def test_refuses_every_push_url_that_is_not_the_private_repository(self):
+        elsewhere = self.tmp / "elsewhere.git"
+        not_private = [
+            str(elsewhere),                                        # a local path
+            elsewhere.as_uri(),                                    # a file URL
+            "git@%s:%s/%s-wiki.git" % (_HOST, _OWNER, _PUBLIC_NAME),
+            "git@%s:%s/%s-sibling.git" % (_HOST, _OWNER, _PRIVATE_NAME),
+            "git@%s:SomeoneElse/%s.git" % (_HOST, _PRIVATE_NAME),
+            "git@gitlab.com:%s/%s.git" % (_OWNER, _PRIVATE_NAME),
+            "git@%s.example.invalid:%s/%s.git" % (_HOST, _OWNER, _PRIVATE_NAME),
+        ]
+        for url in not_private:
+            with self.subTest(url=url):
+                self.set_push_urls(url)
+                r = self.dry_run()
+                self.assertEqual(
+                    r.returncode, 2,
+                    "the anchor step accepted a push URL that is not the "
+                    "private repository's: %r\nstdout=%r stderr=%r"
+                    % (url, r.stdout, r.stderr),
+                )
+                self.assertIn("REFUSED by the push target check", r.stderr)
+                self.assertIn(
+                    url, r.stderr, "the refusal does not name the URL it refused")
+        self.assertEqual(self.private_head(), self.private_head_before)
+
+    def test_refuses_one_push_url_among_good_ones(self):
+        """A push goes to every push URL, so every one is checked."""
+        wiki = "git@%s:%s/%s-wiki.git" % (_HOST, _OWNER, _PUBLIC_NAME)
+        self.set_push_urls(PRIVATE_URL, wiki)
+        r = self.dry_run()
+        self.assertEqual(
+            r.returncode, 2, "stdout=%r stderr=%r" % (r.stdout, r.stderr))
+        self.assertIn("REFUSED by the push target check", r.stderr)
+        self.assertIn(wiki, r.stderr)
+
+    def test_accepts_every_spelling_of_the_private_repository(self):
+        spellings = [
+            PRIVATE_URL,
+            "git@%s:%s/%s" % (_HOST, _OWNER, _PRIVATE_NAME),
+            "https://%s/%s/%s.git" % (_HOST, _OWNER, _PRIVATE_NAME),
+            "ssh://git@%s/%s/%s.git" % (_HOST, _OWNER, _PRIVATE_NAME),
+            "ssh://git@ssh.%s:443/%s/%s.git" % (_HOST, _OWNER, _PRIVATE_NAME),
+            "git@%s:%s/%s.git" % (_HOST, _OWNER.lower(), _PRIVATE_NAME.upper()),
+        ]
+        for url in spellings:
+            with self.subTest(url=url):
+                self.set_push_urls(url)
+                r = self.dry_run()
+                self.assertEqual(
+                    r.returncode, 0,
+                    "a spelling of the private repository's URL was refused: "
+                    "%r\nstdout=%r stderr=%r" % (url, r.stdout, r.stderr),
+                )
+                self.assertIn("DRY RUN", r.stdout)
 
 
 if __name__ == "__main__":
