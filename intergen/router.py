@@ -7518,7 +7518,8 @@ class ConversationRouter(RouterInterface):
             # "No, go ahead": a refusal and an acceptance at once. The code asks
             # once and the offer stays staged; nothing below sees the tail.
             return Claim("pending_action_offer", "firm", answerer="code",
-                         act=("action_offer_ask_once", _s, reading[1]))
+                         act=("action_offer_ask_once", _s, reading[1],
+                              reading[2] if len(reading) > 2 else "both"))
         if reading[0] == "lapsed":
             # The follow-up resolver, later this turn, may name exactly this
             # command ("run that install"): what lapsed is kept until the turn
@@ -7580,8 +7581,9 @@ class ConversationRouter(RouterInterface):
         """The pending_action_offer entry's act on a reply that refuses and
         accepts the staged action at once ("no, go ahead"): nothing runs, the
         offer stays staged and the person is asked once, yes or no."""
-        _kind, since, command = claim.act
-        result = self._ask_action_offer_once(command, turn.user_input, turn.t0)
+        _kind, since, command, why = claim.act
+        result = self._ask_action_offer_once(command, turn.user_input, turn.t0,
+                                             why)
         self._stage("pending_action_offer", "matched", since, result)
         return result
 
@@ -12793,6 +12795,11 @@ class ConversationRouter(RouterInterface):
                 # the same breath, so it is no clear yes to it. Nothing runs,
                 # the offer stays staged and the person is asked once.
                 return ("ask", command)
+            if (user_input or "").rstrip().endswith("?"):
+                # "Install it?": the person's own words for the act, asked
+                # back as a question, are no clear yes to it. Nothing runs,
+                # the offer stays staged and the person is asked once.
+                return ("ask", command, "question")
             return ("run", command, _tool, _held(_args), _fields(
                 command=command, user_msg=user_input, dispatched=True,
                 own_words=True, tool=_tool, arguments=_held(_args)))
@@ -12850,16 +12857,30 @@ class ConversationRouter(RouterInterface):
         self._record(result, t0, "explain_offer_declined")
         return result
 
-    def _ask_action_offer_once(self, command: str, user_input: str, t0: float
-                               ) -> RouteResult:
-        """A no and an acceptance of the staged action in one reply: the offer
-        is kept, its record written and the person asked once, yes or no."""
+    # Why a reply over a staged action is asked once, in the words the person
+    # sees before the question itself.
+    _ASK_ONCE_WHY = {
+        "both": "I heard both a no and a go-ahead in that, so I haven't run anything.",
+        "question": "That reads as a question, so I haven't run anything.",
+        "unread": "I couldn't read that as a plain yes, so I haven't run anything.",
+        "more": ("That asks for more than the offer I made, so I haven't run "
+                 "anything."),
+    }
+
+    def _ask_action_offer_once(self, command: str, user_input: str, t0: float,
+                               why: str = "both") -> RouteResult:
+        """A reply that is no clear yes to the staged action: a no and an
+        acceptance at once ("no, go ahead"), the act asked back as a question
+        ("install it?"), the act with words the reader cannot take ("run it
+        asap"), or a yes asking for more than the offer ("yes, install it on
+        my other computer"). The offer is kept, its record written and the
+        person asked once, yes or no."""
         glass.emit("decision", "offer_reoffer", detail={
             "command": command, "user_msg": user_input, "dispatched": False,
-            "asked_once": True})
+            "asked_once": True, "why": why})
         result = RouteResult(
-            text=(f"I heard both a no and a go-ahead in that, so I haven't run "
-                  f"anything. Should I run `{command}`? Please answer yes or no."),
+            text=(f"{self._ASK_ONCE_WHY.get(why, self._ASK_ONCE_WHY['both'])} "
+                  f"Should I run `{command}`? Please answer yes or no."),
             source="explain_offer_ask_once", handled=True,
             answer_linkage=AnswerLinkage(kind="code", renderer="offer_ask_once"))
         self._record(result, t0, "explain_offer_ask_once")
@@ -12885,7 +12906,9 @@ class ConversationRouter(RouterInterface):
         if reading[0] == "declined":
             return self._decline_action_offer(reading[1], user_input, t0)
         if reading[0] == "ask":
-            return self._ask_action_offer_once(reading[1], user_input, t0)
+            return self._ask_action_offer_once(
+                reading[1], user_input, t0,
+                reading[2] if len(reading) > 2 else "both")
         if reading[0] == "lapsed":
             glass.emit("decision", "offer_lapse", detail={
                 "command": reading[1], "user_msg": user_input})
