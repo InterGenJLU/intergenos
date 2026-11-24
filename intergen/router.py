@@ -7932,7 +7932,8 @@ class ConversationRouter(RouterInterface):
     def _act_bare_reply(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
         """The bare_affirmative_guard entry's act: the code's reply, recorded."""
         _kind, since, reply = claim.act
-        result = self._answer_bare_reply(reply, turn.t0)
+        result = self._answer_bare_reply(
+            reply, turn.t0, lapsed=getattr(self._conv, "last_lapsed_offer", None))
         self._stage("bare_affirmative_guard", "matched", since, result)
         return result
 
@@ -12651,11 +12652,17 @@ class ConversationRouter(RouterInterface):
             return None
         return "gratitude_closure" if is_grat else "affirmative_no_offer"
 
-    def _answer_bare_reply(self, reply: str, t0: float) -> RouteResult:
-        """The reply _bare_reply named, built and recorded."""
+    def _answer_bare_reply(self, reply: str, t0: float, *,
+                           lapsed: "tuple | None" = None) -> RouteResult:
+        """The reply _bare_reply named, built and recorded. A thanks that let
+        a staged action offer lapse this turn says, in one sentence, that the
+        staged action did not run."""
         if reply == "gratitude_closure":
+            not_run = (f" I haven't run `{lapsed[0]}`; ask for it again whenever "
+                       f"you want it." if lapsed else "")
             result = RouteResult(
-                text="Happy to help. I'm right here if anything else comes up.",
+                text=(f"Happy to help.{not_run} I'm right here if anything else "
+                      f"comes up."),
                 source="gratitude_closure", handled=True,
                 answer_linkage=AnswerLinkage(
                     kind="code", renderer="gratitude_closure"))
