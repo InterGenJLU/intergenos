@@ -3241,7 +3241,9 @@ GLASS_READINGS = frozenset({"path_take_note"})
 #
 # THE TWO ROWS. The writer: _typed_storage, which makes the per-thread store of the turn's text as typed
 # (self._turn_typed) where none stands; there the argument builder notes what it read of the typed text
-# (_typed_arguments), for the hand-over's check (_not_as_typed). The question under which it is written: whether
+# (_typed_arguments, and for a typed command its reader, _typed_command, which notes three), for the hand-over's
+# check (_not_as_typed), which reads no note but its own act's
+# (test_the_hand_overs_check_reads_only_a_note_its_own_act_wrote.py). The question under which it is written: whether
 # the keyword stage carries the request (_keyword_stage_carries), which the readings of the capability entry and of
 # the explain entry ask as a reading. The reason: the hold keeps what a question notes where it is a note of the
 # turn (_TurnNote, kept on the conversation), and this store is the router's own, per thread, so the note is
