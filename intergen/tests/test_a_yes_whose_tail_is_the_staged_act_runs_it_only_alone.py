@@ -111,3 +111,27 @@ def test_a_tail_of_the_acceptance_and_remembering_stores_the_offered_preference(
     router._conv.pending_memory_offer = ("preference", "preference", "vim", "i prefer vim")
     router.route("sure, go ahead and remember it", decide_only=True)
     assert [c for c in store.call_args_list if "vim" in str(c)], store.call_args_list
+
+
+def _memory_offer(locked):
+    router = _router(locked=locked)
+    db = tempfile.mkdtemp(prefix="r3-mem-", dir=os.environ.get("TMPDIR"))
+    router._memory = MemoryManager(os.path.join(db, "memory.db"))
+    store = mock.Mock(wraps=router._memory.store)
+    router._memory.store = store
+    capture(router)
+    router._conv.pending_memory_offer = ("preference", "preference", "vim", "i prefer vim")
+    return router, store
+
+
+def test_yeah_right_is_no_acceptance_of_the_memory_offer(locked):
+    """The sarcastic no: the word right after a yes is no acceptance."""
+    router, store = _memory_offer(locked)
+    router.route("yeah right", decide_only=True)
+    assert not [c for c in store.call_args_list if "vim" in str(c)], store.call_args_list
+
+
+def test_right_away_after_a_yes_is_still_the_acceptance(locked):
+    router, store = _memory_offer(locked)
+    router.route("sure, go ahead right away", decide_only=True)
+    assert [c for c in store.call_args_list if "vim" in str(c)], store.call_args_list

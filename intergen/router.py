@@ -1732,14 +1732,21 @@ _ACCEPTANCE_WORDS = _REPLY_REFERRING_WORDS | frozenset({
 })
 
 
+# "right away" and "right now" are the acceptance's own phrases; the word
+# right alone after a yes is the sarcastic no ("yeah right").
+_ACCEPTANCE_PHRASE_RE = re.compile(r"\bright\s+(?:away|now)\b", re.IGNORECASE)
+
+
 def _holds_only_the_acceptance(tail: str, also: "frozenset[str] | set[str]") -> bool:
     """True when a tail after a yes holds nothing but the acceptance: the
     acceptance words and the words ``also`` names (the staged act's verb, its
-    noun, its object), with no question mark and no negation."""
-    words = set(_reply_words(tail))
+    noun, its object), with no question mark and no negation. The word right
+    is an acceptance only in "right away" or "right now": "yeah right" is
+    none."""
+    words = set(_reply_words(_ACCEPTANCE_PHRASE_RE.sub(" ", tail or "")))
     if not words or (tail or "").rstrip().endswith("?") or words & _NEGATION_WORDS:
         return False
-    return not (words - _ACCEPTANCE_WORDS - set(also))
+    return not (words - (_ACCEPTANCE_WORDS - {"right"}) - set(also))
 
 
 def _staged_act_words(text: str, command: str, args: "dict | None") -> "set[str]":
