@@ -1530,7 +1530,29 @@ _REPLY_GRAMMAR_WORDS = frozenset({
     "another", "as", "at", "by", "with", "but", "first", "dont", "its",
     "thats", "im", "actually", "all", "same",
 })
+# The function words of an ordinary sentence about the act, none of them an
+# object: the negated auxiliaries ("you didn't run it", "you still haven't
+# installed it"), the question words ("why didn't you run it"), the aspect
+# and degree words ("still not installing it", "are you going to install
+# it") and the verbs of telling ("you just told me how to"). Outside the set
+# each was read as a name, so a follow-up that asks for the act declined.
+# Command names ("which", "who", "write") stay out of it: a reply that names
+# one still names an object.
+_REPLY_FUNCTION_WORDS = frozenset({
+    "didnt", "doesnt", "havent", "hasnt", "hadnt", "isnt", "arent", "wasnt",
+    "werent", "cant", "cannot", "couldnt", "wont", "wouldnt", "shouldnt",
+    "mustnt", "not", "have", "has", "had", "been", "going", "gonna", "wanna",
+    "how", "why", "what", "whats", "when", "where", "still", "yet", "already",
+    "ever", "even", "really", "only", "finally", "maybe", "told", "tell",
+    "said", "say", "showed", "shown", "explained", "explain", "asked", "ask",
+    "gave", "give", "me", "my", "your", "us", "our", "them", "they", "he",
+    "she", "him", "her", "his", "their", "myself", "yourself", "to", "for",
+    "of", "in", "on", "about", "from", "into", "and", "or", "if", "because",
+    "here", "there", "youre", "theyre", "ive", "youve", "weve", "youll",
+    "youd", "theres", "heres", "hows", "whys",
+})
 _REPLY_NON_OBJECT_WORDS = (_GENERIC_ACTION_OBJECTS | _REPLY_GRAMMAR_WORDS
+                           | _REPLY_FUNCTION_WORDS
                            | frozenset(_ACTION_VERB_BASE)
                            | frozenset(_ACTION_NOUN_VERB))
 _REPLY_WORD_RE = re.compile(r"[a-z0-9][a-z0-9.+@_-]*")
@@ -1565,6 +1587,16 @@ def _reply_names_the_staged_object(text: str, command: str, tool: str,
 # install it", "do not run that"), so what follows it is no separate ask.
 _REFUSES_THE_ACT_RE = re.compile(r"^\s*(?:don'?t|don’t|do\s+not|never)\b",
                                  re.IGNORECASE)
+
+# The words that negate what a reply says ("i didn't ask you to install it",
+# "you still haven't installed it"), apostrophes dropped as _reply_words drops
+# them. A reply that names the staged action and carries one is no clear yes
+# to it; the tail of a no that carries one restates the refusal.
+_NEGATION_WORDS = frozenset({
+    "not", "never", "no", "nor", "dont", "didnt", "doesnt", "havent", "hasnt",
+    "hadnt", "isnt", "arent", "wasnt", "werent", "cant", "cannot", "couldnt",
+    "wont", "wouldnt", "shouldnt", "mustnt",
+})
 
 # The words of a reply that accept the staged act itself: a pro-verb for it
 # ("do it", "run that", "try it") or a word that proceeds with it ("go ahead",
@@ -12555,9 +12587,11 @@ class ConversationRouter(RouterInterface):
           ("run", command, tool, arguments, record)   an acceptance: the staged
               action as it was staged (its structured arguments held as pairs,
               or None) and the detail of its offer_consume record;
-          ("declined", command)                       a bare no;
-          ("ask", command)                            a no whose tail accepts
-              the staged action ("no, go ahead"): nothing runs, the offer
+          ("declined", command)                       a bare no, or a no whose
+              tail restates the refusal ("no, do not install it");
+          ("ask", command)                           a no whose tail accepts
+              the staged action ("no, go ahead"), or a reply that names it
+              and negates ("you didn't install it"): nothing runs, the offer
               stays staged and the person is asked once, yes or no;
           ("tail", kept, tail, event, record, reminder)
               a yes or a no with something more after it: the tail to route on
@@ -12638,6 +12672,12 @@ class ConversationRouter(RouterInterface):
         if ((MemoryManager.is_acceptance_restating_tail(user_input)
              and _ACCEPTS_THE_ACT_RE.search(user_input))
                 or _names_the_staged_action(user_input, command, _tool, _args)):
+            if _NEGATION_WORDS & set(_reply_words(user_input)):
+                # "You didn't install it", "i didn't ask you to install it":
+                # the reply names the staged action and negates something in
+                # the same breath, so it is no clear yes to it. Nothing runs,
+                # the offer stays staged and the person is asked once.
+                return ("ask", command)
             return ("run", command, _tool, _held(_args), _fields(
                 command=command, user_msg=user_input, dispatched=True,
                 own_words=True, tool=_tool, arguments=_held(_args)))
@@ -12650,10 +12690,15 @@ class ConversationRouter(RouterInterface):
             # pro-verb entry, which resolved the earlier ask and ran the very
             # action the reply had just refused. Neither half is taken: the
             # offer stays staged and the person is asked once, yes or no. A
-            # tail that names another object is no acceptance of this one.
+            # tail that names another object is no acceptance of this one. A
+            # tail that names the staged action and negates ("no, do not
+            # install it") restates the no: routed, it too reached the
+            # follow-up path and installed the package; it is the decline.
             if tail and _reply_names_the_staged_object(tail, command, _tool, _args) \
                     and (_ACCEPTS_THE_ACT_RE.search(tail)
                          or _names_the_staged_action(tail, command, _tool, _args)):
+                if _NEGATION_WORDS & set(_reply_words(tail)):
+                    return ("declined", command)
                 return ("ask", command)
             # Prefixed "No, <tail>": clear the offer (nothing runs), route the tail.
             return ("tail", False, tail or user_input,
