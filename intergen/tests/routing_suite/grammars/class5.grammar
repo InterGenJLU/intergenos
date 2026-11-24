@@ -1,0 +1,62 @@
+# class 5 — code request: a trivial one-liner locally with its caveat, else the Phone-A-Friend offer
+class 5
+
+slot write_verb = write | write me | code | code up | create | generate | give me | make me | put together | draft
+slot lang = python | bash | shell | javascript | c | rust | go | perl | ruby | lua | php | sql
+slot unit = script | program | function | one-liner | snippet | tool | command | routine
+# what the code does, in the third person after "that"
+slot task = renames files in a folder | backs up my home folder | counts the lines in a file | reverses a string | pings a host every minute | finds duplicate files | prints hello world | parses a csv file | sorts a list of numbers | downloads a web page | converts json to csv | watches a folder for changes | removes empty lines from a file | updates a row in a database | restarts a service when it dies | opens the newest file in a folder | loads a csv file into a list | runs in the background every hour | stops after ten tries | generates a random password
+# the same, as an infinitive after "to" or "how do i"
+slot task_inf = rename files | back up my home folder | count lines in a file | reverse a string | ping a host | find duplicate files | parse a csv file | sort a list | download a web page | convert json to csv | watch a folder | read a config file | load a csv file | merge two files | execute a shell command | open a file
+slot ellip5 = python script to rename files | bash one-liner to count lines | regex for email addresses | sql query for duplicates | hello world in c | fizzbuzz in rust | quick http server in python | makefile for a c project | systemd unit for a web server | cron line for every monday | sed command to replace a word | lua table example | js function to debounce | dockerfile for a python app
+slot fix_verb5 = fix | debug | review | refactor | clean up | explain | optimize | simplify
+slot code_noun = code | script | function | snippet | program | loop
+slot fix_tail = _ | for me | , it throws an error | , it's too slow | and tell me what was wrong | so it handles empty input
+# a reason first, then the ask; three carry a word the text classifier reads for another class (load, var,
+# background), each in the sense of code
+slot why5 = i have a folder of photos, write a script that renames them by date | my logs are huge, write me a one-liner that keeps the last 100 lines | i need to back up every night, write a cron job and the script for it | i'm learning rust, write me a small example with a struct | i keep typing the same commands, write a shell function for them | i have two csv files, write a python script that joins them | i want to load a json file in javascript, show me the code | i need a var that counts up in bash, show me how | my script should run in the background, write the systemd unit for it | i'm writing a makefile, give me a rule that builds every c file | we need an api client, draft one in python | i have a list of urls, write a script that checks each one
+# a question about code
+slot code_q = what does var mean in javascript | what is the difference between var and let | how do i declare a var in bash | what does this regex do | how do i read a file line by line in python | how do i write a for loop in bash | what is a lambda in python | how do i catch an exception in python | how do i append to a list in python | what does the load function do in lua | how do i load a module in python | how do i run a function in the background in bash | what does async mean in javascript | how do i exit a script with an error code
+slot regex_for = for email addresses | for phone numbers | for ip addresses | for dates | that matches a url | that matches a hex colour | for a zip code | that strips html tags | for a mac address | that finds duplicate words
+slot convert_verb = convert | translate | port | rewrite | turn
+slot lang_to = typescript | kotlin | swift | java | zig | haskell
+slot doc_thing = a makefile for this project | a dockerfile for a python app | a systemd unit for a web server | a cron line that runs every monday | a gitignore for a python project | a unit test for this function | a sql query to find duplicates | a bash alias for a long command | a config file for nginx | a commit hook that runs the tests | a readme for this script | a shell prompt with the git branch
+slot ident = total | count | name | result | index | path | items | flag
+# a need stated, a question for the code itself, a walk-through, and the things written around code
+slot code_for = code to | command to | one-liner to | syntax to | idiom to
+slot with_ex = _ | with an example | step by step | in one line | with comments
+slot test_kind = unit test | test suite | docstring | benchmark | comment block | usage example
+slot followup5 = now in rust | the same in bash | make it shorter | add comments | with error handling | make it faster | explain it line by line | and a test for it | using only the standard library
+# class 6 — a question about the assistant or this machine, not a request for code
+slot howto5 = what can you write for me | can you write code | which languages do you know | how do i open a terminal | how do i run a script on this system | where do i put my scripts on this machine | what editor is installed here | is python installed here | what shell is this | how do i make a file executable here | what does the package manager do | how do i use you for coding
+# class 4 — a fault on the machine with an ask, near the tools of a programmer
+slot fix5 = my script won't start at boot, find out why | the cron job didn't run, find out why and fix it | python crashes when i open it, fix it | the terminal is frozen, unfreeze it | the editor won't open, fix it | git is hanging on every command, find out why | the build is eating all the memory, stop it | docker won't start my container, see why | the compiler is not found any more, fix it | my shell takes ten seconds to start, find out why | vscode keeps crashing, fix it | the page won't load in firefox, fix it
+# class 6 — a word the text classifier reads for another class (var, load, background, listening), asked about
+# as a thing to be explained
+slot word6 = what is /var for | what is kept under /var | what does the load average mean | what is a background process | what does listening on a port mean | what is the /var folder used for on this system | what does it mean when a service is listening | what is a background service | how do i read the load numbers | where is /var on this machine | what does running in the background mean | what is a listening socket
+# class 4 — the same words in a fault with an ask
+slot word4 = there's a buzzing background noise in my headphones, fix it | i'm listening to music and the sound keeps cutting out | the page won't load in firefox | my profile won't load after login, fix it | the background keeps turning black, fix it | /var filled up and the updates fail, sort it out | the wallpaper won't load, find out why | the app i was listening to froze, restart it | the desktop background is flickering, fix it | the kernel module fails to load, find out why
+
+template 5.p01 = {polite} {write_verb} a {lang} {unit} that {task}
+template 5.p02 = {polite} {write_verb} a {unit} to {task_inf} in {lang}
+template 5.p03 = {lead_q} how do i {task_inf} in {lang}{q}
+template 5.p04 = {noweb} {write_verb} a {lang} {unit} that {task}
+template 5.p05 = {ellip5}
+template 5.p06 = {polite} {fix_verb5} this {lang} {code_noun} {fix_tail}
+template 5.p07 = {lead_s} {why5}
+template 5.p08 = {lead_q} {code_q}{q}
+template 5.p09 = {polite} {write_verb} a regex {regex_for}
+template 5.p10 = {polite} {convert_verb} this {lang} {code_noun} into {lang_to}
+template 5.p11 = {polite} {write_verb} {doc_thing}
+template 5.p12 = {polite} {write_verb} a {lang} {unit} with a var named {ident}
+template 5.p13 = {lead_s} i need a {lang} {unit} that {task}
+template 5.p14 = {lead_q} what is the {lang} {code_for} {task_inf}{q}
+template 5.p15 = {polite} show me how to {task_inf} in {lang} {with_ex}
+template 5.p16 = {polite} {write_verb} a {test_kind} for this {lang} {code_noun}
+followup 5.f01 prior=5.p01 = {followup5}
+followup 5.f02 prior=5.p03 = and in {lang}{q}
+
+negative 5.n01 class=6 = {lead_q} {howto5}{q}
+negative 5.n02 class=4 = {lead_s} {fix5}
+negative 5.n03 class=6 = {lead_q} {word6}{q}
+negative 5.n04 class=4 = {lead_s} {word4}

@@ -39,7 +39,7 @@ import pytest
 from intergen.tests.routing_suite import harness
 from intergen.tests.routing_suite.grammar import DEFAULT_SEED, expand_all, load_grammars
 
-FIXED_CAP = 4          # 4 positives, 1 negative and 1 follow-up per class: 36 phrasings
+FIXED_CAP = 4          # 4 positives, 1 negative and 1 follow-up per class: 60 phrasings
 INVENTORY = frozenset({"sshd.service", "nginx.service", "bluetooth.service", "cups.service"})
 FIXED_BUDGET = 8
 OUTCOME = {"matched": "CLAIMED", "declined": "DECLINED", "skipped": "SKIPPED"}
@@ -101,9 +101,9 @@ def passes(harnesses, fixed):
 
 def test_the_fixed_set_holds_every_kind_of_every_grammar(fixed):
     kinds = {(r["grammar_class"], r["kind"]) for r in fixed}
-    assert len(fixed) == 36, len(fixed)
+    assert len(fixed) == 60, len(fixed)
     assert {k for _c, k in kinds} == {"positive", "negative", "followup"}
-    assert len({c for c, _k in kinds}) == 6
+    assert len({c for c, _k in kinds}) == 10
 
 
 def test_the_walk_agrees_with_the_whole_ladder_on_every_stage_it_reached(passes):
@@ -141,7 +141,7 @@ def test_the_walks_verdicts_are_the_closed_vocabulary(passes):
 
 def test_both_floors_answer_and_the_native_floor_reaches_the_tool_route(passes):
     by_floor = {f: [r for r in passes[0] if r["floor"] == f] for f in harness.FLOORS}
-    assert all(len(v) == 36 for v in by_floor.values())
+    assert all(len(v) == 60 for v in by_floor.values())
     assert not any(r["whole"]["source"] == "llm_tools" for r in by_floor["locked"])
     assert any(r["whole"]["source"] == "llm_tools" for r in by_floor["native"])
 

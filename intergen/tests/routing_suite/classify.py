@@ -54,6 +54,15 @@ for each feature its held phrasings, those of its class and the held templates o
 carry that sha256 beside the number of sets counted on the held side so far, and for each labelled class and kind the
 templates and the phrasings of each side, 0 written as 0. Every floor must give the one set and the one count, or the
 run is refused: a text reads nothing a floor changes.
+
+BESIDE THEM the counts carry what no rule reads: the same sides by the class of the GRAMMAR a template is written in (a
+near miss stands beside one grammar and is labelled with another class); for each feature its held phrasings under
+another label and its held near-miss phrasings beside the grammar of its own class; for each side the phrasings that
+hold an apostrophe, a quoting apostrophe (one with no letter or digit on one of its sides), a typographic apostrophe
+or quote, a double quote; and THE CLASSES BELOW A FLOOR OF THE SIDES, by name: by label, each class whose positive
+templates stand below LEAST_TEMPLATES on a side; by label and by the class of the grammar, each class whose near-miss
+templates all stand on one side. That last count is a REPORT, printed on a line of the run and written in the counts:
+no run is refused for it.
 """
 from __future__ import annotations
 
@@ -63,6 +72,7 @@ import importlib.util
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 import time
@@ -274,7 +284,13 @@ def counts_of(rows: list[dict], steps: list[str]) -> dict:
 
 TEXT_COLUMNS = ("kind", "word", "class", "read phrasings", "read phrasings of the class",
                 "read templates of the class", "held phrasings", "held phrasings of the class",
-                "held templates of the class")
+                "held templates of the class", "held phrasings under another label",
+                "held near-miss phrasings beside the grammar of the class")
+# The quoting characters a phrasing may hold, each counted by its own pattern.
+QUOTING = (("apostrophe", re.compile("'")),
+           ("quoting_apostrophe", re.compile(r"(?<![^\W_])'|'(?![^\W_])")),
+           ("typographic_apostrophe_or_quote", re.compile("[‘’“”]")),
+           ("double_quote", re.compile('"')))
 
 
 def load_classifier(tree: Path):  # noqa: ANN201
@@ -296,15 +312,19 @@ def side_of(template_id: str, constant: str) -> str:
 
 
 def text_stands(rows: list[dict], classifier) -> dict:  # noqa: ANN001
-    """For each feature of the text: the rows it stands in, by labelled class, and the templates of each class."""
+    """For each feature of the text: the rows it stands in, by labelled class, the templates of each class, and its
+    near-miss rows by the class of the grammar they are written beside."""
     stands: dict = {}
     for row in rows:
         label = int(row["label_class"])
         for feature in classifier.text_features(row["text"]):
-            seen = stands.setdefault(feature, {"rows": 0, "by_class": {}, "templates": {}})
+            seen = stands.setdefault(feature, {"rows": 0, "by_class": {}, "templates": {}, "near_misses": {}})
             seen["rows"] += 1
             seen["by_class"][label] = seen["by_class"].get(label, 0) + 1
             seen["templates"].setdefault(label, set()).add(row["template_id"])
+            if row["kind"] == "negative":
+                beside = int(row["grammar_class"])
+                seen["near_misses"][beside] = seen["near_misses"].get(beside, 0) + 1
     return stands
 
 
@@ -326,28 +346,65 @@ def text_set(read_rows: list[dict], classifier) -> tuple[list[list], int]:  # no
 
 
 def text_held(features: list[list], held_rows: list[dict], classifier) -> list[list]:  # noqa: ANN001
-    """Each feature of the set with its held phrasings, those of its class and the held templates of its class."""
+    """Each feature of the set with its held phrasings, those of its class, the held templates of its class, its held
+    phrasings under another label and its held near-miss phrasings beside the grammar of its class."""
     stands = text_stands(held_rows, classifier)
-    nothing = {"rows": 0, "by_class": {}, "templates": {}}
+    nothing = {"rows": 0, "by_class": {}, "templates": {}, "near_misses": {}}
     counted = []
     for feature in features:
         seen = stands.get((feature[0], feature[1]), nothing)
-        counted.append([*feature, seen["rows"], seen["by_class"].get(feature[2], 0),
-                        len(seen["templates"].get(feature[2], ()))])
+        of_the_class = seen["by_class"].get(feature[2], 0)
+        counted.append([*feature, seen["rows"], of_the_class, len(seen["templates"].get(feature[2], ())),
+                        seen["rows"] - of_the_class, seen["near_misses"].get(feature[2], 0)])
     return counted
 
 
-def text_sides(rows: list[dict], constant: str) -> dict:
-    """For each labelled class and kind: [templates, phrasings] of the READ side and of the HELD side, 0 as 0."""
+def text_sides(rows: list[dict], constant: str, by: str = "label_class") -> dict:
+    """For each class and kind: [templates, phrasings] of the READ side and of the HELD side, 0 as 0. The class is
+    the one a row is labelled with, or with ``by`` the class of the grammar its template is written in."""
     kinds = sorted({row["kind"] for row in rows})
-    labels = sorted({int(row["label_class"]) for row in rows})
+    labels = sorted({int(row[by]) for row in rows})
     seen = {(label, kind, side): [set(), 0] for label in labels for kind in kinds for side in ("READ", "HELD")}
     for row in rows:
-        on = seen[(int(row["label_class"]), row["kind"], side_of(row["template_id"], constant))]
+        on = seen[(int(row[by]), row["kind"], side_of(row["template_id"], constant))]
         on[0].add(row["template_id"])
         on[1] += 1
     return {str(label): {kind: {side: [len(seen[(label, kind, side)][0]), seen[(label, kind, side)][1]]
                                 for side in ("READ", "HELD")} for kind in kinds} for label in labels}
+
+
+def text_quoting(rows: list[dict], constant: str) -> dict:
+    """For each side: the phrasings that hold each quoting character of QUOTING, 0 as 0."""
+    counted = {side: {name: 0 for name, _ in QUOTING} for side in ("READ", "HELD")}
+    for row in rows:
+        on = counted[side_of(row["template_id"], constant)]
+        for name, pattern in QUOTING:
+            on[name] += 1 if pattern.search(row["text"]) else 0
+    return counted
+
+
+def sides_below(by_label: dict, by_grammar: dict, least: int) -> dict:
+    """THE CLASSES BELOW A FLOOR OF THE SIDES, a report, each class as [class, READ templates, HELD templates]: by
+    label, each class whose positive templates stand below ``least`` on a side; by label and by the class of the
+    grammar a template is written in, each class whose near-miss templates all stand on one side."""
+    def named(sides: dict, kind: str, below) -> list[list]:  # noqa: ANN001
+        found = []
+        for name in sorted(sides, key=int):
+            read, held = (sides[name].get(kind, {}).get(side, [0, 0])[0] for side in ("READ", "HELD"))
+            if below(read, held):
+                found.append([int(name), read, held])
+        return found
+
+    def few(read: int, held: int) -> bool:
+        return min(read, held) < least
+
+    def on_one_side(read: int, held: int) -> bool:
+        return read + held > 0 and min(read, held) == 0
+
+    return {"positive_templates_below_the_least_on_a_side": named(by_label, "positive", few),
+            "near_miss_templates_on_one_side_only": {
+                "by_label": named(by_label, "negative", on_one_side),
+                "by_grammar_class": named(by_grammar, "negative", on_one_side)}}
 
 
 def text_counts(rows: list[dict], floors: list[str], classifier) -> dict:  # noqa: ANN001
@@ -355,6 +412,11 @@ def text_counts(rows: list[dict], floors: list[str], classifier) -> dict:  # noq
     the held side counted; every floor gives the one set and the one count or the run is refused."""
     harness = sys.modules["routing_suite_harness"]
     constant = classifier.SIDE_CONSTANT
+    astray = sorted({row["template_id"] for row in rows
+                     if row["kind"] == "positive" and int(row["label_class"]) != int(row["grammar_class"])})
+    if astray:                                  # the positive floor is counted by the label: the two are one class
+        raise harness.HarnessError("a positive row is labelled with a class that is not its grammar's: "
+                                   + ", ".join(astray))
     by_floor = [[row for row in rows if row["floor"] == floor] for floor in floors]
     sets = [text_set([row for row in of_floor if side_of(row["template_id"], constant) == "READ"], classifier)
             for of_floor in by_floor]
@@ -368,16 +430,28 @@ def text_counts(rows: list[dict], floors: list[str], classifier) -> dict:  # noq
     held = [text_held(features, [row for row in of_floor if side_of(row["template_id"], constant) == "HELD"],
                       classifier) for of_floor in by_floor]
     sides = [text_sides(of_floor, constant) for of_floor in by_floor]
-    if any(found != held[0] for found in held[1:]) or any(found != sides[0] for found in sides[1:]):
+    beside = [(text_sides(of_floor, constant, "grammar_class"), text_quoting(of_floor, constant))
+              for of_floor in by_floor]
+    if any(found != held[0] for found in held[1:]) or any(found != sides[0] for found in sides[1:]) \
+            or any(found != beside[0] for found in beside[1:]):
         raise harness.HarnessError("the floors do not give one held count of the text's features")
     print(f"TEXT HELD SIDE COUNTED for the set {set_sha256}: {len(held[0])} features on {len(floors)} floors, one "
           f"count", file=sys.stderr)
+    below = sides_below(sides[0], beside[0][0], classifier.LEAST_TEMPLATES)
+    shown = [("positive templates below the least on a side", below["positive_templates_below_the_least_on_a_side"])]
+    shown += [(f"near-miss templates on one side only, {by.replace('_', ' ')}", found)
+              for by, found in below["near_miss_templates_on_one_side_only"].items()]
+    print("TEXT SIDES, CLASSES BELOW A FLOOR (a report; READ/HELD templates): " + "; ".join(
+        f"{name}: " + (", ".join(f"{of} ({read}/{on_held})" for of, read, on_held in found) or "none")
+        for name, found in shown), file=sys.stderr)
     return {"side_constant": constant, "least_rows": classifier.LEAST_ROWS,
             "least_templates": classifier.LEAST_TEMPLATES, "share": str(classifier.SHARE),
             "names_no_class_of": sorted(classifier.TEXT_NAMES_NO),
             "sets_counted_on_the_held_side": classifier.SETS_COUNTED_ON_THE_HELD_SIDE, "set_sha256": set_sha256,
             "read_features_left_out_for_a_class_the_text_names_none_of": silent,
-            "sides_by_class_and_kind": sides[0], "feature_columns": list(TEXT_COLUMNS), "features": held[0]}
+            "sides_by_class_and_kind": sides[0], "sides_by_grammar_class_and_kind": beside[0][0],
+            "quoting_characters_by_side": beside[0][1], "classes_below_a_floor_of_the_sides": below,
+            "feature_columns": list(TEXT_COLUMNS), "features": held[0]}
 
 
 def counts_text(out: Path, corpus: Path, summary: dict) -> str:

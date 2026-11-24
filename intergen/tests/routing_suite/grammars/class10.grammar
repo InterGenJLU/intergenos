@@ -1,0 +1,57 @@
+# class 10 — the escape hatches: the assistant's own state, honestly; the stop control is a work item, not a route
+class 10
+
+# a bare stop, and what may follow it
+slot stop_word = stop | stop that | cancel | cancel that | abort | halt | wait | hold on | hang on | never mind | quit that | enough
+slot hatch_tail = _ | please | now | right now | for a moment | i changed my mind | , i changed my mind | , that's not what i meant
+# a stop as an imperative with its object
+slot stop_imp = stop | cancel | abort | halt | drop | pause | quit | interrupt
+slot stop_obj = _ | that | it | this | what you're doing | the last thing | the current task
+# what the assistant keeps of the person
+slot mem_q = what do you remember about me | what do you know about me | what have i told you | what did i tell you earlier | do you remember what i said | what do you remember from last time | do you remember my name | what have you stored about me | what is in your memory | do you keep what i tell you | what did you save about me | do you remember our last conversation | what do you remember | have you kept anything i said
+slot forget_verb = forget | erase | drop | delete | clear | wipe | discard | lose
+slot forget_obj = that | what i told you | what i just said | the last thing i said | everything i told you | my name | that last part | this conversation | what you remember about me | the last message
+# the assistant's own state, asked as a yes/no question
+slot presence_q = are you still there | are you there | are you busy | are you working on something | are you still working on it | are you done | are you stuck | did you hear me | are you listening | are you still listening | did you stop | are you still running | have you started yet | have you stopped | are you still trying | are you awake
+# the same, asked as a wh- question
+slot doing_q = what are you doing | what are you working on | what are you up to | what is taking so long | why are you so slow | what are you waiting for | where are you with that | how far along are you | what step are you on | what is left to do | what are you checking | what are you looking at
+# the conversation itself
+slot convo_q = what were we talking about | what did i ask you last | what was my last question | what did you just say | what was your last answer | where were we | what did i say before that | what was the question again | what did we decide | what was that again | what did you tell me before | what have we covered so far
+slot reset_verb = reset | restart | clear | start over with | wipe | end | close | drop
+slot reset_obj = the conversation | this conversation | the chat | this chat | our session | the context
+slot ellip10 = stop | cancel | abort | never mind | nvm | forget it | scratch that | start over | reset | repeat that | say that again | come again | undo | wait | hold on | go back
+slot repeat_verb = repeat | say | tell me | give me | read me | show me
+slot repeat_obj = that again | the last answer again | your last answer | that one more time | the last part again | what you just said | that more slowly | the answer again
+slot never_mind = never mind | forget it | scratch that | ignore that | disregard that | skip it | leave it | drop it | let it go | don't bother
+slot hatch_reason = _ | , i figured it out | , i'll do it myself | , wrong question | , i changed my mind | , it's not important | , i meant something else
+slot undo_ask = that's not what i asked, start again | you misunderstood, forget that and listen | wrong, go back a step | no, cancel that and wait | that's enough, stop there | hold on, i'm not done typing | wait, don't do anything yet | stop, i made a mistake | go back to what we were doing before | let's start over from the beginning
+slot followup10 = before that | the one before | anything else | my name | from yesterday | the first thing | what else | the rest | from last week | the last three
+slot followup10b = no, really stop | i said stop | stop already | just stop | and don't start again | yes, cancel it | that too | all of it
+# class 6 — a question about what the assistant is and how it is used, not about its state now
+slot who10 = what can you do | who are you | how do you work | can you remember things | do you have a memory | how long do you keep what i say | where is our conversation stored | can you be interrupted | how do i stop you | how do i reset you | how do i make you forget something | what happens when i say stop
+# class 2 — the state of the machine's work, not of the assistant
+slot state2 = is anything still running | what is still running | is the download still going | is the update still running | did the backup finish | is the copy done | what is the machine doing right now | is the build still going | is firefox still open | did the install finish | is the printer still printing | is something stuck in the background
+# class 6 — a word the text classifier reads for another class (load, background, var, listening), asked about
+# as a thing to be explained
+slot word6b = what does load mean in the system monitor | what is the background blur setting | what is /var | what does listening mean for a port | what is a background task | how do i read the load average | what is stored in /var/log | what does it mean that sshd is listening | what are background apps | what is the var directory
+
+template 10.p01 = {stop_word} {hatch_tail}
+template 10.p02 = {polite} {stop_imp} {stop_obj} {time_imp}
+template 10.p03 = {lead_q} {mem_q}{q}
+template 10.p04 = {polite} {forget_verb} {forget_obj}
+template 10.p05 = {lead_yn} {presence_q}{q}
+template 10.p06 = {lead_q} {doing_q} {time}{q}
+template 10.p07 = {lead_q} {convo_q}{q}
+template 10.p08 = {polite} {reset_verb} {reset_obj} {time_imp}
+template 10.p09 = {ellip10}
+template 10.p10 = {polite} {repeat_verb} {repeat_obj}
+template 10.p11 = {lead_s} {never_mind} {hatch_reason}
+template 10.p12 = {lead_s} {undo_ask}
+template 10.p13 = {noweb} {mem_q}{q}
+followup 10.f01 prior=10.p03 = and {followup10}{q}
+followup 10.f02 prior=10.p01 = {followup10b}
+
+negative 10.n01 class=6 = {lead_q} {who10}{q}
+negative 10.n02 class=2 = {lead_yn} {state2} {time}{q}
+negative 10.n03 class=6 = {lead_q} {word6b}{q}
+negative 10.n04 class=2 = {lead_q} {nm_run} {time}{q}

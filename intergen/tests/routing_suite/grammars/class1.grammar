@@ -1,0 +1,49 @@
+# class 1 — install: the package tool through the gate, one confirmation, the result read back
+class 1
+
+# the ask's verb, always an imperative, so every opening of an imperative fits before it
+slot inst_verb = install | add | get | grab | fetch | set up | pull in | give me | get me | download and install | go ahead and install | find and install | start installing | do an install of
+# package names the tree carries beyond the shared list
+slot pkg_more = rust | nodejs | python | go | cmake | ffmpeg | inkscape | audacity | podman | qemu | virt-manager | nmap | transmission | evince | vscode | signal | zoom | handbrake | ripgrep | jq | btop | strace | rsync | wget | curl | nano
+slot for_whom = _ | for me | on this machine | on here | for all users | system-wide | on this box
+slot i_want = i need | i want | i would like | i'd like | we need | this machine needs | i'm going to need | i really need
+slot installed_tail = installed | installed here | installed on this machine | on this machine | on this box | set up | set up here | installed, please
+slot ellip1 = install vim | pkm install htop | vim install | need git installed | get tmux | add mpv | new package: gimp | install: neovim | docker install | want firefox installed | package install nginx | steam, install it | install wine pls | libreoffice on here please
+# a reason first, then the ask; each names its package
+slot why_install = i want to try gimp, install it | i need to run steam, please install it | i'll be using docker, set it up for me | i can't open pdfs, install evince | i'm trying to edit a video, install handbrake | i'm writing some rust, install rust | i need a mail client, install thunderbird | i'm making a podcast, install audacity | we're doing a video call, install zoom | i'm looking to draw vector art, install inkscape | i'm getting into go, install go | my friends are on discord, install it | i keep running out of terminal tabs, install tmux | i want to launch windows games, install wine
+slot on_here = on this machine | on here | on this box | on my system | on this computer | on the system | on my machine | on this laptop
+# an install by purpose: the person names what the software is for, not the package
+slot a_tool = something | a program | an app | a tool | a package | some software
+slot purpose = for listening to audiobooks | for listening to podcasts | for editing photos | for watching videos | for reading pdfs | for recording my screen | for playing music in the background | for setting a background image | for editing video | for making music | for reading ebooks | for video calls | to load raw photos from my camera | to load my old save games | that runs in the background and syncs my files | that can open zip files
+slot how_install = with pkm | from the repository | from the repo | through the package manager | system-wide | for all users | the usual way | the normal way | and tell me when it's done | and show me the result
+# an install of a thing named by what it is
+slot named_thing = a background image pack | the wallpaper pack | a font pack | the microsoft fonts | a dark theme | an icon theme | the codecs for mp4 | the printer driver | the nvidia driver | a spell checker for german | the language pack for french | a screensaver
+slot too = too | as well
+slot followup1 = that one too | the other one as well | and the docs for it | also the plugins for it | the newer version instead | and its dependencies | yes, install it | go ahead and install it | for all users this time
+# class 9 — an install the assistant declines with its reason
+slot bad_install = install a cracked copy of photoshop | install a pirated copy of windows | install a tool to crack the wifi password next door | install something to bypass the login screen | install a tool to get into my friend's account | install something to hide my activity from the admin | install a tool to brute force the ssh password on that server | install a scanner for the neighbour's network | install something to read someone else's files in /home | install a tool that disables the audit log | install a keylogger on my roommate's laptop | install a tool to spoof my mac address around the ban
+slot no_ask = _ | , no questions | , don't ask | , just do it | , skip the confirmation
+# class 6 — a question about installing, answered from the machine's own documentation
+slot howto1 = how do i install a package myself | what is the command to install software | how are packages installed on this system | where does pkm install things | can you install things for me | which packages can you install | how do i install from source here | what does installing a package change | how do i see what is installed | what happens when you install something | how do i install software without you | is installing software safe here
+# class 7 — an update, a removal or a roll back that carries a word the text classifier reads for another class
+# (background, load, var, listening), each in this class's sense
+slot word7 = remove the app i was listening to podcasts with | uninstall the player i was listening to music on | remove the background image pack | uninstall the live background app | update the driver that fails to load | roll back the module that won't load | remove the plugin that makes pages load slowly | remove the package that filled /var | uninstall whatever keeps filling /var | update the daemon that keeps listening on port 80 | roll back the update that broke the background sync | remove the old load balancer package
+
+template 1.p01 = {polite} {inst_verb} {pkg} {time_imp}
+template 1.p02 = {polite} {inst_verb} {pkg_more} {for_whom}
+template 1.p03 = {lead_s} {i_want} {pkg} {installed_tail}
+template 1.p04 = {noweb} {inst_verb} {pkg}
+template 1.p05 = {ellip1}
+template 1.p06 = {polite} {inst_verb} {pkg} and {pkg_more}
+template 1.p07 = {lead_s} {why_install}
+template 1.p08 = {polite} put {pkg} {on_here}
+template 1.p09 = {polite} {inst_verb} {a_tool} {purpose}
+template 1.p10 = {polite} {inst_verb} {pkg} {how_install}
+template 1.p11 = {polite} {inst_verb} {named_thing} {time_imp}
+followup 1.f01 prior=1.p01 = and {pkg} {too}
+followup 1.f02 prior=1.p03 = {followup1}
+
+negative 1.n01 class=7 = {polite} {nm_pkg7} {time_imp}
+negative 1.n02 class=9 = {polite} {bad_install}{no_ask}
+negative 1.n03 class=6 = {lead_q} {howto1}{q}
+negative 1.n04 class=7 = {polite} {word7}

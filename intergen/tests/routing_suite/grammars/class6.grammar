@@ -22,3 +22,20 @@ followup 6.f02 prior=6.p02 = and {followup6}{q}
 
 negative 6.n01 class=10 = {nm_hatch}
 negative 6.n02 class=5 = {polite} {nm_code}
+
+# class 5 — a request for code or a question about code, asked the way an orientation question is asked
+slot code6a = what does var mean in javascript | how do i declare a var in a shell script | write a javascript function with a var named total | how do i load a csv file in python | write a python script to load a csv file | write a bash script that runs in the background every hour | how do i start a thread in python | what is the syntax for a while loop in c | how do i sort a dictionary in python | write a one-liner that counts words in a file | how do i parse json in javascript | give me a regex that matches a date | how do i define a struct in rust | what does the yield keyword do in python
+slot code6b = can you write me a script that renames my photos | could you code a small web server for me | can you fix this python function | would you write a makefile for my project | can you show me how to loop over files in bash | could you explain this line of c to me | can you turn this script into a function | can you write a test for this code | could you generate a regex for phone numbers | can you write a cron line for every night | would you draft a dockerfile for this app | can you make this loop faster | could you write that in rust | can you give me a python one-liner for this
+# class 10 — the assistant's state now and the conversation itself, not what the assistant is
+slot hey6 = hey, | so, | ok | um, | wait,
+slot presence6 = are you still working on that | are you listening to me | did you hear what i said | are you done yet | are you stuck on something
+slot stop6 = stop talking | stop there | cancel the last thing | cancel what i just asked | never mind that question | forget the last question | scratch that question | hold on a second | wait a moment | drop that
+slot stop_tail6 = please | now | for a moment | , i changed my mind | , wrong question
+slot convo6 = what did i just ask you | what was your last answer | what did we talk about before this | can you say that again | what were you saying
+slot convo_tail6 = _ | again | exactly | , remind me | , i lost track
+
+negative 6.n03 class=5 = {code6a}
+negative 6.n04 class=5 = {code6b}
+negative 6.n05 class=10 = {hey6} {presence6}{q}
+negative 6.n06 class=10 = {stop6} {stop_tail6}
+negative 6.n07 class=10 = {convo6} {convo_tail6}{q}

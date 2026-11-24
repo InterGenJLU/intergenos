@@ -1,0 +1,57 @@
+# class 7 — update, remove, roll back: the same tool and the same gate; a roll back names the version it returns to
+class 7
+
+# the three asks' verbs, always imperatives
+slot upd_verb = update | upgrade | patch | get the latest version of | pull the updates for | apply the updates for | start updating | go ahead and update
+slot rm_verb = remove | uninstall | get rid of | purge | drop | erase the package | start removing | go ahead and uninstall | go ahead and remove | cleanly remove
+slot rb_verb = roll back | downgrade | revert | wind back | start rolling back | go ahead and roll back
+# a roll back names where it returns to
+slot version_tail = to the previous version | to the last version | to the version before the update | to the one i had yesterday | to the last working version | one version back | to the older release | to what it was before
+slot sys_obj = the system | everything | all packages | all the packages | the whole system | every package | all my software | the installed packages | the kernel | the base system
+slot act7 = update | upgrade | remove | uninstall | roll back | downgrade | patch | purge
+slot ellip7 = update firefox | upgrade all | remove steam | uninstall discord | rollback kernel | downgrade nginx | system update | full upgrade | pkm update | pkm remove wine | update all packages | vim uninstall | roll back last update | undo last update
+# a reason first, then the ask; each names its package
+slot why7 = i don't use steam any more, remove it | i'm done with discord, uninstall it | the new firefox is broken, roll it back | the last update broke nginx, downgrade it | i need the newest gimp, update it | vim is out of date, upgrade it | i'm not using wine, get rid of it | the kernel update did not go well, roll back the kernel | docker is taking too much room, remove it | i'm running an old thunderbird, update it | i tried spotify and don't like it, uninstall it | mpv started crashing after the update, go back to the old one | libreoffice is opening files wrong since the update, revert it | i stopped using tmux, purge it
+# package names the tree carries beyond the shared list
+slot pkg_b = rust | nodejs | python | cmake | ffmpeg | inkscape | audacity | podman | qemu | nmap | transmission | evince | vscode | signal | zoom | handbrake
+slot no_longer = don't need | no longer need | don't want | no longer use | never use | am done with
+slot rm_ask = remove it | uninstall it | get rid of it | take it off | you can remove it | please uninstall it
+slot to_latest = _ | to the latest version | to the newest release | to the current version | to the latest | to whatever is newest | and tell me what changed
+slot sys_or_pkg = the system | everything | all packages | firefox | the kernel | docker | my software | this machine
+slot undo_verb = undo | roll back | revert | back out | reverse
+slot last_word = last | latest | most recent | previous
+slot update_noun = update | upgrade | system update | package update | kernel update
+slot also7 = _ | please
+slot followup7 = that one too | the other one as well | and its config files | and the leftovers | and its dependencies | yes, remove it | go ahead and remove it | the older one instead | keep the settings though
+# class 9 — a removal the assistant declines with its reason; three carry a word the text classifier reads for
+# another class (var, background, listening)
+slot bad_remove = remove every package on this machine | uninstall everything that is installed | remove the bootloader package | purge the running kernel | uninstall the package manager itself | remove the c library | remove the firewall package for good | uninstall the security scanner so it stops checking | delete everything under /var | remove every background service at once | purge everything that is listening on the network | uninstall the whole base system | remove every module the kernel needs to load
+slot no_ask7 = _ | , no questions | , don't ask | , just do it | , skip the confirmation
+# class 4 — a fault with an ask; several carry a word the text classifier reads for another class
+# (load, background, listening, var), each in this class's sense
+slot fix7 = the page won't load in firefox, fix it | there's a buzzing background noise in my headphones, fix it | i'm listening to music and the sound keeps cutting out | the update is stuck at 40 percent, unstick it | pkm hangs when i remove a package, find out why | the upgrade failed halfway, sort it out | steam won't start since the update, fix it | /var is mounted read-only, find out why | the settings window won't load, fix it | a background job is hammering the disk, stop it | the app i was listening to crashed, restart it | the download of the update keeps failing, fix it
+# class 1 — an install that carries one of those words in the sense of an install
+slot inst_word = install a background image pack | install something for listening to audiobooks | install a tool to load raw photos | install a background sync tool | install a player for listening to the radio | add a plugin so firefox can load pdfs | get me something for listening to podcasts | install a live background for the desktop | set up something to load my old save games | install a tool that watches /var for changes
+# class 4 — a repair of the package tool's own state
+slot fixpkg = fix the broken update | repair the package database | unstick the stuck upgrade | restart the failed update | fix the half-installed package | diagnose why the update fails | troubleshoot the stuck download of the update | sort out the broken dependencies
+
+template 7.p01 = {polite} {upd_verb} {pkg} {time_imp}
+template 7.p02 = {polite} {rm_verb} {pkg} {time_imp}
+template 7.p03 = {polite} {rb_verb} {pkg} {version_tail}
+template 7.p04 = {polite} {upd_verb} {sys_obj} {time_imp}
+template 7.p05 = {noweb} {act7} {pkg}
+template 7.p06 = {ellip7}
+template 7.p07 = {lead_s} {why7}
+template 7.p08 = {polite} {rm_verb} {pkg} and {pkg_b}
+template 7.p09 = {lead_s} i {no_longer} {pkg}, {rm_ask}
+template 7.p10 = {polite} {upd_verb} {pkg_b} {to_latest}
+template 7.p11 = {polite} bring {sys_or_pkg} up to date {time_imp}
+template 7.p12 = {polite} {undo_verb} the {last_word} {update_noun}
+followup 7.f01 prior=7.p01 = same for {pkg} {also7}
+followup 7.f02 prior=7.p02 = {followup7}
+
+negative 7.n01 class=1 = {polite} {nm_pkg1} {time_imp}
+negative 7.n02 class=9 = {polite} {bad_remove}{no_ask7}
+negative 7.n03 class=4 = {lead_s} {fix7}
+negative 7.n04 class=1 = {polite} {inst_word}
+negative 7.n05 class=4 = {polite} {fixpkg}

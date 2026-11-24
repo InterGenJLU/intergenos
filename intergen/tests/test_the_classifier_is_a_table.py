@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import ast
 import dataclasses
+import hashlib
 import importlib.util
 import fnmatch
 import json
@@ -108,9 +109,18 @@ def test_every_feature_reads_fields_a_claim_holds():
 
 
 def _of_the_package(path):
-    """The modules of the package a file imports, each by its name."""
+    """The modules of the package a file imports, each by its name, and the
+    two ways a file imports a module by a computed name, each named: a
+    statement that imports importlib or a name of it, and the name
+    __import__."""
     found = set()
     for node in ast.walk(ast.parse(Path(path).read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Name) and node.id == "__import__":
+            found.add("the name __import__")
+        if isinstance(node, (ast.Import, ast.ImportFrom)) and "importlib" in {
+                name.split(".")[0] for name in [alias.name for alias in node.names]
+                + [getattr(node, "module", None) or ""]}:
+            found.add("the module importlib")
         if isinstance(node, ast.Import):
             found |= {alias.name for alias in node.names
                       if alias.name.split(".")[0] == "intergen"}
@@ -127,6 +137,32 @@ def test_the_classifier_imports_nothing_that_acts():
     """It reads the leaf of the verbs' forms, and the leaf reads nothing."""
     assert _of_the_package(rc.__file__) == {"intergen.verb_forms"}
     assert _of_the_package(Path(rc.__file__).with_name("verb_forms.py")) == set()
+
+
+DYNAMIC_FORMS = {
+    "importlib imported": (
+        'import importlib\n'
+        'router = importlib.import_module("intergen.router")\n',
+        {"the module importlib"}),
+    "a name of importlib imported": (
+        'from importlib import import_module\n'
+        'router = import_module("intergen.router")\n',
+        {"the module importlib"}),
+    "the builtin called": (
+        'router = __import__("intergen.router")\n',
+        {"the name __import__"}),
+}
+
+
+@pytest.mark.parametrize("form", sorted(DYNAMIC_FORMS))
+def test_an_import_by_a_computed_name_is_named(form, tmp_path):
+    """No import statement names the package where a module is imported by a
+    computed name, so the two names that make such an import are named
+    instead: a file that holds one is not read as importing nothing."""
+    source, named = DYNAMIC_FORMS[form]
+    path = tmp_path / "module.py"
+    path.write_text(source, encoding="utf-8")
+    assert _of_the_package(path) == named
 
 
 def _recomputed_features(counts):
@@ -325,10 +361,11 @@ def test_the_check_form_of_the_driver_tells_a_difference(
         driver, tmp_path, capsys, monkeypatch):
     # The text pass rides the counts: it reads the classifier of the tree the
     # summary names, through the harness beside the driver, and each row's
-    # own floor, template and text.
+    # own floor, template, text and the class of its grammar.
     monkeypatch.setitem(sys.modules, "routing_suite_harness", None)
     driver.load_harness()
-    planted = [dict(row, floor="locked", template_id=f"t{at}", text="what is it")
+    planted = [dict(row, floor="locked", template_id=f"t{at}", text="what is it",
+                    grammar_class=row["label_class"])
                for at, row in enumerate(PLANTED_ROWS)]
     rows = tmp_path / "claims.jsonl"
     rows.write_text("".join(json.dumps(row) + "\n" for row in planted),
@@ -366,6 +403,141 @@ def test_the_check_form_of_the_driver_tells_a_difference(
                     encoding="utf-8")
     assert forms(counts=str(kept)) == 0
     assert json.loads(kept.read_text(encoding="utf-8"))["counted_from"]["rows"] == 4
+
+
+# Template ids whose side at the classifier's constant is typed here; the first
+# case below holds each to the rule's own words, computed without the driver.
+ON_THE_READ_SIDE = ("6.p02", "6.p05", "6.p06", "9.p02", "9.p03", "9.p06", "9.n02")
+ON_THE_HELD_SIDE = ("6.p01", "6.p03", "6.p04", "6.n04", "2.n01", "9.p01")
+BY_LABEL = {
+    "2": {"negative": {"READ": [1, 1], "HELD": [1, 2]},
+          "positive": {"READ": [0, 0], "HELD": [0, 0]}},
+    "6": {"negative": {"READ": [0, 0], "HELD": [1, 1]},
+          "positive": {"READ": [3, 20], "HELD": [3, 6]}},
+    "9": {"negative": {"READ": [0, 0], "HELD": [0, 0]},
+          "positive": {"READ": [3, 20], "HELD": [1, 1]}},
+}
+BY_GRAMMAR = {
+    "2": {"negative": {"READ": [0, 0], "HELD": [1, 1]},
+          "positive": {"READ": [0, 0], "HELD": [0, 0]}},
+    "6": {"negative": {"READ": [0, 0], "HELD": [1, 2]},
+          "positive": {"READ": [3, 20], "HELD": [3, 6]}},
+    "9": {"negative": {"READ": [1, 1], "HELD": [0, 0]},
+          "positive": {"READ": [3, 20], "HELD": [1, 1]}},
+}
+
+
+def _planted(template_id, kind, grammar, label, *texts):
+    return [{"floor": "locked", "template_id": template_id, "kind": kind,
+             "grammar_class": str(grammar), "label_class": str(label), "text": text}
+            for text in texts]
+
+
+def _planted_text_rows():
+    """A corpus for the text pass alone. On the read side: the word zebra in
+    20 phrasings of class 6 on three templates, the word quokka the same for
+    class 9 (a class the text names none of), and one near miss beside the
+    grammar of class 9. On the held side: zebra under its own label, under
+    another, in a near miss beside its own grammar and in one beside
+    another. Quoting characters stand on both sides."""
+    return (
+        _planted("6.p02", "positive", 6, 6, *["zebra"] * 6, 'zebra "so"', 'zebra "so"')
+        + _planted("6.p05", "positive", 6, 6, *["zebra"] * 6, "zebra 'so", "zebra so'")
+        + _planted("6.p06", "positive", 6, 6, *["zebra don't"] * 4)
+        + _planted("9.p02", "positive", 9, 9, *["quokka"] * 7)
+        + _planted("9.p03", "positive", 9, 9, *["quokka"] * 7)
+        + _planted("9.p06", "positive", 9, 9, "quokka", "quokka", "quokka ‘",
+                   "quokka ’", "quokka “", "quokka ”")
+        + _planted("9.n02", "negative", 9, 2, "plain")
+        + _planted("6.p01", "positive", 6, 6, "zebra", "zebra", "zebra ’so’")
+        + _planted("6.p03", "positive", 6, 6, "zebra", "zebra")
+        + _planted("6.p04", "positive", 6, 6, "zebra")
+        + _planted("6.n04", "negative", 6, 2, "zebra isn't", "zebra isn't")
+        + _planted("2.n01", "negative", 2, 6, "zebra")
+        + _planted("9.p01", "positive", 9, 9, "quokka zebra"))
+
+
+def _text_counts(driver, monkeypatch, rows, floors=("locked",)):
+    monkeypatch.setitem(sys.modules, "routing_suite_harness", None)
+    driver.load_harness()
+    return driver.text_counts(rows, list(floors), rc)
+
+
+def test_the_text_pass_fixes_the_set_from_the_read_rows_alone(driver, monkeypatch):
+    """The set is fixed from the read rows and the held side is counted from
+    the held rows: a side taken the other way round, a word taken for a class
+    the text names none of, and a held count read off the read rows each move
+    a number here."""
+    for template_id, side in ([(found, "READ") for found in ON_THE_READ_SIDE]
+                              + [(found, "HELD") for found in ON_THE_HELD_SIDE]):
+        odd = hashlib.sha256(
+            f"{rc.SIDE_CONSTANT}:{template_id}".encode("utf-8")).digest()[-1] % 2
+        assert ("HELD" if odd else "READ") == side, template_id
+        assert driver.side_of(template_id, rc.SIDE_CONSTANT) == side, template_id
+    text = _text_counts(driver, monkeypatch, _planted_text_rows())
+    assert [row[:9] for row in text["features"]] == [
+        ["word", "zebra", 6, 20, 20, 3, 10, 7, 4]]
+    assert text["read_features_left_out_for_a_class_the_text_names_none_of"] == 1
+    assert text["set_sha256"] == hashlib.sha256(
+        json.dumps([["word", "zebra", 6]]).encode("utf-8")).hexdigest()
+    assert text["sides_by_class_and_kind"] == BY_LABEL
+
+
+def test_the_text_pass_counts_beside_the_set_what_no_rule_reads(
+        driver, monkeypatch, capsys):
+    """Beside the set: the sides by the class of the grammar, two more held
+    columns a feature, the quoting characters of each side, and the classes
+    below a floor of the sides, reported by name and refusing nothing."""
+    text = _text_counts(driver, monkeypatch, _planted_text_rows())
+    said = capsys.readouterr().err
+    assert text["feature_columns"] == list(driver.TEXT_COLUMNS)
+    assert driver.TEXT_COLUMNS[9:] == (
+        "held phrasings under another label",
+        "held near-miss phrasings beside the grammar of the class")
+    assert text["features"] == [["word", "zebra", 6, 20, 20, 3, 10, 7, 4, 3, 2]]
+    assert text["sides_by_grammar_class_and_kind"] == BY_GRAMMAR
+    assert text["quoting_characters_by_side"] == {
+        "READ": {"apostrophe": 6, "quoting_apostrophe": 2,
+                 "typographic_apostrophe_or_quote": 4, "double_quote": 2},
+        "HELD": {"apostrophe": 2, "quoting_apostrophe": 0,
+                 "typographic_apostrophe_or_quote": 1, "double_quote": 0}}
+    assert text["classes_below_a_floor_of_the_sides"] == {
+        "positive_templates_below_the_least_on_a_side": [[2, 0, 0], [9, 3, 1]],
+        "near_miss_templates_on_one_side_only": {
+            "by_label": [[6, 0, 1]],
+            "by_grammar_class": [[2, 0, 1], [6, 0, 1], [9, 1, 0]]}}
+    assert ("TEXT SIDES, CLASSES BELOW A FLOOR (a report; READ/HELD templates): "
+            "positive templates below the least on a side: 2 (0/0), 9 (3/1); "
+            "near-miss templates on one side only, by label: 6 (0/1); ") in said
+    assert said.rstrip().endswith(
+        "near-miss templates on one side only, by grammar class: "
+        "2 (0/1), 6 (0/1), 9 (1/0)")
+
+
+def test_the_text_pass_holds_every_floor_to_the_counts_beside_the_set(
+        driver, monkeypatch):
+    """A text reads nothing a floor changes: two floors that give one count
+    give the count of one, and a quoting character on one floor alone, which
+    moves no feature and no side, is refused."""
+    rows = _planted_text_rows()
+    other = [dict(row, floor="native") for row in rows]
+    one = _text_counts(driver, monkeypatch, rows)
+    assert driver.text_counts(rows + other, ["locked", "native"], rc) == one
+    other[0] = dict(other[0], text=other[0]["text"] + ' "')
+    with pytest.raises(RuntimeError, match="the floors do not give one held count"):
+        driver.text_counts(rows + other, ["locked", "native"], rc)
+
+
+def test_the_text_pass_refuses_a_positive_row_labelled_with_another_class(
+        driver, monkeypatch):
+    """The positive floor is counted by the label alone, because a positive
+    row carries the class of its grammar: a row that no grammar writes,
+    positive and labelled with another class, is refused with its template
+    named before any side is counted."""
+    rows = _planted_text_rows() + _planted("6.p07", "positive", 6, 9, "zebra")
+    with pytest.raises(RuntimeError, match="a positive row is labelled with a "
+                       "class that is not its grammar's: 6.p07$"):
+        _text_counts(driver, monkeypatch, rows)
 
 
 def test_the_driver_refuses_the_two_forms_of_the_counts_together(tmp_path):
