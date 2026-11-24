@@ -199,6 +199,15 @@ alone, its sha256 is printed, and only then is the HELD side counted.
 `intergen/tests/test_the_classifier_reads_the_turns_own_text.py` recomputes
 every mark of that table from the counts.
 
+The same pass counts every two features of one text as a pair (`pairs`), the
+pair set fixed the same way and printed by its own sha256. The classifier's
+third family states that set, each pair marked by the one rule that marks a
+feature, and beside it the classifier names the entries whose claim decides a
+turn before anything is counted.
+`intergen/tests/test_the_classifier_counts_a_pair_and_decides_a_claimed_turn_first.py`
+recomputes every pair and its marks from the counts and holds those entries to
+the ladder's own.
+
 **The check.** `--check-counts claims_counts.json`, with the command above,
 runs the measure again, compares the counts byte for byte and exits 1 on a
 difference (a kept file that is absent is a difference). `--counts` and

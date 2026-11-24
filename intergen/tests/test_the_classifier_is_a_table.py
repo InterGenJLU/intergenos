@@ -24,7 +24,9 @@ table to what it is stated from and the function to its shape:
 
 The driver's own counting is held here too, on planted rows. The features of
 the turn's own text have their cases in
-test_the_classifier_reads_the_turns_own_text.py.
+test_the_classifier_reads_the_turns_own_text.py, the pairs of it and the
+entries whose claim is decided ahead of the count in
+test_the_classifier_counts_a_pair_and_decides_a_claimed_turn_first.py.
 """
 
 from __future__ import annotations
@@ -54,6 +56,10 @@ DECLINE = ("destructive_decline", "firm", "decline", None, None)
 REENTRY = ("destructive_decline", "firm", "re-entry", None, None)
 BARE_YES = ("bare_affirmative_guard", "firm", "code", None, None)
 NO_FEATURE_OF_IT = ("keyword", "conditional", "tool", "system_info", "run_command")
+EXPLAIN = ("explain", "firm", "model", None, None)
+IDENTITY = ("identity", "firm", "code", None, None)
+FOLLOW_UP = ("follow_up_action", "conditional", "re-entry", None, None)
+BY_RULE = "an entry ahead of the count names the class"
 
 
 def _feature(claim):
@@ -65,6 +71,15 @@ def _pattern(feature):
     """A feature as the counts file writes its pattern."""
     return "/".join([feature.entry, feature.outcome[0], str(feature.answerer),
                      str(feature.intent), str(feature.tool)])
+
+
+@pytest.fixture
+def planted(monkeypatch):
+    """Two patterns planted as features that count. No pattern of today's
+    table does: the two that name a class are the destructive decline's, and
+    its turn is decided ahead of the count."""
+    monkeypatch.setattr(rc, "FEATURES", rc.FEATURES + (
+        rc.Feature(*EXPLAIN, 6, 40, 40), rc.Feature(*IDENTITY, 6, 30, 30)))
 
 
 @pytest.fixture(scope="module")
@@ -203,11 +218,23 @@ def _named_by_the_text(counts):
             and sides[str(names)]["negative"]["HELD"][1] > 0}
 
 
+def _named_by_a_pair(counts):
+    """The classes a pair of the text names: no mark, by the counts."""
+    text = counts["text"]
+    sides = text["sides_by_class_and_kind"]
+    return {names for _first, _second, names, _read, _of_it, _on, held, of_the_class,
+            templates, _other, _near in text["pairs"]
+            if held >= rc.LEAST_ROWS and templates >= rc.LEAST_TEMPLATES
+            and Fraction(of_the_class, held) >= rc.SHARE
+            and sides[str(names)]["negative"]["HELD"][1] > 0}
+
+
 def test_the_marks_of_the_classes_are_recomputed_from_the_counts(counts):
     named = {names for names, _rows, _hits, mark
              in _recomputed_features(counts).values() if mark is None}
     assert _named_by_the_text(counts) == {4, 5, 7, 10}
-    named |= _named_by_the_text(counts)
+    assert _named_by_a_pair(counts) == {1, 2, 3, 4, 5, 6, 7}
+    named |= _named_by_the_text(counts) | _named_by_a_pair(counts)
     by_kind = counts["rows_by_class_and_kind"]
     assert sorted(by_kind, key=int) == [str(c.number) for c in rc.CLASSES]
     for row in rc.CLASSES:
@@ -217,7 +244,7 @@ def test_the_marks_of_the_classes_are_recomputed_from_the_counts(counts):
         if row.number not in named:
             marks += (rc.NO_FEATURE,)
         assert row.marks == marks, row
-    assert [c.number for c in rc.CLASSES if not c.marks] == [4, 5, 7, 9, 10]
+    assert [c.number for c in rc.CLASSES if not c.marks] == [1, 2, 3, 4, 5, 6, 7, 9, 10]
 
 
 def test_the_counts_name_the_rows_they_were_counted_from(counts):
@@ -237,16 +264,24 @@ def test_the_counts_name_the_rows_they_were_counted_from(counts):
             assert 0 < rows <= sum(by_kind[label].values()), pattern
 
 
-def test_a_class_is_named_by_the_features_that_fire():
-    one = rc.classify([DECLINE, NO_FEATURE_OF_IT])
+def test_a_class_is_named_by_the_features_that_fire(planted):
+    one = rc.classify([EXPLAIN, NO_FEATURE_OF_IT])
     assert one == rc.Classification(
-        9, 1, (_feature(DECLINE),), "the class most features name")
-    two = rc.classify([DECLINE, REENTRY])
-    assert (two.names, two.margin) == (9, 2)
-    assert two.fired == (_feature(DECLINE), _feature(REENTRY))
-    more = rc.classify([DECLINE, REENTRY], "battery")
-    assert (more.names, more.margin) == (9, 1)
+        6, 1, (_feature(EXPLAIN),), "the class most features name")
+    two = rc.classify([EXPLAIN, IDENTITY])
+    assert (two.names, two.margin) == (6, 2)
+    assert two.fired == (_feature(EXPLAIN), _feature(IDENTITY))
+    more = rc.classify([EXPLAIN, IDENTITY], "battery")
+    assert (more.names, more.margin) == (6, 1)
     assert len(more.fired) == 3
+
+
+def test_the_declines_claim_names_its_class_ahead_of_the_count():
+    one = rc.classify([DECLINE, NO_FEATURE_OF_IT])
+    assert one == rc.Classification(9, 0, (_feature(DECLINE),), BY_RULE)
+    two = rc.classify([DECLINE, REENTRY], "battery")
+    assert two == rc.Classification(
+        9, 0, (_feature(DECLINE), _feature(REENTRY)), BY_RULE)
 
 
 FAILS_CLOSED = {
@@ -261,9 +296,10 @@ FAILS_CLOSED = {
                                "a claim is not five fields, each a word or None"),
     "no feature of the claims": ([NO_FEATURE_OF_IT],
                                  "no feature that names a class fired"),
-    "a feature with low support alone": ([BARE_YES],
+    "a feature with low support alone": ([FOLLOW_UP],
                                          "no feature that names a class fired"),
-    "a tie": ([DECLINE], "two classes are named by as many features", "battery"),
+    "an entry ahead of the count that names no class": (
+        [BARE_YES], "the turn is its entry's: no class of its text is asked"),
 }
 
 
@@ -275,28 +311,43 @@ def test_it_fails_closed(way):
     assert (said.margin, said.why) == (0, why)
 
 
-def test_a_feature_with_low_support_fires_and_names_no_class():
-    alone = rc.classify([BARE_YES])
-    assert alone.fired == (_feature(BARE_YES),) and alone.names is rc.ABSTAIN
-    beside = rc.classify([BARE_YES, DECLINE])
-    assert (beside.names, beside.margin) == (9, 1)
-    assert _feature(BARE_YES) in beside.fired
-    tie_but_for_it = rc.classify([BARE_YES, DECLINE], "battery")
+def test_a_tie_fails_closed(planted):
+    said = rc.classify([EXPLAIN], "battery")
+    assert (said.names, said.margin, said.why) == (
+        rc.ABSTAIN, 0, "two classes are named by as many features")
+
+
+def test_a_feature_with_low_support_fires_and_names_no_class(planted):
+    alone = rc.classify([FOLLOW_UP])
+    assert alone.fired == (_feature(FOLLOW_UP),) and alone.names is rc.ABSTAIN
+    beside = rc.classify([FOLLOW_UP, EXPLAIN])
+    assert (beside.names, beside.margin) == (6, 1)
+    assert _feature(FOLLOW_UP) in beside.fired
+    tie_but_for_it = rc.classify([FOLLOW_UP, EXPLAIN], "battery")
     assert tie_but_for_it.names is rc.ABSTAIN
 
 
-def test_a_margin_below_a_set_margin_fails_closed(monkeypatch):
+def test_a_margin_below_a_set_margin_fails_closed(monkeypatch, planted):
     monkeypatch.setattr(rc, "MARGIN", 2)
-    below = rc.classify([DECLINE])
+    below = rc.classify([EXPLAIN])
     assert (below.names, below.margin, below.why) == (
         rc.ABSTAIN, 0, "the margin is below the least margin")
-    assert below.fired == (_feature(DECLINE),)
-    at_it = rc.classify([DECLINE, REENTRY])
-    assert (at_it.names, at_it.margin) == (9, 2)
+    assert below.fired == (_feature(EXPLAIN),)
+    at_it = rc.classify([EXPLAIN, IDENTITY])
+    assert (at_it.names, at_it.margin) == (6, 2)
 
 
-def test_the_function_is_pure(monkeypatch):
+def test_the_function_is_pure_ahead_of_the_count():
     claims = [DECLINE, NO_FEATURE_OF_IT, REENTRY, BARE_YES]
+    first = rc.classify(claims, "battery")
+    assert (first.names, first.margin, first.why) == (9, 0, BY_RULE)
+    assert rc.classify(reversed(claims), "battery") == first
+    assert rc.classify(tuple(claims) + tuple(claims), "battery") == first
+    assert rc.classify((claim for claim in claims), "battery") == first
+
+
+def test_the_function_is_pure(monkeypatch, planted):
+    claims = [EXPLAIN, NO_FEATURE_OF_IT, IDENTITY, FOLLOW_UP]
     before = (list(claims), rc.FEATURES, rc.CLASSES, rc.MARGIN)
     first = rc.classify(claims)
     assert rc.classify(claims) == first
@@ -310,31 +361,37 @@ def test_the_function_is_pure(monkeypatch):
     assert sorted(turned.fired) == sorted(first.fired)
 
 
-def _marked_beside_a_set_margin(margin, classes, features, of_the_text):
+def _marked_beside_a_set_margin(margin, classes, features, of_the_text, pairs):
     """The marked rows, where the margin is set: an empty list is wanted."""
     if margin is None:
         return []
     return ([f"class {c.number}: {' and '.join(c.marks)}" for c in classes if c.marks]
             + [f"{_pattern(f)}: {f.mark}" for f in features if f.mark]
-            + [f"{f.kind} {f.word}: {' and '.join(f.marks)}" for f in of_the_text if f.marks])
+            + [f"{f.kind} {f.word}: {' and '.join(f.marks)}" for f in of_the_text if f.marks]
+            + [f"{p.first[1]} with {p.second[1]}: {' and '.join(p.marks)}"
+               for p in pairs if p.marks])
 
 
 def test_no_marked_row_stands_beside_a_set_margin():
     assert rc.MARGIN is None or (isinstance(rc.MARGIN, int) and rc.MARGIN >= 1)
     assert _marked_beside_a_set_margin(
-        rc.MARGIN, rc.CLASSES, rc.FEATURES, rc.TEXT_FEATURES) == []
+        rc.MARGIN, rc.CLASSES, rc.FEATURES, rc.TEXT_FEATURES, rc.TEXT_PAIRS) == []
     # The case bites: with the margin set, every marked row of today's table
     # is named, and a table without a mark passes.
-    named = _marked_beside_a_set_margin(1, rc.CLASSES, rc.FEATURES, rc.TEXT_FEATURES)
-    assert named[0] == "class 1: NO FEATURE"
-    assert named[6] == "bare_affirmative_guard/f/code/None/None: LOW SUPPORT"
+    named = _marked_beside_a_set_margin(
+        1, rc.CLASSES, rc.FEATURES, rc.TEXT_FEATURES, rc.TEXT_PAIRS)
+    assert named[0] == "class 8: NO FEATURE"
+    assert named[2] == "bare_affirmative_guard/f/code/None/None: LOW SUPPORT"
+    assert " with " in named[-1]
     assert len(named) == (len([c for c in rc.CLASSES if c.marks])
                           + len([f for f in rc.FEATURES if f.mark])
-                          + len([f for f in rc.TEXT_FEATURES if f.marks])) == 5 + 2 + 45
+                          + len([f for f in rc.TEXT_FEATURES if f.marks])
+                          + len([p for p in rc.TEXT_PAIRS if p.marks])) == 1 + 2 + 45 + 368
     assert _marked_beside_a_set_margin(
         1, [c for c in rc.CLASSES if not c.marks],
         [f for f in rc.FEATURES if not f.mark],
-        [f for f in rc.TEXT_FEATURES if not f.marks]) == []
+        [f for f in rc.TEXT_FEATURES if not f.marks],
+        [p for p in rc.TEXT_PAIRS if not p.marks]) == []
 
 
 STEPS = ["_ladder_opening", "_claim_identity", "_claim_explain"]

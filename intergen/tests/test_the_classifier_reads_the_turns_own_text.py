@@ -40,6 +40,8 @@ COLUMNS = ["kind", "word", "class", "read phrasings", "read phrasings of the cla
            "held near-miss phrasings beside the grammar of the class"]
 DECLINE = ("destructive_decline", "firm", "decline", None, None)
 REENTRY = ("destructive_decline", "firm", "re-entry", None, None)
+EXPLAIN = ("explain", "firm", "model", None, None)
+IDENTITY = ("identity", "firm", "code", None, None)
 
 
 @pytest.fixture(scope="module")
@@ -162,8 +164,11 @@ def test_the_rule_of_a_token():
 
 
 def test_only_a_feature_with_no_mark_names_a_class():
+    # The word, and beside it one pair of the third family: the two count
+    # in the one count.
     said = rc.classify([], "is the battery ok")
-    assert (said.names, said.margin) == (4, 1)
+    assert (said.names, said.margin) == (4, 2)
+    assert rc.classify([], "battery").margin == 1
     for feature in rc.TEXT_FEATURES:
         said = rc.classify([], feature.word)
         assert said.fired == (feature,), feature
@@ -174,14 +179,26 @@ def test_only_a_feature_with_no_mark_names_a_class():
             assert (said.names, said.margin) == (feature.names, 1), feature
 
 
-def test_a_feature_of_the_text_counts_in_the_one_count_with_a_claims():
-    assert rc.classify([DECLINE]).names == 9
-    tied = rc.classify([DECLINE], "battery")
+def test_a_feature_of_the_text_counts_in_the_one_count_with_a_claims(monkeypatch):
+    # Two patterns planted as features that count: the two of today's table
+    # that name a class are the destructive decline's, ahead of the count.
+    monkeypatch.setattr(rc, "FEATURES", rc.FEATURES + (
+        rc.Feature(*EXPLAIN, 6, 40, 40), rc.Feature(*IDENTITY, 6, 30, 30)))
+    assert rc.classify([EXPLAIN]).names == 6
+    tied = rc.classify([EXPLAIN], "battery")
     assert tied.names is rc.ABSTAIN
     assert tied.why == "two classes are named by as many features"
     assert [type(feature).__name__ for feature in tied.fired] == ["Feature", "TextFeature"]
-    more = rc.classify([DECLINE, REENTRY], "battery")
-    assert (more.names, more.margin) == (9, 1)
+    more = rc.classify([EXPLAIN, IDENTITY], "battery")
+    assert (more.names, more.margin) == (6, 1)
+
+
+def test_the_declines_turn_is_decided_before_a_word_is_counted():
+    for claims in ([DECLINE], [DECLINE, REENTRY]):
+        said = rc.classify(claims, "battery")
+        assert (said.names, said.margin) == (9, 0)
+        assert said.why == "an entry ahead of the count names the class"
+        assert {type(feature).__name__ for feature in said.fired} == {"Feature"}
 
 
 @pytest.mark.parametrize("no_text", [None, 22, b"listening", ("listening",), ""])
@@ -192,10 +209,10 @@ def test_without_a_text_the_answer_is_that_of_the_claims_alone(no_text):
 
 
 def test_the_answer_is_the_same_in_any_order_of_the_table(monkeypatch):
-    asked = "the battery and the json"
-    first = rc.classify([DECLINE, REENTRY], asked)
-    assert (first.names, first.margin) == (9, 1)
+    asked = "battery json csv"
+    first = rc.classify([], asked)
+    assert (first.names, first.margin) == (5, 1)
     monkeypatch.setattr(rc, "TEXT_FEATURES", tuple(reversed(rc.TEXT_FEATURES)))
-    again = rc.classify([REENTRY, DECLINE], asked)
+    again = rc.classify([], "csv json battery")
     assert (first.names, first.margin, first.why) == (again.names, again.margin, again.why)
-    assert set(first.fired) == set(again.fired) and len(first.fired) == 4
+    assert set(first.fired) == set(again.fired) and len(first.fired) == 3
