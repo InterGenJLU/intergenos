@@ -46,6 +46,7 @@ TERMINAL = "xterm-256color"
 
 NON_INTERACTIVE_LOGIN = ["--login", "-c"]
 INTERACTIVE_LOGIN = ["--login", "-i", "-c"]
+INTERACTIVE = ["-i", "-c"]
 
 # Run inside the namespace by a bash that reads no startup file: bind the
 # recipe's files over the host's paths, then start the shell under test
@@ -129,6 +130,51 @@ class TheProfileKeepsTheLocaleItsLauncherPassedIn(unittest.TestCase):
     def test_the_console_without_lang_takes_c_utf8(self):
         exported = _exports({"TERM": "linux"}, NON_INTERACTIVE_LOGIN)
         self.assertEqual(exported.get("LANG"), "C.UTF-8")
+
+
+class OnlyAnInteractiveShellSetsTheEditorAndTheSortOrder(unittest.TestCase):
+    """/etc/bashrc's EDITOR and LC_COLLATE are for the shell a person types
+    in. The desktop session uploads its login shell's whole environment to
+    the user manager, so a value the login shell exported would replace one
+    the person set for the session (in ~/.config/environment.d)."""
+
+    def test_a_desktop_login_exports_no_sort_order(self):
+        exported = _exports({"TERM": TERMINAL, "LANG": PERSON_LANG},
+                            NON_INTERACTIVE_LOGIN)
+        self.assertNotIn("LC_COLLATE", exported)
+
+    def test_a_desktop_login_exports_no_editor(self):
+        exported = _exports({"TERM": TERMINAL, "LANG": PERSON_LANG},
+                            NON_INTERACTIVE_LOGIN)
+        self.assertNotIn("EDITOR", exported)
+
+    def test_a_desktop_login_keeps_an_editor_and_a_sort_order_passed_in(self):
+        exported = _exports({"TERM": TERMINAL, "LANG": PERSON_LANG,
+                             "EDITOR": "vi", "LC_COLLATE": PERSON_LANG},
+                            NON_INTERACTIVE_LOGIN)
+        self.assertEqual(exported.get("EDITOR"), "vi")
+        self.assertEqual(exported.get("LC_COLLATE"), PERSON_LANG)
+
+    def test_a_shell_a_person_types_in_edits_with_nano_and_sorts_in_byte_order(self):
+        for args in (INTERACTIVE, INTERACTIVE_LOGIN):
+            with self.subTest(args=args):
+                exported = _exports({"TERM": TERMINAL, "LANG": PERSON_LANG}, args)
+                self.assertEqual(exported.get("EDITOR"), "nano")
+                self.assertEqual(exported.get("LC_COLLATE"), "C")
+
+    def test_a_shell_a_person_types_in_keeps_an_editor_passed_in(self):
+        for args in (INTERACTIVE, INTERACTIVE_LOGIN):
+            with self.subTest(args=args):
+                exported = _exports({"TERM": TERMINAL, "LANG": PERSON_LANG,
+                                     "EDITOR": "vi"}, args)
+                self.assertEqual(exported.get("EDITOR"), "vi")
+
+    def test_a_shell_a_person_types_in_keeps_a_sort_order_passed_in(self):
+        for args in (INTERACTIVE, INTERACTIVE_LOGIN):
+            with self.subTest(args=args):
+                exported = _exports({"TERM": TERMINAL, "LANG": PERSON_LANG,
+                                     "LC_COLLATE": PERSON_LANG}, args)
+                self.assertEqual(exported.get("LC_COLLATE"), PERSON_LANG)
 
 
 if __name__ == "__main__":

@@ -16,8 +16,14 @@ alias ..='cd ..'
 alias ...='cd ../..'
 alias ping='ping -c 3'
 
-export EDITOR=nano
-export LC_COLLATE="C"
+# An interactive shell edits with nano and sorts in byte order unless it
+# was started with its own EDITOR or LC_COLLATE, which it keeps. A shell
+# that is not interactive, such as the login shell a desktop session
+# starts through, sets neither, so the session keeps what was set for it.
+if [[ $- == *i* ]]; then
+  export EDITOR="${EDITOR:-nano}"
+  export LC_COLLATE="${LC_COLLATE:-C}"
+fi
 
 HISTSIZE=1000
 HISTFILESIZE=2000
