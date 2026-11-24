@@ -129,6 +129,9 @@ def _open_model_request(request, *, timeout):
     shut it down when its turn ends. No process-global opener is changed.
     The monitor ends with the reply, including failed opens.
     """
+    from intergen import turn_wait
+    if turn_wait.configured():
+        return turn_wait.open_http(request, timeout=timeout, label="Model request")
     stop = bound_turn_stop()
     if stop is None:
         return urllib.request.urlopen(request, timeout=timeout)
@@ -1042,6 +1045,8 @@ class LLMRouter(LLMInterface):
         is named on the trace and in the log, never a silent wait. A client
         built without __init__ has no slot and yields True.
         """
+        from intergen import turn_wait
+        turn_wait.check("Model slot")
         slot = getattr(self, "_model_slot", None)
         if slot is None:
             yield True
@@ -1058,6 +1063,7 @@ class LLMRouter(LLMInterface):
             try:
                 deadline = time.monotonic() + self._request_timeout
                 while not held and not turn_ended():
+                    turn_wait.check("Model slot")
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         break

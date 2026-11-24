@@ -24,6 +24,11 @@ So the object is reached and identified before anything opens it:
 Nothing is opened by path a second time. A refusal raises HeldOpenRefused
 before any open for reading or writing, so its words can say that nothing
 was opened.
+
+A path the person's own process opens as the person, following links as the
+person's programs do, is opened by open_regular instead: without waiting on
+a FIFO or a device, and handed on only when the descriptor that opened is a
+regular file.
 """
 from __future__ import annotations
 
@@ -146,6 +151,63 @@ def open_held_at(dir_fd: int, name: str, flags: int, text: str,
         return fd, now
     finally:
         os.close(held)
+
+
+def _not_regular(where: str, kind: str) -> HeldOpenRefused:
+    words = (f"{where!r} is not a regular file" if kind == "not a regular file"
+             else f"{where!r} is {kind}, not a regular file")
+    return HeldOpenRefused(
+        "kind", f"{words}, so nothing was read or written.", errno.EINVAL,
+        where)
+
+
+def open_regular(path: "str | os.PathLike[str]", flags: int,
+                 mode: int = 0o666, *, text: str | None = None) -> int:
+    """Open `path` with `flags` without waiting on what is there, and hand the
+    descriptor on only if what opened is a regular file.
+
+    This is the open of a path the person's own process reads or writes as
+    the person: a link is followed, as any of the person's programs follows
+    it. A FIFO, a terminal or another device at the path would hold an
+    ordinary open, or the read after it, until something arrived at its other
+    end, so this open adds O_NONBLOCK and answers at once. The kind is then
+    read from the descriptor that opened (fstat), so the object checked is the
+    object opened: a name changed between a caller's own look at it and this
+    open cannot pass as one object and be opened as another. A regular file is
+    handed on with O_NONBLOCK taken off again, so its reads and writes behave
+    as they did without it.
+
+    Anything else raises HeldOpenRefused ("kind") once its descriptor is
+    closed, before a byte is read or written. The open itself has run then,
+    which for a device runs its driver's open: open_held_at is the form that
+    opens nothing but a regular file, for a path another account can change.
+    A write-only open of a FIFO that no reader holds open, or of a socket, is
+    refused by the kernel (ENXIO) and is refused here in the same words.
+
+    `text` names the path in a refusal (the path itself by default). Returns
+    the open descriptor, which the caller owns; OSError from the open itself
+    (FileNotFoundError when nothing is at the path) is raised unchanged.
+    """
+    where = text if text is not None else os.fspath(path)
+    try:
+        fd = os.open(path, flags | os.O_NONBLOCK | os.O_CLOEXEC, mode)
+    except OSError as exc:
+        if exc.errno != errno.ENXIO:
+            raise
+        try:
+            kind = kind_of(os.stat(path).st_mode)
+        except OSError:
+            kind = "not a regular file"
+        raise _not_regular(where, kind) from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise _not_regular(where, kind_of(info.st_mode))
+        os.set_blocking(fd, True)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def open_held(path: str, flags: int,

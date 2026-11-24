@@ -162,7 +162,3 @@ class OnlyTheDiscoveryVerbsAreWired(unittest.TestCase):
     def test_the_ssh_verbs_do_not_touch_it(self):
         for verb in ("enable-ssh", "disable-ssh"):
             self.assertNotIn("set_mdns_hosts_order", self._verb_body(verb))
-
-
-if __name__ == "__main__":
-    unittest.main()

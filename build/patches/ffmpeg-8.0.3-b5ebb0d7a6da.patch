@@ -1,0 +1,30 @@
+From b5ebb0d7a6da48cfa7d6eaef3fe27b2a8be144fd Mon Sep 17 00:00:00 2001
+From: Michael Niedermayer <michael@niedermayer.cc>
+Date: Tue, 3 Nov 2026 01:14:50 +0100
+Subject: [PATCH] avcodec/gif: return the error of gif_image_write_image()
+
+A failed allocation of the remap buffer was ignored and a packet
+holding only the header returned.
+
+Found during the review of the fix for 8onJqhybXBbq.
+---
+ libavcodec/gif.c | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/libavcodec/gif.c b/libavcodec/gif.c
+index 49dd64a2c..e5a94426a 100644
+--- a/libavcodec/gif.c
++++ b/libavcodec/gif.c
+@@ -501,8 +501,10 @@ static int gif_encode_frame(AVCodecContext *avctx, AVPacket *pkt,
+         }
+     }
+ 
+-    gif_image_write_image(avctx, &outbuf_ptr, end, palette,
+-                          pict->data[0], pict->linesize[0], pkt);
++    ret = gif_image_write_image(avctx, &outbuf_ptr, end, palette,
++                                pict->data[0], pict->linesize[0], pkt);
++    if (ret < 0)
++        return ret;
+     if (!s->last_frame && !s->image) {
+         s->last_frame = av_frame_alloc();
+         if (!s->last_frame)

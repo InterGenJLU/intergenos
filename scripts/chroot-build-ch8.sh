@@ -908,8 +908,8 @@ run_package "texinfo-core" "texinfo" "7.2" \
 # 8.75 — 8.76: Editors (LFS vim + InterGenOS nano)
 # ============================================================================
 
-run_package "vim" "vim" "9.2.0078" \
-    "vim-9.2.0078.tar.gz" \
+run_package "vim" "vim" "9.2.1355" \
+    "vim-9.2.1355.tar.gz" \
     "Vi IMproved text editor"
 
 run_package "nano" "nano" "8.7.1" \
@@ -932,8 +932,8 @@ run_package "pyelftools" "pyelftools" "0.32" \
     "pyelftools-0.32.tar.gz" \
     "Pure-Python ELF + DWARF parser (build-time dep for systemd sd-boot)"
 
-run_package "systemd" "systemd" "259.1" \
-    "systemd-259.1.tar.gz" \
+run_package "systemd" "systemd" "259.11" \
+    "systemd-259.11.tar.gz" \
     "System and service manager"
 
 run_package "dbus" "dbus" "1.16.2" \

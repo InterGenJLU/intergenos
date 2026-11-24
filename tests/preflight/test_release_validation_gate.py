@@ -205,6 +205,13 @@ class _SignedRecordCase(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls) -> None:
+        # Each key's home has its agent ended and its socket directory removed:
+        # GnuPG keeps a home's sockets under /run/user/<uid>/gnupg, and that
+        # directory outlives the home.
+        for signer in (cls.release_key, cls.other_key):
+            for verb in (("--kill", "all"), ("--remove-socketdir",)):
+                subprocess.run(["gpgconf", "--homedir", str(signer.home), *verb],
+                               capture_output=True, timeout=60, check=True)
         shutil.rmtree(cls._keydir, ignore_errors=True)
 
     def setUp(self) -> None:

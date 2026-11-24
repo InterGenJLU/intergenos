@@ -726,6 +726,33 @@ class PathScopedExemptionShapeTests(unittest.TestCase):
             "the identifier carve must not apply outside the one contract file",
         )
 
+    def test_the_fde_builder_applet_name_is_exempt_on_its_one_line_only(self):
+        token = "w" + "c"
+        compiled = _compiled(token)
+        path = "installer/init/build-fde-initramfs.sh"
+        lines = [l for l in (REPO_ROOT / path).read_text().splitlines()
+                 if l.startswith("APPLETS=")]
+        self.assertEqual(len(lines), 1, lines)
+        line = lines[0]
+        self.assertIn(f" {token} ", line)
+        self.assertEqual(clg.scan_line(line, compiled, path), [],
+                         "the builder's own APPLETS= line must pass")
+        for elsewhere in (f"# count the lines with {token}",
+                          f'echo "applets: base64 {token} tr"',
+                          line.replace("APPLETS=", "EXTRA_APPLETS=", 1),
+                          line.replace(f" {token} ", f" {token} {token} ", 1),
+                          line.replace("APPLETS=\"sh mount ", "APPLETS=\"sh extra mount ", 1),
+                          line.replace(f" {token} tr\"", f" {token} tr extra\"", 1)):
+            self.assertTrue(
+                clg.scan_line(elsewhere, compiled, path),
+                f"the word elsewhere in the builder must still block: {elsewhere!r}")
+        for other in ("installer/init/build-initramfs.sh",
+                      "vendor/installer/init/build-fde-initramfs.sh",
+                      "docs/example.md", None):
+            self.assertTrue(
+                clg.scan_line(line, compiled, other),
+                f"the carve must not apply under any other path: {other!r}")
+
 
 if __name__ == "__main__":
     unittest.main()

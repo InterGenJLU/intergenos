@@ -1,0 +1,17 @@
+Upstream-Commit: 441cda8da54f3da81850865014fb388fc8a622b8
+Upstream-URL: https://github.com/OpenPrinting/cups/commit/441cda8da54f3da81850865014fb388fc8a622b8
+Scope: Product hunks are unchanged; only the CHANGES.md hunk is omitted.
+
+diff --git a/scheduler/job.c b/scheduler/job.c
+index d0c846fd9..1c1ac37c2 100644
+--- a/scheduler/job.c
++++ b/scheduler/job.c
+@@ -5476,7 +5476,7 @@ update_job(cupsd_job_t *job)		/* I - Job to check */
+         * Filter out "special" PPD keywords...
+         */
+ 
+-        if (_cups_strcasecmp(keyword->name, "cupsFilter") && _cups_strcasecmp(keyword->name, "cupsFilter2") && _cups_strcasecmp(keyword->name, "cupsFinishingTemplate") && _cups_strcasecmp(keyword->name, "cupsIPPFinishings") && _cups_strcasecmp(keyword->name, "cupsIPPReason") && _cups_strcasecmp(keyword->name, "cupsMarkerName") && _cups_strcasecmp(keyword->name, "cupsMaxSize") && strncmp(keyword->name, "cupsMediaQualifier", 18) && _cups_strcasecmp(keyword->name, "cupsMinSize") && _cups_strcasecmp(keyword->name, "cupsPageSizeCategory") && _cups_strcasecmp(keyword->name, "cupsPortMonitor") && _cups_strcasecmp(keyword->name, "cupsPreFilter") && _cups_strcasecmp(keyword->name, "cupsPrintQuality") && _cups_strcasecmp(keyword->name, "APPrinterPreset"))
++        if (_cups_strcasecmp(keyword->name, "cupsFilter") && _cups_strcasecmp(keyword->name, "cupsFilter2") && _cups_strcasecmp(keyword->name, "cupsFinishingTemplate") && _cups_strcasecmp(keyword->name, "cupsIPPFinishings") && _cups_strcasecmp(keyword->name, "cupsIPPReason") && _cups_strcasecmp(keyword->name, "cupsMarkerName") && _cups_strcasecmp(keyword->name, "cupsMaxSize") && strncmp(keyword->name, "cupsMediaQualifier", 18) && _cups_strcasecmp(keyword->name, "cupsMinSize") && _cups_strcasecmp(keyword->name, "cupsPageSizeCategory") && _cups_strcasecmp(keyword->name, "cupsPortMonitor") && _cups_strcasecmp(keyword->name, "cupsPreFilter") && _cups_strcasecmp(keyword->name, "cupsPrintQuality") && _cups_strcasecmp(keyword->name, "APPrinterPreset") && _cups_strncasecmp(keyword->name, "Foomatic", 8))
+           job->num_keywords = cupsAddOption(keyword->name, keyword->value, job->num_keywords, &job->keywords);
+       }
+ 

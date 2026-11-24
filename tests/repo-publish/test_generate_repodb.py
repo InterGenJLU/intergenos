@@ -340,6 +340,26 @@ def _assert_agents_reaped(home, timeout: float = _REAP_TIMEOUT_S) -> dict:
     return reap
 
 
+def _remove_socket_directory(home) -> None:
+    """Remove `home`'s socket directory, by the home's name.
+
+    GnuPG keeps a home's sockets under /run/user/<uid>/gnupg/d.<a hash of the
+    home's path>, and that directory outlives both the agent and the home
+    (measured with GnuPG 2.5.17); gpgconf removes it with no home present.
+    """
+    subprocess.run(["gpgconf", "--homedir", str(home), "--remove-socketdir"],
+                   check=True, capture_output=True, timeout=60)
+
+
+@pytest.fixture
+def ended_homes():
+    """The homes a case made itself, each socket directory removed at teardown."""
+    homes = []
+    yield homes
+    for home in homes:
+        _remove_socket_directory(home)
+
+
 @pytest.fixture
 def private_gnupg_home(tmp_path):
     """A throwaway GNUPGHOME that reaps its own daemons.
@@ -365,7 +385,10 @@ def private_gnupg_home(tmp_path):
     try:
         yield home
     finally:
-        _assert_agents_reaped(home)
+        try:
+            _assert_agents_reaped(home)
+        finally:
+            _remove_socket_directory(home)
 
 
 class TestGpgAgentTeardown:
@@ -377,12 +400,13 @@ class TestGpgAgentTeardown:
     running, reaps it, and proves it is gone — a positive control on both sides.
     """
 
-    def test_stop_agents_reaps_a_running_agent(self, tmp_path):
+    def test_stop_agents_reaps_a_running_agent(self, tmp_path, ended_homes):
         if subprocess.run(["gpgconf", "--version"], capture_output=True).returncode != 0:
             pytest.skip("gpgconf not available")
 
         home = tmp_path / "gnupg-control"
         home.mkdir(mode=0o700)
+        ended_homes.append(home)
 
         # `--launch` starts the agent and returns once it is up. The first
         # version of this control generated a key instead and asserted
@@ -631,7 +655,7 @@ class TestTeardownEvidenceIsTheMeasurementThatFailed:
         assert "exited 2" in message, message
         assert "cannot reach the agent" in message, message
 
-    def test_reap_reaps_a_real_running_agent(self, tmp_path):
+    def test_reap_reaps_a_real_running_agent(self, tmp_path, ended_homes):
         """The same path, against real daemons rather than a seeded detector.
 
         A seeded detector proves the accounting. It cannot prove that the reap
@@ -644,6 +668,7 @@ class TestTeardownEvidenceIsTheMeasurementThatFailed:
 
         home = tmp_path / "gnupg-real"
         home.mkdir(mode=0o700)
+        ended_homes.append(home)
 
         launched = subprocess.run(
             ["gpgconf", "--homedir", str(home), "--launch", "gpg-agent"],

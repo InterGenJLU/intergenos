@@ -371,6 +371,10 @@ class UserInvokedToolGateTests(unittest.TestCase):
     def _server_with_tool(self, result=None, tool_present=True):
         srv = _server()
         tools = mock.MagicMock()
+        # The page asks the registry's refusals before its card; none of
+        # these calls is refused there (a bare mock's answer would read as a
+        # refusal).
+        tools.refusal_before_review.return_value = None
         tools.get_tool.return_value = object() if tool_present else None
         tools.execute.return_value = result or ToolResult(
             call_id="c1", name="take_screenshot", success=True,

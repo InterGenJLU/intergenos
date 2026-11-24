@@ -17,6 +17,7 @@ from pathlib import Path
 from intergen.router import ConversationRouter, _EXPLAIN_PRIOR_RE
 from intergen.howto import HowtoCorpus
 from intergen.semantic import SemanticMatcher
+from intergen.tool_registry import ToolRegistry
 from intergen.tools.manage_packages import ManagePackagesTool
 
 # The in-repo ship-source corpus (intergen/data/howto). Pinned EXPLICITLY rather
@@ -27,10 +28,21 @@ from intergen.tools.manage_packages import ManagePackagesTool
 _REPO_HOWTO = Path(__file__).resolve().parent.parent / "data" / "howto"
 
 
+class _OfferRegistry(ToolRegistry):
+    """The real registry, for the offer's check of the registry's refusals
+    before any card (_offer_act asks them of the call it stages); the bare
+    router built here dispatches nothing."""
+
+    def execute(self, call, **kwargs):
+        raise AssertionError(f"the bare explain router dispatched {call.name}")
+
+
 def _explain_router(data_dir=None):
     """A bare router with just the attributes _try_explain / the offer resolver
     touch — no heavy construction, no LLM, no embedding server."""
     r = ConversationRouter.__new__(ConversationRouter)
+    r._tools = _OfferRegistry()
+    r._tools.discover_tools()
     r._turn_index = None  # M2b 4b2a05a7: _build_messages/index_turn/reset read it; None = memory-disabled (the __init__ default)
     r._semantic = SemanticMatcher(embedder=None)          # for _normalize_input
     r._howto = HowtoCorpus(embedder=None, data_dir=data_dir)  # keyword retrieval

@@ -1,0 +1,46 @@
+From 04b26c8b34407b6ba4631d755d56643d71d057ab Mon Sep 17 00:00:00 2001
+From: Aayush Kumar <166936037+AayushKumar26@users.noreply.github.com>
+Date: Sun, 23 Aug 2026 15:00:19 +0530
+Subject: [PATCH] Bound queue-name handling to fix stack overflow (OCU-01-015)
+ (#73)
+
+get_cluster_attributes() built "Cluster " + cluster_name into a fixed
+char[256] with strcpy/strcat. A discovery-derived queue name longer than
+247 bytes overflowed the buffer. Use snprintf, and cap generated queue
+names to 127 characters (the limit CUPS enforces in validate_name()) in
+get_local_queue_name(), so oversized discovery names can't reach fixed
+buffers while every CUPS-valid name still works.
+
+Fixes #72
+---
+ daemon/cups-browsed.c | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/daemon/cups-browsed.c b/daemon/cups-browsed.c
+index 4f8eb6c1..bb6c2de2 100644
+--- a/daemon/cups-browsed.c
++++ b/daemon/cups-browsed.c
+@@ -2888,8 +2888,8 @@ get_cluster_attributes(char* cluster_name)
+       continue;
+     if (!make_model_done)
+     {
+-      strcpy(printer_make_and_model, "Cluster ");
+-      strcat(printer_make_and_model, cluster_name);
++      snprintf(printer_make_and_model, sizeof(printer_make_and_model),
++	       "Cluster %s", cluster_name);
+       make_model_done = 1;
+     }
+     if (((attr = ippFindAttribute(p->prattrs, "color-supported",
+@@ -5382,6 +5382,12 @@ get_local_queue_name(const char *service_name,
+       }
+     }
+   }
++  // CUPS limits queue names to 127 characters (validate_name() in the CUPS
++  // scheduler requires the length to be < 128). A discovery-derived name can
++  // be longer than that, so truncate it here to a name CUPS will accept.
++  if (local_queue_name && strlen(local_queue_name) > 127)
++    local_queue_name[127] = '\0';
++
+   return (local_queue_name);
+ }
+ 

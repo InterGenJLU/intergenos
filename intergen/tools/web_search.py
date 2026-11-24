@@ -26,6 +26,7 @@ import urllib.request
 from html.parser import HTMLParser
 from typing import Any
 
+from intergen import http_deadline
 from intergen.interfaces.tool import BaseTool
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
@@ -126,12 +127,13 @@ class _DeadlineReader(io.RawIOBase):
             super().close()
 
 
-def _fetch_page_text(url: str) -> tuple[str, str, bool]:
+def _fetch_page_text(url: str, *, deadline: float | None = None) -> tuple[str, str, bool]:
     """Fetch public page text with byte and socket-I/O bounds.
 
-    DNS uses the host resolver; its latency is not a socket timeout.
+    The host resolver and socket reads share the elapsed budget.
     """
-    deadline = time.monotonic() + _PAGE_TIMEOUT
+    deadline = min(time.monotonic() + _PAGE_TIMEOUT,
+                   deadline if deadline is not None else float('inf'))
 
     def remaining():
         budget = deadline - time.monotonic()
@@ -150,7 +152,7 @@ def _fetch_page_text(url: str) -> tuple[str, str, bool]:
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
         if port not in {80, 443}:
             raise ValueError("page URL uses an unsupported port")
-        addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        addresses = http_deadline._addresses(host, port, remaining)
         if not addresses or any(
                 not ipaddress.ip_address(row[4][0]).is_global for row in addresses):
             raise ValueError("page URL does not resolve exclusively to public addresses")
@@ -301,6 +303,7 @@ class WebSearchTool(BaseTool):
 
     def execute(self, arguments: dict[str, Any]) -> ToolResult:
         """Execute the web search."""
+        deadline = time.monotonic() + self.run_bound_s(arguments)
         query = arguments.get("query", "").strip()
         num_results = min(arguments.get("num_results", 5), 10)
         log.info("Web search: %s (max %d results)", query, num_results)
@@ -318,15 +321,17 @@ class WebSearchTool(BaseTool):
         # Try Serper first if API key is available
         serper_key = os.environ.get("SERPER_API_KEY")
         if serper_key:
-            result = self._search_serper(query, num_results, serper_key)
+            result = self._search_serper(query, num_results, serper_key,
+                                         deadline=deadline)
             if result is not None:
                 return result
             log.warning("Serper search failed, falling back to DuckDuckGo")
 
         # DuckDuckGo fallback
-        return self._search_ddg(query, num_results)
+        return self._search_ddg(query, num_results, deadline=deadline)
 
-    def _search_serper(self, query: str, num: int, api_key: str) -> ToolResult | None:
+    def _search_serper(self, query: str, num: int, api_key: str, *,
+                       deadline: float | None = None) -> ToolResult | None:
         """Search using Serper.dev API.
 
         Defense-in-depth on the api_key argument: the caller in `execute()`
@@ -362,8 +367,8 @@ class WebSearchTool(BaseTool):
                     "Content-Type": "application/json",
                 },
             )
-            with urllib.request.urlopen(
-                    req, timeout=_SEARCH_REQUEST_TIMEOUT) as resp:
+            with http_deadline.open_url(
+                    req, timeout=_SEARCH_REQUEST_TIMEOUT, deadline=deadline) as resp:
                 result = json.loads(resp.read())
 
             organic = result.get("organic", [])
@@ -374,7 +379,8 @@ class WebSearchTool(BaseTool):
                 (item.get("title", ""), item.get("link", ""), item.get("snippet", ""))
                 for item in organic[:num]
             ]
-            content, model_summary = self._render_with_page(query, results)
+            content, model_summary = self._render_with_page(query, results,
+                                                            deadline=deadline)
             return ToolResult(
                 call_id="", name=self.name,
                 content=content,
@@ -385,7 +391,8 @@ class WebSearchTool(BaseTool):
             log.warning("Serper API error: %s", e)
             return None
 
-    def _search_ddg(self, query: str, num: int) -> ToolResult:
+    def _search_ddg(self, query: str, num: int, *,
+                    deadline: float | None = None) -> ToolResult:
         """Search using DuckDuckGo HTML interface."""
         try:
             params = urllib.parse.urlencode({"q": query}).encode()
@@ -395,8 +402,8 @@ class WebSearchTool(BaseTool):
                 headers={"User-Agent": USER_AGENT},
                 method="POST",
             )
-            with urllib.request.urlopen(
-                    req, timeout=_SEARCH_REQUEST_TIMEOUT) as resp:
+            with http_deadline.open_url(
+                    req, timeout=_SEARCH_REQUEST_TIMEOUT, deadline=deadline) as resp:
                 html = resp.read().decode("utf-8", errors="replace")
 
             results = self._parse_ddg_html(html, num)
@@ -407,7 +414,8 @@ class WebSearchTool(BaseTool):
                     success=True,
                 )
 
-            content, model_summary = self._render_with_page(query, results)
+            content, model_summary = self._render_with_page(query, results,
+                                                            deadline=deadline)
             return ToolResult(
                 call_id="", name=self.name,
                 content=content,
@@ -421,14 +429,14 @@ class WebSearchTool(BaseTool):
                 success=False,
             )
 
-    def _render_with_page(self, query, results):
+    def _render_with_page(self, query, results, *, deadline=None):
         """Carry page evidence through the same ingress boundary as snippets."""
         content, summary = render_search_results(query, results)
         if not results:
             return content, summary
         source = results[0][1]
         try:
-            source, text, truncated = _fetch_page_text(source)
+            source, text, truncated = _fetch_page_text(source, deadline=deadline)
             if not text:
                 raise ValueError("page contains no readable body text")
             label = "Page excerpt (truncated)" if truncated else "Page excerpt"

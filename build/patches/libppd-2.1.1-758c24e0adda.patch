@@ -1,0 +1,97 @@
+Adapted for the 2.1.1 release from upstream commit 758c24e0adda656b40dd604ae2a552df82db6738,
+https://github.com/OpenPrinting/libppd/commit/758c24e0adda656b40dd604ae2a552df82db6738.patch
+(that view's sha256 33085e23b5adb47b8f609b403b050dcb2ccdb5610ebc986305338d7f053bbd0a). The adaptation, hunk by hunk:
+  ppd/ppd-page.c, hunk 1 of 1 (-121,10 +121,12): kept as published.
+  ppd/ppd.c, hunk 1 of 1 (-1104,6 +1104,28): kept as published.
+  ppd/test_ppd_custom.c, hunk 1 of 6 (-6,7 +6,7): dropped; the 2.1.1 release does not ship ppd/test_ppd_custom.c.
+  ppd/test_ppd_custom.c, hunk 2 of 6 (-52,8 +52,19): dropped; the 2.1.1 release does not ship ppd/test_ppd_custom.c.
+  ppd/test_ppd_custom.c, hunk 3 of 6 (-64,6 +75,9): dropped; the 2.1.1 release does not ship ppd/test_ppd_custom.c.
+  ppd/test_ppd_custom.c, hunk 4 of 6 (-166,6 +180,76): dropped; the 2.1.1 release does not ship ppd/test_ppd_custom.c.
+  ppd/test_ppd_custom.c, hunk 5 of 6 (-178,9 +262,12): dropped; the 2.1.1 release does not ship ppd/test_ppd_custom.c.
+  ppd/test_ppd_custom.c, hunk 6 of 6 (-404,6 +491,56): dropped; the 2.1.1 release does not ship ppd/test_ppd_custom.c.
+Everything after this paragraph is the published view with the dropped file's section removed and
+nothing else changed: the message and the diffstat are upstream's, so the diffstat still counts the
+dropped file.
+
+From 758c24e0adda656b40dd604ae2a552df82db6738 Mon Sep 17 00:00:00 2001
+From: Alejandro Pacheco <ale@alepacheco.dev>
+Date: Thu, 29 Oct 2026 08:29:30 +0100
+Subject: [PATCH] Reject custom page size parameters of the wrong type
+
+ppdPageSize() stores a custom page size in the Width and Height
+parameters of the PageSize custom option as points, but the PPD parser
+accepted any type for them.  A PPD declaring Width or Height as a
+string, passcode or password parameter therefore got a float written
+into the parameter's value, and ppdClose() later freed it as a string
+pointer (issue #83).
+
+Port CUPS commit 46c5a984: reject Width, Height, WidthOffset and
+HeightOffset parameters that are not points, and an Orientation that is
+not an int, with PPD_BAD_CUSTOM_PARAM.  Compare the option and
+parameter names case-insensitively, as ppdFindCustomOption() and
+ppdFindCustomParam() look them up: with an exact compare, a parameter
+named "height" passes the check and is still found and overwritten by
+ppdPageSize().  Also only update the Width and Height values in
+ppdPageSize() when they are points parameters.
+
+Add tests for both to test_ppd_custom.
+
+Fixes #83
+---
+ ppd/ppd-page.c        |   6 +-
+ ppd/ppd.c             |  22 +++++++
+ ppd/test_ppd_custom.c | 143 +++++++++++++++++++++++++++++++++++++++++-
+ 3 files changed, 166 insertions(+), 5 deletions(-)
+
+diff --git a/ppd/ppd-page.c b/ppd/ppd-page.c
+index ba8cf5157..daaf8a879 100644
+--- a/ppd/ppd-page.c
++++ b/ppd/ppd-page.c
+@@ -121,10 +121,12 @@ ppdPageSize(ppd_file_t *ppd,		// I - PPD file record
+ 
+       if ((coption = ppdFindCustomOption(ppd, "PageSize")) != NULL)
+       {
+-        if ((cparam = ppdFindCustomParam(coption, "Width")) != NULL)
++        if ((cparam = ppdFindCustomParam(coption, "Width")) != NULL &&
++            cparam->type == PPD_CUSTOM_POINTS)
+ 	  cparam->current.custom_points = (float)w;
+ 
+-        if ((cparam = ppdFindCustomParam(coption, "Height")) != NULL)
++        if ((cparam = ppdFindCustomParam(coption, "Height")) != NULL &&
++            cparam->type == PPD_CUSTOM_POINTS)
+ 	  cparam->current.custom_points = (float)l;
+       }
+ 
+diff --git a/ppd/ppd.c b/ppd/ppd.c
+index 71ffe9836..35a5bf9de 100644
+--- a/ppd/ppd.c
++++ b/ppd/ppd.c
+@@ -1104,6 +1104,28 @@ ppdOpenWithLocalization(
+ 	goto error;
+       }
+ 
++      //
++      // Custom page sizes use Width, Height, WidthOffset, and HeightOffset
++      // as points and Orientation as an integer, so reject any other type
++      // before the values are used through the wrong union member.  Compare
++      // case-insensitively, as ppdFindCustomOption() and ppdFindCustomParam()
++      // do...
++      //
++
++      if (!_ppd_strcasecmp(coption->keyword, "PageSize") &&
++          (((!_ppd_strcasecmp(name, "Width") ||
++             !_ppd_strcasecmp(name, "Height") ||
++             !_ppd_strcasecmp(name, "WidthOffset") ||
++             !_ppd_strcasecmp(name, "HeightOffset")) &&
++            cparam->type != PPD_CUSTOM_POINTS) ||
++           (!_ppd_strcasecmp(name, "Orientation") &&
++            cparam->type != PPD_CUSTOM_INT)))
++      {
++        pg->ppd_status = PPD_BAD_CUSTOM_PARAM;
++
++	goto error;
++      }
++
+       //
+       // Now special-case for CustomPageSize...
+       //

@@ -19,6 +19,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 # HOME and all four XDG bases are isolated before product imports.
 #
 # Redirecting only the XDG_* variables leaves a gap: several modules resolve
@@ -100,6 +102,31 @@ if str(_PROJECT_ROOT) not in sys.path:
 # overrides above are captured before it moves HOME, and it runs before every
 # product import below and every test-module import in the configured roots.
 from intergen.tests import state_isolation as _state_isolation  # noqa: E402
+
+# NO CASE REACHES AN INSTALLED SERVICE THROUGH THE SESSION BUS. THIS IS THE
+# MECHANISM.
+#
+# A case that connects to the session bus, or starts a program that does,
+# reached the bus the process running the suite was handed: on a desktop the
+# account's own, whose service directories hold the installed assistant's
+# activation file, so a call to the assistant's name was answered by the
+# installed daemon, or started it, on the account's real home. Measured
+# 2026-11-17 by a syscall trace of the suite's processes, case by case: the
+# CLI's status and tier calls in intergen/tests/test_integration.py reached it
+# from a child. The run
+# gets ONE private bus here, after the private bases above and before any
+# product import, on a configuration that can activate nothing and with this
+# run's private HOME and XDG bases, and every case and every program a case
+# starts inherits its address. The display is closed the same way: DISPLAY is
+# removed and WAYLAND_DISPLAY names a path that does not exist, since an unset
+# WAYLAND_DISPLAY still reaches the person's display by the library's default
+# name (measured the same day), and GTK draws on a broadway display of the
+# run's own. The refusal when no bus can be started, the
+# per-case check and the installed tier's exception are in
+# intergen/tests/private_session_bus.py.
+from intergen.tests import private_session_bus as _private_session_bus  # noqa: E402
+
+_private_session_bus.establish()
 
 # Pre-import pkm so that scripts loaded via importlib.util.spec_from_file_location
 # (e.g., tests/repo-publish/test_generate_repodb.py loading scripts/generate-repodb.py)
@@ -192,3 +219,43 @@ except ImportError:
     # Same reasoning as the two blocks above: if intergen itself cannot import,
     # let the test that needs it surface the real error.
     pass
+
+
+def pytest_report_header(config):
+    """Which session bus and display this run's cases were handed."""
+    return _private_session_bus.header()
+
+
+def pytest_sessionstart(session):
+    """The floor's proof at entry, a line each, at the head of the run's log:
+    the runtime directory private, and the person's session bus, user manager
+    and display refused by their well-known paths."""
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if reporter is not None:
+        for line in _private_session_bus.entry_proof_lines():
+            reporter.write_line(line)
+
+
+def pytest_terminal_summary(terminalreporter):
+    """The same line at the end of every run, header or not: a run's log says
+    what environment it handed on."""
+    terminalreporter.write_line(_private_session_bus.header())
+
+
+def pytest_runtest_setup(item):
+    """A case whose module loads GTK fails by name, before anything of it is set
+    up, when the run has no display of its own to give it (see the floor above)."""
+    why = _private_session_bus.display_refusal(item.nodeid, getattr(item, "module", None) or object())
+    if why is not None:
+        pytest.fail(why, pytrace=False)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    """No case runs on the bus the run was handed or the account's own, and a
+    case marked reaches_the_session_bus fails by name when the run has no
+    private bus. Checked after every fixture, before the case body."""
+    _private_session_bus.check_case(
+        item.nodeid,
+        item.get_closest_marker(_private_session_bus.MARKER) is not None)
+    return (yield)

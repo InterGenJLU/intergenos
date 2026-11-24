@@ -179,7 +179,3 @@ class TestIntergenIsSetUp(unittest.TestCase):
     def test_zero_byte_model_not_set_up(self):
         self._set(["model.gguf"], {"model.gguf": 0})
         self.assertFalse(welcome._intergen_is_set_up())
-
-
-if __name__ == "__main__":
-    unittest.main()

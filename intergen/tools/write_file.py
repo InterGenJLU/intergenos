@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from intergen import dispatch_token
+from intergen.held_open import HeldOpenRefused
 from intergen.interfaces.tool import BaseTool
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
@@ -708,6 +709,15 @@ class WriteFileTool(BaseTool):
                     success=False,
                     executed=False, outcome="secret_refused",
                 )
+            except HeldOpenRefused as refused:
+                # A FIFO or a device at the path: its open answered at once
+                # (held_open.open_regular), and nothing was read or written.
+                return ToolResult(
+                    call_id="", name=self.name,
+                    content=f"Refused: {refused}", success=False,
+                    executed=False, outcome="path_refused",
+                    refusal=str(refused),
+                )
             except OSError as e:
                 return ToolResult(
                     call_id="", name=self.name,
@@ -778,6 +788,15 @@ class WriteFileTool(BaseTool):
                 content=dispatch_token.opened_file_refusal_text(refused.reason),
                 success=False,
                 executed=False, outcome="secret_refused",
+            )
+        except HeldOpenRefused as refused:
+            # What the path names now is a FIFO or a device: its open answered
+            # at once and nothing was written (held_open.open_regular).
+            return ToolResult(
+                call_id="", name=self.name,
+                content=f"Refused: {refused}", success=False,
+                executed=False, outcome="path_refused",
+                refusal=str(refused),
             )
         except OSError as e:
             # Nothing opened, so nothing was written: the kernel's own words,

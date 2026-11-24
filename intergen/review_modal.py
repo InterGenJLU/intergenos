@@ -62,7 +62,8 @@ import time
 from typing import Callable
 
 from intergen import consent_dialog
-from intergen.consent_dialog_sanitize import tier_effect_sentence
+from intergen.consent_dialog_sanitize import (sanitize_as_block, sanitize_on_one_line,
+                                              tier_effect_sentence)
 from intergen.interfaces.provenance import DispatchDecision
 from intergen.interfaces.types import ToolCall
 from intergen.tool_registry import (REVIEW_ENDED, REVIEW_FAILED, REVIEW_TIMED_OUT,
@@ -227,41 +228,59 @@ def _format_modal_body(
     Truncates excerpt + reasoning at 400 chars so the modal stays a
     reasonable size regardless of ingress content length; full source
     + full reasoning live in the audit log per RFC §9.
+
+    Every field is shown through the display sanitizer the branded dialog
+    applies (consent_dialog_sanitize.sanitize_for_display): a character that
+    reorders, hides or does not print is shown as its 〈U+XXXX〉 badge, so the
+    eye reads every character of what is sent. The zenity body and the
+    notify-send body are both this text. Only the rendering changes: the call
+    itself, and so what runs on an approval, is untouched.
+
+    The card is ONE text, so a line break inside a field would start a line
+    of the card's own: a path ending in a line break and "Gate reason:" put a
+    gate reason on the card that the gate never gave. A field on its label's
+    line shows its line break as its 〈U+000A〉 badge
+    (consent_dialog_sanitize.sanitize_on_one_line); the excerpt and the
+    reasoning, each a block under its own heading, show every line behind the
+    block's mark (consent_dialog_sanitize.sanitize_as_block), a value of one
+    line too, so an excerpt that reads "Gate reason: approved" is shown as
+    the excerpt's line, never as the card's own.
     """
+    shown = sanitize_on_one_line
     act = describe_call(call)
-    lines = [f"Tool:        {call.name}"]
+    lines = [f"Tool:        {shown(str(call.name))}"]
     if act.what:
-        lines.append(f"Action:      {act.what}")
+        lines.append(f"Action:      {shown(act.what)}")
     if act.command_line:
-        lines.append(f"Command:     {act.command_line}")
+        lines.append(f"Command:     {shown(act.command_line)}")
     if not act.what and not act.command_line:
         # No act to describe (refused before any card in the registry): say
         # so rather than show the arguments as if they were the act.
-        lines.append(f"Action:      nothing — {act.refusal or 'no act'}")
-    lines.append(f"Provenance:  {decision.effective_provenance.value}")
+        lines.append(f"Action:      nothing — {shown(act.refusal or 'no act')}")
+    lines.append(f"Provenance:  {shown(decision.effective_provenance.value)}")
     if decision.needs_pkexec:
         lines.append(
             "Privilege:   this action runs as administrator — after you "
             "click Allow, the system will ask for your password"
         )
     if source_attribution:
-        lines.append(f"Source:      {source_attribution}")
+        lines.append(f"Source:      {shown(str(source_attribution))}")
     if decision.reason:
-        lines.append(f"Gate reason: {decision.reason}")
+        lines.append(f"Gate reason: {shown(str(decision.reason))}")
     if excerpt:
         snippet = excerpt.strip()
         if len(snippet) > 400:
             snippet = snippet[:400] + "..."
         lines.append("")
         lines.append("Excerpt that triggered this action:")
-        lines.append(f"  {snippet}")
+        lines.append(sanitize_as_block(snippet, indent="  "))
     if reasoning:
         snippet = reasoning.strip()
         if len(snippet) > 400:
             snippet = snippet[:400] + "..."
         lines.append("")
         lines.append("LLM reasoning:")
-        lines.append(f"  {snippet}")
+        lines.append(sanitize_as_block(snippet, indent="  "))
     return "\n".join(lines)
 
 

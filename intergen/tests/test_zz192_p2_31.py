@@ -68,7 +68,8 @@ class TheModuleDescriptionMatchesWhatAskDoesTests(unittest.TestCase):
         code, out, err = _ask_with_no_service_on_the_bus()
         self.assertEqual(code, 2, err)
         self.assertIn("not running", err)
-        self.assertIn("systemctl --user start intergen", err)
+        self.assertIn("systemctl --user unmask intergen && "
+                      "systemctl --user enable --now intergen", err)
         self.assertNotIn("Answering in this process", out)
 
     def test_the_module_docstring_does_not_promise_the_removed_fallback(self):

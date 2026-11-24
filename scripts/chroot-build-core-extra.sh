@@ -546,8 +546,8 @@ run_package "icu" "icu" "78.2" \
     "icu4c-78.2-sources.tgz" \
     "International Components for Unicode"
 
-run_package "libxml2" "libxml2" "2.15.1" \
-    "libxml2-2.15.1.tar.xz" \
+run_package "libxml2" "libxml2" "2.15.4" \
+    "libxml2-2.15.4.tar.xz" \
     "XML parsing library"
 
 run_package "nghttp2" "nghttp2" "1.68.1" \
@@ -607,8 +607,8 @@ run_package "shadow-pam" "shadow-pam" "4.19.3" \
 
 # --- Group C2: OpenSSH (requires linux-pam + shadow-pam) ---
 
-run_package "openssh" "openssh" "10.2p1" \
-    "openssh-10.2p1.tar.gz" \
+run_package "openssh" "openssh" "10.6p2" \
+    "openssh-10.6p2.tar.gz" \
     "Secure Shell client and server"
 
 # --- Group D: glib2 bootstrap (Void Linux approach) ---
@@ -686,8 +686,8 @@ run_package "cmake" "cmake" "4.3.1" \
     "cmake-4.3.1.tar.gz" \
     "Cross-platform build system generator"
 
-run_package "git" "git" "2.53.0" \
-    "git-2.53.0.tar.xz" \
+run_package "git" "git" "2.53.1" \
+    "git-2.53.1.tar.xz" \
     "Distributed version control system"
 
 # --- Group F: Bootloader prerequisites ---
@@ -851,12 +851,12 @@ run_package "abseil-cpp" "abseil-cpp" "20260107.1" \
     "abseil-cpp-20260107.1.tar.gz" \
     "Abseil C++ common libraries"
 
-run_package "brotli" "brotli" "1.2.0" \
-    "brotli-1.2.0.tar.gz" \
+run_package "brotli" "brotli" "1.2.1" \
+    "brotli-1.2.1.tar.gz" \
     "Brotli compression library"
 
-run_package "c-ares" "c-ares" "1.34.6" \
-    "c-ares-1.34.6.tar.gz" \
+run_package "c-ares" "c-ares" "1.34.9" \
+    "c-ares-1.34.9.tar.gz" \
     "Asynchronous DNS resolver library"
 
 run_package "cracklib" "cracklib" "2.10.3" \
@@ -963,8 +963,8 @@ run_package "libusb" "libusb" "1.0.29" \
     "libusb-1.0.29.tar.bz2" \
     "USB access library"
 
-run_package "libpcap-pass1" "libpcap-pass1" "1.10.6" \
-    "libpcap-1.10.6.tar.xz" \
+run_package "libpcap-pass1" "libpcap-pass1" "1.10.7" \
+    "libpcap-1.10.7.tar.xz" \
     "Packet capture library (bootstrap — without Bluetooth capture)"
 
 run_package "libyaml" "libyaml" "0.2.5" \
@@ -1074,8 +1074,8 @@ run_package "cbindgen" "cbindgen" "0.29.2" \
     "cbindgen-0.29.2.tar.gz" \
     "C bindings generator for Rust"
 
-run_package "ruby" "ruby" "4.0.1" \
-    "ruby-4.0.1.tar.xz" \
+run_package "ruby" "ruby" "4.0.9" \
+    "ruby-4.0.9.tar.xz" \
     "Ruby programming language"
 
 run_package "cython" "cython" "3.2.4" \
@@ -1298,8 +1298,8 @@ run_package "markdown-it-py" "markdown-it-py" "4.2.0" \
 run_package "attrs" "attrs" "26.1.0" \
     "attrs-26.1.0.tar.gz" \
     "Classes without boilerplate (aiohttp runtime dep)"
-run_package "aiohttp" "aiohttp" "3.13.5" \
-    "aiohttp-3.13.5.tar.gz" \
+run_package "aiohttp" "aiohttp" "3.14.4" \
+    "aiohttp-3.14.4.tar.gz" \
     "Async HTTP client/server framework"
 run_package "prompt-toolkit" "prompt-toolkit" "3.0.52" \
     "prompt_toolkit-3.0.52.tar.gz" \
@@ -1337,8 +1337,8 @@ run_package "libblockdev" "libblockdev" "3.4.0" \
     "libblockdev-3.4.0.tar.gz" \
     "Library for manipulating block devices"
 
-run_package "nodejs" "nodejs" "22.22.0" \
-    "node-v22.22.0.tar.xz" \
+run_package "nodejs" "nodejs" "22.23.5" \
+    "node-v22.23.5.tar.xz" \
     "JavaScript runtime built on V8"
 
 run_package "wpa_supplicant" "wpa_supplicant" "2.11" \
@@ -1490,8 +1490,8 @@ run_package "lib32-libxcrypt" "lib32-libxcrypt" "4.5.2" \
     "libxcrypt-4.5.2.tar.xz" \
     "Modern password hashing library (32-bit multilib runtime)"
 
-run_package "lib32-systemd-libs" "lib32-systemd-libs" "259.1" \
-    "systemd-259.1.tar.gz" \
+run_package "lib32-systemd-libs" "lib32-systemd-libs" "259.11" \
+    "systemd-259.11.tar.gz" \
     "systemd shared libraries - libudev + libsystemd (32-bit multilib runtime)"
 
 # lib32-dbus AFTER lib32-systemd-libs: the 32-bit libdbus-1.so.3 links
@@ -1541,8 +1541,8 @@ run_package "numactl" "numactl" "2.0.19" \
     "numactl-2.0.19.tar.gz" \
     "NUMA policy control library (libnuma) and utilities"
 
-run_package "python-msgpack" "python-msgpack" "1.2.1" \
-    "msgpack-1.2.1.tar.gz" \
+run_package "python-msgpack" "python-msgpack" "1.2.3" \
+    "msgpack-1.2.3.tar.gz" \
     "MessagePack serializer for Python (Tensile logic-file fast path)"
 
 run_package "python-joblib" "python-joblib" "1.5.3" \
@@ -1565,8 +1565,8 @@ run_package "python-cppheaderparser" "python-cppheaderparser" "2.7.4" \
 # runtime dependency and imports it from bs4/css.py. Both are mirror-only
 # (iso_include: false) — their consumer, scripts/parse-blfs-book.py, runs on
 # the build host and is never present on an installed system.
-run_package "soupsieve" "soupsieve" "2.9.1" \
-    "soupsieve-2.9.1.tar.gz" \
+run_package "soupsieve" "soupsieve" "4.1.1" \
+    "soupsieve-4.1.1.tar.gz" \
     "CSS selector library for Python (beautifulsoup4's selector engine)"
 
 run_package "beautifulsoup4" "beautifulsoup4" "4.15.0" \

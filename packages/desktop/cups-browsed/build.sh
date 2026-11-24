@@ -63,6 +63,11 @@ do_install() {
     install -Dm644 "$BUILD_DIR/files/usr/lib/systemd/system/cups-browsed.service.d/20-hardening.conf" \
                    "$DESTDIR/usr/lib/systemd/system/cups-browsed.service.d/20-hardening.conf"
 
+    # Who may send the print scheduler's notification signals on the system
+    # bus: root and the scheduler's account only (the file says why).
+    install -Dm644 "$BUILD_DIR/files/usr/share/dbus-1/system.d/org.cups.cupsd.Notifier.conf" \
+                   "$DESTDIR/usr/share/dbus-1/system.d/org.cups.cupsd.Notifier.conf"
+
     # What this package must be true about, asserted against what was staged.
     #
     # 1. The daemon must be there under the name the unit starts.
@@ -96,5 +101,16 @@ do_install() {
         grep -n 'BrowseRemoteProtocols' "$conf" >&2
         exit 1
     fi
-    echo "[posture] staged configuration: BrowseRemoteProtocols dnssd; unit ships disabled by preset"
+
+    # 4. The system-bus policy must be staged with its default refusal of the
+    #    scheduler's notification signals. Without it every local account can
+    #    send the signals this daemon acts on (queue changes, removals and the
+    #    default printer).
+    pol="$DESTDIR/usr/share/dbus-1/system.d/org.cups.cupsd.Notifier.conf"
+    if ! grep -qF '<deny send_type="signal" send_interface="org.cups.cupsd.Notifier"/>' "$pol" 2>/dev/null; then
+        echo "ERROR: $pol was not staged with its default refusal, so any" >&2
+        echo "       local account could send the scheduler's notification signals." >&2
+        exit 1
+    fi
+    echo "[posture] staged configuration: BrowseRemoteProtocols dnssd; unit ships disabled by preset; notifier signals limited to root and lp"
 }

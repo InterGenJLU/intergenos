@@ -1,0 +1,20 @@
+Upstream-Commit: 5b386d3434c993d085ce528efca918be0ebf7f51
+Upstream-URL: https://github.com/OpenPrinting/cups/commit/5b386d3434c993d085ce528efca918be0ebf7f51.patch
+Scope: Upstream commit carried whole; it changes no CHANGES.md.
+
+diff --git a/cups/http-support.c b/cups/http-support.c
+index e03cd7613d..6e0ec6e4a9 100644
+--- a/cups/http-support.c
++++ b/cups/http-support.c
+@@ -850,7 +850,10 @@ httpGetDateTime(const char *s)		/* I - Date/time string */
+   * Check for invalid year (RFC 7231 says it's 4DIGIT)
+   */
+ 
+-  if (year > 9999)
++  if (year < 0 || year > 9999)
++    return (0);
++
++  if (day < 1 || day > 31 || hour < 0 || hour > 23 || min < 0 || min > 59 || sec < 0 || sec > 60)
+     return (0);
+ 
+  /*

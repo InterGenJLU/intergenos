@@ -30,6 +30,7 @@ from __future__ import annotations
 import base64
 import inspect
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -191,6 +192,27 @@ class TestCaptureThroughThePortal(unittest.TestCase):
     def _answer(self, **kw):
         self.portal.reset(portal.Answer(**kw))
 
+    # A CLOSE IS ANSWERED WHATEVER THE MACHINE'S LOAD. With the capture's
+    # budget patched to 0.3 s, the tool leaves its close a tenth of that, 30
+    # ms, for a round trip through the private bus and the double's thread.
+    # Measured 2026-11-17: a close timed out inside those 30 ms while other
+    # suites loaded the machine (load average 23 to 41), and the case failed
+    # on the machine rather than on the tool. The deadline these cases are
+    # about is left as it is; the close alone waits for its answer for a
+    # budget a loaded machine meets, so what the double answered is what the
+    # case reads.
+    _CLOSE_BUDGET_S = 10.0
+
+    def _close_waits_for_its_answer(self):
+        close = ts._close_request
+
+        def close_with_a_budget(bus, handle, _deadline):
+            return close(bus, handle, time.monotonic() + self._CLOSE_BUDGET_S)
+
+        patcher = mock.patch.object(ts, "_close_request", close_with_a_budget)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_the_request_is_the_interactive_dialog(self):
         self._answer(code=0, uri=self.shot.as_uri())
         data, path = ts._capture_screenshot_via_portal()
@@ -236,11 +258,12 @@ class TestCaptureThroughThePortal(unittest.TestCase):
 
     def test_an_unanswered_dialog_is_closed_when_the_deadline_passes(self):
         self._answer(silent=True)
+        self._close_waits_for_its_answer()
         with mock.patch.object(ts, "SCREENSHOT_TIMEOUT_MS", 300):
             with self.assertRaises(RuntimeError) as ctx:
                 ts._capture_screenshot_via_portal()
         message = str(ctx.exception)
-        self.assertIn("not answered within 0.3 s", message)
+        self.assertIn("0.3 s capture budget is ending without an answer", message)
         self.assertIn("the request was closed", message)
         self.assertEqual(
             self.portal.closed, [self.portal.requests[0]["handle"]],
@@ -249,6 +272,7 @@ class TestCaptureThroughThePortal(unittest.TestCase):
 
     def test_a_close_the_portal_refuses_is_reported(self):
         self._answer(silent=True, close_fails=True)
+        self._close_waits_for_its_answer()
         with mock.patch.object(ts, "SCREENSHOT_TIMEOUT_MS", 300):
             with self.assertRaises(RuntimeError) as ctx:
                 ts._capture_screenshot_via_portal()

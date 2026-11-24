@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# gst-libav 1.28.1 — GStreamer FFmpeg-backed broad codec coverage
+# gst-libav 1.28.9 — GStreamer FFmpeg-backed broad codec coverage
 # BLFS 13.0
 
 configure() {

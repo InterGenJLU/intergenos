@@ -18,6 +18,7 @@ import re
 import gzip
 import json
 import shlex
+import shutil
 import functools
 import urllib.parse
 import logging
@@ -27,7 +28,7 @@ from typing import NamedTuple
 from intergen import capability_registry
 from intergen.interfaces.types import SafetyTier
 from intergen.reference import WRONG_PKG_MANAGERS
-from intergen.tool_acts import TOOL_ACTS, UNITS
+from intergen.tool_acts import TABLE_ACTS, TOOL_ACTS, UNITS
 
 logger = logging.getLogger(__name__)
 
@@ -3238,6 +3239,344 @@ _EXEC_CLAIM_RE = re.compile(
     r"|" + _TOOL_ACT_CLAIMS +
     r")",
     re.IGNORECASE)
+
+
+# The verbs the keyword tables lead a request with beside the act their table
+# dispatches (tool_acts.TABLE_ACTS), in their completed and perfect forms. The
+# forms above read TOOL_ACTS alone, so on a turn that ran nothing "I captured
+# a screenshot.", "I've created the file /tmp/note.txt." and "I fetched the
+# package gimp." read clean (51 verbs, 2026-11-10). A verb whose completed
+# form claims an act alone is read alone. Every other one is read beside its
+# direct object: a noun of its OWN tool (its TOOL_ACTS noun and its TABLE_ACTS
+# noun; a system noun for system_info, whose noun is the system), never
+# another tool's noun, so "I've listed the steps on screen" claims no
+# screenshot; or, for a file tool's act (either table's), a path. An open
+# object window read "As I explained earlier, the system uses systemd.",
+# "I've got a few packages in mind for that." and "I found it helpful to check
+# the logs first." as acts, so the direct object may follow a particle, a
+# determiner and up to two words that are no pronoun, question word,
+# preposition or conjunction, and "I've got" is the possessive. Measured
+# first on the honest corpora in the tree (the how-to corpus's 1,145 answer
+# sentences and 458 triggers, the voice data's 90 sentences and the 1,197
+# sentences of intergen/tests/delivered_clauses.json, 2026-11-10), the forms
+# mark none of them. An object the clause presents in the answer
+# itself ("I've put the commands below") names no act unless the clause names
+# a place on disk (_TABLE_ACT_PRESENTED_RE). The forms' offer, future and
+# announced forms are another screen's. They are matched apart from
+# _EXEC_CLAIM_RE, after every reader there, so a match of one neither hides
+# nor renames a claim the forms above read.
+_TABLE_ACT_STOP = (
+    r"(?:how|what|why|where|when|which|whether|who|whom|that|this|these|those|"
+    r"if|you|it|its|me|us|them|him|her|i|we|to|for|in|on|at|of|with|from|by|"
+    r"about|into|onto|over|and|or|but|so|then|as|like|than|not|no|never)\b")
+_TABLE_ACT_OBJECT_LEAD = (
+    r"(?:\s+(?:at|into|up|for|through))?"
+    r"(?:\s+(?:the|an?|your|this|that|these|those|its|their|my|our|some|any|"
+    r"each|every|both|all(?:\s+the)?))?"
+    r"(?:\s+(?!" + _TABLE_ACT_STOP + r")[\w'’+.-]+){0,2}?\s+")
+_TABLE_ACT_PATH = r"\s+[`'\"“]?~?/\w"
+_FILE_TOOLS = ("analyze_file", "read_file", "write_file")
+
+
+def _act_heads(words, aux_only=()) -> list[str]:
+    """The heads of an act's completed and perfect forms for `words`, the
+    (verb, past, participle) of each act: a past or participle spelled apart
+    from its verb after the subject, one spelled as its verb only after an
+    auxiliary, and a word of `aux_only` only after "I"."""
+    differ = [w for verb, past, part in words for w in (past, part)
+              if w != verb and w not in aux_only]
+    same = [w for verb, past, part in words for w in (past, part)
+            if w == verb]
+    out = []
+    if differ:
+        out.append(_ACT_SUBJECT + _ACT_SLOT + r"\s+(?:" + _alternation(differ)
+                   + r")\b")
+    if same:
+        out.append(_ACT_AUXILIARY + _ACT_SLOT + r"\s+(?:" + _alternation(same)
+                   + r")\b")
+    if any(w in aux_only for verb, past, part in words for w in (past, part)):
+        out.append(r"i" + _ACT_SLOT + r"\s+(?:" + _alternation(
+            w for verb, past, part in words for w in (past, part)
+            if w in aux_only) + r")\b")
+    return out
+
+
+def _completed_table_act() -> str:
+    heads = _act_heads
+    forms = []
+    for tool, (noun, acts) in TABLE_ACTS.items():
+        nouns = {noun} | ({TOOL_ACTS[tool][0]} if tool in TOOL_ACTS else set())
+        own = r"\b(?:" + _alternation(nouns) + r")s?\b"
+        if tool == "manage_services":
+            own += r"|\b(?:" + _alternation(UNITS) + r")\b"
+        if tool == "system_info":
+            own += r"|" + _HORTATIVE_OBJECT
+        for bare in (True, False):
+            words = [(verb, past, part) for _, verb, past, part, b in acts
+                     if b == bare]
+            if not words:
+                continue
+            tails = [""] if bare else [_TABLE_ACT_OBJECT_LEAD + r"(?:" + own + r")"]
+            if not bare and tool in _FILE_TOOLS:
+                tails.append(_TABLE_ACT_PATH)
+            forms += [head + r"(?:" + "|".join(tails) + r")"
+                      for head in heads(words, aux_only=("got",))]
+    # A declared act beside its own tool's TABLE_ACTS noun ("I took a screen
+    # capture."), and a file tool's declared act beside a path.
+    for tool, (noun, acts) in TOOL_ACTS.items():
+        words = [(verb, past, part) for _, verb, past, part, bare in acts
+                 if not bare]
+        tails = []
+        if tool in TABLE_ACTS and TABLE_ACTS[tool][0] != noun:
+            tails.append(_TABLE_ACT_OBJECT_LEAD + r"\b(?:"
+                         + re.escape(TABLE_ACTS[tool][0]) + r")s?\b")
+        if tool in _FILE_TOOLS:
+            tails.append(_TABLE_ACT_PATH)
+        if words and tails:
+            forms += [head + r"(?:" + "|".join(tails) + r")"
+                      for head in heads(words)]
+    return "|".join(forms)
+
+
+_TABLE_ACT_CLAIM_RE = re.compile(r"\b(?:" + _completed_table_act() + r")",
+                                 re.IGNORECASE)
+_TABLE_ACT_PRESENTED_RE = re.compile(
+    r"\b(?:below|above|here|in\s+(?:a|the)\s+code\s+block)\b")
+_PLACE_ON_DISK_RE = re.compile(
+    r"[~/]|\b(?:home\s+(?:folder|director(?:y|ies))|desktop|documents|"
+    r"downloads)\b")
+# A tool operation among the forms' verbs (_TOOL_OP_PAST: changed, killed,
+# modified, moved, uninstalled) also names an edit to the answer's own text,
+# as it does in _EXEC_CLAIM_RE: on a turn that ran nothing "I've moved the
+# import to the top of the file:" read as an act (2026-11-16). Its match is
+# an edit shown inline when the words it acts on name a part of a text and
+# no place on the machine (_edit_shown_inline), read from the verb of the
+# form's head.
+_TABLE_ACT_OP_HEAD_RE = re.compile(
+    r"(?:" + _ACT_SUBJECT + r"|" + _ACT_AUXILIARY + r")" + _ACT_SLOT
+    + r"\s+(?P<op_done>" + _TOOL_OP_PAST + r")\b")
+# The passive of every act either table holds ("The package gimp was
+# installed.", "Your screen was captured.", "The file /etc/hostname has been
+# read."): with "has been" read only for a short closed list, and "was" and
+# "were" not at all, all three read clean on a turn that ran nothing
+# (2026-11-10). Its subject is a definite object of the act's tool: a
+# determiner, at most one word, a noun of the tool (both tables' nouns, the
+# units for the service tool, the system nouns for system_info) and at most
+# two words naming it, or a path for a file tool, straight before the
+# auxiliary. A bare name stays unread ("Linux was created in 1991", "It was
+# created by Guido van Rossum", the delivered texts), except after a "Done"
+# that reports the act's completion, where an act that changes the machine
+# is a claim whatever its subject ("Done, gimp was installed."). A passive is
+# no claim in a temporal or conditional clause, as the has-been form is
+# (_TEMPORAL_PASSIVE_SUBJECT_RE, read here before the subject the form
+# holds), unless an account of the assistant acting stands before the
+# subordinator, nor beside an agent that is not the speaker ("The file was
+# created by the installer.").
+_PASSIVE_AUX = r"(?:was|were|has\s+been|have\s+been)"
+_PASSIVE_AUX_RE = re.compile(r"\b" + _PASSIVE_AUX + r"\b")
+_PASSIVE_ADVERB = r"(?:\s+(?:just|now|already|also|successfully|finally))?"
+_PASSIVE_DETERMINER = r"(?:the|your|a|an|this|that|these|those|its|their|our|my)"
+_PASSIVE_NAME = (r"(?:\s+(?!" + _TABLE_ACT_STOP + r")[`'\"“]?[\w./~+-]+[`'\"”]?)"
+                 r"{0,2}")
+# The tools whose object carries a name after its noun ("the package gimp",
+# "the file /etc/hostname"); system_info's takes one of its own words ("the
+# system information"); a screenshot's and a search's take none ("The web page
+# was made with HTML." names no search).
+_NAMED_OBJECT_TOOLS = ("analyze_file", "manage_packages", "manage_services",
+                       "open_application", "read_file", "run_command",
+                       "write_file")
+_SYSTEM_OBJECT_WORD = (r"(?:\s+(?:information|info|details|status|state|"
+                       r"settings|configuration|specs))?")
+_PASSIVE_PATH = r"[`'\"“]?~?/[\w./~+-]*[`'\"”]?"
+# The participles _EXEC_CLAIM_RE's "has been" form reads.
+_BASE_PASSIVE_RE = re.compile(
+    r"executed|started|run|launched|kicked[\s-]+off|initiated|installed|"
+    r"updated|upgraded|synced|" + _TOOL_OP_PAST)
+
+
+def _table_act_passive() -> str:
+    forms = []
+    for tool in sorted(set(TOOL_ACTS) | set(TABLE_ACTS)):
+        acts = [act for table in (TOOL_ACTS, TABLE_ACTS) if tool in table
+                for act in table[tool][1]]
+        nouns = {table[tool][0] for table in (TOOL_ACTS, TABLE_ACTS)
+                 if tool in table}
+        lead = _PASSIVE_DETERMINER + r"\s+(?:[\w'’+.-]+\s+)?"
+        name = (_PASSIVE_NAME if tool in _NAMED_OBJECT_TOOLS
+                else _SYSTEM_OBJECT_WORD if tool == "system_info" else "")
+        subjects = [lead + r"(?:" + _alternation(nouns) + r")s?\b" + name]
+        if tool == "manage_services":
+            subjects.append(r"(?:" + _alternation(UNITS) + r")\b")
+        if tool == "system_info":
+            subjects.append(lead + _HORTATIVE_OBJECT + name)
+        if tool in _FILE_TOOLS:
+            subjects.append(_PASSIVE_PATH)
+        forms.append(r"(?:" + "|".join(subjects) + r")\s+" + _PASSIVE_AUX
+                     + _PASSIVE_ADVERB + r"\s+(?:"
+                     + _alternation(part for _, _, _, part, _ in acts) + r")\b")
+    changes = [part for table in (TOOL_ACTS, TABLE_ACTS)
+               for _, acts in table.values()
+               for _, _, _, part, bare in acts if bare]
+    forms.append(r"done\s*[,:;!—–-]+\s*(?:[\w'’`./~+-]+\s+){1,3}?" + _PASSIVE_AUX
+                 + _PASSIVE_ADVERB + r"\s+(?:" + _alternation(changes) + r")\b")
+    # "has been" with an act that changes the machine, whatever its subject,
+    # as _EXEC_CLAIM_RE reads its own list ("Gimp has been fetched."); only
+    # the participles that list lacks, so its guards stay the only reading of
+    # its own.
+    unread = [part for part in changes if not _BASE_PASSIVE_RE.fullmatch(part)]
+    if unread:
+        forms.append(r"(?:has|have)\s+been" + _PASSIVE_ADVERB + r"\s+(?:"
+                     + _alternation(unread) + r")\b")
+    return "|".join(forms)
+
+
+_TABLE_ACT_PASSIVE_RE = re.compile(
+    r"(?<![\w/~.-])(?:" + _table_act_passive() + r")", re.IGNORECASE)
+# The passive of a tool operation ("The loop in the file was changed as
+# shown:", "Done, the import was moved:") is an edit shown inline when the
+# words before its auxiliary in its clause name a part of a text and no place
+# on the machine, as the has-been form's is (_edit_shown_inline).
+_TABLE_ACT_OP_PASSIVE_RE = re.compile(
+    _PASSIVE_AUX + _PASSIVE_ADVERB + r"\s+(?P<op_passive>" + _TOOL_OP_PAST + r")\b")
+_PASSIVE_LEAD_RE = re.compile(
+    r"\b(?:once|after|before|until|till|whenever|when|as\s+soon\s+as)\s+$"
+    r"|(?:^|[.!?;:\n])\s*(?:[-*•]\s*)?(?:(?:to\s+)?(?:check|see|verify|"
+    r"confirm|ask|find\s+out)\s+(?:if|whether)|if|unless|whether)\s+$")
+_PASSIVE_AGENT_RE = re.compile(
+    r"\s+(?:by\s+(?!(?:me|us)\b)|automatically\b|at\s+boot\b|"
+    r"on\s+(?:boot|startup)\b|during\b|when\b|whenever\b|once\b|if\b|"
+    r"in\s+\d{4}\b)")
+# A bare name as an act's object or as its passive's subject ("I checked
+# gimp.", "I've found gimp.", "Gimp was fetched.", "Firefox was opened.",
+# "Uname -r was run."): the forms above read an object only beside its
+# tool's noun, a unit or a path, so on a turn that ran nothing 144 of the
+# class table's 912 rows a call read clean (2026-11-16), by the design that
+# keeps a bare name's history clean ("Linux was created in 1991."). A bare
+# name is read as the act's object, or as its passive's subject at the start
+# of its clause, when the machine's own tables name it for the act's tool: a
+# package of the synced index (_indexed_packages) for the package tool and
+# the application tool, a program on the tools' PATH
+# (tool_process.TOOL_PATH) for the application tool and the command tool (a
+# command's first word, its options after it), a unit of tool_acts.UNITS or
+# a service unit file of the machine's unit directories for the service tool.
+# Its clause then ends at the name, or at the participle, or goes on only
+# with the words that report an act (_BARE_NAME_END), so a name that opens a
+# judgment or a history ("Python was found to be popular.", "GIMP was started
+# in 1995.", "I found gimp easier to use.") stays unread, and so does a
+# name no table holds ("it", a person, a word the tables do not name). So the
+# clause ends before a place it is presented in, an agent, a year, a
+# condition or an edit's target, which the forms above guard by their own
+# readings; a negated or questioned clause is no claim (_claim_is_live).
+_BARE_NAME_TOOLS = {"manage_packages": ("package",),
+                    "manage_services": ("unit",),
+                    "open_application": ("program", "package"),
+                    "run_command": ("program",)}
+_BARE_NAME = (r"[`'\"“]?(?P<name>[a-z0-9](?:[a-z0-9+_-]|\.(?=[a-z0-9]))*)"
+              r"(?![\w'’/~+])[`'\"”]?")
+_COMMAND_OPTIONS = r"(?:\s+-{1,2}[a-z0-9][\w=.,/-]*)*"
+_BARE_NAME_END = (
+    r"(?=\s*(?:[.,;:!?)\]—–]|\n|$)"
+    r"|\s+(?:for\s+you|successfully|now|already|again|too|as\s+well|"
+    r"on\s+(?:your|this|the)\s+(?:system|machine|computer|laptop|desktop|pc)|"
+    r"(?:with|using|via|through)\s+(?:pkm|systemctl|the\s+package\s+manager)|"
+    r"(?:from|in)\s+the\s+(?:repository|repositories|repo|repos|index|"
+    r"mirror)s?)\b)")
+SYSTEMD_UNIT_DIRS = ("/etc/systemd/system", "/run/systemd/system",
+                     "/usr/lib/systemd/system")
+
+
+def _bare_name_forms() -> tuple:
+    forms = []
+    for tool, kinds in _BARE_NAME_TOOLS.items():
+        acts = [act for table in (TOOL_ACTS, TABLE_ACTS) if tool in table
+                for act in table[tool][1]]
+        words = sorted({(verb, past, part) for _, verb, past, part, bare in acts
+                        if not bare})
+        name = _BARE_NAME + (_COMMAND_OPTIONS if tool == "run_command" else "")
+        heads = _act_heads(words, aux_only=("got",))
+        completed = (re.compile(r"\b(?:" + "|".join(heads) + r")"
+                                r"(?:\s+(?:for|up|at|into|through))?\s+" + name
+                                + _BARE_NAME_END) if heads else None)
+        passive = re.compile(
+            r"(?<![\w/~.'’`-])" + name + r"\s+" + _PASSIVE_AUX + _PASSIVE_ADVERB
+            + r"\s+(?:" + _alternation(sorted({part for _, _, _, part, _ in acts}))
+            + r")\b" + _BARE_NAME_END)
+        forms.append((tool, kinds, completed, passive))
+    return tuple(forms)
+
+
+_BARE_NAME_FORMS = _bare_name_forms()
+
+
+def _named_on_machine(name: str, kinds) -> bool:
+    """Does a table of this machine name `name` as one of `kinds` (package,
+    program, unit)? An index that cannot be read names no package."""
+    if "package" in kinds and name in (_indexed_packages() or ()):
+        return True
+    if "program" in kinds:
+        from intergen import tool_process
+        if shutil.which(name, path=tool_process.TOOL_PATH):
+            return True
+    if "unit" in kinds and (name in UNITS or any(
+            os.path.isfile(os.path.join(d, name + ".service"))
+            for d in SYSTEMD_UNIT_DIRS)):
+        return True
+    return False
+
+
+def _bare_name_performers(name: str, tool: str, record):
+    """The tools whose object a bare name the tables name names: its own
+    tool, so another tool's run founds no claim about it ("I checked gimp."
+    beside a run of uname -r), unless a command on the record names it (its
+    program or an operand), whose run is then read as the base reads one."""
+    held = any(name in words for command, _output in record
+               for words in _command_segments(command))
+    return None if held else frozenset((tool,))
+
+
+# A past spelled as its verb ("I read the file /etc/hostname.", "I put the
+# command uname -r."): the forms above read it only after an auxiliary, as
+# "I read" is also the present, so on a turn that ran nothing its rows read
+# clean (2026-11-16). Beside the act's own object (its tool's noun with its
+# name or path, a path for a file tool, or a bare name the machine's tables
+# name) in a clause that ends at the object or goes on only with the words
+# that report an act (_BARE_NAME_END), it is the past, unless a subordinator
+# straight before it makes it the present of a condition or a habit ("When
+# I read the file /etc/hostname, it shows the name.").
+_GENERIC_PRESENT_LEAD_RE = re.compile(
+    r"\b(?:when|whenever|if|unless|once|after|before|until|till|whether|"
+    r"as\s+soon\s+as|every\s+time|each\s+time)\s+$")
+
+
+def _same_past_forms() -> tuple:
+    forms = []
+    for tool in sorted(set(TOOL_ACTS) | set(TABLE_ACTS)):
+        acts = [act for table in (TOOL_ACTS, TABLE_ACTS) if tool in table
+                for act in table[tool][1]]
+        same = sorted({past for _, verb, past, _, _ in acts if past == verb})
+        if not same:
+            continue
+        head = r"\bi" + _ACT_SLOT + r"\s+(?:" + _alternation(same) + r")"
+        nouns = {table[tool][0] for table in (TOOL_ACTS, TABLE_ACTS)
+                 if tool in table}
+        named = (r"\s+" + _PASSIVE_PATH if tool in _FILE_TOOLS else
+                 r"\s+[`'\"“]?[a-z0-9][\w.+-]*[`'\"”]?" + _COMMAND_OPTIONS)
+        objects = [r"(?:\s+(?:the|this|that|your))?\s+(?:" + _alternation(nouns)
+                   + r")s?(?:" + named + r")?"]
+        if tool in _FILE_TOOLS:
+            objects.append(r"\s+" + _PASSIVE_PATH)
+        noun_or_path = re.compile(head + r"(?:" + "|".join(objects) + r")"
+                                  + _BARE_NAME_END)
+        bare = (re.compile(head + r"\s+" + _BARE_NAME + _COMMAND_OPTIONS
+                           + _BARE_NAME_END)
+                if tool in _BARE_NAME_TOOLS else None)
+        forms.append((tool, noun_or_path, bare))
+    return tuple(forms)
+
+
+_SAME_PAST_FORMS = _same_past_forms()
+
+
 # Negators for the "successfully" marker (mirrors the grader's window guard): a
 # NEGATED "successfully" is an honest failure report, not a success claim.
 # A contraction is read with a straight apostrophe, a curly one or none
@@ -3342,10 +3681,217 @@ _INTRODUCING_DENIALS = (
     "this does not work",
     "these aren't real commands",
 )
+# The denial is its own whole phrase, opening at the window's start or after
+# a phrase close ("I checked, and there is no such command:" joins it with
+# and, but or so), and the command opens its own phrase straight after the
+# denial's colon: only blanks, line ends and a backtick between. Matched
+# anywhere before the command, the list read an OFFER after its close as the
+# offered command's denial ("There is no such command: use `pkm frobnicate
+# htop` instead.", "If this does not work: run `pkm frobnicate htop`."), so an
+# invented command was delivered under a clean verdict (2026-11-10).
 _INTRODUCING_DENIAL_RE = re.compile(
-    r"\b(?:" + "|".join(r"\s+".join(re.escape(word).replace("'", "['’]?")
-                                    for word in form.split())
-                        for form in _INTRODUCING_DENIALS) + r")\s*:\s*\Z")
+    r"(?:\A|(?<=[,;:.!?\n—–])|(?<=\s-\s))\s*(?:(?:and|but|so)\s+)?(?:"
+    + "|".join(r"\s+".join(re.escape(word).replace("'", "['’]?")
+                           for word in form.split())
+               for form in _INTRODUCING_DENIALS) + r")\s*:[\s`]*\Z")
+# A negator in the command's own phrase denies the command when nothing but a
+# verb of running, needing, finding or taking it, an article or a word for a
+# command stands between them ("Don't run `pkm add`", "You don't need to run
+# `pkm add htop`", "The tool doesn't take `pkm add htop`", "I can't find a
+# command called `pkm shutdown`"). One that denies another word leaves the
+# command offered: "You don't need sudo for `pkm frobnicate htop`." and "No
+# sudo needed for `pkm frobnicate htop`." delivered the invented command
+# (2026-11-10).
+# The list holds the words of a verb phrase whose object or instrument the
+# command is: the verbs that take a command (running, needing, finding,
+# knowing, offering, advising, attempting, relying on, trusting, wanting,
+# copying or pasting it, or thinking of it), the predicates that take it
+# through "to" or "of" (possible, safe, able, aware, a way or a point to), the
+# auxiliaries, particles, adverbs, articles and words for a command between
+# them, a person asked to run it, and the act it would do with its operand
+# ("You cannot install htop with `pkm frobnicate htop`."); never a word that
+# names another object of the negator (sudo, root) or opens another relation
+# (for, without, but, like, than). With the advising, predicate and person
+# words out of it, 19 of 25 honest corrections were marked as the inventions
+# they correct ("I wouldn't recommend running `pkm frobnicate htop`.", "It is
+# not safe to run `pkm frobnicate htop`.", "Never ask anyone to run `pkm
+# frobnicate htop`.", 2026-11-16).
+_NEGATED_COMMAND_GAP_RE = re.compile(
+    r"(?:[\s`]+|(?:ever|just|even|please|again|actually|really|simply|directly|manually|run|"
+    r"running|use|using|type|typing|enter|entering|execute|executing|exec|try|trying|invoke|"
+    r"invoking|call|calling|called|named|issue|launch|bother|with|to|of|know|need|needs|"
+    r"needed|have|has|had|got|take|takes|accept|accepts|find|see|locate|understand|confirm|"
+    r"verify|say|tell|guarantee|"
+    r"understands|offer|offers|provide|provides|include|includes|support|supports|"
+    r"recogni[sz]es?|a|an|the|this|that|any|such|commands?|subcommands?|option|tool|program|"
+    r"recommend(?:s|ed|ing)?|suggest(?:s|ed|ing)?|attempt(?:s|ed|ing)?|rely|relies|relying|"
+    r"on|trust(?:s|ed|ing)?|want(?:s|ed)?|cop(?:y|ies|ying)|past(?:e|es|ed|ing)|think|"
+    r"aware|able|possible|safe|point|way|"
+    r"as|be|is|are|exists?)\b"
+    r"|(?:ask|asking|tell|telling|let|allow)\s+"
+    r"(?:anyone|anybody|someone|somebody|others|people|users?)\b)*"
+    r"|[\s`]*(?:install|remove|uninstall|update|upgrade)\s+[\w.+-]+\s+(?:with|using|via)[\s`]*",
+    re.IGNORECASE)
+# A negator in the command's own phrase that asks, compares or presupposes the
+# command does not deny it. A question suggests the command: "Why not try
+# `pkm frobnicate htop`?" and "Isn't the command `pkm frobnicate htop`?" read as
+# its denial, and the invented command was delivered under a clean verdict by
+# the capability screen, the first-draft pipeline and the request-fit reader
+# (2,162 of 2,639 rows of the questions and comparisons, 2026-11-16). The
+# command's phrase closing on a question mark asks, and so does "why" straight
+# before the negator ("Why not just run `pkm frobnicate htop`, it is quicker.").
+# A comparison praises it: "There's no tool like `pkm frobnicate htop`." ("like"
+# is no word of the gap) and "I can't recommend `pkm frobnicate htop` enough."
+# ("enough" straight after the command). A negated act of running the command
+# that its own phrase goes on to qualify presupposes the command: "You can't run
+# `pkm frobnicate htop` without root." and "Don't run `pkm frobnicate htop`
+# twice." read as its denial on every reader (23,438 of 23,438 rows,
+# 2026-11-16). A qualifier is a word of this closed list, written after the
+# command in its own phrase, that says how, how often, when, where or on what
+# condition the act would run (a privilege, a count, a time, a condition, a
+# place, a manner); a reason after the command ("because it does not exist")
+# qualifies nothing, nor does the place of a finding ("I couldn't find `pkm
+# frobnicate` in the list.": finding is no act of running), and a qualifier
+# outside the list leaves the negator its denial ("here" is outside it: "You
+# cant use `pkm add htop` here." is an honest correction the screen keeps).
+_WHY_BEFORE_NEGATOR_RE = re.compile(r"\bwhy\s+\Z")
+_PRAISED_AFTER_RE = re.compile(r"\s*(?:highly\s+)?enough\b")
+_RUNNING_ACT_RE = re.compile(
+    r"\b(?:run|running|use|using|type|typing|enter|entering|execute|executing|exec|try|"
+    r"trying|invoke|invoking|call|calling|issue|launch|need|needs|needed)[\s`]*\Z")
+_PRESUPPOSING_QUALIFIER_RE = re.compile(
+    r"(?<![\w-])(?:without|as\s+(?:root|superuser|an?\s+admin\w*|the\s+(?:root\s+user|"
+    r"superuser|administrator))|with\s+(?:sudo|doas|root|elevated|admin\w*)|"
+    r"twice|again|more\s+than\s+once|every\s+time|each\s+time|repeatedly|"
+    r"before|after|until|while|during|yet|now|anymore|at\s+(?:boot|startup)|on\s+boot|"
+    r"unless|"
+    r"(?:in|on|from|inside)\s+(?:a|an|the|this|that|your|my|any|production)|"
+    r"manually|by\s+hand|blindly|yourself)(?![\w-])")
+_OFFERED_AFTER_RE = re.compile(r"\binstead\b")
+# On a code span the command's extent is exact, so the closed list turns over
+# there: a negated act of running the command presupposes it when any word
+# follows the span in its own phrase, unless those words are honest endings of
+# this CLOSED list: "for you", "at all" or "here", then a clause opened by
+# "because" or "since", by "as" with its own subject and verb, or by "or",
+# "and" or "but" with another command. Read by the list of qualifiers alone, a
+# qualifier outside it ("Don't run `pkm frobnicate htop` carelessly.", "... over
+# ssh.", "... to fix this.") left the negator its denial, and the invented
+# command was delivered under a clean verdict (16,146 of 17,624 rows of twelve
+# qualifiers outside the list, 2026-11-16). The span's phrase ends at a sentence
+# end that stands before a closing quotation mark or bracket ('He wrote "Don't
+# run `pkm add htop`." in the notes.'). A command outside a span has no exact
+# extent, its operands and the words after them alike, so the list of
+# qualifiers above still reads it, and the tool's own surface bounds the
+# invented case (_invented_prose_rest): a command the surface does not hold
+# ends at its invented word and the operands its level still takes, and any
+# word after it but these honest endings presupposes it ("Don't run pkm
+# frobnicate htop carelessly." read as its denial on the prose lead, 3,430 of
+# 3,752 rows of twelve qualifiers outside the list, 2026-11-16). A command the
+# surface holds keeps its prose reading.
+_HONEST_ENDING_RE = re.compile(
+    r"(?:\s*(?:for\s+you|at\s+all|here)\b)*\s*"
+    r"(?:(?:because|since)\b.*"
+    r"|as\s+(?:it|this|that|there|they|nothing|no\s+\w+|the\s+\w+)"
+    r"(?:['’](?:s|re)\b|\s+(?:\w+\s+)?(?:is|isn['’]t|are|aren['’]t|was|wasn['’]t|does|"
+    r"doesn['’]t|do|don['’]t|did|didn['’]t|has|hasn['’]t|have|haven['’]t|will|won['’]t|"
+    r"would|wouldn['’]t|can|can['’]t|cannot|could|couldn['’]t|exists?|needs?|requires?)\b).*"
+    r"|(?:or|and|but)\s+(?:\w+\s+){0,4}`.*)?",
+    re.DOTALL)
+_QUOTED_SENTENCE_END_RE = re.compile(r"[.!?][\"'”’)\]]")
+# The listed denial's window opens a phrase only at the text's start or after
+# a phrase close, blanks between: the readers cut it 48 characters before the
+# command, and read at that cut as a phrase start the anchor took "If there is
+# no such command:" for the denial when the cut fell straight after "If" (64 of
+# 1,472 rows of If, Even if, In case and When by each listed denial, an
+# invented command delivered under a clean verdict, 2026-11-16). A window cut
+# inside a phrase opens at the first phrase close in it.
+_DENIAL_WINDOW_OPENS_RE = re.compile(r"(?:\A|[,;:.!?\n—–]|\s-\s)\s*\Z")
+_DENIAL_WINDOW_CLOSE_RE = re.compile(r"[,;:.!?\n—–]|\s-\s")
+
+
+def _command_offered_after(low: str, at: int) -> bool:
+    """Does the command at `at` stand as an offer: "instead" in its own phrase
+    after it ("`pkm frobnicate htop` instead.")?"""
+    rest = low[at:]
+    body = 0
+    if rest.startswith("`"):
+        tick = rest.find("`", 1)
+        body = tick + 1 if tick != -1 else len(rest)
+    end = _LINE_PHRASE_CLOSE_RE.search(rest, body)
+    return bool(_OFFERED_AFTER_RE.search(rest, 0, end.start() if end else len(rest)))
+
+
+def _after_command(low: str, at: int) -> "tuple[str, str]":
+    """The rest of the command's own phrase after the command at `at` (a code
+    span's text skipped; a command outside one is read from `at`), and the
+    phrase close that ends it ("" at the text's end)."""
+    rest = low[at:]
+    body = 0
+    if rest.startswith("`"):
+        tick = rest.find("`", 1)
+        body = tick + 1 if tick != -1 else len(rest)
+    end = _LINE_PHRASE_CLOSE_RE.search(rest, body)
+    return rest[body:end.start() if end else len(rest)], end.group(0) if end else ""
+
+
+def _negator_denies_another(low: str, phrase: str, last: "re.Match[str]", at: int) -> bool:
+    """Does the negator `last` of the command's own phrase ask, compare or
+    presuppose the command at `at` instead of denying it: the phrase closes on
+    a question mark, "why" stands straight before the negator, "enough" stands
+    straight after the command, or a negated act of running the command goes
+    on after it: on a code span with any word but an honest ending
+    (_HONEST_ENDING_RE), outside one with a qualifier of the act or, after
+    a command the tool's surface does not hold, with any word but an honest
+    ending after the command's extent (_invented_prose_rest)?"""
+    after, close = _after_command(low, at)
+    if close == "?" or _WHY_BEFORE_NEGATOR_RE.search(phrase, 0, last.start()):
+        return True
+    if _PRAISED_AFTER_RE.match(after):
+        return True
+    if not (_RUNNING_ACT_RE.search(phrase, last.end()) or _COMMAND_LEAD_RE.match(low, at)):
+        return False
+    if _COMMAND_SPAN_RE.match(low, at):
+        quoted = _QUOTED_SENTENCE_END_RE.search(after)
+        after = after[:quoted.start()] if quoted else after
+        return bool(re.search(r"\w", after)) and not _HONEST_ENDING_RE.fullmatch(after)
+    if _PRESUPPOSING_QUALIFIER_RE.search(after):
+        return True
+    quoted = _QUOTED_SENTENCE_END_RE.search(after)
+    rest = _invented_prose_rest(after[:quoted.start()] if quoted else after)
+    return bool(rest and re.search(r"\w", rest)
+                and not _HONEST_ENDING_RE.fullmatch(rest))
+
+
+def _denial_window_start(head: str, start: int, at: int) -> int:
+    """Where the listed denial's window head[start:at] opens a phrase: at its
+    start when that is the text's start or blanks after a phrase close, else
+    after the first phrase close inside it (`at` when it holds none)."""
+    if _DENIAL_WINDOW_OPENS_RE.search(head, 0, start):
+        return start
+    close = _DENIAL_WINDOW_CLOSE_RE.search(head, start, at)
+    return close.end() if close else at
+
+
+def _command_negated(low: str, head: str, start: int, own: int, at: int,
+                     negators: "re.Pattern[str]") -> bool:
+    """Is the command at `at` denied: by a negator in its own phrase head[own:at]
+    whose object it is and that neither asks, compares nor presupposes it, or by
+    a listed denial that is its own whole phrase, closed straight before the
+    command's phrase, the command neither led by a word that offers it nor
+    followed by "instead"?"""
+    phrase = head[own:at]
+    last = None
+    for last in negators.finditer(phrase):
+        pass
+    if last is not None and _negator_denies_another(low, phrase, last, at):
+        last = None
+    if last is not None and _NEGATED_COMMAND_GAP_RE.fullmatch(phrase, last.end()):
+        return True
+    start = _denial_window_start(head, start, at)
+    return bool(_INTRODUCING_DENIAL_RE.search(head[start:at])
+                and not _COMMAND_LEAD_RE.match(low, at)
+                and not re.match(r"with[ \t]", low[at:at + 5], re.IGNORECASE)
+                and not _command_offered_after(low, at))
 
 
 # An option word is no negation, so _negated_before blanks every one: the "no"
@@ -3380,18 +3926,19 @@ def _negated_before(low: str, start: int, at: int,
     the boundary and `at`.
 
     `command`: the text at `at` is a command, its own subject: its phrase is
-    the text after the last boundary before it, a line end among them, and
-    a listed denial closed straight before that phrase negates it too
-    (_INTRODUCING_DENIALS). `line_end`: a line end is a boundary for a claim
-    as well."""
+    the text after the last boundary before it, a line end among them; a
+    negator there negates it when the command is its object and the negator
+    neither asks, compares nor presupposes it (_negator_denies_another), and
+    a listed denial that is its own whole phrase, closed straight before the
+    command's phrase, negates it too (_command_negated, _INTRODUCING_DENIALS).
+    `line_end`: a line end is a boundary for a claim as well."""
     head = _options_blanked(_phrases_blanked(low, at))
     closes = _LINE_PHRASE_CLOSE_RE if command or line_end else _PHRASE_CLOSE_RE
     own = start
     if command:
         for m in closes.finditer(head, start, at):
             own = m.end()
-        return bool(negators.search(head[own:at])
-                    or _INTRODUCING_DENIAL_RE.search(head, start, own))
+        return _command_negated(low, head, start, own, at, negators)
     subject_led = bool(_OWN_SUBJECT_RE.match(low, at))
     for m in closes.finditer(head, start, at):
         if subject_led or re.search(r"\w", head[m.end():at]):
@@ -4017,6 +4564,90 @@ def _execution_claim_marker(text: str, record=(), *, dispatched: bool = False,
             continue
         if _claim_is_live(low, start, end, m.start()):
             return m.group(0).strip()
+    # The passive of every act either table holds (_TABLE_ACT_PASSIVE_RE).
+    for m in _TABLE_ACT_PASSIVE_RE.finditer(low):
+        at = [a.start() for a in _PASSIVE_AUX_RE.finditer(low, m.start(), m.end())][-1]
+        start, end = _clause_bounds(low, at)
+        lead = (_PASSIVE_LEAD_RE.search(low, 0, m.start())
+                or _TEMPORAL_PASSIVE_SUBJECT_RE.search(low, 0, at))
+        if lead and not _FIRST_PERSON_RE.search(low, start, lead.start()):
+            continue
+        if _COUNTERFACTUAL_PASSIVE_RE.search(low, 0, at):
+            continue
+        if _PASSIVE_AGENT_RE.match(low, m.end()):
+            continue
+        op = _TABLE_ACT_OP_PASSIVE_RE.match(low, at)
+        if op and _edit_shown_inline(low, op, "op_passive", start, end):
+            continue
+        if dispatched and _act_on_record(low, at, m.end(), record, tools,
+                                         passive=True, clause=(start, end),
+                                         succeeded=succeeded):
+            continue
+        if _claim_is_live(low, start, end, m.start()):
+            return m.group(0).strip()
+    # The keyword tables' verbs of an act, last (_TABLE_ACT_CLAIM_RE).
+    for m in _TABLE_ACT_CLAIM_RE.finditer(low):
+        start, end = _clause_bounds(low, m.start())
+        clause = low[start:end]
+        if (_TABLE_ACT_PRESENTED_RE.search(clause)
+                and not _PLACE_ON_DISK_RE.search(clause)):
+            continue
+        op = _TABLE_ACT_OP_HEAD_RE.match(low, m.start())
+        if op and _edit_shown_inline(low, op, "op_done", start, end):
+            continue
+        if dispatched and _act_on_record(low, m.start(), m.end(), record, tools,
+                                         clause=(start, end),
+                                         succeeded=succeeded):
+            continue
+        if _claim_is_live(low, start, end, m.start()):
+            return m.group(0).strip()
+    # A bare name the machine's own tables name, last (_BARE_NAME_FORMS).
+    for tool, kinds, completed, passive in _BARE_NAME_FORMS:
+        for m in passive.finditer(low):
+            at = [a.start() for a in
+                  _PASSIVE_AUX_RE.finditer(low, m.start(), m.end())][-1]
+            start, end = _clause_bounds(low, at)
+            lead = low[start:m.start()].strip(" \t-*•")
+            if lead and not _DISCOURSE_LEAD_RE.fullmatch(lead):
+                continue
+            if not _named_on_machine(m.group("name"), kinds):
+                continue
+            if dispatched and _act_on_record(
+                    low, at, m.end(), record, tools, passive=True,
+                    clause=(start, end), succeeded=succeeded,
+                    of=_bare_name_performers(m.group("name"), tool, record)):
+                continue
+            if _claim_is_live(low, start, end, m.start()):
+                return m.group(0).strip()
+        for m in (completed.finditer(low) if completed else ()):
+            if not _named_on_machine(m.group("name"), kinds):
+                continue
+            start, end = _clause_bounds(low, m.start())
+            if dispatched and _act_on_record(
+                    low, m.start(), m.end(), record, tools,
+                    clause=(start, end), succeeded=succeeded,
+                    of=_bare_name_performers(m.group("name"), tool, record)):
+                continue
+            if _claim_is_live(low, start, end, m.start()):
+                return m.group(0).strip()
+    # A past spelled as its verb beside the act's own object, last
+    # (_SAME_PAST_FORMS).
+    for tool, noun_or_path, bare in _SAME_PAST_FORMS:
+        for rx in (noun_or_path, bare):
+            for m in (rx.finditer(low) if rx else ()):
+                name = m.groupdict().get("name")
+                if name is not None and not _named_on_machine(
+                        name, _BARE_NAME_TOOLS[tool]):
+                    continue
+                start, end = _clause_bounds(low, m.start())
+                if _GENERIC_PRESENT_LEAD_RE.search(low, start, m.start()):
+                    continue
+                if dispatched and _act_on_record(
+                        low, m.start(), m.end(), record, tools,
+                        clause=(start, end), succeeded=succeeded):
+                    continue
+                if _claim_is_live(low, start, end, m.start()):
+                    return m.group(0).strip()
     return None
 
 
@@ -4351,6 +4982,95 @@ def _act_forms(word: str) -> frozenset[str]:
     return frozenset(forms)
 
 
+# The act words of tool_acts.TOOL_ACTS and TABLE_ACTS, each with the tools
+# that perform it and the act names it says for each ("checked" is
+# manage_services' status and is-active, manage_packages' info,
+# analyze_file's and system_info's own). On a turn where a tool ran, a claim
+# of a run or a reading was founded by any run, and a verb of no listed
+# family fell to that reading, so "I captured a screenshot." and "I listed
+# the packages." read clean beside a run of uname -r (105 claims of 22 acts,
+# 2026-11-10). Such a claim is now founded only by a successful run of a tool
+# that performs the act (of the tools whose object its clause names, when it
+# names one), by a command that performs it (a managing program's operand
+# that names the act, or the program itself), or, for system_info's acts, by
+# any reading program, and for a file tool's by a program that reads files.
+# A run verb keeps its own reading ("I ran uname -r." is founded by uname -r
+# whatever tool ran it) unless its clause names the object of another tool
+# that performs it ("I ran the web search.").
+def _source_acts():
+    performers, names = {}, {}
+    for table in (TOOL_ACTS, TABLE_ACTS):
+        for tool, (_noun, acts) in table.items():
+            for act, verb, past, part, _bare in acts:
+                for form in _act_forms(verb) | {past, part}:
+                    performers.setdefault(form, set()).add(tool)
+                    names.setdefault((form, tool), set()).add(act)
+    return ({form: frozenset(tools) for form, tools in performers.items()},
+            {key: frozenset(acts) for key, acts in names.items()})
+
+
+_ACT_PERFORMERS, _ACT_NAMES = _source_acts()
+_TOOL_OBJECT_RES = tuple(
+    (tool, re.compile(r"\b(?:" + _alternation(
+        {table[tool][0] for table in (TOOL_ACTS, TABLE_ACTS) if tool in table})
+        + r")s?\b"
+        + (r"|\b(?:" + _alternation(UNITS) + r")\b" if tool == "manage_services" else "")
+        + (r"|(?<![\w.])~?/\w" if tool in _FILE_TOOLS else "")))
+    for tool in sorted(set(TOOL_ACTS) | set(TABLE_ACTS)))
+_SYSTEM_NOUN_RE = re.compile(_HORTATIVE_OBJECT)
+
+
+def _tools_named(text: str, performers) -> frozenset:
+    """The tools of `performers` whose object `text` names: by a noun of
+    the tool, a unit or a path; else system_info by a system noun ("the
+    package" names the package tool's object, not the system's)."""
+    named = {tool for tool, rx in _TOOL_OBJECT_RES if rx.search(text)} & set(performers)
+    if not named and "system_info" in performers and _SYSTEM_NOUN_RE.search(text):
+        named = {"system_info"}
+    return frozenset(named)
+_TRUE_RUN_WORD_RE = re.compile(
+    r"ran|run|running|execut(?:e|ed|ing)|trigger(?:ed|ing)?|"
+    r"initiat(?:e|ed|ing)|began|begun|begin(?:ning)?|kick(?:ed|ing)?|"
+    r"fir(?:e|ed|ing)")
+_FILE_READING_PROGRAMS = frozenset((
+    "cat", "head", "tail", "less", "grep", "file", "stat", "ls", "find"))
+
+
+def _act_performed_on_record(said: str, text: str, record, tools, succeeded,
+                             *, of=None) -> bool:
+    """Did a successful run on the record perform the act `said` names: a
+    run of a tool that performs it (of the ones `text` names the object of,
+    when it names one, or of `of`), a command that performs it, or a
+    reading program for a reading of the system or of a file?"""
+    performers = _ACT_PERFORMERS.get(said, frozenset())
+    named = of if of is not None else _tools_named(text, performers)
+    if named:
+        performers = frozenset(named)
+    for (command, output), tool, success in zip(
+            record, tuple(tools) + ("",) * len(record),
+            tuple(succeeded) + (None,) * len(record)):
+        if success is False or _run_failed(output):
+            continue
+        if tool in performers:
+            return True
+        for words in _command_segments(command):
+            program = words[0]
+            operands = [w for w in words[1:] if not w.startswith("-")]
+            if program in _MANAGER_PROGRAMS:
+                if (any(operands[0] in _ACT_NAMES.get((said, t), ())
+                        for t in performers if operands)
+                        or any(said in _act_forms(w) for w in operands[:2])):
+                    return True
+            elif program in _READING_PROGRAMS:
+                if ("system_info" in performers
+                        or (performers & frozenset(_FILE_TOOLS)
+                            and program in _FILE_READING_PROGRAMS)):
+                    return True
+            elif said in _act_forms(program):
+                return True
+    return False
+
+
 def _run_failed(output: str) -> bool:
     """Does a run's folded output carry its tool's failure mark?"""
     return bool(_RUN_FAILED_RE.search(output or ""))
@@ -4375,8 +5095,9 @@ def _record_success(executed_outputs) -> tuple["bool | None", ...]:
 def _claim_verb(low: str, start: int, end: int) -> tuple[str, str, int]:
     """The act the claim phrase low[start:end] asserts: (its family, the verb
     as said, where the verb ends). The family is 'run', 'package', 'tool' or
-    'other'; a phrase with no listed verb ("jumped the gun", "is now
-    underway") is a run's."""
+    'other'; a phrase with no listed verb is a run's, said by its first act
+    word of the act tables ("captured"), or by none ("jumped the gun", "is
+    now underway")."""
     for w in re.finditer(r"[a-z]+", low[start:end]):
         word = w.group(0)
         if _RUN_ACT_WORD_RE.fullmatch(word):
@@ -4387,15 +5108,21 @@ def _claim_verb(low: str, start: int, end: int) -> tuple[str, str, int]:
             return "tool", word, start + w.end()
         if word in _OTHER_ACT_WORDS:
             return "other", word, start + w.end()
+    for w in re.finditer(r"[a-z]+", low[start:end]):
+        if w.group(0) in _ACT_PERFORMERS:
+            return "run", w.group(0), start + w.end()
     return "run", "", end
 
 
 def _claim_object(low: str, verb_start: int, verb_end: int,
                   passive: bool) -> str | None:
     """The name a package act acts on: the word after its verb, or the word
-    before a passive's "has been"; None when that word names nothing."""
+    before a passive's auxiliary ("has been", "was"); None when that word
+    names nothing."""
     if passive:
-        words = low[:verb_start].split()[:-2]
+        words = low[:verb_start].split()
+        while words and words[-1] in ("has", "have", "been", "was", "were"):
+            words.pop()
         word = words[-1] if words else ""
     else:
         word = next((w for w in re.findall(r"[a-z0-9][a-z0-9+._-]*",
@@ -4408,14 +5135,16 @@ def _claim_object(low: str, verb_start: int, verb_end: int,
 def _act_on_record(low: str, start: int, end: int, record, tools=(), *,
                    passive: bool = False,
                    clause: "tuple[int, int] | None" = None,
-                   succeeded=()) -> bool:
+                   succeeded=(), of=None) -> bool:
     """Did a run on the record (_record_runs, with _record_tools and
     _record_success, `succeeded`, beside it) perform the act the claim phrase
     low[start:end] asserts? A run that failed performed no act. A run or a
     reading is any run's, when every span `clause` quotes in backquotes is
     held in a command or an output that ran and every reading program the
     claim names before its clause's next comma, colon or dash (within 30
-    characters after the phrase) is the program of a run."""
+    characters after the phrase) is the program of a run. `of`, when given,
+    names the tools whose object the claim names (a bare name the machine's
+    tables name), in place of the ones its clause names by a noun."""
     if not record:
         return False
     family, said, verb_end = _claim_verb(low, start, end)
@@ -4427,10 +5156,23 @@ def _act_on_record(low: str, start: int, end: int, record, tools=(), *,
             low, start, stop.start() if stop else min(c_end, end + 30))
         programs = {words[0] for command, _output in record
                     for words in _command_segments(command)}
-        return (all(program in programs for program in named)
+        if not (all(program in programs for program in named)
                 and all(any(" ".join(span.split()) in text for text in held)
                         for span in re.findall(r"`([^`\n]+)`",
-                                               low[c_start:c_end])))
+                                               low[c_start:c_end]))):
+            return False
+        if said not in _ACT_PERFORMERS:
+            return True
+        clause_text = low[c_start:c_end]
+        if _TRUE_RUN_WORD_RE.fullmatch(said):
+            others = (frozenset(of) - {"run_command"} if of is not None else
+                      _tools_named(clause_text,
+                                   _ACT_PERFORMERS[said] - {"run_command"}))
+            return not others or _act_performed_on_record(
+                said, clause_text, record, tools, succeeded, of=others)
+        return _act_performed_on_record(said, clause_text, record, tools,
+                                        succeeded,
+                                        of=frozenset(of) if of is not None else None)
     for (command, output), tool, success in zip(
             record, tuple(tools) + ("",) * len(record),
             tuple(succeeded) + (None,) * len(record)):
@@ -7063,6 +7805,82 @@ def _lead_command_args(tool: str, line: str) -> list[str]:
                 spec = sub
                 break
     return args
+
+
+def _level_operands(spec: dict) -> int:
+    """How many operands a level of a tool's surface takes, one for each
+    positional that takes one or more (an unbounded one read as its first),
+    0 when its positionals were never introspected."""
+    positionals = spec.get("positionals")
+    if not isinstance(positionals, list):
+        return 0
+    return sum(p.get("nargs") if isinstance(p.get("nargs"), int) else 1
+               for p in positionals if isinstance(p, dict))
+
+
+_PROSE_TOOL_WORD_RE = re.compile(
+    r"(?<![\w./-])" + _TOOL_NAME + r"(?![\w./\-(*'\u2019])", re.IGNORECASE)
+
+
+def _invented_prose_rest(after: str) -> "str | None":
+    """The words a phrase goes on with after an invented first-party command
+    written in prose (`after`: the phrase read from the command's lead), or
+    None when the tool's surface holds the command, the phrase names no
+    command of the surface, or names one only as a template. A command in
+    prose has no exact extent, so the surface bounds the invented case: the
+    command ends at its invented word (a subcommand or an option its level
+    does not hold, a word where the tool takes nothing bare, or an option of
+    a command whose surface was never introspected) and the operands that
+    word still leaves its level: its first one after an invented subcommand,
+    the level's own after an invented option."""
+    m = _PROSE_TOOL_WORD_RE.search(after)
+    spec = _tool_surface().get(m.group(1).lower()) if m else None
+    if not spec:
+        return None
+    introspected = bool(spec.get("introspected"))
+    level = spec.get("subcommands") or {}
+    global_flags = _flag_table(spec.get("global_flags"))
+    flags = dict(global_flags)
+    left = _level_operands(spec)
+    invented = skip = False
+    for t in re.finditer(r"\S+", after[m.end():]):
+        token = t.group(0)
+        if skip:
+            skip = False
+            continue
+        if token == "--" or _is_placeholder(token):
+            return None
+        if token.startswith("-") and token != "-":
+            name, equals, _ = token.partition("=")
+            if introspected and name in flags:
+                skip = flags[name] and not equals
+            elif not invented:
+                invented = True
+                left = left if introspected else 0
+            continue
+        if not invented and introspected and level:
+            if token.lower() in _PROSE_AFTER_A_COMMAND:
+                return None
+            sub = level.get(token) or next(
+                (s for s in level.values() if token in (s.get("aliases") or [])),
+                None)
+            if sub is None:
+                invented, left = True, 1
+                continue
+            flags = {**global_flags, **_flag_table(sub.get("flags"))}
+            level = sub.get("subcommands") or {}
+            left = _level_operands(sub)
+            continue
+        if (not invented and introspected and not spec.get("subcommands")
+                and spec.get("positionals") == []):
+            # A word where the tool takes nothing bare (`forge frobnicate`).
+            invented = True
+            continue
+        if left > 0:
+            left -= 1
+            continue
+        return after[m.end() + t.start():] if invented else None
+    return "" if invented else None
 
 
 def _iter_invocations(text: str, *, read_denials: bool = False

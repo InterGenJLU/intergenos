@@ -1,0 +1,41 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: cupsGetDevices stored a CUPS-Get-Devices response's status-message as the last error string unchanged, so a line break in a server's message began a new line wherever cupsLastErrorString is written (lpinfo -v's error line among them); the stored message now has every control byte (below 0x20, or 0x7f) replaced by a question mark, as cupsGetResponse already stores it.
+Scope: cups/getdevices.c
+
+--- a/cups/getdevices.c
++++ b/cups/getdevices.c
+@@ -54,6 +54,8 @@
+   cups_option_t	option;			/* in/exclude-schemes option */
+   http_status_t	status;			/* HTTP status of request */
+   ipp_state_t	state;			/* IPP response state */
++  char		*message = NULL,	/* status-message, control bytes replaced */
++		*mptr;			/* Pointer into message */
+ 
+ 
+  /*
+@@ -254,8 +256,24 @@
+                 ippErrorString(response->request.status.status_code),
+                 attr ? attr->values[0].string.text : ""));
+ 
++ /*
++  * Store the server's status-message with every control byte (below 0x20, or
++  * 0x7f) replaced by a question mark, as cupsGetResponse does, so that a line
++  * break in it never starts a new line where the message is written...
++  */
++
++  if (attr && attr->values[0].string.text &&
++      (message = strdup(attr->values[0].string.text)) != NULL)
++  {
++    for (mptr = message; *mptr; mptr ++)
++      if ((*mptr & 255) < ' ' || *mptr == 0x7f)
++        *mptr = '?';
++  }
++
+   _cupsSetError(response->request.status.status_code,
+-                attr ? attr->values[0].string.text : ippErrorString(response->request.status.status_code), 0);
++                message ? message : ippErrorString(response->request.status.status_code), 0);
++
++  free(message);
+ 
+   ippDelete(response);
+ 

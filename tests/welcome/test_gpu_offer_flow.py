@@ -390,7 +390,3 @@ class NextActionTest(unittest.TestCase):
         self.assertNotIn("reorder_child_after(setup_box, None)", code)
         self.assertNotIn("reorder_child_after(done_note, None)", code)
         self.assertIn("reorder_child_after(done_note, title)", code)
-
-
-if __name__ == "__main__":
-    unittest.main()

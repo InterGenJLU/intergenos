@@ -26,8 +26,14 @@
 //        {"click_gate": "allow" | "deny"} · {"key": "Escape"} ·
 //        {"click": "#element-id"} · {"set": {"#element-id": "value"}} ·
 //        {"classes": {"#element-id": "names"}} (as the page's markup starts it) ·
-//        {"inspect": "#element-id"} (its classes and text, into "inspected") ·
-//        {"wait": ms} · {"mark": "label"}
+//        {"inspect": "#element-id"} (its classes, text and markup, and those of
+//        its children and of what the page looked up inside it, into
+//        "inspected") · {"wait": ms} · {"mark": "label"}
+// plan.json may also name "fetch": {"/url": body, ...}: the page's fetch() is
+// then answered with each body as its JSON and refused for any other url.
+// Without it the page has no fetch(), as before. "computed_style":
+// {"--name": "value", ...} gives the page a getComputedStyle() that answers
+// those properties (and "" for any other); without it the page has none.
 
 'use strict';
 
@@ -222,6 +228,17 @@ const context = {
   __INTERGEN_TOKEN__: 'token' in plan ? plan.token : 'harness-token',
   location: { href: '' },
 };
+if (plan.fetch) {
+  context.fetch = (url) => (Object.prototype.hasOwnProperty.call(plan.fetch, url)
+    ? Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(plan.fetch[url]) })
+    : Promise.reject(new Error(`no response named for ${url}`)));
+}
+if (plan.computed_style) {
+  context.getComputedStyle = () => ({
+    getPropertyValue: (name) => (Object.prototype.hasOwnProperty.call(plan.computed_style, name)
+      ? String(plan.computed_style[name]) : ''),
+  });
+}
 context.window = context;
 vm.createContext(context);
 vm.runInContext(source, context, { filename: 'app.js' });
@@ -286,8 +303,12 @@ async function run() {
       }
     } else if ('inspect' in step) {
       const el = document.querySelector(step.inspect);
+      const seen = (e) => ({ classes: e.className, text: e.textContent, html: e.innerHTML });
       report.inspected.push({ selector: step.inspect, classes: el.className,
-                              text: el.textContent, sent: report.sent.length });
+                              text: el.textContent, sent: report.sent.length,
+                              html: el.innerHTML, children: el.children.map(seen),
+                              inner: Object.fromEntries(Object.entries(el.inner)
+                                .map(([k, v]) => [k, seen(v)])) });
     } else if ('wait' in step) {
       await new Promise((resolve) => setTimeout(resolve, step.wait));
     } else if ('mark' in step) {

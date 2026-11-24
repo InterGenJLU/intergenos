@@ -1,0 +1,129 @@
+Subject: ppd-generator: write only one-line constraints and cut translations at a control byte
+
+The project's own change; no upstream commit holds it.
+
+Defect: ppdCreatePPDFromIPP2() wrote every constraint line it was handed
+verbatim, and ppd_put_string() ended a translation only at a newline, so a
+value from a discovered printer that carried a line break (a carriage return
+ends a line for the PPD reader as a newline does) or a double quote could
+start a PPD statement of its own or move the end of a quoted value.
+
+Change: a constraint is written only when it is one line of printable ASCII
+with no double quote, ending in its newline; each refused constraint is
+logged on standard error by its position, never by its bytes, and the
+status message says that constraints were refused. A translation is cut at
+its first control character, because the PPD reader (ppd/ppd.c) ends a line
+at a carriage return as at a newline, and a double quote in it is written
+as the hex escape <22>, as a colon and a less-than sign already are.
+
+--- a/ppd/ppd-generator.c
++++ b/ppd/ppd-generator.c
+@@ -73,6 +73,7 @@
+ static int	http_connect(http_t **http, const char *url, char *resource,
+ 			     size_t ressize);
+ static void	ppd_put_string(cups_file_t *fp, cups_lang_t *lang, const char *ppd_option, const char *ppd_choice, const char *pwg_msgid);
++static int	ppd_is_one_line(const char *s);
+ 
+ 
+ //
+@@ -245,6 +246,8 @@
+                         is_pdf = 0;     // Does the printer support PDF?
+   pwg_media_t		*pwg;		// PWG media size
+   int			xres, yres;	// Resolution values
++  int			constraints_refused = 0;
++					// Constraints not written
+   cups_array_t          *common_res,    // Common resolutions of all PDLs
+                         *current_res,   // Resolutions of current PDL
+                         *pdl_list;      // List of PDLs
+@@ -2788,9 +2791,26 @@
+   if (conflicts != NULL)
+   {
+     char* constraint;
++    int   constraint_num = 0;		// Position of this constraint
+     for (constraint = (char *)cupsArrayGetFirst(conflicts); constraint;
+          constraint = (char *)cupsArrayGetNext(conflicts))
+-      cupsFilePrintf(fp, "%s", constraint);
++    {
++      // A constraint is written only as one line of printable ASCII
++      // with no double quote, ending in its newline: a line break could
++      // start a PPD statement of its own and a double quote opens a value
++      // the PPD reader continues over the following lines, so anything
++      // else is refused and logged.
++      constraint_num ++;
++      if (ppd_is_one_line(constraint))
++        cupsFilePrintf(fp, "%s", constraint);
++      else
++      {
++        constraints_refused ++;
++        fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: constraint %d refused: "
++		"not one line of printable ASCII without a double quote\n",
++		constraint_num);
++      }
++    }
+   }
+ 
+   //
+@@ -2803,13 +2823,16 @@
+ 
+   if (status_msg && status_msg_size)
+     snprintf(status_msg, status_msg_size,
+-	     "%s %sPPD generated.",
++	     "%s %sPPD generated.%s",
+ 	     (is_apple ? "Apple Raster" :
+ 	      (is_pwg ? "PWG Raster" :
+ 	       (is_pdf ? "PDF" :
+ 		(is_pclm ? "PCLm" :
+ 		 "Legacy IPP printer")))),
+-	     (is_fax ? "Fax " : ""));
++	     (is_fax ? "Fax " : ""),
++	     (constraints_refused ?
++	      " Constraints that were not one line of printable ASCII without a double quote were refused." :
++	      ""));
+ 
+   cupsFileClose(fp);
+   if (opt_strings_catalog)
+@@ -2884,6 +2907,25 @@
+ }
+ 
+ 
++//
++// 'ppd_is_one_line()' - Check that a string is one line of printable ASCII
++//                       with no double quote, ending in its newline.
++//
++
++static int				// O - 1 if one line, 0 otherwise
++ppd_is_one_line(const char *s)		// I - String
++{
++  if (!s || !*s)
++    return (0);
++
++  for (; *s != '\n'; s ++)
++    if (*s < ' ' || *s > '~' || *s == '\"')	// Also ends at the nul of a string without a newline
++      return (0);
++
++  return (s[1] == '\0');
++}
++
++
+ /*
+  * 'ppd_put_strings()' - Write localization attributes to a PPD file.
+  */
+@@ -2905,10 +2947,15 @@
+   cupsFilePrintf(fp, "*%s.%s %s/", lang->language, ppd_option, ppd_choice);
+ #endif // CUPS_VERSION_MAJOR > 2
+ 
+-  while (*text && *text != '\n')
++  // The text ends at its first control character: a carriage return
++  // ends a line for a PPD reader just as a newline does, so anything
++  // after it could start a PPD statement of its own.  A double quote is
++  // escaped: some of these lines sit inside a quoted value, which a bare
++  // double quote would end.
++  while (*text && (*text & 255) >= ' ' && *text != 0x7f)
+   {
+-    // Escape ":" and "<"...
+-    if (*text == ':' || *text == '<')
++    // Escape ":", "<" and double quotes...
++    if (*text == ':' || *text == '<' || *text == '\"')
+       cupsFilePrintf(fp, "<%02X>", *text);
+     else
+       cupsFilePutChar(fp, *text);

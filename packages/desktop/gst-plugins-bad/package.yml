@@ -1,5 +1,5 @@
 name: gst-plugins-bad
-version: "1.28.1"
+version: "1.28.9"
 release: 4  # r4: meson states -Dldac=disabled: the lineage built before the LDAC library existed in the build root and ships no LDAC element (ext/ldac/meson.build probes ldacBT-enc under the ldac feature); a populated root would have added the plugin silently. Shipping it is a product decision for after the tag. HAND bump: no content_hash; the release tool does not watch this recipe.  # r3: meson states -Dlc3=disabled: the lineage built before the LC3 library existed in the build root and ships no LC3 elements; a populated root would have added the plugin silently. Shipping it is a product decision for after the tag. HAND bump: no content_hash; the release tool does not watch this recipe.  # r2: the aptX GStreamer elements (openaptxenc/openaptxdec) ship — libfreeaptx is declared a build dependency and the openaptx feature is pinned =enabled in the meson line, so a missing library halts the configure instead of silently dropping the plugin (the pipewire r3 pattern). The silent-loss gate named the in-tree library this package's 2026-08-15 build log did not find (the R001.3 build halt, 2026-10-12). Hand-bumped: this recipe is pinned to an upstream tarball, so scripts/bump-changed-releases.py does not watch it.
 description: GStreamer bad plugins
 license: LGPL-2.0-or-later
@@ -9,7 +9,7 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://gstreamer.freedesktop.org/src/gst-plugins-bad/gst-plugins-bad-${version}.tar.xz
-  sha256: 56c1593787f8b5550893d59e4ff29e6bcccf34973316fa55e34ce493e04313a2
+  sha256: 4a4e0b7bf84f868378c48f143a7ac3a98923b488a5b74f1a35ba46bc3c43f6b1
 dependencies:
   build:
   - gst-plugins-base
@@ -26,6 +26,7 @@ dependencies:
   - libass
   - libexif
   - libgcrypt
+  - libqrencode
   - librsvg
   - libsndfile
   - libssh2
@@ -61,6 +62,7 @@ dependencies:
   - libass
   - libexif
   - libgcrypt
+  - libqrencode
   - librsvg
   - libsndfile
   - libssh2

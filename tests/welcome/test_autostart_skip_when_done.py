@@ -134,7 +134,3 @@ class TheRejectedRemedyIsNotSilentlyReintroduced(unittest.TestCase):
         # not the word, which the comment explaining the rejection uses.
         self.assertNotRegex(BUILD_SH.read_text(),
                             r"(?m)^AutostartCondition=")
-
-
-if __name__ == "__main__":
-    unittest.main()

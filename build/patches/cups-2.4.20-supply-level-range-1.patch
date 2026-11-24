@@ -1,0 +1,20 @@
+Upstream-Commit: d98a2face6390f88173ceec13e60603effe19530
+Upstream-URL: https://github.com/OpenPrinting/cups/commit/d98a2face6390f88173ceec13e60603effe19530
+Scope: Product hunks are unchanged; only the CHANGES.md hunk is omitted.
+
+diff --git a/backend/snmp-supplies.c b/backend/snmp-supplies.c
+index dde0681a5..f39697057 100644
+--- a/backend/snmp-supplies.c
++++ b/backend/snmp-supplies.c
+@@ -253,6 +253,11 @@ backendSNMPSupplies(
+       else
+         percent = 50;
+ 
++      if (percent < 0)
++        percent = 0;
++      else if (percent > 100)
++        percent = 100;
++
+       if (supplies[i].sclass == CUPS_TC_receptacleThatIsFilled)
+         percent = 100 - percent;
+ 

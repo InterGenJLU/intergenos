@@ -442,22 +442,44 @@ class InterGenDaemon(InterGenDBusInterface):
 
     def ask(self, message: str) -> str:
         """Serve a turn under one budget and one cancellation flag."""
+        from intergen import turn_work
+
         bound = bound_turn_stop()
         stop = bound if isinstance(bound, TurnStop) else TurnStop()
         token = bind_turn_stop(stop)
+        work = turn_work.current()
+        work_token = None
+        if work is None:
+            work = turn_work.TurnWork()
+            work_token = turn_work.bind(work)
         budget = getattr(getattr(self, "_llm", None), "_turn_budget_seconds", 300)
         if not isinstance(budget, (int, float)):
             budget = 300
-        timer = threading.Timer(budget, stop.cancel, args=("timeout",))
-        timer.daemon = True
-        timer.start()
+        clock = turn_work.TurnBudget(work, budget)
+        work.configure_waits(stop, clock)
+        finished = threading.Event()
+
+        def await_budget() -> None:
+            remaining, delay = clock.read()
+            while not finished.wait(delay):
+                remaining, delay = clock.read()
+                if remaining <= 0:
+                    stop.cancel("timeout")
+                    return
+
+        timer = threading.Thread(target=await_budget, name="turn-budget", daemon=True)
         try:
+            timer.start()
             return self._ask_turn(message, stop)
         finally:
             stop.finish()
-            timer.cancel()
+            finished.set()
+            if timer.ident is not None:
+                timer.join()
             stop.set()
             unbind_turn_stop(token)
+            if work_token is not None:
+                turn_work.unbind(work_token)
 
     def _ask_turn(self, message: str, stop: TurnStop) -> str:
         """Process a user message and return the response."""
@@ -552,10 +574,17 @@ class InterGenDaemon(InterGenDBusInterface):
             from intergen.local_budget import response_window
             with self._serving_turn(), glass.turn(_gturn, "dbus"), response_window():
                 glass.emit("route", "turn_start", detail={"user_msg": message})
-                result = self._router.route(
-                    message,
-                    conversation=self._conversation,
-                    review_callback=review_cb)
+                from intergen.turn_wait import WaitEnded
+                from intergen.interfaces.types import RouteResult
+                ended_wait = None
+                try:
+                    result = self._router.route(
+                        message,
+                        conversation=self._conversation,
+                        review_callback=review_cb)
+                except WaitEnded as failure:
+                    ended_wait = failure
+                    result = RouteResult(text=failure.text, source="timeout", handled=True)
                 # Deterministic identity guard (last mile): InterGen is the
                 # assistant, never the OS. A 2B occasionally slips "I am
                 # InterGenOS" on ambiguous input despite the positive-framed
@@ -616,7 +645,7 @@ class InterGenDaemon(InterGenDBusInterface):
                 # its recorded result stays on the reply.
                 reason = stop.finish()
                 if reason:
-                    response_text = stop.text
+                    response_text = ended_wait.text if ended_wait is not None else stop.text
                     result.source = reason
                     result.handled = True
                     _link = AnswerLinkage(kind="code", renderer=reason)

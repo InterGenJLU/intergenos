@@ -17,8 +17,10 @@
 #     ever interpolated into a command — so there is no injection surface.
 #   * The user added to `lpadmin` is derived from $PKEXEC_UID (pkexec sets it
 #     to the calling uid; it is not attacker-controlled), never from an arg.
-#   * Every action is fully reversible by its `disable-` counterpart: the
-#     service is disabled and any firewall drop-in this helper wrote is removed.
+#   * Every action is undone by its `disable-` counterpart, with one exception:
+#     the service is disabled and any firewall drop-in this helper wrote is
+#     removed, but the `lpadmin` membership `enable-printing` adds stays, since
+#     the helper cannot know whether the user was in the group before.
 #
 # THE ONE CALLER-SUPPLIED VALUE, and how it is contained: `dns-use-custom`
 # takes name-server ADDRESSES, because a user who runs their own resolver has

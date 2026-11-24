@@ -12,25 +12,35 @@ configure() {
     # workaround per CMake's own error message is to set the policy
     # version explicitly. Tracked as candidate for framework-level
     # auto-injection if more packages hit the same compat removal.
-    # CMAKE_POSITION_INDEPENDENT_CODE=ON: build static lib with -fPIC so
-    # consumers like gst-plugins-bad's libgstqroverlay.so can link
-    # libqrencode.a into shared objects. Without it, ld fails with
-    # "relocation R_X86_64_PC32 against symbol QRinput_anTable can not
-    # be used when making a shared object".
-    cmake -B build                              \
+    # Keep the static archive position-independent for shared-object consumers.
+    # Upstream selects one library form per configuration. Build the utility
+    # with the static form so its runtime requirements stay unchanged.
+    local form shared tools
+    for form in static shared; do
+        shared=OFF
+        tools=ON
+        if [[ "$form" == shared ]]; then
+            shared=ON
+            tools=OFF
+        fi
+        cmake -B "build-$form"                  \
           -DCMAKE_POLICY_VERSION_MINIMUM=3.5    \
           -DCMAKE_INSTALL_PREFIX=/usr           \
           -DCMAKE_BUILD_TYPE=Release            \
           -DCMAKE_POSITION_INDEPENDENT_CODE=ON  \
-          -DBUILD_TOOLS=OFF
+          -DBUILD_SHARED_LIBS="$shared"         \
+          -DWITH_TOOLS="$tools"
+    done
 }
 
 build() {
     set -e
-    cmake --build build -j${IGOS_JOBS}
+    cmake --build build-static -j${IGOS_JOBS}
+    cmake --build build-shared -j${IGOS_JOBS}
 }
 
 do_install() {
     set -e
-    DESTDIR="$DESTDIR" cmake --install build
+    DESTDIR="$DESTDIR" cmake --install build-shared
+    DESTDIR="$DESTDIR" cmake --install build-static
 }

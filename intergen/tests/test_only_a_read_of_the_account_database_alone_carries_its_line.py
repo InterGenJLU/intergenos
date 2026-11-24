@@ -96,7 +96,7 @@ class OnlyARecordOfTheDatabaseCarriesItsLine(unittest.TestCase):
         tool = AnalyzeFileTool()
         with mock.patch.object(tool_process, "hides_other_owners", return_value=True), \
                 mock.patch.object(tool, "_call_llm",
-                                  side_effect=lambda prompt: prompts.append(prompt) or "ok"):
+                                  side_effect=lambda prompt, **kwargs: prompts.append(prompt) or "ok"):
             for path in tool_process.ACCOUNT_DATABASE_FILES:
                 with self.subTest(path=path):
                     prompts.clear()

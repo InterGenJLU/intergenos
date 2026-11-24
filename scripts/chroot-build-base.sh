@@ -456,8 +456,8 @@ run_package "fcron" "fcron" "3.4.0" \
     "fcron-3.4.0.src.tar.gz" \
     "Periodical command scheduler"
 
-run_package "htop" "htop" "3.4.1" \
-    "htop-3.4.1.tar.xz" \
+run_package "htop" "htop" "3.5.3" \
+    "htop-3.5.3.tar.xz" \
     "Interactive process viewer"
 
 run_package "iotop" "iotop" "1.31" \
@@ -543,8 +543,8 @@ run_package "lsof" "lsof" "4.99.6" \
     "lsof-4.99.6.tar.gz" \
     "List open files"
 
-run_package "rsync" "rsync" "3.4.1" \
-    "rsync-3.4.1.tar.gz" \
+run_package "rsync" "rsync" "3.5.2" \
+    "rsync-3.5.2.tar.gz" \
     "Fast incremental file transfer"
 
 run_package "atop" "atop" "2.12.1" \
@@ -591,8 +591,8 @@ run_package "neovim" "neovim" "0.12.3" \
     "Hyperextensible Vim-based text editor"
 
 # Network client utilities (BLFS) — DNS / whois / traceroute tools users expect.
-run_package "bind-utils" "bind-utils" "9.20.19" \
-    "bind-9.20.19.tar.xz" \
+run_package "bind-utils" "bind-utils" "9.20.30" \
+    "bind-9.20.30.tar.xz" \
     "BIND DNS client utilities (dig, host, nslookup)"
 
 run_package "whois" "whois" "5.6.6" \

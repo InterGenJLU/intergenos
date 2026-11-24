@@ -74,6 +74,7 @@ ROWS = (
 @pytest.mark.parametrize("text,tool,arguments", ROWS)
 def test_each_request_frame_hands_the_tool_its_object(stage, text, tool, arguments):
     router, calls, _launcher = stage
+    router._turn_typed_text = text  # the turn's text as typed, as a routed turn holds it
     router._try_keyword_match(text)
     assert calls == [(tool, arguments)], (text, calls)
 
@@ -124,6 +125,7 @@ def test_a_question_or_negation_is_not_a_new_keyword_request(stage, text):
 ])
 def test_the_frame_preserves_literal_arguments(stage, text, tool, arguments):
     router, calls, _launcher = stage
+    router._turn_typed_text = text  # the turn's text as typed, as a routed turn holds it
     router._try_keyword_match(text)
     assert calls == [(tool, arguments)]
 
@@ -150,6 +152,7 @@ def test_the_frame_preserves_literal_arguments(stage, text, tool, arguments):
 def test_the_file_and_output_question_forms_keep_their_carrier(stage, text, tool,
                                                               arguments):
     router, calls, _launcher = stage
+    router._turn_typed_text = text  # the turn's text as typed, as a routed turn holds it
     router._try_keyword_match(text)
     assert calls == [(tool, arguments)]
 
@@ -182,6 +185,7 @@ def test_the_summary_request_keeps_its_task_for_synthesis(stage):
         return screen(draft, messages, **kwargs)
     router._screen_model_answer = recording_screen
     normalized = router._semantic._normalize_input(text)
+    router._turn_typed_text = text  # the turn's text as typed, as a routed turn holds it
     router._try_keyword_match(normalized)
     assert len(received) == 1
     assert "summarize the install notes" in received[0]

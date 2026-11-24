@@ -1,0 +1,299 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: add_printer_filter and the job's filter loop took a filter named by an absolute path as written, so a PPD's *cupsFilter, *cupsFilter2 or *cupsPreFilter line could name any program outside the CUPS filter directory for the scheduler to run (a relative name with a ".." component likewise left it); such a filter is now refused unless it is below ServerBin/filter or below a directory named by the new cups-files.conf directive FilterDirectory, and the refusal is reported as a missing filter is.
+Scope: scheduler/conf.h, scheduler/conf.c, scheduler/printers.c, scheduler/job.c, man/cups-files.conf.5, doc/help/man-cups-files.conf.html
+
+--- a/scheduler/conf.h
++++ b/scheduler/conf.h
+@@ -112,6 +112,9 @@
+ 					/* Root directory for documents */
+ VAR cups_array_t	*ServerAlias		VALUE(NULL);
+ 					/* Alias names for server */
++VAR cups_array_t	*FilterDirs		VALUE(NULL);
++					/* Further directories for filters named
++					   by an absolute path (FilterDirectory) */
+ VAR int			ServerNameIsIP		VALUE(0);
+ 					/* Is the ServerName an IP address? */
+ VAR int			NumSystemGroups		VALUE(0);
+@@ -273,6 +276,7 @@
+ 		                      const char *suffix, mode_t mode,
+ 	 			      uid_t user, gid_t group, int is_dir,
+ 				      int create_dir);
++extern int	cupsdCheckFilterPath(const char *filename, cupsd_printer_t *p);
+ extern int	cupsdCheckProgram(const char *filename, cupsd_printer_t *p);
+ extern int	cupsdDefaultAuthType(void);
+ extern void	cupsdFreeAliases(cups_array_t *aliases);
+--- a/scheduler/conf.c
++++ b/scheduler/conf.c
+@@ -195,6 +195,8 @@
+ 			               const char *line, const char *value,
+ 			               size_t num_vars,
+ 			               const cupsd_var_t *vars);
++static int		path_has_dotdot(const char *filename);
++static int		path_in_dir(const char *filename, const char *dir);
+ static int		read_cupsd_conf(cups_file_t *fp);
+ static int		read_cups_files_conf(cups_file_t *fp);
+ static int		read_location(cups_file_t *fp, char *name, int linenum);
+@@ -227,6 +229,51 @@
+ 
+ 
+ /*
++ * 'cupsdCheckFilterPath()' - Check that a filter's full filename is in the
++ *                            filter directory or a FilterDirectory.
++ *
++ * A filter is run by its full filename: a relative name joined to
++ * ServerBin/filter, or an absolute name as written.  The filename is allowed
++ * only below ServerBin/filter or below a directory named by a FilterDirectory
++ * line of cups-files.conf, and never with a ".." component.  A refused filter
++ * is reported as a missing filter is.
++ */
++
++int					/* O - 1 if allowed, 0 if refused */
++cupsdCheckFilterPath(
++    const char      *filename,		/* I - Full filter filename */
++    cupsd_printer_t *p)			/* I - Printer, if any */
++{
++  const char	*dir;			/* FilterDirectory */
++  char		filterdir[1024],	/* ServerBin/filter */
++		message[1024];		/* Refusal message */
++
++
++  if (!path_has_dotdot(filename))
++  {
++    snprintf(filterdir, sizeof(filterdir), "%s/filter", ServerBin);
++
++    if (path_in_dir(filename, filterdir))
++      return (1);
++
++    for (dir = (const char *)cupsArrayFirst(FilterDirs);
++         dir;
++	 dir = (const char *)cupsArrayNext(FilterDirs))
++      if (path_in_dir(filename, dir))
++        return (1);
++  }
++
++  snprintf(message, sizeof(message),
++           "Refused filter \"%s\": it is not in %s/filter or in a "
++	   "FilterDirectory of %s.", filename, ServerBin, CupsFilesFile);
++
++  cupsdLogFCMessage(p, _CUPS_FILE_CHECK_MISSING, message);
++
++  return (0);
++}
++
++
++/*
+  * 'cupsdCheckPermissions()' - Fix the mode and ownership of a file or directory.
+  */
+ 
+@@ -623,6 +670,8 @@
+   cupsdClearString(&ServerName);
+   cupsdClearString(&ServerAdmin);
+   cupsdSetString(&ServerBin, CUPS_SERVERBIN);
++  cupsArrayDelete(FilterDirs);
++  FilterDirs = NULL;
+   cupsdSetString(&RequestRoot, CUPS_REQUESTS);
+   cupsdSetString(&CacheDir, CUPS_CACHEDIR);
+   cupsdSetString(&DataDir, CUPS_DATADIR);
+@@ -3031,6 +3080,79 @@
+ 
+ 
+ /*
++ * 'path_has_dotdot()' - Does a filename have a ".." component?
++ */
++
++static int				/* O - 1 if so, 0 if not */
++path_has_dotdot(const char *filename)	/* I - Filename */
++{
++  while (*filename)
++  {
++    while (*filename == '/')
++      filename ++;
++
++    if (filename[0] == '.' && filename[1] == '.' &&
++        (filename[2] == '/' || !filename[2]))
++      return (1);
++
++    while (*filename && *filename != '/')
++      filename ++;
++  }
++
++  return (0);
++}
++
++
++/*
++ * 'path_in_dir()' - Is a filename below a directory?
++ *
++ * Runs of slashes count as one and trailing slashes of the directory are
++ * ignored; the filename must name something below the directory.
++ */
++
++static int				/* O - 1 if below, 0 if not */
++path_in_dir(const char *filename,	/* I - Filename */
++            const char *dir)		/* I - Directory */
++{
++  const char	*dirend = dir + strlen(dir);
++					/* End of directory */
++
++
++  while (dirend > dir && dirend[-1] == '/')
++    dirend --;
++
++  while (dir < dirend)
++  {
++    if (*dir == '/')
++    {
++      if (*filename != '/')
++        return (0);
++
++      while (dir < dirend && *dir == '/')
++        dir ++;
++      while (*filename == '/')
++        filename ++;
++    }
++    else if (*dir != *filename)
++      return (0);
++    else
++    {
++      dir ++;
++      filename ++;
++    }
++  }
++
++  if (*filename != '/')
++    return (0);
++
++  while (*filename == '/')
++    filename ++;
++
++  return (*filename != '\0');
++}
++
++
++/*
+  * 'read_cupsd_conf()' - Read the cupsd.conf configuration file.
+  */
+ 
+@@ -3512,6 +3634,7 @@
+              !_cups_strcasecmp(line, "ErrorLog") ||
+              !_cups_strcasecmp(line, "FatalErrors") ||
+              !_cups_strcasecmp(line, "FileDevice") ||
++             !_cups_strcasecmp(line, "FilterDirectory") ||
+              !_cups_strcasecmp(line, "Group") ||
+              !_cups_strcasecmp(line, "LogFilePerm") ||
+              !_cups_strcasecmp(line, "PageLog") ||
+@@ -3610,6 +3733,52 @@
+   {
+     if (!_cups_strcasecmp(line, "FatalErrors"))
+       FatalErrors = parse_fatal_errors(value);
++    else if (!_cups_strcasecmp(line, "FilterDirectory"))
++    {
++     /*
++      * FilterDirectory /absolute/directory - a further directory for filters
++      * named by an absolute path...
++      */
++
++      char	*end;			/* End of value */
++
++      if (value)
++      {
++        for (end = value + strlen(value); end > value + 1 && end[-1] == '/'; end --)
++          end[-1] = '\0';
++      }
++
++      if (!value || value[0] != '/' || path_has_dotdot(value))
++      {
++	cupsdLogMessage(CUPSD_LOG_ERROR,
++	                "Bad FilterDirectory \"%s\" on line %d of %s: not an "
++			"absolute directory without \"..\".", value ? value : "",
++			linenum, CupsFilesFile);
++        if (FatalErrors & CUPSD_FATAL_CONFIG)
++          return (0);
++      }
++      else
++      {
++        if (!FilterDirs)
++          FilterDirs = cupsArrayNew3(NULL, NULL, NULL, 0,
++                                     (cups_acopy_func_t)_cupsStrAlloc,
++                                     (cups_afree_func_t)_cupsStrFree);
++
++        if (!FilterDirs || !cupsArrayAdd(FilterDirs, value))
++	{
++	  cupsdLogMessage(CUPSD_LOG_ERROR,
++	                  "Unable to add FilterDirectory \"%s\" on line %d of "
++			  "%s.", value, linenum, CupsFilesFile);
++          if (FatalErrors & CUPSD_FATAL_CONFIG)
++            return (0);
++	}
++	else
++	  cupsdLogMessage(CUPSD_LOG_INFO,
++	                  "Filters named by an absolute path are also allowed "
++			  "in \"%s\" (line %d of %s).", value, linenum,
++			  CupsFilesFile);
++      }
++    }
+     else if (!_cups_strcasecmp(line, "Group") && value)
+     {
+      /*
+--- a/scheduler/printers.c
++++ b/scheduler/printers.c
+@@ -3474,6 +3474,9 @@
+     else
+       snprintf(filename, sizeof(filename), "%s/filter/%s", ServerBin, program);
+ 
++    if (!cupsdCheckFilterPath(filename, p))
++      return;
++
+     _cupsFileCheck(filename, _CUPS_FILE_CHECK_PROGRAM, !RunUser,
+                    cupsdLogFCMessage, p);
+   }
+--- a/scheduler/job.c
++++ b/scheduler/job.c
+@@ -1153,6 +1153,17 @@
+     else
+       strlcpy(command, filter->filter, sizeof(command));
+ 
++    if (filter != &port_monitor &&
++        !cupsdCheckFilterPath(command, job->printer))
++    {
++      cupsdLogJob(job, CUPSD_LOG_ERROR, "Refused filter \"%s\".", command);
++
++      abort_message = "Stopping job because the scheduler could not execute a "
++		      "filter.";
++
++      goto abort_job;
++    }
++
+     if (i < (cupsArrayCount(filters) - 1))
+     {
+       if (cupsdOpenPipe(filterfds[slot]))
+--- a/man/cups-files.conf.5
++++ b/man/cups-files.conf.5
+@@ -127,6 +127,13 @@
+ .B permissions
+ Bad startup file permissions are fatal, for example shared TLS certificate and key files with world-read permissions.
+ .RE
++.\"#FilterDirectory
++.TP 5
++\fBFilterDirectory \fIdirectory\fR
++Allows filters named by an absolute path below \fIdirectory\fR, for example the filter directory of a vendor's printer driver.
++Otherwise a filter named by an absolute path is refused unless it is below the "filter" subdirectory of \fBServerBin\fR, and a filter name with a ".." component is always refused; a refused filter is reported as a missing filter.
++This directive may be repeated, one directory per line, and is read only from this file.
++No further directory is allowed by default.
+ .\"#Group
+ .TP 5
+ \fBGroup \fIgroup-name-or-number\fR
+--- a/doc/help/man-cups-files.conf.html
++++ b/doc/help/man-cups-files.conf.html
+@@ -93,6 +93,11 @@
+ <dt><b>permissions</b>
+ <dd style="margin-left: 5.0em">Bad startup file permissions are fatal, for example shared TLS certificate and key files with world-read permissions.
+ </div>
++<dt><a name="FilterDirectory"></a><b>FilterDirectory </b><i>directory</i>
++<dd style="margin-left: 5.0em">Allows filters named by an absolute path below <i>directory</i>, for example the filter directory of a vendor's printer driver.
++Otherwise a filter named by an absolute path is refused unless it is below the "filter" subdirectory of <b>ServerBin</b>, and a filter name with a ".." component is always refused; a refused filter is reported as a missing filter.
++This directive may be repeated, one directory per line, and is read only from this file.
++No further directory is allowed by default.
+ <dt><a name="Group"></a><b>Group </b><i>group-name-or-number</i>
+ <dd style="margin-left: 5.0em">Specifies the group name or ID that will be used when executing external programs.
+ The default group is operating system specific but is usually "lp" or "nobody".

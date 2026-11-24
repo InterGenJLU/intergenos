@@ -1,0 +1,30 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: update_job kept a PPD: keyword whose value holds a control character (any byte below 0x20, or 0x7f) for the printer's PPD file; such a value is now refused and logged.
+Scope: scheduler/job.c
+
+--- a/scheduler/job.c
++++ b/scheduler/job.c
+@@ -5466,6 +5466,23 @@
+ 
+       for (i = 0, keyword = keywords; i < num_keywords; i ++, keyword ++)
+       {
++        const char	*vptr;		/* Pointer into keyword value */
++
++       /*
++        * Refuse a value that holds a control character: the value is
++        * written into the printer's PPD file as one line...
++        */
++
++        for (vptr = keyword->value; *vptr; vptr ++)
++          if ((*vptr & 255) < ' ' || (*vptr & 255) == 0x7f)
++            break;
++
++        if (*vptr)
++        {
++          cupsdLogJob(job, CUPSD_LOG_WARN, "Refusing PPD keyword \"%s\": its value holds a control character.", keyword->name);
++          continue;
++        }
++
+        /*
+         * Filter out "special" PPD keywords...
+         */

@@ -1,0 +1,15 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: cupsdSaveAllSubscriptions wrote a subscription's notify-recipient-uri on its Recipient line with cupsFilePrintf, unescaped, so a recipient holding a line break wrote lines of its own into subscriptions.conf (a second subscription record, its owner among them) that the scheduler loaded at its next start; the line is now written by cupsFilePutConf, which writes a line break, a carriage return, a number sign and a backslash as escapes that cupsFileGetConf reads back.
+Scope: scheduler/subscriptions.c
+
+--- a/scheduler/subscriptions.c
++++ b/scheduler/subscriptions.c
+@@ -1134,7 +1134,7 @@
+     if (sub->owner)
+       cupsFilePrintf(fp, "Owner %s\n", sub->owner);
+     if (sub->recipient)
+-      cupsFilePrintf(fp, "Recipient %s\n", sub->recipient);
++      cupsFilePutConf(fp, "Recipient", sub->recipient);
+     if (sub->job)
+       cupsFilePrintf(fp, "JobId %d\n", sub->job->id);
+     if (sub->dest)

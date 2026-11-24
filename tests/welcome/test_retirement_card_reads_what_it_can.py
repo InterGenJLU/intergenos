@@ -110,7 +110,3 @@ class TestTheUnreadableDirectory(unittest.TestCase):
             "gone": [], "from_record": False})
         title, body, action = text
         self.assertIn(f"/var/lib/intergen/mok/enrolled/retire-{FP_A}.der", action)
-
-
-if __name__ == "__main__":
-    unittest.main()

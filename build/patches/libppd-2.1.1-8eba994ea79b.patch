@@ -1,0 +1,50 @@
+Adapted for the 2.1.1 release from upstream commit 8eba994ea79bd7f6c0fc30d36eba6b9f907cfb46,
+https://github.com/OpenPrinting/libppd/commit/8eba994ea79bd7f6c0fc30d36eba6b9f907cfb46.patch
+(that view's sha256 b0a221fad9798e0e7601d1c77e597b6f122a15e1e554f3172852135874f9a04f). The adaptation, hunk by hunk:
+  ppd/ppd-cache.c, hunk 1 of 2 (-2463,6 +2463,9): kept as published.
+  ppd/ppd-cache.c, hunk 2 of 2 (-2501,6 +2504,7): kept as published.
+  ppd/test_ppd_cache.c, hunk 1 of 1 (-621,6 +621,53): dropped; the 2.1.1 release does not ship ppd/test_ppd_cache.c.
+Everything after this paragraph is the published view with the dropped file's section removed and
+nothing else changed: the message and the diffstat are upstream's, so the diffstat still counts the
+dropped file.
+
+From 8eba994ea79bd7f6c0fc30d36eba6b9f907cfb46 Mon Sep 17 00:00:00 2001
+From: Ronit Mehta <ronitdmehta@gmail.com>
+Date: Sat, 14 Nov 2026 05:01:15 +0530
+Subject: [PATCH] ppd-cache.c: Guard against empty options in
+ ppdCacheAssignPresets()
+
+In ppdCacheAssignPresets(), skip options with option->num_choices <= 0 or a NULL choices array before inspecting option->choices[0].choice in the Foomatic composite-option check. Previously, a Foomatic PPD containing an empty *OpenUI/*CloseUI block triggered a near-NULL read in strncmp().
+
+Add regression test T53 in ppd/test_ppd_cache.c verifying ppdCacheCreateWithPPD() succeeds on a Foomatic PPD with an empty OpenUI option.
+
+Fixes #81
+
+Signed-off-by: Ronit Mehta <ronitdmehta@gmail.com>
+---
+ ppd/ppd-cache.c      |  4 ++++
+ ppd/test_ppd_cache.c | 47 ++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 51 insertions(+)
+
+diff --git a/ppd/ppd-cache.c b/ppd/ppd-cache.c
+index ebcf6bad..a4ee789b 100644
+--- a/ppd/ppd-cache.c
++++ b/ppd/ppd-cache.c
+@@ -2463,6 +2463,9 @@ ppdCacheAssignPresets(ppd_file_t *ppd,
+       char *o, *c, *p;
+       int score;
+ 
++      if (option->num_choices <= 0 || !option->choices)
++	continue;
++
+       o = option->keyword;
+ 
+       // Skip options which do not change color mode and quality or
+@@ -2501,6 +2504,7 @@ ppdCacheAssignPresets(ppd_file_t *ppd,
+ 
+       if (ppd->nickname &&
+           strstr(ppd->nickname, "Foomatic") &&
++	  option->num_choices > 0 && option->choices &&
+ 	  !strncmp(option->choices[0].choice, "From", 4) &&
+ 	  ppdFindOption(ppd, option->choices[0].choice + 4))
+       {

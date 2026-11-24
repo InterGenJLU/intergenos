@@ -73,6 +73,7 @@ def test_a_request_without_a_package_name_is_not_claimed(stage, request_):
 def test_a_named_package_is_handed_to_the_install(stage, request_, package):
     router, calls, _launcher = stage
     calls.clear()
+    router._turn_typed_text = request_  # the turn's text as typed, as a routed turn holds it
     router._try_keyword_match(request_)
     assert calls == [("manage_packages",
                       {"action": "install", "package": package})], (

@@ -1,5 +1,5 @@
 name: ghostscript
-version: "10.06.0"
+version: "10.08.0"
 release: 2  # hook-contract wave: doc-dir rename staged in do_install
 description: Interpreter for the PostScript language and PDF
 license: AGPL-3.0-or-later
@@ -8,8 +8,8 @@ tier: desktop
 build_style: custom
 install_func: do_install
 source:
-- url: https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/download/gs10060/ghostscript-${version}.tar.xz
-  sha256: 64352648c2c081c8a9fb1a12dc1965e01ead7c57f58b72d1b54f6ef1cef3c561
+- url: https://github.com/ArtifexSoftware/ghostpdl-downloads/releases/download/gs10080/ghostscript-${version}.tar.xz
+  sha256: c20492bc8ebb96c87fa2e52a0926e1cda8cde95d66145e018ac713fed5da38cf
 dependencies:
   build:
   - cups

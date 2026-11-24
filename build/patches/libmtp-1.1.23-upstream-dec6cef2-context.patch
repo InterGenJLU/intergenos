@@ -1,0 +1,267 @@
+From dec6cef24d1861bdfc9801bced7682ef3fceeef2 Mon Sep 17 00:00:00 2001
+From: Marcus Meissner <marcus@jet.franken.de>
+Date: Thu, 16 Apr 2026 18:11:45 +0200
+Subject: [PATCH] backport recent libgphoto2 sec fixes
+
+Backport: ADAPTED for libmtp 1.1.23: each guard written at 1.1.23's own reads
+and call sites; the EOS event decoder's remaining size defined as upstream
+defines it, and passed to the focus-info unpacker as upstream passes it; the
+second ImageFormat entry's twelve bytes counted, which upstream leaves out.
+Adaptation-Table: evidence/adaptation-table.tsv
+Adaptation-Table-SHA256: ef9c445944fb385bc629656066e70d675175e94d37888ed567e5ab48e20e0949
+---
+ src/ptp-pack.c | 103 ++++++++++++++++++++++++++++--------
+ 1 file changed, 82 insertions(+), 21 deletions(-)
+
+diff --git a/src/ptp-pack.c b/src/ptp-pack.c
+index ce3d372..c3b1251 100644
+--- a/src/ptp-pack.c
++++ b/src/ptp-pack.c
+@@ -759,7 +759,7 @@ ptp_unpack_OI (PTPParams *params, unsigned char* data, PTPObjectInfo *oi, unsign
+ 	uint8_t capturedatelen;
+ 	char *capture_date;
+ 
+-	if (len < PTP_oi_SequenceNumber)
++	if (len < PTP_oi_filenamelen + 5)
+ 		return;
+ 
+ 	oi->Filename = oi->Keywords = NULL;
+@@ -867,10 +867,14 @@ ptp_unpack_DPV (
+ 		break;
+ 
+ 	case PTP_DTC_UINT128:
++		if (total - *offset < 16)
++			return 0;
+ 		*offset += 16;
+ 		/*fprintf(stderr,"unhandled unpack of uint128n");*/
+ 		break;
+ 	case PTP_DTC_INT128:
++		if (total - *offset < 16)
++			return 0;
+ 		*offset += 16;
+ 		/*fprintf(stderr,"unhandled unpack of int128n");*/
+ 		break;
+@@ -1059,9 +1063,10 @@ ptp_unpack_Sony_DPD (PTPParams *params, unsigned char* data, PTPDevicePropDesc *
+ 	   code or the Data Type is a string (with two empty strings as
+ 	   values). In both cases Form Flag should be set to 0x00 and FORM is
+ 	   not present. */
+-
+ 	if (*poffset==PTP_dpd_Sony_FactoryDefaultValue)
+ 		return 1;
++	if (*poffset + sizeof(uint8_t) > dpdlen)
++		return 1;
+ 
+ 	dpd->FormFlag=dtoh8a(&data[*poffset]);
+ 	*poffset+=sizeof(uint8_t);
+@@ -1078,6 +1083,7 @@ ptp_unpack_Sony_DPD (PTPParams *params, unsigned char* data, PTPDevicePropDesc *
+ 	case PTP_DPFF_Enumeration: {
+ 		int i;
+ #define N	dpd->FORM.Enum.NumberOfValues
++		if (*poffset + sizeof(uint16_t) > dpdlen) goto outofmemory;
+ 		N = dtoh16a(&data[*poffset]);
+ 		*poffset+=sizeof(uint16_t);
+ 		dpd->FORM.Enum.SupportedValue = malloc(N*sizeof(dpd->FORM.Enum.SupportedValue[0]));
+@@ -1597,6 +1603,7 @@ ptp_unpack_Canon_FE (PTPParams *params, unsigned char* data, PTPCANONFolderEntry
+ 	fe->Time=(time_t)dtoh32a(&data[PTP_cfe_Time]);
+ 	for (i=0; i<PTP_CANON_FilenameBufferLen; i++)
+ 		fe->Filename[i]=(char)dtoh8a(&data[PTP_cfe_Filename+i]);
++	fe->Filename[PTP_CANON_FilenameBufferLen-1] = '\0';
+ }
+ 
+ /*
+@@ -1678,7 +1685,7 @@ ptp_unpack_Canon_EOS_FE (PTPParams *params, unsigned char* data, unsigned int si
+ 
+ 
+ static inline uint16_t
+-ptp_unpack_EOS_ImageFormat (PTPParams* params, unsigned char** data )
++ptp_unpack_EOS_ImageFormat (PTPParams* params, unsigned char** data, unsigned int *size )
+ {
+ 	/*
+ 	  EOS ImageFormat entries (of at least the 5DM2 and the 400D) look like this:
+@@ -1711,33 +1718,61 @@ ptp_unpack_EOS_ImageFormat (PTPParams* params, unsigned char** data )
+ 	  */
+ 
+ 	const unsigned char* d = *data;
+-	uint32_t n = dtoh32a( d );
++	uint32_t n;
+ 	uint32_t l, t1, s1, c1, t2 = 0, s2 = 0, c2 = 0;
+ 
++	if (*size < sizeof(uint32_t)) {
++		ptp_debug (params, "parsing EOS ImageFormat property failed 1 (size %d)", *size);
++		return 0;
++	}
++	n = dtoh32a( d );
++	*size -= sizeof(uint32_t);
++
+ 	if (n != 1 && n !=2) {
+ 		ptp_debug (params, "parsing EOS ImageFormat property failed (n != 1 && n != 2: %d)", n);
+ 		return 0;
+ 	}
+-
++	if (*size < sizeof(uint32_t)) {
++		ptp_debug (params, "parsing EOS ImageFormat property failed 2 (size %d)", *size);
++		return 0;
++	}
+ 	l = dtoh32a( d+=4 );
++	*size -= sizeof(uint32_t);
++
+ 	if (l != 0x10) {
+ 		ptp_debug (params, "parsing EOS ImageFormat property failed (l != 0x10: 0x%x)", l);
+ 		return 0;
+ 	}
+ 
++	if (*size < 3*sizeof(uint32_t)) {
++		ptp_debug (params, "parsing EOS ImageFormat property failed 3 (size %d)", *size);
++		return 0;
++	}
+ 	t1 = dtoh32a( d+=4 );
+ 	s1 = dtoh32a( d+=4 );
+ 	c1 = dtoh32a( d+=4 );
++	*size -= 3*sizeof(uint32_t);
+ 
+ 	if (n == 2) {
++		if (*size < sizeof(uint32_t)) {
++			ptp_debug (params, "parsing EOS ImageFormat property failed 4 (size %d)", *size);
++			return 0;
++		}
+ 		l = dtoh32a( d+=4 );
++		*size -= sizeof(uint32_t);
++
+ 		if (l != 0x10) {
+ 			ptp_debug (params, "parsing EOS ImageFormat property failed (l != 0x10: 0x%x)", l);
+ 			return 0;
+ 		}
++		if (*size < 3*sizeof(uint32_t)) {
++			ptp_debug (params, "parsing EOS ImageFormat property failed 5 (size %d)", *size);
++			return 0;
++		}
+ 		t2 = dtoh32a( d+=4 );
+ 		s2 = dtoh32a( d+=4 );
+ 		c2 = dtoh32a( d+=4 );
++		*size -= 3*sizeof(uint32_t);
+ 	}
+ 
+ 	*data = (unsigned char*) d+4;
+@@ -1805,21 +1840,37 @@ ptp_pack_EOS_ImageFormat (PTPParams* params, unsigned char* data, uint16_t value
+ static inline char*
+ ptp_unpack_EOS_FocusInfoEx (PTPParams* params, unsigned char** data, uint32_t datasize )
+ {
+-	uint32_t size 			= dtoh32a( *data );
+-	uint32_t halfsize		= dtoh16a( (*data) + 4);
+-	uint32_t version		= dtoh16a( (*data) + 6);
+-	uint32_t focus_points_in_struct	= dtoh16a( (*data) + 8);
+-	uint32_t focus_points_in_use	= dtoh16a( (*data) + 10);
+-	uint32_t sizeX			= dtoh16a( (*data) + 12);
+-	uint32_t sizeY			= dtoh16a( (*data) + 14);
+-	uint32_t size2X			= dtoh16a( (*data) + 16);
+-	uint32_t size2Y			= dtoh16a( (*data) + 18);
++	uint32_t size;
++	uint32_t halfsize;
++	uint32_t version;
++	uint32_t focus_points_in_struct;
++	uint32_t focus_points_in_use;
++	uint32_t sizeX;
++	uint32_t sizeY;
++	uint32_t size2X;
++	uint32_t size2Y;
+ 	uint32_t i;
+ 	uint32_t maxlen;
+ 	char	*str, *p;
+ 
++	if (datasize<4) {
++		ptp_error(params, "FocusInfoEx has invalid size (%d)", datasize);
++		return strdup("bad size 0");
++	}
++
++	size 			= dtoh32a( *data );
+ 	if ((size >= datasize) || (size < 20))
+ 		return strdup("bad size 1");
++
++	halfsize		= dtoh16a( (*data) + 4);
++	version			= dtoh16a( (*data) + 6);
++	focus_points_in_struct	= dtoh16a( (*data) + 8);
++	focus_points_in_use	= dtoh16a( (*data) + 10);
++	sizeX			= dtoh16a( (*data) + 12);
++	sizeY			= dtoh16a( (*data) + 14);
++	size2X			= dtoh16a( (*data) + 16);
++	size2Y			= dtoh16a( (*data) + 18);
++
+ 	/* If data is zero-filled, then it is just a placeholder, so nothing
+ 	   useful, but also not an error */
+ 	if (!focus_points_in_struct || !focus_points_in_use) {
+@@ -1893,12 +1944,20 @@ ptp_unpack_EOS_FocusInfoEx (PTPParams* params, unsigned char** data, uint32_t da
+ 
+ 
+ static inline char*
+-ptp_unpack_EOS_CustomFuncEx (PTPParams* params, unsigned char** data )
++ptp_unpack_EOS_CustomFuncEx (PTPParams* params, unsigned char** data, unsigned int *size )
+ {
+-	uint32_t s = dtoh32a( *data );
+-	uint32_t n = s/4, i;
++	uint32_t s, n, i;
+ 	char	*str, *p;
+ 
++	if (*size < sizeof(uint32_t))
++		return strdup("bad length");
++
++	s = dtoh32a( *data );
++	n = s/4;
++
++	if (*size < 4+s)
++		return strdup("bad length");
++
+ 	if (s > 1024) {
+ 		ptp_debug (params, "customfuncex data is larger than 1k / %d... unexpected?", s);
+ 		return strdup("bad length");
+@@ -2126,6 +2185,7 @@ ptp_unpack_CANON_changes (PTPParams *params, unsigned char* data, unsigned int d
+ 			uint32_t	propxtype = dtoh32a(&curdata[PTP_ece_Prop_Desc_Type]);
+ 			uint32_t	propxcnt = dtoh32a(&curdata[PTP_ece_Prop_Desc_Count]);
+ 			unsigned char	*xdata = &curdata[PTP_ece_Prop_Desc_Data];
++			unsigned int	xsize = size - PTP_ece_Prop_Desc_Data;
+ 			unsigned int	j;
+ 			PTPDevicePropDesc	*dpd;
+ 
+@@ -2173,7 +2233,7 @@ ptp_unpack_CANON_changes (PTPParams *params, unsigned char* data, unsigned int d
+ 				/* special handling of ImageFormat properties */
+ 				for (j=0;j<propxcnt;j++) {
+ 					dpd->FORM.Enum.SupportedValue[j].u16 =
+-							ptp_unpack_EOS_ImageFormat( params, &xdata );
++							ptp_unpack_EOS_ImageFormat( params, &xdata, &xsize );
+ 					ptp_debug (params, "event %d: suppval[%d] of %x is 0x%x.", i, j, proptype, dpd->FORM.Enum.SupportedValue[j].u16);
+ 				}
+ 				break;
+@@ -2216,6 +2276,7 @@ ptp_unpack_CANON_changes (PTPParams *params, unsigned char* data, unsigned int d
+ 				unsigned int j;
+ 				uint32_t	proptype = dtoh32a(&curdata[PTP_ece_Prop_Subtype]);
+ 				unsigned char	*xdata = &curdata[PTP_ece_Prop_Val_Data];
++				unsigned int	xsize = size - PTP_ece_Prop_Val_Data;
+ 				PTPDevicePropDesc	*dpd;
+ 
+ 				if (size < PTP_ece_Prop_Val_Data) {
+@@ -2478,7 +2539,7 @@ ptp_unpack_CANON_changes (PTPParams *params, unsigned char* data, unsigned int d
+ 				case PTP_DPC_CANON_EOS_ImageFormatSD:
+ 				case PTP_DPC_CANON_EOS_ImageFormatExtHD:
+ 					dpd->DataType = PTP_DTC_UINT16;
+-					dpd->FactoryDefaultValue.u16	= ptp_unpack_EOS_ImageFormat( params, &xdata );
++					dpd->FactoryDefaultValue.u16	= ptp_unpack_EOS_ImageFormat( params, &xdata, &xsize );
+ 					dpd->CurrentValue.u16		= dpd->FactoryDefaultValue.u16;
+ 					ptp_debug (params,"event %d: decoded imageformat, currentvalue of %x is %x", i, proptype, dpd->CurrentValue.u16);
+ 					break;
+@@ -2486,7 +2547,7 @@ ptp_unpack_CANON_changes (PTPParams *params, unsigned char* data, unsigned int d
+ 					dpd->DataType = PTP_DTC_STR;
+ 					free (dpd->FactoryDefaultValue.str);
+ 					free (dpd->CurrentValue.str);
+-					dpd->FactoryDefaultValue.str	= ptp_unpack_EOS_CustomFuncEx( params, &xdata );
++					dpd->FactoryDefaultValue.str	= ptp_unpack_EOS_CustomFuncEx( params, &xdata, &xsize );
+ 					dpd->CurrentValue.str		= strdup( (char*)dpd->FactoryDefaultValue.str );
+ 					ptp_debug (params,"event %d: decoded custom function, currentvalue of %x is %s", i, proptype, dpd->CurrentValue.str);
+ 					break;
+@@ -2494,7 +2555,7 @@ ptp_unpack_CANON_changes (PTPParams *params, unsigned char* data, unsigned int d
+ 					dpd->DataType = PTP_DTC_STR;
+ 					free (dpd->FactoryDefaultValue.str);
+ 					free (dpd->CurrentValue.str);
+-					dpd->FactoryDefaultValue.str	= ptp_unpack_EOS_FocusInfoEx( params, &xdata, size );
++					dpd->FactoryDefaultValue.str	= ptp_unpack_EOS_FocusInfoEx( params, &xdata, xsize );
+ 					dpd->CurrentValue.str		= strdup( (char*)dpd->FactoryDefaultValue.str );
+ 					ptp_debug (params,"event %d: decoded focus info, currentvalue of %x is %s", i, proptype, dpd->CurrentValue.str);
+ 					break;

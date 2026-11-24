@@ -1,7 +1,7 @@
 name: valkey
-version: "9.0.4"
-release: 2  # r2: the duplicate systemd daemon-reload is removed from post_install; pkm's canonical systemd-daemon-reload hook owns that operation, is armed by this package's own unit payload, skips a root no manager owns, and records its own result.
-content_hash: 4510588a09735b8c
+version: "9.0.7"
+release: 3  # r2: the duplicate systemd daemon-reload is removed from post_install; pkm's canonical systemd-daemon-reload hook owns that operation, is armed by this package's own unit payload, skips a root no manager owns, and records its own result.
+content_hash: 553e1b0261cb34b7
 description: High-performance in-memory KV store (Redis-wire-compatible)
 tier: extra
 license: BSD-3-Clause
@@ -9,7 +9,7 @@ homepage: https://valkey.io
 build_style: custom
 source:
 - url: https://github.com/valkey-io/valkey/archive/${version}.tar.gz
-  sha256: 8d65e12cc9edb14d117b56fd33300e7b8cde2c087356de3f055d44689667670b
+  sha256: ba3e4cd0fb90e994323212b4a49e7e454e25e02864b9b3f1bf04416699d3f5c2
 dependencies:
   build:
   - pkgconf

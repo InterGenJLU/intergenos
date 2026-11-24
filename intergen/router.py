@@ -106,7 +106,9 @@ from intergen.safety import (
     screen_instruction_echo, honest_instruction_echo_fallback,
 )
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
-from intergen.request_frames import path_named, read_file_path, read_request_frame
+from intergen.request_frames import (
+    command_frame_matches, command_frame_sub, path_named, read_file_path,
+    read_request_frame, strip_command_frame)
 from intergen.semantic_health import _QUESTION_WORDS, _YES_NO_OPENERS
 from intergen.tool_registry import (
     CallOrigin, SearchAsk, ToolRegistry, is_search_hold,
@@ -235,6 +237,12 @@ _EXPLAIN_PRIOR_RE = re.compile(
     # answer to a question, never a wrong action.
     r"|wh(?:at|ich)\s+command\b"
     r"|what(?:'s|\s+is)\s+the\s+(?:best\s+|right\s+|proper\s+)?way\s+to"
+    # Three more openings of a how-to, each its own line: without one of them
+    # "is there a way to install steam?" reached the model's turn, its page
+    # and pkm's own line never asked.
+    r"|is\s+there\s+a\s+way\s+to"
+    r"|what\s+are\s+the\s+steps\s+to"
+    r"|what\s+do\s+i\s+run\s+to"
     r"|show\s+me\s+how"
     r"|teach\s+me"
     r"|walk\s+me\s+through"
@@ -273,6 +281,12 @@ _RUN_DESCRIPTION_LEADERS = frozenset({
     "the", "a", "an", "my", "this", "that", "your", "our", "their", "its",
     "some", "any",
 })
+# The label a request to run can put before its command ("execute this:
+# uname -r", "run the following command: df -h"): the command is what follows
+# it. Only a label that ends in a colon, at the command's start.
+_RUN_COMMAND_LABEL_RE = re.compile(
+    r"^(?:this|the\s+following|(?:this|the|the\s+following)\s+command)\s*:\s+",
+    re.IGNORECASE)
 
 # A request that is only the name of a system_info command (the intent's own
 # pattern claims it) runs that command, in the form the phrase map uses for
@@ -591,13 +605,32 @@ def _valid_external_ip(value: str | None, *, v6: bool) -> str | None:
 # package and pops a consent gate for an empty install (the F2 mis-route, .241
 # 2026-06-29). The explain prior already gated us here; this maps the verb+target
 # to the canonical command and offers it (explain-first-then-offer, normal safety
-# gate on accept). pkm verbs confirmed: install / remove / upgrade.
+# gate on accept). pkm verbs confirmed: install / remove / upgrade, and reinstall,
+# which is taught and never offered.
 _PKG_ACTION_TEACH_RE = re.compile(
-    r"\b(install|add|get|remove|uninstall|delete|update|upgrade)\s+"
+    r"\b(reinstall|install|add|get|remove|uninstall|delete|update|upgrade)\s+"
     r"(?:the\s+|a\s+|an\s+)?(?:package\s+|app\s+|application\s+|program\s+)?"
     r"([a-z0-9][\w.+-]*)",
     re.IGNORECASE,
 )
+# The same act named by its gerund after a frame that takes one: "what's the
+# command for updating steam?" read no package, and a page that shares the
+# word "updating" (rebooting after an update) answered it. Only after these
+# frames, since a gerund elsewhere is often no request for the act ("how do I
+# stop getting notifications?").
+_PKG_ACTION_GERUND_RE = re.compile(
+    r"\b(?:command\s+for|go\s+about|walk\s+me\s+through)\s+"
+    r"(reinstalling|installing|adding|getting|removing|uninstalling|deleting"
+    r"|updating|upgrading)\s+"
+    r"(?:the\s+|a\s+|an\s+)?(?:package\s+|app\s+|application\s+|program\s+)?"
+    r"([a-z0-9][\w.+-]*)",
+    re.IGNORECASE,
+)
+_PKG_GERUND_VERB = {
+    "reinstalling": "reinstall", "installing": "install", "adding": "add",
+    "getting": "get", "removing": "remove", "uninstalling": "uninstall",
+    "deleting": "delete", "updating": "update", "upgrading": "upgrade",
+}
 # A negation ahead of the verb ("not to install", "don't remove", "never
 # update"): the sentence declines the action, so no action is taught. Checked
 # on the text BEFORE the matched verb.
@@ -617,10 +650,16 @@ _PKG_TEACH_STOP = frozenset({
 # or comes off. Anything else means the phrase goes on past the word, so the
 # word is not the package asked for: "at", "time", "less" and "file" are real
 # packages, and "how do I get at my old files?" was offered `pkm install at`.
+# The machine is named by any word a person calls this one by: "how do I
+# update steam on my pc?" read no package, and was told the system is
+# undocumented. The system's own name names it too ("how do I update steam
+# on intergenos?"). Its phrase is the group "machine".
 _PKG_TEACH_CLOSES_RE = re.compile(
     r"\s*(?:$|[?!.,;:-]|(?:and|or|but|then|so|package|app|application|program)\b"
-    r"|(?:on|to|onto|from)\s+(?:this|my|the)\s+"
-    r"(?:machine|computer|system|laptop|box)\s*(?:$|[?!.,;:]|(?:and|or|but|then|so)\b))",
+    r"|(?P<machine>(?:on|to|onto|from)\s+(?:(?:this|my|the)\s+"
+    r"(?:machine|computer|system|laptop|box|pc|desktop|device|distro)"
+    r"|intergenos))"
+    r"\s*(?:$|[?!.,;:]|(?:and|or|but|then|so)\b))",
     re.IGNORECASE,
 )
 # The machine closes the object only where the sentence ends after it: "how do I
@@ -638,6 +677,9 @@ _PKG_VERB_TO_PKM = {
     "remove": ("remove", "remove"), "uninstall": ("remove", "remove"),
     "delete": ("remove", "remove"),
     "update": ("upgrade", "update"), "upgrade": ("upgrade", "update"),
+    # pkm's own subcommand, which the package tool has no act for: it is
+    # taught, never staged (ConversationRouter._try_explain).
+    "reinstall": ("reinstall", "reinstall"),
 }
 
 
@@ -800,7 +842,8 @@ def _without_courtesy(text: str) -> str:
     "run ls -la", "show me /etc/os-release, please" → "show me
     /etc/os-release". Whole words at the end only; a sentence that closes
     with none is returned as it is."""
-    return _COURTESY_TAIL_RE.sub("", text or "").rstrip()
+    return strip_command_frame(command_frame_sub(_COURTESY_TAIL_RE, "", text or ""),
+                               leading=False)
 
 
 # An absolute path where it starts a word, or a quoted or bracketed one: the
@@ -1045,6 +1088,19 @@ def _object_the_turn_names(text: str) -> str:
             or _is_referential_argument(first)):
         return ""
     return " ".join(words) if m.group("kind").lower() == "command" else first
+
+
+def _the_name_as_typed(verb: str, reader: "Callable[[str], str]"
+                       ) -> "Callable[[str], str | None]":
+    """A follow-up's re-entry text as typed when this turn gave the name: the
+    reader of the text the cut (ConversationRouter._typed_arguments) hands it,
+    the turn's text as typed, giving ``verb`` and the name ``reader`` reads
+    there ("install memroy" when the person typed memroy and Layer 0 read
+    memory), or None when it reads no name there."""
+    def as_typed(typed: str) -> "str | None":
+        name = reader(typed)
+        return f"{verb} {name}" if name else None
+    return as_typed
 
 
 def _acts_on_a_referent(text: str) -> bool:
@@ -1472,37 +1528,69 @@ def _package_action_teach(normalized: str, resolves: Callable[[str], bool]
     and only when `resolves` finds it in the package index: the word after the verb
     is not always a name ("how do I check install on this machine?" read "on"
     as the package and offered to run `pkm install on`). A full stop after the
-    name ends the sentence; it is not part of the name.
+    name ends the sentence; it is not part of the name. Every verb match is
+    read, in the order they stand (_package_action_reading).
     """
-    m = _PKG_ACTION_TEACH_RE.search(normalized)
-    if m is None:
-        return None
-    # A negated verb teaches nothing: "No, not to install steam — HOW DO I OPEN
-    # A TERMINAL?" is not a request to be taught the install (the assistant
-    # session of 2026-10-19, turn 49, taught "pkm install steam-").
-    if _PKG_ACTION_TEACH_NEGATION_RE.search(normalized[:m.start()]):
-        return None
-    # The target is a NAME; punctuation that ran into it ("steam-", "vlc.") is
-    # the sentence's, not the package's. Where the name ends is where the
-    # closing check reads on from, so a mark stripped here is one the closing
-    # check takes as closing the object.
-    raw = m.group(2).rstrip(".,;:!?-")
-    app = raw.lower()
-    if not app or app in _PKG_TEACH_STOP:
-        return None
-    if not _PKG_TEACH_CLOSES_RE.match(normalized, m.start(2) + len(raw)):
-        return None
-    if (normalized[m.end(1):m.start(2)].lower().split() in (["the"], ["a"], ["an"])
-            and not _PKG_TEACH_KIND_AFTER_RE.match(normalized,
-                                                   m.start(2) + len(raw))):
-        return None
-    mapped = _PKG_VERB_TO_PKM.get(m.group(1).lower())
-    if mapped is None:
-        return None
-    if not resolves(app):
-        return None
-    pkm_verb, human_verb = mapped
-    return (f"pkm {pkm_verb} {app}", app, human_verb)
+    reading = _package_action_reading(normalized, resolves)
+    return reading[:3] if reading is not None else None
+
+
+def _package_action_reading(normalized: str, resolves: Callable[[str], bool]
+                            ) -> "tuple[str, str, str, re.Match] | None":
+    """(pkm_command, app, human_verb, closing) for the first verb match of the
+    query that names a package, read as _package_action_teach describes; the
+    closing is the match of what closes the name's object, the machine's
+    phrase in its group "machine". Each verb match is read, not only the
+    first: "how do I reinstall reinstall steam?" names steam only after its
+    second verb, and its first, which reads "reinstall" as the name, does not
+    close the object."""
+    matches = []
+    for pattern in (_PKG_ACTION_TEACH_RE, _PKG_ACTION_GERUND_RE):
+        pos = 0
+        while (m := pattern.search(normalized, pos)) is not None:
+            matches.append(m)
+            pos = m.start(1) + 1
+    for m in sorted(matches, key=lambda found: found.start(1)):
+        # A negated verb teaches nothing: "No, not to install steam — HOW DO I
+        # OPEN A TERMINAL?" is not a request to be taught the install (the
+        # assistant session of 2026-10-19, turn 49, taught "pkm install steam-").
+        if _PKG_ACTION_TEACH_NEGATION_RE.search(normalized[:m.start()]):
+            continue
+        # The target is a NAME; punctuation that ran into it ("steam-", "vlc.")
+        # is the sentence's, not the package's. Where the name ends is where
+        # the closing check reads on from, so a mark stripped here is one the
+        # closing check takes as closing the object.
+        raw = m.group(2).rstrip(".,;:!?-")
+        app = raw.lower()
+        if not app or app in _PKG_TEACH_STOP:
+            continue
+        closing = _PKG_TEACH_CLOSES_RE.match(normalized, m.start(2) + len(raw))
+        if closing is None:
+            continue
+        if (normalized[m.end(1):m.start(2)].lower().split() in (["the"], ["a"], ["an"])
+                and not _PKG_TEACH_KIND_AFTER_RE.match(normalized,
+                                                       m.start(2) + len(raw))):
+            continue
+        verb = m.group(1).lower()
+        mapped = _PKG_VERB_TO_PKM.get(_PKG_GERUND_VERB.get(verb, verb))
+        if mapped is None or not resolves(app):
+            continue
+        pkm_verb, human_verb = mapped
+        return (f"pkm {pkm_verb} {app}", app, human_verb, closing)
+    return None
+
+
+def _package_act_class(action) -> str:
+    """The pkm subcommand a how-to entry's own action acts with, as
+    _PKG_VERB_TO_PKM names it (install, remove, upgrade or reinstall), or ""
+    for an action that is no package act (a run of lspci, a service's start)."""
+    if action.tool == "manage_packages":
+        verb = str(dict(action.arguments).get("action") or "")
+    else:
+        m = re.search(r"\bpkm\s+(?:--?\w[\w-]*\s+)*(\w+)", action.command or "")
+        verb = m.group(1) if m else ""
+    mapped = _PKG_VERB_TO_PKM.get(verb.lower())
+    return mapped[0] if mapped is not None else ""
 
 
 _PKM_REFRESH_WORDS = (["sync"], ["update"], ["refresh"])
@@ -3034,8 +3122,9 @@ _BARE_PROGRAM_CAP_GENERIC = frozenset({
 def _expand_named_list(spec: str) -> list[str] | None:
     """Expand a 'named' clause into concrete directory names: a month/weekday
     RANGE ('january through december'), or a comma/and list ('foo, bar and baz').
-    Returns None when it can't resolve a clean list (→ the belt declines, the ask
-    falls through to the model rather than staging a wrong mkdir)."""
+    A listed name keeps the case it was typed in, and its 'and' is read in any
+    case. Returns None when it can't resolve a clean list (→ the belt declines,
+    the ask falls through to the model rather than staging a wrong mkdir)."""
     spec = spec.strip().rstrip(".").strip()
     m = re.match(r"(.+?)\s+(?:through|thru|to|-|–)\s+(.+)", spec, re.IGNORECASE)
     if m:
@@ -3044,7 +3133,8 @@ def _expand_named_list(spec: str) -> list[str] | None:
             if a in seq and b in seq and seq.index(a) <= seq.index(b):
                 return [s.capitalize() for s in seq[seq.index(a):seq.index(b) + 1]]
         return None
-    parts = [p.strip() for p in re.split(r"\s*,\s*|\s+and\s+", spec)]
+    parts = [p.strip() for p in re.split(r"\s*,\s*|\s+and\s+", spec,
+                                         flags=re.IGNORECASE)]
     parts = [p for p in parts if p and re.fullmatch(r"[\w.-]+", p)]
     return parts or None
 
@@ -3195,11 +3285,13 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
     # person already has (branch 3) is a request about that draft.
     ability_question = bool(_ABILITY_QUESTION_RE.match(user_input))
 
-    # 1) DIRECTORY create → a gated mkdir -p offer.
-    dm = _DIR_CREATE_RE.search(low)
+    # 1) DIRECTORY create → a gated mkdir -p offer. The names are read from
+    #    the ask as typed, so a name keeps its case: "a folder called
+    #    MyProject" is ~/MyProject, never ~/myproject.
+    dm = _DIR_CREATE_RE.search(user_input.strip())
     if dm:
         rest = dm.group(3) or ""
-        nm = re.search(r"\b(?:named?|called)\s+(.+)", rest)
+        nm = re.search(r"\b(?:named?|called)\s+(.+)", rest, re.IGNORECASE)
         names: list[str] | None = None
         parent = home
         if nm:
@@ -3207,7 +3299,8 @@ def detect_file_lifecycle_intent(user_input: str, prior_draft: str | None = None
             # where the directories go, never dropped: "a folder called work in
             # /tmp" is /tmp/work. It is read from the ask as typed, so a path
             # keeps its case.
-            listspec = re.split(r"\s+in\s+(?:my\s+)?(?:home|~|/)", nm.group(1))[0]
+            listspec = re.split(r"\s+in\s+(?:my\s+)?(?:home|~|/)", nm.group(1),
+                                flags=re.IGNORECASE)[0]
             names = _expand_named_list(listspec)
             tail = re.search(r"\b(?:named?|called)\s+.+?(\s+in\s+(?:my\s+)?"
                              r"(?:home|~|/).*)$", user_input, re.IGNORECASE)
@@ -5565,6 +5658,91 @@ def _linkage_detail(result: "RouteResult | None") -> "dict | None":
     return as_detail() if callable(as_detail) else None
 
 
+def _without_a_shell(what: str) -> str:
+    """The one sentence that says a command runs without a shell and what
+    follows from it for ``what``: the final-mark refusal (_final_mark_why)
+    and the pattern note (_pattern_words_sentence) say it in these words."""
+    return (f"It runs without a shell, so {what}: the program is handed the "
+            f"words as typed")
+
+
+def _pattern_words_sentence(words: "tuple[str, ...]") -> str:
+    """What the person is told about ``words``, the pattern words of a
+    command run without a shell (semantic.unexpanded_pattern_words): that
+    they are not expanded, and how to say either thing they may mean. Two
+    words read "`a` and `b`", more "`a`, `b` and `c`"."""
+    quoted = [f"`{word}`" for word in words]
+    shown = ("".join(quoted) if len(quoted) < 2
+             else ", ".join(quoted[:-1]) + " and " + quoted[-1])
+    verb = "is" if len(words) == 1 else "are"
+    pronoun = "it matches" if len(words) == 1 else "they match"
+    return (_without_a_shell(f"{shown} {verb} not expanded") + ". To act on the "
+            f"files {pronoun}, type their names in the command; to mean the "
+            f"characters themselves, quote the word.")
+
+
+def _run_command_pattern_words(call: "ToolCall") -> "tuple[str, ...]":
+    """The pattern words of ``call`` when it is a run_command call with a
+    command string; an empty tuple for every other call."""
+    from intergen.semantic import unexpanded_pattern_words
+    arguments = call.arguments if isinstance(call.arguments, dict) else {}
+    command = arguments.get("command")
+    if call.name != "run_command" or not isinstance(command, str):
+        return ()
+    return unexpanded_pattern_words(command)
+
+
+def pattern_note_on_decision(call: "ToolCall", decision):
+    """``decision`` with _pattern_words_sentence joined to its reason, which
+    the card shows the person before consent, when ``call`` is a run whose
+    command holds a pattern word and ``decision`` is the card of a run held
+    before it runs (held_before_run, which the registry sets on that card
+    alone); the decision as it was for every other call and every other card,
+    the one an ingress scan shows after a call ran among them, and when its
+    reason already holds the sentence (a surface that joins it and a callback
+    that joins it again say it once)."""
+    words = _run_command_pattern_words(call)
+    reason = getattr(decision, "reason", None)
+    if (not words or not dataclasses.is_dataclass(decision)
+            or not isinstance(reason, str)
+            or getattr(decision, "held_before_run", False) is not True):
+        return decision
+    sentence = _pattern_words_sentence(words)
+    if sentence in reason:
+        return decision
+    return dataclasses.replace(decision, reason=f"{reason} | {sentence}")
+
+
+def review_with_pattern_note(review_callback):
+    """``review_callback`` with the pattern sentence on the card of a held
+    run whose command holds a pattern word (pattern_note_on_decision); a
+    missing callback stays missing."""
+    if review_callback is None:
+        return None
+
+    def reviewed(call, decision):
+        return review_callback(call, pattern_note_on_decision(call, decision))
+
+    return reviewed
+
+
+def unexpanded_pattern_note(calls: "list[ToolCall]",
+                            results: "list[ToolResult]") -> "str | None":
+    """The pattern sentence for the runs of a turn that were made: the
+    pattern words of every run_command call whose result says it executed,
+    once each; None when no run that was made held one."""
+    executed = {result.call_id for result in results or ()
+                if getattr(result, "executed", False)}
+    words: "list[str]" = []
+    for call in calls or ():
+        if call.call_id not in executed:
+            continue
+        for word in _run_command_pattern_words(call):
+            if word not in words:
+                words.append(word)
+    return _pattern_words_sentence(tuple(words)) if words else None
+
+
 _NO_DEFAULT = object()
 
 
@@ -6282,6 +6460,14 @@ class ConversationRouter(RouterInterface):
             # final here — append it inline. For decide_only (the web streamer) the
             # tail answer is generated later, so hand the reminder to the streamer
             # on the result to land AFTER the streamed tail.
+            # The pattern note first: a run made this turn whose command held
+            # a word a shell would have expanded says, in the reply, that it
+            # was handed on as typed. A decide_only verdict the streamer will
+            # answer is left alone (the panel tells it beside its own answer).
+            pattern_note = unexpanded_pattern_note(result.tool_calls,
+                                                   result.tool_results)
+            if pattern_note and result.text and (not decide_only or result.handled):
+                result.text = result.text.rstrip() + "\n\n" + pattern_note
             reminder = getattr(self, "_reoffer_reminder", None)
             if reminder is not None:
                 self._reoffer_reminder = None
@@ -6668,6 +6854,7 @@ class ConversationRouter(RouterInterface):
         # per THREAD, so it cannot be overwritten by the next turn while this
         # one is still being served (see the property).
         self._turn_forbids_tools = turn_forbids_tools(turn.user_input)
+        self._turn_typed_text = turn.user_input  # as typed: the typed readers' cut, by its property
         # Read from the whole turn: a clause routed later may have lost the
         # words ("… for me") that make the assistant its actor.
         self._turn_asks_what_the_assistant_does = _asks_what_the_assistant_does(
@@ -6687,7 +6874,9 @@ class ConversationRouter(RouterInterface):
         self._conv.ingress_tracker.reset()
         # Turn-scoped: every ToolRegistry.execute() this turn reads this for the
         # human-review surface on held/privileged dispatches (None = fail-closed).
-        self._review_callback = turn.review_callback
+        # A held run whose command holds a pattern word says on the card that
+        # the pattern is not expanded (review_with_pattern_note).
+        self._review_callback = review_with_pattern_note(turn.review_callback)
         # Per-turn reset: confidence is populated only if routing reaches P2
         # semantic matching; deterministic early routes leave it None (reported n/a).
         self._last_semantic_score = None
@@ -6697,7 +6886,7 @@ class ConversationRouter(RouterInterface):
         # Per-turn route trail (alternatives-considered record); stamped onto the
         # root span at turn end in route().
         self._route_trail = []
-        turn.user_input = turn.user_input.strip()
+        turn.user_input = strip_command_frame(turn.user_input)
         self._current_query_type = self._classify_query_type(turn.user_input)
         self._trail_note("classify", "info", query_type=self._current_query_type)
         # Annotate the active root span (a no-op when tracing is off) with the
@@ -6822,7 +7011,10 @@ class ConversationRouter(RouterInterface):
         # turn's text for the entries below, with its own safety-trigger reading;
         # route() attaches any re-offer reminder after the answer, and copies the
         # tail onto the result for the web streamer, which regenerates from the
-        # result and prompts the model with the clean tail.
+        # result and prompts the model with the clean tail. The tail the
+        # streamer is handed is the tail as the person typed it
+        # (_text_as_typed), the text the model stage is handed too; with no one
+        # typed run the panel hands the turn as typed, as the model stage does.
         _how, kept, tail, event, record, reminder = reading
         lowered = tail.lower()
         triggered = any(t in lowered for t in _SAFETY_TRIGGERS)
@@ -6831,7 +7023,7 @@ class ConversationRouter(RouterInterface):
             declining=((() if kept else (("conv:pending_action_offer", None),))
                        + ((("note:_reoffer_reminder", reminder),) if kept else ())
                        + (("turn:user_input", tail), ("note:_reoffer_tail", None),
-                          ("note:_effective_input", tail),
+                          ("note:_effective_input", self._text_as_typed(tail)),
                           ("turn:lower_input_raw", lowered),
                           ("turn:has_safety_trigger", triggered))),
             why=("declined", _s,
@@ -7015,10 +7207,14 @@ class ConversationRouter(RouterInterface):
         declined and nothing is answered: the ladder resumes at the next
         entry, on the person's own words."""
         _kind, since, resolved = claim.act
+        gap = self._conv.pending_referent_gap
         self._conv.pending_referent_gap = None
+        # The re-entry's text as typed: the name the same reader reads from
+        # the turn as typed (the cut applies it, _typed_arguments).
         answered = self._act_on_resolved(
             resolved, turn.user_input, turn.t0,
-            origin="referent_gap_answered", decide_only=turn.decide_only)
+            origin="referent_gap_answered", decide_only=turn.decide_only,
+            typed=_the_name_as_typed(gap[0], _bare_name) if gap else None)
         if answered is not None:
             self._stage("referent_gap_answer", "matched", since, answered,
                         resolved=resolved)
@@ -7070,7 +7266,7 @@ class ConversationRouter(RouterInterface):
         _kind, since, previous = claim.act
         done = self._act_on_resolved(
             previous, turn.user_input, turn.t0, origin="follow_up:previous_ask",
-            decide_only=turn.decide_only)
+            decide_only=turn.decide_only, typed=previous)
         if done is not None:
             self._stage("pro_verb_follow_up", "matched", since, done,
                         pattern="_PRO_VERB_AFFIRMATIVE_RE", resolved=previous)
@@ -7541,9 +7737,17 @@ class ConversationRouter(RouterInterface):
         words."""
         _name, since, resolved, origin, carried = claim.act
         turn.carried_subject = carried
+        # The re-entry's text as typed. Where this turn gave the name: the name
+        # the same reader reads from the turn as typed (the cut applies it,
+        # _typed_arguments). Drawn from the conversation, word for word: its
+        # own text.
+        typed = resolved
+        if origin == "follow_up:named_in_turn":
+            typed = _the_name_as_typed(_follow_up_action(turn.user_input)[0],
+                                       _object_the_turn_names)
         acted = self._act_on_resolved(
             resolved, turn.user_input, turn.t0, origin=origin,
-            decide_only=turn.decide_only)
+            decide_only=turn.decide_only, typed=typed)
         if acted is not None:
             self._stage("follow_up_action", "matched", since, acted,
                         carried_subject=carried)
@@ -7682,9 +7886,16 @@ class ConversationRouter(RouterInterface):
             if settled.outcome != "firm":
                 return None
             _kind, since, reading = settled.act
-        target = reading[1]
-        result = self._run_staged_action(target, "web_search", {"query": target})
-        result.source = "explicit_web_search"
+        # The search leaves as typed (_typed_search), or not at all.
+        target, refused = self._typed_search(reading[1], reading[3])
+        if refused is not None:
+            call, tool_result = refused
+            result = self._declined_dispatch(
+                turn.original_input, "dispatch_failed", call, tool_result,
+                source="explicit_web_search")
+        else:
+            result = self._run_staged_action(target, "web_search", {"query": target})
+            result.source = "explicit_web_search"
         self._record(result, turn.t0, "explicit_web_search")
         self._stage("explicit_web_search", "matched", since, result)
         return result
@@ -8865,7 +9076,13 @@ class ConversationRouter(RouterInterface):
         _kind, since, reason = claim.act
         with get_tracer().span("router.llm_tools", kind="llm") as _llm_span, \
                 glass.calling("llm_tools"):
-            result = self._try_llm_tools(turn.user_input)
+            # The model is handed the turn as typed, the text the panel's
+            # stream hands its model: the reply's tail when one was routed
+            # (the pending_action_offer entry publishes it), else the turn's
+            # own text.
+            result = self._try_llm_tools(
+                turn.user_input, question=(getattr(self, "_effective_input", None)
+                                           or self._turn_typed_text))
             _llm_span.set_attribute("tool_calls", [tc.name for tc in result.tool_calls])
             # Named without the substring "token": the trace record is
             # redacted at as_record(), and its credential-key pattern
@@ -9122,11 +9339,13 @@ class ConversationRouter(RouterInterface):
         """What the explicit-search entry knows about a request, read without writing
         anything: None where it names no search; ("unsettled", target) where the
         keyword table finds no intent for the target, so only the embedding can say
-        (`embedding_says` is its answer, once asked); ("runs", target, notes) for a
-        recognised target that is not a compound; ("splits", target, notes) for one
-        that is, which the entry leaves to the entries below it. `notes` holds the
-        decision record of the target's analysis."""
-        target, settled = self._web_dispatch_by_keywords(user_input)
+        (`embedding_says` is its answer, once asked); ("runs", target, notes, own)
+        for a recognised target that is not a compound; ("splits", target, notes,
+        own) for one that is, which the entry leaves to the entries below it.
+        `notes` holds the decision record of the target's analysis; `own` is the
+        sentence's own target (_web_dispatch_by_keywords), which the claim carries
+        to its act for the hand-over's cut (_typed_search)."""
+        target, settled, own = self._web_dispatch_by_keywords(user_input)
         if not settled:
             if embedding_says is None:
                 return ("unsettled", target)
@@ -9136,7 +9355,8 @@ class ConversationRouter(RouterInterface):
             return None
         analysis, record = analysis_and_record(target, self._hardware_tier)
         return ("splits" if analysis.needs_decomposition else "runs", target,
-                (("emit", ("decision", "decompose"), _fields(detail=_held(record))),))
+                (("emit", ("decision", "decompose"), _fields(detail=_held(record))),),
+                own)
 
     def _recognised_web_dispatch(self, user_input: str) -> "str | None":
         """The search target when this sentence is an EXPLICIT, recognised web search.
@@ -9158,24 +9378,29 @@ class ConversationRouter(RouterInterface):
         Capability and live-data offers step aside for this target. The explicit
         lookup route then executes it through the existing registry boundary.
         """
-        target, settled = self._web_dispatch_by_keywords(user_input)
+        target, settled, _own = self._web_dispatch_by_keywords(user_input)
         if settled or self._embedding_says_web_search(target):
             return target
         return None
 
-    def _web_dispatch_by_keywords(self, user_input: str) -> "tuple[str | None, bool]":
-        """(target, settled): what the request names to look up, as far as the
+    def _web_dispatch_by_keywords(self, user_input: str
+                                  ) -> "tuple[str | None, bool, str | None]":
+        """(target, settled, own): what the request names to look up, as far as the
         keyword table can say, read without asking the embedding. (target, True): an
         explicit web search for the target. (None, True): no dispatch — no registered
         web search, no matcher, nothing named, the keywords name another tool, or the
         recogniser failed. (target, False): the keyword table finds no intent for the
-        target, so only the embedding can say (_embedding_says_web_search)."""
+        target, so only the embedding can say (_embedding_says_web_search). `own` is
+        the sentence's own target, None where it names none: where the sentence refers
+        to a prior question, `target` is that question's and `own` is not. It is
+        returned and stored nowhere, since a claim reads this; the explicit-search
+        entry's reading carries it to the hand-over's cut (_typed_search)."""
         reg = getattr(self, "_tools", None)
         if reg is None or "web_search" not in reg.get_all_names():
-            return None, True
+            return None, True, None
         matcher = getattr(self, "_semantic", None)
         if matcher is None:
-            return None, True
+            return None, True, None
         try:
             normalized = matcher._normalize_input(user_input or "")
             # THE FREE TEST RUNS FIRST, AND THE ORDER IS THE WHOLE POINT. Asking the
@@ -9190,6 +9415,9 @@ class ConversationRouter(RouterInterface):
             # dispatch however the matcher scores it — so nothing is lost by asking it
             # first and a whole class of turns never touches the matcher at all.
             target = _web_search_target(normalized)
+            # The sentence's own target, for the hand-over's cut (_typed_search):
+            # a prior question that supplies it below is not this text's.
+            own = target
             request = _WEB_SEARCH_EXPLANATION_TAIL_RE.sub(
                 "", _web_request_text(normalized))
             reference = _WEB_SEARCH_REFERENCE_RE.fullmatch(request)
@@ -9199,16 +9427,16 @@ class ConversationRouter(RouterInterface):
                 if previous:
                     target = previous
             if not target:
-                return None, True
+                return None, True, None
             # The request parser has identified an explicit lookup. Match that
             # request without its conversational preamble or referential tail.
             match = matcher._match_keywords("web search for " + target)
         except Exception:  # noqa: BLE001 — a matcher fault must never break a turn
             logger.debug("web-dispatch recognition failed", exc_info=True)
-            return None, True
+            return None, True, None
         if match.intent_id is None:
-            return target, False
-        return (target if match.tool_name == "web_search" else None), True
+            return target, False, own
+        return (target if match.tool_name == "web_search" else None), True, own
 
     def _embedding_says_web_search(self, target: str) -> bool:
         """Whether the embedding reads "web search for <target>" as a web search: the
@@ -9265,7 +9493,7 @@ class ConversationRouter(RouterInterface):
         # search" is what the first outside user was told, twice, instead of being
         # given the search. Decline the turn so the dispatch paths execute it; a bare
         # capability question names no target and is still answered here.
-        _target, settled = self._web_dispatch_by_keywords(text)
+        _target, settled, _own = self._web_dispatch_by_keywords(text)
         if not settled:
             if embedding_says is None:
                 return ("unsettled", _target)
@@ -9424,7 +9652,7 @@ class ConversationRouter(RouterInterface):
         # do the thing she had just asked for. The matcher recognises all of them.
         # Asking it here replaces a two-phrase guess with the product's own recognition
         # (the keyword table first; where it finds no intent, the embedding's answer).
-        _target, settled = self._web_dispatch_by_keywords(text)
+        _target, settled, _own = self._web_dispatch_by_keywords(text)
         if not settled:
             if embedding_says is None:
                 return ("unsettled", _target)
@@ -11264,27 +11492,72 @@ class ConversationRouter(RouterInterface):
         tool's structured action is staged with the arguments it came with;
         any other line is run_command's, verbatim, as before. The shown line is
         the registry's description of the very call accepting the offer
-        dispatches, so the offer cannot promise one act and stage another."""
+        dispatches, so the offer cannot promise one act and stage another.
+
+        Whether that call is refused is the registry's own answer, asked of
+        the very call a yes dispatches (_staged_offer_refused), so nothing is
+        offered that a yes would see refused. The person has not asked for
+        that call: the answer offers it, so a refusal of it is recorded under
+        the origin it has, an action the person did not name (user_implied),
+        and not as the person's own request. A router with no registry
+        offers nothing, since nothing could run the offer."""
         from intergen.tool_registry import describe_call
         if arguments and tool not in ("run_command", "manage_packages"):
-            return tool, dict(arguments), command
-        args = (dict(arguments) if arguments and tool == "manage_packages"
-                else _package_action_arguments(command))
-        if args is not None:
-            call = ToolCall(name="manage_packages", arguments=args,
-                            source_of_request=Provenance.USER_DIRECT)
-            act = describe_call(call)
-            if act.refusal or not act.command_line:
-                return None
-            return "manage_packages", args, act.command_line
-        if tool == "write_file":
-            return tool, None, command
-        call = ToolCall(name="run_command", arguments={"command": command},
-                        source_of_request=Provenance.USER_DIRECT)
-        if classify_command(command) == SafetyTier.BLOCKED \
-                or describe_call(call).refusal:
+            offer = tool, dict(arguments), command
+        else:
+            args = (dict(arguments) if arguments and tool == "manage_packages"
+                    else _package_action_arguments(command))
+            if args is not None:
+                act = describe_call(ToolCall(
+                    name="manage_packages", arguments=args,
+                    source_of_request=Provenance.USER_DIRECT))
+                if not act.command_line:
+                    return None
+                offer = "manage_packages", args, act.command_line
+            elif tool == "write_file":
+                offer = tool, None, command
+            else:
+                offer = "run_command", None, command
+        if self._staged_offer_refused(
+                offer[2], offer[0], offer[1],
+                record_provenance=Provenance.USER_IMPLIED) is not None:
             return None
-        return "run_command", None, command
+        return offer
+
+    def _staged_offer_refused(self, command: str, tool: "str | None",
+                              args: "dict | None", *,
+                              record_provenance: "Provenance | None" = None
+                              ) -> "str | None":
+        """What the person is told in place of an offer the registry refuses
+        before any card, or None when it refuses nothing. Every site that
+        stages an action offer asks it before it stages (_offer_act, a file
+        create, a generated text's save), so no yes is asked for a call the
+        registry will refuse.
+
+        The registry's own refusals before any card
+        (ToolRegistry.refusal_before_review: a stopped turn, the install's own
+        secret files, a tool there is none of, arguments the tool refuses,
+        the BLOCKED tier, an act that cannot be described) are asked of the
+        very call accepting the offer dispatches (_staged_offer_call), and a
+        refusal is told in the registry's words (gate_refusal_message). The
+        check is not a call, so the usage tally does not count it; a refusal
+        is recorded as the registry records every refusal before its card,
+        under record_provenance when the site passes one: the origin of a
+        call the person has not asked for (an explain answer's offer), while
+        the create and save sites the person named record their own. With
+        no registry nothing could run the offer: it is told as an accepted
+        offer with no registry is (_run_staged_action)."""
+        tools = getattr(self, "_tools", None)
+        if tools is None:
+            return "Sorry — I can't do that right now."
+        call, _ = self._staged_offer_call(command, tool, args)
+        refused = tools.refusal_before_review(
+            call, ingress_tracker=self._conv.ingress_tracker, count_call=False,
+            record_provenance=record_provenance)
+        if refused is None:
+            return None
+        from intergen.tool_registry import gate_refusal_message
+        return gate_refusal_message(call, refused, tools.get_tool(call.name))
 
     def _stage_single_offer(self, *, action=None, ipv6=None, memory=None) -> None:
         """F5 single-live-offer discipline (offer/accept fix, 2026-07-01): at most
@@ -11336,14 +11609,22 @@ class ConversationRouter(RouterInterface):
         immediately on yes, so the readonly pool omits the "you'll confirm first"
         promise; everything else keeps it (the confirm modal will fire). Falls
         back to the canonical template when the filler engine is unavailable
-        (partial-construction tests / missing asset). getattr-guarded."""
+        (partial-construction tests / missing asset). getattr-guarded.
+
+        The command is shown through the display sanitizer the consent
+        surfaces apply (consent_dialog_sanitize.sanitize_for_display): a
+        character that reorders, hides or does not print is shown as its
+        〈U+XXXX〉 badge. Its tier is read from the command itself, and the
+        staged act is the command itself, untouched."""
+        from intergen.consent_dialog_sanitize import sanitize_for_display
+        shown = sanitize_for_display(command)
         filler = getattr(self, "_filler", None)
         if filler is not None:
             readonly = classify_command(command) == SafetyTier.AUTO
-            line = filler.offer(command, readonly=readonly)
+            line = filler.offer(shown, readonly=readonly)
             if line:
                 return line
-        return (f"Want me to run `{command}` for you? Say yes and I'll do it — "
+        return (f"Want me to run `{shown}` for you? Say yes and I'll do it — "
                 f"you'll get the usual confirmation first.")
 
     def _try_bare_affirmative_guard(self, user_input: str, t0: float
@@ -11480,19 +11761,34 @@ class ConversationRouter(RouterInterface):
         return ""
 
     def _act_on_resolved(self, resolved: str, user_input: str, t0: float, *,
-                         origin: str, decide_only: bool = False
+                         origin: str, decide_only: bool = False,
+                         typed: "str | Callable[[str], str | None] | None" = None
                          ) -> "RouteResult | None":
         """Re-enter the code-owned ladder with the resolved text — the same
         keyword routes, the same gate, the same screens. Returns the handled
         result, or None when nothing handled it (the caller continues as if the
         resolution had not happened; the model is never given the resolved
-        text in the person's name)."""
+        text in the person's name).
+
+        ``typed`` is the re-entry's own text as typed, which the turn's text
+        does not hold: the resolved text itself when it is drawn word for word
+        from the conversation, or, when this turn gave the name, the reader
+        that makes it from the turn's text as typed (_the_name_as_typed). While
+        the re-entry routes, a tool that takes what the person typed reads its
+        operands from it (_typed_arguments), so a call is handed over only as
+        that text holds it. None leaves the turn's text as typed the one read."""
         glass.emit("decision", "follow_up_resolved", detail={
             "user_msg": user_input, "resolved": resolved, "origin": origin})
         self._trail_note("follow_up", "resolved", origin=origin,
                          resolved=resolved)
-        result = self._route_single(resolved, trail_scope="follow_up",
-                                    decide_only=decide_only)
+        local = self._typed_storage()
+        outer = getattr(local, "reentry", None)
+        local.reentry = typed
+        try:
+            result = self._route_single(resolved, trail_scope="follow_up",
+                                        decide_only=decide_only)
+        finally:
+            local.reentry = outer
         if not result.handled or result.source == "llm_freeform":
             self._trail_note("follow_up", "rejected", origin=origin,
                              resolved=resolved, route=result.source)
@@ -11708,7 +12004,12 @@ class ConversationRouter(RouterInterface):
         """A tier-honest offer for a staged file/dir action (write_file/mkdir are
         both CONFIRM-gated), phrased as a create/save rather than a 'run'. NOTHING
         is narrated as already done — the action lands only on a bare 'yes' through
-        the confirm gate."""
+        the confirm gate. The label names the act's object (the path), so it is
+        shown through the display sanitizer (consent_dialog_sanitize
+        .sanitize_for_display): a character that reorders, hides or does not
+        print is shown as its 〈U+XXXX〉 badge; the staged act is untouched."""
+        from intergen.consent_dialog_sanitize import sanitize_for_display
+        label = sanitize_for_display(label) if label else label
         lead = label[0].lower() + label[1:] if label else "do that"
         return (f"I can {lead} for you. Say yes and I'll go ahead — you'll get the "
                 f"usual confirmation first.")
@@ -11729,15 +12030,65 @@ class ConversationRouter(RouterInterface):
         spec = detect_file_lifecycle_intent(user_input, prior_draft=prior_draft)
         if spec is None:
             return None
+        # AN OFFER'S OPERAND IS THE WORD AS TYPED (2026-11-16). A name Layer 0
+        # made of another typed word was staged as Layer 0 made it ("make a
+        # directory named memroy" offered mkdir -p ~/memory). An offer that
+        # names such a word is read again from the text as typed; when that
+        # reading makes no offer of the same tool, nothing is staged and the
+        # person is told what was read and what was typed.
+        changed = self._words_layer0_changed(user_input)
+        shown = set(re.split(r"[\s/'\"]+", str(spec.get("display", "")).lower()))
+        named = changed.keys() & shown
+        if named:
+            typed = self._text_as_typed(user_input)
+            again = (detect_file_lifecycle_intent(typed, prior_draft=prior_draft)
+                     if typed is not None else None)
+            if again is None or again.get("tool") != spec.get("tool"):
+                word = sorted(named)[0]
+                line = (f"I read the name as `{word}`, and that is not what you "
+                        f"typed (`{changed[word]}`). Ask for it again exactly as "
+                        f"you want it. Nothing was staged.")
+                glass.emit("decision", "file_lifecycle_refusal", detail={
+                    "display": spec.get("display"), "reason": "not_as_typed"})
+                result = RouteResult(text=line, source="file_lifecycle_refusal",
+                                     handled=True,
+                                     answer_linkage=AnswerLinkage(
+                                         kind="code",
+                                         renderer="file_create_refusal"))
+                self._append_history(user_input, line)
+                self._record(result, t0, "file_lifecycle_refusal")
+                return result
+            spec = again
         if self._action_place("write_file", user_input) is not None:
             return self._another_place_read(user_input, "write_file", "file_lifecycle")
         if spec.get("refusal"):
             # A create at a path that cannot be the new file is told in the
             # code's own words and nothing is staged, so no yes can empty what
             # is already there.
-            line = spec["refusal"]
+            # The path the person typed is in the line: shown through the
+            # display sanitizer, as every consent surface shows an act's object.
+            from intergen.consent_dialog_sanitize import sanitize_for_display
+            line = sanitize_for_display(spec["refusal"])
             glass.emit("decision", "file_lifecycle_refusal", detail={
                 "display": spec["display"], "reason": spec.get("reason")})
+            result = RouteResult(text=line, source="file_lifecycle_refusal",
+                                 handled=True,
+                                 answer_linkage=AnswerLinkage(
+                                     kind="code",
+                                     renderer="file_create_refusal"))
+            self._append_history(user_input, line)
+            self._record(result, t0, "file_lifecycle_refusal")
+            return result
+        refused = self._staged_offer_refused(spec["display"], spec["tool"],
+                                             spec["args"])
+        if refused is not None:
+            # A create the registry refuses before any card is told in its
+            # words and nothing is staged, so no yes is asked for a call the
+            # registry will refuse.
+            from intergen.consent_dialog_sanitize import sanitize_for_display
+            line = sanitize_for_display(f"{refused} Nothing was staged.")
+            glass.emit("decision", "file_lifecycle_refusal", detail={
+                "display": spec["display"], "reason": "refused_before_review"})
             result = RouteResult(text=line, source="file_lifecycle_refusal",
                                  handled=True,
                                  answer_linkage=AnswerLinkage(
@@ -11774,7 +12125,10 @@ class ConversationRouter(RouterInterface):
         produced (an empty completion or an honesty fallback — never stage a bogus
         save), the text is one the turn's `fallbacks` name (the model client's own
         text or a screen's: code wrote it, so it is no artifact of the person's),
-        or the resolver can't resolve a save. getattr-guarded."""
+        or the resolver can't resolve a save. getattr-guarded. A save the
+        registry refuses before any card (_staged_offer_refused) stages
+        nothing: its words, with Nothing was staged, are returned in place of
+        the offer line."""
         if not _GENERATE_AND_SAVE_RE.search(user_input or ""):
             return None
         if fallbacks:
@@ -11791,6 +12145,16 @@ class ConversationRouter(RouterInterface):
         spec = detect_file_lifecycle_intent(user_input, prior_draft=generated_text)
         if spec is None or spec.get("tool") != "write_file":
             return None
+        refused = self._staged_offer_refused(spec["display"], spec["tool"],
+                                             spec["args"])
+        if refused is not None:
+            # A save the registry refuses before any card is told in its
+            # words in place of the offer, and nothing is staged.
+            from intergen.consent_dialog_sanitize import sanitize_for_display
+            glass.emit("decision", "file_lifecycle_refusal", detail={
+                "display": spec["display"], "reason": "refused_before_review",
+                "post_generation": True})
+            return sanitize_for_display(f"{refused} Nothing was staged.")
         self._stage_single_offer(action=(
             spec["display"], spec["tool"], user_input, spec["args"]))
         glass.emit("decision", "file_lifecycle_offer", detail={
@@ -11806,6 +12170,38 @@ class ConversationRouter(RouterInterface):
         if args and tool and tool != "run_command":
             return self._run_staged_action(command, tool, args)
         return self._run_staged_command(command)
+
+    @staticmethod
+    def _staged_offer_call(command: str, tool: "str | None",
+                           args: "dict | None") -> "tuple[ToolCall, str]":
+        """(the call, the line it is shown as) that accepting a staged offer
+        dispatches. _run_staged_action dispatches this call, and every site
+        that stages an offer asks the registry's refusals before any card of
+        this same call first (_staged_offer_refused), so the call an offer is
+        asked about is the call its yes dispatches."""
+        if tool == "write_file" and args:
+            return (ToolCall(name="write_file", arguments=dict(args),
+                             source_of_request=Provenance.USER_DIRECT),
+                    args.get("path", command))
+        if tool in ("manage_packages", "manage_services") and args:
+            # The structured action the offer staged, through the tool's own
+            # path: the package manager's privileged dispatcher asks for the
+            # authorization; a shell line with sudo never reaches it. A pkm
+            # offer showed this call's builder's command line (_offer_act).
+            return (ToolCall(name=tool, arguments=dict(args),
+                             source_of_request=Provenance.USER_DIRECT),
+                    command)
+        if tool == "web_search" and args:
+            # A search the user asked for and then accepted. It goes out through
+            # the same gate as every other dispatch; the query is the question
+            # they asked, carried verbatim rather than re-derived from the word
+            # "yes".
+            return (ToolCall(name="web_search", arguments=dict(args),
+                             source_of_request=Provenance.USER_DIRECT),
+                    str(args.get("query", command)))
+        return (ToolCall(name="run_command", arguments={"command": command},
+                         source_of_request=Provenance.USER_DIRECT),
+                command)
 
     def _run_staged_command(self, command: str) -> RouteResult:
         """Back-compat wrapper — a staged run_command shell line (see
@@ -11858,32 +12254,8 @@ class ConversationRouter(RouterInterface):
                 source="explain_offer_run", handled=True,
                 answer_linkage=AnswerLinkage(
                     kind="code", renderer="honest_fallback"))
-        if tool == "write_file" and args:
-            call = ToolCall(name="write_file", arguments=dict(args),
-                            source_of_request=Provenance.USER_DIRECT)
-            display = args.get("path", command)
-        elif tool in ("manage_packages", "manage_services") and args:
-            # The structured action the offer staged, through the tool's own
-            # path: the package manager's privileged dispatcher asks for the
-            # authorization; a shell line with sudo never reaches it. A pkm
-            # offer showed this call's builder's command line (_offer_act).
-            call = ToolCall(name=tool, arguments=dict(args),
-                            source_of_request=Provenance.USER_DIRECT)
-            display = command
-        elif tool == "web_search" and args:
-            # A search the user asked for and then accepted. It goes out through
-            # the same gate as every other dispatch; the query is the question
-            # they asked, carried verbatim rather than re-derived from the word
-            # "yes".
-            call = ToolCall(name="web_search", arguments=dict(args),
-                            source_of_request=Provenance.USER_DIRECT)
-            display = str(args.get("query", command))
-        else:
-            tool = "run_command"
-            call = ToolCall(name="run_command",
-                            arguments={"command": command},
-                            source_of_request=Provenance.USER_DIRECT)
-            display = command
+        call, display = self._staged_offer_call(command, tool, args)
+        tool = call.name
         # A call id, stamped as the fast path stamps one (_execute_tool_call):
         # the answer's linkage takes it from the result, so the accepted
         # offer's answer is joined to this call and not to the tool's name.
@@ -12358,9 +12730,45 @@ class ConversationRouter(RouterInterface):
         strong = not (prior and not orientation)
         parts = (_request_fit_parts(normalized) if prior and not orientation else None)
         operations = parts[1] if parts is not None else []
+        # A package question ("how do I delete chrome?", "how do I reinstall
+        # steam?") is read by the teach parser's own spelling: a package verb
+        # and the name that closes its object. The index is not asked here,
+        # so acceptance does no I/O and a name the corpus knows but the index
+        # does not ("vlc") is still read. A page answers it only if it names
+        # that package or its answer teaches pkm's action of the verb's class;
+        # a page of another subject that shares the operation's word (remove
+        # on the coreutils page, reinstall on the installer's) does not.
+        package = (_package_action_teach(normalized, lambda _name: True)
+                   if prior and not orientation else None)
+        action = package[0].split()[1] if package is not None else ""
+        if package is not None:
+            # Its verb is its operation, whatever the opening around it: the
+            # request-fit reader read "to" as the operation of "show me how to
+            # reinstall steam", a word every page has. A purpose the reader
+            # found beside it (without prompts) is kept.
+            operations = [{"install": _REQUEST_FIT_OPERATION_WORDS["install"],
+                           "remove": _REQUEST_FIT_OPERATION_WORDS["remove"],
+                           "upgrade": _REQUEST_FIT_OPERATION_WORDS["update"]}.get(
+                               action, (action,))] + [
+                group for group in operations
+                if group == _REQUEST_FIT_OPERATION_WORDS["interaction"]]
 
         def covers_operation(candidate):
             words = _request_fit_words(candidate.answer + " " + " ".join(candidate.triggers))
+            if package is not None:
+                taught = set(re.findall(
+                    r"\bpkm\s+(?:--?\w[\w-]*\s+)*(install|remove|uninstall|update|upgrade|reinstall)\b",
+                    candidate.answer))
+                same = {"remove": {"remove", "uninstall"},
+                        "upgrade": {"update", "upgrade"}}.get(action, {action})
+                if not (_request_fit_words(package[1]) <= words or taught & same):
+                    return False
+                # A page with an action of its own answers only a verb of that
+                # action's class: steam's install page, which stages pkm
+                # install steam, answered "show me how to reinstall steam".
+                if (candidate.action is not None
+                        and _package_act_class(candidate.action) != action):
+                    return False
             for names in operations:
                 # A lone procedure verb may be an ordinary alias of an
                 # existing operation group (use/run, configure/change).
@@ -12420,8 +12828,24 @@ class ConversationRouter(RouterInterface):
             # path where the 2B dispatches an empty manage_packages(install).
             if prior and not orientation:
                 teach = _package_action_teach(normalized, self._package_in_index)
+                # An offer's operand is the word as typed: a package name Layer
+                # 0 made of another typed word is read again from the text as
+                # typed, and taught only if that reading names a package.
+                if (teach is not None
+                        and teach[1] in self._words_layer0_changed(normalized)):
+                    typed = self._text_as_typed(normalized)
+                    teach = (_package_action_teach(typed, self._package_in_index)
+                             if typed is not None else None)
                 line = (self._taught_package_line(teach[0])
                         if teach is not None else "")
+                # pkm reinstalls a package itself (pkm reinstall fetches and
+                # verifies the replacement before it removes the installed
+                # copy), and the package tool has no reinstall act: pkm's own
+                # line is taught as root runs it, and nothing is staged.
+                reinstall = teach is not None and teach[0].split()[1] == "reinstall"
+                if reinstall:
+                    from intergen.tools.manage_packages import PKM_VENDOR_PATH
+                    line = f"sudo {PKM_VENDOR_PATH} reinstall {teach[1]}"
                 if line:
                     return prior, records, notes, ("taught", *teach, line)
             return prior, records, notes, None
@@ -12442,7 +12866,11 @@ class ConversationRouter(RouterInterface):
             # declined this conversation — substitute the honest handoff
             # instead of re-arming it (loop-killer).
             answer = f"To {human_verb} {app}, run `{line}`."
-            if offer_action:
+            # pkm's own reinstall line is taught (_explain_reading): nothing is
+            # staged for it.
+            if command.split()[1] == "reinstall":
+                self._stage_single_offer()
+            elif offer_action:
                 offer = self._stage_action_offer_or_handoff(
                     command, "run_command", user_input)
                 if offer:
@@ -12815,6 +13243,15 @@ class ConversationRouter(RouterInterface):
                 r"|\b(?:in|using|with)\s+(?:python|javascript)\b",
                 user_input, re.IGNORECASE | re.DOTALL):
             return None
+        # A package question's machine ("how do I update vlc on this
+        # computer?") is where the package goes, this one, and not a system
+        # subject: the question is read without it, as it is asked without it,
+        # so it reaches the model rather than a reply that nothing documents it.
+        subject = user_input
+        reading = _package_action_reading(user_input, lambda _name: True)
+        if reading is not None and reading[3].group("machine"):
+            subject = (user_input[:reading[3].start("machine")]
+                       + user_input[reading[3].end("machine"):])
         # Require a system subject. Shared words such as service, package,
         # kernel and installation do not establish one on their own.
         if not re.search(
@@ -12825,7 +13262,7 @@ class ConversationRouter(RouterInterface):
                 r"\b(?:system|linux)\s+(?:packages?|services?|kernel|"
                 r"installation|backups?)\b|"
                 r"\bgnome\s+(?:desktop|extensions?|settings|workspaces?)\b",
-                user_input, re.IGNORECASE):
+                subject, re.IGNORECASE):
             return None
         from intergen.wiki_citations import WIKI_URL_BASE
         return (
@@ -13002,6 +13439,9 @@ class ConversationRouter(RouterInterface):
         # read by it where the dispatch is made (_execute_tool_for_intent).
         barrier_read = match is not None
         plain = self._status_ask_plain_form(user_input)
+        # Noted for the typed re-read (_typed_arguments): the plain form is cut
+        # from the typed text with the same words set aside.
+        self._typed_storage().plain_form = plain
         read = user_input if plain is None else plain
         if plain is not None:
             glass.emit("decision", "urgency_and_tone_set_aside", detail={
@@ -13522,8 +13962,13 @@ class ConversationRouter(RouterInterface):
                                                       user_input)
         return text.rstrip() + "\n\n" + cited if cited else text
 
-    def _try_llm_tools(self, user_input: str) -> RouteResult:
+    def _try_llm_tools(self, user_input: str, *,
+                       question: "str | None" = None) -> RouteResult:
         """P3: LLM decides which tool to call.
+
+        ``user_input`` is the text as Layer 0 made it, which serves matching and
+        grounding; the model is handed ``question``, the turn as typed, else
+        the run of the turn's text as typed that is ``user_input``'s words.
 
         DISPATCH LOCKDOWN GATE (the 2B): when dispatch is locked, the model is
         NEVER allowed to decide a tool/args. Return handled=False at the very
@@ -13581,7 +14026,17 @@ class ConversationRouter(RouterInterface):
                                        to="the route's own assembly"))
         glass.path_note("prompts", grounding=grounding,
                         grounding_from=grounding_kind)
-        messages = self._build_messages(user_input, grounding=grounding)
+        # THE QUESTION IS THE TEXT AS TYPED (2026-11-16). Layer 0 corrects
+        # words and collapses blanks in user_input; handed to the model as its
+        # question, a command or an operand the model proposed from it reached
+        # its tool as Layer 0 made it ('what is the output of printf "a   b"'
+        # ran printf "a b"). The model is handed the turn as typed (question),
+        # else the typed run of a clause (_text_as_typed). A text the turn does
+        # not hold as typed is handed as it stands, and the model's call is
+        # checked against the text as typed (_model_call_not_as_typed).
+        asked = question if question is not None else self._text_as_typed(user_input)
+        messages = self._build_messages(
+            asked if asked is not None else user_input, grounding=grounding)
         tool_schema_objs = self._tools.get_tool_schemas()
         if not tool_schema_objs:
             return RouteResult(handled=False)
@@ -13615,7 +14070,8 @@ class ConversationRouter(RouterInterface):
                         break
                     chunk = grounded
                     tool_calls.append(chunk)
-                    result = self._execute_the_models_call(chunk)
+                    result = self._execute_the_models_call(
+                        chunk, checked=asked is None)
                     tool_results.append(result)
                     # A call that ran nothing ends the dispatch, as it ends the web
                     # panel's: the reply below is that call's refusal, so a later
@@ -13630,14 +14086,8 @@ class ConversationRouter(RouterInterface):
         stream_flags = list(getattr(self._llm, "_last_semantic_flags", None) or [])
 
         if package_ask:
-            self._append_history(user_input, package_ask)
-            return RouteResult(
-                text=package_ask, source="llm_tools", handled=True,
-                tool_calls=tool_calls, tool_results=tool_results,
-                used_llm=True,
-                # Code-owned words; nothing was dispatched for the call.
-                answer_linkage=AnswerLinkage(
-                    kind="code", renderer="package_call_ask"))
+            return self._package_call_ask(user_input, package_ask,
+                                          tool_calls, tool_results)
 
         if tool_results:
             return self._answer_from_the_dispatch(
@@ -13737,8 +14187,17 @@ class ConversationRouter(RouterInterface):
                         screen_messages, source="llm_tools",
                         fallbacks=fallbacks)
             except RegenerationCalledATool as handed:
-                tool_calls.append(handed.call)
-                tool_results.append(self._execute_the_models_call(handed.call))
+                # The handed call is grounded as the stream's own calls are
+                # (ground_package_call): a package call that names no package
+                # takes the one the person named, or the turn asks the one
+                # question that names what is missing and runs nothing.
+                grounded = self.ground_package_call(handed.call, user_input)
+                if isinstance(grounded, str):
+                    return self._package_call_ask(user_input, grounded,
+                                                  tool_calls, tool_results)
+                tool_calls.append(grounded)
+                tool_results.append(self._execute_the_models_call(
+                    grounded, checked=asked is None))
                 # The text before the call is the draft a screen held, so it
                 # is never served in place of the result.
                 return self._answer_from_the_dispatch(
@@ -13777,8 +14236,31 @@ class ConversationRouter(RouterInterface):
 
         return RouteResult(handled=False)
 
-    def _execute_the_models_call(self, call: ToolCall) -> ToolResult:
+    def _package_call_ask(self, user_input: str, ask: str,
+                          tool_calls: list, tool_results: list) -> RouteResult:
+        """The turn's answer when a model's package call named no package and
+        the person named none either (ground_package_call's one question):
+        the question, in code-owned words, with nothing dispatched for the
+        call. Every bus path that grounds a model's call answers with this."""
+        self._append_history(user_input, ask)
+        return RouteResult(
+            text=ask, source="llm_tools", handled=True,
+            tool_calls=tool_calls, tool_results=tool_results,
+            used_llm=True,
+            # Code-owned words; nothing was dispatched for the call.
+            answer_linkage=AnswerLinkage(
+                kind="code", renderer="package_call_ask"))
+
+    def _execute_the_models_call(self, call: ToolCall, *,
+                                 checked: bool = False) -> ToolResult:
         """Dispatch a call the model made on the tool route and record it.
+
+        ``checked``: the model was handed a text that is not the turn's as
+        typed, so the call is first held to the text as typed
+        (_model_call_not_as_typed); a call it refuses is not made, and the
+        record is left alone: it keeps what a tool that ran returned, and the
+        refusal ran nothing (the hand-over's check returns its own the same
+        way).
 
         D-008 dispatch — the LLM-emitted ToolCall carries source_of_request
         per RFC §5.3 (enforced at ToolCall construction). The registry routes
@@ -13786,6 +14268,9 @@ class ConversationRouter(RouterInterface):
         and per-conversation trust state. The model built this call, and a
         search in it runs only on the person's word for one. The stream's
         calls and a screen's regeneration's call meet this one gate."""
+        refused = self._model_call_not_as_typed(call, checked=checked)
+        if refused is not None:
+            return refused
         result = self._tools.execute(
             call,
             ingress_tracker=self._conv.ingress_tracker,
@@ -13796,6 +14281,67 @@ class ConversationRouter(RouterInterface):
         )
         self._conv.record_execution(result, call)
         return result
+
+    def _model_call_not_as_typed(self, call: ToolCall, *, checked: bool = True
+                                 ) -> "ToolResult | None":
+        """THE CHECK ON A CALL THE MODEL MADE FROM A TEXT NOT TYPED: a string
+        the call carries that the turn's text as typed holds only as another
+        reading (Layer 0 corrected a word of it or collapsed its blanks) is not
+        handed to the tool. None to dispatch the call; else the call not made,
+        its refusal in words that say what was read and what was typed. A
+        string no run of the typed words reads is the model's own, and the
+        registry decides it as before. ``checked`` false (the model was handed
+        the turn as typed): only the question every run of the model's meets
+        is asked, whether a "?" after the last word of a typed command can be
+        that word's own (_model_call_mark_ambiguous)."""
+        return self._model_call_held_to(call, self._turn_typed_text,
+                                        checked=checked)
+
+    def model_call_refused(self, call: ToolCall, typed: "str | None"
+                           ) -> "ToolResult | None":
+        """THE SAME GATE FOR A CALL THE MODEL MADE ON THE PANEL: the panel's
+        stream, and a screen's regeneration it hands back to that stream,
+        dispatch a call the model made after route() has returned, so they ask
+        this router's gate with the text they handed the model, which is the
+        turn's text as typed (the route's effective input is the text as typed,
+        _text_as_typed). As on the model stage for a turn handed as typed
+        (``checked`` false), the question every run of the model's meets is
+        asked: whether a "?" after the last word of a typed command can be that
+        word's own (_model_call_mark_ambiguous). None to dispatch the call;
+        else the call not made, its refusal in the gate's words, which the
+        panel tells as it tells every call that ran nothing
+        (tool_registry.gate_refusal_message): the bus and the panel refuse the
+        same call in the same words."""
+        return self._model_call_held_to(call, typed, checked=False)
+
+    def _model_call_held_to(self, call: ToolCall, typed: "str | None", *,
+                            checked: bool) -> "ToolResult | None":
+        """The gate of _model_call_not_as_typed, asked with ``typed``, the
+        turn's text as typed, by the model stage of this router and by the
+        panel (model_call_refused)."""
+        from intergen.semantic import typed_command_spans
+        arguments = call.arguments if isinstance(call.arguments, dict) else {}
+        for key, value in (arguments.items() if typed is not None and checked else ()):
+            if not isinstance(value, str) or not value.strip():
+                continue
+            spans = typed_command_spans(value, typed)
+            if not spans or value in spans:
+                continue
+            why = (f"that is not what you typed (`{next(iter(spans))}`)"
+                   if len(spans) == 1 else "your message has it typed more than one way")
+            words = (f"I read the {key} as `{value}`, and {why}. Ask for it "
+                     f"again exactly as you want it")
+            self._trail_note("dispatch", "rejected", tool=call.name,
+                             reason="not_as_typed")
+            glass.emit("decision", "dispatch_declined", detail={
+                "tool": call.name, "reason": "not_as_typed", "path": "llm_tools",
+                "key": key, "read": value, "typed": sorted(spans)})
+            return ToolResult(
+                call_id=call.call_id, name=call.name,
+                content="This was not done: " + words + ".",
+                success=False, executed=False, outcome="not_as_typed",
+                refusal=words)
+        return self._model_call_mark_ambiguous(call, typed)
 
     def _answer_from_the_dispatch(self, user_input: str,
                                   messages: "list[Message]",
@@ -13841,7 +14387,11 @@ class ConversationRouter(RouterInterface):
             if is_search_hold(_tr):
                 get_tracer().current_span().set_attribute(
                     "search_held_offered", True)
-                response_text = self._offer_a_held_search(user_input)
+                # The question staged is the one the model was asked (the turn
+                # as typed, _try_llm_tools), not Layer 0's text.
+                response_text = self._offer_a_held_search(next(
+                    (m.content for m in reversed(messages)
+                     if m.role == MessageRole.USER), user_input))
                 self._append_history(user_input, response_text)
                 return RouteResult(
                     text=response_text,
@@ -14943,11 +15493,17 @@ class ConversationRouter(RouterInterface):
         checks = (
             ("instruction_echo_screen", lambda: screen_instruction_echo(
                 text, instructions, notes)[0] == "clean"),
+            # Each screen is called with every input its delivery call reads:
+            # the record of what ran and the person's turn back a claim here
+            # as they back it in the draft (_screen_and_correct_claim,
+            # _screen_and_correct_local_state).
             ("claim_screen", lambda: screen_execution_claim(
                 text, dispatched=dispatched,
-                executed_outputs=self._conv.executed_outputs)[0] == "clean"),
+                executed_outputs=self._conv.executed_outputs,
+                person_turn=question_text(messages))[0] == "clean"),
             ("state_claim_screen", lambda: screen_local_state_claim(
-                text, dispatched=dispatched, context=context)[0] == "clean"),
+                text, dispatched=dispatched, context=context,
+                executed_outputs=self._conv.executed_outputs)[0] == "clean"),
             ("model_offer_screen", lambda: screen_model_text_offer(
                 text, dispatched=dispatched,
                 code_offer_staged=self._code_offer_staged())[0] == "clean"),
@@ -15990,6 +16546,478 @@ class ConversationRouter(RouterInterface):
 
     # ── Tool execution helpers ──
 
+    # A TYPED COMMAND IS HANDED OVER AS TYPED (2026-11-16). Layer 0
+    # (SemanticMatcher._normalize_input) corrects words and collapses whitespace
+    # in the text every stage reads, protecting a quoted span only after a run
+    # introducer, so "what does echo "x   y" print" reached the builder as
+    # echo "x y" and "run cat memroy" as cat memory. The normalized text serves
+    # matching; the command is cut from the turn's text as typed: a typed reader
+    # of the builder aligns its own clause to that text word for word and reads
+    # the typed clause again (_typed_command), and the hand-over does not run a
+    # typed read that is not the one reading of the text as typed, telling the
+    # person what was read (_not_as_typed). The one read the turn's text does
+    # not hold and that is handed over is a re-entry's: the follow-up reader's
+    # "run <the command shown>" (_command_as_request), handed over as shown.
+
+    @property
+    def _turn_typed_text(self) -> "str | None":
+        """THIS turn's text as typed, before Layer 0: written once in the
+        ladder's opening beside _turn_forbids_tools, with its lifetime (per
+        thread, rewritten by every turn before any stage reads it), and read
+        only by the typed readers' cut (_typed_command), the hand-over's
+        check (_not_as_typed) and the model route (the question the llm_tools
+        entry's act hands the model, _text_as_typed and
+        _model_call_not_as_typed). None on a thread that has routed no turn."""
+        local = getattr(self, "_turn_typed", None)
+        return getattr(local, "text", None) if local is not None else None
+
+    @_turn_typed_text.setter
+    def _turn_typed_text(self, text) -> None:
+        local = self._typed_storage()
+        local.text = text if isinstance(text, str) else None
+        local.read = None
+        local.moved = None
+        local.ambiguous = None
+
+    def _typed_storage(self):
+        local = getattr(self, "_turn_typed", None)
+        if local is None:
+            local = self._turn_typed = threading.local()
+        return local
+
+    def _text_as_typed(self, text: str) -> "str | None":
+        """``text``, a text this turn routes as Layer 0 made it (a compound
+        clause, a reply's tail), as the person typed it: the one run of the
+        turn's text as typed that is ``text``'s words
+        (semantic.typed_command_spans). None when the turn holds no such run or
+        holds it two ways (a clause the decomposer composed, an earlier turn's
+        text), and on a thread that has routed no turn."""
+        from intergen.semantic import typed_command_spans
+        typed = self._turn_typed_text
+        spans = (typed_command_spans(text, typed)
+                 if typed is not None and text else frozenset())
+        return next(iter(spans)) if len(spans) == 1 else None
+
+    def _words_layer0_changed(self, text: str) -> "dict[str, str]":
+        """The words of ``text`` (as Layer 0 made it) that the person typed
+        otherwise, each read without the marks a word is read without and in
+        lower case, to the word as typed: Layer 0's corrections in the text.
+        Empty when the turn holds ``text`` as typed, and when it holds no one
+        typed run of it (_text_as_typed)."""
+        typed = self._text_as_typed(text)
+        if typed is None:
+            return {}
+        return {made.rstrip("?!.,;:").lower(): was.rstrip("?!.,;:")
+                for made, was in zip(text.split(), typed.split()) if made != was}
+
+    def _typed_command(self, command: str, clause: str,
+                       reader: "Callable[[str], str | None]") -> str:
+        """THE COMMAND AS TYPED: ``command``, which a typed reader of the
+        builder read from ``clause`` (the builder's normalized text), cut
+        instead from the turn's text as typed. Every run of the typed words
+        that is the clause's words (semantic.typed_command_spans) is read by
+        ``reader``, the same reader; the one reading is the command handed on.
+        A typed clause the reader cannot read as it stands (an output request's
+        frame reads one line, and Layer 0 had made a quoted newline a space) is
+        read by the command's own words within it. What was read and the
+        readings are noted for the hand-over's check.
+
+        WHERE THE COMMAND ENDS IS READ OVER THE TEXT AS TYPED TOO. The clause
+        was cut, and the command's extent read, over Layer 0's text, and an
+        edit of Layer 0's can move that end: an apostrophe it inserts ("dont"
+        read as "don't") opens a quote the readers read through the next
+        request ("run touch im and then list the files" ran touch with the
+        request as its operands), a newline it collapses no longer ends the
+        command's line, and a word it corrects ("whats" read as "what's") can
+        make a boundary the person did not type. So the same cut is made
+        over both texts (_typed_end_moved), and where the command it reads
+        differs, the end moved, and that command is never handed over: it is
+        noted for the hand-over's check, which refuses it and says where the
+        typed command ends."""
+        from intergen.semantic import typed_command_spans, typed_final_mark_readings
+        typed = self._turn_typed_text
+        readings = set()
+        moved = None
+        for span in (typed_command_spans(clause, typed) if typed is not None else ()):
+            read = reader(span)
+            readings.update({read} if read else typed_command_spans(command, span))
+            if read and moved is None:
+                moved = self._typed_end_moved(typed, span, clause, reader)
+        readings = frozenset(readings)
+        local = self._typed_storage()
+        local.read = (readings, command, clause, typed is not None)
+        local.moved = moved
+        local.ambiguous = None
+        if moved is not None:
+            return command
+        if len(readings) != 1:
+            return command
+        # A "?" typed right after a last word that holds a pattern character
+        # can be the word's own as well as the question's: the one reading
+        # is noted with the other, and the hand-over's check runs neither.
+        handed = next(iter(readings))
+        local.ambiguous = typed_final_mark_readings(typed, handed)
+        return handed
+
+    def _typed_end_moved(self, typed: str, span: str, clause: str,
+                         reader: "Callable[[str], str | None]") -> "str | None":
+        """The command as typed when Layer 0 moved where it ends, else None.
+
+        The same cut is made over both texts: the splitter's first request,
+        read by the same reader, over the turn as typed from where ``span``
+        begins and over Layer 0's text of the turn from where ``clause``
+        begins. Only an edit of Layer 0's makes the two differ, so a cut the
+        builder did not make (an output request's frame is read whole, and
+        the splitter cuts inside its quote: "summarize the output of echo
+        'x and then y'") moves nothing. The splitter cuts first because it
+        cuts where the run grammar does not (its last resort, a "then"
+        alone). Neither cut is the turn's decision, so neither is recorded.
+
+        The courtesy that closes the request is no request: where Layer 0's
+        command runs on over it alone ("please run echo x whats y for me",
+        its apostrophe opening a quote through "for me"), nothing is lost
+        and the command as typed stands. Any other word Layer 0's command
+        holds past the typed one, and any typed word past Layer 0's, moved
+        its end.
+
+        The words are compared as the typed cut reads them
+        (typed_command_read_as): the typed cut is read from the rest of the
+        turn, so a closing mark beside the command ("can you run ls  -la?")
+        is still on its last word there, where Layer 0's text has none. It
+        is not the command's, the typed cut left it out, and it moves no
+        end."""
+        from intergen.semantic import layer0_words, typed_command_read_as
+        tier = getattr(self, "_hardware_tier", HardwareTierLevel.TIER_2)
+
+        def first(text: str) -> "str | None":
+            split = analyze_query(text, tier, record=False)
+            return reader(split.sub_queries[0] if split.needs_decomposition else text)
+
+        as_typed = first(typed[typed.find(span):])
+        if as_typed is None:
+            return None
+        normalized = SemanticMatcher._normalize_input(typed)
+        at = normalized.find(clause)
+        as_read = first(normalized[at:] if at >= 0 else clause)
+        read_words = re.findall(r"\S+", as_read or "")
+        count = len(re.findall(r"\S+", as_typed))
+        tail = layer0_words(" ".join(read_words[count:]))
+        if typed_command_read_as(as_typed, " ".join(read_words[:count])) and (
+                not tail or _COURTESY_TAIL_RE.fullmatch(" " + " ".join(tail))):
+            return None
+        return as_typed
+
+    # A TYPED OPERAND IS HANDED OVER AS TYPED, ON EVERY TOOL (2026-11-16). The
+    # tools below take an operand the person typed, and their builders cut it
+    # from the builder's text, which Layer 0 has corrected: "read "/srv/a   b""
+    # was handed /srv/a b. The builder builds the call again from every run of
+    # the turn's typed words that is the clause's words
+    # (semantic.typed_command_spans); the one reading of the keys below is
+    # handed on, and the hand-over's check (_not_as_typed) makes no call that
+    # is not that reading, telling the person what was read. The normalized
+    # text keeps serving matching. run_command's typed readers cut its command
+    # themselves (_typed_command).
+    #
+    # tool -> (the keys that carry what the person typed, the keys of the act
+    # the typed reading decides with them, what the refusal calls each of the
+    # first)
+    _TYPED_OPERANDS: "dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]]" = {
+        "read_file": (("path",), (), ("path",)),
+        "analyze_file": (("path",), (), ("path",)),
+        "open_application": (("name",), (), ("application",)),
+        "write_file": (("path", "content"), (), ("path", "text to write")),
+        # The act is read with the package: "upgrade dont" read as an update
+        # of the whole system once Layer 0 had made the name don't.
+        "manage_packages": (("package", "query"), ("action",), ("package", "search")),
+        "manage_services": (("service",), ("action",), ("service",)),
+        "web_search": (("query",), (), ("search",)),
+    }
+    # A builder that asks the machine about the operand (the service manager,
+    # for the unit): only its own reading of the typed clause stands, never
+    # the operand's words alone, which would hand on a unit it never asked.
+    _TYPED_OPERANDS_ASKED = frozenset({"manage_services"})
+
+    def _typed_arguments(self, tool_name: str, arguments: "dict[str, Any]",
+                         clause: str,
+                         build: "Callable[[str], dict[str, Any] | None]"
+                         ) -> "dict[str, Any]":
+        """THE OPERAND AS TYPED: ``arguments``, which the tool's builder built
+        from ``clause`` (the builder's normalized text), built again by
+        ``build``, the same builder, from every run of the turn's text as typed
+        that is the clause's words. A typed clause the builder cannot read as
+        it stands, or reads as another operand than the one it read from the
+        clause (Layer 0 corrected a word it reads by, its verb among them, or
+        made a quoted newline a blank its grammar reads across), is read by
+        each operand's own words within it, the act as built. The one reading
+        is handed on; what was read and the readings are noted for the
+        hand-over's check, as _typed_command notes a command. A re-entry's
+        operands are read from the re-entry's own text as typed
+        (_act_on_resolved), which the turn's text does not hold."""
+        from itertools import product
+
+        from intergen.semantic import typed_command_spans
+        operands, acts, _ = self._TYPED_OPERANDS[tool_name]
+        keys = acts + operands
+        built = tuple(arguments.get(key) for key in keys)
+        reentry = getattr(self._typed_storage(), "reentry", None)
+        typed = self._turn_typed_text
+        if callable(reentry):
+            # This turn gave the name: the re-entry's text is made from the
+            # turn as typed; a turn the reader reads no name from keeps its own.
+            typed = (reentry(typed) or typed) if typed is not None else None
+        elif reentry is not None:
+            typed = reentry
+        gap = self._referent_gap
+        decline = getattr(self, "_last_dispatch_decline_reason", None)
+        readings = set()
+        def kept(reading, same) -> bool:
+            """Every operand read from the clause is read from the typed
+            clause too; with ``same``, word for word as Layer 0 reads it."""
+            return all(
+                not (isinstance(old, str) and old)
+                or (isinstance(new, str) and bool(new)
+                    and (not same
+                         or typed_command_spans(old, new) == frozenset({new})))
+                for key, old, new in zip(keys, built, reading) if key in operands)
+
+        spans = typed_command_spans(clause, typed) if typed is not None else frozenset()
+        if (not spans and typed is not None
+                and clause == getattr(self._typed_storage(), "plain_form", None)):
+            # The keyword stage read a status ask by its plain form, the closed
+            # list of urgency and tone words set aside ("is nginx even
+            # running?" read as "is nginx running?"): no run of the typed words
+            # is that form, so it is cut from the typed text with the same words
+            # set aside, every other word as the person typed it.
+            spans = typed_command_spans(
+                clause, SemanticMatcher.set_aside_urgency_and_tone(typed))
+        for span in spans:
+            again = build(span)
+            reading = None if again is None else tuple(again.get(key) for key in keys)
+            if reading is not None and kept(reading, same=True):
+                readings.add(reading)
+                continue
+            aligned = set() if tool_name in self._TYPED_OPERANDS_ASKED else set(product(*(
+                typed_command_spans(value, span)
+                if key in operands and isinstance(value, str) and value
+                else (value,) for key, value in zip(keys, built))))
+            if aligned:
+                readings.update(aligned)
+            elif reading is not None and kept(reading, same=False):
+                # Layer 0 changed the operand's own extent (a contraction it
+                # restored closed the quote, so the clause's operand stops
+                # short) and the clause's operand is not in the typed clause:
+                # the builder's reading of the typed clause is the one there is.
+                readings.add(reading)
+        # The typed reads are reads only: what the builder noted of its own
+        # read (a referent that named nothing, a unit the manager does not
+        # know) stays the normalized text's.
+        self._referent_gap = gap
+        self._last_dispatch_decline_reason = decline
+        readings = frozenset(readings)
+        self._typed_storage().read = {
+            "tool": tool_name, "readings": readings, "clause": clause,
+            "had_text": typed is not None}
+        if len(readings) != 1:
+            return arguments
+        handed = dict(arguments)
+        for key, value in zip(keys, next(iter(readings))):
+            if value is None:
+                handed.pop(key, None)
+            else:
+                handed[key] = value
+        return handed
+
+    def _typed_search(self, target: str, own: "str | None"
+                      ) -> "tuple[str, tuple[ToolCall, ToolResult] | None]":
+        """THE SEARCH AS TYPED, for the explicit lookup's hand-over
+        (_act_explicit_search_run): ``target``, the thing the sentence names as
+        _explicit_search_reading read it over Layer 0's text, cut from the
+        turn's text as typed, the one run of the typed words that is its words
+        (semantic.typed_command_spans), and checked as every typed operand is
+        (_operand_not_as_typed). A target a prior question supplies (the
+        sentence refers to it) is that question's, handed on as it was asked:
+        ``own`` is the sentence's own target, as the entry's reading read it and
+        its claim carried it here, and such a target is not it.
+        Returns the query to hand on, and the refused call when there is none."""
+        from intergen.semantic import typed_command_spans
+        if own != target:
+            return target, None
+        typed = self._turn_typed_text
+        readings = frozenset((span,) for span in (
+            typed_command_spans(target, typed) if typed is not None else ()))
+        mark = {"tool": "web_search", "readings": readings, "clause": target,
+                "had_text": typed is not None}
+        query = next(iter(readings))[0] if len(readings) == 1 else target
+        return query, self._operand_not_as_typed("web_search", {"query": query}, mark)
+
+    def _operand_not_as_typed(self, tool_name: str,
+                              arguments: "dict[str, Any]",
+                              mark: "dict[str, Any] | None"
+                              ) -> "tuple[ToolCall, ToolResult] | None":
+        """THE CHECK AT THE HAND-OVER for a tool that takes what the person
+        typed (_TYPED_OPERANDS): the call leaves only as the one reading of the
+        turn's text as typed (_typed_arguments). None to hand it over; else the
+        call not made, with its refusal in words that say what was read: no
+        text as typed to read it against, an operand that is not that reading,
+        a text that holds it two ways, an operand the text does not hold, or a
+        call this tool's builder did not read."""
+        operands, acts, nouns = self._TYPED_OPERANDS[tool_name]
+        keys = acts + operands
+        handed = tuple(arguments.get(key) for key in keys)
+        if (mark is not None and mark["tool"] == tool_name and mark["had_text"]
+                and mark["readings"] == frozenset({handed})):
+            return None
+        readings = mark["readings"] if mark is not None else frozenset()
+        one = next(iter(readings)) if len(readings) == 1 else None
+        # The operand the refusal names: the first one that is not the one
+        # reading, or the tool's first.
+        at = next((i for i, key in enumerate(keys) if key in operands
+                   and one is not None and handed[i] != one[i]),
+                  len(acts))
+        noun = nouns[operands.index(keys[at])]
+
+        def shown(values) -> str:
+            value = values[at]
+            return "" if value is None else str(value)
+
+        if mark is None or mark["tool"] != tool_name:
+            why = "I could not check it against what you typed"
+        elif not mark["had_text"]:
+            why = "there was no text as you typed it to check it against"
+        elif len(readings) > 1:
+            why = "your message has it typed more than one way"
+        elif one is not None:
+            why = f"that is not what you typed (`{shown(one)}`)"
+        else:
+            why = "I could not find it in what you typed"
+        words = (f"I read the {noun} as `{shown(handed)}`, and {why}. Ask for "
+                 f"it again exactly as you want it")
+        call = ToolCall(name=tool_name, arguments=dict(arguments),
+                        call_id=uuid.uuid4().hex[:16],
+                        source_of_request=Provenance.USER_DIRECT)
+        # Told as every call refused before it ran is told: in its own words
+        # (the stages' decline, _decline_answer, reads the result's refusal).
+        self._trail_note("dispatch", "rejected", tool=tool_name,
+                         reason="not_as_typed")
+        glass.emit("decision", "dispatch_declined", detail={
+            "tool": tool_name, "reason": "not_as_typed",
+            "path": "code_owned_intent", "operand": shown(handed),
+            "typed": sorted(shown(reading) for reading in
+                            (mark or {}).get("readings", ()))})
+        return call, ToolResult(
+            call_id=call.call_id, name=tool_name,
+            content="This was not done: " + words + ".",
+            success=False, executed=False, outcome="not_as_typed",
+            refusal=words)
+
+    @staticmethod
+    def _final_mark_why(command: str, ambiguous: "tuple[str, str]") -> str:
+        """Why a command whose last word a "?" may belong to is not run, the
+        other reading named (semantic.typed_final_mark_readings): the
+        hand-over's check and the model's route say it in these words."""
+        other = ambiguous[1] if command == ambiguous[0] else ambiguous[0]
+        return (f"the `?` right after its last word can be part of that word as "
+                f"well as end your question, so it can also be read as "
+                f"`{other}`. "
+                + _without_a_shell("neither reading's pattern is expanded")
+                + ". To say which, quote the last word, with the `?` inside the "
+                  "quotes or after them")
+
+    def _model_call_mark_ambiguous(self, call: ToolCall, typed: "str | None"
+                                   ) -> "ToolResult | None":
+        """THE SAME QUESTION ON THE MODEL'S ROUTE: a run the model made of a
+        command the turn's text as typed holds with a "?" right after a last
+        word that holds a pattern character (semantic.typed_final_mark_readings)
+        is not made, whichever reading the model chose, and the person is told
+        both in the hand-over's words (_final_mark_why). None for every other
+        call, which the registry decides as before. ``typed`` is the turn's
+        text as typed, which the model route's check reads
+        (_model_call_not_as_typed)."""
+        from intergen.semantic import typed_final_mark_readings
+        arguments = call.arguments if isinstance(call.arguments, dict) else {}
+        command = arguments.get("command")
+        if call.name != "run_command" or not isinstance(command, str):
+            return None
+        ambiguous = typed_final_mark_readings(typed, command)
+        if ambiguous is None:
+            return None
+        words = (f"I read the command as `{command}`, and "
+                 f"{self._final_mark_why(command, ambiguous)}. Ask for it again "
+                 f"exactly as you want it run")
+        self._trail_note("dispatch", "rejected", tool=call.name,
+                         reason="not_as_typed")
+        glass.emit("decision", "dispatch_declined", detail={
+            "tool": call.name, "reason": "not_as_typed", "path": "llm_tools",
+            "key": "command", "read": command, "typed": list(ambiguous)})
+        return ToolResult(
+            call_id=call.call_id, name=call.name,
+            content="This was not done: " + words + ".",
+            success=False, executed=False, outcome="not_as_typed",
+            refusal=words)
+
+    def _not_as_typed(self, tool_name: str, arguments: "dict[str, Any]"
+                      ) -> "tuple[ToolCall, ToolResult] | None":
+        """THE CHECK AT THE HAND-OVER: a command a typed reader read leaves for
+        the tool only as the one reading of the turn's text as typed. None to
+        hand it over; else the call not made, with its refusal in words that
+        say what was read: no text as typed to read it against, a command that
+        is not that reading, a text that holds it two ways, or a command the
+        text does not hold that is not a re-entry's shown command. A command
+        no typed reader read (the selector's, a fixed probe) is not its own."""
+        local = self._typed_storage()
+        mark, local.read = getattr(local, "read", None), None
+        moved, local.moved = getattr(local, "moved", None), None
+        ambiguous, local.ambiguous = getattr(local, "ambiguous", None), None
+        if tool_name in self._TYPED_OPERANDS:
+            return self._operand_not_as_typed(
+                tool_name, arguments, mark if isinstance(mark, dict) else None)
+        if not isinstance(mark, tuple) or tool_name != "run_command":
+            return None
+        readings, read, clause, had_text = mark
+        command = str(arguments.get("command") or "")
+        if had_text and readings == {command} and moved is None and ambiguous is None:
+            return None
+        history = list(getattr(self._conv, "history", None) or [])
+        shown = {_command_as_request(cmd) for msg in history
+                 for cmd in _commands_shown_in(getattr(msg, "content", "") or "")}
+        lapsed = getattr(self._conv, "last_lapsed_offer", None)
+        if lapsed:
+            shown.add(_command_as_request(lapsed[0]))
+        if (had_text and not readings and command == read and clause in shown
+                and moved is None):
+            return None
+        if not had_text:
+            why = "there was no text as you typed it to check it against"
+        elif moved is not None:
+            why = ("where it ends moved when I corrected the words you typed: "
+                   f"as you typed it, the command reads `{moved}`")
+        elif ambiguous is not None:
+            why = self._final_mark_why(command, ambiguous)
+        elif len(readings) > 1:
+            why = "your message has it typed more than one way"
+        elif readings:
+            why = f"that is not what you typed (`{next(iter(readings))}`)"
+        else:
+            why = "I could not find it in what you typed"
+        words = (f"I read the command as `{command}`, and {why}. Ask for it "
+                 f"again exactly as you want it run")
+        call = ToolCall(name=tool_name, arguments=dict(arguments),
+                        call_id=uuid.uuid4().hex[:16],
+                        source_of_request=Provenance.USER_DIRECT)
+        # Told as every call refused before it ran is told: in its own words
+        # (the stages' decline, _decline_answer, reads the result's refusal).
+        self._trail_note("dispatch", "rejected", tool=tool_name,
+                         reason="not_as_typed")
+        glass.emit("decision", "dispatch_declined", detail={
+            "tool": tool_name, "reason": "not_as_typed",
+            "path": "code_owned_intent", "command": command,
+            "typed": sorted(readings)})
+        return call, ToolResult(
+            call_id=call.call_id, name=tool_name,
+            content="This command was not run: " + words + ".",
+            success=False, executed=False, outcome="not_as_typed",
+            refusal=words)
+
     def _execute_tool_for_intent(
         self, tool_name: str, user_input: str, *, barrier_read: bool = False,
     ) -> tuple[ToolCall | None, ToolResult | None]:
@@ -16062,9 +17090,14 @@ class ConversationRouter(RouterInterface):
         if tool is None:
             return None, None
 
+        self._typed_storage().read = None
         arguments = self._extract_arguments(tool_name, user_input)
         if arguments is None:
             return None, None
+        # A typed command leaves only as typed (the note above _turn_typed_text).
+        refused = self._not_as_typed(tool_name, arguments)
+        if refused is not None:
+            return refused
         # P1/P2 keyword/semantic match paths are direct-user-intent
         # dispatches: the user typed a phrase that matched a tool's
         # keyword or semantic pattern, so source_of_request is
@@ -16217,6 +17250,52 @@ class ConversationRouter(RouterInterface):
             return None
         return self._build_arguments(tool_name, user_input)
 
+    @staticmethod
+    def _typed_run_read(text: str) -> "str | None":
+        """The command a request to run names in its own words ("run ls -la",
+        "execute ...", "shell ...", "$ ..."), or None: run_command's typed
+        reader, read over the builder's text and again over the typed clause
+        (_typed_command)."""
+        text = strip_command_frame(_without_courtesy(text))
+        # The command is what the verb is followed by, without the courtesy
+        # that closes the sentence: "run ls -la for me" handed ls "for" and
+        # "me" as two more arguments (measured 2026-10-29). A shell prompt's
+        # "$ " leads a command the same way.
+        raw_match = re.match(
+            r"^(?:run|execute|shell|\$)\s+(.+)", text, re.IGNORECASE | re.DOTALL
+        )
+        if raw_match:
+            # This reader owns every typed command's extent, including
+            # quoted operands whose words describe its own reading.
+            # The sentence's splitting decision stays independent.
+            # A label before it names the command after it: "please execute
+            # this: uname -r" handed over "this: uname -r", and the command
+            # starts where the typed command starts.
+            rest = command_before_purpose(
+                _RUN_COMMAND_LABEL_RE.sub("", raw_match.group(1), count=1))
+            # Only dispatch the remainder when it actually looks like a command.
+            # "run the disk check" / "run my backup" are natural-language
+            # DESCRIPTIONS — dispatching the literal text yields a nonsense
+            # command ("the disk check" -> unknown -> CONFIRM, then fails). When
+            # the first token is an English determiner there is no grounded
+            # command, so fall through to None -> a freeform clarify (ask what to
+            # run) rather than dispatch garbage under the lockdown.
+            first = rest.split(maxsplit=1)[0].lower() if rest else ""
+            if first and first not in _RUN_DESCRIPTION_LEADERS:
+                return rest
+        return None
+
+    @staticmethod
+    def _typed_kill_read(text: str) -> "str | None":
+        """"kill 4242" as typed: the kill pattern's own command, or None. It
+        ends where a command to run ends (command_before_purpose): at its
+        line's end, and before a request of its own ("kill 4242, what time is
+        it?" handed kill the question as process ids)."""
+        text = strip_command_frame(_without_courtesy(text))
+        if not re.match(r"^kill\s+\S", text, re.IGNORECASE):
+            return None
+        return command_before_purpose(text)
+
     def _build_arguments(self, tool_name: str,
                            user_input: str) -> dict[str, Any] | None:
         """Extract tool arguments from user input.
@@ -16229,7 +17308,21 @@ class ConversationRouter(RouterInterface):
         to nothing has a known, code-owned answer (ask which one), while other
         indeterminate cases do not. `_referent_gap` carries that distinction to
         the caller and is cleared here so it can never describe a previous call.
+
+        A tool that takes what the person typed (_TYPED_OPERANDS) has its
+        operand cut from the turn's text as typed (_typed_arguments).
         """
+        arguments = self._built_arguments(tool_name, user_input)
+        if arguments is not None and tool_name in self._TYPED_OPERANDS:
+            arguments = self._typed_arguments(
+                tool_name, arguments, user_input,
+                lambda typed: self._built_arguments(tool_name, typed))
+        return arguments
+
+    def _built_arguments(self, tool_name: str,
+                         user_input: str) -> dict[str, Any] | None:
+        """The arguments the tool's own builder reads from ``user_input``
+        (_build_arguments)."""
         self._referent_gap = ""
         request_text = user_input
         # A leading -ing form that the tool's own keyword table lists is read
@@ -16246,32 +17339,23 @@ class ConversationRouter(RouterInterface):
             # is a copy, NOT a write_file (which would write the literal words "the
             # contents of SRC"). Falls through to a clarify when SRC/DST are not clean
             # paths (e.g. "the contents of the log into ..."), never guessing a copy.
+            # A TYPED COMMAND IS CUT FROM THE TEXT AS TYPED (_typed_command):
+            # each typed reader below is read again over the turn's own words.
+            def as_read(typed: str) -> str:
+                return (matcher.base_form(typed, tool_name)
+                        if isinstance(matcher, SemanticMatcher) else typed)
+
             cp = self._extract_copy_command(user_input)
             if cp:
-                return {"command": cp}
-            text = _without_courtesy(user_input).strip()
-            # The command is what the verb is followed by, without the courtesy
-            # that closes the sentence: "run ls -la for me" handed ls "for" and
-            # "me" as two more arguments (measured 2026-10-29). A shell prompt's
-            # "$ " leads a command the same way.
-            raw_match = re.match(
-                r"^(?:run|execute|shell|\$)\s+(.+)", text, re.IGNORECASE
-            )
-            if raw_match:
-                # This reader owns every typed command's extent, including
-                # quoted operands whose words describe its own reading.
-                # The sentence's splitting decision stays independent.
-                rest = command_before_purpose(raw_match.group(1))
-                # Only dispatch the remainder when it actually looks like a command.
-                # "run the disk check" / "run my backup" are natural-language
-                # DESCRIPTIONS — dispatching the literal text yields a nonsense
-                # command ("the disk check" -> unknown -> CONFIRM, then fails). When
-                # the first token is an English determiner there is no grounded
-                # command, so fall through to None -> a freeform clarify (ask what to
-                # run) rather than dispatch garbage under the lockdown.
-                first = rest.split(maxsplit=1)[0].lower() if rest else ""
-                if first and first not in _RUN_DESCRIPTION_LEADERS:
-                    return {"command": rest}
+                return {"command": self._typed_command(
+                    cp, request_text,
+                    lambda typed: self._extract_copy_command(as_read(typed)))}
+            text = strip_command_frame(_without_courtesy(user_input))
+            rest = self._typed_run_read(user_input)
+            if rest is not None:
+                return {"command": self._typed_command(
+                    rest, request_text,
+                    lambda typed: self._typed_run_read(as_read(typed)))}
             # Expand bare fragments first so the command selector sees the same
             # form the intent layer matched on. "disk"/"os" reach run_command via
             # _match_keywords' fragment expansion, but _QUERY_MAP keys on phrases
@@ -16289,7 +17373,9 @@ class ConversationRouter(RouterInterface):
                 return {"command": bare}
             # "kill 4242" is itself the command its keyword pattern claims.
             if re.match(r"^kill\s+\S", text, re.IGNORECASE):
-                return {"command": text}
+                return {"command": self._typed_command(
+                    command_before_purpose(text), request_text,
+                    lambda typed: self._typed_kill_read(as_read(typed)))}
             return None
         if tool_name == "read_file":
             # {path} — the path the request names, where the keyword grammar
@@ -17994,7 +19080,8 @@ class ConversationRouter(RouterInterface):
             m = re.match(
                 r"\s*copy\s+(?P<src>\S+)\s+(?:in)?to\s+(?P<dst>\S+)",
                 user_input, re.IGNORECASE)
-        if m is None:
+        if m is None or not any(candidate.span() == m.span()
+                                for candidate in command_frame_matches(m.re, user_input)):
             return None
         src = m.group("src").rstrip(".,;")
         dst = m.group("dst").rstrip(".,;")

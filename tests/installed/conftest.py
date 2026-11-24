@@ -39,10 +39,13 @@ release gate refuses the record.
 
 from __future__ import annotations
 
+import atexit
 import importlib
 import os
 import pwd
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -57,6 +60,11 @@ ROOT_TIER_MARK = "root_tier"
 # An installed package lives under the system library tree. Anything else is
 # source, and this tier has no business reporting on source.
 _INSTALLED_PREFIXES = ("/usr/lib/", "/usr/lib64/", "/usr/local/lib/")
+
+# The packages a gate imports to measure what is installed. The repository-root
+# conftest imports both from the checkout (pkm.repo before any test runs), so
+# both are taken back off sys.path and out of sys.modules below.
+_CHECKOUT_PACKAGES = ("intergen", "pkm")
 
 
 def pytest_configure(config):
@@ -82,7 +90,9 @@ def _repair_import_path() -> list[str]:
     one: `import intergen` then resolves to the checkout ahead of
     site-packages, and gates written to measure the shipped system measured the
     source instead. That is the exact silent-green this tier exists to end,
-    sitting inside the instrument.
+    sitting inside the instrument. pkm is repaired the same way: the
+    repository-root conftest imports pkm.repo from the checkout before any
+    test runs, so a gate that imports pkm read the checkout's package manager.
 
     Repairing the path is not enough on its own and is not trusted on its own —
     :func:`require_installed_intergenos` below ASSERTS the outcome afterwards.
@@ -95,18 +105,21 @@ def _repair_import_path() -> list[str]:
     for entry in list(sys.path):
         if not entry:
             continue
-        try:
-            shadows = (Path(entry) / "intergen" / "__init__.py").is_file()
-        except OSError:
-            shadows = False
-        if shadows and not _looks_installed(str(Path(entry) / "intergen")):
-            sys.path.remove(entry)
-            removed.append(entry)
+        for package in _CHECKOUT_PACKAGES:
+            try:
+                shadows = (Path(entry) / package / "__init__.py").is_file()
+            except OSError:
+                shadows = False
+            if shadows and not _looks_installed(str(Path(entry) / package)):
+                sys.path.remove(entry)
+                removed.append(entry)
+                break
     if removed:
         # Anything already imported from the checkout has to go too, or the
         # repaired path changes nothing for a module that is already resident.
         for name in [m for m in sys.modules
-                     if m == "intergen" or m.startswith("intergen.")]:
+                     if any(m == package or m.startswith(package + ".")
+                            for package in _CHECKOUT_PACKAGES)]:
             del sys.modules[name]
     return removed
 
@@ -121,6 +134,32 @@ if os.environ.get(GATE_ENV) == "1":
     _installed_parent = importlib.import_module("intergen")
     if not _looks_installed(str(_installed_parent.__file__ or "")):
         raise pytest.UsageError("the installed tier resolved intergen outside site-packages")
+
+# Keep this tier off the machine's own pre-transaction handlers. The repository-
+# root conftest points pkm.pretxn.PRETXN_HANDLER_DIR at an empty throwaway
+# directory so that no test run executes the handlers in
+# /usr/lib/pkm/pre-transaction.d, where an installed machine keeps the backup
+# engine's restore-point handler. That assignment binds the CHECKOUT's
+# pkm.pretxn, which the repair above takes out of sys.modules: measured
+# 2026-11-18, a module in this tier then imported the installed pkm.pretxn with
+# its handler directory at the live path. Both of the installed package's seams
+# are set here. The environment override is what handler_directory() reads
+# first (R001.3 and later), and only it also reaches a command given an install
+# root, a fresh import and a child process; the module default is all that an
+# R001.2 or earlier pkm reads. A gate that must exercise a handler passes its
+# own handler_dir.
+if os.environ.get(GATE_ENV) == "1":
+    _PRETXN_EMPTY = tempfile.mkdtemp(prefix="igos-installed-pretxn-")
+    atexit.register(lambda: shutil.rmtree(_PRETXN_EMPTY, ignore_errors=True))
+    os.environ["PKM_PRETXN_HANDLER_DIR"] = _PRETXN_EMPTY
+    try:
+        _installed_pretxn = importlib.import_module("pkm.pretxn")
+    except ImportError:
+        # require_installed_intergenos and the gates that import pkm report a
+        # missing package; this block only isolates one that is present.
+        pass
+    else:
+        _installed_pretxn.PRETXN_HANDLER_DIR = Path(_PRETXN_EMPTY)
 
 _SKIP_REASON = (
     f"NOT VERIFIED: the installed-system gate tier did not run because {GATE_ENV}=1 "

@@ -1,0 +1,80 @@
+Subject: cups-browsed: keep only keyword values for the options of a cluster's constraint lines
+
+The project's own change; no upstream commit holds it.
+
+Defect: get_finishingtemplate() and get_printing_data() kept every value a
+discovered printer sent for finishing-template, print-content-optimize,
+print-rendering-intent and print-scaling. They read those attributes with
+IPP_TAG_ZERO, so a name or text value was kept as it came, and
+generate_cluster_conflicts() copies each kept value into the constraint
+lines it builds for a clustered queue. A value that carried a line break or
+a double quote could therefore start a PPD statement of its own in the
+queue's PPD.
+
+Change: a value of those four options is kept only when it is an IPP
+keyword (RFC 8011 section 5.1.4, as ippValidateAttribute() checks it: 1 to
+255 ASCII letters, digits, '-', '.' or '_'). Any other value is dropped and
+noted in the debug log by its option name, never by its bytes.
+job-sheets-supported, read by the same function, is left as it was: its
+values are only compared with a job's job-sheets value and never reach a
+constraint line.
+
+--- a/daemon/cups-browsed.c
++++ b/daemon/cups-browsed.c
+@@ -2359,6 +2359,24 @@
+ }
+ 
+ 
++// is_ipp_keyword - Returns 1 when a value is a valid IPP keyword (RFC 8011
++//                  section 5.1.4, as ippValidateAttribute() checks it):
++//                  1 to 255 ASCII letters, digits, '-', '.' or '_'
++static int
++is_ipp_keyword(const char *value)
++{
++  const char *ptr;
++
++  for (ptr = value; *ptr; ptr ++)
++    if (!((*ptr >= 'a' && *ptr <= 'z') || (*ptr >= 'A' && *ptr <= 'Z') ||
++	  (*ptr >= '0' && *ptr <= '9') ||
++	  *ptr == '-' || *ptr == '.' || *ptr == '_'))
++      return (0);
++
++  return (ptr > value && ptr - value <= 255);
++}
++
++
+ // get_finishingtemplate - Returns the Finishing Templates supported by the
+ //                         printer
+ static cups_array_t *
+@@ -2387,6 +2405,13 @@
+ 						    IPP_TAG_ZERO), 0, NULL);
+       if (!keyword || cupsArrayFind(finishing_templates, (void *)keyword))
+         continue;
++      // A value that is not a keyword could carry a line break into the
++      // constraint lines built from it, so it is not kept.
++      if (!is_ipp_keyword(keyword))
++      {
++        debug_printf("Ignoring a finishing-template value that is not a keyword\n");
++        continue;
++      }
+       if (strncmp(keyword, "fold-", 5) && (strstr(keyword, "-bottom") ||
+ 					   strstr(keyword, "-left") ||
+ 					   strstr(keyword, "-right") ||
+@@ -2434,6 +2459,17 @@
+     for (i = 0, count = ippGetCount(attr); i < count; i ++)
+     {
+       keyword = ippGetString(attr, i, NULL);
++      // A value of print-content-optimize, print-rendering-intent or
++      // print-scaling becomes a word of the constraint lines built for a
++      // cluster; one that is not a keyword could carry a line break into
++      // them, so it is not kept.
++      if (keyword && strcmp(requested_attr, "job-sheets-supported") &&
++	  !is_ipp_keyword(keyword))
++      {
++        debug_printf("Ignoring a %s value that is not a keyword\n",
++		     requested_option);
++        continue;
++      }
+       cupsArrayAdd(printing_support, (void *)keyword);
+     }
+   }

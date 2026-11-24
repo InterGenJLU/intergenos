@@ -1,0 +1,129 @@
+Subject: ppd-generator: check the remaining printer values before writing them
+
+The project's own change; no upstream commit holds it.
+
+Defect: ppdCreatePPDFromIPP2() wrote three kinds of value from a discovered
+printer into PPD lines without a check:
+- every printer attribute named urf-*, pwg-raster-* or pclm-* became a
+  *cups<Name> line holding ippAttributeString() of its value. That string
+  keeps the line break of a text value, writes one in an octetString value
+  after a backslash, and writes a double quote as \", which the PPD reader
+  takes as the end or the start of a quoted value. ippValidateAttributes(),
+  which the library's printer-attribute request applies, lets all three
+  through;
+- each printer-strings-languages-supported value was written as an item of
+  the quoted *cupsLanguages value and as the option keyword of a
+  *cupsStringsURI line;
+- the member names of a finishings-col-database template were written
+  inside the quoted *cupsFinishingTemplate value.
+A line break could start a PPD statement of its own, and a double quote
+could end a quoted value early or open one that the reader continues over
+the following lines. The language and member-name values are held to the
+RFC 4646 pattern and to keyword characters when ippValidateAttributes() has
+checked the response, but the generator took them from any caller as sent.
+
+Change: the value of a urf-*, pwg-raster-* or pclm-* attribute is written
+only when ippAttributeString() gives one line of printable ASCII with no
+double quote (ppd_is_one_line()); otherwise the line is left out and logged.
+A resolution value is written from its numbers as before. A language is
+written, and its strings URI requested, only when it is a keyword, which
+every RFC 4646 language tag is; a template's member name only when it is a
+keyword. Each value left out is logged.
+
+--- a/ppd/ppd-generator.c
++++ b/ppd/ppd-generator.c
+@@ -514,7 +514,15 @@
+     {
+       keyword = ippGetString(lang_supp, i, NULL);
+ 
+-      if (strcmp(keyword, "en"))
++      // A language is written only as a keyword, as every RFC 4646 language
++      // tag is: a double quote would end the quoted value early and a line
++      // break would let the rest start a PPD statement of its own, so
++      // anything else is left out and logged
++      if (!ppd_is_keyword(keyword))
++        fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: language %d of "
++		"printer-strings-languages-supported refused: not a keyword\n",
++		i + 1);
++      else if (strcmp(keyword, "en"))
+         cupsFilePrintf(fp, " %s", keyword);
+     }
+   }
+@@ -567,6 +575,11 @@
+ 	{
+ 	  keyword = ippGetString(lang_supp, i, NULL);
+ 
++	  // The language is the option keyword of the line written below:
++	  // only a keyword is used (the loop above logged the others)
++	  if (!ppd_is_keyword(keyword))
++	    continue;
++
+ 	  request = ippNew();
+ 	  ippSetOperation(request, IPP_OP_GET_PRINTER_ATTRIBUTES);
+ 	  ippSetRequestId(request, i + 1);
+@@ -1060,12 +1073,12 @@
+ 	(is_pclm && strncasecmp(ippGetName(attr), "pclm-", 5) == 0))
+     {
+       ppdPwgPpdizeName(ippGetName(attr), ppdname, sizeof(ppdname));
+-      cupsFilePrintf(fp, "*cups%s: ", ppdname);
+       ipp_tag_t tag = ippGetValueTag(attr);
+       count = ippGetCount(attr);
+ 
+       if (tag == IPP_TAG_RESOLUTION) // ppdize values of type resolution
+       {
++	cupsFilePrintf(fp, "*cups%s: ", ppdname);
+ 	if ((current_res = cfIPPAttrToResolutionArray(attr)) != NULL)
+ 	{
+ 	  count = cupsArrayGetCount(current_res);
+@@ -1093,15 +1106,29 @@
+       }
+       else
+       {
++	char	value[sizeof(buf) + 1];	// Value with its newline, as checked
++
++	// The value is written only as one line of printable ASCII with no
++	// double quote: ippAttributeString() keeps the line break of a text
++	// value, writes one in an octetString value after a backslash, and
++	// writes a double quote as \", which the PPD reader takes as the end
++	// or the start of a quoted value, so the printer could start a PPD
++	// statement of its own. Anything else leaves the line out and is
++	// logged.
+ 	ippAttributeString(attr, buf, sizeof(buf));
+-	if (count > 1 || // quotes around multi-valued and string
+-			 // attributes
+-	    tag == IPP_TAG_STRING ||
+-	    tag == IPP_TAG_TEXT ||
+-	    tag == IPP_TAG_TEXTLANG)
+-	  cupsFilePrintf(fp, "\"%s\"\n", buf);
++	snprintf(value, sizeof(value), "%s\n", buf);
++	if (!ppd_is_one_line(value))
++	  fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: *cups%s refused: "
++		  "not one line of printable ASCII without a double quote\n",
++		  ppdname);
++	else if (count > 1 || // quotes around multi-valued and string
++			      // attributes
++		 tag == IPP_TAG_STRING ||
++		 tag == IPP_TAG_TEXT ||
++		 tag == IPP_TAG_TEXTLANG)
++	  cupsFilePrintf(fp, "*cups%s: \"%s\"\n", ppdname, buf);
+ 	else
+-	  cupsFilePrintf(fp, "%s\n", buf);
++	  cupsFilePrintf(fp, "*cups%s: %s\n", ppdname, buf);
+       }
+     }
+     attr = ippGetNextAttribute(supported);
+@@ -2382,7 +2409,13 @@
+ 	  const char *name = ippGetName(finishing_attr);
+ 					// Member attribute name
+ 
+-          if (strcmp(name, "media-size"))
++	  // The name is written inside the quoted value: only a keyword is
++	  // written, as a double quote would end the value early and let the
++	  // rest of the name start a PPD statement of its own
++	  if (!ppd_is_keyword(name))
++	    fprintf(stderr, "libppd: ppdCreatePPDFromIPP2: a member name of "
++		    "finishing template %s refused: not a keyword\n", ppdname);
++	  else if (strcmp(name, "media-size"))
+             cupsFilePrintf(fp, "%% %s\n", name);
+ 	}
+       }

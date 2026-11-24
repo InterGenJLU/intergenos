@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# ghostscript 10.06.0 — Interpreter for PostScript and PDF
+# ghostscript 10.08.0 — Interpreter for PostScript and PDF
 # BLFS 13.0
 
 configure() {

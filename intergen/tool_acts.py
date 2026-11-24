@@ -77,6 +77,105 @@ TOOL_ACTS = {
     )),
 }
 
+# The verbs the keyword tables lead a request with that are no declared act's
+# own verb, each beside the declared act its table dispatches (the tool's own
+# name for system_info, which the router answers with no registered tool), in
+# the words a first-person sentence uses for it and whether its completed form
+# claims an act on the machine with no object named. The act list and the
+# tables were two sources: "I captured a screenshot.", "I created the file
+# /tmp/note.txt." and "I fetched the package gimp." read clean on a turn that
+# ran nothing, because the tables read capture, create and fetch and the act
+# list held none of them (51 verbs, 2026-11-10). The noun beside each tool is
+# the object its acts take, besides TOOL_ACTS' own. "I got it.", "I gave you
+# the steps." and "I copied the lines below." claim no act, so get, give, grab
+# and copy are read beside an object, as every act that narrates an answer is. The two are bound both
+# ways by intergen/tests/test_the_act_list_and_the_keyword_tables_read_the_same_verbs.py:
+# a table verb with no act here or in TOOL_ACTS turns it RED, and so does an
+# act no table reads that READ_BY_NO_TABLE does not name.
+TABLE_ACTS = {
+    'analyze_file': ('file', (
+        ('analyze_file', 'check', 'checked', 'checked', False),
+        ('analyze_file', 'describe', 'described', 'described', False),
+        ('analyze_file', 'diagnose', 'diagnosed', 'diagnosed', False),
+        ('analyze_file', 'explain', 'explained', 'explained', False),
+        ('analyze_file', 'summarize', 'summarized', 'summarized', False),
+    )),
+    'manage_packages': ('package', (
+        ('info', 'check', 'checked', 'checked', False),
+        ('info', 'see', 'saw', 'seen', False),
+        ('search', 'find', 'found', 'found', False),
+        ('install', 'fetch', 'fetched', 'fetched', True),
+        ('install', 'get', 'got', 'gotten', False),
+        ('install', 'give', 'gave', 'given', False),
+        ('install', 'grab', 'grabbed', 'grabbed', False),
+        ('remove', 'uninstall', 'uninstalled', 'uninstalled', True),
+    )),
+    'open_application': ('application', (
+        ('open_application', 'launch', 'launched', 'launched', False),
+        ('open_application', 'run', 'ran', 'run', False),
+        ('open_application', 'show', 'showed', 'shown', False),
+        ('open_application', 'start', 'started', 'started', False),
+    )),
+    'read_file': ('file', (
+        ('read_file', 'display', 'displayed', 'displayed', False),
+        ('read_file', 'print', 'printed', 'printed', False),
+        ('read_file', 'show', 'showed', 'shown', False),
+        ('read_file', 'view', 'viewed', 'viewed', False),
+    )),
+    'run_command': ('command', (
+        ('run_command', 'execute', 'executed', 'executed', True),
+        ('run_command', 'kill', 'killed', 'killed', True),
+        ('run_command', 'copy', 'copied', 'copied', False),
+        ('run_command', 'move', 'moved', 'moved', True),
+        ('run_command', 'find', 'found', 'found', False),
+        ('run_command', 'put', 'put', 'put', False),
+    )),
+    'system_info': ('system', (
+        ('system_info', 'check', 'checked', 'checked', False),
+        ('system_info', 'display', 'displayed', 'displayed', False),
+        ('system_info', 'get', 'got', 'gotten', False),
+        ('system_info', 'show', 'showed', 'shown', False),
+    )),
+    'take_screenshot': ('screen', (
+        ('take_screenshot', 'capture', 'captured', 'captured', False),
+        ('take_screenshot', 'get', 'got', 'gotten', False),
+        ('take_screenshot', 'grab', 'grabbed', 'grabbed', False),
+        ('take_screenshot', 'screenshot', 'screenshotted', 'screenshotted', False),
+        ('take_screenshot', 'use', 'used', 'used', False),
+    )),
+    'web_search': ('search', (
+        ('web_search', 'google', 'googled', 'googled', True),
+        ('web_search', 'do', 'did', 'done', False),
+        ('web_search', 'find', 'found', 'found', False),
+        ('web_search', 'look', 'looked', 'looked', False),
+        ('web_search', 'make', 'made', 'made', False),
+        ('web_search', 'perform', 'performed', 'performed', False),
+        ('web_search', 'run', 'ran', 'run', False),
+        ('web_search', 'show', 'showed', 'shown', False),
+    )),
+    'write_file': ('file', (
+        ('write_file', 'append', 'appended', 'appended', False),
+        ('write_file', 'change', 'changed', 'changed', False),
+        ('write_file', 'create', 'created', 'created', False),
+        ('write_file', 'edit', 'edited', 'edited', False),
+        ('write_file', 'modify', 'modified', 'modified', False),
+        ('write_file', 'save', 'saved', 'saved', False),
+        ('write_file', 'update', 'updated', 'updated', False),
+    )),
+}
+
+# The acts a tool declares that no keyword table leads a request with: the
+# screen reads them from TOOL_ACTS, and the binding allows exactly these.
+READ_BY_NO_TABLE = (
+    ('manage_packages', 'verify'),
+    ('manage_services', 'check'),
+    ('manage_services', 'list'),
+    ('manage_services', 'mask'),
+    ('manage_services', 'reload'),
+    ('manage_services', 'show'),
+    ('manage_services', 'unmask'),
+)
+
 UNITS = (
     'sshd', 'ssh', 'nginx', 'apache2', 'apache', 'httpd',
     'docker', 'bluetooth', 'cups', 'networkmanager', 'network-manager', 'firewalld',

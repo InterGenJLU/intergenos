@@ -88,11 +88,13 @@ chmod +x "$WORK/init"
 # Busybox + applet symlinks. fde-init.sh's call surface: sh / mount / umount
 # / switch_root / awk / blkid / sleep / modprobe / mkdir / cp / ln / echo
 # / cat / printf / grep / sed / find / sha256sum (the live-init applet set,
-# minus none — kept aligned for consistency with build-initramfs.sh).
+# minus none — kept aligned for consistency with build-initramfs.sh), and
+# run-init, whose dry run (-n) checks the root before switch_root empties this
+# initramfs.
 cp "$BUSYBOX" "$WORK/bin/busybox"
 chmod +x "$WORK/bin/busybox"
 
-APPLETS="sh mount umount mountpoint switch_root awk blkid sleep modprobe mkdir rm head cp ln echo cat printf grep sed find sha256sum base64 wc tr"
+APPLETS="sh mount umount mountpoint switch_root run-init awk blkid sleep modprobe mkdir rm head cp ln echo cat printf grep sed find sha256sum base64 wc tr"
 for applet in $APPLETS; do
     ln -sf busybox "$WORK/bin/$applet"
 done
@@ -277,10 +279,11 @@ if [ "$HAVE_FIDO2_TOOLS" = "yes" ] || [ "$HAVE_TPM2_TOOLS" = "yes" ]; then
 fi
 
 # ---- Every command /init runs must exist in this initramfs (fail-closed) ----
-# fde-init.sh runs under `set -e`, so a command word with no executable here
-# ends PID 1 with status 127 and the kernel panics ("Attempted to kill init!")
-# before the encrypted root is unlocked; the R001.3 live medium did exactly
-# that on a chmod call. The gate reads the staged /init and resolves every
+# fde-init.sh runs its unlock steps under `set -e` in a child of PID 1, so a
+# command word with no executable here stops the boot at a recovery shell
+# before the encrypted root is unlocked, and one PID 1 runs itself (the shell,
+# switch_root) ends PID 1 and the kernel panics ("Attempted to kill init!");
+# the R001.3 live medium did exactly that on a chmod call. The gate reads the staged /init and resolves every
 # command word inside $WORK: the applet links against this busybox's own
 # applet list, the copied binaries, and the shell builtins as this busybox's
 # shell reports them. It refuses the build here, before anything is packed.

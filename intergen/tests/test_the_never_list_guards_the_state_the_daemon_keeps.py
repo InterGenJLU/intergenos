@@ -382,8 +382,12 @@ class TheToolServiceHoldsThemReadOnly(_PolicyMixin, unittest.TestCase):
 
     def test_the_launch_holds_every_refused_location(self):
         from intergen import tool_process
+        from intergen.tests.tool_process_fixture import unit_search_path_is
         for label in self._policies():
-            launch = tool_process.launch_argv(["/usr/bin/true"], unit="intergen-tool-case.service")
+            # The launcher asks the user manager for its unit search path; a
+            # case that builds the launch and starts nothing answers that read.
+            with unit_search_path_is():
+                launch = tool_process.launch_argv(["/usr/bin/true"], unit="intergen-tool-case.service")
             # A state tree is named without the leading "-" (it is made present
             # first); every other location with it.
             held = {a[len("--property=ReadOnlyPaths="):].strip('"').removeprefix("-")

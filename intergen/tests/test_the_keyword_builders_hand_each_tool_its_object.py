@@ -368,6 +368,7 @@ def _verdict(stage_, asked, request, key, obj):
     router, calls, launcher = stage_
     calls.clear()
     tool = _TOOL_OF_INTENT.get(asked, asked)
+    router._turn_typed_text = request  # the turn's text as typed, as a routed turn holds it
     result = router._try_keyword_match(request)
     if not calls and result.handled:
         return "ANSWERED", result.text
@@ -444,6 +445,7 @@ def test_a_file_named_first_is_handed_the_words_after_its_connector(
         stage, request_, path, content):
     router, calls, _launcher = stage
     calls.clear()
+    router._turn_typed_text = request_  # the turn's text as typed, as a routed turn holds it
     router._try_keyword_match(request_)
     assert calls == [("write_file", {"path": path, "content": content,
                                      "create_only": True})], (request_, calls)

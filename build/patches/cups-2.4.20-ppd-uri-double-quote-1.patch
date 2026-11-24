@@ -1,0 +1,76 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: _ppdCreateFromIPP2 wrote a printer's printer-more-info, printer-charge-info-uri, printer-strings-uri and printer-privacy-policy-uri values into PPD quoted values even when they held a double quote, which RFC 3986 never allows in a URI and which ends the quoted value early; such a URI is now left out of the PPD file, and a strings URI holding one is not fetched.
+Scope: cups/ppd-cache.c
+
+--- a/cups/ppd-cache.c
++++ b/cups/ppd-cache.c
+@@ -33,6 +33,7 @@
+ static int	cups_get_url(http_t **http, const char *url, char *name, size_t namesize);
+ static const char *ppd_inputslot_for_keyword(_ppd_cache_t *pc, const char *keyword);
+ static void	ppd_put_string(cups_file_t *fp, cups_lang_t *lang, cups_array_t *strings, const char *ppd_option, const char *ppd_choice, const char *pwg_msgid);
++static int	ppd_uri_valid(ipp_attribute_t *attr);
+ static void	pwg_add_finishing(cups_array_t *finishings, ipp_finishings_t template, const char *name, const char *value);
+ static void	pwg_add_message(cups_array_t *a, const char *msg, const char *str);
+ static int	pwg_compare_finishings(_pwg_finishings_t *a, _pwg_finishings_t *b);
+@@ -3428,13 +3429,13 @@
+   }
+   cupsFilePuts(fp, "\"\n");
+ 
+-  if ((attr = ippFindAttribute(supported, "printer-more-info", IPP_TAG_URI)) != NULL && ippValidateAttribute(attr))
++  if ((attr = ippFindAttribute(supported, "printer-more-info", IPP_TAG_URI)) != NULL && ppd_uri_valid(attr))
+     cupsFilePrintf(fp, "*APSupplies: \"%s\"\n", ippGetString(attr, 0, NULL));
+ 
+-  if ((attr = ippFindAttribute(supported, "printer-charge-info-uri", IPP_TAG_URI)) != NULL && ippValidateAttribute(attr))
++  if ((attr = ippFindAttribute(supported, "printer-charge-info-uri", IPP_TAG_URI)) != NULL && ppd_uri_valid(attr))
+     cupsFilePrintf(fp, "*cupsChargeInfoURI: \"%s\"\n", ippGetString(attr, 0, NULL));
+ 
+-  if ((attr = ippFindAttribute(supported, "printer-strings-uri", IPP_TAG_URI)) != NULL && ippValidateAttribute(attr))
++  if ((attr = ippFindAttribute(supported, "printer-strings-uri", IPP_TAG_URI)) != NULL && ppd_uri_valid(attr))
+   {
+     http_t	*http = NULL;		/* Connection to printer */
+     char	stringsfile[1024];	/* Temporary strings file */
+@@ -3478,7 +3479,7 @@
+ 
+ 	  response = cupsDoRequest(http, request, resource);
+ 
+-	  if ((attr = ippFindAttribute(response, "printer-strings-uri", IPP_TAG_URI)) != NULL && ippValidateAttribute(attr))
++	  if ((attr = ippFindAttribute(response, "printer-strings-uri", IPP_TAG_URI)) != NULL && ppd_uri_valid(attr))
+ 	    cupsFilePrintf(fp, "*cupsStringsURI %s: \"%s\"\n", keyword, ippGetString(attr, 0, NULL));
+ 
+ 	  ippDelete(response);
+@@ -3500,7 +3501,7 @@
+   if (ippGetBoolean(ippFindAttribute(supported, "job-accounting-user-id-supported", IPP_TAG_BOOLEAN), 0))
+     cupsFilePuts(fp, "*cupsJobAccountingUserId: True\n");
+ 
+-  if ((attr = ippFindAttribute(supported, "printer-privacy-policy-uri", IPP_TAG_URI)) != NULL && ippValidateAttribute(attr))
++  if ((attr = ippFindAttribute(supported, "printer-privacy-policy-uri", IPP_TAG_URI)) != NULL && ppd_uri_valid(attr))
+     cupsFilePrintf(fp, "*cupsPrivacyURI: \"%s\"\n", ippGetString(attr, 0, NULL));
+ 
+   if ((attr = ippFindAttribute(supported, "printer-mandatory-job-attributes", IPP_TAG_KEYWORD)) != NULL && ippValidateAttribute(attr))
+@@ -5491,6 +5492,26 @@
+ }
+ 
+ 
++/*
++ * 'ppd_uri_valid()' - Check that a URI attribute can be written as a PPD
++ *                     quoted value.
++ *
++ * The attribute must pass ippValidateAttribute() and its value must not hold
++ * a double quote, which RFC 3986 never allows in a URI and which would end the
++ * quoted value early.
++ */
++
++static int				/* O - 1 if valid, 0 otherwise */
++ppd_uri_valid(ipp_attribute_t *attr)	/* I - URI attribute */
++{
++  const char	*uri = ippGetString(attr, 0, NULL);
++					/* URI value */
++
++
++  return (ippValidateAttribute(attr) && uri && !strchr(uri, '\"'));
++}
++
++
+ /*
+  * 'pwg_add_finishing()' - Add a finishings value.
+  */

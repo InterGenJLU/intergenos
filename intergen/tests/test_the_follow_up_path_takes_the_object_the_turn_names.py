@@ -59,24 +59,38 @@ def _claimed(router, text):
     return turn, router._claim_follow_up_action(turn)
 
 
-@pytest.mark.parametrize("text, resolved", [
-    ("open the application gedit", "open gedit"),
-    ("install the package tmux", "install tmux"),
-    ("restart the service cups", "restart cups"),
+@pytest.mark.parametrize("text, resolved, misspelt, as_typed", [
+    ("open the application gedit", "open gedit",
+     "open the application gedti", "open gedti"),
+    ("install the package tmux", "install tmux",
+     "install the package tumx", "install tumx"),
+    ("restart the service cups", "restart cups",
+     "restart the service cpus", "restart cpus"),
 ])
-def test_the_follow_up_path_acts_on_the_named_object(router, text, resolved):
+def test_the_follow_up_path_acts_on_the_named_object(router, text, resolved,
+                                                     misspelt, as_typed):
+    """The stand-in takes the method's own signature, so the case reads what
+    the follow-up path hands over for ``typed``: the reader that makes the
+    re-entry's text from the turn as the person typed it, never the resolved
+    text, which Layer 0 may have corrected."""
     acted: list = []
     answer = RouteResult(text="acted", source="keyword", handled=True)
 
-    def act(self, resolved_text, user_input, t0, *, origin, decide_only=False):
-        acted.append((resolved_text, origin))
+    def act(self, resolved_text, user_input, t0, *, origin, decide_only=False,
+            typed=None):
+        acted.append((resolved_text, origin, typed))
         return answer
     with mock.patch.object(ConversationRouter, "_act_on_resolved", act), \
             mock.patch.object(ConversationRouter, "_resolve_follow_up_referent",
                               side_effect=AssertionError("the history was read")):
         turn, claim = _claimed(router, text)
         assert router._act(turn, claim) is answer
-    assert acted == [(resolved, "follow_up:named_in_turn")]
+    [(resolved_text, origin, typed)] = acted
+    assert (resolved_text, origin) == (resolved, "follow_up:named_in_turn")
+    assert callable(typed), typed
+    assert typed(text) == resolved
+    assert typed(misspelt) == as_typed
+    assert typed("open the application") is None
 
 
 def test_a_kind_noun_alone_still_reads_the_history(router):

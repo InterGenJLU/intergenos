@@ -10,6 +10,9 @@ install_func: do_install
 source:
 - url: https://github.com/libimobiledevice/libimobiledevice/releases/download/${version}/libimobiledevice-${version}.tar.bz2
   sha256: 23cc0077e221c7d991bd0eb02150a0d49199bcca1ddf059edccee9ffd914939d
+patches:
+  - file: libimobiledevice-1.4.0-device-bounds-1.patch
+    sha256: 21e4fdef33ef7fd85a0f33e2b4bcd758ca7120ea99512df17e22ae568354e464
 dependencies:
   build:
   - libtatsu

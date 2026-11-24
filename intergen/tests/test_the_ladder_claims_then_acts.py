@@ -1177,7 +1177,8 @@ def test_the_explicit_search_entry_claims_the_search_and_owes_the_record_of_its_
     assert (claim.stage, claim.outcome, claim.answerer, claim.tool, claim.arguments, claim.gates, claim.declining) == (
         "explicit_web_search", "firm", "tool", "web_search", (("query", TARGET),),
         ("turn_forbids_tools", "registry"), ()), claim
-    assert claim.act[0] == "explicit_search_run" and again.act[2] == claim.act[2] == ("runs", TARGET, claim.notes), claim
+    assert claim.act[0] == "explicit_search_run", claim
+    assert again.act[2] == claim.act[2] == ("runs", TARGET, claim.notes, TARGET), claim   # its own target
     (writer, arguments, fields), = claim.notes
     assert (writer, arguments) == ANALYSED and router_mod._as_written(dict(fields)["detail"]) == SIMPLE, claim.notes
     assert (whole["source"], whole["winner_stage"]) == ("explicit_web_search", "explicit_web_search"), whole
@@ -1374,6 +1375,7 @@ def test_a_bare_no_to_a_staged_action_offer_is_claimed_and_its_act_clears_the_of
 ], ids=["a yes with more after it keeps the offer", "a no with more after it clears it"])
 def test_a_yes_or_a_no_with_more_after_it_hands_the_tail_on_as_the_claims_change(h, reply, kept, tail, event, more):
     router = h.router
+    router._turn_typed_text = reply    # as typed, as the ladder's opening writes it: the tail is cut from it
     before = _staged_action(router)
     claim = router._claim_pending_action_offer(_reply(reply))
     assert (claim.outcome, claim.why[0], dict(claim.why[2])) == ("none", "declined", TAIL_ROUTED), claim
@@ -3222,7 +3224,8 @@ READINGS_THROUGH_ANOTHER_OBJECT = frozenset({
 # decision path as it found it.
 GLASS_READINGS = frozenset({"path_take_note"})
 
-# WRITES THE REACH FINDS THAT THE HOLD CANNOT KEEP, closed both ways: none. A row here names a write an entry
+# WRITES THE REACH FINDS THAT THE HOLD CANNOT KEEP, closed both ways: two rows, one writer under one question,
+# named below. A row here names a write an entry
 # reaches while it claims that is not held for the walk (the entry, then the writer as the reach names it), and
 # the cases that read this table fail until the write is repaired. The read-only gate's two records were such
 # writes: the gate and the command selector now hand them to their asker, which inside the router writes them
@@ -3235,7 +3238,19 @@ GLASS_READINGS = frozenset({"path_take_note"})
 # The reach follows these forms and no other: a name bound another way (an unpacking, an annotated or chained
 # assignment, a with or for target, a comprehension's target, a walrus, a parameter's default) and a subclass
 # written anywhere else are not followed.
-WRITES_THE_HOLD_CANNOT_KEEP: frozenset = frozenset()
+#
+# THE TWO ROWS. The writer: _typed_storage, which makes the per-thread store of the turn's text as typed
+# (self._turn_typed) where none stands; there the argument builder notes what it read of the typed text
+# (_typed_arguments), for the hand-over's check (_not_as_typed). The question under which it is written: whether
+# the keyword stage carries the request (_keyword_stage_carries), which the readings of the capability entry and of
+# the explain entry ask as a reading. The reason: the hold keeps what a question notes where it is a note of the
+# turn (_TurnNote, kept on the conversation), and this store is the router's own, per thread, so the note is
+# written while the entry claims and stays. Its fate: the typed notes become notes of the turn, which the hold
+# keeps and the claim carries to the walk; not yet decided.
+WRITES_THE_HOLD_CANNOT_KEEP: frozenset = frozenset({
+    ("_claim_capability_question", "_typed_storage stores self._turn_typed"),
+    ("_claim_explain", "_typed_storage stores self._turn_typed"),
+})
 _ROOTS = ("self", "conv", "turn")
 _HOLDING = ("_trail_step", "_decision")         # the writers that hold while a question is asked as a reading
 
@@ -4694,7 +4709,7 @@ def test_a_request_an_intent_names_is_claimed_conditionally_and_the_act_runs_the
     router = h.router
     intent, tool, score, runner_up = AN_INTENT
     written, claims, after, asked, handed, returned, notes = [], [], [], [], [], [], []
-    call = types.SimpleNamespace(name=tool, arguments={"command": "df -h"})
+    call = types.SimpleNamespace(name=tool, arguments={"command": "df -h"}, call_id="a-stand-in-call")
     answer = RouteResult(text="about a third of it is free", source=SEMANTIC, handled=True, tool_calls=[call])
     _said_before(h)
     _the_walk_at(h, monkeypatch, "_claim_semantic", written, claims, after)
@@ -5431,7 +5446,8 @@ GUARD_DECLINED = ("path_stage", (STATE_GUARD, "declined"), None)
 GUARD_SKIPPED = ("path_stage", (STATE_GUARD, "skipped"), None)
 THE_GUARD_ANSWERS = [("span", ("route_to_tools_guard", True)), ("path_stage", (STATE_GUARD, "matched")),
                      ("record", (KEYWORD,))]              # the act's own writes where the fallback answered, in order
-A_STAND_IN_CALL = types.SimpleNamespace(name="run_command", arguments={"command": "true"})
+A_STAND_IN_CALL = types.SimpleNamespace(name="run_command", arguments={"command": "true"},
+                                        call_id="a-stand-in-call")
 THE_STAND_IN_CALL_NOTED = ("tool_calls", [{"tool": "run_command", "arguments": {"command": "true"}}])
 
 
@@ -6014,7 +6030,7 @@ def _the_eligibility_written(locked: bool, forbidden: bool, reason: str, offered
 
 def _the_llm_tools_spied(h, monkeypatch, written: list, handed: list, returned: list, asked: list, seen: list,
                          answer=THE_TOOL_ROUTE_ITSELF, grounds=None, records=None, after_the_claim=None,
-                         marks=None) -> None:
+                         marks=None, questions=None) -> None:
     """The tool route as the entry's act calls it: onto `handed` where it is entered (how many writes stood, the
     request) and onto `returned` where it returns (how many writes stood). With `answer`, a stand-in that returns
     it. Each ask of the registry's schemas goes onto `asked` (how many writes stood). Each note of the stage goes
@@ -6024,14 +6040,18 @@ def _the_llm_tools_spied(h, monkeypatch, written: list, handed: list, returned: 
     `grounds`: (how many writes stood, the request, who it is for). The turn's record and every attribute set on a
     span go onto `written`; with `records`, each record's (result, clock) goes onto it. With `marks`, each span
     the tracer opens goes onto it as ("span", its name, its kind, how many writes stood) and each naming of the
-    code that calls the model as ("calling", the name, how many writes stood)."""
+    code that calls the model as ("calling", the name, how many writes stood). The stand-in takes what the route
+    takes: the request, and the question the model is handed, which it hands on to the route itself; with
+    `questions`, the question of each call goes onto it."""
     router = h.router
     real, real_record, real_schemas = router._try_llm_tools, router._record, router._tools.get_tool_schemas
     real_stage, real_act, acted = router._stage, router._act, []
 
-    def helper(text):
+    def helper(text, *, question=None):
         handed.append((len(written), text))
-        result = real(text) if answer is THE_TOOL_ROUTE_ITSELF else answer
+        if questions is not None:
+            questions.append(question)
+        result = real(text, question=question) if answer is THE_TOOL_ROUTE_ITSELF else answer
         returned.append(len(written))
         return result
 
@@ -6369,18 +6389,21 @@ def test_a_turn_that_forbids_tools_has_the_llm_tools_route_stopped_at_its_own_en
 @pytest.mark.parametrize("decide_only", [True, False], ids=["a caller that streams", "a caller that does not"])
 def test_the_llm_tools_acts_hand_on_the_text_as_the_turn_holds_it(h, monkeypatch, decide_only):
     """The route's grounding (for a caller that streams) and the tool route (for one that does not) are given the
-    text as the turn holds it below the opening readings: not the lowered text, and not the text as it was typed."""
+    text as the turn holds it below the opening readings: not the lowered text, and not the text as it was typed.
+    The question the tool route is handed for the model is the turn as it was typed."""
     router = h.router
-    written, claims, after, handed, returned, asked, seen, grounds = [], [], [], [], [], [], [], []
+    written, claims, after, handed, returned, asked, seen, grounds, questions = [], [], [], [], [], [], [], [], []
     answer = RouteResult(text="a stand-in answer", source=LLM_TOOLS, handled=True)
     monkeypatch.setattr(router, "_lock_dispatch", False)
     _said_before(h)
     _the_walk_at(h, monkeypatch, "_claim_llm_tools", written, claims, after)
-    _the_llm_tools_spied(h, monkeypatch, written, handed, returned, asked, seen, answer=answer, grounds=grounds)
+    _the_llm_tools_spied(h, monkeypatch, written, handed, returned, asked, seen, answer=answer, grounds=grounds,
+                         questions=questions)
     router.route(A_REQUEST_WITH_AN_OPENING_IN_CAPITALS, decide_only=decide_only)
     (_word, _since, turn, _score, _query_type), = seen
     given = [text for _at, text, _to in grounds] if decide_only else [text for _at, text in handed]
     assert given == [turn.user_input], (grounds, handed)
+    assert questions == ([] if decide_only else [turn.original_input]), questions
     assert turn.user_input not in (turn.lower_input, turn.original_input), "the wording does not tell the three apart"
     assert (len(grounds), len(handed)) == ((1, 0) if decide_only else (0, 1)), (grounds, handed)
 

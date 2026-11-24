@@ -46,6 +46,8 @@ from intergen import glass
 from intergen.intents import (
     _account_part_question, own_account_arm, own_account_compound_parts)
 from intergen.interfaces.types import HardwareTierLevel
+from intergen.request_frames import (
+    command_frame_matches, command_quote_spans, strip_command_frame)
 
 logger = logging.getLogger(__name__)
 
@@ -172,9 +174,48 @@ _CONDITIONAL_JOIN = r"(?:if\s+not,?\s+)?"
 # was typed (run_purpose_is_own_reading), and the clause stays with its
 # command; a purpose that names any other reading ("run free -h to check my
 # disk space") is still a request of its own.
+#
+# THE SPLIT POINTS, ONE TABLE. The splitter cuts a request at each of these,
+# and a command to run ends at each too (RUN_CLAUSE_BOUNDARY reads the same
+# table), so the two cannot drift apart. A command whose operands hold a
+# prohibition ("run echo do not stop, then tell me the time") opens the
+# splitter's negation scope, which runs to the sentence's end and keeps the
+# splitter from cutting: the run grammar read the request after the command
+# as its arguments, and the answer read echo's output as the time. A point
+# that needs a verb or a question word after it needs it for both readers; a
+# then or an and that none follows ("echo salt and pepper", "echo now and
+# then") is the command's own word, and a quoted one is always the command's.
+_SPLIT_POINTS = (
+    r"and\s+then",
+    r"after\s+that",
+    r"then\s+also",
+    r"additionally",
+    rf"(?:and\s+)?also\s+(?={_IMPERATIVE_VERBS}\b)",
+    rf"and\s+{_CONDITIONAL_JOIN}(?={_IMPERATIVE_VERBS}\b)",
+    rf"and\s+(?={_INTERROGATIVES}\b)",
+)
+# The splitter's last resort, when no point above cuts: a "then" alone. A
+# command to run ends at one only where a verb follows it.
+_THEN_SPLIT = r"\bthen\b"
+_THEN_ENDS_A_COMMAND = rf",?\s*\bthen\s+(?={_IMPERATIVE_VERBS}\b)"
+# A comma then a verb: a split point on every part.
+_COMMA_SPLIT = rf",\s*(?:and\s+)?{_CONDITIONAL_JOIN}(?={_IMPERATIVE_VERBS}\b)"
+# Where a command to run ends at one of the splitter's own split points. The
+# parts on either side are handed on as the splitter hands on the parts it
+# cuts there (_cut_part, _without_connective), so a sentence the splitter
+# already cut reads the same: "Run lpstat -p -d to check my printers, then
+# tell me in one sentence what it printed." kept the full stop after
+# "printed" once its command ended at "then".
+_RUN_AT_A_SPLIT_POINT = (
+    rf"\s*{_THEN_ENDS_A_COMMAND}"
+    rf"|\s*{_COMMA_SPLIT}"
+    rf"|\s+(?:{'|'.join(_SPLIT_POINTS)})\s*(?=\S)"
+)
+_RUN_AT_A_SPLIT_POINT_RE = re.compile(_RUN_AT_A_SPLIT_POINT, re.IGNORECASE)
 RUN_CLAUSE_BOUNDARY = (
     rf"\s*[,;]\s*(?=(?:{_INTERROGATIVES}|am)\b)(?!do\s+not\b)"
     r"|\s+to\s+(?=(?:list|show|display|check|tell|find)\b)"
+    rf"|{_RUN_AT_A_SPLIT_POINT}"
 )
 _RUN_CLAUSE_RE = re.compile(
     rf"^(?P<run>\s*(?:please\s+)?(?:run|execute)\s+(?P<command>\S.*?))"
@@ -218,15 +259,20 @@ def _run_clause(query: str) -> "tuple[str, re.Match[str] | None] | None":
     that boundary when every one in the sentence is a purpose clause that
     names the command's own reading.
     """
-    first = _RUN_CLAUSE_RE.match(query)
+    first = re.match(r"^\s*(?:please\s+)?(?:run|execute)\s+(?=\S)",
+                     query, re.IGNORECASE)
     if first is None:
         return None
-    command = first.group("command")
-    # The command is one line, as the pattern above reads it.
-    line_end = query.find("\n", first.start("command"))
-    limit = len(query) if line_end < 0 else line_end
-    candidates = [m for m in _RUN_BOUNDARY_RE.finditer(query, first.end("run"))
-                  if m.start() < limit]
+    # A newline inside an operand belongs to that operand; the first
+    # unquoted newline still ends the command's line.
+    quotes = command_quote_spans(query)
+    limit = next((i for i in range(first.end(), len(query))
+                  if query[i] == "\n" and not _governed(i, quotes)), len(query))
+    candidates = [m for m in command_frame_matches(_RUN_BOUNDARY_RE, query)
+                  if first.end() <= m.start() < limit]
+    if not candidates:
+        return None
+    command = query[first.end():candidates[0].start()]
     for index, boundary in enumerate(candidates):
         if boundary.group(0).strip().lower() != "to":
             return command, boundary
@@ -249,15 +295,15 @@ def typed_run_command(query: str) -> str | None:
     person typed and never the keyword table's command for the purpose clause
     beside it (the table's "lpstat -p" would drop the "-d").
     """
-    first = _RUN_CLAUSE_RE.match(query)
     run = _run_clause(query)
-    if first is None or run is None:
+    if run is None:
         return None
     command, boundary = run
-    if boundary is not None and boundary.start() == first.end("run"):
+    first = next(command_frame_matches(_RUN_BOUNDARY_RE, query))
+    if boundary is not None and boundary.start() == first.start():
         # The first boundary ends the command: no purpose clause is its own.
         return None
-    return command.strip() or None
+    return strip_command_frame(command, command=True) or None
 
 
 RUN_PURPOSE_CONNECTORS = ("in order to", "so that", "to")
@@ -292,9 +338,9 @@ def command_before_purpose(command: str) -> str:
             continue
         if char in ("'", '"'):
             quote = char
-        elif index in boundaries:
+        elif index in boundaries or char == "\n":
             return command[:index].rstrip()
-    return command.strip()
+    return strip_command_frame(command, command=True)
 
 
 def _run_clause_ends(query: str) -> bool:
@@ -421,7 +467,8 @@ def _merge_negated_scope(query: str, parts: list[str]) -> list[str]:
             merged[-1] = (merged[-1][0], end)
         else:
             merged.append((start, end))
-    return [query[a:b].strip().rstrip(".,;") for a, b in merged]
+    return [strip_command_frame(strip_command_frame(query[a:b]), ".,;", leading=False)
+            for a, b in merged]
 
 _COMPOUND_SIGNALS = [
     r"\band\s+then\b",
@@ -559,13 +606,14 @@ def detect_compound(query: str) -> bool:
     :func:`negated_spans`, not from a second grammar of its own.
     """
     spans = negated_spans(query)
+    quotes = command_quote_spans(query)
     for pattern in _COMPOUND_PATTERNS:
+        if pattern.pattern == _RUN_CLAUSE_RE.pattern:
+            if _run_clause_ends(query) and not _governed(0, spans):
+                return True
+            continue
         for match in pattern.finditer(query):
-            if _governed(match.start(), spans):
-                continue
-            if pattern.pattern == _RUN_CLAUSE_RE.pattern and not _run_clause_ends(query):
-                # Every boundary in the command is a purpose clause that
-                # names the command's own reading: one request, no signal.
+            if _governed(match.start(), spans) or _governed(match.start(), quotes):
                 continue
             return True
     # A question about two or more of the own-account arms' facts, each part
@@ -589,28 +637,35 @@ def count_actions(query: str) -> int:
     return max(1, len(set(m.group(0).lower() for m in matches)))
 
 
-def analyze_query(query: str, tier: HardwareTierLevel) -> DecomposedQuery:
+def analyze_query(query: str, tier: HardwareTierLevel, *,
+                  record: bool = True) -> DecomposedQuery:
     """Analyze a query for compound actions and determine if decomposition is needed.
 
     Args:
         query: User's input text.
         tier: Current hardware tier level.
+        record: Whether the verdict is the turn's decision, written to the
+            turn's record (glass) and the log. A reader that only asks where
+            a request ends passes False: its verdict decides nothing, and
+            written down it read as a decomposition the turn never made.
 
     Returns:
         DecomposedQuery with analysis results.
 
     The analysis is analysis_and_record's; this writes its decision record.
     """
-    result, record = analysis_and_record(query, tier)
-    glass.emit("decision", "decompose", detail=record)
+    result, detail = analysis_and_record(query, tier, log=record)
+    if record:
+        glass.emit("decision", "decompose", detail=detail)
     return result
 
 
-def analysis_and_record(query: str, tier: HardwareTierLevel
-                        ) -> "tuple[DecomposedQuery, dict]":
+def analysis_and_record(query: str, tier: HardwareTierLevel, *,
+                        log: bool = True) -> "tuple[DecomposedQuery, dict]":
     """The analysis analyze_query returns and the decision record it writes for
     it, with nothing written to the trace: for a caller that decides before
-    anything is recorded."""
+    anything is recorded. ``log`` False keeps the verdict out of the log too:
+    analyze_query's reader that only asks where a request ends."""
     is_compound = detect_compound(query)
     if not is_compound:
         return DecomposedQuery(
@@ -658,6 +713,7 @@ def analysis_and_record(query: str, tier: HardwareTierLevel
 
     if needs_decomposition:
         result.response_prefix = decomposition_preface(result.sub_queries)
+    if needs_decomposition and log:
         # Log the REAL gate (M5): strong multi-action signals AND >=2 substantive
         # sub-queries. The hardware-tier threshold gates nothing — it is named as
         # diagnostic-only, never as the reason for the split.
@@ -684,6 +740,19 @@ def analysis_and_record(query: str, tier: HardwareTierLevel
         "needs_decomposition": needs_decomposition}
 
 
+def _cut_part(part: str) -> str:
+    """A part the splitter cut, without the frame around it and the marks
+    that closed it before the cut."""
+    return strip_command_frame(strip_command_frame(part), ".,;", leading=False)
+
+
+def _without_connective(part: str) -> str:
+    """A part the splitter cut, without the connective that leads it ("and",
+    "also", "then", "first", "finally")."""
+    return strip_command_frame(re.sub(r"^(?:and|also|then|first|finally)\s+", "", part,
+                                      flags=re.IGNORECASE))
+
+
 def split_compound(query: str) -> list[str]:
     """Split a compound query into individual sub-queries.
 
@@ -691,13 +760,23 @@ def split_compound(query: str) -> list[str]:
     sentence splitting if no conjunctions found. A command to run ends at its
     clause boundary (RUN_CLAUSE_BOUNDARY), and the words after it are split as
     a query of their own. A purpose clause that names the command's own
-    reading stays with its command (run_purpose_is_own_reading).
+    reading stays with its command (run_purpose_is_own_reading). Where the
+    boundary is one of the splitter's own split points, both parts are handed
+    on as the splitter hands on the parts it cuts there.
     """
     run = _run_clause(query)
     if run is not None and run[1] is not None and query[run[1].end():].strip():
         boundary = run[1]
-        return ([query[:boundary.start()].strip()]
-                + split_compound(query[boundary.end():]))
+        head, rest = query[:boundary.start()], query[boundary.end():]
+        point = _RUN_AT_A_SPLIT_POINT_RE.match(query, boundary.start())
+        if point is None or point.end() != boundary.end():
+            return [strip_command_frame(head)] + split_compound(rest)
+        parts = split_compound(rest)
+        if parts == [rest]:
+            cut = _without_connective(_cut_part(rest))
+            parts = (own_account_compound_parts(cut) or [cut]) if cut else []
+        head = _without_connective(_cut_part(head))
+        return [head] + parts if head and parts else [query]
     # The own-account arms' sentences, the elided words restored from the
     # first part (intents.own_account_compound_parts).
     own = own_account_compound_parts(query)
@@ -708,21 +787,21 @@ def split_compound(query: str) -> list[str]:
         return [clause for part in reading for clause in split_compound(part)]
     # Split on the M5 conjunctive signals: sequencing + imperative-joining +
     # interrogative-joining. No "plus" (arithmetic) — that stays one query.
-    split_pattern = re.compile(
-        rf"\s*(?:and\s+then|after\s+that|then\s+also|additionally|"
-        rf"(?:and\s+)?also\s+(?={_IMPERATIVE_VERBS}\b)|"
-        rf"and\s+{_CONDITIONAL_JOIN}(?={_IMPERATIVE_VERBS}\b)|"
-        rf"and\s+(?={_INTERROGATIVES}\b))\s*",
-        re.IGNORECASE,
-    )
+    split_pattern = re.compile(rf"\s*(?:{'|'.join(_SPLIT_POINTS)})\s*", re.IGNORECASE)
 
-    parts = split_pattern.split(query)
-    parts = [p.strip().rstrip(".,;") for p in parts if p.strip()]
+    def split(pattern, text):
+        parts, end = [], 0
+        for match in command_frame_matches(pattern, text):
+            parts.append(text[end:match.start()])
+            end = match.end()
+        parts.append(text[end:])
+        return [_cut_part(part) for part in parts if part.strip()]
+
+    parts = split(split_pattern, query)
 
     if len(parts) <= 1:
         # Try splitting on "then" alone
-        parts = re.split(r"\s*\bthen\b\s*", query, flags=re.IGNORECASE)
-        parts = [p.strip().rstrip(".,;") for p in parts if p.strip()]
+        parts = split(re.compile(rf"\s*{_THEN_SPLIT}\s*", re.IGNORECASE), query)
 
     # Commas followed by an action verb are a split point too — and this runs on
     # EVERY part, not only as a fallback when nothing else matched. A three-part
@@ -731,13 +810,10 @@ def split_compound(query: str) -> list[str]:
     # as a single clause, under-counting the actions the user asked for. Reads
     # the one shared alternation; it used to carry a shorter literal list of its
     # own, which is how save/find/write-joined clauses were missed here as well.
-    comma_split = re.compile(
-        rf",\s*(?:and\s+)?{_CONDITIONAL_JOIN}(?={_IMPERATIVE_VERBS}\b)",
-        re.IGNORECASE,
-    )
+    comma_split = re.compile(_COMMA_SPLIT, re.IGNORECASE)
     expanded: list[str] = []
     for part in parts:
-        bits = [b.strip().rstrip(".,;") for b in comma_split.split(part) if b.strip()]
+        bits = split(comma_split, part)
         expanded.extend(bits if len(bits) > 1 else [part])
     parts = expanded
 
@@ -750,8 +826,7 @@ def split_compound(query: str) -> list[str]:
     # Clean up: remove leading "and", "also", etc.
     cleaned = []
     for part in parts:
-        part = re.sub(r"^(?:and|also|then|first|finally)\s+", "", part,
-                      flags=re.IGNORECASE).strip()
+        part = _without_connective(part)
         if part:
             cleaned.extend(own_account_compound_parts(part) or [part])
 

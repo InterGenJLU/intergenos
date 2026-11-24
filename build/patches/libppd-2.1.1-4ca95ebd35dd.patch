@@ -1,0 +1,26 @@
+From 4ca95ebd35dd6eb23edaff9c6844bc06a74055c2 Mon Sep 17 00:00:00 2001
+From: Luuk Vinke <luukv83@protonmail.com>
+Date: Thu, 5 Nov 2026 17:15:24 +0100
+Subject: [PATCH] imagetops-pstops.c: Do not call cfImageClose() on a NULL
+ image
+
+Calling cfImageClose(img) when the image failed to open crashes the
+filter; skip the close since there is nothing to close.
+
+Fixes #79
+---
+ ppd/imagetops-pstops.c | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/ppd/imagetops-pstops.c b/ppd/imagetops-pstops.c
+index a1b2fccf..bf12609a 100644
+--- a/ppd/imagetops-pstops.c
++++ b/ppd/imagetops-pstops.c
+@@ -1178,7 +1178,6 @@ ppdFilterImageToPS(int inputfd,			// I - File descriptor input
+     if (log) log(ld, CF_LOGLEVEL_ERROR,
+ 		 "ppdFilterImageToPS: The print file could not be opened - %s",
+ 		 strerror(errno));
+-    cfImageClose(img);
+     fclose(doc.outputfp);
+     close(outputfd);
+     return (1);

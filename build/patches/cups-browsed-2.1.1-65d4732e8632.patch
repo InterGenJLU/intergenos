@@ -1,0 +1,24 @@
+From 65d4732e8632f563a4be6a809cbbeb8607111325 Mon Sep 17 00:00:00 2001
+From: Armaan Sandhu <armaan.sandhu0504@gmail.com>
+Date: Sun, 1 Nov 2026 19:35:34 -0500
+Subject: [PATCH] cups-browsed: don't use name@host for IPP printers with
+ DNS-SD naming
+
+get_local_queue_name() only wants to fall back to name@host when DNS-SD service name based naming isn't used. the check for IPP printers tested the is_cups_queue pointer instead of its value, wich is always true, so the fallback was used for them anyway. with the default settings, a printer whose name is taken by a manual queue got a name@host queue instead of being ignored.
+---
+ daemon/cups-browsed.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/daemon/cups-browsed.c b/daemon/cups-browsed.c
+index bb6c2de2..6c8af485 100644
+--- a/daemon/cups-browsed.c
++++ b/daemon/cups-browsed.c
+@@ -5269,7 +5269,7 @@ get_local_queue_name(const char *service_name,
+   if (!local_queue_name &&
+       (!*is_cups_queue ||
+        LocalQueueNamingRemoteCUPS != LOCAL_QUEUE_NAMING_DNSSD) &&
+-      (is_cups_queue ||
++      (*is_cups_queue ||
+        LocalQueueNamingIPPPrinter != LOCAL_QUEUE_NAMING_DNSSD))
+   {
+     if ((backup_queue_name = malloc((strlen(queue_name) +

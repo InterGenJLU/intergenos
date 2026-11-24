@@ -1,0 +1,38 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: add_job, refusing a job-name of the wrong type or count, or one that fails validation (a control byte among them), under StrictConformance No (the default), put the copy it made for the response's unsupported group in the variable that held the request's attribute and then asked ippDeleteAttribute to delete that copy from the request, which holds no such attribute, so nothing was deleted: the job kept the refused value first and the substituted Untitled second, and reported the refused value as its name; the copy now has its own variable and the request's attribute is deleted.
+Scope: scheduler/ipp.c
+
+--- a/scheduler/ipp.c
++++ b/scheduler/ipp.c
+@@ -1160,7 +1160,8 @@
+ {
+   http_status_t	status;			/* Policy status */
+   ipp_attribute_t *attr,		/* Current attribute */
+-		*auth_info;		/* auth-info attribute */
++		*auth_info,		/* auth-info attribute */
++		*unsup_attr;		/* Refused attribute's copy in the response */
+   const char	*mandatory;		/* Current mandatory job attribute */
+   const char	*val;			/* Default option value */
+   int		priority;		/* Job priority */
+@@ -1501,8 +1502,8 @@
+   {
+     send_ipp_status(con, IPP_ATTRIBUTES,
+                     _("Bad job-name value: Wrong type or count."));
+-    if ((attr = ippCopyAttribute(con->response, attr, 0)) != NULL)
+-      attr->group_tag = IPP_TAG_UNSUPPORTED_GROUP;
++    if ((unsup_attr = ippCopyAttribute(con->response, attr, 0)) != NULL)
++      unsup_attr->group_tag = IPP_TAG_UNSUPPORTED_GROUP;
+ 
+     if (StrictConformance)
+       return (NULL);
+@@ -1517,8 +1518,8 @@
+     send_ipp_status(con, IPP_ATTRIBUTES, _("Bad job-name value: %s"),
+                     cupsLastErrorString());
+ 
+-    if ((attr = ippCopyAttribute(con->response, attr, 0)) != NULL)
+-      attr->group_tag = IPP_TAG_UNSUPPORTED_GROUP;
++    if ((unsup_attr = ippCopyAttribute(con->response, attr, 0)) != NULL)
++      unsup_attr->group_tag = IPP_TAG_UNSUPPORTED_GROUP;
+ 
+     if (StrictConformance)
+       return (NULL);

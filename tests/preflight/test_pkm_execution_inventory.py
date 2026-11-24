@@ -92,7 +92,7 @@ def test_real_tree_matches_the_committed_contract():
     assert issues == []
     assert surfaces == 188
     assert calls > 0
-    assert shapes == 61
+    assert shapes == 62
     assert safe_launchers == 5
 
 

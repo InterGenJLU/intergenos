@@ -1,0 +1,136 @@
+Adapted for the 2.1.1 release from upstream commit 47aa1b4b3eaa8c01abbad02cae9e8974fc0a4527,
+https://github.com/OpenPrinting/libppd/commit/47aa1b4b3eaa8c01abbad02cae9e8974fc0a4527.patch
+(that view's sha256 ea6f353901b1c40c79e3500483fced67a1cba8da03f5088e4c66724bd58f35ad). The adaptation, hunk by hunk:
+  ppd/rastertops.c, hunk 1 of 6 (-247,8 +247,13): kept as published.
+  ppd/rastertops.c, hunk 2 of 6 (-267,17 +272,37): kept as published.
+  ppd/rastertops.c, hunk 3 of 6 (-307,6 +332,7): kept as published.
+  ppd/rastertops.c, hunk 4 of 6 (-410,7 +436,8): kept as published.
+  ppd/rastertops.c, hunk 5 of 6 (-516,7 +543,12): kept as published.
+  ppd/rastertops.c, hunk 6 of 6 (-542,5 +574,5): kept as published.
+  ppd/test_ppd_filter.c, hunk 1 of 4 (-6,7 +6,7): dropped; the 2.1.1 release does not ship ppd/test_ppd_filter.c.
+  ppd/test_ppd_filter.c, hunk 2 of 4 (-135,6 +135,7): dropped; the 2.1.1 release does not ship ppd/test_ppd_filter.c.
+  ppd/test_ppd_filter.c, hunk 3 of 4 (-416,6 +417,31): dropped; the 2.1.1 release does not ship ppd/test_ppd_filter.c.
+  ppd/test_ppd_filter.c, hunk 4 of 4 (-1268,6 +1294,93): dropped; the 2.1.1 release does not ship ppd/test_ppd_filter.c.
+Everything after this paragraph is the published view with the dropped file's section removed and
+nothing else changed: the message and the diffstat are upstream's, so the diffstat still counts the
+dropped file.
+
+From 47aa1b4b3eaa8c01abbad02cae9e8974fc0a4527 Mon Sep 17 00:00:00 2001
+From: Ronit Mehta <ronitdmehta@gmail.com>
+Date: Sat, 14 Nov 2026 04:37:58 +0530
+Subject: [PATCH] rastertops.c: Fail cleanly on truncated raster row read
+
+In write_flate(), verify non-zero header dimensions and malloc() results, and require cupsRasterReadPixels() to return header.cupsBytesPerLine bytes before compressing each row. On short reads or OOM, free allocated buffers, call deflateEnd(), and return Z_DATA_ERROR or Z_MEM_ERROR so uninitialized heap bytes are never compressed into PostScript output. Also free pixdata on fwrite() error.
+
+In ppdFilterRasterToPS(), propagate non-Z_OK status after z_error() and write_end_page() rather than returning 0.
+
+Add regression test T51 in ppd/test_ppd_filter.c for a two-page raster stream truncated after page 2's header.
+
+Fixes #86
+
+Signed-off-by: Ronit Mehta <ronitdmehta@gmail.com>
+---
+ ppd/rastertops.c      |  48 +++++++++++++++---
+ ppd/test_ppd_filter.c | 115 +++++++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 154 insertions(+), 9 deletions(-)
+
+diff --git a/ppd/rastertops.c b/ppd/rastertops.c
+index dc8bac7d..a6de81ba 100644
+--- a/ppd/rastertops.c
++++ b/ppd/rastertops.c
+@@ -247,8 +247,13 @@ write_flate(cups_raster_t *ras,	        // I - Image data
+ 						   // by deflate
+   unsigned char  *pixdata,
+                  *convertedpix;
+-  unsigned char  in[header.cupsBytesPerLine * 6],  // Input data buffer
+-                 out[header.cupsBytesPerLine * 6]; // Output data buffer
++  size_t         line_bytes = header.cupsBytesPerLine ?
++                              (size_t)header.cupsBytesPerLine : 1;
++  unsigned char  in[line_bytes * 6],  // Input data buffer
++                 out[line_bytes * 6]; // Output data buffer
++
++  if (header.cupsBytesPerLine == 0 || header.cupsHeight == 0)
++    return (Z_DATA_ERROR);
+ 		
+   // allocate deflate state
+   strm.zalloc = Z_NULL;
+@@ -267,17 +272,37 @@ write_flate(cups_raster_t *ras,	        // I - Image data
+   // compress until end of file
+   do
+   {
+-    pixdata = malloc(header.cupsBytesPerLine);
+-    cupsRasterReadPixels(ras, pixdata, header.cupsBytesPerLine);
++    if ((pixdata = malloc(header.cupsBytesPerLine)) == NULL)
++    {
++      (void)deflateEnd(&strm);
++      return (Z_MEM_ERROR);
++    }
++    if (cupsRasterReadPixels(ras, pixdata, header.cupsBytesPerLine) !=
++        header.cupsBytesPerLine)
++    {
++      free(pixdata);
++      (void)deflateEnd(&strm);
++      return (Z_DATA_ERROR);
++    }
+     if (flag)
+     {
+-      convertedpix = malloc(header.cupsBytesPerLine * 6);
++      if ((convertedpix = malloc(header.cupsBytesPerLine * 6)) == NULL)
++      {
++        free(pixdata);
++        (void)deflateEnd(&strm);
++        return (Z_MEM_ERROR);
++      }
+       convert_pixels(pixdata,convertedpix, header.cupsBytesPerLine);
+       alloc = header.cupsBytesPerLine * 6;
+     }
+     else
+     {
+-      convertedpix = malloc(header.cupsBytesPerLine);
++      if ((convertedpix = malloc(header.cupsBytesPerLine)) == NULL)
++      {
++        free(pixdata);
++        (void)deflateEnd(&strm);
++        return (Z_MEM_ERROR);
++      }
+       memcpy(convertedpix, pixdata, header.cupsBytesPerLine);
+       alloc = header.cupsBytesPerLine;
+     }
+@@ -307,6 +332,7 @@ write_flate(cups_raster_t *ras,	        // I - Image data
+       if (fwrite(out, 1, have, doc->outputfp) != have)
+       {
+ 	(void)deflateEnd(&strm);
++	free(pixdata);
+ 	if (convertedpix != NULL)
+ 	  free(convertedpix);
+ 	return (Z_ERRNO);
+@@ -410,7 +436,8 @@ ppdFilterRasterToPS(int inputfd,         // I - File descriptor input stream
+   cups_page_header_t  header;      // Page header from file
+   int                  empty,       // Is the input empty?
+                        Page = 0,    // variable for counting the pages
+-                       ret;         // Return value of deflate compression
++                       ret,         // Return value of deflate compression
++                       status = 0;  // Filter return status
+   cf_logfunc_t         log = data->logfunc;
+   void                 *ld = data->logdata;
+   cf_filter_iscanceledfunc_t iscanceled = data->iscanceledfunc;
+@@ -516,7 +543,12 @@ ppdFilterRasterToPS(int inputfd,         // I - File descriptor input stream
+     // Write the compressed image data
+     ret = write_flate(ras, header, &doc);
+     if (ret != Z_OK)
++    {
+       z_error(ret, &doc);
++      write_end_page(&doc);
++      status = 1;
++      break;
++    }
+     write_end_page(&doc);
+   }
+ 
+@@ -542,5 +574,5 @@ ppdFilterRasterToPS(int inputfd,         // I - File descriptor input stream
+   fclose(outputfp);
+   close(outputfd);
+ 
+-  return (0);
++  return (status);
+ }

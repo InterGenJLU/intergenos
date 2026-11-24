@@ -33,8 +33,10 @@ transport are injectable too, so this scanner unit-tests without a live server.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import logging
+import threading
 import time
 import urllib.request
 from typing import Callable
@@ -66,17 +68,37 @@ _NAME = "local-qwen"
 _ERROR_CATEGORY = "scanner.qwen-error"
 _UNAVAILABLE_CATEGORY = "scanner.qwen-unavailable"
 
+# The operations a turn waits on, as its trace and its ending name them.
+_REQUEST_LABEL = "Content check request"
+_START_LABEL = "Content check start-up"
+
 # Transport signature: (url, payload_bytes, timeout) -> parsed JSON dict.
 HttpPost = Callable[[str, bytes, float], dict]
 
 
 def _default_http_post(url: str, payload: bytes, timeout: float) -> dict:
-    """POST JSON to a local llama-server endpoint and return the parsed body."""
+    """POST JSON to a local llama-server endpoint and return the parsed body.
+
+    The open and every read are a turn's lower wait (turn_wait.open_http). On a
+    turn whose waits are bound, the turn's own bound ends the wait and its owner
+    closes the request's sockets: the per-operation socket timeout alone never
+    ended a reply that keeps coming. Without a bound turn it is the plain
+    request it always was.
+    """
+    from intergen import turn_wait
     req = urllib.request.Request(
         url, data=payload, headers={"Content-Type": "application/json"}
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with turn_wait.open_http(req, timeout=timeout, label=_REQUEST_LABEL) as resp:
         return json.loads(resp.read())
+
+
+class _Start:
+    """One start of the scanner's own server, however many scans wait for it."""
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.ok = False
 
 
 class LocalQwenScanner(Scanner):
@@ -101,6 +123,8 @@ class LocalQwenScanner(Scanner):
         self._idle_timeout = idle_timeout
         self._request_timeout = request_timeout
         self._last_used: float | None = None
+        self._start_lock = threading.Lock()
+        self._start: _Start | None = None
 
     @property
     def name(self) -> str:
@@ -113,15 +137,54 @@ class LocalQwenScanner(Scanner):
     # -- lifecycle (on-demand spawn + keep-alive + idle unload) --------------
 
     def _ensure_running(self) -> bool:
-        """Start the Qwen instance on demand; return True if it is serving."""
+        """Start the Qwen instance on demand; return True if it is serving.
+
+        The start belongs to the scanner, never to a turn. It runs once, on the
+        scanner's own thread and outside any turn's context, however many scans
+        ask for it, and a scan waits for it as a turn's lower wait
+        (turn_wait.wait_event): on a turn whose waits are bound, the turn's own
+        bound ends the wait and the turn's owner closes the turn, while the start
+        carries on and the server it brings up serves the next scan, warm. A
+        scan that binds no turn's waits waits for the start to end, as it always
+        did; the manager's own start-up budget bounds that.
+        """
         if self._model_path is None:
             return False
-        if self._manager.is_running():
-            return True
-        ok = self._manager.start(self._model_path, port=self._port)
-        if not ok:
-            logger.error("LocalQwenScanner could not start the Qwen llama-server")
-        return bool(ok)
+        with self._start_lock:
+            start = self._start
+            if start is None:
+                if self._manager.is_running():
+                    return True
+                start = self._start = _Start()
+                try:
+                    threading.Thread(target=contextvars.Context().run,
+                                     args=(self._run_start, start),
+                                     name="content-check-start", daemon=True).start()
+                except BaseException:
+                    self._start = None
+                    raise
+        from intergen import turn_wait
+        if turn_wait.configured():
+            turn_wait.wait_event(start.done, float("inf"), label=_START_LABEL)
+        else:
+            start.done.wait()
+        return start.ok
+
+    def _run_start(self, start: _Start) -> None:
+        """The start itself, on the scanner's thread; every waiter reads its end."""
+        ok = False
+        try:
+            ok = bool(self._manager.start(self._model_path, port=self._port))
+        except Exception as exc:  # noqa: BLE001 — a start that raises fails the scan closed
+            logger.error("LocalQwenScanner start raised %s", type(exc).__name__)
+        finally:
+            if not ok:
+                logger.error("LocalQwenScanner could not start the Qwen llama-server")
+            start.ok = ok
+            with self._start_lock:
+                if self._start is start:
+                    self._start = None
+            start.done.set()
 
     def unload_if_idle(self, now: float | None = None) -> bool:
         """Stop the instance if it has been idle past idle_timeout. The caller

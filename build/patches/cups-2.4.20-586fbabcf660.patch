@@ -1,0 +1,46 @@
+Upstream-Commit: 586fbabcf6603bce630fdf34cfa9e53eddd89019
+Upstream-URL: https://github.com/OpenPrinting/cups/commit/586fbabcf6603bce630fdf34cfa9e53eddd89019
+Scope: Product hunks are unchanged; only the CHANGES.md hunk is omitted.
+
+diff --git a/scheduler/ipp.c b/scheduler/ipp.c
+index 2611db233..7bb0814a0 100644
+--- a/scheduler/ipp.c
++++ b/scheduler/ipp.c
+@@ -8850,8 +8850,7 @@ print_job(cupsd_client_t  *con,		/* I - Client connection */
+     * Grab format from client...
+     */
+ 
+-    if (sscanf(format->values[0].string.text, "%15[^/]/%255[^;]", super,
+-               type) != 2)
++    if (sscanf(format->values[0].string.text, "%15[^/]/%255[^;]", super, type) != 2 || !_cups_strcasecmp(super, "printer"))
+     {
+       send_ipp_status(con, IPP_BAD_REQUEST,
+                       _("Bad document-format \"%s\"."),
+@@ -8869,7 +8868,7 @@ print_job(cupsd_client_t  *con,		/* I - Client connection */
+     * Use default document format...
+     */
+ 
+-    if (sscanf(default_format, "%15[^/]/%255[^;]", super, type) != 2)
++    if (sscanf(default_format, "%15[^/]/%255[^;]", super, type) != 2 || !_cups_strcasecmp(super, "printer"))
+     {
+       send_ipp_status(con, IPP_BAD_REQUEST,
+                       _("Bad document-format \"%s\"."),
+@@ -10105,8 +10104,7 @@ send_document(cupsd_client_t  *con,	/* I - Client connection */
+     * Grab format from client...
+     */
+ 
+-    if (sscanf(format->values[0].string.text, "%15[^/]/%255[^;]",
+-               super, type) != 2)
++    if (sscanf(format->values[0].string.text, "%15[^/]/%255[^;]", super, type) != 2 || !_cups_strcasecmp(super, "printer"))
+     {
+       send_ipp_status(con, IPP_BAD_REQUEST, _("Bad document-format \"%s\"."),
+ 	              format->values[0].string.text);
+@@ -10123,7 +10121,7 @@ send_document(cupsd_client_t  *con,	/* I - Client connection */
+     * Use default document format...
+     */
+ 
+-    if (sscanf(default_format, "%15[^/]/%255[^;]", super, type) != 2)
++    if (sscanf(default_format, "%15[^/]/%255[^;]", super, type) != 2 || !_cups_strcasecmp(super, "printer"))
+     {
+       send_ipp_status(con, IPP_BAD_REQUEST,
+                       _("Bad document-format-default \"%s\"."), default_format);

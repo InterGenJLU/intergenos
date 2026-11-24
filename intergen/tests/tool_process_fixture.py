@@ -27,17 +27,26 @@ from unittest import mock
 from intergen import dispatch_token as dt
 
 NO_USER_MANAGER = (
-    "no systemd user manager answers in this session, so a tool's process "
-    "cannot be started behind its boundary here"
+    "no systemd user manager answers in this session (under the suite's floor "
+    "the person's is refused, never asked), so a tool's process cannot be "
+    "started behind its boundary here"
 )
 
 
 def user_manager_answers() -> bool:
-    """Whether this session's systemd user manager answers at all."""
+    """Whether this session's systemd user manager answers at all.
+
+    The suite's floor is asked first: it refuses a manager client given --user
+    (intergen/tests/private_session_bus.py), the person's user manager being no
+    run's to reach, so under the floor this answers False without a start.
+    """
+    from intergen.tests import private_session_bus
+    argv = ["systemctl", "--user", "is-system-running"]
+    if private_session_bus.refuses(argv) is not None:
+        return False
     try:
         completed = subprocess.run(
-            ["systemctl", "--user", "is-system-running"],
-            capture_output=True, text=True, timeout=10,
+            argv, capture_output=True, text=True, timeout=10,
             stdin=subprocess.DEVNULL, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -91,6 +100,24 @@ def unit_search_path_is(*directories: Path | str):
     from intergen import tool_process
     return mock.patch.object(tool_process, "unit_search_path",
                              return_value=[str(d) for d in directories])
+
+
+def on_the_runs_own_bus(environment: dict[str, str]) -> dict[str, str]:
+    """`environment` with the run's own session bus in place of the account's.
+
+    The launcher writes the account's own bus into a command's environment
+    (DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus), as it writes the
+    account's own home. A cell that runs the launcher's program for real hands
+    it the run's bus instead, as it hands it the case's home: the suite's floor
+    refuses a start that hands a child the account's bus
+    (intergen/tests/private_session_bus.py).
+    """
+    address = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+    if not address:
+        raise AssertionError(
+            "the run has no session bus address of its own to hand the launcher's "
+            "program (intergen/tests/private_session_bus.py)")
+    return dict(environment, DBUS_SESSION_BUS_ADDRESS=address)
 
 
 def written_environment_and_program(argv: list[str]) -> tuple[dict[str, str], list[str]]:

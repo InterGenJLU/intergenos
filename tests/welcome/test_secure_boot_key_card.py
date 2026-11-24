@@ -132,7 +132,3 @@ class TestCardWidget(unittest.TestCase):
     def test_absent_when_enrolled(self):
         self.assertIsNone(welcome._build_secure_boot_card(
             {"enrolled": True, "queued": False, "secure_boot": True, "fingerprint": FP}))
-
-
-if __name__ == "__main__":
-    unittest.main()

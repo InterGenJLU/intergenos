@@ -80,6 +80,11 @@ OUTSIDE_THE_LEAF = {
         "D", "stays",
         "words too common to prove two sentences share a subject: a set of "
         "words that holds do, does and did, no mapping of a form to its verb"),
+    ("router.py", "_PKG_GERUND_VERB", "-"): (
+        "D M", "moves",
+        "the -ing forms a how-to names a package act by, each to its verb: a "
+        "table of a verb's forms, which comes to stand in verb_forms.py with "
+        "the change that makes the code-owned answers read it"),
     ("router.py", "_REQUEST_FIT_OPERATION_WORDS", "-"): (
         "D M", "undecided",
         "the words an operation is asked by, synonyms and nouns beside the "
@@ -118,6 +123,12 @@ OUTSIDE_THE_LEAF = {
         "D", "stays",
         "words that open a sentence about a tool: a set of words that holds "
         "do, does and did, no mapping of a form to its verb"),
+    ("tool_acts.py", "TABLE_ACTS", "-"): (
+        "D", "undecided",
+        "the acts the keyword tables dispatch with their verb, past and "
+        "participle, the claim screen's vocabulary beside TOOL_ACTS, held to "
+        "the tables by its own test: whether it reads verb_forms.py is "
+        "decided with the change that makes the code-owned answers read it"),
     ("tool_acts.py", "TOOL_ACTS", "-"): (
         "D", "undecided",
         "every act of a tool with its verb, past and participle, the claim "

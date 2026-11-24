@@ -131,7 +131,11 @@ class RunCommandTool(BaseTool):
             "devices, inspect files, check the network, and similar. Runs ONE "
             "command with no shell: pipes, redirection, ; && &, command "
             "substitution and subshells are not supported — ask for one plain "
-            "command at a time. Read-only commands run automatically. Write "
+            "command at a time. Patterns such as *.txt are not expanded: the "
+            "program is handed the words as typed, so name the files instead "
+            "(a pattern the program matches itself, as find -name and grep "
+            "--include, is handed to it as it must be). "
+            "Read-only commands run automatically. Write "
             "commands require user confirmation. Destructive commands are blocked."
         )
 
@@ -187,6 +191,7 @@ class RunCommandTool(BaseTool):
 
     def execute(self, arguments: dict[str, Any]) -> ToolResult:
         """Execute the command."""
+        deadline = time.monotonic() + self.run_bound_s(arguments)
         command = arguments.get("command", "").strip()
         timeout = _command_timeout(arguments)
 
@@ -351,6 +356,14 @@ class RunCommandTool(BaseTool):
                 raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), program)
             log.debug("Executing: %s (timeout=%ds, unit %s)", argv, timeout, unit)
             started = time.monotonic()
+            remaining = deadline - started
+            if remaining <= 0:
+                return ToolResult(
+                    call_id="", name=self.name, success=False,
+                    content="The command's time budget ended before it started.",
+                    executed=False, outcome="not_started",
+                    refusal="the command's time budget ended before it could start",
+                )
             try:
                 result = subprocess.run(
                     launch,
@@ -358,14 +371,16 @@ class RunCommandTool(BaseTool):
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
-                    timeout=timeout + tool_process.CLIENT_GRACE_SECONDS,
+                    # The command gets its own limit. The declared additional
+                    # grace belongs to cleanup, not to a second full wait.
+                    timeout=min(timeout, remaining),
                 )
             except subprocess.TimeoutExpired:
                 # The service outlives a client that gave up, so stop it rather
                 # than leave the command running after its answer is given, and
                 # clear it if the stop left it failed.
-                tool_process.stop_unit(unit)
-                tool_process.service_end(unit)
+                tool_process.stop_unit(unit, deadline=deadline)
+                tool_process.service_end(unit, deadline=deadline)
                 raise
             launched, stderr = tool_process.read_launch_report(result.stderr, unit)
             if not launched:
@@ -387,7 +402,7 @@ class RunCommandTool(BaseTool):
             # How a service that ended non-zero ended, from the manager's own
             # record (and the failed unit cleared): systemd-run's 1 is the same
             # for a program that exited 1 and one the sandbox stopped.
-            ended = (tool_process.service_end(unit)
+            ended = (tool_process.service_end(unit, deadline=deadline)
                      if result.returncode != 0 else None)
             if result.returncode != 0 and time.monotonic() - started >= timeout:
                 # The service's own RuntimeMaxSec ended the command.
@@ -451,12 +466,12 @@ class RunCommandTool(BaseTool):
                 success=result.returncode == 0,
             )
 
-        except subprocess.TimeoutExpired:
-            log.warning("Command timed out after %ds: %s", timeout, command)
+        except subprocess.TimeoutExpired as expired:
+            log.warning("Command timed out after %gs: %s", expired.timeout, command)
             return ToolResult(
                 call_id="",
                 name=self.name,
-                content=f"Command timed out after {timeout} seconds: {command}",
+                content=f"Command timed out after {expired.timeout:g} seconds: {command}",
                 success=False,
             )
         except OSError as e:

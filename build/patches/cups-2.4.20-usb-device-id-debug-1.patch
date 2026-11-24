@@ -1,0 +1,35 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: find_device wrote a USB printer's IEEE-1284 device ID raw on its debug line; the ID is now written with every control byte (below 0x20, or 0x7f) replaced by a question mark.
+Scope: backend/usb-libusb.c
+
+--- a/backend/usb-libusb.c
++++ b/backend/usb-libusb.c
+@@ -974,9 +974,25 @@
+ 	      make_device_uri(&printer, device_id, device_uri,
+ 			      sizeof(device_uri));
+ 
+-	      fprintf(stderr, "DEBUG2: Printer found with device ID: %s "
+-		      "Device URI: %s\n",
+-		      device_id, device_uri);
++	      {
++	       /*
++	        * Write the device ID with every control byte (below 0x20, or
++	        * 0x7f) replaced by a question mark, so that a line break in it
++	        * never starts a line of its own...
++	        */
++
++	        char	debug_id[1024],		/* Device ID for the debug line */
++			*debug_ptr;		/* Pointer into debug_id */
++
++	        strlcpy(debug_id, device_id, sizeof(debug_id));
++	        for (debug_ptr = debug_id; *debug_ptr; debug_ptr ++)
++	          if ((*debug_ptr & 255) < ' ' || *debug_ptr == 0x7f)
++	            *debug_ptr = '?';
++
++	        fprintf(stderr, "DEBUG2: Printer found with device ID: %s "
++		        "Device URI: %s\n",
++		        debug_id, device_uri);
++	      }
+ 
+ 	      if ((*cb)(&printer, device_uri, device_id, data))
+ 	      {

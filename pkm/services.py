@@ -37,6 +37,7 @@ in-place), and initramfs-related packages (changes only take effect on
 next boot's early boot path).
 """
 
+import os
 import re
 import subprocess
 import sys
@@ -269,6 +270,112 @@ def daemon_reload_needed(unit, scope="system"):
         return False
     return None
 
+
+def is_template_unit(unit):
+    """True for a template name: an empty instance between the "@" and the
+    type suffix (`getty@.service`), the one shape systemd refuses to answer
+    for (daemon_reload_needed, above). An instance (`getty@tty1.service`)
+    and a plain unit are not templates."""
+    stem, dot, unit_type = unit.rpartition(".")
+    return bool(dot and unit_type) and stem.endswith("@") and len(stem) > 1
+
+
+def loaded_units(scope="system"):
+    """The names of every unit `scope`'s manager has loaded, or None.
+
+    `systemctl list-units --all --plain --no-legend --full`: --all keeps the
+    loaded units that are not active, --plain leaves out the status bullet
+    so the first field is the name, --full keeps a long name whole. No
+    pattern is handed to systemd; callers match names exactly in Python, so
+    no glob or escaping rule stands between a template and its instances.
+
+    None covers every outcome that is not a real listing: no systemctl, a
+    manager that cannot be reached, a non-zero exit, a timeout, and an EMPTY
+    listing, which no running manager gives (its root slice is always
+    loaded). It is never folded into "nothing is loaded": that would turn a
+    question systemd did not answer into "nothing is owed".
+    """
+    argv = [SYSTEMCTL]
+    if scope == "user":
+        argv.append("--user")
+    argv += ["list-units", "--all", "--plain", "--no-legend", "--full",
+             "--no-pager"]
+    try:
+        result = subprocess.run(  # trace-coverage: allow — read-only unit listing
+            argv, capture_output=True, text=True, timeout=10,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return None
+    if result.returncode != 0:
+        return None
+    names = {line.split()[0] for line in (result.stdout or "").splitlines()
+             if line.split()}
+    return names or None
+
+
+def template_instances(template, loaded):
+    """The instances of `template` among the `loaded` unit names, sorted:
+    every name with the template's own prefix (up to and including "@"), its
+    own type suffix, and a non-empty instance between them."""
+    stem, _dot, unit_type = template.rpartition(".")
+    suffix = "." + unit_type
+    return sorted(
+        name for name in loaded
+        if name.startswith(stem) and name.endswith(suffix)
+        and len(name) > len(stem) + len(suffix)
+    )
+
+
+def reload_owed(units, scope="system"):
+    """Which of `units`, replaced in `scope`, systemd says are stale, and
+    which it gave no answer for: (owed, unknown), each sorted, each name
+    asked once.
+
+    A unit is asked in its own name (daemon_reload_needed). A TEMPLATE is
+    refused by systemd outright, so asking it in its own name can only come
+    back unanswered: every template a transaction replaced was listed as
+    "systemd did not answer", whatever the machine's state. A template is
+    asked instead through what systemd CAN answer for it, its loaded
+    instances: each instance the manager lists is asked in its own name and
+    reported by its own answer.
+
+    A template with NO loaded instance is left out, and this is the reason:
+    the manager holds no definition taken from it, so there is nothing to be
+    stale, and the next instance started reads the file as it is now (the
+    measured fact for any unit whose file exists but which the manager has
+    not loaded; see daemon_reload_needed). The listing answered, so it is
+    not "unknown".
+
+    When the listing itself gives no answer (loaded_units returns None),
+    nothing is known about the template's instances and the template stays
+    on the unknown line: a real non-answer is still said.
+    """
+    owed, unknown, asked = [], [], set()
+    loaded, listed = None, False
+
+    def ask(name):
+        if name in asked:
+            return
+        asked.add(name)
+        answer = daemon_reload_needed(name, scope)
+        if answer is True:
+            owed.append(name)
+        elif answer is None:
+            unknown.append(name)
+
+    for unit in sorted(set(units)):
+        if not is_template_unit(unit):
+            ask(unit)
+            continue
+        if not listed:
+            loaded, listed = loaded_units(scope), True
+        if loaded is None:
+            unknown.append(unit)
+            continue
+        for instance in template_instances(unit, loaded):
+            ask(instance)
+    return sorted(owed), sorted(unknown)
+
 # Boot / kernel artifacts whose upgrade takes effect only on the next boot —
 # the manifest-inference fallback for reboot when a package is not in the
 # structural REBOOT_TRIGGER_PACKAGES name set (e.g. an out-of-tree module pkg
@@ -331,42 +438,73 @@ def query_active_services(unit_names):
 
     Returns:
         list[str] — unit names that are currently active. Each returned
-        name matches its input form (no normalization).
+        name matches its input form (no normalization), except that a
+        TEMPLATE is answered by its running instances, each in its own name.
+
+    A template (`openvpn-server@.service`) is never active itself; its
+    instances are. Asked in its own name it could never be named here, so a
+    running instance of an upgraded templated service was never flagged for
+    restart. It is asked instead through the instances the manager has
+    loaded, the rule reload_owed follows. When that listing gives no answer
+    the template is skipped with a warning, like any unit whose state could
+    not be read, unless systemctl is absent altogether.
     """
     if not unit_names:
         return []
     active = []
+    loaded, listed = None, False
     for unit in unit_names:
-        try:
-            if _TRACE_AVAILABLE:
-                result = _trace.traced_run(
-                    [SYSTEMCTL, "is-active", "--quiet", unit],
-                    timeout=10, phase="pkm_service_query",
-                    intent=f"is-active check for {unit}",
+        names = [unit]
+        if is_template_unit(unit):
+            if not listed:
+                loaded, listed = loaded_units("system"), True
+            if loaded is None:
+                if not _systemctl_present():
+                    return []
+                sys.stderr.write(
+                    f"  WARNING: could not list the loaded instances of "
+                    f"{unit}; skipping it (a running instance may still "
+                    f"need a restart).\n"
                 )
-            else:
-                result = subprocess.run(  # trace-coverage: allow — _trace shim unavailable fallback
-                    [SYSTEMCTL, "is-active", "--quiet", unit],
-                    capture_output=True, timeout=10,
+                continue
+            names = template_instances(unit, loaded)
+        for name in names:
+            try:
+                if _TRACE_AVAILABLE:
+                    result = _trace.traced_run(
+                        [SYSTEMCTL, "is-active", "--quiet", name],
+                        timeout=10, phase="pkm_service_query",
+                        intent=f"is-active check for {name}",
+                    )
+                else:
+                    result = subprocess.run(  # trace-coverage: allow — _trace shim unavailable fallback
+                        [SYSTEMCTL, "is-active", "--quiet", name],
+                        capture_output=True, timeout=10,
+                    )
+                if result.returncode == 0:
+                    active.append(name)
+            except FileNotFoundError:
+                # systemctl genuinely absent (chroot / container / non-systemd
+                # init) — nothing is running to flag for restart. This is the
+                # ONLY condition that justifies abandoning the whole scan.
+                return []
+            except (subprocess.TimeoutExpired, OSError) as e:
+                # PKM-A12: a single flaky/slow unit must NOT mask every other
+                # active service. Returning [] here told the user "no restart
+                # needed" while running daemons had been upgraded (stale
+                # daemon code). Skip this one unit (state unknown) and keep
+                # scanning.
+                sys.stderr.write(
+                    f"  WARNING: could not query service state for {name}: "
+                    f"{e}; skipping it (it may still need a restart).\n"
                 )
-            if result.returncode == 0:
-                active.append(unit)
-        except FileNotFoundError:
-            # systemctl genuinely absent (chroot / container / non-systemd
-            # init) — nothing is running to flag for restart. This is the ONLY
-            # condition that justifies abandoning the whole scan.
-            return []
-        except (subprocess.TimeoutExpired, OSError) as e:
-            # PKM-A12: a single flaky/slow unit must NOT mask every other
-            # active service. Returning [] here told the user "no restart
-            # needed" while running daemons had been upgraded (stale daemon
-            # code). Skip this one unit (state unknown) and keep scanning.
-            sys.stderr.write(
-                f"  WARNING: could not query service state for {unit}: {e}; "
-                f"skipping it (it may still need a restart).\n"
-            )
-            continue
+                continue
     return active
+
+
+def _systemctl_present():
+    """Whether systemctl exists at all (a chroot or a container has none)."""
+    return os.path.exists(SYSTEMCTL)
 
 
 def classify_restart_requirement(package_name, file_list,
@@ -737,17 +875,12 @@ def format_next_steps(classifications, estimate=False, color=False):
     # AFTER it: a property read before the change describes the state
     # before the change, so the pre-transaction estimate carries no reload
     # line at all. Each answer is systemd's own — daemon_reload_needed says
-    # why it is never computed, and why only a "yes" is ever acted on.
+    # why it is never computed, and why only a "yes" is ever acted on;
+    # reload_owed says how a template is asked through its loaded instances.
     reload_sections = []
     if not estimate:
         for scope in ("system", "user"):
-            owed, unknown = [], []
-            for unit in sorted(set(replaced_units[scope])):
-                answer = daemon_reload_needed(unit, scope)
-                if answer is True:
-                    owed.append(unit)
-                elif answer is None:
-                    unknown.append(unit)
+            owed, unknown = reload_owed(replaced_units[scope], scope)
             if owed or unknown:
                 reload_sections.append((scope, owed, unknown))
 

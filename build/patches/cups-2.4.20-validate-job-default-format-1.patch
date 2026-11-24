@@ -1,0 +1,38 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: validate_job checked only a document-format the request named, so a Validate-Job naming no format to a queue whose default document-format is a printer/ or prefilter/ type was answered successful-ok where Print-Job and Send-Document refuse that default; it is now refused the same way, with bad-request.
+Scope: scheduler/ipp.c
+
+--- a/scheduler/ipp.c
++++ b/scheduler/ipp.c
+@@ -11785,6 +11785,7 @@
+ 					/* Supertype of file */
+ 			type[MIME_MAX_TYPE];
+ 					/* Subtype of file */
++  const char		*default_format;/* Default document format */
+   cupsd_printer_t	*printer;	/* Printer */
+ 
+ 
+@@ -11901,6 +11902,23 @@
+     return;
+   }
+ 
++ /*
++  * With no document-format, is the queue's default document format one that
++  * Print-Job and Send-Document accept?
++  */
++
++  if (!format &&
++      (default_format = cupsGetOption("document-format", printer->num_options,
++                                      printer->options)) != NULL &&
++      (sscanf(default_format, "%15[^/]/%255[^;]", super, type) != 2 ||
++       !_cups_strcasecmp(super, "printer") ||
++       !_cups_strcasecmp(super, "prefilter")))
++  {
++    send_ipp_status(con, IPP_BAD_REQUEST,
++                    _("Bad document-format \"%s\"."), default_format);
++    return;
++  }
++
+  /*
+   * Check policy...
+   */

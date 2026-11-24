@@ -1,5 +1,5 @@
 name: nodejs
-version: "22.23.4"
+version: "22.23.5"
 release: 5  # r5: Update to Node.js 22.23.4; the --shared-brotli build path uses system Brotli 1.2.1 for CVE-2026-111497. Remove the Python 3.14 patch declaration because both changes are included upstream.  # r4: `check()` is changed to invoke upstream's offline `default` suite through `tools/test.py` instead of the make target that tried to fetch documentation tooling before any test ran. Static recipe tests pin that invocation; a post-change package build and upstream-suite run were not recorded in this change. Installed bytes are unchanged. HAND bump: pinned-upstream recipe, untracked by bump-changed-releases.py.  # r3: the test-suite policy is declared instead of every failure being masked, and the stale failure count in the comment beside it is corrected to what the suite actually reports.  # hook-contract wave: doc symlink moved post_install -> do_install (owned payload)
 description: JavaScript runtime built on V8
 license: MIT
@@ -9,7 +9,7 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://nodejs.org/dist/v${version}/node-v${version}.tar.xz
-  sha256: 7b9adc82d612d0a2a863d96c46de2292552e250cee51956ebbe0146c42aacae9
+  sha256: 6cce7c58bf058700c643944903d60a325e8c9ceede1f5c2c088b435f2ada091a
 dependencies:
   build:
   - brotli

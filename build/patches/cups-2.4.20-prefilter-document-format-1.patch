@@ -1,0 +1,42 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: print_job and send_document refused a document-format, or a document-format default, whose type is printer/<name>, but accepted prefilter/<name>, the other type the scheduler creates for a queue; both are now refused.
+Scope: scheduler/ipp.c
+
+--- a/scheduler/ipp.c
++++ b/scheduler/ipp.c
+@@ -8887,7 +8887,7 @@
+     * Grab format from client...
+     */
+ 
+-    if (sscanf(format->values[0].string.text, "%15[^/]/%255[^;]", super, type) != 2 || !_cups_strcasecmp(super, "printer"))
++    if (sscanf(format->values[0].string.text, "%15[^/]/%255[^;]", super, type) != 2 || !_cups_strcasecmp(super, "printer") || !_cups_strcasecmp(super, "prefilter"))
+     {
+       send_ipp_status(con, IPP_BAD_REQUEST,
+                       _("Bad document-format \"%s\"."),
+@@ -8905,7 +8905,7 @@
+     * Use default document format...
+     */
+ 
+-    if (sscanf(default_format, "%15[^/]/%255[^;]", super, type) != 2 || !_cups_strcasecmp(super, "printer"))
++    if (sscanf(default_format, "%15[^/]/%255[^;]", super, type) != 2 || !_cups_strcasecmp(super, "printer") || !_cups_strcasecmp(super, "prefilter"))
+     {
+       send_ipp_status(con, IPP_BAD_REQUEST,
+                       _("Bad document-format \"%s\"."),
+@@ -10142,7 +10142,7 @@
+     * Grab format from client...
+     */
+ 
+-    if (sscanf(format->values[0].string.text, "%15[^/]/%255[^;]", super, type) != 2 || !_cups_strcasecmp(super, "printer"))
++    if (sscanf(format->values[0].string.text, "%15[^/]/%255[^;]", super, type) != 2 || !_cups_strcasecmp(super, "printer") || !_cups_strcasecmp(super, "prefilter"))
+     {
+       send_ipp_status(con, IPP_BAD_REQUEST, _("Bad document-format \"%s\"."),
+ 	              format->values[0].string.text);
+@@ -10159,7 +10159,7 @@
+     * Use default document format...
+     */
+ 
+-    if (sscanf(default_format, "%15[^/]/%255[^;]", super, type) != 2 || !_cups_strcasecmp(super, "printer"))
++    if (sscanf(default_format, "%15[^/]/%255[^;]", super, type) != 2 || !_cups_strcasecmp(super, "printer") || !_cups_strcasecmp(super, "prefilter"))
+     {
+       send_ipp_status(con, IPP_BAD_REQUEST,
+                       _("Bad document-format-default \"%s\"."), default_format);

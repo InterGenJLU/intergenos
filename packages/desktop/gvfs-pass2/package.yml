@@ -10,6 +10,9 @@ install_func: do_install
 source:
 - url: https://download.gnome.org/sources/gvfs/1.58/gvfs-${version}.tar.xz
   sha256: ad9d5bf0b45caf232520df0adee51eb650200b0370680f80a350ead9d1d61ddf
+patches:
+  - file: gvfs-1.58.2-afc-icon-name-1.patch
+    sha256: a5ad8b1e8ebdadc7c8f585d735cd7e84ae121dde514314e3ff5e7ae233535dd0
 dependencies:
   build:
   - glib-networking

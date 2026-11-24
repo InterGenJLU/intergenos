@@ -1,0 +1,184 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: SNMP string values from a printer were written raw on debug lines (asn1_debug's OCTET STRING, the discovery backend's community, the supply code's hrDeviceDesc and colorant, and backendNetworkSideCB's Returning lines, the second of which printed the bytes after a string value, stale data of an earlier reply among them); each is now written with every control byte (below 0x20, or 0x7f) replaced by a question mark, and the Returning line writes exactly the value. The decoder stays binary-safe: the error-state bitmask and a driver's side-channel bytes are unchanged.
+Scope: cups/snmp.c, backend/network.c, backend/snmp-supplies.c, backend/snmp.c
+
+--- a/cups/snmp.c
++++ b/cups/snmp.c
+@@ -848,10 +848,26 @@
+           break;
+ 
+       case CUPS_ASN1_OCTET_STRING :
+-          fprintf(stderr, "%s%*sOCTET STRING %d bytes \"%s\"\n", prefix,
+-	          indent, "", value_length,
+-		  asn1_get_string(&buffer, bufend, value_length, string,
+-				  sizeof(string)));
++          {
++	   /*
++	    * Write the string with every control byte (below 0x20, or 0x7f)
++	    * replaced by a question mark, so that a line break in a peer's
++	    * value never starts a line of its own...
++	    */
++
++	    char	*strptr;	/* Pointer into string */
++
++	    if (!asn1_get_string(&buffer, bufend, value_length, string,
++	                         sizeof(string)))
++	      string[0] = '\0';
++
++	    for (strptr = string; *strptr; strptr ++)
++	      if ((*strptr & 255) < ' ' || *strptr == 0x7f)
++	        *strptr = '?';
++
++	    fprintf(stderr, "%s%*sOCTET STRING %d bytes \"%s\"\n", prefix,
++	            indent, "", value_length, string);
++	  }
+           break;
+ 
+       case CUPS_ASN1_HEX_STRING :
+--- a/backend/network.c
++++ b/backend/network.c
+@@ -19,6 +19,13 @@
+ 
+ 
+ /*
++ * Local functions...
++ */
++
++static void	network_debug_value(const char *data, int datalen);
++
++
++/*
+  * 'backendCheckSideChannel()' - Check the side-channel for pending requests.
+  */
+ 
+@@ -184,8 +191,7 @@
+ 	         count --, dataptr += strlen(dataptr))
+ 	      strlcpy(dataptr, snmp_value, sizeof(data) - (size_t)(dataptr - data));
+ 
+-	    fprintf(stderr, "DEBUG: Returning %s %s\n", data,
+-	            data + strlen(data) + 1);
++	    network_debug_value(data, (int)(dataptr - data));
+ 
+ 	    status  = CUPS_SC_STATUS_OK;
+ 	    datalen = (int)(dataptr - data);
+@@ -286,7 +292,7 @@
+ 		    break;
+               }
+ 
+-	      fprintf(stderr, "DEBUG: Returning %s %s\n", data, data + datalen);
++	      network_debug_value(data, datalen);
+ 
+ 	      status = CUPS_SC_STATUS_OK;
+ 	    }
+@@ -353,3 +359,31 @@
+ 
+   return (cupsSideChannelWrite(command, status, data, datalen, 1.0));
+ }
++
++
++/*
++ * 'network_debug_value()' - Write a side-channel SNMP reply on one DEBUG line.
++ *
++ * The OID and exactly the value's bytes are written, every control byte
++ * (below 0x20, or 0x7f) of the value replaced by a question mark, so that a
++ * line break in a printer's value never starts a line of its own.
++ */
++
++static void
++network_debug_value(const char *data,	/* I - OID, nul byte, value */
++                    int        datalen)	/* I - Length of data */
++{
++  const char	*valptr,		/* Pointer into value */
++		*valend;		/* End of value */
++
++
++  valptr = data + strlen(data) + 1;
++  valend = data + datalen;
++
++  fprintf(stderr, "DEBUG: Returning %s ", data);
++
++  for (; valptr < valend; valptr ++)
++    putc(((*valptr & 255) < ' ' || *valptr == 0x7f) ? '?' : *valptr, stderr);
++
++  putc('\n', stderr);
++}
+--- a/backend/snmp-supplies.c
++++ b/backend/snmp-supplies.c
+@@ -550,9 +550,23 @@
+     num_supplies = 0;
+   }
+   else
++  {
++    char	*descptr;			/* Pointer into description */
++
+     strlcpy(description, (char *)packet.object_value.string.bytes,
+             sizeof(description));
+ 
++   /*
++    * The description is text: replace every control byte (below 0x20, or 0x7f)
++    * by a question mark, so that a line break in it never starts a line of its
++    * own where it is written...
++    */
++
++    for (descptr = description; *descptr; descptr ++)
++      if ((*descptr & 255) < ' ' || *descptr == 0x7f)
++        *descptr = '?';
++  }
++
+   fprintf(stderr, "DEBUG2: hrDeviceDesc=\"%s\"\n", description);
+ 
+  /*
+@@ -822,8 +836,24 @@
+ 
+     i = packet->object_name[prtMarkerColorantValueOffset];
+ 
+-    fprintf(stderr, "DEBUG2: prtMarkerColorantValue.1.%d = \"%s\"\n", i,
+-            (char *)packet->object_value.string.bytes);
++    {
++     /*
++      * Write the colorant with every control byte (below 0x20, or 0x7f)
++      * replaced by a question mark; the value itself is compared unchanged...
++      */
++
++      char	colorant[CUPS_SNMP_MAX_STRING],	/* Colorant for the debug line */
++		*colptr;			/* Pointer into colorant */
++
++      strlcpy(colorant, (char *)packet->object_value.string.bytes,
++              sizeof(colorant));
++      for (colptr = colorant; *colptr; colptr ++)
++        if ((*colptr & 255) < ' ' || *colptr == 0x7f)
++          *colptr = '?';
++
++      fprintf(stderr, "DEBUG2: prtMarkerColorantValue.1.%d = \"%s\"\n", i,
++              colorant);
++    }
+ 
+     for (j = 0; j < num_supplies; j ++)
+       if (supplies[j].colorant == i)
+--- a/backend/snmp.c
++++ b/backend/snmp.c
+@@ -924,7 +924,23 @@
+     return;
+   }
+ 
+-  debug_printf("DEBUG: community=\"%s\"\n", packet.community);
++  {
++   /*
++    * Write the peer's community with every control byte (below 0x20, or 0x7f)
++    * replaced by a question mark...
++    */
++
++    char	community[sizeof(packet.community)],
++					/* Community for the debug line */
++		*comptr;		/* Pointer into community */
++
++    strlcpy(community, packet.community, sizeof(community));
++    for (comptr = community; *comptr; comptr ++)
++      if ((*comptr & 255) < ' ' || *comptr == 0x7f)
++        *comptr = '?';
++
++    debug_printf("DEBUG: community=\"%s\"\n", community);
++  }
+   debug_printf("DEBUG: request-id=%d\n", packet.request_id);
+   debug_printf("DEBUG: error-status=%d\n", packet.error_status);
+ 

@@ -12,6 +12,12 @@ install_func: do_install
 source:
 - url: https://files.pythonhosted.org/packages/1a/81/6095237b86a3116c4789f28c4435d5296c00c0fc74ffde99008fd6b3a36c/diffusers-0.39.0.tar.gz
   sha256: 14bb1d98c85a0e463d734c99aaa73b480a7bc9bad22af30fbf730ef8f09c1d67
+# Helper correction from an open upstream change, not an upstream release:
+# https://github.com/huggingface/diffusers/pull/14225
+# 8b98c66ee20f0fe3dc6e4d7d6a48af7441277e79; image construction infers its mode.
+patches:
+- file: diffusers-0.39.0-depth-image-1.patch
+  sha256: d609e0393b0412c25a9a3f78b331ab8f83c4792701093d193b43f8000dd6b8c7
 dependencies:
   build:
   - setuptools

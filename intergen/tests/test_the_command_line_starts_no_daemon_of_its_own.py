@@ -65,14 +65,16 @@ class TheServiceIsReportedNotStartedTests(unittest.TestCase):
         code, out, err = _run(["ask", "what is my hostname?"])
         self.assertEqual(code, 2, err)
         self.assertIn("not running", err)
-        self.assertIn("systemctl --user start intergen", err)
+        self.assertIn("systemctl --user unmask intergen && "
+                      "systemctl --user enable --now intergen", err)
         self.assertIn("inactive", err)
         self.assertNotIn("Starting direct session", out)
 
     def test_the_frontier_question_starts_nothing_either(self):
         code, _out, err = _run(["ask-frontier", "what is my hostname?"])
         self.assertEqual(code, 2, err)
-        self.assertIn("systemctl --user start intergen", err)
+        self.assertIn("systemctl --user unmask intergen && "
+                      "systemctl --user enable --now intergen", err)
 
     def test_a_service_manager_that_cannot_be_asked_says_unknown(self):
         import intergen.dbus_daemon as daemon_mod

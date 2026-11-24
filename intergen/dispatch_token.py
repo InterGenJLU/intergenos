@@ -91,7 +91,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from intergen.held_open import HeldOpenRefused, held_directory, open_held_at
+from intergen.held_open import (HeldOpenRefused, held_directory, open_held_at,
+                                open_regular)
 from intergen.private_state import STATE_TREE_RELATIVE_PATHS, owned_roots, private_dir
 
 logger = logging.getLogger(__name__)
@@ -751,11 +752,18 @@ def opened_refusing_install_secrets(path: object, flags: int,
     at a time by descriptor, never through a link, a regular file only, and the
     kernel's own path for what opened must be the path that was checked.
 
+    In the person's own process an existing object is opened as
+    held_open.open_regular opens it: without waiting on a FIFO or a device, and
+    handed on only when the descriptor that opened is a regular file, so a path
+    the call names can never hold the tool until something arrives at its
+    other end.
+
     Returns the open descriptor, which the caller owns and must close. Raises
     InstallSecretRefused if the object is one of the install's secret files,
     CreatedFileNotRemoved (an OSError) in its place when a file created for a
     refused write could not be removed, PathNotOpenedAsChecked (an OSError)
-    under the runner, and OSError from the open itself.
+    under the runner, HeldOpenRefused (an OSError) in the person's own process
+    when what opened is not a regular file, and OSError from the open itself.
     """
     if made is not None:
         if made.innermost is not None:
@@ -765,7 +773,7 @@ def opened_refusing_install_secrets(path: object, flags: int,
     if _under_the_privileged_runner():
         return _opened_as_checked(path, flags, mode)
     if not flags & os.O_CREAT:
-        return _refusing_install_secrets(os.open(path, flags, mode), path)
+        return _refusing_install_secrets(open_regular(path, flags, mode), path)
     try:
         return _opened_or_created(path, flags, mode)
     except FileExistsError:
@@ -804,7 +812,7 @@ def _opened_or_created(path: object, flags: int, mode: int) -> int:
     """Open an existing object without O_CREAT; create only if none is there."""
     if not flags & os.O_EXCL:
         try:
-            fd = os.open(path, flags & ~os.O_CREAT, mode)
+            fd = open_regular(path, flags & ~os.O_CREAT, mode)
         except FileNotFoundError:
             pass
         else:

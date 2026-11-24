@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# cups 2.4.16 — Common UNIX Printing System
+# cups 2.4.20 — Common UNIX Printing System
 # BLFS 13.0
 
 configure() {
@@ -10,13 +10,39 @@ configure() {
     # BLFS required fixes
     sed -i 's#@CUPS_HTMLVIEW@#firefox#' desktop/cups.desktop.in
 
-    # Fix IPP runtime issue
-    sed -i '/& ipp->prev)/s/prev/& \&\& ipp->prev->next == *attr/' cups/ipp.c
+    # The IPP previous-node check is included in the upstream source.
 
-    ./configure --libdir=/usr/lib            \
-                --with-rundir=/run/cups      \
-                --with-system-groups=lpadmin \
+    # Preserve the installed library choices and printing identities explicitly.
+    ./configure --libdir=/usr/lib                  \
+                --with-rundir=/run/cups            \
+                --with-system-groups=lpadmin       \
+                --with-cups-user=lp                \
+                --with-cups-group=lp               \
+                --enable-libusb                    \
+                --enable-acl                       \
+                --enable-dbus                      \
+                --with-dbusdir=/etc/dbus-1          \
+                --enable-pam                       \
+                --with-tls=openssl                 \
+                --with-dnssd=avahi                 \
+                --with-ondemand=systemd            \
+                --with-systemd=/usr/lib/systemd/system \
+                --with-container=none              \
                 --with-docdir=/usr/share/cups/doc-${version}
+
+    # AppArmor and snapd have no independent configure switches. Verify their
+    # detected choices, together with the requested optional library support.
+    local feature
+    for feature in LIBUSB LIBZ ACL_INIT DBUS LIBPAM OPENSSL DNSSD AVAHI SYSTEMD LIBAPPARMOR; do
+        if ! grep -qx "#define HAVE_${feature} 1" config.h; then
+            echo "CUPS configure did not enable required HAVE_${feature}" >&2
+            return 1
+        fi
+    done
+    if ! grep -qx '/\* #undef HAVE_LIBSNAPDGLIB \*/' config.h; then
+        echo 'CUPS configure selected unexpected snapd support' >&2
+        return 1
+    fi
 }
 
 build() {

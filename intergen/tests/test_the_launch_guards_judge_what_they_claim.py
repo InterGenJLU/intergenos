@@ -39,7 +39,7 @@ import pytest
 
 from intergen import tool_process
 from intergen.tests.tool_process_fixture import (
-    systemd_run_answer, written_environment_and_program,
+    on_the_runs_own_bus, systemd_run_answer, written_environment_and_program,
 )
 
 UNIT = "a-launch-case.service"
@@ -224,7 +224,7 @@ class AStandInsStartIsJudgedByItsHome(unittest.TestCase):
         environment, program = written_environment_and_program(
             self.launch(["/usr/bin/touch", str(self.trace)]))
         environment["HOME"] = str(self.root)
-        done = subprocess.run(program, env=environment, check=False)
+        done = subprocess.run(program, env=on_the_runs_own_bus(environment), check=False)
         self.assertEqual(done.returncode, 0)
         self.assertTrue(self.trace.exists())
 

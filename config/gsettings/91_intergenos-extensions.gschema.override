@@ -1,6 +1,6 @@
 # InterGenOS GNOME Shell Extensions
 #
-# Default-enabled extensions for all new users (currently 9 enabled in the
+# Default-enabled extensions for all new users (currently 12 enabled in the
 # enabled-extensions list below). Additional extensions are installed
 # system-wide but stay disabled by default; users can enable/disable via
 # the Extensions app or the first-boot greeter.
@@ -8,26 +8,27 @@
 # To apply: glib-compile-schemas /usr/share/glib-2.0/schemas/
 
 [org.gnome.shell]
-# Order is load-bearing for v7.1: intergen-no-overview MUST be first so its
-# Pattern X1 mutation (Main.sessionMode.hasOverview=false + _stateAdjustment.
-# value=HIDDEN) fires BEFORE systemBackground 'loaded' triggers the
-# _prepareStartupAnimation -> _startupAnimationSession chain that reads
-# hasOverview. Empirical validation 2026-05-21T~07:Z: with intergen-no-
-# overview at position 9, the runStartupAnimation animation started before
-# our mutation landed, producing a ~250ms overview flash. Placing intergen-
-# no-overview first eliminates the race window. intergen-firstboot second
-# so its addTopChrome overlay is ready as belt-and-suspenders coverage.
+# This list's order is not the order the shell starts the extensions in. At
+# startup GNOME Shell 49 enables each extension as its scan of the extension
+# directories finds it (extensionSystem.js _loadExtensions enables during the
+# scan), and Gio returns a directory's entries sorted by inode, so the startup
+# order is the order the install created the extension directories in,
+# re-sorted only to put an extension that declares more session modes first.
+# The list's order is the order the shell enables them in again after an
+# unlock. intergen-no-overview and intergen-firstboot stay first, and every
+# writer of the list keeps intergen-no-overview at the front; its place here
+# does not change when it starts.
 #
-# dash-to-panel + arcmenu (the Windows-style bottom-taskbar layout) are NOT
-# image-default (PI-1, decided). On first boot their startup behavior
-# contends with intergen-no-overview's hasOverview=false suppression, leaving
-# the shell in the overview at first session (obs-3, a startup race). The image
-# ships the stock GNOME layout (top panel); DtP + arcmenu are OPT-IN via the
-# Welcomer layout page, which writes them into the user's enabled-extensions.
-# Their tuned dconf values + branded start badge still ship as a dconf system db
+# The layout: the top bar with Dash to Dock is the image default (decided
+# 2026-11-18). Dash to Panel + ArcMenu (the Windows-style bottom-taskbar
+# layout) stay opt-in through the Welcomer's Layout page, which writes them
+# into the user's enabled-extensions: on first boot their startup behaviour
+# contended with intergen-no-overview's hasOverview=false suppression and left
+# the shell in the overview at first session (a startup race, decided). Their
+# tuned dconf values + branded start badge ship as a dconf system db
 # (/etc/dconf/db/local.d/00-intergenos-dock) so the opt-in layout looks right
-# when chosen. intergen-no-overview MUST stay first (see above).
-enabled-extensions=['intergen-no-overview@intergenos.org', 'intergen-firstboot@intergenos.org', 'user-theme@gnome-shell-extensions.gcampax.github.com', 'appindicatorsupport@rgcjonas.gmail.com', 'CoverflowAltTab@palatis.blogspot.com', 'blur-my-shell@aunetx', 'bluetooth-quick-connect@bjarosze.gmail.com', 'burn-my-windows@schneegans.github.com', 'pkm-notifier@intergenos.org', 'intergenos-settings-arrow@intergenos.org', 'intergenos-launch-monitor@intergenos.org']
+# when chosen.
+enabled-extensions=['intergen-no-overview@intergenos.org', 'intergen-firstboot@intergenos.org', 'dash-to-dock@micxgx.gmail.com', 'user-theme@gnome-shell-extensions.gcampax.github.com', 'appindicatorsupport@rgcjonas.gmail.com', 'CoverflowAltTab@palatis.blogspot.com', 'blur-my-shell@aunetx', 'bluetooth-quick-connect@bjarosze.gmail.com', 'burn-my-windows@schneegans.github.com', 'pkm-notifier@intergenos.org', 'intergenos-settings-arrow@intergenos.org', 'intergenos-launch-monitor@intergenos.org']
 
 [org.gnome.shell.extensions.user-theme]
 # Default = the InterGenOS native shell theme. Provided by the

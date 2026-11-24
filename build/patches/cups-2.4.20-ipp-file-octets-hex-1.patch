@@ -1,0 +1,23 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: parse_value read an octetString value written in its hex form (<01414243>) with a loop that never advanced its read pointer, so it wrote the first byte without end past its 2049-byte buffer and the reading program (ipptool with a test file, ippeveprinter with an attributes file) ended on a segmentation fault; the loop now advances two hex digits each step and refuses a value that would not fit the buffer as it refuses a bad hex digit.
+Scope: cups/ipp-file.c
+
+--- a/cups/ipp-file.c
++++ b/cups/ipp-file.c
+@@ -747,7 +747,7 @@
+ 
+           while (*valueptr && *valueptr != '>')
+           {
+-	    if (!isxdigit(valueptr[0] & 255) || !isxdigit(valueptr[1] & 255))
++	    if (!isxdigit(valueptr[0] & 255) || !isxdigit(valueptr[1] & 255) || tempptr >= (temp + sizeof(temp)))
+ 	    {
+ 	      report_error(f, v, user_data, "Bad octetString value on line %d of \"%s\".", f->linenum, f->filename);
+ 	      return (0);
+@@ -764,6 +764,7 @@
+               *tempptr |= (tolower(valueptr[1]) - 'a' + 10);
+ 
+             tempptr ++;
++            valueptr += 2;
+           }
+ 
+           return (ippSetOctetString(ipp, attr, element, temp, (int)(tempptr - temp)));

@@ -9,7 +9,7 @@ intergen \- AI assistant for InterGenOS
 .B intergen
 is the command-line interface to the InterGen AI assistant. Questions
 are sent to the running InterGen daemon over D-Bus. If the service is
-not running, the command reports how to start it and exits non-zero.
+not running, the command reports how to turn it on and exits non-zero.
 An explicit
 .B \-\-direct
 permits an in-process session when no daemon owns the bus name; that
@@ -26,9 +26,15 @@ InterGen runs as a per-user systemd user service
 .RB ( intergen.service )
 with D-Bus activation on the session bus. Status and tier queries can
 activate the service; asking a question requires it to be running unless
-the explicit direct-session option is used. Start the managed service
+the explicit direct-session option is used. Turn the managed service on
 with
-.BR "systemctl --user start intergen.service" .
+.B "systemctl --user unmask intergen.service"
+and then
+.BR "systemctl --user enable --now intergen.service" ;
+.B intergen setup
+turns it on the same way when it finishes, restarting it to load the
+model. Turning InterGen off from the Enable InterGen
+AI application masks the unit, which a plain start cannot undo.
 Run a foreground daemon explicitly with
 .BR "intergen daemon" .
 .SH COMMANDS
@@ -95,7 +101,7 @@ the output is the raw JSONL lines instead, suitable for piping into
 .B \-\-count
 prints just the total record count and exits.
 .B \-\-clear
-truncates the log to zero bytes — the user-data-deletion path
+truncates the log to zero bytes \(em the user-data-deletion path
 documented in the project's privacy policy (see
 .I PRIVACY.md
 at the repository root) for the GDPR right-to-erasure. Truncation
@@ -110,7 +116,8 @@ a configuration change or an upgrade.
 .TP
 .BR setup " [\fB\-\-yes\fR]"
 Download and verify the recommended LLM model for the detected tier and
-the embedding model. With
+the embedding model, then turn intergen.service on for this account
+(unmask, enable, restart). With
 .B \-\-yes
 runs non-interactively. Models are stored under
 .IR /var/lib/intergen/models/ .
@@ -193,7 +200,8 @@ Confirm the hardware tier InterGen detected:
 .B intergen tier
 .RE
 .PP
-Download the recommended model non-interactively:
+Download the recommended model non-interactively, then turn the
+assistant on:
 .PP
 .RS
 .B intergen setup \-\-yes

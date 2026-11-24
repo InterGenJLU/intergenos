@@ -1,0 +1,28 @@
+Subject: [PATCH] cache a device app's icon only under a name inside the icon cache
+
+- g_vfs_backend_load_icon (daemon/gvfsbackendafc.c) wrote each sharing
+  app's icon into the icon cache under the bundle identifier the device
+  states, with no test: an identifier of ../name made a .png outside
+  the cache at the first browse of the device's apps. An identifier
+  that is empty, holds a slash, or is . or .. now gets no cached icon.
+---
+ daemon/gvfsbackendafc.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/daemon/gvfsbackendafc.c b/daemon/gvfsbackendafc.c
+index 9c0d71f..e889832 100644
+--- a/daemon/gvfsbackendafc.c
++++ b/daemon/gvfsbackendafc.c
+@@ -1806,6 +1806,12 @@ g_vfs_backend_load_icon (sbservices_client_t sbs,
+   char *data;
+   guint64 len;
+ 
++  /* the identifier is the device's: one that cannot name a file inside
++   * the icon cache gets no cached icon */
++  if (id == NULL || *id == '\0' || strchr (id, '/') != NULL ||
++      strcmp (id, ".") == 0 || strcmp (id, "..") == 0)
++    return NULL;
++
+   filename = g_strdup_printf ("%s.png", id);
+   path = g_build_filename (g_get_user_cache_dir (),
+                            "libimobiledevice",

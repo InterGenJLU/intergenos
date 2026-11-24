@@ -1,5 +1,5 @@
 name: gst-plugins-ugly
-version: "1.28.1"
+version: "1.28.9"
 release: 1
 description: GStreamer ugly plugins (MP3 + patent-encumbered codecs)
 license: LGPL-2.0-or-later
@@ -9,7 +9,7 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://gstreamer.freedesktop.org/src/gst-plugins-ugly/gst-plugins-ugly-${version}.tar.xz
-  sha256: 4082f3cb063fccc3ffc04e5ab0854bafde82d1b373eb3c9eaa28115dd3f95a78
+  sha256: 550a52536962186f5488e06b5c08f31ae0f18400aee32a3385156d31cb4b1189
 dependencies:
   build:
   - gst-plugins-base

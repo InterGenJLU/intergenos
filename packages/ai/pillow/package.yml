@@ -1,5 +1,5 @@
 name: pillow
-version: "12.3.0"
+version: "13.0.0"
 release: 1
 description: Python Imaging Library (fork) — image processing
 license: MIT-CMU
@@ -10,7 +10,7 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://files.pythonhosted.org/packages/source/p/pillow/pillow-${version}.tar.gz
-  sha256: 3b8182a766685eaa002637e28b4ec8d6b18819a0c71f579bf0dbaa5830297cce
+  sha256: cdcd1ba258178f7356d74170c9a81ba4eab6a5d55748bc402a5a2a6fe6be3510
 dependencies:
   build:
   - setuptools

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# xwayland 24.1.14 — X server running as a Wayland client
+# xwayland 24.1.15 — X server running as a Wayland client
 # BLFS 13.0
 
 configure() {
@@ -11,7 +11,6 @@ configure() {
     # NOTE: original BLFS-style had \$ (escaped for double quotes). Inside
     # single quotes \$ is literal — sed sees unterminated address regex.
     # Use bare $ for sed's "to end of file" address.
-    sed -i '/install_man/,$d' meson.build
     mkdir -p build
     cd    build
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# Vim 9.2.0078
+# Vim 9.2.1355
 # LFS 13.0 Section 8.75
 
 configure() {
@@ -11,7 +11,13 @@ configure() {
     echo '#define SYS_VIMRC_FILE "/etc/vimrc"' >> src/feature.h
 
     ./configure --prefix=/usr \
-        --with-tlib=ncursesw
+        --with-tlib=ncursesw \
+        --enable-gui=no \
+        --without-x \
+        --without-wayland \
+        --disable-canberra \
+        --disable-libsodium \
+        --disable-pixman
 }
 
 build() {
@@ -24,12 +30,37 @@ check() {
     # LFS: exclude test that requires curl/wget (not available during core build)
     sed '/test_plugin_glvs/d' -i src/testdir/Make_all.mak
 
-    # Tests must be run as non-root and from a terminal
+    # Standard input is /dev/null; no terminal input is available. These cases
+    # cannot run as written here; keep their failure names in the summary:
+    # Test_autoindent_no_strip_after_cursorholdi()
+    # Test_normal50_commandline()
+    # Test_ccomplete_no_exec_via_tagfile_name()
+    # Test_helptoc_fuzzy_multibyte()
+    # Test_replay_charsearch_omap()
+    # Test_window_minimal_size()
+    # Keep a test from waiting on input, and retain its actual status.
+    local test_runtime test_command
+    test_runtime=$(mktemp -d /tmp/vim-test.XXXXXX)
+    chmod 700 "$test_runtime"
+    chown tester "$test_runtime"
     chown -R tester .
-    su tester -c "TERM=xterm-256color LANG=en_US.UTF-8 make -j1 test" &> vim-test.log || true
+    printf -v test_command \
+        'env -i PATH=/usr/bin:/bin HOME="$HOME" XDG_RUNTIME_DIR=%q TERM=xterm-256color LANG=en_US.UTF-8 /bin/bash -c %q' \
+        "$test_runtime" 'env; exec make -j1 test'
+    local test_status=0
+    timeout --kill-after=10s 628s \
+        su -s /bin/bash tester -c "$test_command" \
+        </dev/null >vim-test.log 2>&1 || test_status=$?
+    cat vim-test.log
     echo ""
-    echo "=== Vim Test Summary ==="
-    grep -E 'Executed|FAILED|ALL DONE' vim-test.log || true
+    echo "=== Vim Test Summary (exit $test_status) ==="
+    if [ -f src/testdir/test_result.log ]; then
+        cat src/testdir/test_result.log
+    elif [ -f src/testdir/test.log ]; then
+        cat src/testdir/test.log
+    fi
+    rm -rf -- "$test_runtime"
+    return "$test_status"
 }
 
 do_install() {
@@ -46,7 +77,7 @@ do_install() {
     # so in DESTDIR staging the symlink's parent is absent — create it first
     # (on a live system it already exists; under staging it does not).
     mkdir -pv "${DESTDIR}/usr/share/doc"
-    ln -sv ../vim/vim92/doc "${DESTDIR}/usr/share/doc/vim-9.2.0078"
+    ln -sv ../vim/vim92/doc "${DESTDIR}/usr/share/doc/vim-9.2.1355"
 
     # Create system-wide vimrc
     mkdir -pv "${DESTDIR}/etc"

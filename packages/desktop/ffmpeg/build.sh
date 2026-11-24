@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# ffmpeg 8.0.1 — Complete multimedia framework
+# ffmpeg 8.0.3 — Complete multimedia framework
 # BLFS 13.0
 
 configure() {
@@ -21,9 +21,9 @@ configure() {
     # support without the FDK linkage.
     # NVENC/NVDEC (hardware video encode/decode on NVIDIA cards) are enabled
     # against the nv-codec-headers package, which supplies the `ffnvcodec`
-    # pkg-config file. ffmpeg 8.0.1's configure requires ffnvcodec >= 12.1.14.0
-    # (checked against the pinned upstream configure, lines 6912-6916); the
-    # packaged headers report 13.1.15.0.1 and satisfy it.
+    # pkg-config file. ffmpeg 8.0.3's configure requires ffnvcodec >= 12.1.14.0
+    # (checked against the pinned upstream configure); the packaged headers
+    # report 13.0.19.0 and satisfy it.
     #
     # NO NVIDIA CODE IS LINKED OR REDISTRIBUTED BY THIS. Both paths dlopen the
     # driver's own libraries at runtime (libcuda.so.1, libnvidia-encode.so.1,
@@ -41,6 +41,7 @@ configure() {
     # Deliberately NOT enabled: --enable-cuda-nvcc and --enable-libnpp. Both
     # require the CUDA toolkit at build time, which is not redistributable and
     # is not present in the build chroot.
+    # Keep VDPAU disabled to preserve the shipped hardware acceleration set.
     ./configure --prefix=/usr        \
                 --enable-gpl         \
                 --enable-version3    \
@@ -63,6 +64,7 @@ configure() {
                 --enable-ffnvcodec   \
                 --enable-nvenc       \
                 --enable-nvdec       \
+                --disable-vdpau      \
                 --docdir=/usr/share/doc/ffmpeg-${version}
 }
 

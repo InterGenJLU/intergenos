@@ -209,6 +209,15 @@ class TestDriverLiteralsMatchRecipe(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("extracts no tarball but the recipe's source entries stage gzip-1.15.tar.xz", txt)
 
+    def test_real_driver_versions_and_archives_match_recipes(self):
+        mod = _load()
+        mismatches = []
+        for tier in ("core", "base"):
+            mismatches.extend(mod.check_run_package_literals(
+                mod.HARDCODED_LIST_SCRIPTS[tier], tier))
+        self.assertEqual(mismatches, [],
+                         "\n".join(str(row) for row in mismatches))
+
     def test_every_real_driver_literal_is_held(self):
         # The real drivers: every run_package call is parsed (none skipped),
         # proven by the count against a plain grep of the call lines.

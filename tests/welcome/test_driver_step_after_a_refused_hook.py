@@ -135,7 +135,3 @@ class AfterAFinishedInstall(unittest.TestCase):
             out = welcome._install_outcome(['driver'], _driver_offer(),
                                            probe=lambda name: True)
         self.assertIs(out['installed'], True)
-
-
-if __name__ == "__main__":
-    unittest.main()

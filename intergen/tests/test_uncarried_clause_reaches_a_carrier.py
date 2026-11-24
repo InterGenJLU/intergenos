@@ -159,6 +159,7 @@ def _route_clause(r, clause: str):
     """
     r._current_query_type = r._classify_query_type(clause)
     r._route_trail = []
+    r._turn_typed_text = clause  # the turn's text as typed, as a routed turn holds it
     return r._route_single(clause, trail_scope="sub_query:1")
 
 

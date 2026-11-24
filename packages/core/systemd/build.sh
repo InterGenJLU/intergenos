@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# Systemd 259.1
+# Systemd 259.11
 # LFS 13.0 Section 8.78
 #
 # Complex meson build. DESTDIR supported.
@@ -50,6 +50,50 @@ configure() {
         --prefix=/usr             \
         --libdir=/usr/lib         \
         --buildtype=release       \
+        -D bpf-framework=disabled \
+        -Dfdisk=enabled \
+        -Dlibmount=enabled \
+        -Dacl=enabled \
+        -Dblkid=enabled \
+        -Dopenssl=enabled \
+        -Dpcre2=enabled \
+        -Dzstd=enabled \
+        -Dlz4=enabled \
+        -Dxz=enabled \
+        -Dzlib=enabled \
+        -Dbzip2=enabled \
+        -Dnspawn=enabled \
+        -Dnss-mymachines=enabled \
+        -Dnss-resolve=enabled \
+        -Drepart=enabled \
+        -Dpolkit=enabled \
+        -Dkmod=enabled \
+        -Daudit=disabled \
+        -Dapparmor=enabled \
+        -Dpam=enabled \
+        -Dseccomp=enabled \
+        -Dselinux=disabled \
+        -Dgcrypt=enabled \
+        -Dgnutls=enabled \
+        -Dlibarchive=enabled \
+        -Dlibcryptsetup=enabled \
+        -Dlibcryptsetup-plugins=enabled \
+        -Dlibcurl=enabled \
+        -Dlibfido2=enabled \
+        -Dlibidn=disabled \
+        -Dlibidn2=enabled \
+        -Dp11kit=enabled \
+        -Dpasswdqc=disabled \
+        -Dpwquality=enabled \
+        -Dqrencode=enabled \
+        -Dtpm2=enabled \
+        -Dxkbcommon=enabled \
+        -Dimportd=enabled \
+        -Dsysupdated=disabled \
+        -Dvmspawn=disabled \
+        -Dxenctrl=disabled \
+        -Ddbus=enabled \
+        -Dglib=enabled \
         -D default-dnssec=no      \
         -D ntp-servers='0.pool.ntp.org 1.pool.ntp.org 2.pool.ntp.org 3.pool.ntp.org' \
         -D firstboot=false        \
@@ -72,10 +116,10 @@ configure() {
         -D sbat-distro=intergenos \
         -D sbat-distro-summary="InterGenOS" \
         -D sbat-distro-pkgname=systemd \
-        -D sbat-distro-version=259.1-1 \
+        -D sbat-distro-version=259.11-1 \
         -D sbat-distro-generation=1 \
         -D sbat-distro-url=https://github.com/InterGenJLU/intergenos \
-        -D docdir=/usr/share/doc/systemd-259.1
+        -D docdir=/usr/share/doc/systemd-259.11
 }
 
 build() {
@@ -115,7 +159,7 @@ do_install() {
 
     # Install man pages from separate tarball
     mkdir -pv "${DESTDIR}/usr/share/man"
-    tar -xf ${IGOS_SOURCES}/systemd-man-pages-259.1.tar.xz \
+    tar -xf ${IGOS_SOURCES}/systemd-man-pages-259.5.tar.xz \
         --no-same-owner --strip-components=1                \
         -C "${DESTDIR}/usr/share/man"
 

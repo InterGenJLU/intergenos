@@ -88,8 +88,14 @@ def stop_service(tmp_path, mode):
     systemd_run = shutil.which('systemd-run')
     if not systemctl or not systemd_run:
         pytest.skip('systemd user service tools are not installed')
-    probe = subprocess.run([systemctl, '--user', 'show', '--property=Version'],
-                           capture_output=True, text=True, timeout=5)
+    question = [systemctl, '--user', 'show', '--property=Version']
+    # The suite's floor is asked first: under it the person's user manager is
+    # refused, never asked (intergen/tests/private_session_bus.py).
+    from intergen.tests import private_session_bus
+    refused = private_session_bus.refuses(question)
+    if refused is not None:
+        pytest.skip('no user service manager is this run\'s to reach: ' + refused)
+    probe = subprocess.run(question, capture_output=True, text=True, timeout=5)
     if probe.returncode:
         pytest.skip('no running user service manager: ' + probe.stderr.strip())
     script = tmp_path / 'process.py'

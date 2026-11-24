@@ -290,8 +290,14 @@ class HealthAggregator:
         hash-chained ledger would be a change in audit_log.py, not here.
 
         The ledger is read on demand (the report is built per request, not in
-        the periodic broadcast), and the two passes are a scan of a per-user
+        the periodic broadcast), and the passes are a scan of a per-user
         JSONL file that logrotate keeps to 30 days.
+
+        A refusal whose record names no ask of the person's (declared
+        user_implied or ingress_derived: an action an answer checked before
+        offering it, a call the model made of its own reading) is counted
+        apart in the line, so a person reading the count does not read those
+        refusals as their own requests denied.
         """
         if self._audit_log_count is not None:
             # A caller that already holds the count. Labelled as handed in, so
@@ -306,6 +312,11 @@ class HealthAggregator:
             from intergen import audit_log
             path = audit_log.default_log_path()
             parsed = audit_log.record_count(path)
+            apart = sum(
+                1 for record in audit_log.read_records(path)
+                if record.get("user_decision") == "denied"
+                and record.get("declared_provenance") in (
+                    "user_implied", "ingress_derived"))
             raw = 0
             if path.exists():
                 with open(path, "r", encoding="utf-8") as f:
@@ -318,19 +329,25 @@ class HealthAggregator:
                 status="yellow",
                 summary="Dispatch ledger could not be read",
             )
+        not_asked = ""
+        if apart:
+            not_asked = (f" ({apart} of them "
+                         f"{'a refused call' if apart == 1 else 'refused calls'}"
+                         f" the person did not ask for directly)")
         unreadable = max(raw - parsed, 0)
         if unreadable:
             return HealthCheck(
                 name="Audit log",
                 status="red",
-                summary=f"{parsed} entries read, {unreadable} "
+                summary=f"{parsed} entries read{not_asked}, {unreadable} "
                         f"{'record' if unreadable == 1 else 'records'} "
                         f"unreadable",
             )
         return HealthCheck(
             name="Audit log",
             status="green",
-            summary=f"{parsed} entries read from the dispatch ledger",
+            summary=f"{parsed} entries read from the dispatch ledger"
+                    f"{not_asked}",
         )
 
     def _check_web_server(self) -> HealthCheck:

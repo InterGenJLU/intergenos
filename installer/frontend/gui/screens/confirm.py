@@ -31,6 +31,7 @@ from gi.repository import Adw, GLib, Gtk
 
 from installer.backend import sshkeys
 from installer.backend.bootloader import has_other_os_boot_entries
+from installer.backend.mok_guidance import mok_first_boot_line
 from installer.backend.packages import GROUPS
 from installer.backend.secureboot import is_secure_boot_enabled, is_efi_firmware
 from installer.frontend.netprobe import active_wifi_names
@@ -463,7 +464,7 @@ class ConfirmPage(_ForgePage):
         state.firmware_is_efi = is_efi_firmware()
         if state.mok_password:
             self._sb_mok.set_subtitle(
-                "Queued — MokManager will prompt at first boot."
+                "Queued — " + mok_first_boot_line(state.secure_boot_enabled)
             )
             self._sb_mok.remove_css_class("forge-confirm-warning")
             self._sb_block_row.set_visible(False)

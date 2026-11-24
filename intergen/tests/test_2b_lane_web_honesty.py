@@ -51,6 +51,7 @@ from intergen.semantic import SemanticMatcher
 from intergen.llm import LLMRouter
 from intergen.tool_registry import ToolRegistry
 from intergen.intents import register_all_intents
+from intergen.tests.tool_process_fixture import systemd_run_answer
 
 # The operator's exact transcript (session_be079571) — the permanent RED fixture.
 OPERATOR_TRANSCRIPT = [
@@ -163,10 +164,12 @@ class CurrentDataOffer(unittest.TestCase):
                          "direct_answer_external")
 
     def test_system_current_state_not_captured(self):
-        for q in ("what's my current disk usage",
-                  "how much cpu am I using right now",
-                  "current memory usage on this machine"):
-            self.assertNotEqual(self._src(q), "current_data_offer", q)
+        with mock.patch('intergen.tool_process.subprocess.run',
+                        side_effect=lambda argv, **kwargs: systemd_run_answer(argv)):
+            for q in ("what's my current disk usage",
+                      "how much cpu am I using right now",
+                      "current memory usage on this machine"):
+                self.assertNotEqual(self._src(q), "current_data_offer", q)
 
     def test_non_live_asks_not_captured(self):
         for q in ("what is an ip address",

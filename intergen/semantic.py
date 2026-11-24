@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import logging
 import re
+import shlex
 import threading
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 from intergen.interfaces.semantic import MatchResult, SemanticMatcherInterface
-from intergen.request_frames import read_request_frame, request_phrase
+from intergen.request_frames import (
+    command_frame_sub, read_request_frame, request_phrase, strip_command_frame)
 
 if TYPE_CHECKING:  # numpy is a Layer-2-only dep — keep it out of the runtime import
     import numpy as np
@@ -97,6 +99,448 @@ _TONE_EDGE_WORDS = ("critical", "immediately", "again", "now", "ugh", "yo")
 _TONE_WITHIN_WORDS = ("the hell", "stupid", "even")
 _TONE_NOT_PART_OF_A_WORD = r"(?<![\w-]){}(?![\w-])"
 _TONE_PART_PUNCT = " \t.!?:;"
+
+# Layer 0's word readings (_normalize_input): a common contraction or a common
+# misspelling of a system term is read as the word it stands for. Kept at module
+# level so the reading of a word and the cut of a typed command from the text as
+# typed (typed_command_spans) read one table.
+_CONTRACTIONS = {
+    "whats": "what's", "hows": "how's", "whos": "who's",
+    "wheres": "where's", "thats": "that's", "dont": "don't",
+    "doesnt": "doesn't", "isnt": "isn't", "cant": "can't",
+    "wont": "won't", "im": "i'm", "ive": "i've",
+    "youre": "you're", "theyre": "they're",
+}
+
+# Common system term misspellings
+_TYPO_FIXES = {
+    "hostnam": "hostname", "hostnme": "hostname",
+    "servce": "service", "serivce": "service", "sevice": "service",
+    "pacakge": "package", "packge": "package", "pakage": "package",
+    "memroy": "memory", "memeory": "memory", "memmory": "memory",
+    "stoarge": "storage", "storge": "storage",
+    "netowrk": "network", "netwrok": "network",
+    "kernal": "kernel", "kernl": "kernel",
+    "direcotry": "directory", "directroy": "directory",
+    "conifg": "config", "confg": "config",
+    "systme": "system", "sytem": "system",
+    "restrat": "restart", "restatr": "restart",
+    "insatll": "install", "isntall": "install",
+    "unisntall": "uninstall",
+    "firwall": "firewall", "firewal": "firewall",
+    # "is ssh runnign?" mis-routed to freeform and the 2B fabricated a
+    # fake systemctl dump; the service-status pattern needs "running".
+    "runnign": "running", "runing": "running", "runing": "running",
+    "runnning": "running", "runnig": "running",
+    "actvie": "active", "actie": "active", "enabld": "enabled",
+}
+
+# The marks a word is read without: a corrected word loses them.
+_WORD_CLOSE = "?!.,;:"
+
+
+def _fixed_word(word: str) -> str:
+    """One whitespace-delimited word as Layer 0 reads it: a contraction or a
+    misspelling in the tables above is its correction, without the marks after
+    it; any other word is itself."""
+    lower = word.lower().rstrip(_WORD_CLOSE)
+    if lower in _CONTRACTIONS:
+        return _CONTRACTIONS[lower]
+    elif lower in _TYPO_FIXES:
+        return _TYPO_FIXES[lower]
+    return word
+
+
+def _only_marks(text: str) -> bool:
+    return not any(char.isalnum() for char in text)
+
+
+def _word_in_typed(typed: str, word: str, *, first: bool, last: bool
+                   ) -> "tuple[int, int] | None":
+    """Where ``word``, one word of a command read from normalized text, lies
+    in ``typed``, the word as the person typed it: (start, end) offsets into
+    it, or None when the typed word is not read as that word.
+
+    The typed word is the word itself; or the word Layer 0 corrected to it,
+    whole, except that a command's last word ends before the marks the
+    correction dropped (the reader never saw them); or, at the command's edge
+    only, the word with marks beside it that a reader strips from a request
+    around its command (a closing "?", a quote or a backtick).
+    """
+    if typed == word:
+        return 0, len(typed)
+    if _fixed_word(typed) == word:
+        return 0, len(typed.rstrip(_WORD_CLOSE)) if last else len(typed)
+    if not (first or last):
+        return None
+    start = typed.find(word) if first else (0 if typed.startswith(word) else -1)
+    while start >= 0:
+        end = start + len(word)
+        if (_only_marks(typed[:start]) and _only_marks(typed[end:])
+                and (last or end == len(typed)) and (first or start == 0)):
+            return start, end
+        start = typed.find(word, start + 1) if first else -1
+    return None
+
+
+#: The characters a shell reads as a pattern (glob(7)). "?" is one of them, so
+#: a "?" typed right after a word that holds one can be that word's own.
+_PATTERN_CHARS = frozenset("*?[")
+_CLOSING_QUOTES = "\"'`"
+
+
+def typed_final_mark_readings(typed: str, command: str
+                              ) -> "tuple[str, str] | None":
+    """The two readings of ``command``, a command cut from ``typed``, when the
+    "?" typed right after its last word can be that word's own as well as the
+    question's: (the reading with the "?", the reading without it); else None.
+
+    The typed cut reads a closing mark beside a command's last word as the
+    request's (_word_in_typed), and a frame can keep it in the word instead
+    ("run ls *.tx?" is cut with it, "can you run ls *.tx?" without it). Where
+    the word without the mark holds a pattern character (* ? or [), a "?" is
+    a pattern character too, so neither reading is more the one the person
+    typed than the other. A word a quote closes ends before the mark
+    ('ls "*.tx"?'), and braces, a leading tilde and every other mark are no
+    pattern: those keep the closing-mark reading. A "?" a closing quote or
+    backtick follows ("`ls *.tx?`") is inside the quoted command, the word's
+    own: the reading with it is as typed, and only the reading without it
+    is told both."""
+    if typed is None or not (command or "").strip():
+        return None
+    if command.endswith("?"):
+        with_mark, without = command, command[:-1]
+    else:
+        with_mark, without = command + "?", command
+    words = re.findall(r"\S+", without)
+    last = words[-1] if words else ""
+    if not last or last[-1] in _CLOSING_QUOTES or not set(last) & _PATTERN_CHARS:
+        return None
+    at = typed.find(with_mark)
+    while at >= 0:
+        rest = typed[at + len(with_mark):]
+        rest_of_word = rest.split(None, 1)[0] if rest[:1] and not rest[:1].isspace() else ""
+        if ((at == 0 or typed[at - 1].isspace() or _only_marks(typed[at - 1]))
+                and _only_marks(rest_of_word)):
+            if rest_of_word and rest_of_word[0] in _CLOSING_QUOTES and command == with_mark:
+                return None
+            return with_mark, without
+        at = typed.find(with_mark, at + 1)
+    return None
+
+
+class OwnPattern(NamedTuple):
+    """One row of OWN_PATTERNS: where ``programs`` take a pattern they match
+    by themselves, so a word in that place is handed to them as it must be."""
+
+    programs: "tuple[str, ...]"
+    #: The options whose argument is the pattern, in each form the program
+    #: reads: "--exclude PATTERN" and "--exclude=PATTERN" for a long option;
+    #: "-I PATTERN", "-IPATTERN" and a cluster's last letter ("-lI PATTERN")
+    #: for a short one; find's primaries ("-name") take the next word alone.
+    options: "tuple[str, ...]" = ()
+    #: Which operands are the pattern: "first" (grep's PATTERNS), "every"
+    #: (locate's), or none.
+    operands: str = ""
+    #: The operands are the pattern only after one of these verbs, the first
+    #: operand (systemctl status ssh*) ...
+    after: "tuple[str, ...]" = ()
+    #: ... only when one of these options is given (cpio's copy-in mode) ...
+    given: "tuple[str, ...]" = ()
+    #: ... and never when one of these is (grep's -e and -f name the patterns,
+    #: and its operands are then all files).
+    unless: "tuple[str, ...]" = ()
+    #: Where operands are read: every other option that takes an argument,
+    #: from the program's --help on this release (its short letters, then its
+    #: long names), so an option's argument is never counted as an operand.
+    takes: "tuple[str, str]" = ("", "")
+    #: The first word after the program may be a signal (-HUP, -9), as pkill
+    #: reads it, before its options.
+    signal_first: bool = False
+    #: The options are find's primaries: single-dash words, never clustered.
+    primaries: bool = False
+
+
+_GREP = ("grep", "egrep", "fgrep", "xzgrep", "xzegrep", "xzfgrep", "lzgrep",
+         "lzegrep", "lzfgrep")
+_GREP_TAKES = ("ABCDdefm", "after-context before-context binary-files context "
+               "devices directories exclude exclude-dir exclude-from file "
+               "group-separator include label max-count regexp")
+_PGREP_TAKES = ("cgroup env euid group ns nslist older parent pgroup pid pidfile "
+                "runstates session signal terminal uid")
+_LS = ("ls", "dir", "vdir")
+#: systemctl's verbs whose operands are unit patterns (systemctl(1): "start
+#: PATTERN...": "unit glob patterns expand to names of units currently in
+#: memory").
+_SYSTEMCTL_PATTERN_VERBS = (
+    "cat", "clean", "freeze", "help", "is-active", "is-failed", "kill",
+    "list-automounts", "list-jobs", "list-machines", "list-paths",
+    "list-sockets", "list-timers", "list-unit-files", "list-units", "reload",
+    "reload-or-restart", "reset-failed", "restart", "show", "start", "status",
+    "stop", "thaw", "try-reload-or-restart", "try-restart")
+
+#: THE ONE TABLE of the programs that match by a pattern of their own and
+#: where that pattern is in a command, from each program's manual on this
+#: release (tests/test_a_programs_own_pattern_is_read_from_one_table.py holds
+#: a case per kind of row). unexpanded_pattern_words, and so every surface
+#: that reads it, never tells such a word it is not expanded: a shell would
+#: have left it for the program too, or the person quoted it for that.
+#: A program outside the table keeps the note on every pattern word.
+OWN_PATTERNS: "tuple[OwnPattern, ...]" = (
+    OwnPattern(("find",), ("-name", "-iname", "-path", "-ipath", "-wholename",
+                           "-iwholename", "-lname", "-ilname", "-regex",
+                           "-iregex"), primaries=True),
+    OwnPattern(_GREP, ("-e", "--regexp", "--include", "--exclude", "--exclude-dir"),
+               operands="first", unless=("-e", "--regexp", "-f", "--file"),
+               takes=_GREP_TAKES),
+    OwnPattern(("pcre2grep",), ("-e", "--regex", "--regexp", "--include",
+                                "--exclude", "--exclude-dir", "--include-dir"),
+               operands="first", unless=("-e", "--regex", "--regexp", "-f", "--file"),
+               takes=("ABCDNOdefm", "after-context before-context binary-files "
+                      "buffer-size context depth-limit devices directories exclude "
+                      "exclude-dir exclude-from file file-list group-separator "
+                      "heap-limit include include-dir include-from label locale "
+                      "match-limit max-buffer-size max-count newline om-capture "
+                      "om-separator output recursion-limit regex regexp")),
+    OwnPattern(("pgrep",), operands="every",
+               takes=("FGOPUdgprstu", "delimiter " + _PGREP_TAKES)),
+    OwnPattern(("pkill",), operands="every", signal_first=True,
+               takes=("FGOPUgpqrstu", "queue " + _PGREP_TAKES)),
+    OwnPattern(("pidwait",), operands="every", takes=("FGOPUgprstu", _PGREP_TAKES)),
+    OwnPattern(("locate",), operands="every",
+               takes=("dl", "database limit regextype max-database-age")),
+    OwnPattern(("cpio",), operands="every", given=("-i", "--extract"),
+               takes=("CDEFHIMORW", "block-size directory file format io-size "
+                      "message owner pattern-file rsh-command warning")),
+    OwnPattern(("systemctl",), operands="every", after=_SYSTEMCTL_PATTERN_VERBS,
+               takes=("CHMPnopst", "boot-loader-entry boot-loader-menu capsule "
+                      "check-inhibitors drop-in host image image-policy job-mode "
+                      "kill-subgroup kill-value kill-whom legend lines machine "
+                      "message output preset-mode property reboot-argument root "
+                      "signal state timestamp type what when")),
+    OwnPattern(("networkctl",), operands="every", after=("list", "status", "lldp"),
+               takes=("n", "drop-in json lines")),
+    OwnPattern(("systemd-analyze",), ("--from-pattern", "--to-pattern"),
+               operands="every", after=("dump", "dot"),
+               takes=("AHM", "base-time debugger debugger-arguments drm-device "
+                      "from-pattern fuzz host image image-policy instance "
+                      "iterations json machine offline profile recursive-errors "
+                      "root scale-svg security-policy threshold to-pattern unit")),
+    OwnPattern(("journalctl",), ("-u", "--unit", "--user-unit", "-g", "--grep",
+                                 "-i", "--file")),
+    OwnPattern(("rsync",), ("--exclude", "--include")),
+    OwnPattern(("tar",), ("--exclude", "--xattrs-exclude", "--xattrs-include")),
+    OwnPattern(("du",), ("--exclude",)),
+    OwnPattern(_LS, ("-I", "--ignore", "--hide")),
+)
+
+_SIGNAL = re.compile(r"-(?:[0-9]+|[A-Z][A-Z0-9+-]*)")
+_URL = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://")
+#: An address's bracket: an IPv6 literal, with its zone ("[fe80::1%eth0]").
+_ADDRESS = re.compile(r"\[(?=(?:[^\]]*:){2})[0-9A-Fa-f:.]+(?:%[0-9A-Za-z._~-]+)?\]")
+
+
+# The blanks a command's words are split at: the run tool's own (its
+# shlex.split, posix), so a word the tool hands a program whole is one word
+# here too, a Unicode blank inside it among them. Read from shlex, so the
+# reader and the tool cannot hold two rules.
+_SHELL_BLANKS = frozenset(shlex.shlex(posix=True).whitespace)
+
+
+def _shell_words(command: str) -> "list[tuple[str, str, bool]]":
+    """The words of ``command`` as the run tool's shlex splits them (at its
+    blanks alone, _SHELL_BLANKS): (as typed, without its quotes and
+    backslashes, whether it holds * ? or [ outside quotes and not right after
+    a backslash)."""
+    words: "list[tuple[str, str, bool]]" = []
+    chars: "list[str]" = []
+    plain: "list[str]" = []
+    holds = False
+    quote = ""
+    escaped = False
+    for char in command or "":
+        if escaped:
+            chars.append(char)
+            plain.append(char)
+            escaped = False
+        elif quote:
+            chars.append(char)
+            if char == quote:
+                quote = ""
+            elif char == "\\" and quote == '"':
+                escaped = True
+            else:
+                plain.append(char)
+        elif char in _SHELL_BLANKS:
+            if chars:
+                words.append(("".join(chars), "".join(plain), holds))
+            chars, plain, holds = [], [], False
+        else:
+            chars.append(char)
+            if char == "\\":
+                escaped = True
+            elif char in "\"'":
+                quote = char
+            else:
+                plain.append(char)
+                if char in _PATTERN_CHARS:
+                    holds = True
+    if chars:
+        words.append(("".join(chars), "".join(plain), holds))
+    return words
+
+
+def _own_pattern_places(plain: "list[str]") -> "set[int]":
+    """The indexes in ``plain``, a command's words without their quotes, of
+    the words its program takes as its own pattern (OWN_PATTERNS)."""
+    program = plain[0].rsplit("/", 1)[-1] if plain else ""
+    rows = [row for row in OWN_PATTERNS if program in row.programs]
+    if not rows:
+        return set()
+    patterns = {option for row in rows for option in row.options}
+    shorts = ({letter for row in rows for letter in row.takes[0]}
+              | {option[1] for option in patterns if len(option) == 2})
+    longs = ({name for row in rows for name in row.takes[1].split()}
+             | {option[2:] for option in patterns if option.startswith("--")})
+    primaries = any(row.primaries for row in rows)
+    own: "set[int]" = set()
+    operands: "list[int]" = []
+    given: "set[str]" = set()
+    at, ended = 1, False
+    if (any(row.signal_first for row in rows) and len(plain) > 1
+            and _SIGNAL.fullmatch(plain[1])):
+        at = 2
+    while at < len(plain):
+        word = plain[at]
+        if ended or word == "-" or not word.startswith("-"):
+            operands.append(at)
+        elif word == "--":
+            ended = True
+        elif primaries:
+            if word in patterns and at + 1 < len(plain):
+                own.add(at + 1)
+                at += 1
+        elif word.startswith("--"):
+            name, joined, _value = word.partition("=")
+            given.add(name)
+            if joined:
+                if name in patterns:
+                    own.add(at)
+            elif name[2:] in longs and at + 1 < len(plain):
+                if name in patterns:
+                    own.add(at + 1)
+                at += 1
+        else:
+            for place in range(1, len(word)):
+                option = "-" + word[place]
+                given.add(option)
+                if word[place] not in shorts:
+                    continue
+                if place + 1 < len(word):
+                    if option in patterns:
+                        own.add(at)
+                elif at + 1 < len(plain):
+                    if option in patterns:
+                        own.add(at + 1)
+                    at += 1
+                break
+        at += 1
+    for row in rows:
+        if (not row.operands or (row.given and not given & set(row.given))
+                or given & set(row.unless)):
+            continue
+        place = operands
+        if row.after:
+            if not place or plain[place[0]] not in row.after:
+                continue
+            place = place[1:]
+        own.update(place[:1] if row.operands == "first" else place)
+    return own
+
+
+def _no_pattern(plain: str) -> bool:
+    """Whether ``plain``, a word that holds a pattern character, is a URL, or
+    holds one only in an address's bracket ("[::1]:/tmp/"): neither names
+    files a shell would have put in its place."""
+    return bool(_URL.match(plain)) or not set(_ADDRESS.sub("", plain)) & _PATTERN_CHARS
+
+
+def unexpanded_pattern_words(command: str) -> "tuple[str, ...]":
+    """The words of ``command`` that a shell would expand into file names,
+    and that a command run without a shell hands to its program as typed:
+    every word after the program's own that holds * ? or [ (_PATTERN_CHARS)
+    outside quotes and not right after a backslash, except a word its program
+    matches by itself (OWN_PATTERNS: "find . -name *.txt", "grep
+    --include=*.py", "systemctl status ssh*"), a URL and a word whose only
+    pattern is an address's bracket. Each word is given as typed (its quotes
+    and backslashes kept), once, in the order typed; an empty tuple when
+    there is none.
+
+    A pattern character inside quotes or after a backslash is the person
+    saying they mean the character itself, as it would be to a shell, so it
+    makes no word of this list ("ls '*.txt'", "ls \\*.txt"). The program word
+    is never one: a program named by a pattern is not this question."""
+    words = _shell_words(command)
+    own = _own_pattern_places([plain for _typed, plain, _holds in words])
+    found: "list[str]" = []
+    for at, (word, plain, pattern) in enumerate(words[1:], 1):
+        if pattern and at not in own and not _no_pattern(plain) and word not in found:
+            found.append(word)
+    return tuple(found)
+
+
+def layer0_words(text: str) -> "list[str]":
+    """The words of ``text`` as Layer 0 reads them, one for one
+    (_fixed_word)."""
+    return [_fixed_word(word) for word in re.findall(r"\S+", text or "")]
+
+
+def typed_command_read_as(typed: str, command: str) -> bool:
+    """Whether ``typed``, a command a reader cut from the text as typed, is,
+    word for word, ``command``, the command the same reader cut from Layer
+    0's text: each typed word as Layer 0 reads it (_fixed_word), or as the
+    typed cut reads it (typed_command_spans, _word_in_typed). So a mark
+    beside the command's first or last word that a reader strips from a
+    request around its command (a closing "?", a quote or a backtick) is not
+    the command's: "ls  -la?" as typed is Layer 0's "ls -la"."""
+    have, want = re.findall(r"\S+", typed or ""), re.findall(r"\S+", command or "")
+    return len(have) == len(want) and all(
+        _fixed_word(word) == _fixed_word(made)
+        or _word_in_typed(word, made, first=k == 0, last=k == len(want) - 1) is not None
+        for k, (word, made) in enumerate(zip(have, want)))
+
+
+def typed_command_spans(command: str, typed: str) -> "frozenset[str]":
+    """Every span of ``typed`` that Layer 0 and the command readers read as
+    ``command``: the command as the person typed it.
+
+    ``command`` is a command a reader cut from normalized text (Layer 0
+    corrects words and collapses whitespace outside a typed command's quoted
+    operands, so an operand can reach the reader altered); ``typed`` is the
+    text before normalization. A span is a run of the typed text's words that
+    are, one for one, the command's words (_word_in_typed), taken from the
+    first word's start to the last word's end, so the whitespace, the case and
+    the spelling between and inside them are the person's; a command read with
+    blanks after its last word (an unclosed operand runs through the end of the
+    request, its blanks with it) runs on through the person's blanks there.
+    Empty when no run of words is read as the command: it was not cut from
+    this text. More than one span when the text holds the command typed two
+    different ways.
+    """
+    want = re.findall(r"\S+", command or "")
+    words = list(re.finditer(r"\S+", typed or ""))
+    blanks_after = bool(command) and command[-1].isspace()
+    spans = set()
+    for i in range(len(words) - len(want) + 1 if want else 0):
+        cuts = [_word_in_typed(words[i + k].group(0), want[k], first=k == 0,
+                               last=k == len(want) - 1)
+                for k in range(len(want))]
+        if all(cut is not None for cut in cuts):
+            end = words[i + len(want) - 1].start() + cuts[-1][1]
+            if blanks_after:
+                end += len(typed[end:]) - len(typed[end:].lstrip())
+            spans.add(typed[words[i].start() + cuts[0][0]:end])
+    return frozenset(spans)
 
 
 class SemanticMatcher(SemanticMatcherInterface):
@@ -332,50 +776,9 @@ class SemanticMatcher(SemanticMatcherInterface):
         if not q:
             return q
 
-        # Common contractions
-        _CONTRACTIONS = {
-            "whats": "what's", "hows": "how's", "whos": "who's",
-            "wheres": "where's", "thats": "that's", "dont": "don't",
-            "doesnt": "doesn't", "isnt": "isn't", "cant": "can't",
-            "wont": "won't", "im": "i'm", "ive": "i've",
-            "youre": "you're", "theyre": "they're",
-        }
-
-        # Common system term misspellings
-        _TYPO_FIXES = {
-            "hostnam": "hostname", "hostnme": "hostname",
-            "servce": "service", "serivce": "service", "sevice": "service",
-            "pacakge": "package", "packge": "package", "pakage": "package",
-            "memroy": "memory", "memeory": "memory", "memmory": "memory",
-            "stoarge": "storage", "storge": "storage",
-            "netowrk": "network", "netwrok": "network",
-            "kernal": "kernel", "kernl": "kernel",
-            "direcotry": "directory", "directroy": "directory",
-            "conifg": "config", "confg": "config",
-            "systme": "system", "sytem": "system",
-            "restrat": "restart", "restatr": "restart",
-            "insatll": "install", "isntall": "install",
-            "unisntall": "uninstall",
-            "firwall": "firewall", "firewal": "firewall",
-            # "is ssh runnign?" mis-routed to freeform and the 2B fabricated a
-            # fake systemctl dump; the service-status pattern needs "running".
-            "runnign": "running", "runing": "running", "runing": "running",
-            "runnning": "running", "runnig": "running",
-            "actvie": "active", "actie": "active", "enabld": "enabled",
-        }
-
-        words = q.split()
-        fixed = []
-        for word in words:
-            lower = word.lower().rstrip("?!.,;:")
-            if lower in _CONTRACTIONS:
-                fixed.append(_CONTRACTIONS[lower])
-            elif lower in _TYPO_FIXES:
-                fixed.append(_TYPO_FIXES[lower])
-            else:
-                fixed.append(word)
-
-        result = " ".join(fixed)
+        result = command_frame_sub(re.compile(r"\S+"),
+                                   lambda match: _fixed_word(match.group(0)), q)
+        result = strip_command_frame(command_frame_sub(re.compile(r"\s+"), " ", result))
         # Strip bounded leading/trailing FILLER so a polite/soft imperative reaches
         # the same ^verb keyword as the bare form: "just remove docker already" ->
         # "remove docker", "could you pull up the processes" -> "pull up the
@@ -391,9 +794,10 @@ class SemanticMatcher(SemanticMatcherInterface):
                 break
         for trail in _TRAILING_FILLER:
             if low.endswith(" " + trail) and len(result) > len(trail) + 1:
-                result = result[:-(len(trail) + 1)]
+                result = command_frame_sub(re.compile(" " + re.escape(trail) + "$",
+                                                     re.IGNORECASE), "", result)
                 break
-        return result.strip() or q
+        return strip_command_frame(result) or q
 
     @staticmethod
     def set_aside_urgency_and_tone(text: str) -> str:

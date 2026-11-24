@@ -1,0 +1,15 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: add_job's list of read-only Job Status attributes lacked job-printer-state-message and job-printer-state-reasons, so a job creation request, or a %cupsJobTicket comment, could set the printer-state message and reasons its job reports; both are now in the list, refused or removed like the others.
+Scope: scheduler/ipp.c
+
+--- a/scheduler/ipp.c
++++ b/scheduler/ipp.c
+@@ -1186,6 +1186,8 @@
+     "job-k-octets-completed",
+     "job-media-sheets-completed",
+     "job-pages-completed",
++    "job-printer-state-message",
++    "job-printer-state-reasons",
+     "job-printer-up-time",
+     "job-printer-uri",
+     "job-state",

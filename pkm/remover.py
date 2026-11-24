@@ -219,6 +219,28 @@ def prune_empty_unowned_dirs(db, root, candidates):
     return removed, exempt_seen
 
 
+def top_level_paths_note(paths):
+    """The line a removal prints for the manifest paths it left because they
+    sit directly under / (the single-segment refusal in remove()).
+
+    It says what such a path is, not what it might be: the refusal exists
+    for the system skeleton (/bin, /lib, /sbin, /lib64), but it refuses any
+    path with no directory part, and a regular file there (a member an
+    archive should never have carried) is not skeleton. Whatever it is, it
+    stays on disk until the person removes it.
+    """
+    top = sorted({p.strip("/") for p in paths if p.strip("/")})
+    n = len(top)
+    return (
+        f"NOTE: {n} path{'' if n == 1 else 's'} directly under / "
+        f"{'was' if n == 1 else 'were'} NOT removed. pkm never removes a "
+        f"path with no directory part, where the system skeleton (/bin, "
+        f"/lib, /sbin, /lib64) lives; one that is not part of that skeleton "
+        f"stays on disk until you remove it: "
+        + ", ".join("/" + p for p in top)
+    )
+
+
 class PackageRemover:
     """Remove packages safely, respecting dependencies and config files."""
 
@@ -1021,12 +1043,7 @@ class PackageRemover:
             if len(retained_generated) > 20:
                 msg += f"\n    … and {len(retained_generated) - 20} more"
         if protected_skipped:
-            msg += (
-                f"\n  NOTE: {len(protected_skipped)} top-level FHS skeleton "
-                f"entr{'y' if len(protected_skipped) == 1 else 'ies'} in the "
-                f"manifest were NOT removed (system skeleton, never "
-                f"package-owned): " + ", ".join("/" + p for p in sorted(set(protected_skipped)))
-            )
+            msg += "\n  " + top_level_paths_note(protected_skipped)
         if failed_removals:
             msg += (
                 f"\n  WARNING: {len(failed_removals)} file(s) could NOT be "

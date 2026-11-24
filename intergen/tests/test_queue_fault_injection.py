@@ -220,8 +220,14 @@ def _scenario(latency_ms):
 
 
 def _run_scenario(latency_ms):
+    # The scenario's bus is its own and can activate nothing: on the default
+    # session configuration a call to the assistant's name before the
+    # scenario's daemon owns it would start the installed one.
+    from intergen.tests import private_session_bus
     root = Path(__file__).resolve().parents[2]
-    command = ["/usr/bin/dbus-run-session", "--", sys.executable, "-u", "-m",
+    command = ["/usr/bin/dbus-run-session",
+               f"--config-file={private_session_bus.config_file()}", "--",
+               sys.executable, "-u", "-m",
                "intergen.tests.test_queue_fault_injection", "--scenario", str(latency_ms)]
     result = subprocess.run(command, cwd=root, capture_output=True, text=True,
                             timeout=latency_ms / 1000 + 45,

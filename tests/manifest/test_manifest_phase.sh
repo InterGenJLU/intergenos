@@ -49,6 +49,10 @@ FAIL_COUNT=0
 export GNUPGHOME="$WORK/gnupg"
 mkdir -p "$GNUPGHOME"
 chmod 700 "$GNUPGHOME"
+# The home's agent is ended and its socket directory removed on the way out:
+# GnuPG keeps a home's sockets under /run/user/<uid>/gnupg, and that directory
+# outlives the home.
+trap 'gpgconf --homedir "$GNUPGHOME" --kill all; gpgconf --homedir "$GNUPGHOME" --remove-socketdir; rm -rf "$WORK"' EXIT
 
 # Real (empty) file usable as VENDOR_CERT placeholder so sign-release.sh's
 # pre-positioning check (SR3) passes; the cert is only actually loaded when

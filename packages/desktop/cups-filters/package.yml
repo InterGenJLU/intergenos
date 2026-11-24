@@ -24,5 +24,6 @@ dependencies:
 configure_flags:
 - --prefix=/usr
 - --disable-static
+- --disable-foomatic
 verify_paths:
   - /usr/bin/driverless

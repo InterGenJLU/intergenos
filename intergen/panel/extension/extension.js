@@ -364,9 +364,14 @@ export default class InterGenExtension extends Extension {
   }
 
   _checkReady() {
+    // NO_AUTO_START is load-bearing: InterGen
+    // ships a D-Bus activation file, so a plain call would START the
+    // assistant the person turned off in order to read whether it is ready.
+    // With no owner the call fails, an inconclusive probe below; the
+    // name-vanished callback hides the icon.
     Gio.DBus.session.call(
       INTERGEN_BUS, INTERGEN_PATH, INTERGEN_BUS, "Status", null,
-      new GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 5000, null,
+      new GLib.VariantType("(s)"), Gio.DBusCallFlags.NO_AUTO_START, 5000, null,
       (conn, res) => {
         try {
           const [json] = conn.call_finish(res).deepUnpack();

@@ -1,0 +1,17 @@
+Upstream-Commit: 7683948211d2ae36a1bc5bd1eab091ca389801ea
+Upstream-URL: https://github.com/OpenPrinting/cups/commit/7683948211d2ae36a1bc5bd1eab091ca389801ea.patch
+Scope: Upstream hunks unchanged; only the CHANGES.md file diff is omitted.
+
+diff --git a/backend/snmp-supplies.c b/backend/snmp-supplies.c
+index 503e641db4..dde0681a53 100644
+--- a/backend/snmp-supplies.c
++++ b/backend/snmp-supplies.c
+@@ -448,7 +448,7 @@ backend_init_supplies(
+ 		cachefilename[1024],	/* Cache filename */
+ 		description[CUPS_SNMP_MAX_STRING],
+ 					/* Device description string */
+-		value[CUPS_MAX_SUPPLIES * (CUPS_SNMP_MAX_STRING * 4 + 3)],
++		value[CUPS_MAX_SUPPLIES * (CUPS_SNMP_MAX_STRING * 4 + 5)],
+ 					/* Value string */
+ 		*ptr,			/* Pointer into value string */
+ 		*name_ptr;		/* Pointer into name string */

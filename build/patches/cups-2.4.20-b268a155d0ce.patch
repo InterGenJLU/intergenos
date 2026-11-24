@@ -1,0 +1,35 @@
+Upstream-Commit: b268a155d0ce1c1d88b76c758c874cbf1bea1a13
+Upstream-URL: https://github.com/OpenPrinting/cups/commit/b268a155d0ce1c1d88b76c758c874cbf1bea1a13.patch
+Scope: Upstream hunks unchanged; only the CHANGES.md file diff is omitted.
+
+diff --git a/backend/snmp-supplies.c b/backend/snmp-supplies.c
+index f39697057..4c904a62a 100644
+--- a/backend/snmp-supplies.c
++++ b/backend/snmp-supplies.c
+@@ -725,16 +725,23 @@ backend_init_supplies(
+ 
+     *ptr++ = '\'';
+     *ptr++ = '\"';
+-    for (name_ptr = supplies[i].name; *name_ptr;)
++    for (name_ptr = supplies[i].name; *name_ptr; name_ptr ++)
+     {
+       if (*name_ptr == '\\' || *name_ptr == '\"' || *name_ptr == '\'')
+       {
+         *ptr++ = '\\';
+         *ptr++ = '\\';
+         *ptr++ = '\\';
++	*ptr++ = *name_ptr;
++      }
++      else if (_cups_isspace(*name_ptr))
++      {
++        *ptr++ = ' ';
++      }
++      else if (!_cups_iscntrl(*name_ptr))
++      {
++	*ptr++ = *name_ptr;
+       }
+-
+-      *ptr++ = *name_ptr++;
+     }
+     *ptr++ = '\"';
+     *ptr++ = '\'';

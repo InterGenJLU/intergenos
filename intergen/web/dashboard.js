@@ -112,13 +112,19 @@
     }
   }
 
+  // The governance values are read by type: a report from a server with no
+  // governance engine has no tier, hash or cooldown field, and an absent field
+  // draws "not available", never a tier, an all-clear or the tamper alarm.
+  const NO_ENGINE = 'not available: no governance engine is running.';
+
   function updateTabDots(msg) {
     const gov = msg.governance || {};
     const health = msg.health || {};
-    setTabDot('governance', gov.hash_verified ? 'green' : 'red');
+    const hashOk = gov.hash_verified;
+    setTabDot('governance', hashOk === true ? 'green' : hashOk === false ? 'red' : '');
     setTabDot('performance', 'green');
     setTabDot('usage', 'green');
-    setTabDot('health', (health.last_error == null) ? 'green' : 'yellow');
+    setTabDot('health', (health.last_error == null) ? 'green' : 'amber');
   }
 
   function setTabDot(tab, color) {
@@ -130,7 +136,7 @@
       dot.className = 'tab-dot';
       btn.prepend(dot);
     }
-    dot.className = `tab-dot ${color}`;
+    dot.className = color === '' ? 'tab-dot' : `tab-dot ${color}`;
   }
 
   // ── Tab switching ──────────────────────────────────────────────────────
@@ -180,20 +186,32 @@
       { name: 'ARCHITECT', num: 3, desc: 'kernel config' },
       { name: 'OWNER', num: 4, desc: 'gov changes' },
     ];
-    const current = data.autonomy_tier || 2;
-    const currentName = data.autonomy_tier_name || 'PROPOSE';
+    // The default tier OBSERVE is 0: the tier is read as a number, never by
+    // truthiness, and with no number the bar draws no tier at all.
+    const current = typeof data.autonomy_tier === 'number' ? data.autonomy_tier : null;
+    const name = data.autonomy_tier_name;
     const display = document.getElementById('tier-display');
-    display.innerHTML = `Current: <span class="tier-current">${esc(currentName)}</span> (${current}/4)`;
+    if (current === null) {
+      display.textContent = `The autonomy tier is ${NO_ENGINE}`;
+    } else {
+      const currentName = typeof name === 'string' && name !== '' ? name : '?';
+      display.innerHTML = `Current: <span class="tier-current">${esc(currentName)}</span> (${current}/4)`;
+    }
 
     const bar = document.getElementById('tier-bar');
     bar.innerHTML = '';
     for (const t of tiers) {
       const seg = document.createElement('div');
       seg.className = 'tier-segment';
+      seg.innerHTML = `<span class="tier-name">${t.name}</span><span class="tier-desc">${t.desc}</span>`;
+      if (current === null) {
+        seg.title = `${t.name}: ${t.desc}`;
+        bar.appendChild(seg);
+        continue;
+      }
       if (t.num === current) seg.classList.add('active');
       else if (t.num < current) seg.classList.add('unlocked');
       else seg.classList.add('locked');
-      seg.innerHTML = `<span class="tier-name">${t.name}</span><span class="tier-desc">${t.desc}</span>`;
       if (t.num <= current) {
         seg.innerHTML += '<span class="check-mark">✓</span>';
       }
@@ -204,18 +222,29 @@
 
   function renderHashStatus(data) {
     const el = document.getElementById('hash-status');
+    // The alarm is drawn only for a mismatch the daemon states (false).
     const ok = data.hash_verified;
-    el.className = ok ? 'verified' : 'tampered';
     const sha = data.hash_path || '?';
-    el.textContent = ok
-      ? `◉ VERIFIED — governance.py unchanged`
-      : `✗ HASH MISMATCH — TAMPER DETECTED. All autonomous actions suspended.`;
+    if (ok === true) {
+      el.className = 'verified';
+      el.textContent = `◉ VERIFIED — governance.py unchanged`;
+    } else if (ok === false) {
+      el.className = 'tampered';
+      el.textContent = `✗ HASH MISMATCH — TAMPER DETECTED. All autonomous actions suspended.`;
+    } else {
+      el.className = '';
+      el.textContent = `The hash check is ${NO_ENGINE}`;
+    }
   }
 
   function renderCooldowns(data) {
     const list = document.getElementById('cooldown-list');
     list.innerHTML = '';
-    const cooldowns = data.active_cooldowns || 0;
+    const cooldowns = data.active_cooldowns;
+    if (cooldowns === undefined || cooldowns === null) {
+      list.innerHTML = `<p style="color:var(--text-dim);font-size:13px">Cooldowns are ${NO_ENGINE}</p>`;
+      return;
+    }
     if (cooldowns === 0) {
       list.innerHTML = '<p style="color:var(--text-dim);font-size:13px">No active cooldowns. All categories clear.</p>';
       return;
@@ -292,20 +321,24 @@
       { key: 'llm_tools_ms', label: 'llm_tools', countKey: 'llm_tools' },
       { key: 'llm_freeform_ms', label: 'llm_freeform', countKey: 'llm_freeform' },
     ];
-    const values = routes.map(r => latency[r.key] || 4).filter(v => v > 0);
+    // A latency is drawn as the number sent, 0 included; a route with none
+    // sent is "not available", never charted at a made-up value.
+    const latencyOf = (r) => (typeof latency[r.key] === 'number' ? latency[r.key] : null);
+    const values = routes.map(latencyOf).filter(v => v !== null && v > 0);
     const maxVal = Math.max(...values, 1);
     el.innerHTML = '';
     for (const r of routes) {
-      const val = latency[r.key] || 4;
+      const val = latencyOf(r);
       const cnt = counts[r.countKey] || 0;
-      const pct = (val / maxVal) * 100;
+      const pct = val === null ? 0 : (val / maxVal) * 100;
       const total = Object.values(counts).reduce((a, b) => a + b, 0) || 1;
       const share = ((cnt / total) * 100).toFixed(0);
+      const shown = val === null ? 'not available' : `${val.toFixed(1)}ms`;
       el.innerHTML += `
         <div class="bar-row">
           <span class="bar-label">${r.label}</span>
           <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
-          <span class="bar-value">${val.toFixed(1)}ms (${share}%)</span>
+          <span class="bar-value">${shown} (${share}%)</span>
         </div>`;
     }
   }
@@ -459,7 +492,9 @@
     for (const layer of layers) {
       html += `<div class="health-layer"><div class="health-layer-title">${esc(layer.name || '')}</div>`;
       for (const check of layer.checks || []) {
-        const dotCls = check.status || 'green';
+        // A status colours the dot only when it is one the daemon sends
+        // (health.py: green, yellow, red); an empty or other one draws none.
+        const dotCls = ['green', 'yellow', 'red'].includes(check.status) ? check.status : '';
         html += `<div class="health-check">
           <span class="health-dot ${dotCls}">●</span>
           <span class="health-name">${esc(check.name || '')}</span>

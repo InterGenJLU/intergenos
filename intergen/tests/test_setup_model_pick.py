@@ -162,7 +162,7 @@ class _SetupHarness(unittest.TestCase):
     # box runs the suite. See `_no_nvidia` for the measurement and the four
     # failures it caused on the one NVIDIA-carrying machine.
     def _run(self, *, mm, inputs, tier_override=None, recommended="Qwen3.5-2B",
-             driver_state=None):
+             driver_state=None, turned_on=True):
         from intergen import setup as setup_mod
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -185,13 +185,28 @@ class _SetupHarness(unittest.TestCase):
              mock.patch("intergen.setup._probe_model_sources",
                         return_value=_reachable()), \
              mock.patch("intergen.setup._restart_user_daemon",
-                        return_value=True), \
+                        return_value=turned_on), \
              mock.patch("intergen.setup._invoking_user",
                         return_value=(Path(tmp.name), 1000, 1000)), \
              mock.patch("intergen.setup._chown_user"), \
              redirect_stdout(buf):
             ok = setup_mod.run_setup(tier_override=tier_override)
         return ok, buf.getvalue()
+
+
+class TestSetupTurnsTheAssistantOn(_SetupHarness):
+    def test_a_setup_that_cannot_turn_it_on_prints_the_on_commands(self):
+        # An OFF masks the unit, so a restart alone is refused: the printed
+        # way back unmasks, enables and restarts, in that order.
+        mm = _FakeMM(license_accepted=True)
+        ok, out = self._run(mm=mm, inputs=["y"], turned_on=False)
+        self.assertTrue(ok)
+        steps = ["systemctl --user unmask intergen",
+                 "systemctl --user enable intergen",
+                 "systemctl --user restart intergen"]
+        at = [out.find(step) for step in steps]
+        self.assertNotIn(-1, at, out)
+        self.assertEqual(at, sorted(at), out)
 
 
 class TestSetupModelPick(_SetupHarness):

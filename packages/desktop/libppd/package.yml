@@ -10,6 +10,76 @@ install_func: do_install
 source:
 - url: https://github.com/OpenPrinting/libppd/releases/download/${version}/libppd-${version}.tar.xz
   sha256: 3fa341cc03964046d2bf6b161d80c1b4b2e20609f38d860bcaa11cb70c1285e4
+patches:
+  # Upstream 522af8dd135f4dde66b1aac8b9d067808bbe122d; https://github.com/OpenPrinting/libppd/commit/522af8dd135f4dde66b1aac8b9d067808bbe122d.patch
+  - file: libppd-2.1.1-522af8dd135f.patch
+    sha256: d2a1ca139ffe8fc92df98bc05968c58e67bb40cad28ddacac3d1a6ae4ef65876
+  # Upstream 39cfb282cf7b2c6d513c3cbd059ae5340a42de9d; https://github.com/OpenPrinting/libppd/commit/39cfb282cf7b2c6d513c3cbd059ae5340a42de9d.patch
+  - file: libppd-2.1.1-39cfb282cf7b.patch
+    sha256: f8671f8ca58d5c1d4066d66964729bd565aefec0b703191c942baa3150c33e55
+  # Upstream 6b132075d8dc580d305cc793db6c11fca66e7ead; https://github.com/OpenPrinting/libppd/commit/6b132075d8dc580d305cc793db6c11fca66e7ead.patch
+  - file: libppd-2.1.1-6b132075d8dc.patch
+    sha256: b188abc42c46bdb33e47713e96f80ccab69aa013b19eaf98782b28b8db128e41
+  # Upstream a87c67244371c0d6458d198a31337e794a9160f0; https://github.com/OpenPrinting/libppd/commit/a87c67244371c0d6458d198a31337e794a9160f0.patch
+  - file: libppd-2.1.1-a87c67244371.patch
+    sha256: 70453aeb457dcde95a400199a02e5519d2ee9921f72943539497c698d666b39e
+  # Upstream e87898f67b99131cf35dfe4bd109def3cc33bbff; https://github.com/OpenPrinting/libppd/commit/e87898f67b99131cf35dfe4bd109def3cc33bbff.patch
+  - file: libppd-2.1.1-e87898f67b99.patch
+    sha256: f5ad0b8e4173d3e883edb0b7587bbca114c81ed09914db764d33fb9ee97c336b
+  # Upstream cdd7302883d1535781ff73bd78cfde016f2ad723; https://github.com/OpenPrinting/libppd/commit/cdd7302883d1535781ff73bd78cfde016f2ad723.patch
+  - file: libppd-2.1.1-cdd7302883d1.patch
+    sha256: 20a416535574c93e9851e55a36f3e47fb73a43ea4a643da5deb8a1dfe9d8a7f8
+  # Upstream a07efcbcf0048038bdb7eaf6fcaa7b2287dccb06; https://github.com/OpenPrinting/libppd/commit/a07efcbcf0048038bdb7eaf6fcaa7b2287dccb06.patch
+  - file: libppd-2.1.1-a07efcbcf004.patch
+    sha256: e732a8e6730cd0e3f30571fd2c8336cfdcbbf7873b235dfb5b60092cf4305f23
+  # Upstream 758c24e0adda656b40dd604ae2a552df82db6738; https://github.com/OpenPrinting/libppd/commit/758c24e0adda656b40dd604ae2a552df82db6738.patch, adapted: the hunks for ppd/test_ppd_custom.c, a file the 2.1.1 release does not ship, are dropped; the patch's header names each hunk
+  - file: libppd-2.1.1-758c24e0adda.patch
+    sha256: 6beaea89ec3df6393a8f7f5d86ede05422f12d4c71f6b875976a43045d0e8740
+  # Upstream 804aeacc86c230362f8f04d7c9c4234557b83730; https://github.com/OpenPrinting/libppd/commit/804aeacc86c230362f8f04d7c9c4234557b83730.patch
+  - file: libppd-2.1.1-804aeacc86c2.patch
+    sha256: a4771696d837a39d79a08e5919906bec31953ada1c069556c5c3d0cc2e0cae6b
+  # Upstream cec1462aa8686afa6dd3914043502e060acb46f0; https://github.com/OpenPrinting/libppd/commit/cec1462aa8686afa6dd3914043502e060acb46f0.patch
+  - file: libppd-2.1.1-cec1462aa868.patch
+    sha256: f809538426774f61199b2e49d407df54c583f147940d22ffe8980115fae7ac9b
+  # Upstream dea1a00dc799b6e23ecfc89322dfb9547896436f; https://github.com/OpenPrinting/libppd/commit/dea1a00dc799b6e23ecfc89322dfb9547896436f (git format-patch of the commit from a clone of the repository: its web .patch view is not served)
+  - file: libppd-2.1.1-dea1a00dc799.patch
+    sha256: 0109ec191f7fcc3adcf7798954ca81e8fc7831d32026c20d427f87b3c8a1e9ee
+  # Upstream 4ca95ebd35dd6eb23edaff9c6844bc06a74055c2; https://github.com/OpenPrinting/libppd/commit/4ca95ebd35dd6eb23edaff9c6844bc06a74055c2.patch
+  - file: libppd-2.1.1-4ca95ebd35dd.patch
+    sha256: b36a0fa1d0ee8a930e77bc1065ac272a7684bbb308a9c2c6f1b73a6c33393816
+  # Upstream b24c64775fb109c11e907ab1dbe08c8268f98159; https://github.com/OpenPrinting/libppd/commit/b24c64775fb109c11e907ab1dbe08c8268f98159.patch, adapted: the hunks for ppd/test_ppd_ipp.c, a file the 2.1.1 release does not ship, are dropped; the patch's header names each hunk
+  - file: libppd-2.1.1-b24c64775fb1.patch
+    sha256: 8ecd687202ad22550c6a0564b868e75ff42af5de63da65369dae07b5b35a5ac6
+  # Upstream 8eba994ea79bd7f6c0fc30d36eba6b9f907cfb46; https://github.com/OpenPrinting/libppd/commit/8eba994ea79bd7f6c0fc30d36eba6b9f907cfb46.patch, adapted: the hunks for ppd/test_ppd_cache.c, a file the 2.1.1 release does not ship, are dropped; the patch's header names each hunk
+  - file: libppd-2.1.1-8eba994ea79b.patch
+    sha256: 14d6ba98526445bdba509ec96168b00d60b9a14b5bbe6bdf7d0e8f2e81bc1d36
+  # Upstream 47aa1b4b3eaa8c01abbad02cae9e8974fc0a4527; https://github.com/OpenPrinting/libppd/commit/47aa1b4b3eaa8c01abbad02cae9e8974fc0a4527.patch, adapted: the hunks for ppd/test_ppd_filter.c, a file the 2.1.1 release does not ship, are dropped; the patch's header names each hunk
+  - file: libppd-2.1.1-47aa1b4b3eaa.patch
+    sha256: 734fed1b9538bcaf12ac20aef49c1f66a08642cbfae8813954e9a7265fb9eaf8
+  # Upstream 9cf7a3e62129ef58480d85ce5210f87b21326208; https://github.com/OpenPrinting/libppd/commit/9cf7a3e62129ef58480d85ce5210f87b21326208.patch
+  - file: libppd-2.1.1-9cf7a3e62129.patch
+    sha256: 0c4c2a6f4e7344a738c813c0fc550ba42324a1636c27c5968d39f1be04065913
+  # Upstream 0851d121a38a5d935ce41b3d10e24fe8b1e18968; https://github.com/OpenPrinting/libppd/commit/0851d121a38a5d935ce41b3d10e24fe8b1e18968.patch
+  - file: libppd-2.1.1-0851d121a38a.patch
+    sha256: 730755f3e3e4e3f0ad93f154a3066da4d4b1fdb333b78c8375606d5e460c9825
+  # Upstream 2914b19dd18ec38fbf7758b39c4de86f5c071f2f; https://github.com/OpenPrinting/libppd/commit/2914b19dd18ec38fbf7758b39c4de86f5c071f2f.patch
+  - file: libppd-2.1.1-2914b19dd18e.patch
+    sha256: 394536f61f986df012abaea89604f2cd497f53737182607804850838155ae122
+  # Upstream d76784e2dd9d3db10cd90540c4addc3b32a37c56; https://github.com/OpenPrinting/libppd/commit/d76784e2dd9d3db10cd90540c4addc3b32a37c56.patch
+  - file: libppd-2.1.1-d76784e2dd9d.patch
+    sha256: f42475272fb0aabcfc1587f4398ec77cc3cb0be4ff35d38fbe19e4a5cbfabd13
+  # The project's own change; no upstream commit holds it: a constraint line or a translation from a discovered printer is written as one line, so a line break or a double quote in a printer's value never starts or ends a PPD statement.
+  - file: libppd-2.1.1-ppd-line-guards.patch
+    sha256: 581420ac70fa0a3f17871a5657ab2225b63573c1044bd4ae9885e1f0784ca76e
+  # The project's own change; no upstream commit holds it: a choice name or default from a discovered printer is written only as a keyword, a translation only as escaped text on one line, and a URI only when it holds no space or double quote.
+  - file: libppd-2.1.1-ppd-value-guards.patch
+    sha256: efde0d791956e360df7bf680563bf9b70ced22a09e4bd569540575cff835ca16
+  # The project's own change; no upstream commit holds it: the value of a urf-, pwg-raster- or pclm- attribute from a discovered printer is written only as one line of printable ASCII with no double quote, and a language or a finishing template's member name only as a keyword.
+  - file: libppd-2.1.1-ppd-attribute-guards.patch
+    sha256: b8c6b447cb874abd327047a5d0b58ac47e03f719772fe8766894710805e3cdf7
+  # The project's own change; no upstream commit holds it: a line generated from a discovered printer's values is kept within what the PPD reader accepts (a value shortened, or its line left out, and logged), the mandatory and requested attribute lists and the localized lines of finishing templates and presets are written so the reader keeps every statement, an output bin or a media type without a string and an attribute without a name are skipped, a default without a string is written as Unknown, and the default page size name is bounded as its choice keyword is.
+  - file: libppd-2.1.1-ppd-line-checks.patch
+    sha256: a15ab241d1741f69ecebd6553709d4d38d369f560d113ef47343537ae58603ee
 dependencies:
   build:
   - libcupsfilters

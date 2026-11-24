@@ -1,0 +1,16 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: validate_job answered successful-ok for a document-format of type printer/<name> or prefilter/<name>, which Print-Job and Send-Document refuse; Validate-Job now refuses both with the bad-request status they get.
+Scope: scheduler/ipp.c
+
+--- a/scheduler/ipp.c
++++ b/scheduler/ipp.c
+@@ -11822,7 +11822,8 @@
+                                  IPP_TAG_MIMETYPE)) != NULL)
+   {
+     if (sscanf(format->values[0].string.text, "%15[^/]/%255[^;]",
+-               super, type) != 2)
++               super, type) != 2 || !_cups_strcasecmp(super, "printer") ||
++        !_cups_strcasecmp(super, "prefilter"))
+     {
+       send_ipp_status(con, IPP_BAD_REQUEST,
+                       _("Bad 'document-format' value \"%s\"."),

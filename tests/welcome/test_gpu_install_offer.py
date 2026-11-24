@@ -292,7 +292,3 @@ class TestTheLicenceIsNeverAcceptedHere(unittest.TestCase):
             for offer in welcome._gpu_offers(record, probe=NOTHING_INSTALLED):
                 self.assertNotIn("you have accepted", offer["detail"].lower())
                 self.assertNotIn("license accepted", offer["detail"].lower())
-
-
-if __name__ == "__main__":
-    unittest.main()

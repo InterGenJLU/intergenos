@@ -134,7 +134,3 @@ class RefusedProvisioningReachesTheUser(unittest.TestCase):
 
     def test_success_has_no_reason(self):
         self.assertIsNone(welcome._setup_failure_reason(0, []))
-
-
-if __name__ == "__main__":
-    unittest.main()

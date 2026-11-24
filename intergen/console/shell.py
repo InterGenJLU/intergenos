@@ -52,6 +52,7 @@ from rich.markdown import Markdown
 from rich.markup import escape
 
 from intergen.console.client import ConsoleClient
+from intergen.consent_dialog_sanitize import sanitize_for_display, sanitize_on_one_line
 
 logger = logging.getLogger(__name__)
 
@@ -293,8 +294,11 @@ class ConsoleShell:
                 ts = msg.get("timestamp", "")
 
                 if role == "user":
+                    # The person's own message, which can carry pasted bytes:
+                    # shown through the display sanitizer like every line the
+                    # console did not write, so an escape in it is not obeyed.
                     r.print(Panel(
-                        Text.from_ansi(content, style="italic dim"),
+                        Text.from_ansi(sanitize_for_display(content), style="italic dim"),
                         title=f"You  {ts}",
                         border_style=TEXT_GHOST,
                         padding=(0, 1),
@@ -330,11 +334,23 @@ class ConsoleShell:
                     if tele:
                         r.print(self._render_stats(tele))
                 else:
-                    r.print(Text.from_ansi(f"  {content}", style="italic dim"))
+                    # A system line carries bytes the console did not write: a
+                    # tool's result (a write's names its path), an error frame,
+                    # a document buffer's preview. The pane parses ANSI, so an
+                    # escape in them could redraw what is on screen beside a
+                    # card: every system line is the display sanitizer's text
+                    # (consent_dialog_sanitize.sanitize_for_display), each
+                    # escape shown as its badge. The console writes no escape
+                    # of its own into these lines.
+                    r.print(Text.from_ansi(f"  {sanitize_for_display(content)}", style="italic dim"))
 
             if self._streaming_buffer:
+                # The model's words before the turn ends: shown through the
+                # same sanitizer, so an escape in them is shown, not obeyed.
+                # The buffer itself is kept as it came, for the answer.
                 r.print(Panel(
-                    Text.from_ansi(self._streaming_buffer) + Text("█", style=f"bold {ACCENT} blink"),
+                    Text.from_ansi(sanitize_for_display(self._streaming_buffer))
+                    + Text("█", style=f"bold {ACCENT} blink"),
                     title="InterGen",
                     border_style=ACCENT_BRIGHT,
                     padding=(0, 1),
@@ -782,8 +798,16 @@ class ConsoleShell:
             self._streaming_buffer = ""
 
         elif msg_type == "gate_prompt":
-            tool = msg.get("tool_name", "?")
-            blocked = msg.get("blocked_by", "")
+            # Every field the card shows goes through the display sanitizer the
+            # branded dialog applies (consent_dialog_sanitize.sanitize_for_display):
+            # a character that reorders, hides or does not print is shown as its
+            # 〈U+XXXX〉 badge. The pane parses ANSI escapes, so an escape left
+            # in a field would be read as one rather than shown. The card is one
+            # text, so a line break in a field would start a line of the card's
+            # own: each field shows it as its 〈U+000A〉 badge (sanitize_on_one_line).
+            shown = sanitize_on_one_line
+            tool = shown(str(msg.get("tool_name", "?")))
+            blocked = shown(str(msg.get("blocked_by", "")))
             governance = msg.get("governance_check")
             self._gate_pending = msg
             self._is_streaming = False
@@ -793,8 +817,8 @@ class ConsoleShell:
             # sshd and hid a --yes or a --user that ran. A frame without a card
             # shows that it has no description rather than the arguments.
             card = msg.get("card") or {}
-            what = str(card.get("what") or "").strip()
-            command = str(card.get("command") or "").strip()
+            what = shown(str(card.get("what") or "").strip())
+            command = shown(str(card.get("command") or "").strip())
             action = what or command or "(the card carries no description)"
 
             # Rendered from the same table the input path decides from, so the
@@ -813,7 +837,8 @@ class ConsoleShell:
                 gate_text += "\n    Governance:"
                 for c in checks:
                     mark = "✓" if c.get("passed") else "✗"
-                    gate_text += f"\n      {mark} {c.get('gate_name')}: {c.get('reason', '')}"
+                    gate_text += (f"\n      {mark} {shown(str(c.get('gate_name')))}: "
+                                  f"{shown(str(c.get('reason', '')))}")
 
             self._add_message("system", gate_text, "gate")
 
@@ -895,16 +920,22 @@ class ConsoleShell:
 
     # -- Formatters for Rich views ------------------------------------------
 
+    # The three reports are Rich-captured ANSI, which the pane parses on
+    # purpose (their styles). The strings in them come from the server, so each
+    # is the display sanitizer's text first: an escape in one is shown as its
+    # badge, never read as a sequence beside the styles Rich writes.
+
     def _format_health_report(self, layers: list[dict]) -> str:
         r = self._rich
+        shown = sanitize_for_display
         with r.capture() as cap:
             r.print(Panel("SYSTEM HEALTH", border_style=ACCENT, style="bold"))
             for layer in layers:
-                r.print(Text(f"\n{layer.get('name', '')}", style=f"bold {ACCENT}"))
+                r.print(Text(f"\n{shown(str(layer.get('name', '')))}", style=f"bold {ACCENT}"))
                 for check in layer.get("checks", []):
                     status = check.get("status", "?")
-                    name = check.get("name", "")
-                    summary = check.get("summary", "")
+                    name = shown(str(check.get("name", "")))
+                    summary = shown(str(check.get("summary", "")))
                     dot = {"green": "●", "yellow": "●", "red": "●"}.get(status, "○")
                     style = {
                         "green": ACCENT,
@@ -914,39 +945,60 @@ class ConsoleShell:
                     r.print(Text(f"  {dot} {name}: {summary}", style=style))
         return cap.get()
 
+    # A report from a server with no governance engine has no tier, hash or
+    # cooldown field: an absent one is printed as not available, in the words
+    # the chat page uses for /tier, and a present one as it was sent, through
+    # the display sanitizer. The hash state is read by its type: the alarm is
+    # printed only for a mismatch the daemon states (False).
     def _format_governance_report(self, msg: dict) -> str:
         r = self._rich
-        tier_name = msg.get("autonomy_tier_name", "?")
-        hash_ok = msg.get("hash_verified", False)
-        active_cooldowns = msg.get("active_cooldowns", 0)
-        commandments = msg.get("commandments", [])
+        shown = sanitize_for_display
+        no_engine = "not available: no governance engine is running."
 
-        hash_status = "✓ VERIFIED" if hash_ok else "✗ UNVERIFIED — TAMPER DETECTED"
-        hash_style = ACCENT if hash_ok else "#ef4444"
+        name = msg.get("autonomy_tier_name")
+        if name is None:
+            tier_line = Text(f"The autonomy tier is {no_engine}", style=TEXT_DIM)
+        else:
+            tier_name = shown(name) if isinstance(name, str) and name != "" else "?"
+            tier_line = Text(f"Tier: {tier_name}", style=f"bold {ACCENT}")
+        hash_ok = msg.get("hash_verified")
+        if hash_ok is True:
+            hash_line = Text("Hash: ✓ VERIFIED", style=ACCENT)
+        elif hash_ok is False:
+            hash_line = Text("Hash: ✗ UNVERIFIED — TAMPER DETECTED", style="#ef4444")
+        else:
+            hash_line = Text(f"The hash check is {no_engine}", style=TEXT_DIM)
+        cooldowns = msg.get("active_cooldowns")
+        if cooldowns is None:
+            cooldown_line = Text(f"Cooldowns are {no_engine}", style=TEXT_DIM)
+        else:
+            cooldown_line = Text(f"Active cooldowns: {shown(str(cooldowns))}")
+        commandments = msg.get("commandments", [])
 
         with r.capture() as cap:
             r.print(Panel("GOVERNANCE DASHBOARD", border_style=ACCENT, style="bold"))
-            r.print(Text(f"Tier: {tier_name}", style=f"bold {ACCENT}"))
-            r.print(Text(f"Hash: {hash_status}", style=hash_style))
-            r.print(Text(f"Active cooldowns: {active_cooldowns}"))
+            r.print(tier_line)
+            r.print(hash_line)
+            r.print(cooldown_line)
             r.print(Text("\nTHE TEN COMMANDMENTS:", style=f"bold {ACCENT}"))
             for c in commandments:
                 enf = c.get("enforcement", "prompt_anchored")
                 enf_mark = "[code]" if enf == "code_enforced" else "[prompt]"
                 r.print(Text(
-                    f"  {c.get('num', '?')}. {c.get('title', '')}  {enf_mark}",
+                    f"  {shown(str(c.get('num', '?')))}. {shown(str(c.get('title', '')))}  {enf_mark}",
                     style=TEXT_PRIMARY,
                 ))
         return cap.get()
 
     def _format_metrics_report(self, msg: dict) -> str:
         r = self._rich
+        shown = sanitize_for_display
         with r.capture() as cap:
             r.print(Panel("PERFORMANCE METRICS", border_style=ACCENT, style="bold"))
 
-            req = msg.get("requests", 0)
-            llm_calls = msg.get("llm_calls", 0)
-            escalations = msg.get("escalations", 0)
+            req = shown(str(msg.get("requests", 0)))
+            llm_calls = shown(str(msg.get("llm_calls", 0)))
+            escalations = shown(str(msg.get("escalations", 0)))
 
             r.print(Text(
                 f"Requests: {req}   LLM calls: {llm_calls}   Escalations: {escalations}",
@@ -959,7 +1011,7 @@ class ConsoleShell:
                 ("route_semantic", "semantic"), ("route_llm_tools", "llm_tools"),
                 ("route_llm_freeform", "llm_freeform"),
             ]:
-                count = msg.get(key, 0)
+                count = shown(str(msg.get(key, 0)))
                 r.print(Text(f"  {label}: {count}", style=TEXT_DIM))
         return cap.get()
 

@@ -23,7 +23,7 @@ The surface that waits binds one TurnWork for its turn (bind), as the turn's
 stop is bound (llm.bind_turn_stop), and reads it from its own thread; the
 marks are written on the worker thread that runs the route, so they are kept
 under a lock. The command line's opt-in bus methods bind the same marks;
-the original desktop bus methods bind none and remain unaffected.
+plain desktop bus turns bind their own, without sending progress signals.
 """
 
 from __future__ import annotations
@@ -80,6 +80,65 @@ class TurnWork:
         self._accounted_at = time.monotonic()
         self._bounded_s = 0.0
         self._on_change = on_change
+        self._wait_stop = None
+        self._wait_budget = None
+        self._wait_grace_s = 15.0
+        self._owned_waits = 0
+        self._closing_wait = False
+        self._expired_wait_mark: WorkUnderWay | None = None
+        self.wait_text = ""
+
+    def configure_waits(self, stop, budget: "TurnBudget", grace_s: float = 15.0) -> None:
+        """Bind the owner's existing cancellation and working-time budget."""
+        self._wait_stop = stop
+        self._wait_budget = budget
+        self._wait_grace_s = grace_s
+
+    def wait_remaining(self) -> float | None:
+        """The current part's bound plus grace, otherwise working time left."""
+        if self._wait_budget is None:
+            return None
+        mark = self.current()
+        if (mark is not None and mark.bound_s is not None
+                and math.isfinite(mark.bound_s) and mark.bound_s >= 0):
+            return max(0.0, mark.started + mark.bound_s + self._wait_grace_s
+                       - time.monotonic())
+        remaining = self._wait_budget.read()[0]
+        route_budget = _WAIT_BUDGET.get()
+        if route_budget is not None:
+            remaining = min(remaining, route_budget.read()[0])
+        return remaining
+
+    def wait_started(self) -> None:
+        with self._lock:
+            self._owned_waits += 1
+
+    def wait_finished(self) -> None:
+        with self._lock:
+            self._owned_waits -= 1
+
+    def close_wait(self, text: str = "", reason: str = "timeout", *,
+                   expired_mark: WorkUnderWay | None = None) -> None:
+        """Called by the owner before unwinding its ordinary cleanup path."""
+        with self._lock:
+            self._closing_wait = True
+            if self._expired_wait_mark is None:
+                self._expired_wait_mark = expired_mark
+            if text and not self.wait_text:
+                self.wait_text = text
+        stop = self._wait_stop
+        if stop is not None and not stop.is_set():
+            stop.cancel(reason)
+
+    def expired_wait_mark(self) -> WorkUnderWay | None:
+        """Keep the owner's expired part available after its marks unwind."""
+        with self._lock:
+            return self._expired_wait_mark
+
+    def owns_wait_closure(self) -> bool:
+        """The surface waits for this owner's unwind before its terminal reply."""
+        with self._lock:
+            return bool(self._owned_waits or self._closing_wait)
 
     def _account(self, now: float) -> None:
         """Count each interval once, against the innermost part's limit."""
@@ -96,8 +155,8 @@ class TurnWork:
         Entry and exit account for short parts between progress updates too.
         Nested parts count only once; an unbounded part grants no extension.
         """
-        now = time.monotonic()
         with self._lock:
+            now = time.monotonic()
             self._account(now)
             return (self._marks[-1] if self._marks else None,
                     self._bounded_s, now)
@@ -109,8 +168,8 @@ class TurnWork:
 
     def _enter(self, tool: str | None, part: str,
                bound_s: float | None) -> WorkUnderWay:
-        now = time.monotonic()
         with self._lock:
+            now = time.monotonic()
             self._account(now)
             outer = self._marks[0] if self._marks else None
             mark = WorkUnderWay(
@@ -135,6 +194,13 @@ class TurnWork:
 
 _TURN_WORK: "contextvars.ContextVar[TurnWork | None]" = contextvars.ContextVar(
     "intergen_turn_work", default=None)
+_WAIT_BUDGET: "contextvars.ContextVar[TurnBudget | None]" = contextvars.ContextVar(
+    "intergen_wait_budget", default=None)
+
+
+def bind_wait_budget(budget: "TurnBudget") -> contextvars.Token:
+    """Add the route budget to the route owner's copied context only."""
+    return _WAIT_BUDGET.set(budget)
 
 
 def bind(work: TurnWork) -> contextvars.Token:
@@ -145,6 +211,42 @@ def bind(work: TurnWork) -> contextvars.Token:
 
 def unbind(token: contextvars.Token) -> None:
     _TURN_WORK.reset(token)
+
+
+def current() -> TurnWork | None:
+    """The marks already bound by the surface serving this turn."""
+    return _TURN_WORK.get()
+
+
+class TurnBudget:
+    """A turn's working time, excluding only its recorded bounded work.
+
+    A caller may inherit marks from a progress-reporting surface. Take a
+    baseline so earlier work is never credited to a new budget. TurnWork
+    accounts for nested and completed parts and caps each at its own bound.
+    """
+
+    def __init__(self, work: TurnWork, seconds: float) -> None:
+        self.work = work
+        self.seconds = seconds
+        _, self._bounded_at_start, self._started = work.snapshot()
+
+    def read(self) -> tuple[float, float]:
+        """Return time left and when the deadline should check it again.
+
+        While bounded work runs, a short check notices its completion without
+        replacing a progress callback. Outside that work the remaining time
+        is the next deadline. The caller owns scheduling and cancellation.
+        """
+        mark, bounded, now = self.work.snapshot()
+        charged = now - self._started - (bounded - self._bounded_at_start)
+        remaining = max(0.0, self.seconds - charged)
+        if remaining == 0:
+            return 0.0, 0.0
+        inside_bound = (mark is not None and mark.bound_s is not None
+                        and math.isfinite(mark.bound_s) and mark.bound_s >= 0
+                        and now < mark.started + mark.bound_s)
+        return remaining, 0.05 if inside_bound else remaining
 
 
 @contextlib.contextmanager

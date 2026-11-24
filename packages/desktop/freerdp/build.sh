@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# freerdp 3.22.0 — Free implementation of the Remote Desktop Protocol
+# freerdp 3.33.1 — Free implementation of the Remote Desktop Protocol
 # BLFS 13.0
 
 configure() {
@@ -27,9 +27,12 @@ configure() {
           -D WITH_CLIENT_SDL3=ON         \
           -D WITH_CLIENT_SDL2=OFF        \
           -D WITH_WAYLAND=OFF            \
+          -D WITH_EMBEDDED_CLI_IN_RDP_FILES=OFF \
           -D WITH_DSP_FFMPEG=ON          \
           -D WITH_FFMPEG=ON              \
           -D WITH_PCSC=OFF               \
+          -D WITH_PULSE=OFF              \
+          -D WITH_RDTK=ON                \
           -D WITH_SERVER=ON              \
           -D WITH_SERVER_CHANNELS=ON     \
           -D DOCBOOKXSL_DIR=/usr/share/xml/docbook/xsl-stylesheets-nons-1.79.2 \

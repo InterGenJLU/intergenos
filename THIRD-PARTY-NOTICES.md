@@ -314,7 +314,7 @@ Happy Eyeballs connection helper for asyncio
 - License: `MIT`
 - Homepage: https://github.com/aio-libs/aiohappyeyeballs
 
-### aiohttp (3.13.5)
+### aiohttp (3.14.4)
 
 Async HTTP client/server framework (asyncio)
 
@@ -426,7 +426,7 @@ Block-sorting file compressor
 
 - License: `bzip2-1.0.6`
 
-### c-ares (1.34.7)
+### c-ares (1.34.9)
 
 Asynchronous DNS resolver library
 
@@ -717,7 +717,7 @@ GNU internationalization utilities
 
 - License: `GPL-3.0-or-later`
 
-### git (2.53.0)
+### git (2.53.1)
 
 Distributed version control system
 
@@ -1142,7 +1142,7 @@ SQL database engine (32-bit multilib runtime)
 - License: `LicenseRef-Public-Domain`
 - Homepage: https://sqlite.org/
 
-### lib32-systemd-libs (259.1)
+### lib32-systemd-libs (259.11)
 
 systemd shared libraries — libudev + libsystemd (32-bit multilib runtime)
 
@@ -1699,7 +1699,7 @@ Small build system with focus on speed
 
 - License: `Apache-2.0`
 
-### nodejs (22.23.4)
+### nodejs (22.23.5)
 
 JavaScript runtime built on V8
 
@@ -1762,7 +1762,7 @@ PKCS#11 modules and tools for smart cards (PIV/PKCS#15), patched for NK1 RSA-409
 - License: `LGPL-2.1-or-later`
 - Homepage: https://github.com/OpenSC/OpenSC
 
-### openssh (10.2p1)
+### openssh (10.6p2)
 
 Secure Shell client and server
 
@@ -2070,7 +2070,7 @@ RPM package manager — provides rpm2cpio utility for extracting Fedora's MS-sig
 - License: `GPL-2.0-or-later`
 - Homepage: https://rpm.org/
 
-### ruby (4.0.5)
+### ruby (4.0.9)
 
 Ruby programming language
 
@@ -2174,7 +2174,7 @@ Sound Open Firmware binaries for Intel audio DSPs
 - License: `BSD-3-Clause AND LicenseRef-Intel-SOF-Binary`
 - Homepage: https://github.com/thesofproject/sof-bin
 
-### soupsieve (2.9.1)
+### soupsieve (4.1.1)
 
 CSS selector library for Python (beautifulsoup4's required selector engine)
 
@@ -2194,7 +2194,7 @@ Execute commands as another user
 - License: `ISC`
 - Homepage: https://www.sudo.ws/
 
-### systemd (259.1)
+### systemd (259.11)
 
 System and service manager
 
@@ -2286,7 +2286,7 @@ Easy VCS-based management of project version strings
 - License: `Unlicense`
 - Homepage: https://github.com/python-versioneer/python-versioneer
 
-### vim (9.2.0078)
+### vim (9.2.1355)
 
 Vi IMproved text editor
 
@@ -2470,7 +2470,7 @@ A simple, fast and user-friendly alternative to find
 - License: `MIT OR Apache-2.0`
 - Homepage: https://github.com/sharkdp/fd
 
-### htop (3.4.1)
+### htop (3.5.3)
 
 Interactive process viewer
 
@@ -2568,7 +2568,7 @@ Line-oriented search tool that recursively searches the current directory for a 
 - License: `Unlicense OR MIT`
 - Homepage: https://github.com/BurntSushi/ripgrep
 
-### rsync (3.4.1)
+### rsync (3.5.2)
 
 Fast incremental file transfer
 
@@ -2862,7 +2862,7 @@ GTK integration for colord
 - License: `LGPL-2.1-or-later`
 - Homepage: https://www.freedesktop.org/software/colord/
 
-### cups (2.4.16)
+### cups (2.4.20)
 
 Common UNIX Printing System
 
@@ -3011,7 +3011,7 @@ Fraunhofer FDK AAC codec
 - License: `FDK-AAC`
 - Homepage: https://sourceforge.net/projects/opencore-amr/
 
-### ffmpeg (8.0.1)
+### ffmpeg (8.0.3)
 
 Complete multimedia framework — redistributable build (no nonfree codecs); use ffmpeg-nonfree for opt-in FDK-AAC
 
@@ -3132,7 +3132,7 @@ InterGenOS system installer (Forge) — GTK4/libadwaita GUI + declarative-builde
 - License: `GPL-3.0-or-later`
 - Homepage: https://github.com/InterGenJLU/intergenos
 
-### freerdp (3.22.0)
+### freerdp (3.33.1)
 
 Free implementation of the Remote Desktop Protocol
 
@@ -3222,7 +3222,7 @@ GObject wrapper for Exiv2
 
 - License: `GPL-2.0-or-later`
 
-### ghostscript (10.06.0)
+### ghostscript (10.08.0)
 
 Interpreter for the PostScript language and PDF
 
@@ -3572,56 +3572,56 @@ Spell checking library for GTK applications
 - License: `LGPL-2.1-or-later`
 - Homepage: https://gitlab.gnome.org/GNOME/gspell
 
-### gst-libav (1.28.1)
+### gst-libav (1.28.9)
 
 GStreamer FFmpeg-backed broad codec coverage
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugin-gtk4 (1.28.1)
+### gst-plugin-gtk4 (1.28.9)
 
 GStreamer GTK4 video sink plugin (gtk4paintablesink)
 
 - License: `MPL-2.0`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugins-bad (1.28.1)
+### gst-plugins-bad (1.28.9)
 
 GStreamer bad plugins
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugins-base (1.28.1)
+### gst-plugins-base (1.28.9)
 
 GStreamer base plugins
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugins-base-pass2 (1.28.1)
+### gst-plugins-base-pass2 (1.28.9)
 
 GStreamer base plugins (pass 2 — with Mesa GL support)
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugins-good (1.28.8)
+### gst-plugins-good (1.28.9)
 
 GStreamer good plugins
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gst-plugins-ugly (1.28.1)
+### gst-plugins-ugly (1.28.9)
 
 GStreamer ugly plugins (MP3 + patent-encumbered codecs)
 
 - License: `LGPL-2.0-or-later`
 - Homepage: https://gstreamer.freedesktop.org/
 
-### gstreamer (1.28.6)
+### gstreamer (1.28.9)
 
 GStreamer multimedia framework
 
@@ -3709,7 +3709,7 @@ ICE authority file utility
 
 - License: `MIT`
 
-### imagemagick (7.1.2-13)
+### imagemagick (7.1.2-36)
 
 Image processing and conversion suite
 
@@ -4363,7 +4363,7 @@ Cloud storage integration library
 
 - License: `LGPL-3.0-or-later`
 
-### libcupsfilters (2.1.1)
+### libcupsfilters (2.1.2)
 
 CUPS filters library
 
@@ -4383,7 +4383,7 @@ Library for passing GTK menus over D-Bus — provides the Dbusmenu GObject-Intro
 - License: `GPL-3.0-only AND LGPL-2.1-only AND LGPL-3.0-only`
 - Homepage: https://launchpad.net/libdbusmenu
 
-### libde265 (1.0.16)
+### libde265 (1.1.3)
 
 Open source H.265/HEVC video decoder
 
@@ -4507,7 +4507,7 @@ GL Vendor-Neutral Dispatch library — runtime GLX/EGL/OpenGL/GLES vendor dispat
 - License: `MIT`
 - Homepage: https://gitlab.freedesktop.org/glvnd/libglvnd
 
-### libgphoto2 (2.5.33)
+### libgphoto2 (2.5.34)
 
 Digital camera access library
 
@@ -4548,7 +4548,7 @@ GTK3 adaptive widget library
 - License: `LGPL-2.1-or-later`
 - Homepage: https://gitlab.gnome.org/GNOME/libhandy
 
-### libheif (1.21.2)
+### libheif (1.23.7)
 
 HEIF and AVIF file format decoder and encoder
 
@@ -5487,7 +5487,7 @@ System-wide profiler for Linux — capture library for GTK/GNOME profiling suppo
 - License: `GPL-3.0-or-later`
 - Homepage: https://www.sysprof.com/
 
-### systemd-pass2 (259.1)
+### systemd-pass2 (259.11)
 
 Systemd (pass 2 — rebuild with PAM support for GNOME/GDM)
 
@@ -5919,7 +5919,7 @@ X transport library
 - License: `MIT`
 - Homepage: https://www.x.org/
 
-### xwayland (24.1.14)
+### xwayland (24.1.15)
 
 X server running as a Wayland client
 
@@ -7338,7 +7338,7 @@ Clean C library for processing UTF-8 Unicode data
 - License: `MIT`
 - Homepage: https://github.com/JuliaStrings/utf8proc
 
-### valkey (9.0.4)
+### valkey (9.0.7)
 
 High-performance in-memory KV store (Redis-wire-compatible)
 
@@ -7700,7 +7700,7 @@ Parameter-efficient fine-tuning methods (LoRA, adapters) for large models
 - License: `Apache-2.0`
 - Homepage: https://github.com/huggingface/peft
 
-### pillow (12.3.0)
+### pillow (13.0.0)
 
 Python Imaging Library (fork) — image processing
 

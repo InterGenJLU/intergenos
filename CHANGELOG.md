@@ -22,6 +22,44 @@ landed is in the repository README, not here.
 
 ### Security
 
+- Carry further upstream CUPS 2.4.x advisory and scheduler fixes as unchanged source patches and correct the CUPS version in the third-party notice.
+- Update CUPS to 2.4.20 and carry the upstream stable-branch advisory fixes as unchanged source patches, retaining the printing defaults and library selections.
+- Build cups-filters without the foomatic-rip filter, which passes a PPD's FoomaticRIPCommandLine to the shell (CVE-2024-47177, no released upstream fix). No PPD, filter rule or driver the system ships uses it.
+- Update libcupsfilters to 2.1.2 and carry upstream corrections for libppd and cups-browsed while preserving shipped build selections.
+- Update the three systemd recipes together to 259.11 for the upstream advisory fixes in the 259 release line. The core recipe uses the publisher's 259.5 manual pages alongside the 259.11 binaries.
+- Update Valkey to 9.0.7 with the upstream advisory fixes.
+- Apply the upstream libmtp date-property compatibility patch for devices that report integer timestamps.
+- Apply the upstream libmtp bounds checks so object, property and camera event data from a device is not read past its end.
+- Apply the upstream libmtp Sony property-description length test, and bound every write of the EOS focus-info text to its buffer, so a device's data is not read past its end or written past the buffer.
+- Bound libmtp's writes of device-supplied names and sizes to their buffers, and its reads of a device's replies to their length: the USB packet reader, the playlist path builder, the unique file name, the abstract list name, and the Nikon, Sony and CHDK reply parsers.
+- Bound libgphoto2's copies of a Nikon camera's Wi-Fi profile names and ESSIDs, its Canon EOS focus point text and event list, a storage's label and description, a file's folder path and name, a partial read of a file and a CHDK camera's shutter time text to their buffers, write the translated texts of six camera settings without overrunning theirs, keep the reads of ten more camera reply parsers and three XML transfers inside the bytes received, refuse an array property too large to pack, write a capture's file name and a playlist's lines within their buffers, refuse an empty ISO value, refuse a folder chain that loops, terminate the profile dates, and an empty Canon EOS custom function text, in libmtp and libgphoto2, and keep their property caches, event queues and libgphoto2's arrays intact when an allocation to grow them fails; libgphoto2 now also returns an error from a camera event it could not record instead of reporting success, and keeps a long file name and file type inside their fields.
+- Cameras are no longer offered by the desktop the moment they are plugged in: nothing installed tags a camera for the desktop's camera monitor, and the libgphoto2 build refuses a package that would. To have modern (PTP) cameras offered at plug-in, copy /usr/share/libgphoto2/udev/60-libgphoto2-ptp.rules into /etc/udev/rules.d and run udevadm control --reload; remove the copy and reload to turn it off. Programs the person starts still reach a camera as before.
+- Bound the Apple device stack's handling of a device's messages: usbmuxd's control packets to their length, its pairing record names to its configuration directory and the process name it logs for a client to its buffer, libimobiledevice's property list, trace, reverse proxy and joined web inspector messages to 64 MiB, its trace messages received whole, its AFC answers to a header that carries the AFC magic and lengths that hold it and fit what is allocated for them, each received whole, idevicebackup2's file reads and error messages to the sizes the device states and every path and identifier a device names in a backup session of idevicebackup2 or idevicebackup to the backup directory, and afcclient's get -r, idevicecrashreport's copies and ideviceprovision's profile copies to names inside the directory the person named, and libplist's binary parser to 512 levels of nesting, to no more nodes than a message has bytes and to copying no more than 16 times a message's bytes out of its strings and data, and write the base64 text of a long data value within its buffer in libplist's LIMD format, and cache gvfs's icon for a device's app only under a name inside the icon cache.
+- Update htop to 3.5.3 with the upstream advisory fixes.
+- Update soupsieve to 4.1.1 with the upstream advisory fixes.
+- Update c-ares to 1.34.9 with the upstream advisory fixes.
+- Update libheif to 1.23.7 with the upstream advisory fixes.
+- Update libde265 to 1.1.3 with the upstream advisory fixes.
+- Set FreeRDP WITH_EMBEDDED_CLI_IN_RDP_FILES=OFF explicitly for GHSA-rq8f-9xjh-pr3m.
+- Update FreeRDP to 3.33.1 for the upstream advisories fixed in 3.33.0 and GHSA-76c4-7552-ffhv, retaining the audio and toolkit selections.
+- Apply the upstream libgphoto2 Coolshot patch for GHSA-j7vg-pcxj-jh45 unchanged. It refuses nonempty image-data packets when that driver is enabled on 64-bit builds. The recipe retains the default camera-driver list, which excludes Coolshot.
+- Apply the upstream libgphoto2 Sierra patch for GHSA-4f44-frcc-8824.
+- Update libgphoto2 to 2.5.34 for CVE-2026-40333, CVE-2026-40334, CVE-2026-40335, CVE-2026-40336, CVE-2026-40338, CVE-2026-40339, CVE-2026-40340 and CVE-2026-40341; retain the two upstream jl2005c patches.
+- Align the GStreamer core and plugin set to 1.28.9 for CVE-2026-125707, CVE-2026-125712, CVE-2026-119610 and CVE-2026-121629. Refresh the GTK4 plugin vendor archive from its upstream lockfile while preserving the selected features.
+- Update Pillow to 13.0.0 for CVE-2026-96639. Correct the pre-existing medium-severity depth-width failure in both diffusers helper branches and infer the six-channel image mode. The helper correction follows open upstream change #14225 at 8b98c66ee20f0fe3dc6e4d7d6a48af7441277e79; it is not an upstream release.
+- Apply the upstream Kerberos AUTH_GSSAPI default change for CVE-2026-112322 and CVE-2026-112323.
+- Update Soup Sieve to 4.0 for the upstream selector fixes.
+- Update Node.js to 22.23.5 for the upstream security fixes.
+- Update Git and its manual pages to 2.53.1 for the upstream security fixes.
+- Update aiohttp to 3.14.4 for the upstream security fixes.
+- Update rsync to 3.5.2 for CVE-2026-119741. Retire the earlier sender-index patch declaration because the new source includes that check.
+- Update FreeRDP to 3.32.2 for CVE-2026-121386, CVE-2026-121388, CVE-2026-121392, CVE-2026-121393, CVE-2026-121394, CVE-2026-121395, CVE-2026-121398, CVE-2026-121400, CVE-2026-121402, CVE-2026-121404, CVE-2026-121407, CVE-2026-121409, CVE-2026-121412, CVE-2026-121950, CVE-2026-121951, CVE-2026-121952, CVE-2026-121953, CVE-2026-121954, CVE-2026-121955, CVE-2026-121956, CVE-2026-121957, CVE-2026-121958, CVE-2026-121959, CVE-2026-121960, CVE-2026-121961, CVE-2026-121962, CVE-2026-121963 and CVE-2026-121964.
+- Update Xwayland to 24.1.15 for CVE-2026-109092, CVE-2026-109093, CVE-2026-109094 and CVE-2026-109903.
+- Update ImageMagick to 7.1.2-36 for CVE-2026-123273 and 282 further upstream advisories fixed since 7.1.2-13 (129 more CVE ids). ImageMagick now ships upstream's limited security policy with upstream's rule that starts no delegate program, as /etc/ImageMagick-7/policy.xml. It refuses to read PDF, PostScript, SVG, MVG, TXT and XPS files, and it never starts Ghostscript, Inkscape or any other delegate program, so the magick command no longer reads EPS and the rest of the PostScript family, Adobe Illustrator files, EPDF, PDFA, pocketmod or SVGZ, and its display, print, browse, trace and launch helpers and groff's eqn2graph, grap2graph and pic2graph no longer work. Converting and resizing raster images, text with a named font, images up to 16,000 pixels a side, and standard input and output still work, and GIMP and Inkscape open PDF and SVG files with their own libraries. The MSL scripting, URL and video modules are off; pipes, indirect reads of a file named after an at sign, and paths under /etc are refused; and one image keeps at most 768 MiB and 32 megapixels in memory before the rest goes to disk, and is limited to 2 GiB of disk, 240 seconds, 16,000 pixels a side and fewer than 64 frames. Editing that file allows a refused format or program again.
+- Update Ghostscript to 10.08.0 for CVE-2026-125396.
+- Apply the upstream libgphoto2 2.5.33 patches for CVE-2026-120451 and its follow-up.
+- Update Ruby to 4.0.9 for CVE-2026-97229.
+- Update OpenSSH to 10.6p2 for CVE-2026-123158.
 - Update Brotli to 1.2.1 and Node.js to 22.23.4 for CVE-2026-111497. Remove the Node.js Python 3.14 patch declaration because the new source includes that change.
 - Update PHP to 8.4.27 for CVE-2026-109618 and CVE-2026-109619.
 - Update Go to 1.26.10: crypto/x509 refuses a certificate chain through any of eight compromised intermediate certificates (CVE-2026-111943), and 1.26.9's security fixes to the go command, crypto/tls, html/template, net/http, net/textproto and os come with it. The 17 packages built with Go are rebuilt against it, so each of their binaries carries the same refusal.
@@ -57,8 +95,13 @@ landed is in the repository README, not here.
 
 ### Changed
 
+- Preserve the disabled BPF framework selection explicitly in all three systemd recipes.
+- Make the FreeRDP SDL3 native Wayland helpers honor WITH_WAYLAND=OFF while retaining the SDL3 client.
+- Keep the shipped libgphoto2 JPEG selection by setting --without-jpeg explicitly.
+- Remove the Xwayland configure step that matched no top-level manual-page declaration; keep the manual page in the package.
 - **systemd** — the default time servers are a stated project choice: the recipe names the NTP Pool's numbered zones (0 to 3.pool.ntp.org) through meson's `ntp-servers` option instead of leaving the option's compiled-in fallback (Google's time servers) in place; a preflight test reads the recipe and holds the choice.
 - **Documentation** — the README describes the security scanner as shipped: the rules layer always on and the local model review when its model is present and verified; the earlier text described opt-in cloud scanners and a cloud branch in the scanner diagram that the shipped assistant does not connect. The network paths named are web search, page retrieval and Phone-A-Friend, each at the user's choice. The license policy's Tier-1 model row no longer says the license is accepted at first launch: the signed manifest declares Apache-2.0 and the check accepts it without a prompt.
+- **Welcomer** — the services page shows a notice above the Enable Print Services and Enable Network Discovery switches: turning them on lets this computer and the devices on its network find each other, they are for a network the person trusts and not public Wi-Fi, and they stay on until they are turned off at the same switches. The tests that draw Welcomer pages, and the page renderer's guide, start the display server with its web side on a unix socket in the run's own runtime directory, so it no longer listens on a network port while they run.
 
 ### Security
 
@@ -113,6 +156,9 @@ R001.4 is a [fix-only point release](https://github.com/InterGenJLU/intergenos/b
 - **Shipped assistant controls.** Align the manual, command help and configuration comments with the implemented controls, reserved settings, per-user paths and output formats.
 
 ### Fixed
+
+- Ship libqrencode's shared library alongside its position-independent static archive and retain the qrencode utility.
+- Declare the QR encoder build and runtime dependency in gst-plugins-bad for shared linking.
 
 - **Action follow-ups.** Resolve an action request from the conversation's offered action, named package or preceding command. Recognize package capability questions and typed package commands while retaining negated requests.
 

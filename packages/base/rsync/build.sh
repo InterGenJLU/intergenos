@@ -2,15 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# rsync 3.4.1 — Fast incremental file transfer
+# rsync 3.5.2 — Fast incremental file transfer
 # BLFS 13.0
 
 configure() {
     set -e
-    # Patch applied by builder PATCH phase (package.yml) with SHA256 validation.
-
     ./configure --prefix=/usr    \
-                --without-included-zlib
+                --without-included-zlib \
+                --disable-idn
 }
 
 build() {

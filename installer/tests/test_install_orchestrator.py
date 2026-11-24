@@ -767,6 +767,24 @@ class TestRunInstallAiOptInIsNotSilent(_RunInstallTestBase):
         self.assertIn("rc=1", found[0])
         self.assertIn("does not exist", found[0])
 
+    # Every printed start names the unmask first: an OFF masks the unit, and
+    # systemctl refuses to enable or start a masked unit.
+    def assertNamesTheUnmaskBeforeTheEnable(self, result):
+        found = [w for w in result.warnings if "intergen.service" in w]
+        self.assertEqual(len(found), 1, result.warnings)
+        unmask = found[0].find("systemctl --user unmask intergen.service")
+        enable = found[0].find("systemctl --user enable --now intergen.service")
+        self.assertGreaterEqual(unmask, 0, found[0])
+        self.assertGreater(enable, unmask, found[0])
+
+    def test_a_refused_enables_warning_names_the_unmask_before_the_enable(self):
+        result, _commands = self._run(enable_rc=1)
+        self.assertNamesTheUnmaskBeforeTheEnable(result)
+
+    def test_an_enable_that_links_nothing_names_the_unmask_before_the_enable(self):
+        result, _commands = self._run(is_enabled="static\n")
+        self.assertNamesTheUnmaskBeforeTheEnable(result)
+
     def test_a_failed_schema_compile_reaches_the_warnings(self):
         result, commands = self._run(compile_rc=1)
         self.assertTrue(result.success, msg=result.error_message)

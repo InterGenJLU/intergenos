@@ -16,7 +16,7 @@ import subprocess
 from gi.repository import Adw, Gtk
 
 from installer.backend.disks import live_media_kind
-from installer.backend.mok_guidance import MOK_WINDOW_ADVISORY
+from installer.backend.mok_guidance import MOK_WINDOW_ADVISORY, mok_first_boot_line
 from installer.backend.secureboot import allows_mok_enrollment
 
 from ._base import _ForgePage, _toast
@@ -34,23 +34,25 @@ _MEDIA_CLAUSE = {
 }
 _MEDIA_CLAUSE_DEFAULT = "remove the install media"
 
-# The Secure-Boot re-enable reminder. Definite wording ("the password you
-# set"), because it is only ever appended when the user actually set one —
-# the old unconditional text had to hedge "If you set…" at every user,
-# including machines where MokManager can never fire.
-_MOK_REMINDER = (
-    "\n\nRe-enable Secure Boot in your UEFI firmware setup on this reboot — "
-    "that is what triggers MokManager, where you enter the MOK enrollment "
-    "password you set to register your machine's signing key.\n\n"
-    + MOK_WINDOW_ADVISORY
-    + " See docs/users/secure-boot-and-mok.md for the full first-boot "
-    "walkthrough."
-)
+# The MokManager reminder. Definite wording ("the password you set"),
+# because it is only ever appended when the user actually set one — the old
+# unconditional text had to hedge "If you set…" at every user, including
+# machines where MokManager can never fire. When MokManager asks is the one
+# wording the confirm screen showed, for the Secure Boot state it read.
+def _mok_reminder(sb_state):
+    return (
+        "\n\n" + mok_first_boot_line(sb_state)
+        + " There you enter the MOK enrollment password you set to register "
+        "your machine's signing key.\n\n"
+        + MOK_WINDOW_ADVISORY
+        + " See docs/users/secure-boot-and-mok.md for the full first-boot "
+        "walkthrough."
+    )
 
 
 
 
-def _success_description(mok_reminder=False, media_kind=None):
+def _success_description(mok_reminder=False, media_kind=None, sb_state=None):
     """Compose the success-path guidance the user actually sees.
 
     ONE composer consumed by BOTH assignments (_build_body's default and
@@ -72,11 +74,15 @@ def _success_description(mok_reminder=False, media_kind=None):
 
     media_kind — live_media_kind()'s verdict, choosing the venue wording.
 
+    sb_state — the Secure Boot state the confirm screen read
+    (state.secure_boot_enabled: True, False or None), choosing when the
+    reminder says MokManager asks.
+
     """
     media = _MEDIA_CLAUSE.get(media_kind, _MEDIA_CLAUSE_DEFAULT)
     text = f"Click Reboot now, and {media} as the system restarts."
     if mok_reminder:
-        text += _MOK_REMINDER
+        text += _mok_reminder(sb_state)
     return text
 
 
@@ -155,6 +161,7 @@ class DonePage(_ForgePage):
             description = _success_description(
                 mok_reminder=mok_reminder,
                 media_kind=live_media_kind(),
+                sb_state=getattr(state, "secure_boot_enabled", None),
             )
             recovery_key = getattr(state, "luks_recovery_key", "")
             if recovery_key:

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
 #
-# lib32-systemd-libs 259.1 — libudev + libsystemd, 32-bit multilib runtime
+# lib32-systemd-libs 259.11 — libudev + libsystemd, 32-bit multilib runtime
 # (GE arc, operator decision 3 — the grounded "libudev twin").
 # Sibling: packages/core/systemd (same tarball, same version — RT-9 lock).
 # Profile: scripts/lib32-env.sh + config/lib32/lib32-cross.ini (RT-7: the
@@ -10,7 +10,7 @@
 # only pkg-config consumers).
 #
 # Option-set provenance: every -D name/value verified against the pinned
-# 259.1 meson_options.txt (see package.yml). The disable wall is the
+# 259.11 meson_options.txt (see package.yml). The disable wall is the
 # libs-only mechanism's first half (no feature probes 64-bit-only deps);
 # the allowlist staging in do_install is the second half (only /usr/lib32
 # ships — the built-but-unwanted daemons never leave the private root).
@@ -27,6 +27,27 @@ configure() {
           --prefix=/usr                                               \
           --libdir=/usr/lib32                                         \
           --buildtype=release                                         \
+          -Dbpf-framework=disabled                                    \
+          -Dfdisk=disabled \
+          -Dlibmount=disabled \
+          -Dzlib=enabled \
+          -Dnspawn=enabled \
+          -Dpolkit=enabled \
+          -Dacl=disabled \
+          -Delfutils=disabled \
+          -Dlibarchive=disabled \
+          -Dlibcryptsetup-plugins=disabled \
+          -Dlibidn=disabled \
+          -Dpasswdqc=disabled \
+          -Dpcre2=disabled \
+          -Dxkbcommon=disabled \
+          -Dimportd=disabled \
+          -Drepart=disabled \
+          -Dsysupdate=disabled \
+          -Dsysupdated=disabled \
+          -Dvmspawn=disabled \
+          -Dxenctrl=disabled \
+          -Dglib=disabled \
           -Dmode=release                                              \
           -Defi=false                                                 \
           -Dbootloader=disabled                                       \

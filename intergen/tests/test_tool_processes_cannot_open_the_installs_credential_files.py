@@ -41,6 +41,7 @@ from intergen.mcp_client import _MCPServerConnection
 from intergen.tests.tool_process_fixture import (
     NO_USER_MANAGER,
     install_lives_in,
+    unit_search_path_is,
     user_manager_answers,
     visible_directory,
     write_fake_credentials,
@@ -330,7 +331,10 @@ class TheLauncher(_AFixtureInstall):
             "a tool's service must carry the daemon unit's hardening verbatim; "
             "a line changed in intergen/data/intergen.service is changed in "
             "intergen/tool_process.py too")
-        launch = tool_process.launch_argv(["true"], unit="intergen-tool-case.service")
+        # The launcher asks the user manager for its unit search path; a case
+        # that builds the launch and starts nothing answers that read itself.
+        with unit_search_path_is():
+            launch = tool_process.launch_argv(["true"], unit="intergen-tool-case.service")
         properties = [a[len("--property="):] for a in launch if a.startswith("--property=")]
         for line in tool_process.DAEMON_HARDENING:
             self.assertIn(line, properties)
@@ -346,9 +350,10 @@ class TheLauncher(_AFixtureInstall):
 
     def test_the_launch_masks_both_credentials_and_hands_over_the_command(self) -> None:
         from intergen import tool_process
-        launch = tool_process.launch_argv(
-            ["cat", "/etc/hostname"], unit="intergen-tool-case.service",
-            runtime_max_sec=7)
+        with unit_search_path_is():
+            launch = tool_process.launch_argv(
+                ["cat", "/etc/hostname"], unit="intergen-tool-case.service",
+                runtime_max_sec=7)
         self.assertEqual(launch[0], tool_process.SYSTEMD_RUN)
         for expected in (
                 f'--property=InaccessiblePaths="{self.key_path}"',
@@ -362,7 +367,7 @@ class TheLauncher(_AFixtureInstall):
     def test_the_launch_masks_the_manager_sockets(self) -> None:
         from intergen import tool_process
         runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
-        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime}):
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime}), unit_search_path_is():
             launch = tool_process.launch_argv(
                 ["true"], unit="intergen-tool-case.service")
         for expected in (

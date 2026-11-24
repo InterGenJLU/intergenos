@@ -209,18 +209,27 @@ command line setup path is:
 intergen setup
 ```
 
-This downloads the model and starts or restarts `intergen.service` for the
-current user session. It does not make a disabled unit persistent by itself;
-use `systemctl --user enable --now intergen.service` when enabling from the
-command line. To opt out for your account even when Forge enabled the unit
-globally:
+This downloads the model, then turns `intergen.service` on for your account:
+it unmasks the unit, enables it so it starts at every login, and restarts it
+so it loads the model. If one of those steps fails, setup prints the step
+that failed and the commands that turn InterGen on. To turn InterGen on from
+the command line without running setup:
+
+```
+systemctl --user unmask intergen.service
+systemctl --user enable --now intergen.service
+```
+
+To turn it off for your account, even when Forge enabled the unit globally
+(the Enable InterGen AI application's OFF has the same effect and does not
+wait for the stop):
 
 ```
 systemctl --user mask --now intergen.service
 ```
 
-To opt back in after masking, run `systemctl --user unmask intergen.service`,
-then the enable command above.
+A masked unit stays off until you turn it on again: with the two commands
+above, with `intergen setup`, or with the application's ON.
 
 The model files stay on disk in case you want to re-enable later
 without re-downloading. They live system-wide under

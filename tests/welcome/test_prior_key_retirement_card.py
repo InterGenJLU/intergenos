@@ -198,7 +198,3 @@ class TestCardConstruction(unittest.TestCase):
         card = welcome._build_prior_key_card(
             {"requested": [FP_A], "still_trusted": [FP_A], "waiting": [], "gone": []})
         self.assertIsNotNone(card)
-
-
-if __name__ == "__main__":
-    unittest.main()

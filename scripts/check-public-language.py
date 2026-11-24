@@ -342,6 +342,27 @@ _EXEMPT_SPAN_PATTERNS_BY_PATH = [
          + r"|/helpers/" + "co" "dex" + r"[.]manifest"
          + r"|" + "co" "dex" + r"-helper)"
      )),
+    # Decided 2026-11-18: the FDE initramfs builder links its busybox applets
+    # from ONE list, its APPLETS= assignment, and one applet's name is also a
+    # term on the private list. A program's name cannot be reworded, and moving
+    # it off the line to get past the gate would hide it, not answer it. The
+    # carve covers that one word in that one line of that one file, and the
+    # line is spelled out whole around it: an edit of the line's text, before
+    # or after the word, ends the carve (the scan strips the line's leading and
+    # trailing whitespace first, so indenting the line or trailing spaces does
+    # not) and the word blocks again until this entry is written for the new
+    # line. The word anywhere else in the file, and the
+    # same line under any other path, still block. The term is assembled from
+    # pieces (the same self-reference discipline as the entries above).
+    ("fde-initramfs-builder-applet-name",
+     re.compile(r"^installer/init/build-fde-initramfs[.]sh$"),
+     re.compile(
+         r'(?<=^APPLETS="'
+         + re.escape("sh mount umount mountpoint switch_root run-init awk blkid "
+                     "sleep modprobe mkdir rm head cp ln echo cat printf grep "
+                     "sed find sha256sum base64 ")
+         + r")" + "w" "c" + r'(?= tr"$)'
+     )),
 ]
 
 

@@ -345,12 +345,14 @@ export default class LaunchMonitorExtension extends Extension {
             method,
             new GLib.Variant('(s)', [gameId]),
             new GLib.VariantType('(s)'),
-            // DO_NOT_AUTO_START is load-bearing, not a tidiness flag: InterGen
+            // NO_AUTO_START is load-bearing, not a tidiness flag: InterGen
             // ships a D-Bus activation file, so a plain call would START the
             // assistant in order to tell it to stop. On a machine where InterGen
             // is not running there is nothing to pause, and this makes the call
-            // fail harmlessly instead of launching it.
-            Gio.DBusCallFlags.DO_NOT_AUTO_START,
+            // fail harmlessly (NameHasNoOwner) instead of launching it. The name
+            // must be a member of Gio.DBusCallFlags: GJS reads any other name
+            // as undefined and passes it as 0, which is the plain call.
+            Gio.DBusCallFlags.NO_AUTO_START,
             DAEMON_CALL_TIMEOUT_MS,
             null,
             (connection, res) => {

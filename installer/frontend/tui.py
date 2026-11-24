@@ -687,6 +687,7 @@ def _load_yaml(path):
 from installer.backend.mok_guidance import (  # noqa: E402
     MOK_WINDOW_ADVISORY,
     firmware_ca_line,
+    mok_first_boot_line,
     prior_key_advisory,
 )
 
@@ -720,9 +721,8 @@ def _mok_prompt_text(sb_state):
         "Set a one-time password to enroll the InterGenOS Machine Owner "
         "Key in your firmware. You choose it — it is never generated, shown "
         "back, or logged. Leave it blank to skip enrollment.\n"
-        "After the install finishes, re-enable Secure Boot in your UEFI "
-        "firmware setup: that is what triggers MokManager on the next boot, "
-        "where you type this password to complete enrollment.\n"
+        "After the install finishes: " + mok_first_boot_line(sb_state)
+        + " There you type this password to complete enrollment.\n"
         + MOK_WINDOW_ADVISORY
     )
     ca_line = firmware_ca_line()
@@ -1363,10 +1363,16 @@ def run_declarative(yaml_path, install_io, archive_dir, packages_dir, dry_run):
         else:
             media_txt = "remove the install media"
         if install_io.get("mok_password") and allows_mok_enrollment() is True:
-            _reporter.detail(f"Reboot, {media_txt}, then re-enable Secure Boot")
-            _reporter.detail("in your UEFI firmware setup — that is what triggers")
-            _reporter.detail("MokManager, where you enter the MOK enrollment password")
-            _reporter.detail("you set to register your machine's signing key.")
+            # When MokManager asks: the one wording the prompt showed, for the
+            # Secure Boot state read the same way.
+            from installer.backend.secureboot import is_secure_boot_enabled
+            import textwrap
+            _reporter.detail(f"Reboot, and {media_txt}.")
+            for line in textwrap.wrap(
+                    mok_first_boot_line(is_secure_boot_enabled())
+                    + " There you enter the MOK enrollment password you set"
+                    " to register your machine's signing key.", 60):
+                _reporter.detail(line)
             _reporter.detail("Press a key within 10 seconds when MokManager appears;")
             _reporter.detail("if you miss it, choose 'Enroll key from disk' and pick")
             _reporter.detail("EFI > InterGenOS > mok.der on the boot partition.")

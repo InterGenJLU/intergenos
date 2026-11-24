@@ -80,5 +80,8 @@ def test_the_disclosure_names_the_network_check_and_the_ip_lookup():
 def test_the_opt_in_and_the_two_terminal_commands_stay():
     text = _disclosure()
     assert text.startswith("InterGen is opt-in by design.")
-    assert "`intergen setup` (enable)" in text
-    assert "`systemctl --user disable --now intergen.service` (disable)" in text
+    # The OFF the application runs masks the unit (a disable leaves its D-Bus
+    # activation open), so the printed OFF is the mask, and setup is the ON.
+    assert "`intergen setup` (on)" in text
+    assert "`systemctl --user mask --now intergen.service` (off)" in text
+    assert "disable --now" not in text

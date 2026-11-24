@@ -139,14 +139,13 @@ class VerifySignatureTests(unittest.TestCase):
 
     def tearDown(self):
         self._patch_keyring.stop()
-        # Kill any lingering gpg-agent for this tempdir (gpg 2.x spawns
-        # one per GNUPGHOME on first use; leaving it running can prevent
-        # the tempdir from cleaning up).
-        try:
-            _gpg("--batch", "--no-tty", "--quiet", "--kill-agent",
-                 "gpg-agent", gnupghome=self.gnupghome, check=False)
-        except Exception:
-            pass
+        # End the gpg-agent gpg 2.x starts for this home on first use, then
+        # remove the home's socket directory: GnuPG keeps a home's sockets
+        # under /run/user/<uid>/gnupg, and that directory outlives the home.
+        # (gpg has no --kill-agent option; gpgconf ends a home's agents.)
+        for verb in (("--kill", "all"), ("--remove-socketdir",)):
+            subprocess.run(["gpgconf", "--homedir", str(self.gnupghome), *verb],
+                           capture_output=True, timeout=60, check=True)
         self._tmpdir.cleanup()
 
     def _make_repo_manager(self):

@@ -1,0 +1,42 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: cupsGetResponse stored a response's status-message as the last error string unchanged, so a line break in a printer's or server's message reached every line that writes cupsLastErrorString (the ipp backend's debug lines among them) and began a new line there; the stored message now has every control byte (below 0x20, or 0x7f) replaced by a question mark.
+Scope: cups/request.c
+
+--- a/cups/request.c
++++ b/cups/request.c
+@@ -455,6 +455,8 @@
+   if (response)
+   {
+     ipp_attribute_t	*attr;		/* status-message attribute */
++    char		*message = NULL,/* status-message, control bytes replaced */
++			*mptr;		/* Pointer into message */
+ 
+ 
+     attr = ippFindAttribute(response, "status-message", IPP_TAG_TEXT);
+@@ -463,9 +465,25 @@
+                   ippErrorString(response->request.status.status_code),
+                   attr ? attr->values[0].string.text : ""));
+ 
++   /*
++    * Store the peer's status-message with every control byte (below 0x20, or
++    * 0x7f) replaced by a question mark, so that a line break in it never
++    * starts a new line where the message is written...
++    */
++
++    if (attr && attr->values[0].string.text &&
++        (message = strdup(attr->values[0].string.text)) != NULL)
++    {
++      for (mptr = message; *mptr; mptr ++)
++        if ((*mptr & 255) < ' ' || *mptr == 0x7f)
++          *mptr = '?';
++    }
++
+     _cupsSetError(response->request.status.status_code,
+-                  attr ? attr->values[0].string.text :
++                  message ? message :
+ 		      ippErrorString(response->request.status.status_code), 0);
++
++    free(message);
+   }
+ 
+   return (response);

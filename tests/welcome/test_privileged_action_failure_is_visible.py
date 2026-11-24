@@ -227,7 +227,3 @@ class PolkitActionIsRegistered(unittest.TestCase):
             "build.sh does not install the policy file, so it would exist in "
             "the tree and never reach a machine")
         self.assertIn("org.intergenos.welcome.policy", text)
-
-
-if __name__ == "__main__":
-    unittest.main()

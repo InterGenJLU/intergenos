@@ -204,7 +204,3 @@ class AutostartOverrideTest(unittest.TestCase):
             self.assertFalse(
                 h.path(OVERRIDE_REL).exists(),
                 "a run that did not complete must not hide the autostart entry")
-
-
-if __name__ == "__main__":
-    unittest.main()

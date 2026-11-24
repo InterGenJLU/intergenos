@@ -1,0 +1,42 @@
+Upstream-Commit: 9325ee7133cb8608bc8d983889321683011219b2
+Upstream-URL: https://github.com/OpenPrinting/cups/commit/9325ee7133cb8608bc8d983889321683011219b2.patch
+Scope: Upstream hunks unchanged; only the CHANGES.md file diff is omitted.
+
+diff --git a/cgi-bin/cgi-private.h b/cgi-bin/cgi-private.h
+index ffc798f627..2d9110f582 100644
+--- a/cgi-bin/cgi-private.h
++++ b/cgi-bin/cgi-private.h
+@@ -24,4 +24,5 @@
+  * Limits...
+  */
+ 
++#define CUPS_MAX_ARRAY	100000		/* Maximum number of array elements */
+ #define CUPS_PAGE_MAX	100		/* Maximum items per page */
+diff --git a/cgi-bin/var.c b/cgi-bin/var.c
+index b494e45154..de93ae63e0 100644
+--- a/cgi-bin/var.c
++++ b/cgi-bin/var.c
+@@ -451,7 +451,7 @@ cgiSetArray(const char *name,		/* I - Name of variable */
+   _cgi_var_t	*var;			/* Returned variable */
+ 
+ 
+-  if (name == NULL || value == NULL || element < 0 || element > 100000)
++  if (name == NULL || value == NULL || element < 0 || element >= CUPS_MAX_ARRAY)
+     return;
+ 
+   fprintf(stderr, "DEBUG: cgiSetArray: %s[%d]=\"%s\"\n", name, element, value);
+@@ -974,7 +974,13 @@ cgi_initialize_multipart(
+ 
+ 	  *ptr++ = '\0';
+ 	  if (line[0])
+-            cgiSetArray(name, atoi(ptr) - 1, line);
++	  {
++	    long idx = strtol(line, NULL, 10);
++					/* Array index */
++
++	    if (idx > 0 && idx <= CUPS_MAX_ARRAY)
++              cgiSetArray(name, atoi(ptr) - 1, line);
++          }
+ 	}
+ 	else if ((ptr = cgiGetVariable(name)) != NULL)
+ 	{

@@ -144,7 +144,8 @@ def _no_model_and_no_root(registry, cell, *, manager_refuses=False):
     systemd-run --user, which is answered as the manager answers it: the
     program after the environment the launcher writes runs here, for real,
     under the umask the launcher asks the manager for, with the case's home
-    as its HOME (the launcher writes the account's own, the real home)."""
+    as its HOME and the run's own bus as its DBUS_SESSION_BUS_ADDRESS (the
+    launcher writes the account's own, the real home and bus)."""
 
     def _runner(call, tool_name, arguments, dispatch_token=None):
         cell.root.append(dict(arguments))
@@ -162,7 +163,7 @@ def _no_model_and_no_root(registry, cell, *, manager_refuses=False):
             return fixture.systemd_run_answer(
                 argv, refusal="Unit a-unit.service was already loaded")
         env, program = fixture.written_environment_and_program(argv)
-        env = dict(env, HOME=os.environ["HOME"])
+        env = fixture.on_the_runs_own_bus(dict(env, HOME=os.environ["HOME"]))
         if os.path.realpath(env["HOME"]) == os.path.realpath(_REAL_HOME):
             raise AssertionError("a case would run the person's program in "
                                  "the account's real home")

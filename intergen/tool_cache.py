@@ -154,10 +154,11 @@ class ToolCache:
             return
         k = self._key(uid, tool, args)
         with self._lock:
-            # D-5: store a SNAPSHOT, never the caller's reference. put() is
-            # called BEFORE the dispatch chokepoint scans/spotlights the result,
-            # and that scan mutates the original in place — copying here keeps
-            # the cached entry as the RAW pre-scan result (see get()).
+            # D-5: store a SNAPSHOT, never the caller's reference. The registry
+            # calls put() only once the result has passed the dispatch
+            # chokepoint's checks, handing it the copy it took before the scan
+            # and the spotlight mutated the original in place; copying again
+            # keeps the cached entry the RAW pre-scan result (see get()).
             self._store[k] = (self._clock() + ttl, replace(result))
             self._store.move_to_end(k)
             while len(self._store) > _MAX_ENTRIES:

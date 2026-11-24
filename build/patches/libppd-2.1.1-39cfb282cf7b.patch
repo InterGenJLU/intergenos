@@ -1,0 +1,25 @@
+From 39cfb282cf7b2c6d513c3cbd059ae5340a42de9d Mon Sep 17 00:00:00 2001
+From: Till Kamppeter <till.kamppeter@gmail.com>
+Date: Sun, 25 Oct 2026 19:16:12 +0100
+Subject: [PATCH] Fixed the range check for job password strings.
+
+Same bug/vulnerability as CVE-2026-39314 on CUPS. Therefore overtaken the fix,
+commit 928a86b1, from CUPS 2.4.x, to reject negative values.
+---
+ ppd/ppd-generator.c | 3 +--
+ 1 file changed, 1 insertion(+), 2 deletions(-)
+
+diff --git a/ppd/ppd-generator.c b/ppd/ppd-generator.c
+index 3ba8c7ee..49597fac 100644
+--- a/ppd/ppd-generator.c
++++ b/ppd/ppd-generator.c
+@@ -647,8 +647,7 @@ ppdCreatePPDFromIPP2(char         *buffer,          // I - Filename buffer
+   // Password/PIN printing...
+   //
+ 
+-  if ((attr = ippFindAttribute(supported, "job-password-supported",
+-			       IPP_TAG_INTEGER)) != NULL)
++  if ((attr = ippFindAttribute(supported, "job-password-supported", IPP_TAG_INTEGER)) != NULL && ippGetInteger(attr, 0) > 0)
+   {
+     char	pattern[33];		// Password pattern
+     int		maxlen = ippGetInteger(attr, 0);

@@ -54,6 +54,7 @@ import aiohttp
 from aiohttp import WSCloseCode, WSMsgType, web
 
 from intergen import glass, image_ingress, safety, turn_work
+from intergen.turn_wait import WaitEnded
 from intergen.governance import GovernanceEngine
 from intergen.private_state import config_dir_path
 from intergen.llm import (
@@ -61,7 +62,8 @@ from intergen.llm import (
     bound_turn_stop, question_text, turn_ended, unbind_turn_stop)
 from intergen.router import (
     ConversationRouter, RegenerationCalledATool, correct_identity_collision,
-    regenerations_offered, render_system_reading, web_search_route_notice,
+    pattern_note_on_decision, regenerations_offered, render_system_reading,
+    unexpanded_pattern_note, web_search_route_notice,
 )
 from intergen.session_manager import SessionManager
 from intergen.conversation_state import (
@@ -482,6 +484,23 @@ def _history_wire_format(history: "list[Message]") -> list[dict[str, str]]:
             "content": getattr(m, "content", "") or "",
         })
     return wire
+
+
+def _with_the_pattern_note(text: str, tool_calls: list, tool_results: list,
+                           kept_answer_reasons: list) -> str:
+    """The panel's answer with the run's pattern note joined at its end.
+
+    A run the model made this turn whose command held a word a shell would
+    have expanded is told, beside the answer, that the word was handed to the
+    program as typed: the route's note, in its words. Every ending of the
+    panel's answer that can follow a run asks this one helper, the answer a
+    tool result owns among them, so a run the bus tells is told here too."""
+    note = unexpanded_pattern_note(tool_calls, tool_results)
+    if not note or not text.strip():
+        return text
+    kept_answer_reasons.append(
+        "a pattern word the run handed on as typed was named at the end")
+    return text.rstrip() + "\n\n" + note
 
 
 # ---------------------------------------------------------------------------
@@ -1574,7 +1593,7 @@ class WebServer:
                                     turn_id: str, stop: TurnStop,
                                     tool_results=()) -> None:
         reason = stop.finish()
-        text = stop.text
+        text = (ctx.turn_work.wait_text if ctx.turn_work is not None else "") or stop.text
         self._router._append_history(data.get("content", ""), text,
                                      state=ctx.conversation)
         self._record_memory_turn(ctx, text, tool_results)
@@ -1632,7 +1651,19 @@ class WebServer:
         budget = getattr(self._llm, "_turn_budget_seconds", 300)
         if not isinstance(budget, (int, float)):
             budget = 300
-        deadline = loop.call_later(budget, self._request_turn_stop, ctx, "timeout")
+        budget_clock = turn_work.TurnBudget(ctx.turn_work, budget)
+        ctx.turn_work.configure_waits(_turn_stop, budget_clock, _WORK_GRACE_S)
+
+        def check_budget() -> None:
+            nonlocal deadline
+            remaining, delay = budget_clock.read()
+            if remaining <= 0:
+                self._request_turn_stop(ctx, "timeout")
+            else:
+                deadline = loop.call_later(delay, check_budget)
+
+        _, delay = budget_clock.read()
+        deadline = loop.call_later(delay, check_budget)
         try:
             # M1 Glass Pipeline: mint ONE turn id for the whole web turn and
             # bind it for the task's duration. Everything downstream — router
@@ -1658,6 +1689,28 @@ class WebServer:
                 })
                 try:
                     await self._handle_client_message(ctx, data)
+                except WaitEnded as ended:
+                    # The route/native owner has unwound before terminal delivery.
+                    reason = _turn_stop.finish() or "timeout"
+                    self._router._append_history(data.get("content", ""), ended.text,
+                                                 state=ctx.conversation)
+                    self._record_memory_turn(ctx, ended.text, ended.tool_results)
+                    route_error = getattr(ended, "route_error_code", None)
+                    if route_error is not None:
+                        await ctx.ws.send_json(_make_error(route_error, ended.text))
+                    else:
+                        await ctx.ws.send_json({"type": "stream_end", "turn_id": _gturn,
+                                                "full_response": ended.text, "source": reason,
+                                                "used_llm": ctx.turn_used_llm,
+                                                "replaced_streamed_text": True,
+                                                "replacement_reason": "The operation did not finish."})
+                    glass.emit("delivery", reason, detail={"text": ended.text,
+                               "iface": "web", "tool_count": len(ended.tool_results)})
+                    glass.emit("delivery", "final", detail={"iface": "web",
+                               "text": ended.text, "source": reason,
+                               "answer_linkage": AnswerLinkage(
+                                   kind="code", renderer=reason).as_detail()})
+                    await self._persist_and_list(ctx)
                 except TurnStopped as stopped:
                     await self._deliver_stopped_turn(
                         ctx, data, _gturn, _turn_stop, stopped.tool_results)
@@ -1762,11 +1815,15 @@ class WebServer:
                 return route_future.result()
             if ctx.open_gates:
                 continue  # a card is on screen; the person's time is not ours
+            owned_wait = (ctx.turn_work is not None
+                          and ctx.turn_work.owns_wait_closure())
             mark = ctx.turn_work.current() if ctx.turn_work is not None else None
             if mark is not None and mark.bound_s is not None:
                 # The tool's work, within its own limit: not the server's
                 # time. Past that limit it is the tool's failure.
                 if mark.past_its_bound(_WORK_GRACE_S):
+                    if owned_wait:
+                        continue  # the lower wait unwinds its owner before delivery
                     raise _WorkPastItsLimit(mark)
                 now = time.monotonic()
                 if mark is not declared or (
@@ -1781,6 +1838,8 @@ class WebServer:
                 continue
             charged += _ROUTE_DEADLINE_TICK_S
             if charged >= SERVER_ROUTE_DEADLINE_S:
+                if owned_wait:
+                    continue
                 raise TimeoutError(
                     f"routing exceeded {SERVER_ROUTE_DEADLINE_S}s of server "
                     f"working time")
@@ -1823,18 +1882,30 @@ class WebServer:
         charged = 0.0
         declared = None
         declared_at = 0.0
+        holder = self._route_holder
         try:
             while True:
                 done, _pending = await asyncio.wait(
                     {acquiring}, timeout=_ROUTE_DEADLINE_TICK_S)
+                # Keep the observed owner across progress sends too: cleanup
+                # can release the lock while a send yields to the event loop.
+                owned_expiry = (holder[1].expired_wait_mark()
+                                if holder is not None else None)
                 if done:
                     acquiring.result()
+                if owned_expiry is not None:
+                    mark = owned_expiry
+                elif done:
                     acquired = True
                     return charged
-                holder = self._route_holder
-                mark = holder[1].current() if holder is not None else None
+                else:
+                    holder = self._route_holder
+                    owned_expiry = (holder[1].expired_wait_mark()
+                                    if holder is not None else None)
+                    mark = owned_expiry or (holder[1].current()
+                                            if holder is not None else None)
                 if mark is not None and mark.bound_s is not None:
-                    if mark.past_its_bound(_WORK_GRACE_S):
+                    if owned_expiry is not None or mark.past_its_bound(_WORK_GRACE_S):
                         await self._end_queued_turn(
                             ctx, "work_past_its_limit", mark,
                             "Your message is waiting behind another request "
@@ -2001,6 +2072,9 @@ class WebServer:
             # joined to the turn that caused it. Bind the context here and run
             # the callable through it (REC-17).
             _route_ctx = glass.bind_context()
+            if ctx.turn_work is not None:
+                _route_ctx.run(turn_work.bind_wait_budget, turn_work.TurnBudget(
+                    ctx.turn_work, max(0.0, SERVER_ROUTE_DEADLINE_S - _charged)))
             _route_conversation = ctx.conversation
             # The person's word for a web search on this turn is the router's
             # reading, held per thread, so it is read in the route worker's own
@@ -2029,6 +2103,13 @@ class WebServer:
             try:
                 result = await self._await_route_within_deadline(
                     ctx, _route_future, turn_id=turn_id, charged=_charged)
+            except WaitEnded as ended:
+                # Keep the route's established error code while its owner
+                # unwinds the lock and the outer surface records the ending.
+                if ended.timed_out:
+                    ended.route_error_code = (
+                        "tool_timeout" if ended.bound_s is not None else "route_timeout")
+                raise
             except _WorkPastItsLimit as past:
                 # The tool's own limit passed with its work unfinished. The
                 # person is told that tool's failure, never that the assistant
@@ -2722,6 +2803,27 @@ class WebServer:
         })
 
         if raise_card:
+            # A CALL THE REGISTRY WILL REFUSE RAISES NO CARD. The card below is
+            # this path's own consent, raised before the registry dispatches,
+            # so the registry's refusals before its card are asked first: a
+            # call it refuses is never put to the person for approval, and the
+            # person is told the refusal in the registry's own words, the
+            # result its dispatch returns for the same call. The dispatch
+            # below asks again, so a refusal that comes true while the card is
+            # open still refuses there.
+            _check_ctx = glass.bind_context()
+            refused = await asyncio.get_running_loop().run_in_executor(
+                None,
+                lambda: _check_ctx.run(
+                    self._tools.refusal_before_review,
+                    call,
+                    ingress_tracker=ctx.conversation.ingress_tracker,
+                    count_call=False,
+                ),
+            )
+            if refused is not None:
+                await self._report_user_invoked_result(ctx, call, refused)
+                return
             verdict = await self._evaluate_tool_with_gate(ctx, turn_id, call,
                                                           precise=True)
         elif self._governance_hard_deny(call):
@@ -2775,7 +2877,23 @@ class WebServer:
             })
             return
         ctx.conversation.record_execution(tr, call)
+        await self._report_user_invoked_result(ctx, call, tr)
 
+    async def _report_user_invoked_result(self, ctx: ConnectionContext,
+                                          call: ToolCall,
+                                          tr: ToolResult) -> None:
+        """Tell the page what a user-invoked call came to, and keep it.
+
+        One report for a result the registry's dispatch returned and for a
+        refusal the registry made before the card, so the person reads the
+        same words for the same refusal on either path. A dispatched result
+        is recorded first (record_execution) by the function that called the
+        registry's execute, as every place an execute result comes back is;
+        a refusal before the card reached no dispatch, so it is told and not
+        recorded, as this path's other outcomes that reach no dispatch (a
+        Deny, a block that no review can override, a failure to dispatch)
+        are.
+        """
         summary = tr.model_summary or (tr.content or "")[:256]
         payload: dict[str, Any] = {
             "type": "tool_executed",
@@ -2791,7 +2909,7 @@ class WebServer:
         if tr.success and full:
             ctx.session_history.append(
                 Message(role=MessageRole.USER,
-                        content=f"[{tool_name} result]\n{full}")
+                        content=f"[{call.name} result]\n{full}")
             )
 
     async def _handle_switch_session(self, ctx: ConnectionContext,
@@ -3371,6 +3489,8 @@ class WebServer:
                 _stream_finish.append(
                     getattr(self._llm, "_last_finish_reason", None))
                 loop.call_soon_threadsafe(queue.put_nowait, _SENTINEL)
+            except WaitEnded as ended:
+                loop.call_soon_threadsafe(queue.put_nowait, ended)
             except Exception as exc:
                 loop.call_soon_threadsafe(
                     queue.put_nowait,
@@ -3402,6 +3522,9 @@ class WebServer:
             )
             if turn_ended():
                 raise TurnStopped(tool_results)
+        except WaitEnded as ended:
+            ended.tool_results = tuple(tool_results)
+            raise
         except ModelBusy as exc:
             if turn_ended():
                 raise TurnStopped(tool_results)
@@ -3440,6 +3563,9 @@ class WebServer:
             if full_response != content_answer:
                 kept_answer_reasons.append(
                     "the answer uses the tool result's own explanation")
+            content_answer = _with_the_pattern_note(
+                content_answer, tool_calls_made, tool_results,
+                kept_answer_reasons)
             await self._finish_llm_stream(
                 ctx, turn_id, user_msg, route_result, content_answer,
                 collected_tokens, tool_calls_made, tool_results,
@@ -3521,6 +3647,12 @@ class WebServer:
                     full_response = full_response.rstrip() + "\n\n" + _cited
                     kept_answer_reasons.append(
                         "the wiki page the answer drew on was named at the end")
+
+        # A run the model made this turn whose command held a word a shell
+        # would have expanded is told, beside the answer, that the word was
+        # handed to the program as typed: the route's note, in its words.
+        full_response = _with_the_pattern_note(
+            full_response, tool_calls_made, tool_results, kept_answer_reasons)
 
         # THE PHONE-A-FRIEND OFFER, DECIDED WHERE THE ANSWER IS. The verdict
         # this method starts from was made by route(decide_only=True) before
@@ -4343,6 +4475,8 @@ class WebServer:
         while True:
             item = await queue.get()
 
+            if isinstance(item, WaitEnded):
+                raise item
             if turn_ended():
                 raise TurnStopped(tool_results)
 
@@ -4398,6 +4532,21 @@ class WebServer:
                         "text": self._filler.hop1(),
                     })
 
+                # ── THE ROUTER'S GATE ON THE MODEL'S CALL ──────────────────
+                # Asked first, as the router's model stage asks it before the
+                # registry (ConversationRouter.model_call_refused): a run whose
+                # last word a "?" may belong to is not made, whichever reading
+                # the model chose, and it is told below in the gate's own
+                # words, as every call that ran nothing is told. A screen's
+                # regeneration's call is handed back through this loop, so it
+                # is asked too. Only a ToolResult is a refusal. The gate is
+                # asked directly: a router without it fails the turn closed,
+                # and the call is never dispatched ungated.
+                held = self._bound(ctx, self._router.model_call_refused,
+                                   item, turn_text)
+                if not isinstance(held, ToolResult):
+                    held = None
+
                 # ── FORBIDDEN (gating model §3/§5/§6) ──────────────────────
                 # A Z3 write/state-change — system-critical files OR InterGen's
                 # own substrate — is never performed and never prompted. This is
@@ -4411,7 +4560,7 @@ class WebServer:
                     item.name, item.arguments,
                     provenance=_effective_before_gate(
                         item, ctx.conversation.ingress_tracker).value)
-                if refusal:
+                if refusal and held is None:
                     logger.info(
                         "Gate: FORBIDDEN Z3 action %s — transparent refusal",
                         item.name,
@@ -4435,7 +4584,7 @@ class WebServer:
                 # there is NO double gate (the prior code gated here AND again in
                 # execute() with review_callback=None → registry fail-closed and
                 # denied every held action: the incoherent offer/deny loop).
-                if self._governance_hard_deny(item):
+                if held is None and self._governance_hard_deny(item):
                     # The action and why it did not run, with no offer to
                     # carry the refused call out (refusal_without_handoff).
                     from intergen.tool_registry import (
@@ -4457,7 +4606,11 @@ class WebServer:
                 # The review_callback bridges the registry's synchronous gate
                 # (running here in the worker thread) to the async web consent
                 # card on the event loop — fail-closed to deny (single-gate review).
-                if self._tools:
+                if held is not None:
+                    # Not made: nothing ran, so the record is left alone, as
+                    # the router's model stage leaves it.
+                    tr = held
+                elif self._tools:
                     from intergen.interfaces.provenance import (
                         ConversationTrustState, IngressTracker,
                     )
@@ -4479,11 +4632,9 @@ class WebServer:
                             search_ask=search_ask,
                         ),
                     )
-                    try:
-                        tr = await asyncio.wait_for(
-                            asyncio.shield(exec_future),
-                            timeout=_SLOW_TOOL_THRESHOLD_S)
-                    except asyncio.TimeoutError:
+                    done, _pending = await asyncio.wait(
+                        {exec_future}, timeout=_SLOW_TOOL_THRESHOLD_S)
+                    if not done:
                         # Crossed the slow lane — reassure (hop-2) and keep the
                         # thinking pill alive, then wait for the real result.
                         if self._filler.available:
@@ -4496,7 +4647,7 @@ class WebServer:
                                     item.name, _args.get("action"),
                                     _args.get("service")),
                             })
-                        tr = await exec_future
+                    tr = await exec_future
                     ctx.conversation.record_execution(tr, item)
                 else:
                     # No registry: nothing ran, so it is told so below, never
@@ -4881,11 +5032,17 @@ class WebServer:
         # changing" label); `footer` states the polkit boundary up front on every
         # card. The card is a trust surface: it shows what was actually
         # classified, and the administrator prompt is the real authorization.
+        # Every field of the act is shown through the display sanitizer the
+        # branded dialog applies (consent_dialog_sanitize.sanitize_for_display):
+        # a character that reorders, hides or does not print is shown as its
+        # 〈U+XXXX〉 badge. The page, the panel (the same page) and the console
+        # all render these fields as sent here; the call itself is untouched.
+        from intergen.consent_dialog_sanitize import sanitize_for_display
         from intergen.tool_registry import card_footer, classification_sentence
         card_what, card_command = self._card_action_description(tool_call)
         card = {
-            "what": card_what,
-            "command": card_command,
+            "what": sanitize_for_display(card_what or ""),
+            "command": sanitize_for_display(card_command or ""),
             "classification": classification_sentence(risk_tier, tool_call.name),
             "footer": card_footer(risk_tier),
             "actions": ["approve", "deny"],
@@ -4894,7 +5051,7 @@ class WebServer:
         # Sentinel egress-scan reason (which the standalone web gate never sees)
         # is surfaced on the card, not silently folded away.
         if decision is not None and getattr(decision, "reason", None):
-            card["reason"] = decision.reason
+            card["reason"] = sanitize_for_display(str(decision.reason))
 
         gate_prompt_msg = {
             "type": "gate_prompt",
@@ -5017,6 +5174,11 @@ class WebServer:
 
         def _callback(call: "ToolCall", decision: "Any") -> str:
             try:
+                # The card of a held run says it when the command holds a
+                # pattern word that is not expanded, in the route's words;
+                # once, whether or not the route's own surface already joined
+                # it. Inside the try, so a failure here fails closed too.
+                decision = pattern_note_on_decision(call, decision)
                 # Parity pre-check (single-gate review): the fast/offer path funnels its held
                 # dispatches through THIS bridge instead of the streaming path's
                 # :1752 forbidden check + _governance_hard_deny pre-check, so run

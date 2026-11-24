@@ -223,3 +223,17 @@ def test_record_only_refuses_caller_paths_or_ambiguous_mode(existing_model, extr
     assert "refusing" in message
     assert case.record.read_bytes() == original
     assert not case.manifest.exists()
+
+
+def test_a_setup_that_cannot_turn_it_on_says_so_with_the_on_commands(existing_model, capsys):
+    """With the model already present, setup ends by turning the assistant on.
+    When that fails it must not end on a plain "InterGen is ready.": it says
+    the assistant was not turned on and prints the way to turn it on."""
+    existing_model.restart.return_value = False
+    assert setup.run_setup(auto_yes=True)
+    out = capsys.readouterr().out
+    assert "could not be turned on" in out
+    steps = ["systemctl --user unmask intergen", "systemctl --user enable intergen",
+             "systemctl --user restart intergen"]
+    at = [out.find(step) for step in steps]
+    assert -1 not in at and at == sorted(at), out

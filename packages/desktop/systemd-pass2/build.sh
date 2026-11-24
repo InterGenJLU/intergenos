@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# Systemd 259.1 — Pass 2 rebuild with PAM support
+# Systemd 259.11 — Pass 2 rebuild with PAM support
 # BLFS 13.0
 #
 # LFS builds systemd without PAM (Chapter 8). After linux-pam is
@@ -48,6 +48,38 @@ configure() {
         --prefix=/usr                       \
         --libdir=/usr/lib                   \
         --buildtype=release                 \
+        -D bpf-framework=disabled           \
+        -Dfdisk=enabled \
+        -Dlibmount=enabled \
+        -Dacl=enabled \
+        -Dblkid=enabled \
+        -Dlibcryptsetup-plugins=enabled \
+        -Dlibidn2=enabled \
+        -Dopenssl=enabled \
+        -Dp11kit=enabled \
+        -Dpcre2=enabled \
+        -Dpwquality=enabled \
+        -Dzstd=enabled \
+        -Dlz4=enabled \
+        -Dxz=enabled \
+        -Dzlib=enabled \
+        -Dbzip2=enabled \
+        -Dimportd=enabled \
+        -Dnspawn=enabled \
+        -Dnss-mymachines=enabled \
+        -Dnss-resolve=enabled \
+        -Drepart=enabled \
+        -Dpolkit=enabled \
+        -Dkmod=enabled \
+        -Ddbus=enabled \
+        -Dglib=enabled \
+        -Daudit=disabled \
+        -Dselinux=disabled \
+        -Dlibidn=disabled \
+        -Dpasswdqc=disabled \
+        -Dsysupdated=disabled \
+        -Dvmspawn=disabled \
+        -Dxenctrl=disabled \
         -D default-dnssec=allow-downgrade   \
         -D firstboot=false                  \
         -D install-tests=false              \
@@ -83,10 +115,10 @@ configure() {
         -D sbat-distro=intergenos           \
         -D sbat-distro-summary="InterGenOS" \
         -D sbat-distro-pkgname=systemd      \
-        -D sbat-distro-version=259.1-1      \
+        -D sbat-distro-version=259.11-1      \
         -D sbat-distro-generation=1         \
         -D sbat-distro-url=https://github.com/InterGenJLU/intergenos \
-        -D docdir=/usr/share/doc/systemd-259.1
+        -D docdir=/usr/share/doc/systemd-259.11
 }
 
 build() {

@@ -10,6 +10,21 @@ install_func: do_install
 source:
 - url: https://github.com/libmtp/libmtp/releases/download/v${version}/libmtp-${version}.tar.gz
   sha256: 74a2b6e8cb4a0304e95b995496ea3ac644c29371649b892b856e22f12a0bdeed
+patches:
+- file: libmtp-1.1.23-upstream-95d5c888-context.patch
+  sha256: 2ed95f2af4bfe2f10deaa5aa831833a0f67520df31698d7afc090e09553556bb
+- file: libmtp-1.1.23-upstream-7c29b868-context.patch
+  sha256: ae5d234d434515cbc69169ff579f6aa113e6e372dd94159e6c7537b649aa0fca
+- file: libmtp-1.1.23-upstream-affb42a5-context.patch
+  sha256: 51966b29f442a29c3a58c758f0f6d20ca75333d4cdbb4a2c643627923bd97177
+- file: libmtp-1.1.23-upstream-dec6cef2-context.patch
+  sha256: 4db0239ad6f8440df3f47de9c1cd0c0609cdfc2d20b1958d5596c8cb96edca62
+- file: libmtp-1.1.23-upstream-361bccca-context.patch
+  sha256: 25b6739d2c70af372ad216540dc9a6908bdac2f915a0cac3bb3df185e4740fcb
+- file: libmtp-1.1.23-device-bounds-1.patch
+  sha256: da5f703811fa88e90f33014f94fceb595a2b5ea5dc53f214a857e850feb9fed8
+- file: libmtp-1.1.23-device-bounds-2.patch
+  sha256: 8b04f4c8c66a48c4a8f90ca94c7cd87d4b0a1ed37554aba1de0efc1bd21a41e0
 dependencies:
   build:
   - libusb
@@ -20,6 +35,9 @@ configure_flags:
 - --prefix=/usr
 - --disable-static
 - --with-udev=/usr/lib/udev
+- --disable-doxygen
+# Exclude MTPZ for GHSA-v6vj-px7g-hwcm and GHSA-722j-2wxq-jvxc.
+- --disable-mtpz
 verify_paths:
   - /usr/lib/libmtp.so
   - /usr/bin/mtp-detect

@@ -108,8 +108,29 @@ do_install() {
     # pre-squashfs audit instead of reaching a user with a Welcomer that
     # cannot start.
     install -m644 net_diagnostics.py "${libexec}/net_diagnostics.py"
-    if [ -d previews ] && [ "$(ls -A previews 2>/dev/null)" ] ; then
-        cp -a previews/. "${libexec}/previews/" 2>/dev/null || true
+    # The previews are the examples the Appearance and Layout pages draw for
+    # each choice, so they are required: a source tree without previews/, with
+    # an empty or unreadable one, and a copy that fails each end the install
+    # with a line that names it. The copy's own errors stay in the build log.
+    # Each failure returns at once, so the step's status is the failure's
+    # whether or not the caller runs it under set -e.
+    if [ ! -d previews ]; then
+        echo "intergen-welcome: the source tree has no previews/ directory; the Appearance and Layout pages draw their examples from it" >&2
+        return 1
+    fi
+    if [ ! -r previews ] || [ ! -x previews ]; then
+        echo "intergen-welcome: previews/ in the source tree cannot be read" >&2
+        return 1
+    fi
+    if [ -z "$(ls -A previews)" ]; then
+        echo "intergen-welcome: previews/ in the source tree is empty; the Appearance and Layout pages draw their examples from it" >&2
+        return 1
+    fi
+    local previews_copied=no
+    cp -a previews/. "${libexec}/previews/" && previews_copied=yes
+    if [ "${previews_copied}" != yes ]; then
+        echo "intergen-welcome: copying previews/ into ${libexec}/previews/ failed" >&2
+        return 1
     fi
 
     # Wrapper script: marker-gated by default, bypassed by --force/-f.
@@ -364,10 +385,15 @@ DROPIN
 
 post_install() {
     set -e
+    # A refresh that fails is said in the hook's notes, beside the tool's own
+    # error, and the hook goes on: a stale icon cache or desktop database is
+    # repaired by the next refresh, and the rest of this hook still has to run.
     if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-        gtk-update-icon-cache --quiet --force /usr/share/icons/hicolor 2>/dev/null || true
+        gtk-update-icon-cache --quiet --force /usr/share/icons/hicolor ||
+            echo "intergen-welcome: refreshing the icon cache of /usr/share/icons/hicolor failed; the Welcomer's icon may be missing until the next refresh" >&2
     fi
-    update-desktop-database -q /usr/share/applications 2>/dev/null || true
+    update-desktop-database -q /usr/share/applications ||
+        echo "intergen-welcome: refreshing the desktop database of /usr/share/applications failed; the Welcomer may be missing from the app grid until the next refresh" >&2
     # A machine that already chose a name server on the Welcomer's name-lookup
     # page carries the drop-in that choice writes, and nothing else that the
     # choice now needs. The Welcomer cannot repair that: it runs once per new

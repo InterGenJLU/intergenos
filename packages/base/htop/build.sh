@@ -2,12 +2,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# htop 3.4.1 — Interactive process viewer
+# htop 3.5.3 — Interactive process viewer
 # BLFS 13.0
 
 configure() {
     set -e
-    ./configure --prefix=/usr
+    # Keep the library selections used by the shipped build.
+    ./configure --prefix=/usr \
+        --without-libunwind \
+        --disable-sensors \
+        --enable-capabilities \
+        --enable-delayacct
 }
 
 build() {

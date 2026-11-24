@@ -38,6 +38,19 @@ mod.get_enabled_extensions = lambda: set()
 mod.apply_theme = lambda *a, **k: None
 mod.apply_prompt = lambda *a, **k: None
 
+# The services page reads the render host's systemd for the state of each
+# switch and runs the privileged helper when one is flipped. Neither belongs in
+# a render. The switches are drawn in the states IGOS_WELCOMER_SERVICES_ON
+# names (a comma-separated list of printing, discovery and ssh; unset or empty:
+# all off, the state the machine ships in), and a flipped switch runs nothing.
+_SERVICES_ON = {k for k in os.environ.get('IGOS_WELCOMER_SERVICES_ON', '').split(',') if k}
+if _SERVICES_ON - set(mod._SERVICE_UNITS):
+    sys.exit(f'unknown IGOS_WELCOMER_SERVICES_ON keys {sorted(_SERVICES_ON - set(mod._SERVICE_UNITS))}')
+mod._service_enabled = lambda unit: any(
+    mod._SERVICE_UNITS[k] == unit for k in _SERVICES_ON)
+mod._apply_service = lambda key, want_on: mod.PrivilegedResult(
+    False, -1, 'Nothing was run: this is a render.')
+
 # A machine state to render the page IN, chosen by IGOS_WELCOMER_SCENARIO.
 # The Meet InterGen page reads the installer's graphics record, the package
 # database and the model offer; on the render host those describe the render
@@ -114,6 +127,16 @@ elif SCENARIO:
 
 Adw.init()
 
+# IGOS_WELCOMER_COLOR_SCHEME=light|dark renders the page in that scheme of the
+# default theme. Unset, the style manager decides, as it always did.
+_SCHEME = os.environ.get('IGOS_WELCOMER_COLOR_SCHEME')
+if _SCHEME:
+    _SCHEMES = {'light': Adw.ColorScheme.FORCE_LIGHT,
+                'dark': Adw.ColorScheme.FORCE_DARK}
+    if _SCHEME not in _SCHEMES:
+        sys.exit(f'unknown IGOS_WELCOMER_COLOR_SCHEME {_SCHEME!r}')
+    Adw.StyleManager.get_default().set_color_scheme(_SCHEMES[_SCHEME])
+
 def _apply_css():
     prov = Gtk.CssProvider()
     try:
@@ -161,6 +184,13 @@ class App(Adw.Application):
         paintable.snapshot(snap, w, h)
         node = snap.to_node()
         if node is None:
+            # Not drawn yet. Under broadway with the cairo renderer the
+            # services page reaches its first frame at about two seconds,
+            # after the first shot above, so the shot is taken again at the
+            # same interval until the page is drawn, ten times at most.
+            self._tries = getattr(self, '_tries', 0) + 1
+            if self._tries < 10:
+                return True
             print('RENDER: no node (widget not drawn)', flush=True)
             app.quit(); return False
         renderer = win.get_renderer()

@@ -16,12 +16,48 @@
 # EULA: see docs/legal/payload-licenses.md (LicenseRef-FDK-AAC) and the
 # in-helper acceptance prompt below.
 
+FFMPEG_NONFREE_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+
 configure() { set -e; :; }
 build()     { set -e; :; }
 
 do_install() {
     set -e
     mkdir -pv "${DESTDIR}/usr/bin"
+    # This package ships the project's helper. FFmpeg is a build input used
+    # to check the patch series; its source tree is not installed here.
+    install -Dm644 "${FFMPEG_NONFREE_DIR}/../../../LICENSE" \
+        "${DESTDIR}/usr/share/licenses/ffmpeg-nonfree/LICENSE-BY-SPDX"
+    local patch_source="${IGOS_PATCHES:?The build must supply its verified patch directory}"
+    local patch_target="${DESTDIR}/usr/share/ffmpeg-nonfree/patches"
+    python3 - "${FFMPEG_NONFREE_DIR}/package.yml" "$patch_source" "$patch_target" << 'PATCHEOF'
+import hashlib
+from pathlib import Path
+import sys
+import yaml
+
+recipe, source, target = map(Path, sys.argv[1:])
+patches = yaml.safe_load(recipe.read_text())["patches"]
+verified = []
+for entry in patches:
+    name, expected = entry["file"], entry["sha256"]
+    if Path(name).name != name:
+        raise SystemExit("ERROR: FFmpeg patch verification failed: invalid filename")
+    data = (source / name).read_bytes()
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise SystemExit(f"ERROR: FFmpeg patch verification failed: {name}")
+    verified.append((name, expected, data))
+target.mkdir(parents=True, exist_ok=True)
+for name, expected, data in verified:
+    path = target / name
+    path.write_bytes(data)
+    path.chmod(0o644)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+        raise SystemExit(f"ERROR: FFmpeg patch verification failed after staging: {name}")
+manifest = target / "SHA256SUMS"
+manifest.write_text("".join(f"{expected}  {name}\n" for name, expected, _ in verified))
+manifest.chmod(0o644)
+PATCHEOF
     cat > "${DESTDIR}/usr/bin/igos-install-ffmpeg-nonfree" << 'HELPEREOF'
 #!/bin/bash
 # InterGenOS ffmpeg-nonfree Installer
@@ -43,10 +79,26 @@ fi
 
 ACCEPTANCE_DIR="/var/lib/intergen/legal"
 ACCEPTANCE_FILE="$ACCEPTANCE_DIR/ffmpeg-nonfree-1.0-accepted.json"
-FFMPEG_VERSION="8.0.1"
+FFMPEG_VERSION="8.0.3"
 FFMPEG_URL="https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz"
-FFMPEG_SHA256="05ee0b03119b45c0bdb4df654b96802e909e0a752f72e4fe3794f487229e5a41"
+FFMPEG_SHA256="6136812ea6d4e68bdba27e33c2a94382711cdf4f8602ffef056ff792bd6f9818"
 PREFIX="/opt/ffmpeg-nonfree"
+FFMPEG_PATCH_DIR="/usr/share/ffmpeg-nonfree/patches"
+FFMPEG_PATCH_LIST_SHA256="@FFMPEG_PATCH_LIST_SHA256@"
+
+ffmpeg_apply_patches() {
+    if ! printf '%s  %s\n' "$FFMPEG_PATCH_LIST_SHA256" "$FFMPEG_PATCH_DIR/SHA256SUMS" | sha256sum --check --strict - ||
+       ! (cd "$FFMPEG_PATCH_DIR" && sha256sum --check --strict SHA256SUMS); then
+        echo "ERROR: FFmpeg patch verification failed." >&2
+        return 1
+    fi
+    while read -r digest filename; do
+        if ! patch -Np1 -i "$FFMPEG_PATCH_DIR/$filename" --batch; then
+            echo "ERROR: Could not apply FFmpeg patch: $filename" >&2
+            return 1
+        fi
+    done < "$FFMPEG_PATCH_DIR/SHA256SUMS"
+}
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "ERROR: Run via 'sudo pkm install ffmpeg-nonfree' instead."
@@ -159,6 +211,7 @@ echo ""
 echo "Extracting and building..."
 tar xf ffmpeg.tar.xz
 cd "ffmpeg-${FFMPEG_VERSION}"
+ffmpeg_apply_patches
 
 # H-007: record the upstream ffmpeg version on the manifest.
 igos_helper_set_version "$FFMPEG_VERSION"
@@ -230,5 +283,10 @@ cat <<DONE
 
 DONE
 HELPEREOF
+    local manifest_sha256
+    manifest_sha256="$(sha256sum "$patch_target/SHA256SUMS")"
+    manifest_sha256="${manifest_sha256%% *}"
+    sed -i "s/@FFMPEG_PATCH_LIST_SHA256@/$manifest_sha256/" \
+        "${DESTDIR}/usr/bin/igos-install-ffmpeg-nonfree"
     chmod 755 "${DESTDIR}/usr/bin/igos-install-ffmpeg-nonfree"
 }

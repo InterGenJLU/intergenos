@@ -1,0 +1,33 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: cupsdAddEvent stored an event's formatted notify-text unchanged, and the scheduler formats values taken from a request into it (a refused attributes-charset or attributes-natural-language among them); the mailto notifier writes each event's text on its standard error, which the scheduler logs line by line at the level each line names, so a line break in such a value began a line of the requester's choosing in the scheduler's log; the formatted text now has every control byte (below 0x20, or 0x7f) replaced by a question mark, for every event writer and every notifier.
+Scope: scheduler/subscriptions.c
+
+--- a/scheduler/subscriptions.c
++++ b/scheduler/subscriptions.c
+@@ -57,7 +57,8 @@
+   int			i,		/* Looping var */
+ 			scount;		/* Number of subscriptions */
+   va_list		ap;		/* Pointer to additional arguments */
+-  char			ftext[1024];	/* Formatted text buffer */
++  char			ftext[1024],	/* Formatted text buffer */
++			*fptr;		/* Pointer into formatted text */
+   ipp_attribute_t	*attr;		/* Printer/job attribute */
+   cupsd_event_t		*temp = NULL;	/* New event pointer */
+   cupsd_subscription_t	*sub;		/* Current subscription */
+@@ -160,6 +161,16 @@
+       vsnprintf(ftext, sizeof(ftext), text, ap);
+       va_end(ap);
+ 
++     /*
++      * Replace every control byte (below 0x20, or 0x7f) in the formatted text
++      * by a question mark, so that a value taken from a request never starts
++      * a line of its own where a notifier writes the text...
++      */
++
++      for (fptr = ftext; *fptr; fptr ++)
++        if ((*fptr & 255) < ' ' || *fptr == 0x7f)
++          *fptr = '?';
++
+       ippAddString(temp->attrs, IPP_TAG_EVENT_NOTIFICATION, IPP_TAG_TEXT,
+ 		   "notify-text", NULL, ftext);
+ 

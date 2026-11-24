@@ -1,0 +1,55 @@
+From 5672d510447bed26aa4c5d646665e768281bc680 Mon Sep 17 00:00:00 2001
+From: Marcus Meissner <marcus@jet.franken.de>
+Date: Wed, 2 Sep 2026 09:45:20 +0200
+Subject: [PATCH] fixed a buffer overflow in coolshot message parsing
+
+GHSA-j7vg-pcxj-jh45
+
+Reported-By: https://github.com/karnakarreddi karnakar reddy
+---
+ camlibs/panasonic/coolshot/library.c | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/camlibs/panasonic/coolshot/library.c b/camlibs/panasonic/coolshot/library.c
+index 1a3697f4d9..40051989db 100644
+--- a/camlibs/panasonic/coolshot/library.c
++++ b/camlibs/panasonic/coolshot/library.c
+@@ -358,7 +358,7 @@ int coolshot_check_checksum( char *packet, int length ) {
+ int coolshot_download_image( Camera *camera, CameraFile *file,
+ 		char *buf, int *len, int thumbnail, GPContext *context ) {
+ 	char packet[1024];
+-	int data_len;
++	unsigned int data_len;
+ 	int bytes_read = 0;
+ 	int last_good = 0;
+ 	unsigned int id;
+@@ -377,6 +377,9 @@ int coolshot_download_image( Camera *camera, CameraFile *file,
+ 	data_len = (unsigned char)packet[6] * 256;
+ 	data_len += (unsigned char)packet[7];
+ 
++	if (data_len > sizeof(packet) - 8 - 4)
++		return GP_ERROR_IO;
++
+ 	/* fixme, get rid of hardcoded length */
+ 	if ( coolshot_check_checksum( packet, 8 + packet_size + 4 ) == GP_OK ) {
+ 		coolshot_ack( camera );
+@@ -396,6 +399,9 @@ int coolshot_download_image( Camera *camera, CameraFile *file,
+ 			data_len = (unsigned char)packet[6] * 256;
+ 			data_len += (unsigned char)packet[7];
+ 
++			if (data_len > sizeof(buf) - bytes_read - 8)
++				return GP_ERROR_IO;
++
+ 			memcpy( buf + bytes_read, packet + 8, data_len );
+ 
+ 			bytes_read += data_len;
+@@ -409,6 +415,9 @@ int coolshot_download_image( Camera *camera, CameraFile *file,
+ 		data_len = (unsigned char)packet[6] * 256;
+ 		data_len += (unsigned char)packet[7];
+ 
++		if (data_len > sizeof(packet) - 8 - 4)
++			return GP_ERROR_IO;
++
+ 		/* fixme, get rid of hardcoded length */
+ 		if ( coolshot_check_checksum( packet, 8 + packet_size + 4 ) == GP_OK) {
+ 			coolshot_ack( camera );

@@ -15,7 +15,9 @@ from intergen.tests.test_a_search_the_person_did_not_ask_for_is_offered_not_run 
 
 
 def browser_offer(with_router):
-    """Read the text sent by the browser's real tool-result consumer."""
+    """Read the text sent by the browser's real tool-result consumer, the
+    offer staged, and the failure a stream with no router fails closed with
+    (None with a router, whose failure is raised)."""
     from intergen.web_server import ConnectionContext, WebServer
 
     router, search, _ = _router(False)
@@ -34,11 +36,17 @@ def browser_offer(with_router):
             ctx, "route-test", queue, sentinel, [], [], [], [], [],
             turn_text=CONVERSATIONAL)
 
-    asyncio.run(consume())
+    failed = None
+    try:
+        asyncio.run(consume())
+    except Exception as exc:  # noqa: BLE001 — a stream with no router fails closed
+        if with_router:
+            raise
+        failed = exc
     assert not search.ran, "an unrequested search left the machine"
     sent = "".join(m.get("token", "") for m in ctx.ws.sent
                    if m.get("type") == "stream_token")
-    return sent, ctx.conversation.pending_search_offer
+    return sent, ctx.conversation.pending_search_offer, failed
 
 
 def offer_cells():
@@ -63,9 +71,11 @@ def offer_cells():
         assert not search.ran, name
         yield name, (result.text if isinstance(result, RouteResult) else result), \
             router._conv.pending_search_offer
-    for with_router in (True, False):
-        text, pending = browser_offer(with_router)
-        yield "browser_bound" if with_router else "browser_fallback", text, pending
+    # The browser's consumer offers through the router; a stream with no
+    # router has no as-typed gate to ask and offers nothing
+    # (test_a_panel_stream_without_a_router_fails_closed).
+    text, pending, _failed = browser_offer(True)
+    yield "browser_bound", text, pending
 
 
 class WebOffersReadTheRouteTests(unittest.TestCase):
@@ -89,6 +99,19 @@ class WebOffersReadTheRouteTests(unittest.TestCase):
                     self.assertIn("search", text.lower())
                     if name in ("current_data", "held_search", "browser_bound"):
                         self.assertTrue(pending)
+
+    def test_a_panel_stream_without_a_router_fails_closed(self):
+        # The panel asks the router's as-typed gate directly, so a stream
+        # with no router fails the turn closed before the registry: nothing
+        # is searched, held or offered, with a route or without one. A chat
+        # turn never gets here without a router: the chat entry refuses it.
+        for route in (True, False):
+            with self.subTest(route=route), mock.patch.object(
+                    net_diagnostics, "has_default_route", return_value=route):
+                text, pending, failed = browser_offer(False)
+                self.assertIsInstance(failed, AttributeError)
+                self.assertEqual(text, "")
+                self.assertIsNone(pending)
 
     def test_a_route_change_is_read_for_each_offer(self):
         router, _, _ = _router(True)

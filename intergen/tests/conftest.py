@@ -96,6 +96,12 @@ import pytest
 # is not loaded. Import it before any product module below. The per-case bases
 # remain separate, and their check never silently repairs an unsafe override.
 from intergen.tests import state_isolation
+# And the private session bus, for the same reason: when the project conftest
+# is not loaded this directory still runs on a bus that can activate nothing.
+# Idempotent; see intergen/tests/private_session_bus.py.
+from intergen.tests import private_session_bus
+
+private_session_bus.establish()
 
 PER_USER_BASES = state_isolation.PER_USER_BASES
 
@@ -162,8 +168,10 @@ _REAL_URLOPEN = urllib.request.urlopen
 _RUNNING = {"item": None}
 
 
-class ModelServerReachedInAUnitTest(BaseException):
-    """Deliberately not an Exception — see the module docstring.
+class ModelServerReachedInAUnitTest(pytest.fail.Exception):
+    """Deliberately not an Exception — see the module docstring. It is
+    pytest's own failure outcome, so pytest names every case it stops, a
+    class's setup included (state_isolation.StateIsolationError says why).
 
     Raised at the moment the connection is opened, naming what opened it and
     the address, so the run fails where the defect is rather than minutes later
@@ -300,8 +308,9 @@ REFUSED_START_MARKER = "models_a_refused_start"
 _NOT_STARTED_READS = {"count": 0}
 
 
-class ALaunchReadAsNotStartedInACaseThatDoesNotSaySo(BaseException):
-    """Deliberately not an Exception — see the model-server boundary."""
+class ALaunchReadAsNotStartedInACaseThatDoesNotSaySo(pytest.fail.Exception):
+    """Deliberately not an Exception, and pytest's failure outcome — see the
+    model-server boundary."""
 
 
 def _judged_launch_report(shipped):
@@ -369,8 +378,9 @@ _REAL_POPEN_INIT = subprocess.Popen.__init__
 _POPEN_SIGNATURE = inspect.signature(_REAL_POPEN_INIT)
 
 
-class AStandInStartedAProgramWithAHomeOutsideTheScratchRoot(BaseException):
-    """Deliberately not an Exception — see the model-server boundary."""
+class AStandInStartedAProgramWithAHomeOutsideTheScratchRoot(pytest.fail.Exception):
+    """Deliberately not an Exception, and pytest's failure outcome — see the
+    model-server boundary."""
 
 
 def _words(args) -> tuple[str, ...]:

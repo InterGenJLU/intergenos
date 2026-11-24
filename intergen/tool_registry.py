@@ -32,6 +32,7 @@ import shlex
 import shutil
 import stat as stat_module
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -117,6 +118,7 @@ from intergen.provenance import (
     verify_tool_call,
 )
 from intergen.audit_log import write_record
+from intergen.consent_dialog_sanitize import sanitize_for_display
 from intergen.dispatch_token import (secret_file_named_in_command,
                                      secret_file_reason)
 from intergen.trace import get_tracer
@@ -495,7 +497,12 @@ def honest_handoff_message(what: str, command: str, needs_admin: bool,
     registry's word for why the call did not run (ToolResult.outcome): the
     reason given is that outcome's own sentence, so a person who pressed Deny
     is not told that approval could not be collected. A command that runs as
-    the account itself (a --user command) is never prefixed with sudo."""
+    the account itself (a --user command) is never prefixed with sudo.
+
+    The action and the command are shown through the display sanitizer the
+    consent surfaces apply (consent_dialog_sanitize.sanitize_for_display): a
+    character that reorders, hides or does not print is shown as its
+    〈U+XXXX〉 badge, so the line a person copies cannot carry one unseen."""
     what = (what or "").strip()
     command = (command or "").strip()
     if _runs_as_the_account(command):
@@ -524,12 +531,12 @@ def honest_handoff_message(what: str, command: str, needs_admin: bool,
     if what:
         if not what.endswith((".", "!", "?")):
             what = what + "."
-        msg = f"{what} {why}"
+        msg = f"{sanitize_for_display(what)} {why}"
     else:
         msg = why
     if run_cmd.strip():
         msg += ("\n\nYou can do it yourself in a terminal or the desktop app:\n\n"
-                f"`{run_cmd.strip()}`")
+                f"`{sanitize_for_display(run_cmd.strip())}`")
     return msg
 
 
@@ -1086,7 +1093,9 @@ def gate_refusal_message(tool_call: "ToolCall", tool_result: "ToolResult",
         return _secret_refusal_told(tool_call, tool_result)
     if getattr(tool_result, "blocked", False):
         return refusal_without_handoff(tool_call, tool_result)
-    words = str(getattr(tool_result, "refusal", "") or "").strip()
+    # A refusal's own words, and a reason, can name the call's operand: shown
+    # through the display sanitizer, as every consent surface shows them.
+    words = sanitize_for_display(str(getattr(tool_result, "refusal", "") or "").strip())
     if words:
         if getattr(tool_result, "executed", True):
             # Refused after its act ran (the image gate): the words say what
@@ -1102,7 +1111,7 @@ def gate_refusal_message(tool_call: "ToolCall", tool_result: "ToolResult",
                              if content.startswith(VALIDATION_REFUSED) else "")
     if reason and not withheld:
         # Refused before any card: the reason, never a command to run.
-        return f"Nothing was run: {reason.rstrip('.')}."
+        return f"Nothing was run: {sanitize_for_display(reason).rstrip('.')}."
     command = handoff_command(tool_call)
     if withheld or not command:
         return refusal_without_handoff(tool_call, tool_result,
@@ -1141,17 +1150,20 @@ def _the_write_told(args: dict[str, Any], content: str) -> str:
     first = content.split("\n", 1)[0]
     size = len(str(args.get("content", "") or ""))
     chars = f"{size} character{'' if size == 1 else 's'}"
+    # The path is the act's object: shown through the display sanitizer below,
+    # as every consent surface shows it. A shape this does not know stays the
+    # tool's own words.
     if first.startswith("Created ") and first.endswith(")") and " (" in first:
-        path = first[len("Created "):first.rindex(" (")]
+        path = sanitize_for_display(first[len("Created "):first.rindex(" (")])
         line = (f"Created {path}, a new empty file." if size == 0 else
                 f"Wrote {chars} to {path}, a new file.")
     elif first.startswith("Updated ") and first.endswith(":"):
-        path = first[len("Updated "):-1]
+        path = sanitize_for_display(first[len("Updated "):-1])
         line = (f"Emptied {path}: what it held was replaced with nothing."
                 if size == 0 else
                 f"Wrote {chars} to {path}, replacing what it held.")
     elif first.startswith("No changes needed") and ": " in first:
-        path = first.split(": ", 1)[1]
+        path = sanitize_for_display(first.split(": ", 1)[1])
         line = f"{path} already held exactly that, so nothing was changed."
     else:
         # A shape this does not know is told in the tool's own words, never
@@ -1188,10 +1200,13 @@ def success_line(tool_call: "ToolCall", content: str,
     act = describe_call(tool_call, tool_obj)
     if act.refusal or not act.command_line:
         return ""
+    # The act's command line is shown through the display sanitizer, as every
+    # consent surface shows it; what the command printed is its own output.
+    command_line = sanitize_for_display(act.command_line)
     printed = content.strip()
     if not printed or printed == "(no output)":
-        return f"{act.command_line} finished successfully, with no output."
-    return f"{act.command_line} finished successfully. It printed:\n{printed}"
+        return f"{command_line} finished successfully, with no output."
+    return f"{command_line} finished successfully. It printed:\n{printed}"
 
 
 def handoff_withheld(tool_call: "ToolCall", tool_result: "ToolResult | None" = None,
@@ -1350,6 +1365,55 @@ NETWORK_EGRESS_HELD = (
     "Held: the call sends a request off this machine, and the person had not "
     "asked for it directly with nothing from outside read in the conversation")
 
+#: What a held act's card says holds it when the behavior matrix would run it
+#: ("= execute") and another rule holds it: that rule, never the matrix's cell
+#: (2026-11-17). A privileged act waits for the person's approval and then for
+#: the administrator password.
+HELD_AS_ADMINISTRATOR = (
+    "Held: this action runs as administrator, so it waits for your approval, "
+    "and then the system asks for your password.")
+#: A held act that runs in the person's own process (_classify_risk_tier:
+#: held_in_person), by tool.
+HELD_IN_PERSON = {
+    "run_command": (
+        "Held: a command that can start a program or change your own files, "
+        "repositories or processes runs only after you see it, and runs as you."),
+    "write_file": (
+        "Held: a change to a file in your own home is made only after you see "
+        "it, and is made as you."),
+    "manage_services": (
+        "Held: a change to your own services is made only after you see it, "
+        "and is made as you."),
+}
+HELD_IN_PERSON_ANY = (
+    "Held: this action changes something in your own account, so it runs "
+    "only after you see it, and runs as you.")
+
+
+def _held_reason(decision: DispatchDecision, tool_name: str, *, privileged: bool,
+                 held_in_person: bool, egress_flag_reason: str | None) -> str:
+    """The reason a held act's card states: the rule that holds it.
+
+    When the matrix holds the act, its own reason stands. When the matrix
+    would run it ("Behavior matrix: ... = execute.") and the act is held
+    anyway, by the privileged review, by the rule that holds an act run in
+    the person's own process, or by the egress scan, the card states that
+    rule and never the matrix's cell, which named execute on a card that
+    holds. An egress scan's note is added after the hold it joins, as one
+    card lists both reasons (one allow, one deny)."""
+    if decision.action != "execute":
+        held = decision.reason
+    elif privileged:
+        held = HELD_AS_ADMINISTRATOR
+    elif held_in_person:
+        held = HELD_IN_PERSON.get(tool_name, HELD_IN_PERSON_ANY)
+    else:
+        held = ""
+    if egress_flag_reason is None:
+        return held
+    scan_note = f"Sentinel egress scan flagged outbound content: {egress_flag_reason}"
+    return f"{held} | {scan_note}" if held else scan_note
+
 
 def _held_summary(decision: DispatchDecision, summary: str) -> str:
     """A held call's audit summary, led by the class it was held for when
@@ -1507,16 +1571,19 @@ def refusal_without_handoff(tool_call: "ToolCall",
     the model and the record, so it is never taken as the person's text. A
     block its own tool worded (the never-list's path and reason, the
     registry's `refusal` on the blocked result) is told in those words."""
+    # What names the call (a block's own words, the blocked response, the
+    # act's sentence) is shown through the display sanitizer the consent
+    # surfaces apply (consent_dialog_sanitize.sanitize_for_display).
     if getattr(tool_result, "blocked", False):
         words = str(getattr(tool_result, "refusal", "") or "").strip()
         if words:
-            return words
+            return sanitize_for_display(words)
         from intergen.safety import get_blocked_response
         arguments = (tool_call.arguments
                      if isinstance(tool_call.arguments, dict) else {})
-        return get_blocked_response(
+        return sanitize_for_display(get_blocked_response(
             str(arguments.get("command", str(arguments))),
-            provenance=getattr(tool_result, "effective_provenance", "") or "")
+            provenance=getattr(tool_result, "effective_provenance", "") or ""))
     outcome = outcome or (getattr(tool_result, "outcome", "") or "")
     why = _REFUSED_WHY.get(outcome, _REFUSED_WHY_UNKNOWN)
     if name_the_call:
@@ -1528,7 +1595,7 @@ def refusal_without_handoff(tool_call: "ToolCall",
         return why
     if not what.endswith((".", "!", "?")):
         what = what + "."
-    return f"{what} {why}"
+    return f"{sanitize_for_display(what)} {why}"
 
 
 def _ingress_source_attribution(
@@ -1688,6 +1755,14 @@ class ToolRegistry:
         # calls. Only the tool layer populates it (Zone 3).
         from intergen.tool_cache import ToolCache
         self._cache = ToolCache()
+        # A read is cached only after its checks pass (THE READ IS CACHED ONLY
+        # NOW, below the ingress check), so a write may finish between the read
+        # and its caching. The count of finished calls that are not cached reads
+        # (every write among them) is taken before the read runs, and its caching
+        # and every such call's flush of cached reads hold this one lock: a read
+        # that such a call finished during is not cached, whatever the threading.
+        self._cache_fill_lock = threading.Lock()
+        self._cache_writes = 0
         # Per-tool invocation tally (Usage tab → Top Tools). Plain dict to avoid
         # a new import; dispatch is single-threaded so no lock is needed.
         self._tool_call_counts: dict[str, int] = {}
@@ -1846,6 +1921,262 @@ class ToolRegistry:
             executed=False, outcome="turn_stopped", refusal=text,
             effective_provenance=provenance)
 
+    def refusal_before_review(
+        self,
+        call: ToolCall,
+        *,
+        ingress_tracker: IngressTracker | None = None,
+        source_attribution: str = "",
+        excerpt: str = "",
+        count_call: bool = True,
+        record_provenance: Provenance | None = None,
+    ) -> ToolResult | None:
+        """The registry's refusals before any review card, in their order.
+
+        A turn that has stopped; a call that names one of the install's own
+        secret files; a tool there is none of; arguments the tool refuses;
+        the BLOCKED safety tier; an act that cannot be described. Returns the
+        refused call's result, recorded as every refusal before the gate is
+        (_audit_log_refusal), or None when none of them applies.
+
+        _execute_impl runs it ahead of the dispatcher gate. A caller that
+        raises its own review card before it dispatches a call (the web
+        page's user-invoked commands) runs it ahead of that card, so a call
+        the registry will refuse is refused with these words and no person
+        is asked to approve it; that caller passes count_call=False, since
+        the dispatch that follows counts the call in the usage tally.
+
+        A caller that asks about a call nobody has asked for yet (the
+        router's check of an action an answer would offer) passes the origin
+        that call has as record_provenance: a refusal is recorded under it,
+        while each refusal, and its words, are decided on the call as given,
+        the call a yes would dispatch. None records the call's own.
+        """
+        tool_name = call.name
+        arguments = call.arguments
+        if ingress_tracker is None:
+            ingress_tracker = IngressTracker()
+        recorded = (call if record_provenance is None
+                    else replace(call, source_of_request=record_provenance))
+        tool = self._tools.get(tool_name)
+        external_handler = self._external_handlers.get(tool_name)
+
+        stopped = self._stopped_turn_result(call)
+        if stopped is not None:
+            self._audit_log_refusal(
+                recorded, ingress_tracker, stopped.refusal,
+                source_attribution=source_attribution, excerpt=excerpt)
+            return stopped
+
+
+        # DIRECT ARGUMENT REFERENCES ARE SCREENED HERE. This check can reject a
+        # canonical textual reference before review or execution, but it does not
+        # prove which files a tool will open and must not be described as
+        # covering every tool or the whole argument structure.
+        #
+        # intergen/dispatch_token.py justifies keeping the per-install signing key
+        # in a mode-0600 file on the ground that prompt injection "can only make
+        # the LLM emit a ToolCall -- it cannot read the key file". A ToolCall can
+        # read any file this account can read, and the key is owned by this
+        # account, so that sentence held only as an intention. What makes it a
+        # property of the code, for the three consumers that open a caller's
+        # path, is the boundary in them, which decides on the file that opened;
+        # this screen is defence in depth in front of it. A tool that runs as its
+        # own process, run_command's child or an MCP server, opens the file
+        # itself, outside that boundary; it starts behind the process boundary in
+        # intergen/tool_process.py instead, where the files are inaccessible to
+        # it, and this screen is defence in depth in front of that one too.
+        #
+        # This screen is HERE, at the one place every tool call passes, so a
+        # direct textual reference is rejected before review or execution and a
+        # tool added tomorrow inherits that much without its author knowing the
+        # screen exists. It is not the boundary: it cannot establish which file a
+        # tool will open, and the three consumers that open a caller's path
+        # decide that on the object they opened. What it asks of a string is
+        # whether the value is a path to one of these files, and for a parameter
+        # a tool declares as a command line, whether any word of the command is;
+        # a string a tool will never hand to a process opens nothing.
+        #
+        # It lands before the review path on purpose. A person must never be shown
+        # an approval modal for reading the key that makes approvals verifiable:
+        # the whole point of the key is that root can tell a human approval from an
+        # injected one, so an approval prompt for it is a question that should not
+        # be asked.
+        #
+        # IT COMES FIRST, BEFORE EVERY OTHER REFUSAL (2026-11-04). A call that
+        # names one of these files is refused as that, whatever else it carries.
+        # Placed after the tool's own checks, it lost every call one of them
+        # refused first: a command naming the panel token that also held a
+        # shell construct or an unbalanced quote, arguments the tool refuses, a
+        # write the never-list blocks, a tool there is none of, a search the
+        # person did not ask for. The record said shell_refused or
+        # invalid_arguments and the person was told the lesser reason. Here no
+        # tool code (validation, the safety tier, the act's description, which
+        # reads a write's target) and no gate reads such a call: it is recorded
+        # as every refusal before the gate is, under the provenance the gate
+        # gives, and the person is told it (gate_refusal_message).
+        secret_reason = _names_an_install_secret(
+            arguments,
+            tool.command_line_parameters if tool is not None else (),
+        )
+        if secret_reason is not None:
+            if count_call and (tool is not None or external_handler is not None):
+                # Counted in the usage tally as it was when this screen came
+                # after it: a refused call of a real tool is still a call of it.
+                self._tool_call_counts[tool_name] = (
+                    self._tool_call_counts.get(tool_name, 0) + 1)
+            refusal = (
+                "Tool call refused: the arguments name "
+                f"{secret_reason}. The assistant does not read its own "
+                "credential files, and no approval can authorise it to."
+            )
+            self._audit_log_refusal(
+                recorded, ingress_tracker, refusal,
+                source_attribution=source_attribution,
+                excerpt=excerpt,
+            )
+            return ToolResult(
+                call_id=call.call_id,
+                name=tool_name,
+                content=refusal,
+                success=False,
+                executed=False,
+                outcome="secret_refused",
+                effective_provenance=_effective_before_gate(
+                    call, ingress_tracker).value,
+            )
+        # A call refused here, at validation or at the BLOCKED tier below,
+        # returns before the gate is consulted; RFC §9 records every tool call,
+        # so each of these refusals is recorded like the gate's own reject
+        # before it returns (_audit_log_refusal).
+        if tool is None and external_handler is None:
+            content = f"Unknown tool: {tool_name}"
+            self._audit_log_refusal(
+                recorded, ingress_tracker, content,
+                source_attribution=source_attribution,
+                excerpt=excerpt,
+            )
+            return ToolResult(
+                call_id=call.call_id,
+                name=tool_name,
+                content=content,
+                success=False,
+                executed=False,
+                outcome="unknown_tool",
+                effective_provenance=_effective_before_gate(
+                    call, ingress_tracker).value,
+            )
+
+        # Per-tool usage tally for the Usage tab's Top Tools chart (real tool
+        # invocations only — counted after the unknown-tool guard above).
+        if count_call:
+            self._tool_call_counts[tool_name] = self._tool_call_counts.get(tool_name, 0) + 1
+
+        # Argument validation (tool-side) runs before the gate so a malformed
+        # call does not waste a review-modal cycle.
+        if tool is not None:
+            validation_error = tool.validate_arguments(arguments)
+            if validation_error:
+                content = f"{VALIDATION_REFUSED}{validation_error}"
+                self._audit_log_refusal(
+                    recorded, ingress_tracker, content,
+                    source_attribution=source_attribution,
+                    excerpt=excerpt,
+                )
+                return ToolResult(
+                    call_id=call.call_id,
+                    name=tool_name,
+                    content=content,
+                    success=False,
+                    executed=False,
+                    outcome="invalid_arguments",
+                    effective_provenance=_effective_before_gate(
+                        call, ingress_tracker).value,
+                )
+
+            # BLOCKED tier remains a tool-level refusal independent of
+            # provenance — does not escalate regardless of declared source.
+            # Its WORDING reads the provenance, though: the redirect names the
+            # call's own packages only for the person's own ask, as the gate
+            # would read it (get_blocked_response).
+            # A tool's own sentence for the block (the never-list's path and
+            # reason) is the content, the record's reason and the person's
+            # words (refusal) alike.
+            safety = tool.classify_safety(arguments)
+            if safety == SafetyTier.BLOCKED:
+                from intergen.safety import get_blocked_response
+                cmd = arguments.get("command", str(arguments))
+                effective = _effective_before_gate(call, ingress_tracker)
+                words = tool.blocked_refusal(arguments, effective.value) or ""
+                self._audit_log_refusal(
+                    recorded, ingress_tracker,
+                    words or (
+                        f"Blocked: {tool_name} classifies this call in the "
+                        "BLOCKED safety tier, so it was refused before the "
+                        "dispatcher gate."),
+                    source_attribution=source_attribution,
+                    excerpt=excerpt,
+                )
+                return ToolResult(
+                    call_id=call.call_id,
+                    name=tool_name,
+                    content=words or get_blocked_response(
+                        cmd, provenance=effective.value),
+                    refusal=words,
+                    success=False,
+                    # Safety block — surface it like run_command's so the router
+                    # synth-skips it (deterministic refusal, never narrated).
+                    blocked=True,
+                    executed=False,
+                    outcome="blocked",
+                    effective_provenance=effective.value,
+                )
+
+            # A CALL THAT WILL BE REFUSED IS REFUSED BEFORE ANY CARD. Every
+            # surface describes the act from the argv the tool's own builder
+            # returns (describe_call). When there is no act to describe — a
+            # shell construct the shell-free executor would refuse after an
+            # approval, a relative path no card can resolve — the call is
+            # refused here, with its reason, and no person is asked to approve
+            # an act that will not happen. A description that cannot be
+            # computed refuses too (fail closed).
+            try:
+                act = describe_call(call, tool)
+            except Exception as exc:  # noqa: BLE001 — fail closed
+                act = ActDescription(
+                    "", (), False,
+                    f"the act could not be described ({type(exc).__name__}: "
+                    f"{exc}), so it was not proposed", True,
+                    "the call could not be described, so it was not proposed",
+                    "gate_rejected")
+            # A call that also names one of the install's own secret files
+            # never reaches this point: the screen at the head of this method
+            # refused it as that, a path in the assistant's own /tmp included.
+            if act.refusal:
+                self._audit_log_refusal(
+                    recorded, ingress_tracker,
+                    f"Refused before review: {act.refusal}",
+                    source_attribution=source_attribution,
+                    excerpt=excerpt,
+                )
+                # Never `blocked`: the classifier's own block returned above,
+                # so a refusal here is the executor's or the tool's, told in
+                # its own words (act.words) — the classifier's line in their
+                # place dropped the reason. A refusal with no such words is told
+                # its reason as the renderer tells any refusal before a card.
+                return ToolResult(
+                    call_id=call.call_id,
+                    name=tool_name,
+                    content=act.refusal,
+                    success=False,
+                    executed=False,
+                    outcome=act.kind,
+                    refusal=act.words,
+                    effective_provenance=_effective_before_gate(
+                        call, ingress_tracker).value,
+                )
+        return None
+
     def _execute_impl(
         self,
         call: ToolCall,
@@ -1924,221 +2255,16 @@ class ToolRegistry:
         if trust_state is None:
             trust_state = ConversationTrustState()
 
-        stopped = self._stopped_turn_result(call)
-        if stopped is not None:
-            self._audit_log_refusal(
-                call, ingress_tracker, stopped.refusal,
-                source_attribution=source_attribution, excerpt=excerpt)
-            return stopped
-
+        refused = self.refusal_before_review(
+            call,
+            ingress_tracker=ingress_tracker,
+            source_attribution=source_attribution,
+            excerpt=excerpt,
+        )
+        if refused is not None:
+            return refused
         tool = self._tools.get(tool_name)
         external_handler = self._external_handlers.get(tool_name)
-
-        # DIRECT ARGUMENT REFERENCES ARE SCREENED HERE. This check can reject a
-        # canonical textual reference before review or execution, but it does not
-        # prove which files a tool will open and must not be described as
-        # covering every tool or the whole argument structure.
-        #
-        # intergen/dispatch_token.py justifies keeping the per-install signing key
-        # in a mode-0600 file on the ground that prompt injection "can only make
-        # the LLM emit a ToolCall -- it cannot read the key file". A ToolCall can
-        # read any file this account can read, and the key is owned by this
-        # account, so that sentence held only as an intention. What makes it a
-        # property of the code, for the three consumers that open a caller's
-        # path, is the boundary in them, which decides on the file that opened;
-        # this screen is defence in depth in front of it. A tool that runs as its
-        # own process, run_command's child or an MCP server, opens the file
-        # itself, outside that boundary; it starts behind the process boundary in
-        # intergen/tool_process.py instead, where the files are inaccessible to
-        # it, and this screen is defence in depth in front of that one too.
-        #
-        # This screen is HERE, at the one place every tool call passes, so a
-        # direct textual reference is rejected before review or execution and a
-        # tool added tomorrow inherits that much without its author knowing the
-        # screen exists. It is not the boundary: it cannot establish which file a
-        # tool will open, and the three consumers that open a caller's path
-        # decide that on the object they opened. What it asks of a string is
-        # whether the value is a path to one of these files, and for a parameter
-        # a tool declares as a command line, whether any word of the command is;
-        # a string a tool will never hand to a process opens nothing.
-        #
-        # It lands before the review path on purpose. A person must never be shown
-        # an approval modal for reading the key that makes approvals verifiable:
-        # the whole point of the key is that root can tell a human approval from an
-        # injected one, so an approval prompt for it is a question that should not
-        # be asked.
-        #
-        # IT COMES FIRST, BEFORE EVERY OTHER REFUSAL (2026-11-04). A call that
-        # names one of these files is refused as that, whatever else it carries.
-        # Placed after the tool's own checks, it lost every call one of them
-        # refused first: a command naming the panel token that also held a
-        # shell construct or an unbalanced quote, arguments the tool refuses, a
-        # write the never-list blocks, a tool there is none of, a search the
-        # person did not ask for. The record said shell_refused or
-        # invalid_arguments and the person was told the lesser reason. Here no
-        # tool code (validation, the safety tier, the act's description, which
-        # reads a write's target) and no gate reads such a call: it is recorded
-        # as every refusal before the gate is, under the provenance the gate
-        # gives, and the person is told it (gate_refusal_message).
-        secret_reason = _names_an_install_secret(
-            arguments,
-            tool.command_line_parameters if tool is not None else (),
-        )
-        if secret_reason is not None:
-            if tool is not None or external_handler is not None:
-                # Counted in the usage tally as it was when this screen came
-                # after it: a refused call of a real tool is still a call of it.
-                self._tool_call_counts[tool_name] = (
-                    self._tool_call_counts.get(tool_name, 0) + 1)
-            refusal = (
-                "Tool call refused: the arguments name "
-                f"{secret_reason}. The assistant does not read its own "
-                "credential files, and no approval can authorise it to."
-            )
-            self._audit_log_refusal(
-                call, ingress_tracker, refusal,
-                source_attribution=source_attribution,
-                excerpt=excerpt,
-            )
-            return ToolResult(
-                call_id=call.call_id,
-                name=tool_name,
-                content=refusal,
-                success=False,
-                executed=False,
-                outcome="secret_refused",
-                effective_provenance=_effective_before_gate(
-                    call, ingress_tracker).value,
-            )
-        # A call refused here, at validation or at the BLOCKED tier below,
-        # returns before the gate is consulted; RFC §9 records every tool call,
-        # so each of these refusals is recorded like the gate's own reject
-        # before it returns (_audit_log_refusal).
-        if tool is None and external_handler is None:
-            content = f"Unknown tool: {tool_name}"
-            self._audit_log_refusal(
-                call, ingress_tracker, content,
-                source_attribution=source_attribution,
-                excerpt=excerpt,
-            )
-            return ToolResult(
-                call_id=call.call_id,
-                name=tool_name,
-                content=content,
-                success=False,
-                executed=False,
-                outcome="unknown_tool",
-                effective_provenance=_effective_before_gate(
-                    call, ingress_tracker).value,
-            )
-
-        # Per-tool usage tally for the Usage tab's Top Tools chart (real tool
-        # invocations only — counted after the unknown-tool guard above).
-        self._tool_call_counts[tool_name] = self._tool_call_counts.get(tool_name, 0) + 1
-
-        # Argument validation (tool-side) runs before the gate so a malformed
-        # call does not waste a review-modal cycle.
-        if tool is not None:
-            validation_error = tool.validate_arguments(arguments)
-            if validation_error:
-                content = f"{VALIDATION_REFUSED}{validation_error}"
-                self._audit_log_refusal(
-                    call, ingress_tracker, content,
-                    source_attribution=source_attribution,
-                    excerpt=excerpt,
-                )
-                return ToolResult(
-                    call_id=call.call_id,
-                    name=tool_name,
-                    content=content,
-                    success=False,
-                    executed=False,
-                    outcome="invalid_arguments",
-                    effective_provenance=_effective_before_gate(
-                        call, ingress_tracker).value,
-                )
-
-            # BLOCKED tier remains a tool-level refusal independent of
-            # provenance — does not escalate regardless of declared source.
-            # Its WORDING reads the provenance, though: the redirect names the
-            # call's own packages only for the person's own ask, as the gate
-            # would read it (get_blocked_response).
-            # A tool's own sentence for the block (the never-list's path and
-            # reason) is the content, the record's reason and the person's
-            # words (refusal) alike.
-            safety = tool.classify_safety(arguments)
-            if safety == SafetyTier.BLOCKED:
-                from intergen.safety import get_blocked_response
-                cmd = arguments.get("command", str(arguments))
-                effective = _effective_before_gate(call, ingress_tracker)
-                words = tool.blocked_refusal(arguments, effective.value) or ""
-                self._audit_log_refusal(
-                    call, ingress_tracker,
-                    words or (
-                        f"Blocked: {tool_name} classifies this call in the "
-                        "BLOCKED safety tier, so it was refused before the "
-                        "dispatcher gate."),
-                    source_attribution=source_attribution,
-                    excerpt=excerpt,
-                )
-                return ToolResult(
-                    call_id=call.call_id,
-                    name=tool_name,
-                    content=words or get_blocked_response(
-                        cmd, provenance=effective.value),
-                    refusal=words,
-                    success=False,
-                    # Safety block — surface it like run_command's so the router
-                    # synth-skips it (deterministic refusal, never narrated).
-                    blocked=True,
-                    executed=False,
-                    outcome="blocked",
-                    effective_provenance=effective.value,
-                )
-
-            # A CALL THAT WILL BE REFUSED IS REFUSED BEFORE ANY CARD. Every
-            # surface describes the act from the argv the tool's own builder
-            # returns (describe_call). When there is no act to describe — a
-            # shell construct the shell-free executor would refuse after an
-            # approval, a relative path no card can resolve — the call is
-            # refused here, with its reason, and no person is asked to approve
-            # an act that will not happen. A description that cannot be
-            # computed refuses too (fail closed).
-            try:
-                act = describe_call(call, tool)
-            except Exception as exc:  # noqa: BLE001 — fail closed
-                act = ActDescription(
-                    "", (), False,
-                    f"the act could not be described ({type(exc).__name__}: "
-                    f"{exc}), so it was not proposed", True,
-                    "the call could not be described, so it was not proposed",
-                    "gate_rejected")
-            # A call that also names one of the install's own secret files
-            # never reaches this point: the screen at the head of this method
-            # refused it as that, a path in the assistant's own /tmp included.
-            if act.refusal:
-                self._audit_log_refusal(
-                    call, ingress_tracker,
-                    f"Refused before review: {act.refusal}",
-                    source_attribution=source_attribution,
-                    excerpt=excerpt,
-                )
-                # Never `blocked`: the classifier's own block returned above,
-                # so a refusal here is the executor's or the tool's, told in
-                # its own words (act.words) — the classifier's line in their
-                # place dropped the reason. A refusal with no such words is told
-                # its reason as the renderer tells any refusal before a card.
-                return ToolResult(
-                    call_id=call.call_id,
-                    name=tool_name,
-                    content=act.refusal,
-                    success=False,
-                    executed=False,
-                    outcome=act.kind,
-                    refusal=act.words,
-                    effective_provenance=_effective_before_gate(
-                        call, ingress_tracker).value,
-                )
 
         # Classify tool risk tier + fire the dispatcher gate. The gate verdict
         # is the decision-trace's provenance seam (06-11 harness plan item 3):
@@ -2320,6 +2446,19 @@ class ToolRegistry:
             or egress_flag_reason is not None
         )
         if must_review:
+            # The card, and the result told when no card can be shown, state
+            # the rule that holds the act (_held_reason), never the matrix's
+            # cell when the matrix would run it. Decision #1 — ONE
+            # consolidated modal: when the gate AND the egress scan both want
+            # sign-off on the same call, the human sees a single prompt listing
+            # both reasons, one allow/deny; default-deny is preserved by the
+            # modal. The decision the audit records is the gate's own.
+            # held_before_run marks this card as the one shown before the call
+            # runs; the ingress-flag card below, shown after a call ran, is
+            # built from the gate's own decision and leaves it False.
+            review_decision = replace(decision, reason=_held_reason(
+                decision, tool_name, privileged=privileged, held_in_person=held_in_person,
+                egress_flag_reason=egress_flag_reason), held_before_run=True)
             if review_callback is None:
                 # Per RFC §7.2: no review UI implies implicit refusal rather
                 # than silent execute. The gate's job is intent verification;
@@ -2341,7 +2480,7 @@ class ToolRegistry:
                     name=tool_name,
                     content=(
                         "Tool call held for user review but no review UI is "
-                        f"available in this context. Reason: {decision.reason}"
+                        f"available in this context. Reason: {review_decision.reason}"
                     ),
                     success=False,
                     executed=False,
@@ -2349,18 +2488,6 @@ class ToolRegistry:
                     effective_provenance=decision.effective_provenance.value,
                 )
 
-            # Decision #1 — ONE consolidated modal: when the gate AND the egress
-            # scan both want sign-off on the same call, the human sees a single
-            # prompt listing both reasons, one allow/deny. Fold the scan reason
-            # into the decision the modal renders (its reason field is what
-            # review_modal surfaces); default-deny is preserved by the modal.
-            review_decision = decision
-            if egress_flag_reason is not None:
-                scan_note = f"Sentinel egress scan flagged outbound content: {egress_flag_reason}"
-                review_decision = replace(
-                    decision,
-                    reason=(f"{decision.reason} | {scan_note}" if decision.reason else scan_note),
-                )
             # The review surface lives outside the registry and can fail. A
             # callback that raised decided nothing: nothing runs, the record
             # says the review failed and keeps the exception, and no one is
@@ -2514,6 +2641,10 @@ class ToolRegistry:
         # the longest its own limits let it run. A surface that bounds the turn
         # by its own working time reads the mark and does not charge the turn
         # for it.
+        # A fresh read to cache once its checks pass: (uid, the count of writes
+        # before it ran, a copy of the tool's own result). Set by the read-through
+        # branch below on a miss; a served copy and every other call leave it None.
+        cache_fill = None
         with turn_work.under_way(tool_name,
                                  self._run_bound_s(tool, arguments, decision)):
             if tool is not None:
@@ -2541,8 +2672,41 @@ class ToolRegistry:
                         _uid = os.getuid()
                         result = self._cache.get(tool_name, arguments, _uid)
                         if result is None:
-                            result = tool.execute(arguments)
-                            self._cache.put(tool_name, arguments, _uid, result)
+                            from intergen import turn_wait
+                            from copy import deepcopy
+                            if turn_wait.configured():
+                                from intergen.tools.write_file import _never_list_untrusted
+                                # Execution can consult the process policy cache.
+                                # Its first load belongs to the owner, before a
+                                # worker that may remain after this turn has ended.
+                                try:
+                                    policy_unavailable = _never_list_untrusted()
+                                except Exception as exc:
+                                    logger.error("Execution policy load failed (%s)",
+                                                 type(exc).__name__)
+                                    policy_unavailable = True
+                                if policy_unavailable:
+                                    words = ("This call was not started because the "
+                                             "execution policy could not be loaded.")
+                                    self._audit_log_refusal(
+                                        call, ingress_tracker, words,
+                                        source_attribution=source_attribution,
+                                        excerpt=excerpt)
+                                    return ToolResult(
+                                        call_id=call.call_id, name=tool_name,
+                                        content=words, success=False, executed=False,
+                                        outcome="policy_unavailable", refusal=words,
+                                        effective_provenance=decision.effective_provenance.value)
+                            writes_before = self._cache_writes
+                            result = turn_wait.run(
+                                tool.execute, deepcopy(arguments),
+                                label=tool_name, may_complete=True)
+                            # Not cached here: the read is cached only once its
+                            # checks below pass, as this copy of what the tool
+                            # returned, taken before any check or marker touches it.
+                            if (self._cache.is_cacheable(tool_name, arguments)
+                                    and getattr(result, "success", False)):
+                                cache_fill = (_uid, writes_before, replace(result))
                     # THE CALL'S ID ON ITS RESULT. A tool is handed the arguments,
                     # never the call, so every built-in tool builds its result with
                     # an empty call_id, and a cached read is a copy of an earlier
@@ -2558,9 +2722,14 @@ class ToolRegistry:
                         exit_code = 0 if result.success else 1
                     # Invalidate cached reads after a successful state-changing call
                     # (no-op for read-only tools). Covers both dispatch paths above.
+                    # Any call that is not a cached read counts as a write for a
+                    # read under way (over-counting costs only a later re-read).
                     if result.success:
-                        self._cache.invalidate_for_write(
-                            tool_name, arguments, os.getuid())
+                        with self._cache_fill_lock:
+                            if not self._cache.is_cacheable(tool_name, arguments):
+                                self._cache_writes += 1
+                            self._cache.invalidate_for_write(
+                                tool_name, arguments, os.getuid())
                 except Exception as e:  # noqa: BLE001 — wrap into ToolResult
                     elapsed_ms = (time.monotonic() - t0) * 1000
                     logger.error(
@@ -2740,6 +2909,21 @@ class ToolRegistry:
                         f"{ingress_shown}; content admitted to context"
                     )
 
+        # THE READ IS CACHED ONLY NOW, its checks passed: still a success after
+        # the picture gate, not withheld, and allowed outright by the content
+        # check where one applies (a flagged read the person admitted is not
+        # cached: the next ask reads again and is checked again). A check that
+        # refused it, or that the turn's bound ended (that ends the turn before
+        # this line), leaves nothing cached; so does a write that finished while
+        # the read was under way, since its words may predate the write.
+        if (cache_fill is not None and result.success and not content_withheld
+                and (not scan_ingress
+                     or ingress_verdict.disposition is ScanDisposition.ALLOW)):
+            fill_uid, writes_before, unchecked_copy = cache_fill
+            with self._cache_fill_lock:
+                if self._cache_writes == writes_before:
+                    self._cache.put(tool_name, arguments, fill_uid, unchecked_copy)
+
         # Audit-log the dispatch decision + execution outcome (+ scan verdict).
         self._audit_log_decision(
             call, decision, ingress_tracker,
@@ -2786,8 +2970,8 @@ class ToolRegistry:
             # wrap it with the same markers — the model must see the trust
             # boundary on whichever field it synthesizes from. The is_wrapped
             # guards keep this idempotent if a cached result is re-served (the
-            # ToolCache stores the result before this point, so a cache hit can
-            # re-enter already-wrapped; do not double-wrap).
+            # ToolCache keeps the copy taken before the checks and this wrapping,
+            # so a hit enters unwrapped; whatever enters, do not double-wrap).
             if (result.model_summary is not None
                     and not is_wrapped(result.model_summary)):
                 result.model_summary = wrap_ingress_content(
@@ -2890,9 +3074,11 @@ class ToolRegistry:
             logger.error("write_file not started: %s", exc)
             return not_made(str(exc))
         try:
-            completed = subprocess.run(
-                launch, input=json.dumps(request), capture_output=True,
-                text=True, check=False,
+            from functools import partial
+            from intergen import turn_wait
+            completed = turn_wait.run_process(
+                launch, input=json.dumps(request), label=tool_name,
+                cleanup=partial(tool_process.stop_unit, unit),
                 timeout=(self._PERSON_WRITE_SECONDS
                          + tool_process.CLIENT_GRACE_SECONDS))
         except subprocess.TimeoutExpired:
@@ -3141,6 +3327,7 @@ class ToolRegistry:
             "pkexec", _PKEXEC_RUNNER_PATH, tool_name, request_id,
         ]
 
+        from intergen import turn_wait
         leave_request = False
         try:
             # The unit meets the gate every tool's service meets: a drop-in or
@@ -3168,10 +3355,15 @@ class ToolRegistry:
                     refusal=words,
                 )
             try:
-                completed = subprocess.run(
-                    argv, capture_output=True, text=True, check=False,
+                completed = turn_wait.run_process(
+                    argv, label=tool_name,
                     timeout=_DISPATCH_WAIT_MAX_SECONDS,
                 )
+            except turn_wait.WaitEnded:
+                # The unit can still consume its request and finish. Its
+                # existing request and ledger remain the record of this act.
+                leave_request = True
+                raise
             except subprocess.TimeoutExpired:
                 # LEAVE THE REQUEST. Every other failure here means the runner
                 # never got there, so removing it is this side's half of the

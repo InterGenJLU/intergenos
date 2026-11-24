@@ -1,0 +1,303 @@
+Subject: [PATCH] bound device-supplied names and sizes by their buffers
+
+Not upstream: libmtp master (40861abb) holds the same code at each site.
+
+- ptp_usb_getpacket (src/libusb1-glue.c) read up to the packet size the
+  device states for its IN endpoint into a 1024-byte container on the
+  caller's stack. The read is now bounded by the container, and a
+  buffered surplus or a read longer than the container is refused.
+- ptp_usb_getdata (src/libusb1-glue.c) took a first packet shorter than
+  the 12-byte container header, or one stating a length below it, and
+  handed a wrapped length to its receive handler, whose allocation
+  failure was unchecked. Such a packet is now refused, and the handler
+  tests the length and the allocation, as the copy in src/ptp.c does.
+- discover_filepath_from_id (src/playlist-spl.c) built a track's path
+  right to left in a 1024-byte stack array from the device's file and
+  folder names with no test of the room left. A part that does not fit
+  now gives no path, which its caller already reports and skips.
+- generate_unique_filename (src/libmtp.c) sized its name for a four-digit
+  suffix while the suffix runs to seven digits, and sized a name without
+  a dot from a null pointer. The name now holds the widest suffix, and a
+  name without a dot takes the suffix at its end.
+- create_new_abstract_list (src/libmtp.c) could leave its 256-byte name
+  unterminated before strcat and its readers. A name that fits is copied
+  whole with its terminator; any other is cut to leave room for the
+  suffix and terminated before the suffix is added.
+- ptp_nikon_getwifiprofilelist (src/ptp.c) copied a device-stated length
+  into the 17-byte profile name and the 33-byte ESSID, after length tests
+  that wrap for a length near 2^32. Each copy is now bounded by its array
+  and each test is made without the wrap.
+- ptp_sony_get_vendorpropcodes and ptp_sony_qx_get_vendorpropcodes
+  (src/ptp.c) read each property array against the whole reply from a
+  start inside it; each is now read within the bytes left after its start.
+- ptp_chdk_read_script_msg (src/ptp.c) copied the message size the
+  response states from a data phase whose length it never took. A size
+  larger than the data received is refused, and the allocation is tested.
+---
+ src/libmtp.c       | 20 ++++++++++++-------
+ src/libusb1-glue.c | 31 ++++++++++++++++++++++++++++-
+ src/playlist-spl.c | 22 ++++++++++++++-------
+ src/ptp.c          | 35 ++++++++++++++++++++++++---------
+ 4 files changed, 84 insertions(+), 24 deletions(-)
+
+diff --git a/src/libmtp.c b/src/libmtp.c
+index d8fe1b8..008e45a 100644
+--- a/src/libmtp.c
++++ b/src/libmtp.c
+@@ -5713,22 +5713,26 @@ static int check_filename_exists(PTPParams* params, char const * const filename)
+ static char *generate_unique_filename(PTPParams* params, char const * const filename)
+ {
+   int suffix;
+-  char * extension_position;
++  char const * extension_position;
+ 
+   if (check_filename_exists(params, filename))
+   {
+     extension_position = strrchr(filename,'.');
++    // a name without a dot takes its suffix at the end
++    if (extension_position == NULL)
++      extension_position = filename + strlen(filename);
+ 
+     char basename[extension_position - filename + 1];
+     strncpy(basename, filename, extension_position - filename);
+     basename[extension_position - filename] = '\0';
+ 
+     suffix = 1;
+-    char newname[ strlen(basename) + 6 + strlen(extension_position)];
+-    sprintf(newname, "%s_%d%s", basename, suffix, extension_position);
++    // room for the widest suffix the loop below reaches, "_1000000"
++    char newname[ strlen(basename) + sizeof("_1000000") + strlen(extension_position)];
++    snprintf(newname, sizeof(newname), "%s_%d%s", basename, suffix, extension_position);
+     while ((check_filename_exists(params, newname)) && (suffix < 1000000)) {
+       suffix++;
+-      sprintf(newname, "%s_%d%s", basename, suffix, extension_position);
++      snprintf(newname, sizeof(newname), "%s_%d%s", basename, suffix, extension_position);
+     }
+   return strdup(newname);
+   }
+@@ -7919,16 +7923,18 @@ static int create_new_abstract_list(LIBMTP_mtpdevice_t *device,
+ 
+   // add the new suffix if it isn't there
+   fname[0] = '\0';
+-  if (strlen(name) > strlen(suffix)) {
++  if (strlen(name) > strlen(suffix) && strlen(name) < sizeof(fname)) {
+     char const * const suff = &name[strlen(name)-strlen(suffix)];
+     if (!strcmp(suff, suffix)) {
+       // Home free.
+-      strncpy(fname, name, sizeof(fname));
++      memcpy(fname, name, strlen(name) + 1);
+     }
+   }
+-  // If it didn't end with "<suffix>" then add that here.
++  // If it didn't end with "<suffix>", or is too long to keep whole, cut it
++  // to leave room for the suffix, terminate it and add the suffix here.
+   if (fname[0] == '\0') {
+     strncpy(fname, name, sizeof(fname)-strlen(suffix)-1);
++    fname[sizeof(fname)-strlen(suffix)-1] = '\0';
+     strcat(fname, suffix);
+     fname[sizeof(fname)-1] = '\0';
+   }
+diff --git a/src/libusb1-glue.c b/src/libusb1-glue.c
+index 334385f..59ca7b4 100644
+--- a/src/libusb1-glue.c
++++ b/src/libusb1-glue.c
+@@ -1187,8 +1187,14 @@ memory_putfunc(PTPParams* params, void* private,
+ ) {
+ 	PTPMemHandlerPrivate* priv = (PTPMemHandlerPrivate*)private;
+ 
++	if (sendlen > ULONG_MAX - priv->curoff)
++		return PTP_RC_GeneralError;
+ 	if (priv->curoff + sendlen > priv->size) {
+-		priv->data = realloc (priv->data, priv->curoff+sendlen);
++		unsigned char *grown = realloc (priv->data, priv->curoff+sendlen);
++
++		if (!grown)
++			return PTP_RC_GeneralError;
++		priv->data = grown;
+ 		priv->size = priv->curoff + sendlen;
+ 	}
+ 	memcpy (priv->data + priv->curoff, data, sendlen);
+@@ -1384,9 +1390,20 @@ static uint16_t ptp_usb_getpacket(PTPParams *params,
+ 	PTP_USB *ptp_usb = (PTP_USB *) params->data;
+ 
+ 	packet_size = ptp_usb->inep_maxpacket;
++	/* The packet size is the one the device states for its endpoint:
++	 * never read more than the container holds. */
++	if (packet_size > sizeof(*packet))
++		packet_size = sizeof(*packet);
+ 
+ 	/* read the header and potentially the first data */
+ 	if (params->response_packet_size > 0) {
++		/* A buffered surplus that does not fit the container is refused. */
++		if (params->response_packet_size > sizeof(*packet)) {
++			free(params->response_packet);
++			params->response_packet = NULL;
++			params->response_packet_size = 0;
++			return PTP_ERROR_IO;
++		}
+ 		/* If there is a buffered packet, just use it. */
+ 		memcpy(packet, params->response_packet, params->response_packet_size);
+ 		*rlen = params->response_packet_size;
+@@ -1400,6 +1417,11 @@ static uint16_t ptp_usb_getpacket(PTPParams *params,
+ 	ret = ptp_read_func(packet_size, &memhandler, params->data, rlen, 0);
+ 	ptp_exit_recv_memory_handler (&memhandler, &x, rlen);
+ 	if (x) {
++		if (*rlen > sizeof(*packet)) {
++			free (x);
++			*rlen = 0;
++			return PTP_ERROR_IO;
++		}
+ 		memcpy (packet, x, *rlen);
+ 		free (x);
+ 	}
+@@ -1425,6 +1447,13 @@ ptp_usb_getdata (PTPParams* params, PTPContainer* ptp, PTPDataHandler *handler)
+ 			ret = PTP_ERROR_IO;
+ 			break;
+ 		}
++		/* A container shorter than its header, or one that states a
++		 * length below it, is refused. */
++		if (rlen < PTP_USB_BULK_HDR_LEN ||
++		    dtoh32(usbdata.length) < PTP_USB_BULK_HDR_LEN) {
++			ret = PTP_ERROR_IO;
++			break;
++		}
+ 		if (dtoh16(usbdata.type)!=PTP_USB_CONTAINER_DATA) {
+ 			ret = PTP_ERROR_DATA_EXPECTED;
+ 			break;
+diff --git a/src/playlist-spl.c b/src/playlist-spl.c
+index a3eb80e..aed0d31 100644
+--- a/src/playlist-spl.c
++++ b/src/playlist-spl.c
+@@ -680,9 +680,11 @@ static void discover_filepath_from_id(char** p,
+   if(files == NULL)
+     return;
+ 
+-  // stuff the filename into our string
+-  // FIXME: check for string overflow before it occurs
+-  iw = iw - (strlen(files->filename) +1); // leave room for '\0' at the end
++  // stuff the filename into our string, if it fits
++  size_t n = strlen(files->filename) + 1; // leave room for '\0' at the end
++  if (n > (size_t)(iw - w))
++    return; // no path: the name does not fit
++  iw = iw - n;
+   strcpy(iw,files->filename);
+ 
+   // next follow the directories to the root
+@@ -692,14 +694,20 @@ static void discover_filepath_from_id(char** p,
+   while(id != 0) {
+     find_folder_name(folders, &id, &f);
+     if(f == NULL) return; // fail if the next part of the path couldn't be found
+-    iw = iw - (strlen(f) +1);
+-    // FIXME: check for string overflow before it occurs
++    n = strlen(f) + 1;
++    if (n > (size_t)(iw - w)) {
++      free(f);
++      return; // no path: the folders do not fit
++    }
++    iw = iw - n;
+     strcpy(iw, f);
+-    iw[strlen(f)] = '\\';
++    iw[n - 1] = '\\';
+     free(f);
+   }
+ 
+-  // prepend a slash
++  // prepend a slash, if there is room for it
++  if (iw == w)
++    return;
+   iw--;
+   iw[0] = '\\';
+ 
+diff --git a/src/ptp.c b/src/ptp.c
+index 35f629a..1e18673 100644
+--- a/src/ptp.c
++++ b/src/ptp.c
+@@ -3893,10 +3893,11 @@ ptp_sony_get_vendorpropcodes (PTPParams* params, uint16_t **props, unsigned int
+ 		return PTP_RC_OK;
+ 	}
+ 
+-	psize1 = ptp_unpack_uint16_t_array (params, xdata+2, 0, xsize, &props1);
++	/* each array is read within the bytes left after its start */
++	psize1 = ptp_unpack_uint16_t_array (params, xdata+2, 0, xsize > 2 ? xsize - 2 : 0, &props1);
+ 	ptp_debug (params, "xsize %d, got size %d\n", xsize, psize1*2 + 2 + 4);
+ 	if (psize1*2 + 2 + 4 < xsize) {
+-		psize2 = ptp_unpack_uint16_t_array(params,xdata+2+psize1*2+4, 0, xsize, &props2);
++		psize2 = ptp_unpack_uint16_t_array(params,xdata+2+psize1*2+4, 0, xsize - (psize1*2 + 2 + 4), &props2);
+ 	}
+ 	*props = calloc(psize1+psize2, sizeof(uint16_t));
+ 	if (!*props) {
+@@ -3932,10 +3933,11 @@ ptp_sony_qx_get_vendorpropcodes (PTPParams* params, uint16_t **props, unsigned i
+ 		return PTP_RC_OK;
+ 	}
+ 
+-	psize1 = ptp_unpack_uint16_t_array (params, xdata+2, 0, xsize, &props1);
++	/* each array is read within the bytes left after its start */
++	psize1 = ptp_unpack_uint16_t_array (params, xdata+2, 0, xsize > 2 ? xsize - 2 : 0, &props1);
+ 	ptp_debug (params, "xsize %d, got size %d\n", xsize, psize1*2 + 2 + 4);
+ 	if (psize1*2 + 2 + 4 < xsize) {
+-		psize2 = ptp_unpack_uint16_t_array(params,xdata+2+psize1*2+4, 0, xsize, &props2);
++		psize2 = ptp_unpack_uint16_t_array(params,xdata+2+psize1*2+4, 0, xsize - (psize1*2 + 2 + 4), &props2);
+ 	}
+ 	*props = calloc(psize1+psize2, sizeof(uint16_t));
+ 	if (!*props) {
+@@ -4593,9 +4595,11 @@ ptp_nikon_getwifiprofilelist (PTPParams* params)
+ 
+ 		n = dtoh32a(&data[pos]);
+ 		pos += 4;
+-		if (pos+n+4 >= size)
++		if (n >= size - pos || pos+n+4 >= size)
+ 			goto exit;
+-		strncpy(params->wifi_profiles[profn].profile_name, (char*)&data[pos], n);
++		strncpy(params->wifi_profiles[profn].profile_name, (char*)&data[pos],
++			n < sizeof(params->wifi_profiles[profn].profile_name) ?
++			n : sizeof(params->wifi_profiles[profn].profile_name));
+ 		params->wifi_profiles[profn].profile_name[16] = '\0';
+ 		pos += n;
+ 
+@@ -4621,9 +4625,11 @@ ptp_nikon_getwifiprofilelist (PTPParams* params)
+ 
+ 		n = dtoh32a(&data[pos]);
+ 		pos += 4;
+-		if (pos+n >= size)
++		if (n >= size - pos)
+ 			goto exit;
+-		strncpy(params->wifi_profiles[profn].essid, (char*)&data[pos], n);
++		strncpy(params->wifi_profiles[profn].essid, (char*)&data[pos],
++			n < sizeof(params->wifi_profiles[profn].essid) ?
++			n : sizeof(params->wifi_profiles[profn].essid));
+ 		params->wifi_profiles[profn].essid[32] = '\0';
+ 		pos += n;
+ 		pos += 1;
+@@ -5193,20 +5199,31 @@ ptp_chdk_read_script_msg(PTPParams* params, ptp_chdk_script_msg **msg)
+ {
+ 	PTPContainer	ptp;
+ 	unsigned char	*data = NULL;
++	unsigned int	size = 0;
+ 
+ 	PTP_CNT_INIT(ptp, PTP_OC_CHDK, PTP_CHDK_ReadScriptMsg);
+ 
+ 	*msg = NULL;
+ 
+ 	/* camera will always send data, otherwise getdata will cause problems */
+-	CHECK_PTP_RC(ptp_transaction(params, &ptp, PTP_DP_GETDATA, 0, &data, NULL));
++	CHECK_PTP_RC(ptp_transaction(params, &ptp, PTP_DP_GETDATA, 0, &data, &size));
+ 	if (!data) {
+ 		ptp_error(params,"no data received");
+ 		return PTP_ERROR_BADPARAM;
+ 	}
++	/* the message's stated size is read only from the data received */
++	if (ptp.Param4 > size) {
++		ptp_error(params,"script message of %u bytes in %u bytes of data", ptp.Param4, size);
++		free(data);
++		return PTP_ERROR_BADPARAM;
++	}
+ 
+ 	/* for convenience, always allocate an extra byte and null it*/
+ 	*msg = malloc(sizeof(ptp_chdk_script_msg) + ptp.Param4 + 1);
++	if (!*msg) {
++		free(data);
++		return PTP_RC_GeneralError;
++	}
+ 	(*msg)->type = ptp.Param1;
+ 	(*msg)->subtype = ptp.Param2;
+ 	(*msg)->script_id = ptp.Param3;

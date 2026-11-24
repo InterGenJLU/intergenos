@@ -1,5 +1,5 @@
 name: imagemagick
-version: "7.1.2-13"
+version: "7.1.2-36"
 release: 1
 description: Image processing and conversion suite
 license: ImageMagick
@@ -8,27 +8,69 @@ tier: desktop
 build_style: custom
 install_func: do_install
 source:
-- url: https://www.imagemagick.org/archive/releases/ImageMagick-${version}.tar.xz
-  sha256: 968e022c8c7ee620680bac658628ef0f582be7b8aa71b386a9a9d068ec17dbd2
+- url: https://github.com/ImageMagick/ImageMagick/releases/download/${version}/ImageMagick-${version}.tar.xz
+  sha256: 410cab5ed416329290e77cbd7833a76502671ea25a42d1cfe010f9067b27c2d6
+# Every library the build links is declared here, and build.sh names each delegate
+# on or off, so the build root's contents never decide which decoders ship.
+# libICE, libxcb, libXau, libXdmcp and util-linux (libuuid) are linked through
+# the X libraries' own .la files; expat through fontconfig's.
 dependencies:
   build:
+  - bzip2
+  - expat
+  - fontconfig
   - freetype2
+  - lcms2
+  - libICE
   - libjpeg-turbo
+  - libjxl
   - libpng
+  - libSM
   - libtiff
+  - libtool
   - libwebp
+  - libX11
+  - libXau
+  - libxcb
+  - libXdmcp
+  - libXext
+  - libxml2
+  - libXt
+  - openjpeg2
+  - util-linux-core
+  - xz
+  - zlib
   host: []
   runtime:
+  - bzip2
+  - expat
+  - fontconfig
   - freetype2
+  - lcms2
+  - libICE
   - libjpeg-turbo
+  - libjxl
   - libpng
+  - libSM
   - libtiff
+  - libtool
   - libwebp
+  - libX11
+  - libXau
+  - libxcb
+  - libXdmcp
+  - libXext
+  - libxml2
+  - libXt
+  - openjpeg2
+  - util-linux
+  - xz
+  - zlib
 
 tests:
   enabled: true
   failure_policy: known_failures
-  reason: "chroot environment limits — ImageMagick test suite expects fonts, display, and external test data not available in the build chroot."
+  reason: "the limited security policy refuses SVG, TXT and MSL reads that upstream's suite makes; fonts, display and test data are not in the build chroot"
 
 verify_paths:
   - /usr/bin/magick

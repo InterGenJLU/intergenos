@@ -1,7 +1,7 @@
 name: cups-browsed
 version: "2.1.1"
-release: 1
-content_hash: dd8b1cc155000081
+release: 2
+content_hash: d2f549e2991d91a4
 description: Daemon that creates local print queues for printers it discovers on the network
 license: Apache-2.0
 homepage: https://github.com/OpenPrinting/cups-browsed
@@ -27,6 +27,46 @@ install_func: do_install
 source:
 - url: https://github.com/OpenPrinting/cups-browsed/releases/download/${version}/cups-browsed-${version}.tar.xz
   sha256: d185169a74e6a5731b6bd74cba8d269f34e5c71cb71ef1841f2fa91637ba1d58
+patches:
+  # Upstream 1a8c873b994cacc00576942bc130adb90cd5b0de; https://github.com/OpenPrinting/cups-browsed/commit/1a8c873b994cacc00576942bc130adb90cd5b0de.patch
+  - file: cups-browsed-2.1.1-1a8c873b994c.patch
+    sha256: 281469c917480b30ba3e5fb421f3e4a8cb30f73be8f755c71f8067c7da2514de
+  # Upstream 16b15210ca92893a7fa983295e3738c89ad13eb2; https://github.com/OpenPrinting/cups-browsed/commit/16b15210ca92893a7fa983295e3738c89ad13eb2.patch
+  - file: cups-browsed-2.1.1-16b15210ca92.patch
+    sha256: 5160c95cb6f6d1ec5dd98b4b77bd1bb4e3298f81c7e2ff8969a58b0fd242c95b
+  # Upstream 562ddc14e4a8e5efdc05a86191e7a76a9aa707a4; https://github.com/OpenPrinting/cups-browsed/commit/562ddc14e4a8e5efdc05a86191e7a76a9aa707a4.patch
+  - file: cups-browsed-2.1.1-562ddc14e4a8.patch
+    sha256: 06b2a8b2592a1f099425bf1d04d89c6c62a5166aa9f8a9c1d1f99ac4e8d3acd8
+  # Upstream 0875783d30dc7cb7da81da0bddec9db60217a033; https://github.com/OpenPrinting/cups-browsed/commit/0875783d30dc7cb7da81da0bddec9db60217a033.patch
+  - file: cups-browsed-2.1.1-0875783d30dc.patch
+    sha256: 878808b59b792097b9235478a7bc6a82a9ad2351524e654e30430e8c9d771efc
+  # Upstream 04b26c8b34407b6ba4631d755d56643d71d057ab; https://github.com/OpenPrinting/cups-browsed/commit/04b26c8b34407b6ba4631d755d56643d71d057ab.patch
+  - file: cups-browsed-2.1.1-04b26c8b3440.patch
+    sha256: 83aad78694bce70d15c6e42796ccf6f438c4f9063c028d64f9ec40f3cb1e21de
+  # Upstream 724ac36fd2cd9c11f7c429b63ba1e9e7fed0d326; https://github.com/OpenPrinting/cups-browsed/commit/724ac36fd2cd9c11f7c429b63ba1e9e7fed0d326.patch
+  - file: cups-browsed-2.1.1-724ac36fd2cd.patch
+    sha256: 4d668b1a822dcaa3e0bbe7f5397af0608b86269a2e31b6f3da9d7d043584bb42
+  # Upstream 6813bf5d17eac085de9d1094da7751d51ea0bfb6; https://github.com/OpenPrinting/cups-browsed/commit/6813bf5d17eac085de9d1094da7751d51ea0bfb6.patch
+  - file: cups-browsed-2.1.1-6813bf5d17ea.patch
+    sha256: 443bee34453f37514bba765b8976318c1a575a57d3fb4519a23723de8c1412f4
+  # Upstream 30d822164178fa1ac115093aeeabc6efec0f6ef0; https://github.com/OpenPrinting/cups-browsed/commit/30d822164178fa1ac115093aeeabc6efec0f6ef0.patch
+  - file: cups-browsed-2.1.1-30d822164178.patch
+    sha256: 86a19dfb1e9230631fe26eb8d5d39b5f9c7b7f17d711f347cfa9c7a6730ca78a
+  # Upstream 34da78b713a5d551471568f08f8c185c9f7dcac1; https://github.com/OpenPrinting/cups-browsed/commit/34da78b713a5d551471568f08f8c185c9f7dcac1.patch
+  - file: cups-browsed-2.1.1-34da78b713a5.patch
+    sha256: a7710dbf88025add101f2d6893a7e721a5f7438e39320bf2d0a641e3056dad07
+  # Upstream 65d4732e8632f563a4be6a809cbbeb8607111325; https://github.com/OpenPrinting/cups-browsed/commit/65d4732e8632f563a4be6a809cbbeb8607111325.patch
+  - file: cups-browsed-2.1.1-65d4732e8632.patch
+    sha256: 6995f2e895cedb247cb9440e31fe949a4baf396678929c30f536b3957fcc6316
+  # Upstream 2869a8bd853d1db0b8854ff50f3e24238e416c2f; https://github.com/OpenPrinting/cups-browsed/commit/2869a8bd853d1db0b8854ff50f3e24238e416c2f.patch
+  - file: cups-browsed-2.1.1-2869a8bd853d.patch
+    sha256: c993b123143db0a6a4c26375d670af326e8b4b5efc7d4349dca0fe62701a6c50
+  # The project's own change; no upstream commit holds it: a finishing template or a print-content-optimize, print-rendering-intent or print-scaling value from a discovered printer is kept only when it is a keyword, so it never carries a line break or a double quote into a cluster's constraint lines.
+  - file: cups-browsed-2.1.1-ppd-line-guards.patch
+    sha256: 21050ab9242c01a33cf30cb63b1d7d4a11594723393e338a4efc9b7480cf1b79
+  # The project's own change; no upstream commit holds it: the default page size name is held and copied within IPP_MAX_NAME bytes, a notification whose printer name does not fit the handler's buffer is ignored, three page size copies are bounded by their destination, and an attribute without a name or a value without a string is skipped where the daemon would use it as a string.
+  - file: cups-browsed-2.1.1-name-copy-bounds.patch
+    sha256: d5f3df58a239657dd6209999ddde7ba7f17d81446179bb1ebdd3f969e3fdf9b7
 dependencies:
   build:
   - cups
@@ -50,3 +90,4 @@ verify_paths:
   - /usr/lib/systemd/system/cups-browsed.service
   - /usr/lib/systemd/system/cups-browsed.service.d/20-hardening.conf
   - /etc/cups/cups-browsed.conf
+  - /usr/share/dbus-1/system.d/org.cups.cupsd.Notifier.conf

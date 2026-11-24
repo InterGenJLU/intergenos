@@ -1,5 +1,5 @@
 name: c-ares
-version: "1.34.7"
+version: "1.34.9"
 release: 2  # r2: Update to c-ares 1.34.7 for CVE-2026-33630, CVE-2026-69184 and CVE-2026-69186.
 description: Asynchronous DNS resolver library
 license: MIT
@@ -9,7 +9,7 @@ build_style: cmake
 install_func: do_install
 source:
 - url: https://github.com/c-ares/c-ares/releases/download/v${version}/c-ares-${version}.tar.gz
-  sha256: 556f781dd188ad932dc8263fee0ad3aaba675b4cd8e54d86908681b43ce3e327
+  sha256: 9364b70a12eb59a06830fb488d9357f90100dff0d98b23ea3593a183d43e6f2f
 dependencies:
   build:
   - cmake

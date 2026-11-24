@@ -65,7 +65,10 @@ chmod +x "$WORK/init"
 cp "$BUSYBOX" "$WORK/bin/busybox"
 chmod +x "$WORK/bin/busybox"
 
-APPLETS="sh mount umount switch_root awk blkid sleep modprobe mkdir cp ln echo cat printf grep sed find sha256sum chmod mktemp rmdir"
+# mountpoint, rm and run-init are what its recovery runs: a step skips a mount
+# already there, PID 1 clears the child's notes, and run-init -n checks the root
+# before switch_root.
+APPLETS="sh mount umount switch_root awk blkid sleep modprobe mkdir cp ln echo cat printf grep sed find sha256sum chmod mktemp rmdir mountpoint rm run-init"
 for applet in $APPLETS; do
     ln -sf busybox "$WORK/bin/$applet"
 done

@@ -1,5 +1,5 @@
 name: soupsieve
-version: "2.9.1"
+version: "4.1.1"
 release: 1
 description: CSS selector library for Python (beautifulsoup4's required selector engine)
 license: MIT
@@ -14,8 +14,8 @@ install_func: do_install
 # iso_include: false by delivery.
 iso_include: false
 source:
-- url: https://files.pythonhosted.org/packages/d9/38/e12680bbe6b4f8f3d17adcaf38d26850aa756c85cf4a80e79fc12a018fe8/soupsieve-${version}.tar.gz
-  sha256: c33e6605bbc71dd628b00c632d58ae607c22bade247e52553928f83bbb75b4ba
+- url: https://files.pythonhosted.org/packages/1f/52/ee5646b65d98a252e807ccc37725363942372a4113072e0bce7ed22f8b84/soupsieve-4.1.1.tar.gz
+  sha256: b296bd2d2f65b1a78149f3d7bf6736a147d2c9e2dfbde0e4404639d748a02e03
 dependencies:
   build:
   - hatchling

@@ -145,7 +145,7 @@ class SearchPageEvidenceTests(unittest.TestCase):
         # The network is entirely simulated. TEST-NET represents the public peer;
         # the classifier stand-in admits only that documentation address.
         with mock.patch.dict("os.environ", {}, clear=True), \
-                mock.patch("urllib.request.urlopen", return_value=io.BytesIO(search)) as search_call, \
+                mock.patch("intergen.tools.web_search.http_deadline.open_url", return_value=io.BytesIO(search)) as search_call, \
                 mock.patch("socket.getaddrinfo", return_value=[
                     (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.10", 443))
                 ]) as lookup, \
@@ -483,7 +483,7 @@ class LocalPageBoundaryTests(unittest.TestCase):
                     search = (f'<a class="result__a" href="{url}">Opening hours</a>'
                               f'<a class="result__snippet">{snippet}</a>').encode()
                     with mock.patch.dict("os.environ", {"SERPER_API_KEY": ""}), \
-                            mock.patch("urllib.request.urlopen", return_value=io.BytesIO(search)):
+                            mock.patch("intergen.tools.web_search.http_deadline.open_url", return_value=io.BytesIO(search)):
                         result = router.route("search the web for observatory opening hours")
                     self.assertEqual(prompts, [], "the model was asked")
                     self.assertEqual(result.text,
@@ -618,7 +618,7 @@ class LocalPageBoundaryTests(unittest.TestCase):
                     {"title": "First", "link": url, "snippet": absent},
                     {"title": "Second", "link": url, "snippet": "SECOND SNIPPET"},
                 ]}
-                with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(json.dumps(payload).encode())):
+                with mock.patch("intergen.tools.web_search.http_deadline.open_url", return_value=io.BytesIO(json.dumps(payload).encode())):
                     result = WebSearchTool()._search_serper("observatory hours", 2, "fixture")
                 self.assertTrue(result.success)
                 self.assertEqual(_web_search_snippets(result.content), "SECOND SNIPPET")
@@ -632,7 +632,7 @@ class LocalPageBoundaryTests(unittest.TestCase):
             search = (f'<a class="result__a" href="{url}">Opening hours</a>'
                       '<a class="result__snippet"></a>').encode()
             with mock.patch.dict("os.environ", {"SERPER_API_KEY": ""}), \
-                    mock.patch("urllib.request.urlopen", return_value=io.BytesIO(search)):
+                    mock.patch("intergen.tools.web_search.http_deadline.open_url", return_value=io.BytesIO(search)):
                 result = router.route("search the web for observatory opening hours")
             self.assertIn("no readable text", result.text)
             self.assertEqual(router._llm.synthesis_calls, 0)
@@ -656,7 +656,7 @@ class LocalPageBoundaryTests(unittest.TestCase):
             search = (f'<a class="result__a" href="{url}">Opening hours</a>'
                       f'<a class="result__snippet">{fact}</a>').encode()
             with mock.patch.dict("os.environ", {"SERPER_API_KEY": ""}), \
-                    mock.patch("urllib.request.urlopen", return_value=io.BytesIO(search)):
+                    mock.patch("intergen.tools.web_search.http_deadline.open_url", return_value=io.BytesIO(search)):
                 result = router.route("search the web for observatory opening hours")
             self.assertEqual(asked, [], "the model was asked")
             self.assertEqual(result.text, "The page returned no readable text. From the search "

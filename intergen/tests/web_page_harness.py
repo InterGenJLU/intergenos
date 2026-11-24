@@ -28,17 +28,25 @@ NEEDS_NODE = "node is required to run the shipped page"
 
 def run_page(steps: list, constants: dict | None = None,
              timeout: float = 60.0, token: str | None = "harness-token",
-             script: Path = APP_JS, by_id: bool = False) -> dict:
+             script: Path = APP_JS, by_id: bool = False,
+             fetch: dict | None = None,
+             computed_style: dict | None = None) -> dict:
     """The page's record of a run. A harness failure is raised, never passed:
     a page that could not be driven has shown nothing about its behaviour.
     ``token`` is the token the page finds; None runs it without one.
     ``script`` is the page's script (DASHBOARD_JS for the dashboard, which
-    looks its elements up by id: ``by_id``)."""
+    looks its elements up by id: ``by_id``). ``fetch`` names a JSON body per
+    url for the page's fetch(); without it the page has none.
+    ``computed_style`` names the values getComputedStyle() answers (the
+    dashboard's charts read their colours through it); without it none."""
     with tempfile.TemporaryDirectory(prefix="web-page-") as tmp:
         plan = Path(tmp) / "plan.json"
         plan.write_text(json.dumps({"constants": constants or {},
                                     "steps": steps, "token": token,
-                                    "by_id": by_id}),
+                                    "by_id": by_id,
+                                    **({"fetch": fetch} if fetch is not None else {}),
+                                    **({"computed_style": computed_style}
+                                       if computed_style is not None else {})}),
                         encoding="utf-8")
         run = subprocess.run([NODE, str(HARNESS), str(script), str(plan)],
                              capture_output=True, text=True, timeout=timeout)

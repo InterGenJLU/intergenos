@@ -611,7 +611,8 @@ def _report_service_state_instead_of_starting_one() -> None:
           "question.", file=sys.stderr)
     print(f"  service state: intergen.service (user) is {state}",
           file=sys.stderr)
-    print("  start it with: systemctl --user start intergen", file=sys.stderr)
+    print("  turn it on with: systemctl --user unmask intergen && "
+          "systemctl --user enable --now intergen", file=sys.stderr)
     print('  or ask without the service: intergen ask --direct "..." '
           "(one question, in this process, not managed by the service manager)",
           file=sys.stderr)
@@ -1393,7 +1394,8 @@ def print_status(status: dict) -> None:
         elif status.get("model_file_error"):
             print(f"  Model file: could not be read "
                   f"({status['model_file_error']})")
-        print("  Start it:   systemctl --user start intergen")
+        print("  Turn it on: systemctl --user unmask intergen && "
+              "systemctl --user enable --now intergen")
         print("  Logs:       journalctl --user -u intergen -n 50")
 
     print(f"  Requests:   {status.get('requests_handled', 0)}")

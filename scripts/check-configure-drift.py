@@ -441,22 +441,45 @@ def merge_providers(*maps):
     return result
 
 
-def log_identity(path):
+def log_identity(path, package_names):
+    """Resolve the filename against identities supplied by recipes or archives.
+
+    A native log for a package ending in a tier word has the same spelling
+    as a tier log for a shorter package. Require one matching identity;
+    an ambiguous catalog must not silently attribute the transcript.
+    """
     match = LOG_NAME.fullmatch(Path(path).name)
     if not match:
         raise ValueError('unrecognized package log filename: ' + str(path))
     name, phase, stamp = match.groups()
-    return name, phase or 'python', stamp
+    native_name = name + ('-' + phase if phase else '')
+    candidates = []
+    if native_name in package_names:
+        candidates.append((native_name, 'python', stamp))
+    if phase and name in package_names:
+        candidates.append((name, phase, stamp))
+    if len(candidates) > 1:
+        raise ValueError('ambiguous package log filename: ' + str(path))
+    if not candidates:
+        raise ValueError('package log filename does not match known packages: ' + str(path))
+    return candidates[0]
 
 
 def generate_index(archives, logs, output, jobs, lineage_id, supplemental_logs=None, supplemental_references=None):
     paths = sorted(Path(archives).glob('*.igos.tar.gz'))
     if not paths:
         raise ValueError('no reference archives in ' + str(archives))
+    records = {}
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for row in pool.map(lambda path: archive_snapshot(path, collect_errors=True), paths):
+            name = row['name']
+            if name in records:
+                raise ValueError('multiple reference archives for package: ' + name)
+            records[name] = row
     log_paths = {}
     for path in sorted(Path(logs).glob('*.log')):
         try:
-            name, phase, stamp = log_identity(path)
+            name, phase, stamp = log_identity(path, records)
         except ValueError:
             continue
         log_paths.setdefault(name, {})[phase] = path
@@ -469,26 +492,20 @@ def generate_index(archives, logs, output, jobs, lineage_id, supplemental_logs=N
         if supplemental_logs is None:
             raise ValueError('supplemental reference requires --supplemental-logs: ' + package)
         path = Path(supplemental_logs) / filename
-        name, phase, _ = log_identity(path)
+        name, phase, _ = log_identity(path, {package})
         if name != package or file_hash(path) != digest:
             raise ValueError('supplemental reference identity or hash mismatch: ' + package)
         if phase in log_paths.get(name, {}):
             raise ValueError('supplemental reference cannot replace a lineage log: ' + package)
         log_paths.setdefault(name, {})[phase] = path
         reference_reasons[(name, phase)] = reason
-    records = {}
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
-        for row in pool.map(lambda path: archive_snapshot(path, collect_errors=True), paths):
-            name = row['name']
-            if name in records:
-                raise ValueError('multiple reference archives for package: ' + name)
-            row['logs'] = {}
-            for phase, path in sorted(log_paths.get(name, {}).items()):
-                row['logs'][phase] = transcript_snapshot(path)
-                if (name, phase) in reference_reasons:
-                    row['logs'][phase]['reference_reason'] = reference_reasons[(name, phase)]
-            records[name] = row
-            print(f'INDEX {name}: {len(row["members"])} members, {len(row["needed"])} NEEDED, {len(row["logs"])} logs', flush=True)
+    for name, row in records.items():
+        row['logs'] = {}
+        for phase, path in sorted(log_paths.get(name, {}).items()):
+            row['logs'][phase] = transcript_snapshot(path)
+            if (name, phase) in reference_reasons:
+                row['logs'][phase]['reference_reason'] = reference_reasons[(name, phase)]
+        print(f'INDEX {name}: {len(row["members"])} members, {len(row["needed"])} NEEDED, {len(row["logs"])} logs', flush=True)
     data = json.dumps(dict(schema=2, lineage_id=lineage_id, member_count=len(records), packages=dict(sorted(records.items()))), indent=2, sort_keys=True) + '\n'
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -536,7 +553,7 @@ def record_index(records, path_root, output, lineage_id):
         row = archive_snapshot(archive_path, collect_errors=True)
         if (row['name'], row['version'], row['release']) != (name, recipe.version, str(recipe.release)):
             raise ValueError('recorded archive identity differs from recipe: ' + name)
-        log_name, phase, _ = log_identity(log_path)
+        log_name, phase, _ = log_identity(log_path, {name})
         if log_name != name:
             raise ValueError('recorded log identity differs from package: ' + name)
         row['logs'] = {phase: transcript_snapshot(log_path)}
@@ -575,7 +592,7 @@ def check(args, index):
         try:
             if not args.log:
                 raise ValueError('transcript check requires --log')
-            name, phase, _ = log_identity(args.log)
+            name, phase, _ = log_identity(args.log, {package})
             if name != package:
                 raise ValueError('current log package does not match ' + package)
             if phase not in reference['logs']:

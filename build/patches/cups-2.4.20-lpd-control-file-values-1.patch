@@ -1,0 +1,64 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: lpd_queue wrote the job's user name, title and originating host name into the control file unchanged (the title sanitizing keeps every space character, a line feed among them), so a line break in any of them added a control file line of its own (a mail, unlink or host line), and the host name also added a line to the commands that send the control and data files; every control byte (below 0x20, or 0x7f) in the three is now replaced by an underscore.
+Scope: backend/lpd.c
+
+--- a/backend/lpd.c
++++ b/backend/lpd.c
+@@ -78,6 +78,7 @@
+ #    endif /* __GNUC__ */
+ ;
+ static int	lpd_queue(const char *hostname, http_addrlist_t *addrlist, const char *printer, int print_fd, int snmp_fd, int mode, const char *user, const char *title, int copies, int banner, int format, int order, int reserve, int manual_copies, int timeout, int contimeout, const char *orighost) _CUPS_NONNULL((1,2,3,7,8,17));
++static void	lpd_replace_control(char *s);
+ static ssize_t	lpd_write(int lpd_fd, char *buffer, size_t length);
+ static void	sigterm_handler(int sig);
+ 
+@@ -494,6 +495,14 @@
+   }
+ 
+  /*
++  * Replace every control byte in the user name and the title, so that
++  * neither can end a control file line early or add a line of its own...
++  */
++
++  lpd_replace_control(username);
++  lpd_replace_control(title);
++
++ /*
+   * Queue the job...
+   */
+ 
+@@ -1005,6 +1014,13 @@
+     else
+       httpGetHostname(NULL, localhost, sizeof(localhost));
+ 
++   /*
++    * The host name is written in the control file and in the file names of
++    * the commands that send it; replace every control byte in it...
++    */
++
++    lpd_replace_control(localhost);
++
+     snprintf(control, sizeof(control),
+              "H%.31s\n"		/* RFC 1179, Section 7.2 - host name <= 31 chars */
+ 	     "P%.31s\n"		/* RFC 1179, Section 7.2 - user name <= 31 chars */
+@@ -1271,6 +1287,20 @@
+ }
+ 
+ 
++/*
++ * 'lpd_replace_control()' - Replace every control byte (below 0x20, or 0x7f)
++ *                           in a string with an underscore.
++ */
++
++static void
++lpd_replace_control(char *s)		/* I - String to change in place */
++{
++  for (; *s; s ++)
++    if ((*s & 255) < ' ' || *s == 0x7f)
++      *s = '_';
++}
++
++
+ /*
+  * 'lpd_write()' - Write a buffer of data to an LPD server.
+  */

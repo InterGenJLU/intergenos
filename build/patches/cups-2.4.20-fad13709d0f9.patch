@@ -1,0 +1,34 @@
+Upstream-Commit: fad13709d0f93f4d8876249d97cd66c7b83fcb0b
+Upstream-URL: https://github.com/OpenPrinting/cups/commit/fad13709d0f93f4d8876249d97cd66c7b83fcb0b.patch
+Scope: Upstream hunks unchanged; only the CHANGES.md file diff is omitted.
+
+diff --git a/cups/pwg-media.c b/cups/pwg-media.c
+index bfe2d72951..adb679391b 100644
+--- a/cups/pwg-media.c
++++ b/cups/pwg-media.c
+@@ -1,7 +1,7 @@
+ /*
+  * PWG media name API implementation for CUPS.
+  *
+- * Copyright © 2020-2024 by OpenPrinting.
++ * Copyright © 2020-2026 by OpenPrinting.
+  * Copyright © 2009-2019 by Apple Inc.
+  *
+  * Licensed under Apache License v2.0.  See the file "LICENSE" for more
+@@ -1203,10 +1203,14 @@ pwg_scan_measurement(
+   * Scan integer portion...
+   */
+ 
+-  while (*buf >= '0' && *buf <= '9')
++  while (*buf >= '0' && *buf <= '9' && value < 100000)
+     value = value * 10 + (*buf++) - '0';
+ 
+-  if (*buf == '.')
++  if (*buf >= '0' && *buf <= '9')
++  {
++    return (INT_MAX);
++  }
++  else if (*buf == '.')
+   {
+    /*
+     * Scan fractional portion...

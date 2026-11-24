@@ -1,7 +1,7 @@
 name: cups
-version: "2.4.16"
-release: 9  # r9: correct the drop-in provenance comment; service settings are unchanged.  # r8: preserve default printcap updates by omitting read-only /etc restrictions.  # r7: install service restrictions with writable printer configuration and device access.  # r6: the tests: block records what make check actually does — the programming-interface tests run, and the scheduler test plan refuses to run as root, which is what makes the target exit non-zero. The wording it replaces named a session bus, a display and address-in-use conflicts, none of which appear in the build log. Recipe text only; no change to what the package installs.  # r5: post_install removed. It contained one call, systemctl enable cups.service, which the install-time systemctl preset-all reverted on every install, so the recipe stated a default the shipped system did not have. The scheduler's default now comes only from the preset files, where it is written down: off, because printing is one of the opt-in switches the welcome application offers, and cups.service is socket-activated by cups.socket once the user turns it on. No installed bytes beyond the retired hook change.  # r4: post_install no longer masks the scheduler enable, so a missing cups.service fails the package instead of being absorbed.  # r3: the test suite's policy is declared instead of every failure being masked. Per-finding retrofit, not a sweep.  # hook-contract wave: client.conf + pam.d/cups moved post_install -> do_install (owned payload)
-content_hash: 1307c258b37d6668
+version: "2.4.20"
+release: 10  # r9: correct the drop-in provenance comment; service settings are unchanged.  # r8: preserve default printcap updates by omitting read-only /etc restrictions.  # r7: install service restrictions with writable printer configuration and device access.  # r6: the tests: block records what make check actually does — the programming-interface tests run, and the scheduler test plan refuses to run as root, which is what makes the target exit non-zero. The wording it replaces named a session bus, a display and address-in-use conflicts, none of which appear in the build log. Recipe text only; no change to what the package installs.  # r5: post_install removed. It contained one call, systemctl enable cups.service, which the install-time systemctl preset-all reverted on every install, so the recipe stated a default the shipped system did not have. The scheduler's default now comes only from the preset files, where it is written down: off, because printing is one of the opt-in switches the welcome application offers, and cups.service is socket-activated by cups.socket once the user turns it on. No installed bytes beyond the retired hook change.  # r4: post_install no longer masks the scheduler enable, so a missing cups.service fails the package instead of being absorbed.  # r3: the test suite's policy is declared instead of every failure being masked. Per-finding retrofit, not a sweep.  # hook-contract wave: client.conf + pam.d/cups moved post_install -> do_install (owned payload)
+content_hash: 9956e7c5ac138e62
 description: Common UNIX Printing System
 license: Apache-2.0
 homepage: https://openprinting.github.io/cups/
@@ -10,9 +10,201 @@ build_style: custom
 install_func: do_install
 source:
 - url: https://github.com/OpenPrinting/cups/releases/download/v${version}/cups-${version}-source.tar.gz
-  sha256: 0339587204b4f9428dd0592eb301dec0bf9ea6ea8dce5d9690d56be585aba92d
+  sha256: ab4d9cd7f3e58060091d2b24972223d6401675f11c49b65abf4f6ef31dea22ff
+patches:
+# Upstream 6c61d23f5523055ec4374465e85d1dec9396994f; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-6c61d23f5523.patch
+  sha256: 0a009c441d93180144f46b379ddc2c220468c1a4d314b01784ff51f37e8a0dbe
+# Upstream e195881f4a7179c0caf79a1212894f877b19963c; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-e195881f4a71.patch
+  sha256: 34ca188f3e49630be93fd2a01c1e68ee348d40ba39ac4b06c0e2d83a2f4b2ee2
+# Upstream 586fbabcf6603bce630fdf34cfa9e53eddd89019; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-586fbabcf660.patch
+  sha256: c3623797d65325f3ebbf95838d66c91321ea3a2c5f0b9d07b0dde0e0bbdc0eaf
+# Upstream 1ce8bb41d3d39241d7d37f3f8482cb582de8110b; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-resolution-length-1.patch
+  sha256: 235e0d4be525711580a51fd5597b026042db0692d1a99a39ac4162090e173f11
+# Upstream d98a2face6390f88173ceec13e60603effe19530; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-supply-level-range-1.patch
+  sha256: c0f85da6247fe9f4ace480f2ba618521442921581027fd66230918cb4fad51d1
+# Upstream 4f79650387c5e1fed0573b7b1c549815c82df726; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-4f79650387c5.patch
+  sha256: 8b5d72000dde3be4be2bad1f2837b33e42a89903f75bcf7f32d57c3163bc8c57
+# Upstream bfdee59c7301a1722fbebf9a4fc87a9816f02324; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-bfdee59c7301.patch
+  sha256: 411be34c5f065cae58c192cbc9008053760af80b18166534539cd8ba2be8c03c
+# Upstream 66dcc00b520f589324e27489958410c6aeb4cdeb; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-66dcc00b520f.patch
+  sha256: a13a41dfebad85cbffa28eed73c61accc69ace9dd3980167ca1b9d01be846ec5
+# Upstream b52b85906fd889ad3859b0dfcacc9235f5681b44; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-b52b85906fd8.patch
+  sha256: 9696b6e9a96e15ec9fd4628e0e4b2edb93dbc56cbe0a0beda8e2ffe34232ac31
+# Upstream 441cda8da54f3da81850865014fb388fc8a622b8; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-441cda8da54f.patch
+  sha256: ea1520ad0bd5962cbe5a28944d213f0008bc2ec23929bb334328580d32adefb7
+# Upstream 0beeb4e78730ab11e975d19eaf6bb53679ec6086; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-0beeb4e78730.patch
+  sha256: c6deee495c059a14c1fcf2d662f4ac40ce67563e51c835a939e6d17eec2526e3
+# Upstream e938dc9efb1deb6a37feeae6c1d1067a66552c5b; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-e938dc9efb1d.patch
+  sha256: 6379d316f65bf93b855fa2d38ef38ccc00b90736c422a75ed0fa4436a555d237
+# Upstream 8b589dc91495244a2dd38654cc8b6ee71ab37ed5; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-8b589dc91495.patch
+  sha256: 920eee1996d7ad0b72d66b8fbf2559e3dbcfe066007f4f2fa82cb2e2d46d6236
+# Upstream 7683948211d2ae36a1bc5bd1eab091ca389801ea; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-7683948211d2.patch
+  sha256: 3c8d3a494a869c37a6e3bce7c4653a850fd0b748d08c7fe961897c20d56bee4f
+# Upstream 25d68309b1af89c4b003f27f56ab0f8e7a189ea3; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-25d68309b1af.patch
+  sha256: 0ade84c5b19b79ee7669cadc4b1ba1f434353719115b226a351c95e9ba6cfdfc
+# Upstream bee0dfec50c8bde319b884d9567f6b5e2f0457f8; carried whole (the commit changes no CHANGES.md).
+- file: cups-2.4.20-bee0dfec50c8.patch
+  sha256: 79cfb33a9c8e9050f9a3d63c123e40204f1d5687467442b8b534bdc556457592
+# Upstream 622876a18b97786937bd7d39b3fead5829afaebb; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-622876a18b97.patch
+  sha256: b0fd6c318d42ffcfdf7a603e1b0ace748425b6df1ddd6b6543e0670572ae48b3
+# Upstream 5b386d3434c993d085ce528efca918be0ebf7f51; carried whole (the commit changes no CHANGES.md).
+- file: cups-2.4.20-5b386d3434c9.patch
+  sha256: 5b01d9fcb27484d22161bef49d3acd261335d2bdcf0dc7471af4b6f63e69b0e6
+# Upstream 67dcee9f60a2a1410993510ab00c7203af5c5804; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-67dcee9f60a2.patch
+  sha256: 00b8053deb89cdfb465c1a07a2b6fcc82130e5085f4b6331dc6a221073528e86
+# Upstream e11ff1a9e8c6ec71edbaac5d5e5590d11aff64ef; carried whole (the commit changes no CHANGES.md).
+- file: cups-2.4.20-e11ff1a9e8c6.patch
+  sha256: 2ae5aa1d72eefe85a7994cdec5794b916e0bf66822ef9670e9ab4b18ae067269
+# Upstream fad13709d0f93f4d8876249d97cd66c7b83fcb0b; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-fad13709d0f9.patch
+  sha256: 33b883fe7bd1ccb9c09136f62e0cb2dfc4c322d79627c34e2d8093f1d9a6af70
+# Upstream 6327a1572fcd62ab66aaaae8fa1c69fc022d459b; carried whole (the commit changes no CHANGES.md).
+- file: cups-2.4.20-6327a1572fcd.patch
+  sha256: b29019eb49c4214067fbf61278b339acba27d02b14807bcdca63762cfe14d09d
+# Upstream 44d682f88a8718dae001261d81f040e584c20ca4; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-44d682f88a87.patch
+  sha256: 52fd9273405df2eddcafe44fcea33b35e4ea43b35debba1fc8fff1b2e4d433f5
+# Upstream 49e445aa299a29c4d59cf2f4b4497846fb625543; carried whole (the commit changes no CHANGES.md).
+- file: cups-2.4.20-49e445aa299a.patch
+  sha256: 2fd6383849d84c81271eef458ff33524500ac6d9a68c0882208693233be451ab
+# Upstream 0132c7c551725c4eeb586460a429d1b6bb685877; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-0132c7c55172.patch
+  sha256: 1fd66981a6c91c832195d86fdf80f6952a0f493f16b444e9bfff5166f44d70e3
+# Upstream 9325ee7133cb8608bc8d983889321683011219b2; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-9325ee7133cb.patch
+  sha256: 59e061e35821025220623d9bb826e26d230c5bfa935ba6f3f8a6c6c81b7c45d7
+# Upstream b268a155d0ce1c1d88b76c758c874cbf1bea1a13; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-b268a155d0ce.patch
+  sha256: 18eb4c025c9d4f11cda09e3c8cfb23d6a47eba4202d7a67f151cffa4f8558be7
+# Upstream a7a0f4fd4497180aed601836a3159f9f79e4375f; carried whole (the commit changes no CHANGES.md).
+- file: cups-2.4.20-a7a0f4fd4497.patch
+  sha256: eb84a16eb1d63d1ba7af13a4369ad26200effdf4586aff3de3949617fcf0cfeb
+# Upstream 950643d9c2934dde51a76dd4371c06b2bc4ee5c4; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-950643d9c293.patch
+  sha256: ca74c38383aa56226b4d105fa8220dd9d0b88caaae96edce02ca7cac89a2d5b9
+# Upstream 3c761dc01e87453a52b0cf0f0880b61b4196bb73; carried whole (the commit changes no CHANGES.md).
+- file: cups-2.4.20-3c761dc01e87.patch
+  sha256: b919d6e9dbe63c8567e2fe05c1b4e972a4c4cd3d1879f5845d9d4631b1fc5a87
+# Upstream 23d0fd1fe6f6ba6fa055f605d0cd170a287f760c; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-23d0fd1fe6f6.patch
+  sha256: 9b5826d7ad2220648c02f7ef214dddf0a69495de59d1e66bfc52926b919dddeb
+# Upstream 4a565e103c10725598501e064bc60e6e661ea7f0; product hunks unchanged; only CHANGES.md omitted.
+- file: cups-2.4.20-4a565e103c10.patch
+  sha256: c103d06fcbffb60c027d5530192a31ff85e6be79ec56929d0f37c880fb972c0e
+# Project patch, not an upstream commit: ppd keyword control characters.
+- file: cups-2.4.20-ppd-keyword-control-characters-1.patch
+  sha256: ec5126c4978fc91a8e3caef99e8cb8b7539a479fe35488466f7ac78cb0d83d65
+# Project patch, not an upstream commit: attribute string line breaks.
+- file: cups-2.4.20-attribute-string-line-breaks-1.patch
+  sha256: b5be1cba9abf84586d308e371ce589058f618eafaec4a3fd53b291839709619c
+# Project patch, not an upstream commit: subscription language check.
+- file: cups-2.4.20-subscription-language-check-1.patch
+  sha256: cdd2e629c2a12244587a5a98634ecc20f4488aa7bb15806342f2be6df1d2660b
+# Project patch, not an upstream commit: job printer state read only.
+- file: cups-2.4.20-job-printer-state-read-only-1.patch
+  sha256: 4386070e0787ebe54b55dde73943c5f08f6b51750cc9813d44d8493996703092
+# Project patch, not an upstream commit: job language lookup check.
+- file: cups-2.4.20-job-language-lookup-check-1.patch
+  sha256: c0a47199160e266f20468891e8053ab159038b2169982590a1b3ff18c3e5eff8
+# Project patch, not an upstream commit: prefilter document format.
+- file: cups-2.4.20-prefilter-document-format-1.patch
+  sha256: 11031a279aa14598700d866573124234ad08213eff0f015d4ea66afd160cd2d6
+# Project patch, not an upstream commit: ppd uri double quote.
+- file: cups-2.4.20-ppd-uri-double-quote-1.patch
+  sha256: 8c57f6decd9cfa72c2ebc4f6356f594547946482c523437b5c63e12161050411
+# Project patch, not an upstream commit: status message control bytes.
+- file: cups-2.4.20-status-message-control-bytes-1.patch
+  sha256: 832a4008e2a5ca2b157e7305d0687c83a5327ceb9921d18c16a687243e1befec
+# Project patch, not an upstream commit: uri decode control bytes.
+- file: cups-2.4.20-uri-decode-control-bytes-1.patch
+  sha256: 7a5e065711e460924a0b6c56d061b50c3863ea54cb047ae94f11678e842b3af4
+# Project patch, not an upstream commit: validate job document format.
+- file: cups-2.4.20-validate-job-document-format-1.patch
+  sha256: b3ea9a6ffd4b663b5b22ba0b87c91a333693b25633e6092aea3f914906a79cc6
+# Project patch, not an upstream commit: commandtops answer first line.
+- file: cups-2.4.20-commandtops-answer-first-line-1.patch
+  sha256: 2c8de22a41fef3ce80f5ec06289e8ce89691c61ac9d28740b7de722b4b6a3cc5
+# Project patch, not an upstream commit: lpd control file debug lines.
+- file: cups-2.4.20-lpd-control-file-debug-lines-1.patch
+  sha256: 2d18a9b1918cb0ad09799ee66ab9b743cfa467f9121556c8d7e786d547066050
+# Project patch, not an upstream commit: usb device id debug.
+- file: cups-2.4.20-usb-device-id-debug-1.patch
+  sha256: 417068f93fa09bfda288934a25860114b8a7c84b896093d5cd416f6c09da7913
+# Project patch, not an upstream commit: snmp string writers.
+- file: cups-2.4.20-snmp-string-writers-1.patch
+  sha256: 100512ef51763ebf664c2667dbe2e0fe922104dbdbb4ff5195a8f69840057ff6
+# Project patch, not an upstream commit: credential name control bytes.
+- file: cups-2.4.20-credential-name-control-bytes-1.patch
+  sha256: af8a677710a93551c243c2498ad59cc1ee96b69c30409a6ac1b8dad1596fc911
+# Project patch, not an upstream commit: ppd job attribute lists.
+- file: cups-2.4.20-ppd-job-attribute-lists-1.patch
+  sha256: d575a38fe6bfe9e6cc52bebbfe93c1e72d529aa19fb4d2765fee757d249bd08b
+# Project patch, not an upstream commit: lpd control file values.
+- file: cups-2.4.20-lpd-control-file-values-1.patch
+  sha256: 146631f40f07cefc122e036d41bcba9dfc491ac3e503972ea569fd2ff1e0b720
+# Project patch, not an upstream commit: ipp language control bytes.
+- file: cups-2.4.20-ipp-language-control-bytes-1.patch
+  sha256: a34459459350d1661d13fbeed01f4baf3d7a84e2591b76b65cb1c23b4aa1f260
+# Project patch, not an upstream commit: filter outside directory.
+- file: cups-2.4.20-filter-outside-directory-1.patch
+  sha256: 97fba567d7d9b3e995d4813d185ebb2b20a92ebb665356681604496def4d044c
+# Project patch, not an upstream commit: job option octets hex.
+- file: cups-2.4.20-job-option-octets-hex-1.patch
+  sha256: 5067b2d187a8ecb2bef60eb1220102dcc432c79a8353d3c8fdef67f0060c7531
+# Project patch, not an upstream commit: ipp file octets hex.
+- file: cups-2.4.20-ipp-file-octets-hex-1.patch
+  sha256: 161696c67339922dd7244af37f51d7503af5a598d151d57dfac3f26602b2b9c3
+# Project patch, not an upstream commit: uri component past buffer.
+- file: cups-2.4.20-uri-component-past-buffer-1.patch
+  sha256: d4f772f57c678157dd437330f5d3b782a2b6dafb65f1cc009a7745abe9579cc0
+# Project patch, not an upstream commit: subscription recipient conf.
+- file: cups-2.4.20-subscription-recipient-conf-1.patch
+  sha256: e68289bb636a735aca051ee5c3c6fb4f1abd879058980742f9a5ea1efa545486
+# Project patch, not an upstream commit: devices status message control bytes.
+- file: cups-2.4.20-devices-status-message-control-bytes-1.patch
+  sha256: 4d4401dc5257f35030fad31efdd16db7d4c08c661c7636c5c1d99a1b82baed5b
+# Project patch, not an upstream commit: validate job default format.
+- file: cups-2.4.20-validate-job-default-format-1.patch
+  sha256: 94da2ae14a1a1688b8d1278fbb25c800a2d20fc146e6a40aa78441c70e5545cb
+# Project patch, not an upstream commit: driverd stderr control bytes.
+- file: cups-2.4.20-driverd-stderr-control-bytes-1.patch
+  sha256: 649ca57f87186928ac954150c2982fc661c616f18ade6616a79362fdaaea45fe
+# Project patch, not an upstream commit: event text control bytes.
+- file: cups-2.4.20-event-text-control-bytes-1.patch
+  sha256: fd2bdcc842c1e6fd671ff6a82603e0bbcc77dbd0eeec0aa75f517acbecc42e45
+# Project patch, not an upstream commit: cgi log control bytes.
+- file: cups-2.4.20-cgi-log-control-bytes-1.patch
+  sha256: 97e812396403be2b7dc3f3233d500122c0a2785d21d0f26e3f849c08585a8ac5
+# Project patch, not an upstream commit: refused job name delete.
+- file: cups-2.4.20-refused-job-name-delete-1.patch
+  sha256: 3b4e10b81ced766ecf7bb5d678399334d56efc3e71bd180eb3c57c4662566909
+# Project patch, not an upstream commit: snmp supply name control bytes.
+- file: cups-2.4.20-snmp-supply-name-control-bytes-1.patch
+  sha256: 082cdee4f24b2609b552e02f7faf4d49d189690779b3c5ab3d0794f1d54e7308
 dependencies:
   build:
+  - openssl
+  - acl
+  - apparmor
+  - systemd
+  - zlib
   - dbus
   - gnutls
   - libusb
@@ -21,6 +213,11 @@ dependencies:
   - xdg-utils
   host: []
   runtime:
+  - openssl
+  - acl
+  - apparmor
+  - systemd
+  - zlib
   - dbus
   - gnutls
   - libusb
@@ -29,7 +226,7 @@ dependencies:
 tests:
   enabled: true
   failure_policy: known_failures
-  reason: "make check has two halves and only one of them can run here. The unit tests do run: `make -k check` builds and executes the array, internationalization, PWG, option, file, language, IPP, raster, HTTP and PPD API tests plus the CGI, help-index, PPD-compiler, PPD-importer and MIME tests, and their output is in the package log. One of them, the CGI API init test, reports FAIL because it runs without a CGI request environment. The second half is the scheduler test plan, which cannot run: the top-level check target ends by calling test/run-stp-tests.sh (Makefile:246-248 in the pinned cups 2.4.16 tarball), and that script refuses to run as root at its lines 19-22 with 'Please run this as a normal user. Not supported when run as root.' and exits 1. The chroot builds as root, so make check always ends non-zero on that step and the whole target is waived. Running that half would mean dropping to an unprivileged account that also owns the build tree the script writes into, which the build does not currently arrange. The earlier wording here attributed the non-zero exit to a session bus, a display and 'address in use' conflicts; the measured cause is the root refusal above, so that explanation is replaced by what the log actually shows. Named consequence of this policy: because the waiver covers the whole target, a NEW unit-test failure would also be absorbed rather than halting."
+  reason: "make check has two halves and only one of them can run here. The unit tests do run: `make -k check` builds and executes the array, internationalization, PWG, option, file, language, IPP, raster, HTTP and PPD API tests plus the CGI, help-index, PPD-compiler, PPD-importer and MIME tests, and their output is in the package log. One of them, the CGI API init test, reports FAIL because it runs without a CGI request environment. The second half is the scheduler test plan, which cannot run: the top-level check target ends by calling test/run-stp-tests.sh (Makefile:246-248 in the pinned cups 2.4.20 tarball), and that script refuses to run as root at its lines 19-22 with 'Please run this as a normal user. Not supported when run as root.' and exits 1. The chroot builds as root, so make check always ends non-zero on that step and the whole target is waived. Running that half would mean dropping to an unprivileged account that also owns the build tree the script writes into, which the build does not currently arrange. The earlier wording here attributed the non-zero exit to a session bus, a display and 'address in use' conflicts; the measured cause is the root refusal above, so that explanation is replaced by what the log actually shows. Named consequence of this policy: because the waiver covers the whole target, a NEW unit-test failure would also be absorbed rather than halting."
 
 verify_paths:
   - /usr/lib/systemd/system/cups.service.d/20-hardening.conf

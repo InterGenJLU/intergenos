@@ -1,0 +1,30 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: cupsdContinueJob used the job's attributes-natural-language attribute without checking that the lookup found one, so a job without it (a control file that lacks it) dereferenced a null pointer; such a job now runs in the POSIX locale and its log says so.
+Scope: scheduler/job.c
+
+--- a/scheduler/job.c
++++ b/scheduler/job.c
+@@ -948,16 +948,19 @@
+   * Create environment variable strings for the filters...
+   */
+ 
+-  attr = ippFindAttribute(job->attrs, "attributes-natural-language",
+-                          IPP_TAG_LANGUAGE);
++  if ((attr = ippFindAttribute(job->attrs, "attributes-natural-language",
++                               IPP_TAG_LANGUAGE)) == NULL)
++    cupsdLogJob(job, CUPSD_LOG_WARN,
++                "No attributes-natural-language attribute; using the POSIX "
++                "locale.");
+ 
+ #ifdef __APPLE__
+   strlcpy(apple_language, "APPLE_LANGUAGE=", sizeof(apple_language));
+-  _cupsAppleLanguage(attr->values[0].string.text,
++  _cupsAppleLanguage(attr ? attr->values[0].string.text : "C",
+ 		     apple_language + 15, sizeof(apple_language) - 15);
+ #endif /* __APPLE__ */
+ 
+-  switch (strlen(attr->values[0].string.text))
++  switch (attr ? strlen(attr->values[0].string.text) : 0)
+   {
+     default :
+        /*

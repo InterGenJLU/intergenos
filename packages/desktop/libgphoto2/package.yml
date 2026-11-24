@@ -1,5 +1,5 @@
 name: libgphoto2
-version: "2.5.33"
+version: "2.5.34"
 release: 1
 description: Digital camera access library
 license: LGPL-2.1-or-later
@@ -9,7 +9,18 @@ build_style: autotools
 install_func: do_install
 source:
 - url: https://github.com/gphoto/libgphoto2/releases/download/v${version}/libgphoto2-${version}.tar.gz
-  sha256: fc994b550dfba6575ce0495c7246b36fff0d24e1bb2a0feb835f4da77b2ffc6b
+  sha256: 37b476bf1af073219394210d34904d987b6cb8bfb64d5cc5b6e87c7d453d421a
+patches:
+- file: libgphoto2-2.5.33-upstream-6a3393dd.patch
+  sha256: 3f8dac0fed557f2b1072f6e66374482c6b164a73ffaddc2551ba00abe9e33d1b
+- file: libgphoto2-2.5.33-upstream-30bf7ace.patch
+  sha256: 57bae14df4c36b8b2669cbad54aeaf502578c0ae6f749b2adad99e209802695f
+- file: libgphoto2-2.5.34-upstream-c4cd525d.patch
+  sha256: 00161b5f22a80326b4807ebc2a0bf5e473d0b0c4661c186611a05651a8f186e9
+- file: libgphoto2-2.5.34-upstream-5672d510.patch
+  sha256: 56da672e6794f64f4811fe665bde50ed6f3769f34f8e1875ea6c5c38323d2b54
+- file: libgphoto2-2.5.34-device-bounds-1.patch
+  sha256: 92b3aa7ebf439874fadf92eba26eb43106ede9a3c95372bb08088020c36c3a49
 dependencies:
   build: []
   host: []
@@ -20,6 +31,9 @@ dependencies:
 configure_flags:
 - --prefix=/usr
 - --disable-static
+- --without-jpeg
 
 verify_paths:
   - /usr/lib/libgphoto2.so
+  - /usr/lib/libgphoto2/print-camera-list
+  - /usr/share/libgphoto2/udev/60-libgphoto2-ptp.rules

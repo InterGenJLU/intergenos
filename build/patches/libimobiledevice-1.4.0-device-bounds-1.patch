@@ -1,0 +1,1037 @@
+Subject: [PATCH] bound a property list message before its allocation, an AFC answer's lengths, handle and position, trace, reverse proxy and web inspector messages' lengths, a backup's file reads, a backup session's paths, afcclient's and a crash report's listed names, a provisioning profile's UUID, an older backup's file names, and a one-byte backup error message
+
+- internal_plist_receive_timeout (src/property_list_service.c) read the
+  message length the device sends before each property list and
+  allocated that many bytes with no bound, so the device decided an
+  allocation of up to 4 GiB in every process that reads a service's
+  messages. A length above 64 MiB is now refused before the allocation,
+  with the error the failed allocation returned. The bound leaves room
+  above an uncompressed screenshot of a 2752x2064 display (about 23 MB),
+  which screenshotr can send inside one message.
+- afc_receive_data (src/afc.c) allocated an answer's whole length less
+  its 40-byte header and received into it the part the header says comes
+  first, with no test that the part fits the whole: a device stating a
+  whole of 41 bytes and a first part of 104 wrote 64 bytes past a 1-byte
+  block, a whole below 40 wrapped the size, and the allocation was never
+  tested. A header whose whole is below 40 bytes or above 64 MiB and 40,
+  or whose first part is longer than the whole, is now refused before
+  anything is allocated or read, and a failed allocation is an error.
+  An answer that stopped before the whole its header states was returned
+  as if whole, and a header without the AFC magic was used, each with
+  only a debug message, which a build without debug output leaves out;
+  both are now errors. afc_file_open and afc_file_tell copied an 8-byte
+  handle or position from an answer of any length above 0; an answer
+  shorter than 8 bytes is now an error.
+- afc_client_copy_and_remove_crash_reports (tools/idevicecrashreport.c)
+  joined each name the device lists onto the directory the person named
+  and created, linked or removed what that path names, refusing only the
+  names . and ..: a listed name holding a slash, or one that leaves ..
+  once its ".synced" suffix is cut, reached outside that directory, and
+  each name and directory was copied into a 512-byte array with no
+  length test. A name that is empty, holds a slash, or leaves an empty
+  name, . or .. for the host is now skipped with a message, by the name
+  check of tools/device_path.h; both paths are built with snprintf
+  against their arrays and a name that does not fit is skipped; a
+  directory too long for the arrays is an error.
+- ostrace_receive_plist, ostrace_worker and ostrace_create_archive
+  (src/ostrace.c) read a 4-byte length the device sends and received
+  into an untested allocation of that size, up to 4 GiB; the first
+  returned without freeing it on a receive error, and the worker and
+  the archive freed no buffer at all, their callbacks taking the data
+  as const, and the archive's reply was never freed. A length above
+  64 MiB and a failed allocation are now
+  errors, every buffer is freed, and a receive that fails inside an
+  archive chunk is an error where the archive was reported complete.
+  One receive returns what one read of the connection delivers, which
+  can be part of a message, and each length and message was read with
+  one: a reply received in parts was parsed from its first part, an
+  archive chunk was passed on in parts with the rest read as the next
+  header, and an activity message received in parts ended the stream.
+  Each length and message is now received whole.
+- reverse_proxy_receive_plist_with_timeout (src/reverse_proxy.c) read a
+  4-byte length the device sends and allocated that many bytes before
+  receiving into them, up to 4 GiB; a length above 64 MiB is now
+  refused before the allocation.
+- webinspector_receive_with_timeout (src/webinspector.c) grew one packet
+  by every partial message the device sends, with no bound on the total,
+  and never tested the allocation: a failed realloc lost the packet and
+  the copy wrote through NULL. A total above 64 MiB is now refused before
+  it is allocated, a failed allocation is an error, and the message is
+  freed on every error path.
+- lockdownd_cu_pairing_create (src/lockdown-cu.c) signed the first 100
+  bytes of a buffer as long as the pairing UUID and 64, which holds
+  only for a 36-character UUID; it now signs the whole buffer.
+- mobilebackup_afc_get_file_contents (tools/idevicebackup2.c) allocated
+  the file size the device states and asked for 65536 bytes per read
+  whatever was left, so a longer answer wrote past the allocation, which
+  was never tested. Each read now asks for no more than is left, and a
+  failed allocation returns with the file closed.
+- mb2_handle_send_file, mb2_handle_receive_files,
+  mb2_handle_list_directory, mb2_handle_make_directory and the move,
+  remove and copy handlers (tools/idevicebackup2.c) joined each path
+  the device sends in a backup session onto the backup directory and
+  sent, wrote, listed, made, moved, removed or copied what it named,
+  refusing no absolute path and no .. part: a DownloadFiles of ../
+  sent a file of the person's to the device, and an UploadFiles of ../
+  made a file outside the directory. A path that is empty or absolute,
+  or that holds an empty, . or .. part, is now refused before every
+  join by a check in a new header, tools/device_path.h, and the device
+  is answered with an error. The device identifier, which the tool
+  joins as the backup's own directory, is refused unless it is a
+  plain name.
+- get_file (tools/afcclient.c) joined each name a device lists for
+  get -r onto the destination, refusing only . and ..: a listed name
+  holding a slash, such as ../name, wrote outside the destination. Its
+  test for a destination of / read the source path, so get -r / with
+  a directory named wrote each listed entry under the host's /. A
+  listed name that is empty or holds a slash is now skipped with a
+  message, by the name check of tools/device_path.h, and the test
+  reads the destination.
+- the profile copy of ideviceprovision (tools/ideviceprovision.c)
+  wrote each profile into the directory named, under the UUID the
+  device states, with sprintf into a 512-byte array: a UUID of ../name
+  wrote outside the directory, and a long one wrote past the array. A
+  UUID that cannot name a file inside the directory is now skipped
+  with a message, by the name check of tools/device_path.h, and the
+  name is built with snprintf, a name too long for the array skipped.
+- idevicebackup (tools/idevicebackup.c), for the older backup
+  protocol, joined each file name the device states onto the backup
+  directory: a DLFileDest of ../name wrote the file's data and its
+  information outside the directory, the manifest sent under ../name
+  replaced a file of the person's, a name in BackupFilesToDeleteKey
+  removed the person's files, and a restore sent the device a file
+  outside the directory that an entry of the manifest named, when the
+  entry's hash matched it. A name that is empty, . or .., or holds a
+  slash, by the name check of tools/device_path.h, now ends the
+  backup, removes nothing, or fails the restore's check of the
+  backup before the restore is requested.
+- mb2_handle_receive_files (tools/idevicebackup2.c) asked for the text
+  of a device error message of the code byte alone with a receive of 0
+  bytes, which fails before it sets the count, so the count kept the
+  code byte's 1 and the terminator was stored past the 1-byte message.
+  The count is now 0 before the receive, which runs only when the
+  message holds text.
+---
+ src/afc.c                   |  33 +++++-
+ src/lockdown-cu.c           |   2 +-
+ src/ostrace.c               |  82 +++++++++++---
+ src/property_list_service.c |  12 ++
+ src/reverse_proxy.c         |  10 ++
+ src/webinspector.c          |  25 ++++-
+ tools/afcclient.c           |  10 +-
+ tools/device_path.h     |  59 ++++++++++
+ tools/idevicebackup.c       |  36 ++++++
+ tools/idevicebackup2.c      | 111 +++++++++++++++++--
+ tools/idevicecrashreport.c  |  43 ++++++-
+ tools/ideviceprovision.c    |  21 +++-
+ 12 files changed, 406 insertions(+), 38 deletions(-)
+
+diff --git a/src/afc.c b/src/afc.c
+index c7eed5c..6a79b18 100644
+--- a/src/afc.c
++++ b/src/afc.c
+@@ -34,6 +34,11 @@
+ 
+ #include "idevice.h"
+ #include "afc.h"
++
++/* The largest AFC packet accepted from a device, its 40-byte header
++ * included: the bound this patch sets on a property list message,
++ * 64 MiB, and the header. */
++#define AFC_MAX_PACKET_LENGTH ((uint64_t)64 * 1024 * 1024 + sizeof(AFCPacket))
+ #include "common/debug.h"
+ #include "endianness.h"
+ 
+@@ -242,6 +247,7 @@ static afc_error_t afc_receive_data(afc_client_t client, char **bytes, uint32_t
+ 	/* check if it's a valid AFC header */
+ 	if (strncmp(header.magic, AFC_MAGIC, AFC_MAGIC_LEN) != 0) {
+ 		debug_info("Invalid AFC packet received (magic != " AFC_MAGIC ")!");
++		return AFC_E_UNKNOWN_PACKET_TYPE;
+ 	}
+ 
+ 	/* check if it has the correct packet number */
+@@ -256,6 +262,15 @@ static afc_error_t afc_receive_data(afc_client_t client, char **bytes, uint32_t
+ 		debug_info("Invalid AFCPacket header received!");
+ 		return AFC_E_OP_HEADER_INVALID;
+ 	}
++	/* Both lengths are the device's: the whole must hold the header and stay
++	 * within AFC_MAX_PACKET_LENGTH, and the part received first must fit in
++	 * the whole, before anything is allocated or read. */
++	if (header.entire_length < sizeof(AFCPacket) || header.entire_length > AFC_MAX_PACKET_LENGTH
++		|| header.this_length > header.entire_length) {
++		debug_info("Invalid AFCPacket lengths received (entire %llu, this %llu)!",
++			(unsigned long long)header.entire_length, (unsigned long long)header.this_length);
++		return AFC_E_OP_HEADER_INVALID;
++	}
+ 	if ((header.this_length == header.entire_length)
+ 		&& header.entire_length == sizeof(AFCPacket)) {
+ 		debug_info("Empty AFCPacket received!");
+@@ -271,6 +286,10 @@ static afc_error_t afc_receive_data(afc_client_t client, char **bytes, uint32_t
+ 	this_len = (uint32_t)header.this_length - sizeof(AFCPacket);
+ 
+ 	buf = (char*)malloc(entire_len);
++	if (!buf) {
++		debug_info("Could not allocate %u bytes", entire_len);
++		return AFC_E_NO_MEM;
++	}
+ 	if (this_len > 0) {
+ 		recv_len = 0;
+ 		service_receive(client->parent, buf, this_len, &recv_len);
+@@ -299,7 +318,11 @@ static afc_error_t afc_receive_data(afc_client_t client, char **bytes, uint32_t
+ 			current_count += recv_len;
+ 		}
+ 		if (current_count < entire_len) {
+-			debug_info("WARNING: could not receive full packet (read %s, size %d)", current_count, entire_len);
++			/* The device stopped before the whole its header states: the
++			 * part received is not the answer. */
++			free(buf);
++			debug_info("Could not receive the whole packet (read %u of %u bytes)", current_count, entire_len);
++			return AFC_E_NOT_ENOUGH_DATA;
+ 		}
+ 	}
+ 
+@@ -817,7 +840,7 @@ afc_error_t afc_file_open(afc_client_t client, const char *filename, afc_file_mo
+ 	/* Receive the data */
+ 	char* data = NULL;
+ 	ret = afc_receive_data(client, &data, &bytes);
+-	if ((ret == AFC_E_SUCCESS) && (bytes > 0) && data) {
++	if ((ret == AFC_E_SUCCESS) && (bytes >= sizeof(uint64_t)) && data) {
+ 		afc_unlock(client);
+ 
+ 		/* Get the file handle */
+@@ -827,6 +850,8 @@ afc_error_t afc_file_open(afc_client_t client, const char *filename, afc_file_mo
+ 	}
+ 	/* in case memory was allocated but no data received or an error occurred */
+ 	free(data);
++	if (ret == AFC_E_SUCCESS)
++		ret = AFC_E_NOT_ENOUGH_DATA;	/* an answer shorter than the 8-byte handle */
+ 
+ 	debug_info("Didn't get any further data");
+ 
+@@ -1048,10 +1073,12 @@ afc_error_t afc_file_tell(afc_client_t client, uint64_t handle, uint64_t *positi
+ 
+ 	/* Receive the data */
+ 	ret = afc_receive_data(client, &buffer, &bytes);
+-	if (bytes > 0 && buffer) {
++	if (bytes >= sizeof(uint64_t) && buffer) {
+ 		/* Get the position */
+ 		memcpy(position, buffer, sizeof(uint64_t));
+ 		*position = le64toh(*position);
++	} else if (ret == AFC_E_SUCCESS) {
++		ret = AFC_E_NOT_ENOUGH_DATA;	/* an answer shorter than the 8-byte position */
+ 	}
+ 	free(buffer);
+ 
+diff --git a/src/lockdown-cu.c b/src/lockdown-cu.c
+index c457cb2..68a3790 100644
+--- a/src/lockdown-cu.c
++++ b/src/lockdown-cu.c
+@@ -627,7 +627,7 @@ lockdownd_error_t lockdownd_cu_pairing_create(lockdownd_client_t client, lockdow
+ 			memcpy(signbuf + 32 + pairing_uuid_len, ed25519_pubkey, 32);
+ 
+         		unsigned char ed_sig[64];
+-			ed25519_sign(ed_sig, signbuf, 0x64, ed25519_pubkey, ed25519_privkey);
++			ed25519_sign(ed_sig, signbuf, signbuf_len, ed25519_pubkey, ed25519_privkey);
+ 
+ 			tlv_buf_t tlvbuf = tlv_buf_new();
+ 			tlv_buf_append(tlvbuf, 0x01, pairing_uuid_len, (void*)pairing_uuid);
+diff --git a/src/ostrace.c b/src/ostrace.c
+index 68eb6bf..3a4f90b 100644
+--- a/src/ostrace.c
++++ b/src/ostrace.c
+@@ -32,6 +32,12 @@
+ #include "common/debug.h"
+ #include "endianness.h"
+ 
++/* The largest message accepted from the device: the bound this patch
++ * sets on a property list message. Its length is a 32-bit word the
++ * device sends before it, and the message is read into one allocation
++ * of that size. */
++#define OSTRACE_MAX_MESSAGE_SIZE (64 * 1024 * 1024)
++
+ struct ostrace_worker_thread {
+ 	ostrace_client_t client;
+ 	ostrace_activity_cb_t cbfunc;
+@@ -68,6 +74,25 @@ static ostrace_error_t ostrace_error(service_error_t err)
+ 	return OSTRACE_E_UNKNOWN_ERROR;
+ }
+ 
++/* receives exactly len bytes: one service_receive returns what one read of
++ * the connection delivers, which can be part of a message */
++static ostrace_error_t ostrace_receive_whole(service_client_t parent, char *buf, uint32_t len)
++{
++	uint32_t got = 0;
++	do {
++		uint32_t received = 0;
++		ostrace_error_t res = ostrace_error(service_receive(parent, buf + got, len - got, &received));
++		if (res != OSTRACE_E_SUCCESS) {
++			return res;
++		}
++		if (received == 0) {
++			return OSTRACE_E_NOT_ENOUGH_DATA;
++		}
++		got += received;
++	} while (got < len);
++	return OSTRACE_E_SUCCESS;
++}
++
+ ostrace_error_t ostrace_client_new(idevice_t device, lockdownd_service_descriptor_t service, ostrace_client_t * client)
+ {
+ 	*client = NULL;
+@@ -148,7 +173,7 @@ static ostrace_error_t ostrace_receive_plist(ostrace_client_t client, plist_t *p
+ 		return res;
+ 	}
+ 	uint32_t rlen = 0;
+-	res = ostrace_error(service_receive(client->parent, (char*)&rlen, 4, &received));
++	res = ostrace_receive_whole(client->parent, (char*)&rlen, 4);
+ 	if (res != OSTRACE_E_SUCCESS) {
+ 		debug_info("Failed to read message size from service");
+ 		return res;
+@@ -163,15 +188,24 @@ static ostrace_error_t ostrace_receive_plist(ostrace_client_t client, plist_t *p
+ 		return OSTRACE_E_UNKNOWN_ERROR;
+ 	}
+ 	debug_info("got length %d", rlen);
++	if (rlen > OSTRACE_MAX_MESSAGE_SIZE) {
++		debug_info("refusing a message of %u bytes, more than %u", rlen, OSTRACE_MAX_MESSAGE_SIZE);
++		return OSTRACE_E_UNKNOWN_ERROR;
++	}
+ 
+ 	char* buf = (char*)malloc(rlen);
+-	res = ostrace_error(service_receive(client->parent, buf, rlen, &received));
++	if (!buf) {
++		debug_info("Could not allocate %u bytes", rlen);
++		return OSTRACE_E_UNKNOWN_ERROR;
++	}
++	res = ostrace_receive_whole(client->parent, buf, rlen);
+ 	if (res != OSTRACE_E_SUCCESS) {
++		free(buf);
+ 		return res;
+ 	}
+ 
+ 	plist_t reply = NULL;
+-	plist_err_t perr = plist_from_memory(buf, received, &reply, NULL);
++	plist_err_t perr = plist_from_memory(buf, rlen, &reply, NULL);
+ 	free(buf);
+ 	if (perr != PLIST_ERR_SUCCESS) {
+ 		return OSTRACE_E_UNKNOWN_ERROR;
+@@ -223,7 +257,7 @@ void *ostrace_worker(void *arg)
+ 			break;
+ 		}
+ 		uint32_t rlen = 0;
+-		res = ostrace_error(service_receive(oswt->client->parent, (char*)&rlen, 4, &received));
++		res = ostrace_receive_whole(oswt->client->parent, (char*)&rlen, 4);
+ 		if (res != OSTRACE_E_SUCCESS) {
+ 			debug_info("Failed to read message size from service");
+ 			break;
+@@ -239,18 +273,24 @@ void *ostrace_worker(void *arg)
+ 		}
+ 
+ 		debug_info("got length %d", rlen);
++		if (rlen > OSTRACE_MAX_MESSAGE_SIZE) {
++			debug_info("refusing a message of %u bytes, more than %u", rlen, OSTRACE_MAX_MESSAGE_SIZE);
++			break;
++		}
+ 
+ 		void* buf = malloc(rlen);
+-		res = ostrace_error(service_receive(oswt->client->parent, (char*)buf, rlen, &received));
+-		if (res != OSTRACE_E_SUCCESS) {
+-			debug_info("Failed to receive %d bytes, error %d", rlen, res);
++		if (!buf) {
++			debug_info("Could not allocate %u bytes", rlen);
+ 			break;
+ 		}
+-		if (received < rlen) {
+-			debug_info("Failed to receive all data, got %d/%d", received, rlen);
++		res = ostrace_receive_whole(oswt->client->parent, (char*)buf, rlen);
++		if (res != OSTRACE_E_SUCCESS) {
++			debug_info("Failed to receive %d bytes, error %d", rlen, res);
++			free(buf);
+ 			break;
+ 		}
+-		oswt->cbfunc(buf, received, oswt->user_data);
++		oswt->cbfunc(buf, rlen, oswt->user_data);
++		free(buf);
+ 	}
+ 
+ 	if (oswt) {
+@@ -391,6 +431,7 @@ ostrace_error_t ostrace_create_archive(ostrace_client_t client, plist_t options,
+ 	}
+ 
+ 	res = _ostrace_check_result(reply);
++	plist_free(reply);
+ 	if (res != OSTRACE_E_SUCCESS) {
+ 		return res;
+ 	}
+@@ -409,25 +450,36 @@ ostrace_error_t ostrace_create_archive(ostrace_client_t client, plist_t options,
+ 			return OSTRACE_E_REQUEST_FAILED;
+ 		}
+ 		uint32_t rlen = 0;
+-		res = ostrace_error(service_receive(client->parent, (char*)&rlen, 4, &received));
++		res = ostrace_receive_whole(client->parent, (char*)&rlen, 4);
+ 		if (res != OSTRACE_E_SUCCESS) {
+ 			debug_info("Failed to read message size from service");
+-			break;
++			return res;
+ 		}
+ 
+ 		rlen = le32toh(rlen);
+ 		debug_info("got length %d", rlen);
++		if (rlen > OSTRACE_MAX_MESSAGE_SIZE) {
++			debug_info("refusing a message of %u bytes, more than %u", rlen, OSTRACE_MAX_MESSAGE_SIZE);
++			return OSTRACE_E_UNKNOWN_ERROR;
++		}
+ 
+ 		unsigned char* buf = (unsigned char*)malloc(rlen);
+-		res = ostrace_error(service_receive(client->parent, (char*)buf, rlen, &received));
++		if (!buf) {
++			debug_info("Could not allocate %u bytes", rlen);
++			return OSTRACE_E_UNKNOWN_ERROR;
++		}
++		res = ostrace_receive_whole(client->parent, (char*)buf, rlen);
+ 		if (res != OSTRACE_E_SUCCESS) {
+ 			debug_info("Could not read data from service: %d", res);
+-			break;
++			free(buf);
++			return res;
+ 		}
+-		if (callback(buf, received, user_data) < 0) {
++		if (callback(buf, rlen, user_data) < 0) {
+ 			debug_info("Aborted through callback");
++			free(buf);
+ 			return OSTRACE_E_REQUEST_FAILED;
+ 		}
++		free(buf);
+ 	}
+ 	debug_info("Done.\n");
+ 
+diff --git a/src/property_list_service.c b/src/property_list_service.c
+index 2fca4e7..7658d77 100644
+--- a/src/property_list_service.c
++++ b/src/property_list_service.c
+@@ -28,6 +28,14 @@
+ #include "common/debug.h"
+ #include "endianness.h"
+ 
++/* The largest property list message accepted from a device. Its length is
++ * a 32-bit word the device sends before the message, and the message is
++ * read into one allocation of that size, so without a bound the device
++ * decides an allocation of up to 4 GiB. The bound leaves room above an
++ * uncompressed screenshot of a 2752x2064 display (about 23 MB), which
++ * screenshotr can send inside one message. */
++#define PROPERTY_LIST_SERVICE_MAX_PACKET_SIZE (64 * 1024 * 1024)
++
+ /**
+  * Convert a service_error_t value to a property_list_service_error_t value.
+  * Used internally to get correct error codes.
+@@ -209,6 +217,10 @@ static property_list_service_error_t internal_plist_receive_timeout(property_lis
+ 
+ 	pktlen = be32toh(pktlen);
+ 	debug_info("%d bytes following", pktlen);
++	if (pktlen > PROPERTY_LIST_SERVICE_MAX_PACKET_SIZE) {
++		debug_info("refusing a message of %u bytes, more than %u", pktlen, PROPERTY_LIST_SERVICE_MAX_PACKET_SIZE);
++		return PROPERTY_LIST_SERVICE_E_UNKNOWN_ERROR;
++	}
+ 	content = (char*)malloc(pktlen);
+ 	if (!content) {
+ 		debug_info("out of memory when allocating %d bytes", pktlen);
+diff --git a/src/reverse_proxy.c b/src/reverse_proxy.c
+index 2fcfdd1..9ea6764 100644
+--- a/src/reverse_proxy.c
++++ b/src/reverse_proxy.c
+@@ -40,6 +40,12 @@
+ #include "endianness.h"
+ #include "asprintf.h"
+ 
++/* The largest property list message accepted from the device: the bound
++ * this patch sets on a property list message. Its length is a 32-bit word
++ * the device sends before it, and the message is read into one
++ * allocation of that size. */
++#define REVERSE_PROXY_MAX_MESSAGE_SIZE (64 * 1024 * 1024)
++
+ #ifndef ECONNRESET
+ #define ECONNRESET 108
+ #endif
+@@ -774,6 +780,10 @@ reverse_proxy_error_t reverse_proxy_receive_plist_with_timeout(reverse_proxy_cli
+ 	}
+ 
+ 	len = le32toh(len);
++	if (len > REVERSE_PROXY_MAX_MESSAGE_SIZE) {
++		debug_info("ERROR: refusing a message of %u bytes, more than %u", len, REVERSE_PROXY_MAX_MESSAGE_SIZE);
++		return REVERSE_PROXY_E_UNKNOWN_ERROR;
++	}
+ 	char* buf = calloc(1, len);
+ 	if (!buf) {
+ 		debug_info("ERROR: Out of memory");
+diff --git a/src/webinspector.c b/src/webinspector.c
+index f960fcc..d7cbb14 100644
+--- a/src/webinspector.c
++++ b/src/webinspector.c
+@@ -30,6 +30,11 @@
+ #include "lockdown.h"
+ #include "common/debug.h"
+ 
++/* The largest message accepted from the device once its partial
++ * messages are joined: the bound this patch sets on a property list
++ * message. */
++#define WEBINSPECTOR_MAX_PACKET_SIZE ((uint64_t)64 * 1024 * 1024)
++
+ /**
+  * Convert a property_list_service_error_t value to a webinspector_error_t value.
+  * Used internally to get correct error codes.
+@@ -215,16 +220,32 @@ webinspector_error_t webinspector_receive_with_timeout(webinspector_client_t cli
+ 			debug_info("ERROR: Unable to get the inner plist binary data.");
+ 			free(packet);
+ 			free(buffer);
++			plist_free(message);
++			return WEBINSPECTOR_E_PLIST_ERROR;
++		}
++		/* the partial messages joined must stay within the bound */
++		if (length > WEBINSPECTOR_MAX_PACKET_SIZE - packet_length) {
++			debug_info("ERROR: refusing a message of more than %llu bytes", (unsigned long long)WEBINSPECTOR_MAX_PACKET_SIZE);
++			free(packet);
++			free(buffer);
++			plist_free(message);
+ 			return WEBINSPECTOR_E_PLIST_ERROR;
+ 		}
+ 
+ 		/* (re)allocate packet data */
+ 		if (!packet) {
+-			packet = (char*)malloc(length * sizeof(char));
++			newpacket = (char*)malloc(length * sizeof(char));
+ 		} else {
+ 			newpacket = (char*)realloc(packet, (packet_length + length) * sizeof(char));
+-			packet = newpacket;
+ 		}
++		if (!newpacket) {
++			debug_info("ERROR: Could not allocate %llu bytes", (unsigned long long)(packet_length + length));
++			free(packet);
++			free(buffer);
++			plist_free(message);
++			return WEBINSPECTOR_E_UNKNOWN_ERROR;
++		}
++		packet = newpacket;
+ 
+ 		/* copy partial data into final packet data */
+ 		memcpy(packet + packet_length, buffer, length);
+diff --git a/tools/afcclient.c b/tools/afcclient.c
+index a958c23..7e60c52 100644
+--- a/tools/afcclient.c
++++ b/tools/afcclient.c
+@@ -74,6 +74,7 @@
+ 
+ #include <libimobiledevice-glue/termcolors.h>
+ #include <libimobiledevice-glue/utils.h>
++#include "device_path.h"
+ 
+ #undef st_mtime
+ #undef st_birthtime
+@@ -823,6 +824,13 @@ static uint8_t get_file(afc_client_t afc, const char *srcpath, const char *dstpa
+ 				p++;
+ 				continue;
+ 			}
++			/* the name is the device's: one that is empty or holds a '/'
++			 * would name an entry outside the destination; it is skipped */
++			if (!device_name_is_plain(*p, strlen(*p))) {
++				printf("Warning: Skipping a listed name that is empty or holds a '/': '%s'\n", *p);
++				p++;
++				continue;
++			}
+ 			size_t len = srcpath_is_root ? (strlen(*p) + 2) : (srcpath_len + 1 + strlen(*p) + 1);
+ 			char *testpath = (char *) malloc(len);
+ 			if (srcpath_is_root) {
+@@ -830,7 +838,7 @@ static uint8_t get_file(afc_client_t afc, const char *srcpath, const char *dstpa
+ 			} else {
+ 				snprintf(testpath, len, "%s/%s", srcpath, *p);
+ 			}
+-			uint8_t dst_is_root = strcmp(srcpath, "/") == 0;
++			uint8_t dst_is_root = strcmp(dstpath, "/") == 0;
+ 			size_t dst_len = dst_is_root ? (strlen(*p) + 2) : (strlen(dstpath) + 1 + strlen(*p) + 1);
+ 			char *newdst = (char *) malloc(dst_len);
+ 			if (dst_is_root) {
+diff --git a/tools/device_path.h b/tools/device_path.h
+new file mode 100644
+index 0000000..10dc979
+--- /dev/null
++++ b/tools/device_path.h
+@@ -0,0 +1,59 @@
++/*
++ * device_path.h
++ * Checks a name or path that a device sends before a tool joins it onto
++ * a directory on the host
++ *
++ * Distributed under the terms of the rest of libimobiledevice: the GNU
++ * Lesser General Public License, version 2.1 or (at your option) any
++ * later version.
++ */
++
++#ifndef DEVICE_PATH_H
++#define DEVICE_PATH_H
++
++#include <string.h>
++
++/*
++ * Whether the len bytes at name, a name a device sent, name an entry
++ * inside the directory they are joined onto: they are not empty, "." or
++ * "..", and they hold no '/'. Returns 1 when they do, 0 when they do not.
++ */
++static inline int device_name_is_plain(const char *name, size_t len)
++{
++	if (!name || len == 0)
++		return 0;
++	if (len == 1 && name[0] == '.')
++		return 0;
++	if (len == 2 && name[0] == '.' && name[1] == '.')
++		return 0;
++	if (memchr(name, '/', len))
++		return 0;
++	return 1;
++}
++
++/*
++ * Whether path, a path a device sent, stays inside the directory it is
++ * joined onto: it is not empty or absolute, and each of its parts between
++ * the '/' separators is a plain name (device_name_is_plain), so a path
++ * holding an empty part ("a//b", "a/"), "." or ".." is refused. Returns 1
++ * when it does, 0 when it does not.
++ */
++static inline int device_path_is_inside(const char *path)
++{
++	const char *part;
++	const char *end;
++
++	if (!path || path[0] == '\0' || path[0] == '/')
++		return 0;
++	part = path;
++	while (1) {
++		end = strchr(part, '/');
++		if (!device_name_is_plain(part, end ? (size_t)(end - part) : strlen(part)))
++			return 0;
++		if (!end)
++			return 1;
++		part = end + 1;
++	}
++}
++
++#endif
+diff --git a/tools/idevicebackup.c b/tools/idevicebackup.c
+index 363abad..83b2ae8 100644
+--- a/tools/idevicebackup.c
++++ b/tools/idevicebackup.c
+@@ -46,6 +46,8 @@
+ #include <libimobiledevice-glue/utils.h>
+ #include <plist/plist.h>
+ 
++#include "device_path.h"
++
+ #define MOBILEBACKUP_SERVICE_NAME "com.apple.mobilebackup"
+ #define NP_SERVICE_NAME "com.apple.mobile.notification_proxy"
+ 
+@@ -360,6 +362,12 @@ static int mobilebackup_info_is_current_device(plist_t info)
+ static int mobilebackup_delete_backup_file_by_hash(const char *backup_directory, const char *hash)
+ {
+ 	int ret = 0;
++	/* the hash is the device's: one that cannot name a file inside the
++	 * backup directory removes nothing */
++	if (!hash || !device_name_is_plain(hash, strlen(hash))) {
++		printf("Refusing to remove \"%s\", which cannot name a file inside the backup directory... ", hash ? hash : "");
++		return 0;
++	}
+ 	char *path = mobilebackup_build_path(backup_directory, hash, ".mddata");
+ 	printf("Removing \"%s\" ", path);
+ 	if (!remove( path ))
+@@ -392,6 +400,14 @@ static int mobilebackup_check_file_integrity(const char *backup_directory, const
+ 	struct stat st;
+ 	unsigned char file_hash[20];
+ 
++	/* the hash is the manifest's, which the device sent: one that cannot
++	 * name a file inside the backup directory fails the check */
++	if (!hash || !device_name_is_plain(hash, strlen(hash))) {
++		printf("\r\n");
++		printf("ERROR: The entry '%s' cannot name a file inside the backup directory!\n", hash ? hash : "");
++		return 0;
++	}
++
+ 	datapath = mobilebackup_build_path(backup_directory, hash, ".mddata");
+ 	if (stat(datapath, &st) != 0) {
+ 		printf("\r\n");
+@@ -1056,6 +1072,16 @@ int main(int argc, char *argv[])
+ 						node = plist_dict_get_item(node_tmp, "DLFileDest");
+ 						plist_get_string_val(node, &file_path);
+ 
++						/* the name is the device's: one that cannot name a file inside
++						 * the backup directory ends the backup */
++						if (!file_path || !device_name_is_plain(file_path, strlen(file_path))) {
++							printf("ERROR: Refusing the file name '%s', which cannot name a file inside the backup directory\n", file_path ? file_path : "");
++							plist_free(message);
++							message = NULL;
++							quit_flag++;
++							goto files_out;
++						}
++
+ 						filename_mdinfo = mobilebackup_build_path(backup_directory, file_path, ".mdinfo");
+ 
+ 						/* remove any existing file */
+@@ -1077,6 +1103,16 @@ int main(int argc, char *argv[])
+ 					node = plist_dict_get_item(node_tmp, "DLFileDest");
+ 					plist_get_string_val(node, &file_path);
+ 
++					/* the name is the device's: one that cannot name a file inside
++					 * the backup directory ends the backup */
++					if (!file_path || !device_name_is_plain(file_path, strlen(file_path))) {
++						printf("ERROR: Refusing the file name '%s', which cannot name a file inside the backup directory\n", file_path ? file_path : "");
++						plist_free(message);
++						message = NULL;
++						quit_flag++;
++						goto files_out;
++					}
++
+ 					filename_mddata = mobilebackup_build_path(backup_directory, file_path, is_manifest ? NULL: ".mddata");
+ 
+ 					/* if this is the first hunk, remove any existing file */
+diff --git a/tools/idevicebackup2.c b/tools/idevicebackup2.c
+index 12d6083..e8b5456 100644
+--- a/tools/idevicebackup2.c
++++ b/tools/idevicebackup2.c
+@@ -51,6 +51,8 @@
+ 
+ #include <endianness.h>
+ 
++#include "device_path.h"
++
+ #define LOCK_ATTEMPTS 50
+ #define LOCK_WAIT 200000
+ 
+@@ -151,10 +153,16 @@ static void mobilebackup_afc_get_file_contents(afc_client_t afc, const char *fil
+ 		return;
+ 	}
+ 	char *buf = (char*)malloc((uint32_t)fsize);
++	if (!buf) {
++		afc_file_close(afc, f);
++		return;
++	}
+ 	uint32_t done = 0;
+ 	while (done < fsize) {
+ 		uint32_t bread = 0;
+-		afc_file_read(afc, f, buf+done, 65536, &bread);
++		/* ask for no more than is left of the size the device stated */
++		uint32_t want = (fsize - done < 65536) ? fsize - done : 65536;
++		afc_file_read(afc, f, buf+done, want, &bread);
+ 		if (bread > 0) {
+ 			done += bread;
+ 		} else {
+@@ -771,7 +779,7 @@ static int mb2_handle_send_file(mobilebackup2_client_t mobilebackup2, const char
+ 	uint32_t nlen = 0;
+ 	uint32_t pathlen = strlen(path);
+ 	uint32_t bytes = 0;
+-	char *localfile = string_build_path(backup_dir, path, NULL);
++	char *localfile = NULL;
+ 	char buf[32768];
+ #ifdef _WIN32
+ 	struct _stati64 fst;
+@@ -815,6 +823,15 @@ static int mb2_handle_send_file(mobilebackup2_client_t mobilebackup2, const char
+ 		goto leave_proto_err;
+ 	}
+ 
++	/* the path is the device's: one that leaves the backup directory is
++	 * answered with an error, and nothing is read */
++	if (!device_path_is_inside(path)) {
++		printf("%s: Refusing a path that leaves the backup directory: '%s'\n", __func__, path);
++		errcode = EPERM;
++		goto leave;
++	}
++	localfile = string_build_path(backup_dir, path, NULL);
++
+ #ifdef _WIN32
+ 	if (_stati64(localfile, &fst) < 0)
+ #else
+@@ -1062,7 +1079,13 @@ static int mb2_handle_receive_files(mobilebackup2_client_t mobilebackup2, plist_
+ 			bname = NULL;
+ 		}
+ 
+-		bname = string_build_path(backup_dir, fname, NULL);
++		/* the name is the device's: one that leaves the backup directory
++		 * is answered with an error, and nothing is written for it */
++		if (device_path_is_inside(fname)) {
++			bname = string_build_path(backup_dir, fname, NULL);
++		} else {
++			printf("ERROR: %s: Refusing a file name that leaves the backup directory: '%s'\n", __func__, fname);
++		}
+ 
+ 		if (fname != NULL) {
+ 			free(fname);
+@@ -1092,8 +1115,11 @@ static int mb2_handle_receive_files(mobilebackup2_client_t mobilebackup2, plist_
+ 			PRINT_VERBOSE(1, "Found new flag %02x\n", code);
+ 		}
+ 
+-		remove_file(bname);
+-		f = fopen(bname, "wb");
++		f = NULL;
++		if (bname) {
++			remove_file(bname);
++			f = fopen(bname, "wb");
++		}
+ 		while (f && (code == CODE_FILE_DATA)) {
+ 			blocksize = nlen-1;
+ 			bdone = 0;
+@@ -1132,6 +1158,10 @@ static int mb2_handle_receive_files(mobilebackup2_client_t mobilebackup2, plist_
+ 		if (f) {
+ 			fclose(f);
+ 			file_count++;
++		} else if (!bname) {
++			errcode = errno_to_device_error(EPERM);
++			errdesc = strerror(EPERM);
++			break;
+ 		} else {
+ 			errcode = errno_to_device_error(errno);
+ 			errdesc = strerror(errno);
+@@ -1146,7 +1176,10 @@ static int mb2_handle_receive_files(mobilebackup2_client_t mobilebackup2, plist_
+ 		if (code == CODE_ERROR_REMOTE) {
+ 			/* error message */
+ 			char *msg = (char*)malloc(nlen);
+-			mobilebackup2_receive_raw(mobilebackup2, msg, nlen-1, &r);
++			/* a message of the code byte alone has no text to receive */
++			r = 0;
++			if (nlen > 1)
++				mobilebackup2_receive_raw(mobilebackup2, msg, nlen-1, &r);
+ 			msg[r] = 0;
+ 			/* If sent using CODE_FILE_DATA, end marker will be CODE_ERROR_REMOTE which is not an error! */
+ 			if (last_code != CODE_FILE_DATA) {
+@@ -1165,7 +1198,8 @@ static int mb2_handle_receive_files(mobilebackup2_client_t mobilebackup2, plist_
+ 		fname = (char*)malloc(nlen-1);
+ 		mobilebackup2_receive_raw(mobilebackup2, fname, nlen-1, &r);
+ 		free(fname);
+-		remove_file(bname);
++		if (bname)
++			remove_file(bname);
+ 	}
+ 
+ 	/* clean up */
+@@ -1197,6 +1231,19 @@ static void mb2_handle_list_directory(mobilebackup2_client_t mobilebackup2, plis
+ 		return;
+ 	}
+ 
++	/* the path is the device's: a directory outside the backup directory
++	 * is not listed, and the device is answered with an error */
++	if (!device_path_is_inside(str)) {
++		printf("ERROR: Refusing to list a directory that leaves the backup directory: '%s'\n", str);
++		free(str);
++		plist_t empty_dict = plist_new_dict();
++		mobilebackup2_error_t err = mobilebackup2_send_status_response(mobilebackup2, errno_to_device_error(EPERM), strerror(EPERM), empty_dict);
++		plist_free(empty_dict);
++		if (err != MOBILEBACKUP2_E_SUCCESS) {
++			printf("Could not send status response, error %d\n", err);
++		}
++		return;
++	}
+ 	char *path = string_build_path(backup_dir, str, NULL);
+ 	free(str);
+ 
+@@ -1256,6 +1303,18 @@ static void mb2_handle_make_directory(mobilebackup2_client_t mobilebackup2, plis
+ 	char *errdesc = NULL;
+ 	plist_get_string_val(dir, &str);
+ 
++	/* the path is the device's: a directory outside the backup directory
++	 * is not made, and the device is answered with an error */
++	if (!device_path_is_inside(str)) {
++		printf("ERROR: Refusing to make a directory that leaves the backup directory: '%s'\n", str ? str : "");
++		free(str);
++		mobilebackup2_error_t err = mobilebackup2_send_status_response(mobilebackup2, errno_to_device_error(EPERM), strerror(EPERM), NULL);
++		if (err != MOBILEBACKUP2_E_SUCCESS) {
++			printf("Could not send status response, error %d\n", err);
++		}
++		return;
++	}
++
+ 	char *newpath = string_build_path(backup_dir, str, NULL);
+ 	free(str);
+ 
+@@ -1752,6 +1811,16 @@ int main(int argc, char *argv[])
+ 		source_udid = strdup(udid);
+ 	}
+ 
++	/* each identifier names a directory inside the backup directory: the
++	 * device's, as the device reports it, or one the person named */
++	if (!udid || !device_name_is_plain(udid, strlen(udid)) || !source_udid || !device_name_is_plain(source_udid, strlen(source_udid))) {
++		printf("ERROR: The device identifier '%s' (source '%s') cannot name a directory inside the backup directory; refusing it.\n", udid ? udid : "", source_udid ? source_udid : "");
++		idevice_free(device);
++		free(udid);
++		free(source_udid);
++		return -1;
++	}
++
+ 	uint8_t is_encrypted = 0;
+ 	char *info_path = NULL;
+ 	if (cmd == CMD_CHANGEPW) {
+@@ -2356,6 +2425,17 @@ checkpoint:
+ 								char *str = NULL;
+ 								plist_get_string_val(val, &str);
+ 								if (str) {
++									/* both paths are the device's: a move from or to outside the
++									 * backup directory is refused */
++									if (!device_path_is_inside(key) || !device_path_is_inside(str)) {
++										printf("Refusing to move '%s' to '%s': a path leaves the backup directory\n", key, str);
++										errcode = errno_to_device_error(EPERM);
++										errdesc = strerror(EPERM);
++										free(str);
++										free(key);
++										key = NULL;
++										break;
++									}
+ 									char *newpath = string_build_path(backup_directory, str, NULL);
+ 									free(str);
+ 									char *oldpath = string_build_path(backup_directory, key, NULL);
+@@ -2410,6 +2490,15 @@ checkpoint:
+ 										suppress_warning = 1;
+ 									}
+ 								}
++								/* the path is the device's: nothing outside the backup
++								 * directory is removed */
++								if (!device_path_is_inside(str)) {
++									printf("Refusing to remove '%s': the path leaves the backup directory\n", str);
++									errcode = errno_to_device_error(EPERM);
++									errdesc = strerror(EPERM);
++									free(str);
++									continue;
++								}
+ 								char *newpath = string_build_path(backup_directory, str, NULL);
+ 								free(str);
+ 								int res = 0;
+@@ -2444,7 +2533,13 @@ checkpoint:
+ 						char *dst = NULL;
+ 						plist_get_string_val(srcpath, &src);
+ 						plist_get_string_val(dstpath, &dst);
+-						if (src && dst) {
++						if (src && dst && (!device_path_is_inside(src) || !device_path_is_inside(dst))) {
++							/* both paths are the device's: a copy from or to outside the
++							 * backup directory is refused */
++							printf("Refusing to copy '%s' to '%s': a path leaves the backup directory\n", src, dst);
++							errcode = errno_to_device_error(EPERM);
++							errdesc = strerror(EPERM);
++						} else if (src && dst) {
+ 							char *oldpath = string_build_path(backup_directory, src, NULL);
+ 							char *newpath = string_build_path(backup_directory, dst, NULL);
+ 
+diff --git a/tools/idevicecrashreport.c b/tools/idevicecrashreport.c
+index b9869ae..c502304 100644
+--- a/tools/idevicecrashreport.c
++++ b/tools/idevicecrashreport.c
+@@ -43,6 +43,8 @@
+ #include <libimobiledevice/afc.h>
+ #include <plist/plist.h>
+ 
++#include "device_path.h"
++
+ #ifdef _WIN32
+ #include <windows.h>
+ #define S_IFLNK S_IFREG
+@@ -119,6 +121,17 @@ static int afc_client_copy_and_remove_crash_reports(afc_client_t afc, const char
+ 	if (!afc)
+ 		return res;
+ 
++	/* each directory, a slash and the string's end must fit the arrays
++	 * the names are joined in */
++	if (strlen(device_directory) + 2 > sizeof(source_filename)) {
++		fprintf(stderr, "ERROR: Device directory name too long: '%s'\n", device_directory);
++		return res;
++	}
++	if (strlen(host_directory) + 2 > sizeof(target_filename)) {
++		fprintf(stderr, "ERROR: Directory name too long: '%s'\n", host_directory);
++		return res;
++	}
++
+ 	char** list = NULL;
+ 	afc_error = afc_read_directory(afc, device_directory, &list);
+ 	if (afc_error != AFC_E_SUCCESS) {
+@@ -145,13 +158,23 @@ static int afc_client_copy_and_remove_crash_reports(afc_client_t afc, const char
+ 		if (!strcmp(list[k], ".") || !strcmp(list[k], "..")) {
+ 			continue;
+ 		}
++		/* the name is the device's: it must name an entry inside both
++		 * directories, or it is skipped */
++		if (!device_name_is_plain(list[k], strlen(list[k]))) {
++			fprintf(stderr, "Skipping a device entry whose name is empty or holds a '/': '%s'\n", list[k]);
++			continue;
++		}
+ 
+ 		plist_t fileinfo = NULL;
+ 		struct stat stbuf;
+ 		memset(&stbuf, '\0', sizeof(struct stat));
+ 
+ 		/* assemble absolute source filename */
+-		strcpy(((char*)source_filename) + device_directory_length, list[k]);
++		int n = snprintf(source_filename + device_directory_length, sizeof(source_filename) - device_directory_length, "%s", list[k]);
++		if (n < 0 || (size_t)n >= sizeof(source_filename) - device_directory_length) {
++			fprintf(stderr, "Skipping a device entry whose name is too long (%zu bytes)\n", strlen(list[k]));
++			continue;
++		}
+ 
+ 		/* assemble absolute target filename */
+ #ifdef _WIN32
+@@ -163,13 +186,21 @@ static int afc_client_copy_and_remove_crash_reports(afc_client_t afc, const char
+ 		}
+ #endif
+ 		char* p = strrchr(list[k], '.');
++		size_t newlen = strlen(list[k]);
+ 		if (p != NULL && !strncmp(p, ".synced", 7)) {
+ 			/* make sure to strip ".synced" extension as seen on iOS 5 */
+-			size_t newlen = p - list[k];
+-			strncpy(((char*)target_filename) + host_directory_length, list[k], newlen);
+-			target_filename[host_directory_length + newlen] = '\0';
+-		} else {
+-			strcpy(((char*)target_filename) + host_directory_length, list[k]);
++			newlen = p - list[k];
++		}
++		/* the name kept for the host must still name an entry inside the
++		 * host directory, and fit */
++		if (!device_name_is_plain(list[k], newlen)) {
++			fprintf(stderr, "Skipping a device entry whose name for the host would be empty, '.' or '..': '%s'\n", list[k]);
++			continue;
++		}
++		n = snprintf(target_filename + host_directory_length, sizeof(target_filename) - host_directory_length, "%.*s", (int)newlen, list[k]);
++		if (n < 0 || (size_t)n >= sizeof(target_filename) - host_directory_length) {
++			fprintf(stderr, "Skipping a device entry whose name is too long (%zu bytes)\n", strlen(list[k]));
++			continue;
+ 		}
+ 
+ 		/* get file information */
+diff --git a/tools/ideviceprovision.c b/tools/ideviceprovision.c
+index 94f4ec5..d328de0 100644
+--- a/tools/ideviceprovision.c
++++ b/tools/ideviceprovision.c
+@@ -48,6 +48,8 @@
+ #include <libimobiledevice/misagent.h>
+ #include <plist/plist.h>
+ 
++#include "device_path.h"
++
+ static void print_usage(int argc, char **argv, int is_error)
+ {
+ 	char *name = strrchr(argv[0], '/');
+@@ -567,10 +569,25 @@ int main(int argc, char *argv[])
+ 					printf("%s - %s\n", (p_uuid) ? p_uuid : "(unknown id)", (p_name) ? p_name : "(no name)");
+ 					if (op == OP_COPY) {
+ 						char pfname[512];
++						int pfname_len;
++						/* the UUID is the device's: one that cannot name a file inside
++						 * the directory is skipped */
++						if (p_uuid && !device_name_is_plain(p_uuid, strlen(p_uuid))) {
++							fprintf(stderr, "Skipping a profile whose UUID cannot name a file inside the directory: '%s'\n", p_uuid);
++							free(p_uuid);
++							free(p_name);
++							continue;
++						}
+ 						if (p_uuid) {
+-							sprintf(pfname, "%s/%s.mobileprovision", (param2) ? param2 : param, p_uuid);
++							pfname_len = snprintf(pfname, sizeof(pfname), "%s/%s.mobileprovision", (param2) ? param2 : param, p_uuid);
+ 						} else {
+-							sprintf(pfname, "%s/profile%d.mobileprovision", (param2) ? param2 : param, j);
++							pfname_len = snprintf(pfname, sizeof(pfname), "%s/profile%d.mobileprovision", (param2) ? param2 : param, j);
++						}
++						if (pfname_len < 0 || (size_t)pfname_len >= sizeof(pfname)) {
++							fprintf(stderr, "Skipping a profile whose file name is too long (%d bytes)\n", pfname_len);
++							free(p_uuid);
++							free(p_name);
++							continue;
+ 						}
+ 						FILE* f = fopen(pfname, "wb");
+ 						if (f) {

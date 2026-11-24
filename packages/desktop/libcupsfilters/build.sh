@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2015-2016, 2026 InterGenJLU
 #
-# libcupsfilters 2.1.1 — CUPS filters library
+# libcupsfilters 2.1.2 — CUPS filters library
 # BLFS 13.0
 
 configure() {
     set -e
     ./configure --prefix=/usr \
-                --disable-static
+                --disable-static \
+                --without-jpegxl
 }
 
 build() {

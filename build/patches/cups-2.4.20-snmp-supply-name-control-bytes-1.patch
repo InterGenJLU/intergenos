@@ -1,0 +1,27 @@
+Origin: InterGenOS project patch; not an upstream commit.
+Defect: backend_walk_cb stored a supply's prtMarkerSuppliesDescription, as the printer sent it, unchanged for the ASCII, UTF-8, Latin-1, Shift-JIS, UTF-32 and UTF-16 character sets (only an unknown character set had its control bytes replaced) and wrote it on a DEBUG2 line of the backend's standard error, which the scheduler reads line by line; a line break in the description began a line of the printer's choosing, a STATE: line among them, which set the queue's printer-state-reasons; every control byte (below 0x20, or 0x7f) in the stored name is now replaced by a question mark, for every character set.
+Scope: backend/snmp-supplies.c
+
+--- a/backend/snmp-supplies.c
++++ b/backend/snmp-supplies.c
+@@ -972,6 +972,20 @@
+ 	  break;
+     }
+ 
++   /*
++    * The name is text in every character set: replace every control byte
++    * (below 0x20, or 0x7f) by a question mark, so that a line break in it never
++    * starts a line of its own where it is written...
++    */
++
++    {
++      char	*nameptr;		/* Pointer into supply name */
++
++      for (nameptr = supplies[i - 1].name; *nameptr; nameptr ++)
++        if ((*nameptr & 255) < ' ' || *nameptr == 0x7f)
++          *nameptr = '?';
++    }
++
+     fprintf(stderr, "DEBUG2: prtMarkerSuppliesDescription.1.%d = \"%s\"\n", i,
+             supplies[i - 1].name);
+ 

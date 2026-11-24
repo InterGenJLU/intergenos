@@ -1,5 +1,5 @@
 name: libcupsfilters
-version: "2.1.1"
+version: "2.1.2"
 release: 1
 description: CUPS filters library
 license: Apache-2.0
@@ -9,10 +9,11 @@ build_style: autotools
 install_func: do_install
 source:
 - url: https://github.com/OpenPrinting/libcupsfilters/releases/download/${version}/libcupsfilters-${version}.tar.xz
-  sha256: 6c303e36cfde05a6c88fb940c62b6a18e7cdbfb91f077733ebc98f104925ce36
+  sha256: cd1f0003af7cc35beeb4e7b13cb4392b53b9885684bd8b60099036ef0587e54f
 patches:
-  - file: libcupsfilters-2.1.1-security_fixes-1.patch
-    sha256: a2d31c93c82057672c8bb7d5ebe09d961d5f44ffcd64ce2b36bf442265c7349c
+  # The project's own change; no upstream commit holds it: the back side attributes a printer gives the raster header are read only as keywords with a string, and the PCLm filter skips an attribute without a name and a back side without a string.
+  - file: libcupsfilters-2.1.2-printer-value-checks.patch
+    sha256: e325e5e94644c915e5f2348702b53b2520f2addaa033fe4779d30b0d62e1239a
 dependencies:
   build:
   - cups
@@ -44,5 +45,6 @@ dependencies:
 configure_flags:
 - --prefix=/usr
 - --disable-static
+- --without-jpegxl
 verify_paths:
   - /usr/lib/libcupsfilters.so

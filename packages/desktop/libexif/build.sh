@@ -8,7 +8,10 @@
 configure() {
     set -e
     ./configure --prefix=/usr \
-                --disable-static
+                --disable-static \
+                --enable-docs \
+                --disable-internal-docs \
+                --enable-nls
 }
 
 build() {
