@@ -386,7 +386,12 @@ NEW_COMMIT=$(git -C "$PRIVATE_REPO" rev-parse HEAD)
 [ "$(index_digest "$PUBLIC_REPO")" = "$PUB_INDEX_BEFORE" ] \
     || refuse_after "the public repository's index changed during the anchor commit"
 
-git -C "$PRIVATE_REPO" push "$PRIV_REMOTE" "HEAD:$PRIV_MERGE" >/dev/null 2>&1 || {
+# Both streams of the push go to standard error, so a refusal says why: git
+# and the remote write their reasons to the push's standard error, and git
+# hands a pre-push hook's standard output, where the private repository's own
+# hook prints its refusals, to the push's standard output (measured on git
+# 2.39). Discarding them left a refused push with no reason shown.
+git -C "$PRIVATE_REPO" push "$PRIV_REMOTE" "HEAD:$PRIV_MERGE" >&2 || {
     echo "[anchor-tracker] ERROR: private-repo push to $PRIV_REMOTE failed" >&2
     echo "[anchor-tracker] anchor committed locally at $(git -C "$PRIVATE_REPO" rev-parse --short HEAD) in $PRIVATE_REPO but not pushed" >&2
     exit 1
