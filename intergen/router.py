@@ -5833,8 +5833,8 @@ class _LadderTurn:
         "user_input", "decide_only", "review_callback", "carried_subject",
         "decomposition", "dispatch", "explain_prior", "forget_in_compound",
         "has_safety_trigger", "instructional_compound", "lower_input",
-        "lower_input_raw", "original_input", "remember_beside",
-        "route_compound_whole", "span",
+        "lower_input_raw", "original_input", "pending_referent_gap",
+        "remember_beside", "route_compound_whole", "span",
         "system_noun_teach", "t0", "web_clauses",
     )
 
@@ -7266,6 +7266,14 @@ class ConversationRouter(RouterInterface):
         # words ("… for me") that make the assistant its actor.
         self._turn_asks_what_the_assistant_does = _asks_what_the_assistant_does(
             turn.user_input)
+        # THE ONE QUESTION the follow-up path asked is answered by the very
+        # next turn or by none. It is taken into this turn here, before any
+        # entry can answer the turn, and the conversation's slot is cleared:
+        # an entry above the question's own (an empty input, a staged offer's
+        # yes or no) once answered a turn and left it standing, so a bare name
+        # a turn later was acted on as its answer.
+        turn.pending_referent_gap = self._conv.pending_referent_gap
+        self._conv.pending_referent_gap = None
         # The person's word for a web search, cleared on EVERY turn before
         # anything can write it, so a fresh turn carries none until the
         # recogniser or the offer resolver below says otherwise.
@@ -7594,14 +7602,15 @@ class ConversationRouter(RouterInterface):
         re-entering the code-owned ladder with the question's verb and the
         name. The re-entry may handle nothing, so the claim is conditional and
         the ladder then resumes at the next entry. Any other reply lets the
-        question lapse: clearing it is the claim's change, made by the walk."""
+        question lapse: the turn's opening took it from the conversation, so
+        nothing is left to clear."""
         # THE ANSWER TO THE ONE QUESTION the follow-up path asked ("which
         # package would you like me to install?" → "steam", turn 37 of the
         # 2026-10-19 session, which the model then answered as if it knew)
-        # fills the gap it recorded; any other turn that reaches this entry
-        # clears it.
+        # fills the gap it recorded. The question is the one this turn took
+        # at its opening: only the very next turn answers it.
         _s = time.monotonic()
-        gap = getattr(self._conv, "pending_referent_gap", None)
+        gap = turn.pending_referent_gap
         if gap is None:
             return Claim("referent_gap_answer", why=(
                 "skipped", _s, (("reason", "no question is pending"),)))
@@ -7609,7 +7618,6 @@ class ConversationRouter(RouterInterface):
         if not name:
             return Claim(
                 "referent_gap_answer",
-                declining=(("conv:pending_referent_gap", None),),
                 why=("declined", _s,
                      (("reason", "the reply is not a bare name"),)))
         # The tool the resolved ask reaches is not known before the act: the
@@ -7623,14 +7631,14 @@ class ConversationRouter(RouterInterface):
 
     def _act_referent_gap_resolved(self, turn: "_LadderTurn", claim: "Claim"
                                    ) -> "RouteResult | None":
-        """The referent_gap_answer entry's act: the question is cleared and
-        the code-owned ladder re-entered with the resolved ask, under its
-        routes' own gates. Where no route handles it the stage is noted
-        declined and nothing is answered: the ladder resumes at the next
-        entry, on the person's own words."""
+        """The referent_gap_answer entry's act: the code-owned ladder is
+        re-entered with the resolved ask, under its routes' own gates (the
+        question was taken from the conversation at the turn's opening).
+        Where no route handles it the stage is noted declined and nothing is
+        answered: the ladder resumes at the next entry, on the person's own
+        words."""
         _kind, since, resolved = claim.act
-        gap = self._conv.pending_referent_gap
-        self._conv.pending_referent_gap = None
+        gap = turn.pending_referent_gap
         # The re-entry's text as typed: the name the same reader reads from
         # the turn as typed (the cut applies it, _typed_arguments).
         answered = self._act_on_resolved(

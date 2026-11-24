@@ -1467,17 +1467,28 @@ def _asked(router, gap=WHICH_PACKAGE) -> str:
     return _digest(router)
 
 
+def _opened(router, reply):
+    """The reply's turn after the ladder's opening, which takes the pending
+    question into the turn and clears the conversation's slot."""
+    turn = _reply(reply)
+    router._ladder_opening(turn)
+    return turn
+
+
 @pytest.mark.parametrize("reply", ["htop", "the htop package", "htop please"])
 def test_a_bare_name_in_reply_to_the_question_is_claimed_for_a_re_entry_with_its_gates_while_the_question_stays(h, reply):
     router = h.router
-    before = _asked(router)
-    claim = router._claim_referent_gap_answer(_reply(reply))
+    _asked(router)
+    turn = _opened(router, reply)
+    assert turn.pending_referent_gap == WHICH_PACKAGE and router._conv.pending_referent_gap is None
+    before = _digest(router)                                            # the opening took the question
+    claim = router._claim_referent_gap_answer(turn)
     assert (claim.stage, claim.outcome, claim.answerer, claim.tool) == (ENTRY, "conditional", "re-entry", None), claim
     assert claim.gates == ("turn_forbids_tools", "destructive_barrier", "registry") == router_mod.LADDER_GATES
     assert claim.arguments == (("text", "install htop"),) and claim.notes == ()
     assert claim.declining == (("conv:pending_referent_gap", None),)     # what it owes where it is passed over
     assert (claim.act[0], claim.act[2]) == ("referent_gap_resolved", "install htop"), claim.act
-    assert _digest(router) == before                                    # the claim left the question pending
+    assert _digest(router) == before                                    # the claim wrote nothing
 
 
 def test_the_re_entrys_act_clears_the_question_and_the_resolved_ask_is_dispatched_by_the_ladders_own_route(
@@ -1506,8 +1517,9 @@ def test_a_resolved_ask_no_route_handles_is_noted_declined_and_the_ladder_resume
     _path_notes(monkeypatch, notes)
     _trace_writes(monkeypatch, written)
     _asked(router, WHICH_SERVICE)
-    claim = router._claim_referent_gap_answer(_reply("htop"))
+    claim = router._claim_referent_gap_answer(_opened(router, "htop"))
     assert (claim.outcome, claim.act[2]) == ("conditional", "start htop"), claim
+    _asked(router, WHICH_SERVICE)                                        # the opening above took the question
     del h.calls[:]
     result = router.route("htop", decide_only=True)
     assert router._conv.pending_referent_gap is None and h.calls == []
@@ -1542,20 +1554,23 @@ def test_a_turn_that_forbids_tools_has_the_re_entrys_dispatch_stopped_at_its_own
 
 
 @pytest.mark.parametrize("reply", [NEW_QUESTION, "yes", "it", "htop and vlc"])
-def test_a_reply_that_is_not_a_bare_name_lets_the_question_lapse_as_the_claims_change(h, reply):
+def test_a_reply_that_is_not_a_bare_name_lets_the_question_lapse_at_the_turns_opening(h, reply):
     router = h.router
-    before = _asked(router)
-    claim = router._claim_referent_gap_answer(_reply(reply))
+    _asked(router)
+    turn = _opened(router, reply)
+    before = _digest(router)
+    claim = router._claim_referent_gap_answer(turn)
     assert (claim.outcome, claim.why[0], dict(claim.why[2])) == (
         "none", "declined", {"reason": "the reply is not a bare name"}), claim
-    assert claim.declining == (("conv:pending_referent_gap", None),) and claim.notes == () and claim.act is None
+    assert claim.declining == () and claim.notes == () and claim.act is None   # nothing is left to clear
     assert _digest(router) == before
+    _asked(router)
     del h.calls[:]
-    router.route(reply, decide_only=True)                                # the walk makes the change
+    router.route(reply, decide_only=True)                                # the opening spends the question
     assert router._conv.pending_referent_gap is None and h.calls == []
 
     router.reset_conversation_state()
-    claim = router._claim_referent_gap_answer(_reply("htop"))            # nothing was asked: nothing to answer
+    claim = router._claim_referent_gap_answer(_opened(router, "htop"))   # nothing was asked: nothing to answer
     assert (claim.outcome, claim.why[0], dict(claim.why[2]), claim.declining) == (
         "none", "skipped", {"reason": "no question is pending"}, ()), claim
 
