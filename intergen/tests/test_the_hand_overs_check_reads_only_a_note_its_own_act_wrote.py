@@ -23,10 +23,11 @@ D  THE TWO OTHER NOTES ARE USED ONLY BESIDE A TYPED COMMAND'S OWN NOTE. The chec
 E  THE BUILD REACHES NO OTHER FUNCTION OF THE CENSUS than the two that write an act's note and the two that give
    them the store and the text: no second check, no hand-over, no opening.
 F  THE NEXT TURN'S OPENING FINDS NONE. The setter of the turn's text as typed sets the three notes to None, and
-   the ladder's opening, alone, assigns that text, in a statement of its own.
+   with them the plain form the keyword stage notes for its own turn; the ladder's opening, alone, assigns that
+   text, in a statement of its own.
 
 Each clause is shown to fail on the router's own source with one change made to it (the changes below); the first
-is the act that does not write its note. Two cases run the check and the setter themselves.
+is the act that does not write its note. Three cases run the check and the setter themselves.
 """
 from __future__ import annotations
 
@@ -43,7 +44,7 @@ STORE_NAMES = ("_typed_storage", "_turn_typed")
 # function -> (the notes it reads, the notes it writes); a property's setter is NAME.setter
 CENSUS = {
     "_turn_typed_text": (("text",), ()),
-    "_turn_typed_text.setter": ((), ("ambiguous", "moved", "read", "text")),
+    "_turn_typed_text.setter": ((), ("ambiguous", "moved", "plain_form", "read", "text")),
     "_typed_command": ((), ("ambiguous", "moved", "read")),
     "_typed_arguments": (("plain_form", "reentry"), ("read",)),
     "_not_as_typed": (("ambiguous", "moved", "read"), ("ambiguous", "moved", "read")),
@@ -310,9 +311,9 @@ def _violations(source: str) -> list[str]:
 
     # F: the next turn's opening finds none
     if sorted(n for n in given_by_the_setter if n[0] != "text") != [(note, "None") for note in
-                                                                    ("ambiguous", "moved", "read")]:
-        found.append(f"F the setter of the turn's text does not set each of the three notes to None, once: "
-                     f"{sorted(given_by_the_setter)}")
+                                                                    ("ambiguous", "moved", "plain_form", "read")]:
+        found.append(f"F the setter of the turn's text does not set each of the three notes and the plain form to "
+                     f"None, once: {sorted(given_by_the_setter)}")
     assigns = sorted(scope for scope, functions in scopes.items() for function in functions
                      for node in ast.walk(function)
                      if isinstance(node, ast.Attribute) and node.attr == "_turn_typed_text"
@@ -413,10 +414,10 @@ def test_a_build_that_reaches_another_function_of_the_census_is_seen():
 def test_an_opening_that_leaves_one_of_the_three_notes_is_seen():
     found = _violations(_changed(THE_SETTERS_THREE, "        local.read = None\n        local.ambiguous = None\n"))
     assert found == [
-        "A the census of _turn_typed_text.setter is ((), ('ambiguous', 'read', 'text')), the table says "
-        "((), ('ambiguous', 'moved', 'read', 'text'))",
-        "F the setter of the turn's text does not set each of the three notes to None, once: "
-        "[('ambiguous', 'None'), ('read', 'None'), ('text', 'something else')]",
+        "A the census of _turn_typed_text.setter is ((), ('ambiguous', 'plain_form', 'read', 'text')), the table says "
+        "((), ('ambiguous', 'moved', 'plain_form', 'read', 'text'))",
+        "F the setter of the turn's text does not set each of the three notes and the plain form to None, once: "
+        "[('ambiguous', 'None'), ('plain_form', 'None'), ('read', 'None'), ('text', 'something else')]",
     ], found
 
 
@@ -440,3 +441,13 @@ def test_run_the_openings_write_of_the_turns_text_leaves_none_of_the_three_notes
     store.read, store.moved, store.ambiguous = {"tool": "read_file"}, "ls -la", ("ls a?", "ls a")
     router._turn_typed_text = "what time is it"
     assert (store.text, store.read, store.moved, store.ambiguous) == ("what time is it", None, None, None)
+
+
+def test_run_the_openings_write_of_the_turns_text_leaves_no_plain_form_of_an_earlier_turn():
+    """The keyword stage notes a status ask's plain form for the typed re-read of its own turn. The next turn's
+    opening leaves none: a clause of that turn is never read against the plain form of an earlier one."""
+    router = _a_router_with_only_its_store()
+    store = router._typed_storage()
+    store.plain_form = "is nginx running"
+    router._turn_typed_text = "is nginx running"
+    assert (store.text, store.plain_form) == ("is nginx running", None)

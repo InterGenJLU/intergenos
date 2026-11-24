@@ -16578,6 +16578,7 @@ class ConversationRouter(RouterInterface):
         local.read = None
         local.moved = None
         local.ambiguous = None
+        local.plain_form = None
 
     def _typed_storage(self):
         local = getattr(self, "_turn_typed", None)
