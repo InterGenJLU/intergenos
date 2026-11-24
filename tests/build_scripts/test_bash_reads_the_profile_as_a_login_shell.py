@@ -5,7 +5,7 @@ and so that a shell started with no PATH never searches its working directory.
 
 The desktop session relaunches itself through the person's login shell, its
 argv[0] beginning with '-' and the command given with -c, so that what
-/etc/profile and /etc/profile.d add (PATH entries, EDITOR, the locale) reaches
+/etc/profile.d adds (PATH entries, the certificate bundle pip reads) reaches
 every app started from the desktop. bash reads those files in that form only
 when it is built with NON_INTERACTIVE_LOGIN_SHELLS (config-top.h); without it
 only the --login option makes a shell that is not interactive read them.
