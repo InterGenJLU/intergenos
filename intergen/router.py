@@ -11486,14 +11486,20 @@ class ConversationRouter(RouterInterface):
         # reply just abandons the offer and routes normally.
         if self._conv.pending_memory_offer is not None:
             kind, key, value, original = self._conv.pending_memory_offer
-            if MemoryManager.is_affirmative(user_input):
+            # The action offer's own yes-table: a yes is the acceptance only
+            # when nothing but its restatement follows it. "yes, but i prefer
+            # emacs" once stored the staged "vim": a yes that carries another
+            # ask lets the offer lapse, and the reply reads on as its own.
+            if (MemoryManager.is_affirmative(user_input)
+                    and MemoryManager.is_acceptance_restating_tail(
+                        MemoryManager.strip_affirmative_prefix(user_input))):
                 if kind == "preference":
                     return False, ("offer_stored", key, value)
                 return False, ("offer_re_route", original)
             if MemoryManager.is_negative(user_input):
                 return False, ("offer_declined",)
-            # Neither yes nor no — the offer lapses; fall through to route this
-            # input on its own merits.
+            # Neither a yes nor a no — the offer lapses; fall through to route
+            # this input on its own merits.
             lapses = True
 
         # A request to remember beside another request: the clause that opens
