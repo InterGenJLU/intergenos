@@ -23,6 +23,8 @@ configure_flags:
 - --with-installed-readline
 - --prefix=/usr
 - --host=${IGOS_TARGET}
+# A login shell started with -c reads the login profile (see build.sh).
+- CPPFLAGS=-DNON_INTERACTIVE_LOGIN_SHELLS
 patches: []
 verify_paths:
   - /usr/bin/bash

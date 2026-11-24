@@ -5,12 +5,17 @@
 # Bash 5.3
 # LFS 13.0 Section 8.37
 
+# NON_INTERACTIVE_LOGIN_SHELLS (config-top.h): a login shell started with -c
+# (argv[0] beginning with '-') reads /etc/profile and the login profile, as
+# one started with --login does. The desktop session relaunches itself that
+# way, so what /etc/profile.d adds reaches the apps started from it.
 configure() {
     set -e
     ./configure --prefix=/usr             \
         --without-bash-malloc             \
         --with-installed-readline         \
-        --docdir=/usr/share/doc/bash-5.3
+        --docdir=/usr/share/doc/bash-5.3  \
+        CPPFLAGS=-DNON_INTERACTIVE_LOGIN_SHELLS
 }
 
 build() {
