@@ -43,7 +43,9 @@ WHAT IS ASSERTED
   spelling, is refused before anything is written (the dry run included), and
   every spelling of the private repository is accepted;
 * a real anchor run pushes through an ssh stand-in that serves the private
-  repository's URL from a local bare repository, and lands there.
+  repository's URL from a local bare repository, and lands there;
+* a refused anchor push shows the refusal's reason on the anchor step's
+  standard error, whichever stream the refusing hook wrote it to.
 
 Every check below runs the REAL scripts as subprocesses.  Nothing here is a
 re-implementation of the logic under test.
@@ -731,6 +733,53 @@ class TestAnchorTrackerPushesOnlyToThePrivateRepository(_TrackerHarness):
                     "%r\nstdout=%r stderr=%r" % (url, r.stdout, r.stderr),
                 )
                 self.assertIn("DRY RUN", r.stdout)
+
+
+class TestAnchorTrackerShowsWhyItsPushWasRefused(_TrackerHarness):
+    """A refused private push says why, where the person pushing reads it.
+
+    The anchor step used to discard both streams of its push, so a refusal
+    showed only that the push had failed. git hands a pre-push hook's standard
+    output to the push's standard output (measured on git 2.39), and the
+    private repository's own hook prints its refusals there, so both streams
+    of the push have to reach the person.
+    """
+
+    def test_a_refused_push_shows_its_reason(self):
+        hooks = self.tmp / "private-hooks"
+        hooks.mkdir()
+        hook = hooks / "pre-push"
+        hook.write_text(
+            "#!/bin/sh\n"
+            "echo 'refusal reason on standard output'\n"
+            "echo 'refusal reason on standard error' >&2\n"
+            "exit 1\n"
+        )
+        hook.chmod(0o755)
+        _git(self.private, "config", "core.hooksPath", str(hooks), env=self.env)
+        r = self.run_tracker(
+            self.public_head, coauthor="Test Author <noreply@example.invalid>")
+        self.assertEqual(
+            r.returncode, 1,
+            "a refused push did not fail the anchor step\nstdout=%r stderr=%r"
+            % (r.stdout, r.stderr),
+        )
+        for reason in ("refusal reason on standard output",
+                       "refusal reason on standard error"):
+            with self.subTest(reason=reason):
+                self.assertIn(
+                    reason, r.stderr,
+                    "the refused push's reason did not reach the anchor "
+                    "step's standard error\nstdout=%r stderr=%r"
+                    % (r.stdout, r.stderr),
+                )
+        remote_master = _git(
+            self.private_bare, "rev-parse", "refs/heads/master", env=self.env
+        ).stdout.strip()
+        self.assertEqual(
+            remote_master, self.private_head_before,
+            "a refused push still reached the private remote",
+        )
 
 
 if __name__ == "__main__":
