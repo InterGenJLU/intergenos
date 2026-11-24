@@ -1500,6 +1500,11 @@ def _names_the_staged_action(text: str, command: str, tool: str,
                   or _PRO_VERB_AFFIRMATIVE_RE.match(text or ""))
     if not refers:
         return False
+    # "install the package htop" over a staged steam install refers ("the
+    # package") and carries the staged verb, but names another object: it is
+    # not this. Neither is "run the command ls" over any staged action.
+    if not _reply_names_the_staged_object(text, command, tool, args):
+        return False
     if verb in ("run", "execute", "do", "try"):
         return True
     staged = None
@@ -1508,6 +1513,58 @@ def _names_the_staged_action(text: str, command: str, tool: str,
     if staged is None:
         staged = (_package_action_arguments(command) or {}).get("action")
     return _PKM_ACTION_OF_VERB.get(verb) == staged
+
+
+# The words a reply holds beside the object it names, none of them an object:
+# the kinds of things, every form of the action verbs, the action nouns, and
+# the grammatical, courtesy and filler words of a reply. A word outside this
+# set is a NAME ("htop", "ls", "gimp"). The set holds no content word, so a
+# reply's name is never mistaken for a word of the sentence.
+_REPLY_GRAMMAR_WORDS = frozenset({
+    "please", "pls", "thanks", "thank", "you", "ok", "okay", "sure", "yes",
+    "yeah", "yep", "go", "ahead", "just", "now", "then", "also", "too",
+    "instead", "again", "right", "away", "kindly", "can", "could", "would",
+    "will", "should", "shall", "may", "might", "must", "i", "we", "want",
+    "need", "like", "let", "lets", "be", "is", "are", "am", "was", "do",
+    "does", "did", "done", "make", "so", "called", "named", "other",
+    "another", "as", "at", "by", "with", "but", "first", "dont", "its",
+    "thats", "im", "actually", "all", "same",
+})
+_REPLY_NON_OBJECT_WORDS = (_GENERIC_ACTION_OBJECTS | _REPLY_GRAMMAR_WORDS
+                           | frozenset(_ACTION_VERB_BASE)
+                           | frozenset(_ACTION_NOUN_VERB))
+_REPLY_WORD_RE = re.compile(r"[a-z0-9][a-z0-9.+@_-]*")
+
+
+def _reply_words(text: str) -> "list[str]":
+    """The words of a reply or a command, lowercased, an apostrophe dropped
+    ("don't" is one word), a closing mark stripped."""
+    words = _REPLY_WORD_RE.findall((text or "").lower().replace("'", "")
+                                   .replace("’", ""))
+    return [w.rstrip(".-") for w in words if w.rstrip(".-")]
+
+
+def _reply_names_the_staged_object(text: str, command: str, tool: str,
+                                   args: "dict | None") -> bool:
+    """True when the reply names no concrete object ("install it", "run that
+    install", "do it") or names only the staged one ("install steam" over a
+    staged steam install); False when it names any other ("install the
+    package htop", "run the command ls" over a staged steam install). The
+    staged object is read from the staged action's arguments and command."""
+    named = {w for w in _reply_words(text) if w not in _REPLY_NON_OBJECT_WORDS}
+    if not named:
+        return True
+    staged = set(_reply_words(command))
+    if isinstance(args, dict):
+        for key in ("package", "command", "unit", "name", "path"):
+            staged.update(_reply_words(str(args.get(key) or "")))
+    return named <= staged
+
+
+# A reply that refuses the act itself: the negation governs the verb ("don't
+# install it", "do not run that"), so what follows it is no separate ask.
+_REFUSES_THE_ACT_RE = re.compile(r"^\s*(?:don'?t|don’t|do\s+not|never)\b",
+                                 re.IGNORECASE)
 
 
 def _command_as_request(cmd: str) -> str:
@@ -12503,6 +12560,11 @@ class ConversationRouter(RouterInterface):
         # the 2026-10-19 session lapsed the install offer on "run that
         # install"). Only the exact staged action runs; a different verb over
         # the offer is not this and lapses as before.
+        if _REFUSES_THE_ACT_RE.match(user_input):
+            # "don't install it": the refusal of the staged action itself. The
+            # offer is declined; nothing after the negation is routed, since a
+            # routed "install it" would resolve to the very object refused.
+            return ("declined", command)
         if (MemoryManager.is_acceptance_restating_tail(user_input)
                 or _names_the_staged_action(user_input, command, _tool, _args)):
             return ("run", command, _tool, _held(_args), _fields(
