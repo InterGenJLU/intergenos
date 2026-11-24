@@ -177,5 +177,22 @@ class OnlyAnInteractiveShellSetsTheEditorAndTheSortOrder(unittest.TestCase):
                 self.assertEqual(exported.get("LC_COLLATE"), PERSON_LANG)
 
 
+class OnlyAShellAPersonTypesInHasAPrompt(unittest.TestCase):
+    """profile.d/prompt.sh sets PS1. A login shell that runs a command (the
+    desktop's relaunch) reads /etc/profile.d twice, through /etc/profile and
+    again through /etc/bashrc; a PS1 set in the first read let the completion
+    loader, which tests PS1, load in the second, and the session's upload
+    carried the prompt into every app's environment."""
+
+    def test_a_desktop_login_has_no_prompt_and_a_person_s_shell_has_one(self):
+        exported = _exports({"TERM": TERMINAL, "LANG": PERSON_LANG},
+                            NON_INTERACTIVE_LOGIN)
+        self.assertNotIn("PS1", exported)
+        for args in (INTERACTIVE, INTERACTIVE_LOGIN):
+            with self.subTest(args=args):
+                exported = _exports({"TERM": TERMINAL, "LANG": PERSON_LANG}, args)
+                self.assertIn("\\u", exported.get("PS1", ""))
+
+
 if __name__ == "__main__":
     unittest.main()
