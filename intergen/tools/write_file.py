@@ -563,6 +563,41 @@ class BesideFileNotRemoved(OSError):
     made beside it; that file is still there, named in the words."""
 
 
+class NotAppendedInPlace(Exception):
+    """The target is one an append in place would change beyond what was
+    checked; nothing was written to it. The words are the refusal's."""
+
+
+class AppendEndedPartWay(Exception):
+    """An append in place ended before all of its bytes were added: stopped
+    (`stopped`) or refused by the kernel (the error is the cause). The
+    earlier content is whole, and `added` of the addition's `total` bytes
+    follow it."""
+
+    def __init__(self, added: int, total: int, *, stopped: bool) -> None:
+        super().__init__(added, total)
+        self.added = added
+        self.total = total
+        self.stopped = stopped
+
+
+#: The next step a refusal of a file another program holds open tells.
+_CLOSE_AND_ASK_AGAIN = "Close it there and ask again"
+
+
+def _refused_words(words: str, next_step: str) -> str:
+    """A refusal before any write, in the words the person reads after
+    "Refused: ": why, that nothing was written, and the next step when there
+    is one."""
+    return f"{words}; nothing was written" + (f". {next_step}" if next_step else "")
+
+
+#: The most bytes one write of an append in place takes. A piece longer than
+#: one line ends at the last line end within it, so what another program
+#: appends between two pieces lands between whole lines of the addition.
+_APPEND_PIECE = 1 << 20
+
+
 class _StopsTheWrite:
     """While entered in the main thread, the first SIGTERM raises WriteStopped,
     until the write is replacing its target: from then on a SIGTERM is only
@@ -637,9 +672,34 @@ def _mount_id(fd: int) -> str | None:
     return None
 
 
-def _holders(st: os.stat_result) -> list[str]:
+def _writes_at_its_own_place(pid: str, descriptor: str) -> bool:
+    """Whether the open descriptor `descriptor` of the process `pid` writes
+    its file at a place of its own: open for writing (O_WRONLY or O_RDWR)
+    without O_APPEND, by the kernel's record of it (/proc/<pid>/fdinfo). A
+    descriptor closed since it was seen is False; a record that cannot be read
+    otherwise is True, so a holder that may write over an addition is never
+    passed as one that cannot."""
+    try:
+        with open(f"/proc/{pid}/fdinfo/{descriptor}", encoding="ascii") as info:
+            for line in info:
+                if line.startswith("flags:"):
+                    flags = int(line.split()[1], 8)
+                    return bool(flags & os.O_ACCMODE) and not flags & os.O_APPEND
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    return True
+
+
+def _holders(st: os.stat_result, *,
+             only_writing_at_their_own_place: bool = False) -> list[str]:
     """The other processes this account can see holding the file `st` open,
-    each as its name and pid, read from their open descriptors (/proc)."""
+    each as its name and pid, read from their open descriptors (/proc); with
+    `only_writing_at_their_own_place`, only those holding it open for writing
+    without O_APPEND (_writes_at_its_own_place). A process whose descriptors
+    this account cannot list (another account's, or one this process's /proc
+    does not show) is not seen."""
     found: list[str] = []
     me = str(os.getpid())
     try:
@@ -659,6 +719,9 @@ def _holders(st: os.stat_result) -> list[str]:
             except OSError:
                 continue
             if (there.st_dev, there.st_ino) == (st.st_dev, st.st_ino):
+                if (only_writing_at_their_own_place
+                        and not _writes_at_its_own_place(pid, descriptor)):
+                    continue
                 try:
                     with open(f"/proc/{pid}/comm", encoding="utf-8",
                               errors="replace") as comm:
@@ -671,25 +734,26 @@ def _holders(st: os.stat_result) -> list[str]:
 
 
 def _replace_refusal(path: Path, target_fd: int, st: os.stat_result,
-                     dir_fd: int, name: str) -> str | None:
+                     dir_fd: int, name: str) -> tuple[str, str] | None:
     """Why the existing file `st` (open as `target_fd`, named `name` in the
     directory `dir_fd`) cannot be replaced whole by a new file renamed over it,
-    or None when it can. Asked before anything is written."""
+    with the next step the person can take ("" when the words name none), or
+    None when it can. Asked before anything is written."""
     shown = repr(str(path))
     if st.st_nlink > 1:
-        return (f"{shown} is one of {st.st_nlink} names for the same file (hard "
-                f"links); a replacement would leave the other names holding the "
-                f"earlier content")
+        return ((f"{shown} is one of {st.st_nlink} names for the same file (hard "
+                 f"links); a replacement would leave the other names holding the "
+                 f"earlier content"), "")
     if st.st_uid != os.geteuid() and os.geteuid() != 0:
         try:
             owner = pwd.getpwuid(st.st_uid).pw_name
         except KeyError:
             owner = f"uid {st.st_uid}"
-        return (f"{shown} belongs to {owner}; a replacement made here would "
-                f"belong to this account instead")
+        return ((f"{shown} belongs to {owner}; a replacement made here would "
+                 f"belong to this account instead"), "")
     if st.st_mode & (stat.S_ISUID | stat.S_ISGID):
-        return (f"{shown} carries a set-user-ID or set-group-ID bit, which a "
-                f"replacement made here would not keep")
+        return ((f"{shown} carries a set-user-ID or set-group-ID bit, which a "
+                 f"replacement made here would not keep"), "")
     try:
         attributes = os.listxattr(target_fd)
     except OSError as e:
@@ -697,24 +761,103 @@ def _replace_refusal(path: Path, target_fd: int, st: os.stat_result,
             raise
         attributes = []
     if attributes:
-        return (f"{shown} carries extended attributes "
-                f"({', '.join(sorted(attributes))}), which a replacement would "
-                f"not carry")
+        return ((f"{shown} carries extended attributes "
+                 f"({', '.join(sorted(attributes))}), which a replacement would "
+                 f"not carry"), "")
     if _mount_id(target_fd) != _mount_id(dir_fd):
-        return (f"something is mounted on {shown}, and a mounted file cannot be "
-                f"replaced by a rename")
+        return ((f"something is mounted on {shown}, and a mounted file cannot be "
+                 f"replaced by a rename"), "")
     holders = _holders(st)
     if holders:
-        return (f"{shown} is open in {', '.join(holders)}; a replacement would "
-                f"not reach the file that program holds")
+        return ((f"{shown} is open in {', '.join(holders)}; a replacement would "
+                 f"not reach the file that program holds"), "")
     return None
+
+
+def _append_refusal(path: Path, target_fd: int, st: os.stat_result,
+                    dir_fd: int) -> tuple[str, str] | None:
+    """Why the existing file `st` (open as `target_fd` in the directory
+    `dir_fd`) is not appended to in place, with the next step the person can
+    take ("" when the words name none), or None when it is. Asked before
+    anything is written, each of it read from the open descriptor (fstat, its
+    mount, and the holders' own descriptors), so the file asked about is the
+    file written. Only what an append in place would change beyond the one
+    file this name was checked as is refused: an append through this name
+    keeps the file's owner, group, mode, attributes and access list, reaches
+    every program holding it and needs no new file in the folder."""
+    shown = repr(str(path))
+    if st.st_nlink > 1:
+        # The places never written (_never_written) are known by their
+        # names: the same file under another name may be one of them.
+        return ((f"{shown} is one of {st.st_nlink} names for the same file "
+                 f"(hard links); an append through this name would change it "
+                 f"under its other names too, and those were not checked "
+                 f"against the places that are never written"), "")
+    if _mount_id(target_fd) != _mount_id(dir_fd):
+        return ((f"something is mounted on {shown}; an append would change "
+                 f"the file mounted there, which was not checked by its own "
+                 f"name"), "")
+    if st.st_mode & (stat.S_ISUID | stat.S_ISGID):
+        return ((f"{shown} carries a set-user-ID or set-group-ID bit, so it "
+                 f"runs with the rights of its owner or group; an append would "
+                 f"change what it runs"
+                 + ("" if os.geteuid() == 0 else
+                    ", and the kernel would clear the bit")), "")
+    writers = _holders(st, only_writing_at_their_own_place=True)
+    if writers:
+        return ((f"{shown} is open for writing in {', '.join(writers)}, "
+                 f"which writes at its own place in the file and could write "
+                 f"over what an append adds"), _CLOSE_AND_ASK_AGAIN)
+    return None
+
+
+def _piece_end(data: memoryview) -> int:
+    """How many of `data`'s bytes the next write of an append takes: all of
+    them up to _APPEND_PIECE, else up to and with the last line end within
+    that many, else that many."""
+    if len(data) <= _APPEND_PIECE:
+        return len(data)
+    cut = bytes(data[:_APPEND_PIECE]).rfind(b"\n")
+    return cut + 1 if cut >= 0 else _APPEND_PIECE
+
+
+def _appended_in_place(target_fd: int, addition: bytes,
+                       stops: "_StopsTheWrite") -> None:
+    """Add `addition` at the end of the file open as `target_fd` (O_APPEND),
+    in pieces (_piece_end), each placed at the file's end by the kernel as it
+    is written, so nothing another program appends meanwhile is lost. A stop
+    from here on is noted and honoured between pieces; the earlier content is
+    never written. Raises AppendEndedPartWay when a stop or the kernel's error
+    ends it before every byte is added."""
+    data = memoryview(addition)
+    total = len(data)
+    added = 0
+    # From the first byte on, a SIGTERM only notes the stop (_StopsTheWrite),
+    # so the count of bytes added is never lost to an exception mid-write.
+    stops.replacing = True
+    while added < total:
+        if stops.stop_seen:
+            raise AppendEndedPartWay(added, total, stopped=True)
+        piece = data[added:added + _piece_end(data[added:])]
+        while piece:
+            try:
+                written = os.write(target_fd, piece)
+                if not written:
+                    raise OSError(errno.EIO, "the kernel took none of the "
+                                  "bytes it was given")
+            except OSError as e:
+                raise AppendEndedPartWay(added, total, stopped=False) from e
+            added += written
+            piece = piece[written:]
 
 
 def _write_whole(path: Path, content: str, *, append: bool,
                  create_only: bool, made: Any) -> None:
-    """Write `content` (after the file's own bytes, for an append) to a new
-    file beside `path`, and rename that over `path` only once it is whole and
-    on disk; see the section comment above.
+    """Write `content` to a new file beside `path`, and rename that over
+    `path` only once it is whole and on disk; see the section comment above.
+    An append to a file that is there is made in place instead, at the
+    file's end (O_APPEND), so nothing another program appends meanwhile is
+    lost (_appended_in_place).
 
     An existing target is opened first, as every write opened it, so the
     install's secret files and, under the privileged runner, a path that no
@@ -723,11 +866,14 @@ def _write_whole(path: Path, content: str, *, append: bool,
     name is asked the secret question of its canonical directory, and the new
     file is given it only if nothing has taken it meanwhile.
 
-    Raises NotReplacedWhole with the refusal's words, FileExistsError when a
-    new file's name was taken meanwhile, WriteStopped when a stop came before
-    the replacement, and the open's own errors (InstallSecretRefused,
-    HeldOpenRefused, PathNotOpenedAsChecked, OSError). In every case the
-    target is as it was and the file made beside it is gone.
+    Raises NotReplacedWhole or NotAppendedInPlace with the refusal's words,
+    FileExistsError when a new file's name was taken meanwhile, WriteStopped
+    when a stop came before the replacement or before an append's first byte,
+    AppendEndedPartWay when an append in place ended part way, and the open's
+    own errors (InstallSecretRefused, HeldOpenRefused, PathNotOpenedAsChecked,
+    OSError). In every case but the last the target is as it was and the
+    file made beside it is gone; an append ended part way leaves the earlier
+    content whole with the part of the addition it names after it.
     """
     shown = repr(str(path))
     beside_name = _beside_name(path.name)
@@ -748,13 +894,13 @@ def _write_whole(path: Path, content: str, *, append: bool,
             if existing and create_only:
                 raise FileExistsError(errno.EEXIST, "a create never replaces a file",
                                       os.fspath(path))
-            old = b""
             if existing:
                 if made is not None:
                     made.close()
                     made = None
                 target_fd = dispatch_token.opened_refusing_install_secrets(
-                    path, (os.O_RDWR if append else os.O_WRONLY) | os.O_CLOEXEC)
+                    path, (os.O_WRONLY | os.O_APPEND if append else os.O_WRONLY)
+                    | os.O_CLOEXEC)
                 st = os.fstat(target_fd)
                 kernel_path = os.readlink(f"/proc/self/fd/{target_fd}")
                 if kernel_path != os.fspath(path):
@@ -768,18 +914,17 @@ def _write_whole(path: Path, content: str, *, append: bool,
                     raise NotReplacedWhole(
                         f"{shown} was replaced while this write was being made; "
                         f"nothing was written")
+                if append:
+                    refusal = _append_refusal(path, target_fd, st, dir_fd)
+                    if refusal is not None:
+                        raise NotAppendedInPlace(_refused_words(*refusal))
+                    _appended_in_place(target_fd, content.encode(
+                        "utf-8" if sys.flags.utf8_mode else locale.getencoding()),
+                        stops)
+                    return
                 refusal = _replace_refusal(path, target_fd, st, dir_fd, name)
                 if refusal is not None:
-                    raise NotReplacedWhole(f"{refusal}; nothing was written")
-                if append:
-                    chunks, offset = [], 0
-                    while True:
-                        chunk = os.pread(target_fd, 1 << 20, offset)
-                        if not chunk:
-                            break
-                        chunks.append(chunk)
-                        offset += len(chunk)
-                    old = b"".join(chunks)
+                    raise NotReplacedWhole(_refused_words(*refusal))
                 beside_path = os.path.join(parent, beside_name)
             else:
                 # Asked before the new file is made, as a create always asked,
@@ -835,7 +980,7 @@ def _write_whole(path: Path, content: str, *, append: bool,
                     f"replacement made here would have the group "
                     f"{_group_name(made_st.st_gid)}; nothing was written")
             encoding = "utf-8" if sys.flags.utf8_mode else locale.getencoding()
-            data = memoryview(old + content.encode(encoding))
+            data = memoryview(content.encode(encoding))
             try:
                 while data:
                     data = data[os.write(temp_fd, data[:1 << 20]):]
@@ -1189,22 +1334,77 @@ class WriteFileTool(BaseTool):
         # is whole and on disk. An existing target is opened first, as before,
         # and refused there if it is one of the install's credential files,
         # a FIFO or a device, or, under the privileged runner, not what was
-        # checked; it is never emptied or written in place. A create's new file
-        # takes its name only if nothing has taken it, so a file that is there
-        # by now is refused and never replaced. An append is the file's own
-        # bytes followed by the words added, replaced the same way.
+        # checked; it is never emptied, and only an append writes it in place.
+        # A create's new file takes its name only if nothing has taken it, so
+        # a file that is there by now is refused and never replaced. An append
+        # to a file that is there adds the words at its end in place
+        # (O_APPEND), so what another program appends meanwhile is kept; a
+        # stop or a full disk part way leaves the earlier content whole with
+        # the part of the words added, and the answer says how much.
         try:
             _write_whole(path, content, append=append,
                          create_only=create_only, made=made)
         except WriteStopped:
-            words = (f"the write to {str(path)!r} was stopped before its new "
-                     f"content replaced the file, so the file "
-                     f"{'keeps its earlier content' if diff_text else 'was not made'}"
-                     f" and nothing of the write is left")
+            if append and diff_text:
+                words = (f"the append to {str(path)!r} was stopped before "
+                         f"anything was added, so the file keeps its earlier "
+                         f"content and nothing of the append is in it")
+            else:
+                words = (f"the write to {str(path)!r} was stopped before its "
+                         f"new content replaced the file, so the file "
+                         f"{'keeps its earlier content' if diff_text else 'was not made'}"
+                         f" and nothing of the write is left")
             return ToolResult(
                 call_id="", name=self.name,
                 content=f"Stopped: {words}.", success=False,
                 executed=False, outcome="stopped", refusal=words,
+            )
+        except AppendEndedPartWay as ended:
+            if not ended.added:
+                # Nothing was added: the file is as it was.
+                if ended.stopped:
+                    words = (f"the append to {str(path)!r} was stopped before "
+                             f"anything was added, so the file keeps its "
+                             f"earlier content and nothing of the append is "
+                             f"in it")
+                    return ToolResult(
+                        call_id="", name=self.name,
+                        content=f"Stopped: {words}.", success=False,
+                        executed=False, outcome="stopped", refusal=words,
+                    )
+                return ToolResult(
+                    call_id="", name=self.name,
+                    content=(f"Write failed: {ended.__cause__}; nothing was "
+                             f"added to {str(path)!r}, which keeps its earlier "
+                             f"content"),
+                    success=False,
+                    executed=False, outcome="path_refused",
+                    refusal=(f"{str(path)!r} could not be appended to "
+                             f"({getattr(ended.__cause__, 'strerror', None) or ended.__cause__}); "
+                             f"nothing was written"),
+                )
+            # Part of the words is in the file: not a refusal, and said so
+            # with the bytes added.
+            part = (f"{ended.added} of the {ended.total} bytes of the addition "
+                    f"were added after the earlier content of {str(path)!r}, "
+                    f"which is whole; the rest was not added")
+            if ended.stopped:
+                return ToolResult(
+                    call_id="", name=self.name,
+                    content=f"Stopped part way: {part}.", success=False,
+                    executed=True, outcome="stopped",
+                )
+            return ToolResult(
+                call_id="", name=self.name,
+                content=f"Append failed part way: {ended.__cause__}; {part}.",
+                success=False, executed=True,
+            )
+        except NotAppendedInPlace as refused:
+            return ToolResult(
+                call_id="", name=self.name,
+                content=f"Refused: {refused}.", success=False,
+                executed=False, outcome="path_refused",
+                refusal=str(refused),
             )
         except BesideFileNotRemoved as e:
             # Not a refusal: something of this write is still on disk.
