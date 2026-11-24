@@ -1493,17 +1493,24 @@ def _names_the_staged_action(text: str, command: str, tool: str,
     never a different action ("remove it" over an install offer is not this).
     The verb must be the staged action's, or a plain run/do; its object must
     refer to the offer (it, that, the install), not name something else."""
+    # "install the package htop" over a staged steam install refers ("the
+    # package") and carries the staged verb, but names another object: it is
+    # not this. Neither is "run the command ls" over any staged action.
+    return (_is_the_staged_verb_with_a_referent(text, command, tool, args)
+            and _reply_names_the_staged_object(text, command, tool, args))
+
+
+def _is_the_staged_verb_with_a_referent(text: str, command: str, tool: str,
+                                        args: "dict | None") -> bool:
+    """True when the turn carries the STAGED action's verb, or a plain
+    run/do/try, with an object that refers to the offer (it, that, the
+    install), whatever else it names."""
     verb, _kind = _follow_up_action(text or "")
     if verb is None:
         return False
     refers = bool(_acts_on_a_referent(text) or _ACTION_NOUN_RE.search(text or "")
                   or _PRO_VERB_AFFIRMATIVE_RE.match(text or ""))
     if not refers:
-        return False
-    # "install the package htop" over a staged steam install refers ("the
-    # package") and carries the staged verb, but names another object: it is
-    # not this. Neither is "run the command ls" over any staged action.
-    if not _reply_names_the_staged_object(text, command, tool, args):
         return False
     if verb in ("run", "execute", "do", "try"):
         return True
@@ -1713,6 +1720,30 @@ _NEGATION_WORDS = frozenset({
 _ACCEPTS_THE_ACT_RE = re.compile(
     r"\b(?:go\s+ahead|go\s+for\s+it|proceed|please\s+do|do\s+(?:it|that|so)|"
     r"run\s+(?:it|that)|try\s+(?:it|that))\b", re.IGNORECASE)
+
+
+# An imperative opened by its verb, after any yes-word or courtesy word:
+# "please run it asap", "ok run it pronto".
+_OPENS_WITH_A_VERB_RE = re.compile(
+    r"^\s*(?:(?:please|pls|ok|okay|just|sure|yes|yeah|yep|kindly|alright|so|"
+    r"then|now)\b[\s,!.]*)*(?P<verb>[a-z]+)\b", re.IGNORECASE)
+
+
+def _is_the_staged_act_with_words_unread(text: str, command: str, tool: str,
+                                         args: "dict | None") -> bool:
+    """True for an imperative of the staged act itself that holds words the
+    reply's reader cannot take ("please run it asap", "ok run it pronto"):
+    the act's verb (or run, do, try) opens it and its object refers to the
+    offer, no other object sits in a name's position, and a word outside the
+    reader's word sets is left over. It is no clear yes and no other ask, so
+    it is asked once and never handed to the model."""
+    m = _OPENS_WITH_A_VERB_RE.match(text or "")
+    if not m or m.group("verb").lower() not in _ACTION_VERB_BASE:
+        return False
+    if _reply_position_names(text):
+        return False
+    return (_is_the_staged_verb_with_a_referent(text, command, tool, args)
+            and not _reply_names_the_staged_object(text, command, tool, args))
 
 
 def _command_as_request(cmd: str) -> str:
@@ -12803,6 +12834,12 @@ class ConversationRouter(RouterInterface):
             return ("run", command, _tool, _held(_args), _fields(
                 command=command, user_msg=user_input, dispatched=True,
                 own_words=True, tool=_tool, arguments=_held(_args)))
+        if _is_the_staged_act_with_words_unread(user_input, command, _tool, _args):
+            # "please run it asap", "ok run it pronto": the staged act in the
+            # person's own words with a word the reader cannot take. Lapsed,
+            # the turn went to the model; it is asked once instead, nothing
+            # runs and the offer stays staged.
+            return ("ask", command, "unread")
         if MemoryManager.is_bare_negative(user_input):
             return ("declined", command)
         if MemoryManager.is_negative(user_input):
