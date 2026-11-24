@@ -504,6 +504,40 @@ BESIDE_SUFFIX = ".intergen-write"
 #: (linux/fs.h), for a write that makes a new file.
 _RENAME_NOREPLACE = 1
 
+#: The most bytes a folder entry's name holds (NAME_MAX, linux/limits.h).
+_NAME_MAX = 255
+
+
+def _beside_name(name: str) -> str:
+    """The hidden name a write gives the file it makes beside the target
+    `name`: the target's own name, shortened by whole characters when all of
+    it would not fit in a folder entry, then a random part, then
+    BESIDE_SUFFIX."""
+    tail = f".{secrets.token_hex(6)}{BESIDE_SUFFIX}"
+    room = _NAME_MAX - 1 - len(os.fsencode(tail))
+    stem = name
+    while len(os.fsencode(stem)) > room:
+        stem = stem[:-1]
+    return f".{stem}{tail}"
+
+
+def _a_name_is_there(name: str, dir_fd: int | None, path: str) -> bool:
+    """Whether a folder entry is at the beside file's name, looked up by the
+    route its removal took. A lookup that finds no entry (none there, a part
+    of the path that is not a folder, a name too long to be one) is False; any
+    other answer, the entry seen or the lookup itself refused, is True, so a
+    file that may be left is never told as gone."""
+    try:
+        if dir_fd is not None:
+            os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        else:
+            os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as e:
+        return e.errno != errno.ENAMETOOLONG
+    return True
+
 
 class WriteStopped(BaseException):
     """A stop reached a write before its new content replaced the target.
@@ -696,9 +730,13 @@ def _write_whole(path: Path, content: str, *, append: bool,
     target is as it was and the file made beside it is gone.
     """
     shown = repr(str(path))
-    beside_name = f".{path.name}.{secrets.token_hex(6)}{BESIDE_SUFFIX}"
+    beside_name = _beside_name(path.name)
     target_fd = temp_fd = dir_fd = None
     beside_path = os.path.join(os.fspath(path.parent), beside_name)
+    # Set just before the new file's open: from there on a stop can leave the
+    # new file made with no descriptor returned, so it is looked for by name.
+    # A write that ends before that open made nothing beside its target.
+    beside_tried = False
     replaced = False
     with _StopsTheWrite() as stops:
         try:
@@ -750,6 +788,7 @@ def _write_whole(path: Path, content: str, *, append: bool,
                     os.path.join(os.path.realpath(path.parent), path.name))
                 if reason is not None:
                     raise dispatch_token.InstallSecretRefused(reason)
+            beside_tried = True
             try:
                 temp_fd = dispatch_token.opened_refusing_install_secrets(
                     beside_path,
@@ -838,7 +877,7 @@ def _write_whole(path: Path, content: str, *, append: bool,
                 finally:
                     os.close(directory)
         finally:
-            if not replaced:
+            if not replaced and beside_tried:
                 # By the folder's descriptor once it is held, by name before:
                 # a stop can land between the new file's making and its
                 # descriptor's return, so this never waits on one.
@@ -850,11 +889,17 @@ def _write_whole(path: Path, content: str, *, append: bool,
                 except FileNotFoundError:
                     pass
                 except OSError as e:
-                    left = os.path.join(os.path.dirname(beside_path), beside_name)
-                    raise BesideFileNotRemoved(
-                        e.errno, f"the file made beside {shown} to hold the new "
-                        f"content, {left!r}, could not be removed "
-                        f"({e.strerror or e}); {shown} was not changed") from e
+                    # The removal's own error (a read-only mount answers it
+                    # before the name is looked up) says nothing of whether
+                    # the new file was made: it is told as left only when an
+                    # entry is at its name.
+                    if _a_name_is_there(beside_name, dir_fd, beside_path):
+                        left = os.path.join(os.path.dirname(beside_path),
+                                            beside_name)
+                        raise BesideFileNotRemoved(
+                            e.errno, f"the file made beside {shown} to hold the "
+                            f"new content, {left!r}, could not be removed "
+                            f"({e.strerror or e}); {shown} was not changed") from e
             for fd in (temp_fd, target_fd, dir_fd):
                 if fd is not None:
                     os.close(fd)

@@ -26,7 +26,14 @@ These cells hold that, by run:
 * what a rename does replace keeps what the person sees: a link's file is
   replaced and the link stays a link, the mode stays, a new file gets the mode
   it always got, an append keeps the earlier bytes exactly, and a new file's
-  name is never taken from a file already there.
+  name is never taken from a file already there;
+* a write the kernel refuses at its own opens (a path below a file, a folder
+  this account cannot look into, a folder on a read-only mount, for a file
+  there and a new one) is told in the kernel's words as a write not made,
+  never as a file left beside the target, and nothing is left;
+* a name as long as a folder takes (255 bytes, and 254 bytes of two-byte
+  characters) is written whole, for a file there and a new one: the file
+  made beside it carries the name shortened by whole characters.
 
 Hermetic: every file lives in a throwaway directory, and in process the signed
 never-list is pinned absent, as the other write_file cells pin it.
@@ -330,6 +337,129 @@ class WhatARenameReplacesKeepsWhatThePersonSees(_InProcess):
             write_file_tool._renamed_without_replacing(folder, "made.tmp", "there.txt")
         self.assertEqual((self.root / "there.txt").read_text(encoding="utf-8"), "THERE\n")
         self.assertEqual((self.root / "made.tmp").read_text(encoding="utf-8"), "MADE\n")
+
+
+class AWriteTheKernelRefusesIsToldAsAWriteNotMade(_InProcess):
+    """A write whose own opens the kernel refuses made nothing: it is told in
+    the kernel's words as a write not made, never as a file left beside the
+    target, and nothing is left there."""
+
+    def _not_made(self, result: dict, words: str, target: Path) -> None:
+        self.assertEqual((result["success"], result["executed"], result["outcome"]),
+                         (False, False, "path_refused"), result["content"])
+        self.assertTrue(result["content"].startswith("Write failed:"), result["content"])
+        self.assertIn(words, result["content"])
+        self.assertNotIn("beside", result["content"])
+        self.assertIn(str(target), result["refusal"])
+        self.assertIn("nothing was written", result["refusal"])
+
+    def test_a_path_below_a_file_is_a_write_not_made(self):
+        blocker = self._file("a-file")
+        target = blocker / "notes.txt"
+        r = self._execute(target)
+        self._not_made({"success": r.success, "executed": r.executed, "outcome": r.outcome,
+                        "content": r.content, "refusal": r.refusal or ""},
+                       "Not a directory", target)
+        self.assertEqual(blocker.read_text(encoding="utf-8"), EARLIER)
+        self.assertEqual(_beside(self.root), [])
+
+    def test_a_folder_this_account_cannot_look_into_is_a_write_not_made(self):
+        # The kernel refuses the target's lookup, and would refuse a lookup of
+        # the name beside it the same way, so only a write that never reached
+        # the new file's open can tell that nothing was made there.
+        if os.geteuid() == 0:
+            self.skipTest("root looks into every folder")
+        folder = self.root / "closed"
+        folder.mkdir()
+        target = folder / "notes.txt"
+        target.write_text(EARLIER, encoding="utf-8")
+        os.chmod(folder, 0o600)
+        self.addCleanup(os.chmod, folder, 0o755)
+        r = self._execute(target)
+        self._not_made({"success": r.success, "executed": r.executed, "outcome": r.outcome,
+                        "content": r.content, "refusal": r.refusal or ""},
+                       "Permission denied", target)
+        os.chmod(folder, 0o755)
+        self.assertEqual(target.read_text(encoding="utf-8"), EARLIER)
+        self.assertEqual(_beside(folder), [])
+
+    def test_a_folder_on_a_read_only_mount_is_a_write_not_made(self):
+        payload = (
+            "import json, os, subprocess, sys\n"
+            f"sys.path.insert(0, {str(REPO_ROOT)!r})\n"
+            "from unittest import mock\n"
+            "from intergen.tools import write_file as w\n"
+            "folder = sys.argv[1]\n"
+            "subprocess.run(['mount', '--bind', folder, folder], check=True)\n"
+            "subprocess.run(['mount', '-o', 'remount,bind,ro', folder], check=True)\n"
+            "seen = {}\n"
+            "with mock.patch.object(w, '_policy_loaded', True), "
+            "mock.patch.object(w, '_policy_cache', None):\n"
+            "    for name in ('notes.txt', 'new.txt'):\n"
+            "        r = w.WriteFileTool().execute({'path': os.path.join(folder, name),"
+            " 'content': 'NEW CONTENT\\n'})\n"
+            "        seen[name] = {'success': r.success, 'executed': r.executed,"
+            " 'outcome': r.outcome, 'content': r.content, 'refusal': r.refusal or ''}\n"
+            "print(json.dumps(seen))\n")
+        folder = self.root / "read-only"
+        folder.mkdir()
+        target = folder / "notes.txt"
+        target.write_text(EARLIER, encoding="utf-8")
+        try:
+            run = subprocess.run(
+                ["unshare", "--user", "--map-root-user", "--mount", sys.executable, "-I",
+                 "-B", "-c", payload, str(folder)],
+                capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        except FileNotFoundError:
+            self.skipTest("unshare is not installed")
+        if run.returncode != 0 and "unshare" in run.stderr:
+            self.skipTest(f"no user and mount namespace here: {run.stderr.strip()}")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        seen = json.loads(run.stdout.strip().splitlines()[-1])
+        for name in ("notes.txt", "new.txt"):
+            with self.subTest(name=name):
+                self._not_made(seen[name], "Read-only file system", folder / name)
+        self.assertEqual(target.read_text(encoding="utf-8"), EARLIER)
+        self.assertFalse((folder / "new.txt").exists())
+        self.assertEqual(_beside(folder), [])
+
+
+class ANameAsLongAsAFolderTakesIsWrittenWhole(_InProcess):
+    """The file made beside a target carries the target's name shortened by
+    whole characters to fit a folder entry (255 bytes), so a name as long as
+    a folder takes is written as any other."""
+
+    LONGEST = "n" * 251 + ".txt"
+
+    def test_an_existing_file_with_the_longest_name_is_replaced_whole(self):
+        target = self._file(self.LONGEST)
+        inode = os.stat(target).st_ino
+        result = self._execute(target)
+        self.assertTrue(result.success, result.content)
+        self.assertNotEqual(os.stat(target).st_ino, inode)
+        self.assertEqual(target.read_text(encoding="utf-8"), "NEW CONTENT\n")
+        self.assertEqual(_beside(self.root), [])
+
+    def test_a_new_file_with_the_longest_name_is_made(self):
+        target = self.root / self.LONGEST
+        result = self._execute(target)
+        self.assertTrue(result.success, result.content)
+        self.assertEqual(target.read_text(encoding="utf-8"), "NEW CONTENT\n")
+        self.assertEqual(_beside(self.root), [])
+
+    def test_a_long_name_of_two_byte_characters_is_shortened_by_whole_characters(self):
+        name = "ü" * 127
+        self.assertEqual(len(os.fsencode(name)), 254)
+        target = self._file(name)
+        result = self._execute(target)
+        self.assertTrue(result.success, result.content)
+        self.assertEqual(target.read_text(encoding="utf-8"), "NEW CONTENT\n")
+        self.assertEqual(_beside(self.root), [])
+        beside = write_file_tool._beside_name(name)
+        self.assertLessEqual(len(os.fsencode(beside)), 255)
+        self.assertTrue(beside.startswith(".ü"), beside)
+        self.assertTrue(beside.endswith(write_file_tool.BESIDE_SUFFIX), beside)
+        self.assertEqual(os.fsencode(beside).decode("utf-8"), beside)
 
 
 if __name__ == "__main__":
