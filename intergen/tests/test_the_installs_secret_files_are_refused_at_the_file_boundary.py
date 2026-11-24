@@ -703,19 +703,40 @@ class ARefusedWriteCreatesNothing(unittest.TestCase):
         left = sorted(os.listdir(self.config))
         self.assertEqual(len(left), 1, f"the directory holds {left}")
         self.assertIn(str(self.config / left[0]), str(raised))
-        with mock.patch.object(dt.os, "unlink", side_effect=unlink_refused):
-            real = dt.canonical_path_secret_reason
+        # The tool itself never makes a file at the token's path: its new
+        # content goes into a file made beside it, and the token's name is
+        # asked again before that file could take it. With the first answer
+        # withheld as above, the refusal is clean and leaves nothing; when the
+        # file made beside the token cannot be removed either, the outcome is
+        # a reported failure naming it, never a clean refusal.
+        def beside_files() -> list[str]:
+            return [n for n in os.listdir(self.config)
+                    if n.endswith(write_file_tool.BESIDE_SUFFIX)]
+
+        def unlink_always_refused(name, *args, **kwargs):
+            raise PermissionError(13, "Permission denied (the case's)", name)
+
+        real = dt.canonical_path_secret_reason
+        for unlink, clean in ((unlink_refused, True), (unlink_always_refused, False)):
             answers = iter([None])
-            with mock.patch.object(
-                    dt, "canonical_path_secret_reason",
-                    side_effect=lambda c: next(answers, real(c))):
+            with mock.patch.object(dt.os, "unlink", side_effect=unlink), \
+                    mock.patch.object(dt, "canonical_path_secret_reason",
+                                      side_effect=lambda c: next(answers, real(c))):
                 result = self.tool.execute(
                     {"path": str(self.token_path), "content": "x\n"})
-        self.assertFalse(result.success, f"content was {result.content!r}")
-        self.assertNotEqual(result.content,
-                            dt.opened_file_refusal_text(self.TOKEN_REASON))
-        self.assertTrue((result.content or "").startswith("Write failed:"),
-                        f"content was {result.content!r}")
+            self.assertFalse(result.success, f"content was {result.content!r}")
+            self.assertFalse(os.path.lexists(self.token_path))
+            if clean:
+                self.assertEqual(result.content,
+                                 dt.opened_file_refusal_text(self.TOKEN_REASON))
+                self.assertEqual(beside_files(), [])
+            else:
+                self.assertNotEqual(result.content,
+                                    dt.opened_file_refusal_text(self.TOKEN_REASON))
+                self.assertTrue((result.content or "").startswith("Write failed:"),
+                                f"content was {result.content!r}")
+                self.assertEqual(len(beside_files()), 1)
+                self.assertIn(beside_files()[0], result.content)
 
     def test_a_created_file_with_a_second_name_is_reported_as_not_removed(
             self) -> None:

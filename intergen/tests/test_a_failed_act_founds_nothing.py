@@ -197,30 +197,16 @@ class AFailedRunFoundsNoActTests(unittest.TestCase):
         self.assertIsNotNone(_claim(SAVED, call, result))
 
     def test_a_write_that_failed_after_its_open_founds_no_act(self):
-        # The tool itself: the open succeeds and the write fails in the
-        # kernel's words — a run that executed and did not succeed.
-        class _Handle:
-            def __init__(self, fd):
-                self._fd = fd
-
-            def fileno(self):
-                return self._fd
-
-            def write(self, _text):
-                raise OSError(5, "Input/output error")
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_exc):
-                os.close(self._fd)
-                return False
+        # The tool itself: the opens succeed and the write of the new content
+        # (into the file made beside the target) fails in the kernel's words —
+        # a run that executed and did not succeed.
+        def write_failed(_fd, _data):
+            raise OSError(5, "Input/output error")
 
         with tempfile.TemporaryDirectory() as tmp:
             call = _call("write_file", path=os.path.join(tmp, "notes.txt"),
                          content="x")
-            with mock.patch("intergen.tools.write_file.os.fdopen",
-                            lambda fd, _mode: _Handle(fd)):
+            with mock.patch("intergen.tools.write_file.os.write", write_failed):
                 result = WriteFileTool().execute(dict(call.arguments))
         self.assertEqual((result.executed, result.success), (True, False))
         self.assertTrue(result.content.startswith("Write failed:"), result.content)

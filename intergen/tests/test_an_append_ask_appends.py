@@ -150,9 +150,12 @@ class UnderThePrivilegedRunnersOpen(_Case):
         self.assertTrue(result.success, result.content)
         self.assertEqual(target.read_text(encoding="utf-8"), "first line\nsecond line\n")
         self.assertEqual(self._mode(target), 0o640)
-        self.assertEqual(self.chowned, [],
-                         "an existing file is appended to as it is; nothing is "
-                         "handed to anyone")
+        # The appended file is replaced whole by a new file made beside it,
+        # handed to the owner the earlier file had; no one else is handed
+        # anything.
+        self.assertEqual(self.chowned, [(os.stat(target).st_ino, self.uid, self.gid)],
+                         "the replacement is handed to the earlier file's owner, "
+                         "and nothing else is handed to anyone")
 
     def test_an_append_below_the_home_with_nothing_there_creates_the_owners_file(self):
         target = self.home / "new-notes.txt"

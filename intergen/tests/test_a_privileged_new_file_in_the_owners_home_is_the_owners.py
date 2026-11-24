@@ -168,7 +168,13 @@ class APrivilegedNewFileInTheOwnersHomeIsTheOwners(unittest.TestCase):
             result = self._write(target, "after\n")
         self.assertTrue(result.success, result.content)
         self.assertEqual(target.read_text(), "after\n")
-        self.assertEqual(self.chowned, [], "an existing file is not handed to anyone")
+        # The file is replaced whole by a new file made beside it, and that new
+        # file is handed to the owner the earlier file had, as every new file
+        # below the owner's home is; no one else is handed anything.
+        self.assertEqual(self.chowned, [(os.stat(target).st_ino, self.uid, self.gid)],
+                         "the replacement is handed to the earlier file's owner, "
+                         "and nothing else is handed to anyone")
+        self.assertEqual(os.stat(target).st_uid, self.uid)
         self.assertEqual(self._mode(target), 0o640)
 
     def test_a_new_file_outside_the_owners_home_keeps_todays_behaviour(

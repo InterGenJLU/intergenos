@@ -1,0 +1,336 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""A write replaces its file whole or not at all.
+
+write_file emptied its target and then wrote the new content into it, so a stop
+or the turn's time limit (the service manager's SIGTERM to the person's own
+write process) that came part-way left the file holding part of the new
+content with its earlier content gone. Now the new content goes into a new file
+beside the target, renamed over it only once it is whole and on disk.
+
+These cells hold that, by run:
+
+* the person-side writer (write_file.PERSON_SIDE_LAUNCHER, the program the
+  person's own service runs), signalled the moment the file it writes holds
+  half the new bytes: SIGTERM leaves the target as it was and nothing beside
+  it, and the writer says so; SIGKILL leaves the target as it was (its only
+  trace the hidden file it was writing); unsignalled, the target holds the new
+  content whole and nothing is left beside it;
+* every case a rename cannot replace as it is is refused before anything is
+  written, the target unchanged and nothing left beside it: a second name for
+  the file (a hard link), a group the new file would not have, a set-ID bit,
+  an extended attribute, a program holding the file open, a folder that takes
+  no new file, another account's file (that account's identity answered in
+  process), and a file something is mounted on (in a user and mount namespace
+  of the test's own);
+* what a rename does replace keeps what the person sees: a link's file is
+  replaced and the link stays a link, the mode stays, a new file gets the mode
+  it always got, an append keeps the earlier bytes exactly, and a new file's
+  name is never taken from a file already there.
+
+Hermetic: every file lives in a throwaway directory, and in process the signed
+never-list is pinned absent, as the other write_file cells pin it.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from intergen.tools import write_file as write_file_tool
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+EARLIER = "EARLIER CONTENT\n" * 4
+
+
+def _beside(directory: Path) -> list[str]:
+    """The names in `directory` a write makes beside its target."""
+    return sorted(name for name in os.listdir(directory)
+                  if name.endswith(write_file_tool.BESIDE_SUFFIX))
+
+
+class AStopReachesTheWriteAtHalf(unittest.TestCase):
+    """The person-side writer, signalled the moment a file in its folder holds
+    half of the new bytes, as the manager's stop signals it."""
+
+    SIZE = 48 * 1024 * 1024
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.work = Path(self._tmp.name)
+        self.target = self.work / "notes.txt"
+        self.target.write_text(EARLIER, encoding="utf-8")
+
+    def _write(self, signum: int | None) -> tuple[subprocess.CompletedProcess, dict | None]:
+        request = json.dumps({"path": str(self.target), "content": "x" * self.SIZE})
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.work), "LANG": "C.UTF-8"}
+        writer = subprocess.Popen(
+            [sys.executable, "-I", "-B", "-c", write_file_tool.PERSON_SIDE_LAUNCHER,
+             str(REPO_ROOT)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, cwd=self.work)
+        seen: dict = {}
+
+        def watch() -> None:
+            while writer.poll() is None:
+                for entry in os.scandir(self.work):
+                    try:
+                        size = entry.stat(follow_symlinks=False).st_size
+                    except FileNotFoundError:
+                        continue
+                    if size >= self.SIZE // 2:
+                        seen.update(file=entry.name, bytes=size)
+                        writer.send_signal(signum)
+                        return
+                time.sleep(0.0002)
+
+        watcher = threading.Thread(target=watch, daemon=True)
+        if signum is not None:
+            watcher.start()
+        out, err = writer.communicate(request.encode(), timeout=120)
+        if signum is not None:
+            watcher.join(timeout=5)
+            self.assertTrue(seen, "the writer ended before any file in its folder "
+                                  "held half of the new bytes; nothing was measured")
+            self.assertNotEqual(seen["file"], "notes.txt",
+                                "the target itself held half of the new bytes: the "
+                                "write is being made in place")
+        lines = out.decode(errors="replace").strip().splitlines()
+        try:
+            result = json.loads(lines[-1]) if lines else None
+        except ValueError:
+            result = None
+        return subprocess.CompletedProcess(writer.args, writer.returncode, out, err), result
+
+    def test_a_stop_at_half_leaves_the_file_as_it_was_and_nothing_beside_it(self):
+        completed, result = self._write(signal.SIGTERM)
+        self.assertEqual(self.target.read_text(encoding="utf-8"), EARLIER,
+                         "a stop before the new content replaced the file must leave "
+                         "the file's earlier content whole")
+        self.assertEqual(os.listdir(self.work), ["notes.txt"],
+                         "a stop must leave nothing of the write beside the file")
+        self.assertIsNotNone(result, completed.stderr.decode(errors="replace"))
+        self.assertEqual(result["outcome"], "stopped")
+        self.assertFalse(result["executed"])
+        self.assertIn("keeps its earlier content", result["content"])
+
+    def test_a_kill_at_half_leaves_the_file_as_it_was(self):
+        completed, _result = self._write(signal.SIGKILL)
+        self.assertEqual(completed.returncode, -signal.SIGKILL)
+        self.assertEqual(self.target.read_text(encoding="utf-8"), EARLIER,
+                         "a kill before the rename must leave the earlier content whole")
+        self.assertEqual(sorted(os.listdir(self.work)),
+                         sorted(["notes.txt"] + _beside(self.work)),
+                         "a kill can leave only the hidden file it was writing")
+        self.assertEqual(len(_beside(self.work)), 1)
+
+    def test_a_write_not_stopped_replaces_the_file_whole_and_leaves_nothing_beside_it(self):
+        completed, result = self._write(None)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(self.target.stat().st_size, self.SIZE)
+        with open(self.target, "rb") as held:
+            self.assertEqual(held.read(), b"x" * self.SIZE)
+        self.assertEqual(os.listdir(self.work), ["notes.txt"])
+        self.assertTrue(result["success"], result["content"][:300])
+
+
+class _InProcess(unittest.TestCase):
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.addCleanup(self._tmp.cleanup)
+        self._umask = os.umask(0o022)
+        self.addCleanup(os.umask, self._umask)
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch.object(write_file_tool, "_policy_loaded", True))
+        stack.enter_context(mock.patch.object(write_file_tool, "_policy_cache", None))
+        self.addCleanup(stack.close)
+
+    def _file(self, name: str, content: str = EARLIER, mode: int = 0o644) -> Path:
+        path = self.root / name
+        path.write_text(content, encoding="utf-8")
+        os.chmod(path, mode)
+        return path
+
+    def _execute(self, path: Path, content: str = "NEW CONTENT\n", **more):
+        return write_file_tool.WriteFileTool().execute(
+            {"path": str(path), "content": content, **more})
+
+    def _refused(self, path: Path, *words: str):
+        before = path.read_bytes()
+        result = self._execute(path)
+        self.assertFalse(result.success, result.content)
+        self.assertFalse(result.executed)
+        self.assertEqual(result.outcome, "path_refused", result.content)
+        for word in words:
+            self.assertIn(word, result.refusal)
+        self.assertIn("nothing was written", result.refusal)
+        self.assertEqual(path.read_bytes(), before,
+                         "a refused write must leave the file as it was")
+        self.assertEqual(_beside(path.parent), [],
+                         "a refused write must leave nothing beside the file")
+        return result
+
+
+class TheCasesARenameCannotReplaceAreRefusedBeforeTheWrite(_InProcess):
+
+    def test_a_second_name_for_the_file_is_refused(self):
+        target = self._file("notes.txt")
+        os.link(target, self.root / "other-name.txt")
+        self._refused(target, "2 names", "hard links")
+        self.assertEqual((self.root / "other-name.txt").read_text(encoding="utf-8"),
+                         EARLIER)
+
+    def test_a_group_the_new_file_would_not_have_is_refused(self):
+        others = [gid for gid in os.getgroups() if gid != os.getegid()]
+        if not others:
+            self.skipTest("this account is in no group but its own, so no file "
+                          "of its can carry another group")
+        target = self._file("notes.txt")
+        os.chown(target, -1, others[0])
+        self._refused(target, "has the group")
+
+    def test_a_set_id_bit_is_refused(self):
+        target = self._file("notes.txt", mode=0o4755)
+        if not os.stat(target).st_mode & stat.S_ISUID:
+            self.skipTest("this filesystem did not keep the set-user-ID bit")
+        self._refused(target, "set-user-ID or set-group-ID")
+
+    def test_an_extended_attribute_is_refused(self):
+        target = self._file("notes.txt")
+        try:
+            os.setxattr(target, "user.intergen-test", b"kept")
+        except OSError as e:
+            self.skipTest(f"this filesystem takes no user attribute: {e}")
+        self._refused(target, "extended attributes", "user.intergen-test")
+
+    def test_a_program_holding_the_file_open_is_refused_and_named(self):
+        target = self._file("notes.txt")
+        holder = subprocess.Popen(
+            [sys.executable, "-I", "-c",
+             "import sys, time; f = open(sys.argv[1]); print('open', flush=True); "
+             "time.sleep(60)", str(target)],
+            stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline().strip(), "open")
+        self._refused(target, "is open in", f"(pid {holder.pid})")
+
+    def test_a_folder_that_takes_no_new_file_is_refused(self):
+        folder = self.root / "locked"
+        folder.mkdir()
+        target = folder / "notes.txt"
+        target.write_text(EARLIER, encoding="utf-8")
+        os.chmod(folder, 0o555)
+        self.addCleanup(os.chmod, folder, 0o755)
+        self._refused(target, "does not let this account add a file")
+
+    def test_another_accounts_file_is_refused(self):
+        # A second account's file cannot be made without root; the writing
+        # account's identity is answered as another, not root.
+        target = self._file("notes.txt")
+        with mock.patch.object(write_file_tool.os, "geteuid",
+                               return_value=os.getuid() + 4242):
+            self._refused(target, "belongs to", "would belong to this account")
+
+    def test_a_file_something_is_mounted_on_is_refused(self):
+        payload = (
+            "import json, os, subprocess, sys\n"
+            f"sys.path.insert(0, {str(REPO_ROOT)!r})\n"
+            "from unittest import mock\n"
+            "from intergen.tools import write_file as w\n"
+            "root = sys.argv[1]\n"
+            "source = os.path.join(root, 'source.txt'); target = os.path.join(root, 'notes.txt')\n"
+            "subprocess.run(['mount', '--bind', source, target], check=True)\n"
+            "with mock.patch.object(w, '_policy_loaded', True), "
+            "mock.patch.object(w, '_policy_cache', None):\n"
+            "    r = w.WriteFileTool().execute({'path': target, 'content': 'NEW CONTENT\\n'})\n"
+            "print(json.dumps({'success': r.success, 'outcome': r.outcome, 'refusal': r.refusal,"
+            " 'seen': open(target).read()}))\n")
+        self._file("source.txt", "SOURCE\n")
+        target = self._file("notes.txt")
+        try:
+            run = subprocess.run(
+                ["unshare", "--user", "--map-root-user", "--mount", sys.executable, "-I",
+                 "-B", "-c", payload, str(self.root)],
+                capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        except FileNotFoundError:
+            self.skipTest("unshare is not installed")
+        if run.returncode != 0 and "unshare" in run.stderr:
+            self.skipTest(f"no user and mount namespace here: {run.stderr.strip()}")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        result = json.loads(run.stdout.strip().splitlines()[-1])
+        self.assertFalse(result["success"])
+        self.assertEqual(result["outcome"], "path_refused")
+        self.assertIn("mounted on", result["refusal"])
+        self.assertEqual(result["seen"], "SOURCE\n", "the mounted file must be unchanged")
+        self.assertEqual(target.read_text(encoding="utf-8"), EARLIER)
+        self.assertEqual((self.root / "source.txt").read_text(encoding="utf-8"), "SOURCE\n")
+        self.assertEqual(_beside(self.root), [])
+
+
+class WhatARenameReplacesKeepsWhatThePersonSees(_InProcess):
+
+    def test_a_links_file_is_replaced_and_the_link_stays_a_link(self):
+        real = self._file("real.txt")
+        link = self.root / "link.txt"
+        link.symlink_to(real)
+        result = self._execute(link)
+        self.assertTrue(result.success, result.content)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(os.readlink(link), str(real))
+        self.assertEqual(real.read_text(encoding="utf-8"), "NEW CONTENT\n")
+        self.assertEqual(_beside(self.root), [])
+
+    def test_the_mode_stays_and_the_file_is_replaced_whole(self):
+        target = self._file("notes.txt", mode=0o640)
+        inode = os.stat(target).st_ino
+        result = self._execute(target)
+        self.assertTrue(result.success, result.content)
+        self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), 0o640)
+        self.assertNotEqual(os.stat(target).st_ino, inode,
+                            "the target must be replaced by the new file, never "
+                            "written in place")
+        self.assertEqual(target.read_text(encoding="utf-8"), "NEW CONTENT\n")
+
+    def test_a_new_file_gets_the_mode_it_always_got(self):
+        target = self.root / "new.txt"
+        result = self._execute(target)
+        self.assertTrue(result.success, result.content)
+        self.assertEqual(stat.S_IMODE(os.stat(target).st_mode), 0o644)
+        self.assertEqual(target.read_text(encoding="utf-8"), "NEW CONTENT\n")
+        self.assertEqual(_beside(self.root), [])
+
+    def test_an_append_keeps_the_earlier_bytes_exactly(self):
+        target = self.root / "crlf.txt"
+        target.write_bytes(b"first\r\nsecond\r\n")
+        result = self._execute(target, "third\n", append=True)
+        self.assertTrue(result.success, result.content)
+        self.assertEqual(target.read_bytes(), b"first\r\nsecond\r\nthird\n")
+
+    def test_a_new_files_name_is_never_taken_from_a_file_already_there(self):
+        (self.root / "made.tmp").write_text("MADE\n", encoding="utf-8")
+        (self.root / "there.txt").write_text("THERE\n", encoding="utf-8")
+        folder = os.open(self.root, os.O_PATH | os.O_DIRECTORY)
+        self.addCleanup(os.close, folder)
+        with self.assertRaises(FileExistsError):
+            write_file_tool._renamed_without_replacing(folder, "made.tmp", "there.txt")
+        self.assertEqual((self.root / "there.txt").read_text(encoding="utf-8"), "THERE\n")
+        self.assertEqual((self.root / "made.tmp").read_text(encoding="utf-8"), "MADE\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

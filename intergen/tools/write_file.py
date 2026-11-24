@@ -4,18 +4,25 @@
 
 from __future__ import annotations
 
+import ctypes
 import difflib
+import errno
+import grp
 import json
+import locale
 import logging
 import os
 import pwd
+import secrets
+import signal
 import stat
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
 from intergen import dispatch_token
-from intergen.held_open import HeldOpenRefused
+from intergen.held_open import HeldOpenRefused, held_directory
 from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
@@ -477,6 +484,384 @@ def refused_locations() -> tuple[str, ...]:
     return tuple(dict.fromkeys(locations))
 
 
+# A WRITE REPLACES ITS TARGET WHOLE OR NOT AT ALL. The new content goes into a
+# new file beside the target, and that file is renamed over the target only
+# once all of it is written and on disk. A stop or a time limit (the service
+# manager's SIGTERM), a SIGKILL or a crash before the rename leaves the target
+# exactly as it was; after it, the target holds the new content whole. A stop
+# that reaches the write before the rename removes the new file, so nothing of
+# the write is left. A target a rename cannot replace as it is (another name
+# for the same file, another account's file, a group or extended attributes
+# the new file would not carry, a set-ID bit, something mounted on it, or a
+# file another program holds open) is refused before anything is written; no
+# case falls back to writing over the target in place.
+
+#: The end of the name a write gives the file it makes beside its target: the
+#: target's own name, hidden, then a random part, then this.
+BESIDE_SUFFIX = ".intergen-write"
+
+#: renameat2's flag that refuses to replace a name already taken
+#: (linux/fs.h), for a write that makes a new file.
+_RENAME_NOREPLACE = 1
+
+
+class WriteStopped(BaseException):
+    """A stop reached a write before its new content replaced the target.
+
+    Raised by the SIGTERM handler a write holds while it is under way in the
+    main thread. A BaseException, so no error handler on the way reads it as a
+    failed write; the write's own cleanup removes the file made beside the
+    target, and the target is untouched."""
+
+
+class NotReplacedWhole(Exception):
+    """The target is one a rename cannot replace as it is; nothing was written
+    to it. The words are the refusal's."""
+
+
+class WriteFailed(OSError):
+    """The new content could not be written beside the target, or not renamed
+    over it; the target is as it was. Carries the kernel's error as its cause."""
+
+
+class BesideFileNotRemoved(OSError):
+    """A write that did not replace its target could not remove the file it
+    made beside it; that file is still there, named in the words."""
+
+
+class _StopsTheWrite:
+    """While entered in the main thread, the first SIGTERM raises WriteStopped,
+    until the write is replacing its target: from then on a SIGTERM is only
+    noted, and the replacement, already begun, is told as it ends. A signal
+    handler can be set only in the main thread; anywhere else this does
+    nothing, and a write made there is still whole or not made."""
+
+    def __init__(self) -> None:
+        self.replacing = False
+        self.stop_seen = False
+        self._previous: Any = None
+        self._armed = False
+
+    def _on_term(self, signum: int, frame: Any) -> None:
+        first = not self.stop_seen
+        self.stop_seen = True
+        if first and not self.replacing:
+            raise WriteStopped()
+
+    def __enter__(self) -> "_StopsTheWrite":
+        if threading.current_thread() is threading.main_thread():
+            self._previous = signal.signal(signal.SIGTERM, self._on_term)
+            self._armed = True
+        return self
+
+    def __exit__(self, *exc: Any) -> bool:
+        if self._armed:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL
+                          if self._previous is None else self._previous)
+        return False
+
+
+def _renamed_without_replacing(dir_fd: int, name: str, new_name: str) -> None:
+    """Give the file `name` the name `new_name` in `dir_fd`, never replacing a
+    file already there (FileExistsError). renameat2's RENAME_NOREPLACE does it
+    in one step; a filesystem that does not take the flag links the new name
+    (which also refuses a name taken) and then drops the old one."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    call = getattr(libc, "renameat2", None)
+    if call is not None:
+        call.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                         ctypes.c_char_p, ctypes.c_uint)
+        call.restype = ctypes.c_int
+        if call(dir_fd, os.fsencode(name), dir_fd, os.fsencode(new_name),
+                _RENAME_NOREPLACE) == 0:
+            return
+        code = ctypes.get_errno()
+        if code not in (errno.EINVAL, errno.ENOSYS):
+            raise OSError(code, os.strerror(code), new_name)
+    os.link(name, new_name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd,
+            follow_symlinks=False)
+    os.unlink(name, dir_fd=dir_fd)
+
+
+def _group_name(gid: int) -> str:
+    try:
+        return grp.getgrgid(gid).gr_name
+    except KeyError:
+        return f"gid {gid}"
+
+
+def _mount_id(fd: int) -> str | None:
+    """The id of the mount the open descriptor `fd` is on, from the kernel's
+    own record of it (/proc/self/fdinfo); None when that cannot be read."""
+    try:
+        with open(f"/proc/self/fdinfo/{fd}", encoding="ascii") as info:
+            for line in info:
+                if line.startswith("mnt_id:"):
+                    return line.split()[1]
+    except OSError:
+        return None
+    return None
+
+
+def _holders(st: os.stat_result) -> list[str]:
+    """The other processes this account can see holding the file `st` open,
+    each as its name and pid, read from their open descriptors (/proc)."""
+    found: list[str] = []
+    me = str(os.getpid())
+    try:
+        pids = [entry for entry in os.listdir("/proc") if entry.isdigit()]
+    except OSError:
+        return found
+    for pid in pids:
+        if pid == me:
+            continue
+        try:
+            descriptors = os.listdir(f"/proc/{pid}/fd")
+        except OSError:
+            continue
+        for descriptor in descriptors:
+            try:
+                there = os.stat(f"/proc/{pid}/fd/{descriptor}")
+            except OSError:
+                continue
+            if (there.st_dev, there.st_ino) == (st.st_dev, st.st_ino):
+                try:
+                    with open(f"/proc/{pid}/comm", encoding="utf-8",
+                              errors="replace") as comm:
+                        name = comm.read().strip() or "a program"
+                except OSError:
+                    name = "a program"
+                found.append(f"{name} (pid {pid})")
+                break
+    return found
+
+
+def _replace_refusal(path: Path, target_fd: int, st: os.stat_result,
+                     dir_fd: int, name: str) -> str | None:
+    """Why the existing file `st` (open as `target_fd`, named `name` in the
+    directory `dir_fd`) cannot be replaced whole by a new file renamed over it,
+    or None when it can. Asked before anything is written."""
+    shown = repr(str(path))
+    if st.st_nlink > 1:
+        return (f"{shown} is one of {st.st_nlink} names for the same file (hard "
+                f"links); a replacement would leave the other names holding the "
+                f"earlier content")
+    if st.st_uid != os.geteuid() and os.geteuid() != 0:
+        try:
+            owner = pwd.getpwuid(st.st_uid).pw_name
+        except KeyError:
+            owner = f"uid {st.st_uid}"
+        return (f"{shown} belongs to {owner}; a replacement made here would "
+                f"belong to this account instead")
+    if st.st_mode & (stat.S_ISUID | stat.S_ISGID):
+        return (f"{shown} carries a set-user-ID or set-group-ID bit, which a "
+                f"replacement made here would not keep")
+    try:
+        attributes = os.listxattr(target_fd)
+    except OSError as e:
+        if e.errno != errno.ENOTSUP:
+            raise
+        attributes = []
+    if attributes:
+        return (f"{shown} carries extended attributes "
+                f"({', '.join(sorted(attributes))}), which a replacement would "
+                f"not carry")
+    if _mount_id(target_fd) != _mount_id(dir_fd):
+        return (f"something is mounted on {shown}, and a mounted file cannot be "
+                f"replaced by a rename")
+    holders = _holders(st)
+    if holders:
+        return (f"{shown} is open in {', '.join(holders)}; a replacement would "
+                f"not reach the file that program holds")
+    return None
+
+
+def _write_whole(path: Path, content: str, *, append: bool,
+                 create_only: bool, made: Any) -> None:
+    """Write `content` (after the file's own bytes, for an append) to a new
+    file beside `path`, and rename that over `path` only once it is whole and
+    on disk; see the section comment above.
+
+    An existing target is opened first, as every write opened it, so the
+    install's secret files and, under the privileged runner, a path that no
+    longer names what was checked are refused before anything else; that
+    descriptor is the file's identity for every check after it. A new target's
+    name is asked the secret question of its canonical directory, and the new
+    file is given it only if nothing has taken it meanwhile.
+
+    Raises NotReplacedWhole with the refusal's words, FileExistsError when a
+    new file's name was taken meanwhile, WriteStopped when a stop came before
+    the replacement, and the open's own errors (InstallSecretRefused,
+    HeldOpenRefused, PathNotOpenedAsChecked, OSError). In every case the
+    target is as it was and the file made beside it is gone.
+    """
+    shown = repr(str(path))
+    beside_name = f".{path.name}.{secrets.token_hex(6)}{BESIDE_SUFFIX}"
+    target_fd = temp_fd = dir_fd = None
+    beside_path = os.path.join(os.fspath(path.parent), beside_name)
+    replaced = False
+    with _StopsTheWrite() as stops:
+        try:
+            existing = True
+            try:
+                os.lstat(path)
+            except FileNotFoundError:
+                existing = False
+            if existing and create_only:
+                raise FileExistsError(errno.EEXIST, "a create never replaces a file",
+                                      os.fspath(path))
+            old = b""
+            if existing:
+                if made is not None:
+                    made.close()
+                    made = None
+                target_fd = dispatch_token.opened_refusing_install_secrets(
+                    path, (os.O_RDWR if append else os.O_WRONLY) | os.O_CLOEXEC)
+                st = os.fstat(target_fd)
+                kernel_path = os.readlink(f"/proc/self/fd/{target_fd}")
+                if kernel_path != os.fspath(path):
+                    raise NotReplacedWhole(
+                        f"{shown} names another file now ({kernel_path!r}); "
+                        f"nothing was written")
+                parent, name = os.path.split(kernel_path)
+                dir_fd = held_directory(parent)
+                here = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+                if (here.st_dev, here.st_ino) != (st.st_dev, st.st_ino):
+                    raise NotReplacedWhole(
+                        f"{shown} was replaced while this write was being made; "
+                        f"nothing was written")
+                refusal = _replace_refusal(path, target_fd, st, dir_fd, name)
+                if refusal is not None:
+                    raise NotReplacedWhole(f"{refusal}; nothing was written")
+                if append:
+                    chunks, offset = [], 0
+                    while True:
+                        chunk = os.pread(target_fd, 1 << 20, offset)
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                        offset += len(chunk)
+                    old = b"".join(chunks)
+                beside_path = os.path.join(parent, beside_name)
+            else:
+                # Asked before the new file is made, as a create always asked,
+                # and again below of the folder the new file is in.
+                reason = dispatch_token.canonical_path_secret_reason(
+                    os.path.join(os.path.realpath(path.parent), path.name))
+                if reason is not None:
+                    raise dispatch_token.InstallSecretRefused(reason)
+            try:
+                temp_fd = dispatch_token.opened_refusing_install_secrets(
+                    beside_path,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC,
+                    0o600 if existing else 0o666, made=made)
+            except PermissionError as e:
+                raise NotReplacedWhole(
+                    f"the folder holding {shown} does not let this account add "
+                    f"a file ({e.strerror or e}), and a file is replaced whole "
+                    f"only through a new file made beside it; nothing was "
+                    f"written") from e
+            made = None
+            beside_kernel = os.readlink(f"/proc/self/fd/{temp_fd}")
+            beside_parent = os.path.dirname(beside_kernel)
+            if not existing:
+                parent, name = beside_parent, path.name
+                reason = dispatch_token.canonical_path_secret_reason(
+                    os.path.join(parent, name))
+                if reason is not None:
+                    raise dispatch_token.InstallSecretRefused(reason)
+                dir_fd = held_directory(parent)
+            elif beside_parent != parent:
+                raise NotReplacedWhole(
+                    f"the folder holding {shown} changed while this write was "
+                    f"being made; nothing was written")
+            made_st = os.fstat(temp_fd)
+            here = os.stat(beside_name, dir_fd=dir_fd, follow_symlinks=False)
+            if (here.st_dev, here.st_ino) != (made_st.st_dev, made_st.st_ino):
+                raise NotReplacedWhole(
+                    f"the folder holding {shown} changed while this write was "
+                    f"being made; nothing was written")
+            if existing and os.geteuid() == 0:
+                # Root (the privileged runner) gives the new file the earlier
+                # file's owner and group, as an in-place write kept them. An
+                # account that is not root cannot, and its tool service's
+                # system call filter ends a process that tries (~@privileged
+                # holds @chown), so there a different owner or group is refused.
+                os.fchown(temp_fd, st.st_uid, st.st_gid)
+                made_st = os.fstat(temp_fd)
+            if existing and (made_st.st_uid, made_st.st_gid) != (st.st_uid,
+                                                                  st.st_gid):
+                raise NotReplacedWhole(
+                    f"{shown} has the group {_group_name(st.st_gid)}, and a "
+                    f"replacement made here would have the group "
+                    f"{_group_name(made_st.st_gid)}; nothing was written")
+            encoding = "utf-8" if sys.flags.utf8_mode else locale.getencoding()
+            data = memoryview(old + content.encode(encoding))
+            try:
+                while data:
+                    data = data[os.write(temp_fd, data[:1 << 20]):]
+                if existing:
+                    os.fchmod(temp_fd, stat.S_IMODE(st.st_mode))
+                    if stat.S_IMODE(os.fstat(temp_fd).st_mode) != stat.S_IMODE(
+                            st.st_mode):
+                        raise NotReplacedWhole(
+                            f"a replacement for {shown} could not keep its mode "
+                            f"{oct(stat.S_IMODE(st.st_mode))}; nothing was "
+                            f"written")
+                os.fsync(temp_fd)
+                stops.replacing = True
+                if existing:
+                    here = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+                    if (here.st_dev, here.st_ino) != (st.st_dev, st.st_ino):
+                        raise NotReplacedWhole(
+                            f"{shown} was replaced while this write was being "
+                            f"made; nothing was written")
+                    os.rename(beside_name, name, src_dir_fd=dir_fd,
+                              dst_dir_fd=dir_fd)
+                else:
+                    _renamed_without_replacing(dir_fd, beside_name, name)
+            except FileExistsError:
+                raise
+            except OSError as e:
+                raise WriteFailed(e.errno, e.strerror or str(e),
+                                  os.fspath(path)) from e
+            replaced = True
+            try:
+                directory = os.open(".", os.O_RDONLY | os.O_DIRECTORY
+                                    | os.O_CLOEXEC, dir_fd=dir_fd)
+            except OSError as e:
+                log.warning("The folder holding %s could not be opened to "
+                            "record the replacement on disk: %s", path, e)
+            else:
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+        finally:
+            if not replaced:
+                # By the folder's descriptor once it is held, by name before:
+                # a stop can land between the new file's making and its
+                # descriptor's return, so this never waits on one.
+                try:
+                    if dir_fd is not None:
+                        os.unlink(beside_name, dir_fd=dir_fd)
+                    else:
+                        os.unlink(beside_path)
+                except FileNotFoundError:
+                    pass
+                except OSError as e:
+                    left = os.path.join(os.path.dirname(beside_path), beside_name)
+                    raise BesideFileNotRemoved(
+                        e.errno, f"the file made beside {shown} to hold the new "
+                        f"content, {left!r}, could not be removed "
+                        f"({e.strerror or e}); {shown} was not changed") from e
+            for fd in (temp_fd, target_fd, dir_fd):
+                if fd is not None:
+                    os.close(fd)
+            if made is not None:
+                made.close()
+
+
 class WriteFileTool(BaseTool):
     """Write or edit a file, showing a diff before confirming."""
 
@@ -754,34 +1139,60 @@ class WriteFileTool(BaseTool):
                     success=False,
                 )
 
-        # Write the file. The open comes first and the truncation second, on
-        # the descriptor the open returned: a flag set carrying O_TRUNC would
-        # empty the file inside the open, which on one of the install's own
-        # credential files would destroy it before any refusal could run. A new
-        # file is created as before, and an existing one is emptied only once
-        # the object it names has been established. Under the privileged
-        # runner the open, like the diff read above, is of the path exactly as
-        # it was resolved and checked here, or nothing is written
-        # (dispatch_token.PathNotOpenedAsChecked).
-        # A create's open is exclusive, so a path that is there by now is
-        # refused by the open itself and never emptied.
-        # An append opens for append and is never truncated: every byte the
-        # file held stays, the words added land after them.
-        flags = os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC
-        if create_only:
-            flags |= os.O_EXCL
-        if append:
-            flags |= os.O_APPEND
+        # Write the file whole or not at all (_write_whole): the new content
+        # goes into a new file beside the target, renamed over it only once it
+        # is whole and on disk. An existing target is opened first, as before,
+        # and refused there if it is one of the install's credential files,
+        # a FIFO or a device, or, under the privileged runner, not what was
+        # checked; it is never emptied or written in place. A create's new file
+        # takes its name only if nothing has taken it, so a file that is there
+        # by now is refused and never replaced. An append is the file's own
+        # bytes followed by the words added, replaced the same way.
         try:
-            fd = dispatch_token.opened_refusing_install_secrets(
-                path, flags, made=made)
+            _write_whole(path, content, append=append,
+                         create_only=create_only, made=made)
+        except WriteStopped:
+            words = (f"the write to {str(path)!r} was stopped before its new "
+                     f"content replaced the file, so the file "
+                     f"{'keeps its earlier content' if diff_text else 'was not made'}"
+                     f" and nothing of the write is left")
+            return ToolResult(
+                call_id="", name=self.name,
+                content=f"Stopped: {words}.", success=False,
+                executed=False, outcome="stopped", refusal=words,
+            )
+        except BesideFileNotRemoved as e:
+            # Not a refusal: something of this write is still on disk.
+            return ToolResult(
+                call_id="", name=self.name,
+                content=f"Write failed: {e.strerror}", success=False,
+            )
+        except WriteFailed as e:
+            # Begun and not finished: the kernel's own words, and the file is
+            # as it was (it is replaced only by the rename).
+            return ToolResult(
+                call_id="", name=self.name,
+                content=(f"Write failed: {e.__cause__ or e}; {str(path)!r} was "
+                         f"not changed"),
+                success=False,
+            )
+        except NotReplacedWhole as refused:
+            return ToolResult(
+                call_id="", name=self.name,
+                content=f"Refused: {refused}.", success=False,
+                executed=False, outcome="path_refused",
+                refusal=str(refused),
+            )
         except FileExistsError as e:
             if create_only:
                 return self._refused_create(path, "a file")
+            words = (f"a file appeared at {str(path)!r} while this write was "
+                     f"being made, and a new file never replaces one; nothing "
+                     f"was written")
             return ToolResult(
                 call_id="", name=self.name,
-                content=f"Write failed: {e}",
-                success=False,
+                content=f"Refused: {words}.", success=False,
+                executed=False, outcome="path_refused", refusal=words,
             )
         except dispatch_token.InstallSecretRefused as refused:
             # The open refuses before any byte is written, and removes a file
@@ -802,27 +1213,16 @@ class WriteFileTool(BaseTool):
                 refusal=str(refused),
             )
         except OSError as e:
-            # Nothing opened, so nothing was written: the kernel's own words,
-            # told as a write not made (in the person's own process, a target
-            # they cannot write; it is never retried as root).
+            # Nothing replaced the target, so nothing was written to it: the
+            # kernel's own words, told as a write not made (in the person's own
+            # process, a target they cannot write; it is never retried as root).
             return ToolResult(
                 call_id="", name=self.name,
                 content=f"Write failed: {e}",
                 success=False,
                 executed=False, outcome="path_refused",
-                refusal=(f"{str(path)!r} could not be opened for writing "
+                refusal=(f"{str(path)!r} could not be written "
                          f"({e.strerror or e}); nothing was written"),
-            )
-        try:
-            with os.fdopen(fd, "w") as handle:
-                if not append:
-                    os.ftruncate(handle.fileno(), 0)
-                handle.write(content)
-        except OSError as e:
-            return ToolResult(
-                call_id="", name=self.name,
-                content=f"Write failed: {e}",
-                success=False,
             )
 
         if diff_text and append:
