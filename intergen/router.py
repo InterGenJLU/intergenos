@@ -12500,8 +12500,16 @@ class ConversationRouter(RouterInterface):
             # on its own merits, exactly as the action offer does.
             return "lapsed", offered, ()
         tail = MemoryManager.strip_affirmative_prefix(user_input)
+        # A lookup tail is consent to the OFFERED lookup only where it names no
+        # other subject: "yes, search for it" is, "yes, search for flights to
+        # rome" is not (it once sent the offered question and dropped this
+        # one). A place the person names ("in Gardendale, AL") is the offered
+        # question's place, merged into it below, never another subject.
+        place = " ".join(m.group(1) for m in _NAMED_PLACE_RE.finditer(tail))
+        another_subject = bool(_content_words(tail) - _content_words(offered)
+                               - _content_words(place))
         consented = (MemoryManager.is_acceptance_restating_tail(tail)
-                     or _looks_like_lookup_request(tail)
+                     or (_looks_like_lookup_request(tail) and not another_subject)
                      or _shares_subject(tail, offered))
         if not consented:
             # "Yes, <a different question>" — the yes is politeness in front of a
