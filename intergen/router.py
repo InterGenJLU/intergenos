@@ -1486,6 +1486,120 @@ _PKM_ACTION_OF_VERB = {"install": "install", "remove": "remove",
                        "update": "update"}
 
 
+class HeldByTheDispatchGate(Exception):
+    """THE DISPATCH GATE held a call (ConversationRouter._gate_the_dispatch):
+    nothing was dispatched, and the turn's answer is the one question the
+    gate asked, raised so that every path between a dispatch and route()
+    ends there with nothing run."""
+
+    def __init__(self, result: "RouteResult") -> None:
+        super().__init__(result.text)
+        self.result = result
+
+
+# The arguments that name what a structured call acts on.
+_GATE_OBJECT_KEYS = ("action", "package", "path", "name")
+
+
+def _plain_command(command: "str | None") -> str:
+    """A shell line or a query as written, without a trailing comment, its
+    spacing or its case."""
+    return " ".join(str(command or "").split("#", 1)[0].split()).lower()
+
+
+def _held_by_the_conversation(conv: "ConversationState", refused=None) -> tuple:
+    """What the conversation holds that a call may carry, as (label, object):
+    the staged action offer, the offer refused or lapsed (this turn's or the
+    one before), the staged search and IPv6 offers."""
+    return tuple((label, obj) for label, obj in (
+        ("offer", getattr(conv, "pending_action_offer", None)),
+        ("refused", refused),
+        ("refused", getattr(conv, "refused_offer", None)),
+        ("search", getattr(conv, "pending_search_offer", None)),
+        ("ipv6", getattr(conv, "pending_ipv6_offer", None))) if obj)
+
+
+def _the_held_object(call: "ToolCall", held: tuple) -> "tuple | None":
+    """The held object a call carries, as (label, object): an action offer's
+    own tool with the same action on the same package or path, or its own
+    shell line; a staged search's query; the IPv6 offer's probe. Else None."""
+    arguments = dict(getattr(call, "arguments", None) or {})
+    for label, obj in held:
+        if label in ("offer", "refused"):
+            command, tool, _question, *rest = obj
+            args = rest[0] if rest else None
+            if args and tool and tool != "run_command":
+                staged = dict(args)
+                if call.name == tool and all(
+                        (arguments.get(k) or None) == (staged.get(k) or None)
+                        for k in _GATE_OBJECT_KEYS):
+                    return label, obj
+            elif call.name == "run_command" and _plain_command(
+                    arguments.get("command")) == _plain_command(command):
+                return label, obj
+        elif label == "search":
+            if call.name == "web_search" and _plain_command(
+                    arguments.get("query")) == _plain_command(obj):
+                return label, obj
+        elif label == "ipv6":
+            if call.name == "run_command" and "dig -6" in str(arguments.get("command", "")):
+                return label, obj
+    return None
+
+
+def _writes_the_object(text: str, held: tuple) -> bool:
+    """Whether the person asked for the held object in this turn's own words:
+    its package or path by name, its shell line, its search query, or IPv6
+    itself, with no negation and not as a question. The whole update has no
+    name of its own: only a clear yes takes it."""
+    label, obj = held
+    words = set(_reply_words(text))
+    if _NEGATION_WORDS & words or (text or "").rstrip().endswith("?"):
+        return False
+    plain = _plain_command(text)
+    if label in ("offer", "refused"):
+        command, tool, _question, *rest = obj
+        args = dict(rest[0]) if rest and rest[0] else {}
+        if tool and tool != "run_command" and args:
+            named = args.get("package") or args.get("path") or args.get("name")
+            return bool(named) and str(named).lower() in words
+        return bool(_plain_command(command)) and _plain_command(command) in plain
+    if label == "search":
+        return bool(obj) and _plain_command(obj) in plain
+    return "ipv6" in words
+
+
+def _carries_the_previous_ask(call: "ToolCall", previous: str, text: str) -> bool:
+    """Whether the model's call acts on what the person asked a turn before
+    and not in this turn: its object (the package, path or name it acts on,
+    its command's program, or, for an act with no object such as the whole
+    update, the act itself) is in the words of the previous ask and in none
+    of this turn's."""
+    if not previous:
+        return False
+    args = dict(getattr(call, "arguments", None) or {})
+    named = [str(args[k]).lower() for k in ("package", "path", "name") if args.get(k)]
+    if not named and args.get("command"):
+        named = _plain_command(args["command"]).split(" ")[:1]
+    if not named and args.get("query"):
+        named = _reply_words(str(args["query"]))
+    if not named and args.get("action"):
+        named = [str(args["action"]).lower()]
+    before, now = set(_reply_words(previous)), set(_reply_words(text))
+    return bool(named) and all(w in before for w in named) and not any(w in now for w in named)
+
+
+def _accepts(accepted: "tuple | None", held: tuple) -> bool:
+    """Whether this turn's clear yes (as _run_accepted_action_offer, the
+    search offer's and the IPv6 offer's acts record it) took the held object."""
+    if not accepted:
+        return False
+    label, obj = held
+    if label in ("offer", "refused"):
+        return accepted[0] == "action" and _plain_command(accepted[1]) == _plain_command(obj[0])
+    return accepted[0] == label
+
+
 def _names_the_staged_action(text: str, command: str, tool: str,
                              args: "dict | None") -> bool:
     """True when the turn is an imperative for the STAGED action itself —
@@ -6267,6 +6381,14 @@ class ConversationRouter(RouterInterface):
     # decide_only/streaming path (which gates in its own frontend) and any
     # direct helper call default to safe-deny.
     _review_callback = _TurnNote(default=None)
+    # THE DISPATCH GATE's reading of the turn (_gate_the_dispatch): what the
+    # conversation held when the turn opened (an entry may consume or lapse
+    # an offer before a later path dispatches its object), the turn's own
+    # words, and the object this turn's clear yes accepted.
+    _turn_held_objects = _TurnNote(default=())
+    _turn_text = _TurnNote(default="")
+    _turn_accepted = _TurnNote(default=None)
+    _turn_previous_ask = _TurnNote(default="")
     # Set at the top of every turn (_route_impl) and read until then with each
     # reader's own default: the query type, the turn's own reading of whether
     # it asks what the assistant does, the route trail, and the keyword stage's
@@ -6909,6 +7031,11 @@ class ConversationRouter(RouterInterface):
                     text=str(exc), source="model_busy", handled=True,
                     answer_linkage=AnswerLinkage(kind="code", renderer="model_busy"))
                 self._record(result, started, "model_busy")
+            except HeldByTheDispatchGate as held:
+                # THE DISPATCH GATE held a call: nothing ran, and the turn's
+                # answer is its one question.
+                result = held.result
+                self._record(result, started, "explain_offer_ask_once")
             # M3(i): attach the code-owned re-offer reminder set by a prefixed
             # "yes" over a live offer. For a non-streamed turn the tail answer is
             # final here — append it inline. For decide_only (the web streamer) the
@@ -7529,6 +7656,15 @@ class ConversationRouter(RouterInterface):
         # The offer declined or lapsed on the turn before, for this turn only.
         turn.refused_offer = self._conv.refused_offer
         self._conv.refused_offer = None
+        # THE DISPATCH GATE reads what the conversation held as the turn
+        # opened, the turn's own words, and no yes yet.
+        self._turn_held_objects = _held_by_the_conversation(
+            self._conv, turn.refused_offer)
+        self._turn_text = turn.user_input or ""
+        self._turn_accepted = None
+        self._turn_previous_ask = next(
+            (m.content for m in reversed(self._conv.history or [])
+             if getattr(m, "role", None) == MessageRole.USER), "") or ""
         # The person's word for a web search, cleared on EVERY turn before
         # anything can write it, so a fresh turn carries none until the
         # recogniser or the offer resolver below says otherwise.
@@ -7759,6 +7895,9 @@ class ConversationRouter(RouterInterface):
         """The pending_ipv6_offer entry's act: the offer is consumed and the
         reply to it answered (yes: the IPv6 probes; no: the declined line)."""
         _kind, since, accepted = claim.act
+        if accepted:
+            # This turn's clear yes, for THE DISPATCH GATE.
+            self._turn_accepted = ("ipv6",)
         result = self._answer_pending_ipv6_offer(accepted, turn.t0)
         self._stage("pending_ipv6_offer", "matched", since, result)
         return result
@@ -7830,6 +7969,8 @@ class ConversationRouter(RouterInterface):
         glass.emit("decision", "search_offer_consume", detail={
             "offered_query": offered, "user_msg": user_input, "query": query,
             "dispatched": True})
+        # This turn's clear yes, for THE DISPATCH GATE.
+        self._turn_accepted = ("search",)
         result = self._run_staged_action(query, "web_search", {"query": query})
         self._record(result, turn.t0, "search_offer_run")
         self._stage("pending_search_offer", "matched", since, result)
@@ -13070,6 +13211,8 @@ class ConversationRouter(RouterInterface):
         structured arguments dispatches them through _run_staged_action."""
         self._conv.pending_action_offer = None
         glass.emit("decision", "offer_consume", detail=_as_written(record))
+        # This turn's clear yes, for THE DISPATCH GATE.
+        self._turn_accepted = ("action", command)
         result = self._run_staged_offer(command, tool, _as_written(arguments))
         self._record(result, t0, "explain_offer_run")
         return result
@@ -13099,6 +13242,7 @@ class ConversationRouter(RouterInterface):
                  "anything."),
         "not-a-request": ("That doesn't read as asking me to do it, so I "
                           "haven't run anything."),
+        "not-accepted": "You haven't said yes to that, so I haven't run anything.",
     }
 
     def _ask_action_offer_once(self, command: str, user_input: str, t0: float,
@@ -13367,6 +13511,68 @@ class ConversationRouter(RouterInterface):
         _run_staged_action)."""
         return self._run_staged_action(command, "run_command", None)
 
+    def _gate_the_dispatch(self, call: ToolCall, origin: "CallOrigin",
+                           notes: "dict | None" = None) -> "RouteResult | None":
+        """THE DISPATCH GATE: ONE for every dispatch the router and the panel
+        make (the staged run, the fixed command, the keyword route, the
+        model's own call on the tools route and on the panel's stream).
+
+        A call whose object the conversation holds (the staged offer, an
+        offer refused or lapsed this turn or the one before, a staged search
+        or IPv6 offer) runs only when this turn's clear yes accepted it, or,
+        for a call the code built, when the person asked for that object in
+        this turn's own words. The model's own call for it never runs: the
+        model did not hear the yes. Otherwise nothing is dispatched: the
+        object is staged again, so a yes answers it, and the person is asked
+        once. None: the call goes on to the registry and its own gate."""
+        conv = self._conv
+        notes = conv.turn if notes is None else notes
+        held = _the_held_object(call, tuple(notes.get("_turn_held_objects") or ())
+                                + _held_by_the_conversation(conv))
+        if held is None and origin is CallOrigin.MODEL and _carries_the_previous_ask(
+                call, notes.get("_turn_previous_ask") or "", notes.get("_turn_text") or ""):
+            # What the person asked a turn before and only talked about: the
+            # model's own call for it is held as a staged offer's would be.
+            previous = notes.get("_turn_previous_ask")
+            held = ("offer", (previous, call.name, previous, dict(call.arguments)))
+            question = f"Should I go ahead with \u201c{previous}\u201d now?"
+        else:
+            question = ""
+        if held is None:
+            return None
+        if origin is not CallOrigin.MODEL and (
+                _accepts(notes.get("_turn_accepted"), held)
+                or _writes_the_object(notes.get("_turn_text") or "", held)):
+            return None
+        label, obj = held
+        if label in ("offer", "refused"):
+            if conv.pending_action_offer is not obj:
+                self._stage_single_offer(action=obj)
+            question = question or f"Should I run `{obj[0]}`?"
+        elif label == "search":
+            conv.pending_search_offer = obj
+            question = f"Should I search the web for \u201c{obj}\u201d?"
+        else:
+            self._stage_single_offer(ipv6=obj)
+            question = "Should I check your IPv6 address?"
+        glass.emit("decision", "dispatch_held", detail={
+            "tool": call.name, "origin": getattr(origin, "value", str(origin)),
+            "held": label, "dispatched": False, "asked_once": True})
+        return RouteResult(
+            text=(f"{self._ASK_ONCE_WHY['not-accepted']} {question} "
+                  "Please answer yes or no."),
+            source="explain_offer_ask_once", handled=True,
+            answer_linkage=AnswerLinkage(kind="code", renderer="offer_ask_once"))
+
+    def gate_the_models_call(self, conversation: ConversationState,
+                             call: ToolCall) -> "RouteResult | None":
+        """THE DISPATCH GATE for the model's own call on the panel's stream
+        (web_server _process_llm_stream, where the regeneration's handback is
+        dispatched as the stream's own calls are): the conversation the
+        stream serves is bound, and the gate reads the turn route() opened."""
+        with self.bind_conversation(conversation):
+            return self._gate_the_dispatch(call, CallOrigin.MODEL)
+
     def _run_staged_action(self, command: str, tool: str = "run_command",
                            args: dict | None = None) -> RouteResult:
         """Execute a STAGED action — code-owned — through the safety-gated path.
@@ -13419,6 +13625,9 @@ class ConversationRouter(RouterInterface):
         # the answer's linkage takes it from the result, so the accepted
         # offer's answer is joined to this call and not to the tool's name.
         call.call_id = uuid.uuid4().hex[:16]
+        held = self._gate_the_dispatch(call, CallOrigin.CODE)
+        if held is not None:
+            raise HeldByTheDispatchGate(held)
         try:
             # Built here from what the person was shown and accepted: the
             # code's call, with the turn's word for a search beside it.
@@ -13598,6 +13807,9 @@ class ConversationRouter(RouterInterface):
         # A direct-answer attempt keeps every probe it runs (_try_direct_answer
         # opens the record), so the run is on its answer and its row.
         runs = getattr(self, "_probe_runs", None)
+        held = self._gate_the_dispatch(call, CallOrigin.CODE)
+        if held is not None:
+            raise HeldByTheDispatchGate(held)
         try:
             tr = self._tools.execute(
                 call, ingress_tracker=self._conv.ingress_tracker,
@@ -15437,6 +15649,9 @@ class ConversationRouter(RouterInterface):
         refused = self._model_call_not_as_typed(call, checked=checked)
         if refused is not None:
             return refused
+        held = self._gate_the_dispatch(call, CallOrigin.MODEL)
+        if held is not None:
+            raise HeldByTheDispatchGate(held)
         result = self._tools.execute(
             call,
             ingress_tracker=self._conv.ingress_tracker,
@@ -18509,6 +18724,9 @@ class ConversationRouter(RouterInterface):
             call_id=uuid.uuid4().hex[:16],
             source_of_request=Provenance.USER_DIRECT,
         )
+        held = self._gate_the_dispatch(call, CallOrigin.CODE)
+        if held is not None:
+            raise HeldByTheDispatchGate(held)
         try:
             result = self._tools.execute(
                 call,

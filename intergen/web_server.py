@@ -4649,6 +4649,24 @@ class WebServer:
                 # The review_callback bridges the registry's synchronous gate
                 # (running here in the worker thread) to the async web consent
                 # card on the event loop — fail-closed to deny (single-gate review).
+                if held is None:
+                    # The router's gate above refused nothing: the dispatch
+                    # gate is asked next, as the router's model stage asks it.
+                    # THE DISPATCH GATE (ConversationRouter._gate_the_dispatch):
+                    # the model's own call for an object the conversation holds
+                    # (the staged offer, one refused or lapsed, a staged search or
+                    # IPv6 offer) is not run; the person is asked once, on the
+                    # stream, as the router asks off the panel.
+                    _held = (self._router.gate_the_models_call(ctx.conversation, item)
+                             if self._router is not None else None)
+                    if _held is not None:
+                        collected_tokens.append(_held.text)
+                        await ctx.ws.send_json({
+                            "type": "stream_token",
+                            "turn_id": turn_id,
+                            "token": _held.text,
+                        })
+                        break
                 if held is not None:
                     # Not made: nothing ran, so the record is left alone, as
                     # the router's model stage leaves it.
