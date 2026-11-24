@@ -770,7 +770,7 @@ def _replace_refusal(path: Path, target_fd: int, st: os.stat_result,
     holders = _holders(st)
     if holders:
         return ((f"{shown} is open in {', '.join(holders)}; a replacement would "
-                 f"not reach the file that program holds"), "")
+                 f"not reach the file that program holds"), _CLOSE_AND_ASK_AGAIN)
     return None
 
 

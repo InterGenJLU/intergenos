@@ -234,7 +234,13 @@ class TheCasesARenameCannotReplaceAreRefusedBeforeTheWrite(_InProcess):
         self.addCleanup(holder.wait)
         self.addCleanup(holder.kill)
         self.assertEqual(holder.stdout.readline().strip(), "open")
-        self._refused(target, "is open in", f"(pid {holder.pid})")
+        result = self._refused(target, "is open in", f"(pid {holder.pid})")
+        # The refusal a person meets most (tail -f, less, a running
+        # program's log) says what to do next.
+        self.assertTrue(result.refusal.endswith(
+            "nothing was written. Close it there and ask again"), result.refusal)
+        self.assertTrue(result.content.endswith(
+            "nothing was written. Close it there and ask again."), result.content)
 
     def test_a_folder_that_takes_no_new_file_is_refused(self):
         folder = self.root / "locked"
