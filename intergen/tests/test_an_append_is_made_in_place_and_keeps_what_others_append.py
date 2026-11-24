@@ -120,8 +120,11 @@ class AnotherProgramsLinesAreKept(_InProcess):
     through a large append, as a shell's >> or a logger that opens per line
     does."""
 
-    EARLIER_LINES = 16 * 1024      # 16 MiB of earlier content, 1 KiB a line
-    ADDED_LINES = 32 * 1024        # 32 MiB added, 1 KiB a line
+    # Lines of 1000 bytes, which do not divide the most bytes one write of an
+    # append takes (1 MiB), so a piece that ended anywhere but at a line end
+    # would show as another program's line inside a line of the addition.
+    EARLIER_LINES = 16 * 1024      # about 16 MB of earlier content
+    ADDED_LINES = 32 * 1024        # about 32 MB added
     LEAST_RACING_LINES = 1000
 
     RACER = (
@@ -138,9 +141,9 @@ class AnotherProgramsLinesAreKept(_InProcess):
         "print(i, flush=True)\n")
 
     def test_no_line_another_program_appends_meanwhile_is_lost(self):
-        earlier = "".join(f"E{n:09d}" + "e" * 1013 + "\n"
+        earlier = "".join(f"E{n:09d}" + "e" * 989 + "\n"
                           for n in range(self.EARLIER_LINES))
-        added = "".join(f"A{n:09d}" + "a" * 1013 + "\n" for n in range(self.ADDED_LINES))
+        added = "".join(f"A{n:09d}" + "a" * 989 + "\n" for n in range(self.ADDED_LINES))
         target = self._file("log.txt", earlier)
         stop = self.root / "stop-racing"
         racer = subprocess.Popen(
@@ -162,6 +165,9 @@ class AnotherProgramsLinesAreKept(_InProcess):
         self.assertEqual(lost, [], f"{len(lost)} of the {racer_lines} lines another "
                                    f"program appended were lost")
         self.assertEqual(len(found), racer_lines, "a racing line is there more than once")
+        self.assertEqual(len(re.findall(rb"(?<=\n)RACER\d{7}\n", data)), racer_lines,
+                         "another program's line must land between whole lines "
+                         "of the addition, never inside one")
         self.assertEqual(re.sub(rb"RACER\d{7}\n", b"", data),
                          (earlier + added).encode(),
                          "the earlier content and the words added must both be "
@@ -172,7 +178,8 @@ class AStopReachesTheAppendAtHalf(unittest.TestCase):
     """The person-side writer, signalled the moment the file it appends to
     holds its earlier content and half of the words added."""
 
-    LINES = 48 * 1024              # 48 MiB added, 1 KiB a line
+    LINES = 48 * 1024              # about 48 MB added, in lines of 1000 bytes,
+                                   # which do not divide a piece (1 MiB)
 
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -180,7 +187,7 @@ class AStopReachesTheAppendAtHalf(unittest.TestCase):
         self.work = Path(self._tmp.name)
         self.target = self.work / "notes.txt"
         self.target.write_text(EARLIER, encoding="utf-8")
-        self.added = ("y" * 1023 + "\n") * self.LINES
+        self.added = ("y" * 999 + "\n") * self.LINES
 
     def _append(self, signum: int) -> tuple[subprocess.CompletedProcess, dict | None]:
         request = json.dumps({"path": str(self.target), "content": self.added,
@@ -239,7 +246,7 @@ class AStopReachesTheAppendAtHalf(unittest.TestCase):
         added = self._earlier_whole_and_a_part_added()
         self.assertGreater(added, 0)
         self.assertLess(added, len(self.added), "a stop at half must stop the append")
-        self.assertEqual(added % 1024, 0, "the part added must end at a line end")
+        self.assertEqual(added % 1000, 0, "the part added must end at a line end")
         self.assertIsNotNone(result, completed.stderr.decode(errors="replace"))
         self.assertEqual(result["outcome"], "stopped")
         self.assertTrue(result["executed"], "part of the words is in the file")
