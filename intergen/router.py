@@ -1722,6 +1722,48 @@ _ACCEPTS_THE_ACT_RE = re.compile(
     r"run\s+(?:it|that)|try\s+(?:it|that))\b", re.IGNORECASE)
 
 
+# The words a tail after a yes may hold and still be the acceptance itself:
+# the go-ahead, courtesy and time words and the words that refer to the
+# offer ("sure, go ahead and update it", "yes, please do it now").
+_ACCEPTANCE_WORDS = _REPLY_REFERRING_WORDS | frozenset({
+    "go", "ahead", "and", "please", "pls", "just", "now", "sure", "ok", "okay",
+    "yes", "yeah", "yep", "proceed", "for", "then", "right", "away", "kindly",
+    "do", "already", "the", "with",
+})
+
+
+def _holds_only_the_acceptance(tail: str, also: "frozenset[str] | set[str]") -> bool:
+    """True when a tail after a yes holds nothing but the acceptance: the
+    acceptance words and the words ``also`` names (the staged act's verb, its
+    noun, its object), with no question mark and no negation."""
+    words = set(_reply_words(tail))
+    if not words or (tail or "").rstrip().endswith("?") or words & _NEGATION_WORDS:
+        return False
+    return not (words - _ACCEPTANCE_WORDS - set(also))
+
+
+def _staged_act_words(text: str, command: str, args: "dict | None") -> "set[str]":
+    """The words of ``text`` that are the staged act itself: a verb form of
+    the staged action (or of run, execute, do, try), its noun ("the
+    install") and its object."""
+    staged = None
+    if isinstance(args, dict):
+        staged = args.get("action")
+    if staged is None:
+        staged = (_package_action_arguments(command) or {}).get("action")
+    words = set()
+    for w in _reply_words(text):
+        base = _ACTION_VERB_BASE.get(w)
+        if base in ("run", "execute", "do", "try") or (
+                base is not None and staged is not None
+                and _PKM_ACTION_OF_VERB.get(base) == staged):
+            words.add(w)
+        elif w in _ACTION_NOUN_VERB and _PKM_ACTION_OF_VERB.get(
+                _ACTION_NOUN_VERB[w]) == staged:
+            words.add(w)
+    return words | _staged_object_words(command, args)
+
+
 # An imperative opened by its verb, after any yes-word or courtesy word:
 # "please run it asap", "ok run it pronto".
 _OPENS_WITH_A_VERB_RE = re.compile(
@@ -2149,6 +2191,16 @@ def _content_words(text: str) -> set[str]:
     """The words in a sentence that carry its subject, lowercased."""
     return {w for w in re.findall(r"[a-zA-Z]{3,}", (text or "").lower())
             if w not in _SUBJECT_STOPWORDS}
+
+
+# The words of the lookup act itself ("go ahead and search for it"): never
+# another subject beside the offered question.
+_LOOKUP_ACT_WORDS = frozenset({"search", "look", "lookup", "find", "google",
+                               "check", "web", "online", "internet"})
+
+
+# The words of the act of remembering ("go ahead and remember it").
+_MEMORY_ACT_WORDS = frozenset({"remember", "save", "store", "keep", "note"})
 
 
 def _looks_like_lookup_request(tail: str) -> bool:
@@ -11693,9 +11745,12 @@ class ConversationRouter(RouterInterface):
             # when nothing but its restatement follows it. "yes, but i prefer
             # emacs" once stored the staged "vim": a yes that carries another
             # ask lets the offer lapse, and the reply reads on as its own.
+            _tail = MemoryManager.strip_affirmative_prefix(user_input)
             if (MemoryManager.is_affirmative(user_input)
-                    and MemoryManager.is_acceptance_restating_tail(
-                        MemoryManager.strip_affirmative_prefix(user_input))):
+                    and (MemoryManager.is_acceptance_restating_tail(_tail)
+                         # "sure, go ahead and remember it": the acceptance
+                         # and the act of remembering, nothing more.
+                         or _holds_only_the_acceptance(_tail, _MEMORY_ACT_WORDS))):
                 if kind == "preference":
                     return False, ("offer_stored", key, value)
                 return False, ("offer_re_route", original)
@@ -12716,7 +12771,8 @@ class ConversationRouter(RouterInterface):
         # question's place, merged into it below, never another subject.
         place = " ".join(m.group(1) for m in _NAMED_PLACE_RE.finditer(tail))
         another_subject = bool(_content_words(tail) - _content_words(offered)
-                               - _content_words(place))
+                               - _content_words(place) - _ACCEPTANCE_WORDS
+                               - _LOOKUP_ACT_WORDS)
         consented = (MemoryManager.is_acceptance_restating_tail(tail)
                      or (_looks_like_lookup_request(tail) and not another_subject)
                      or _shares_subject(tail, offered))
@@ -12782,7 +12838,8 @@ class ConversationRouter(RouterInterface):
                 command=command, user_msg=user_input, dispatched=True))
         if MemoryManager.is_affirmative(user_input):
             tail = MemoryManager.strip_affirmative_prefix(user_input)
-            if MemoryManager.is_acceptance_restating_tail(tail):
+            if (MemoryManager.is_acceptance_restating_tail(tail)
+                    and not tail.rstrip().endswith("?")):
                 # "Yes, please check" / "yes, go ahead" — the tail restates the
                 # acceptance rather than asking anything new, so this IS the
                 # consent: execute exactly as a bare yes (offer-consent
@@ -12790,6 +12847,28 @@ class ConversationRouter(RouterInterface):
                 return ("run", command, _tool, _held(_args), _fields(
                     command=command, user_msg=user_input, dispatched=True,
                     restated_acceptance=True, tail=tail))
+            if (_is_the_staged_verb_with_a_referent(tail, command, _tool, _args)
+                    or _ACCEPTS_THE_ACT_RE.search(tail)):
+                # A yes whose tail is the staged act itself. Made only of the
+                # acceptance and the act ("sure, go ahead and update it"), it
+                # IS the acceptance; routed, the keyword route resolved "it"
+                # from the conversation and updated a package nobody named.
+                # With anything more ("yes, install it on my other computer"),
+                # a question or a negation, it is no separate ask: routed,
+                # the same resolution ran the staged object or another one.
+                # Nothing runs, the offer stays staged and it is asked once.
+                if _holds_only_the_acceptance(
+                        tail, _staged_act_words(tail, command, _args)):
+                    return ("run", command, _tool, _held(_args), _fields(
+                        command=command, user_msg=user_input, dispatched=True,
+                        restated_acceptance=True, tail=tail))
+                if _NEGATION_WORDS & set(_reply_words(tail)):
+                    return ("ask", command)
+                if tail.rstrip().endswith("?"):
+                    return ("ask", command, "question")
+                if _is_the_staged_act_with_words_unread(tail, command, _tool, _args):
+                    return ("ask", command, "unread")
+                return ("ask", command, "more")
             # Prefixed "Yes, <content tail>" over a LIVE offer — the
             # maximally-ambiguous case. Keep the offer armed (a subsequent BARE
             # yes still fires it), route the stripped tail on its own merits,
