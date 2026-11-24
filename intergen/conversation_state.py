@@ -254,6 +254,11 @@ class ConversationState:
     # any other turn.
     last_lapsed_offer: tuple | None = None
     pending_referent_gap: tuple[str, str] | None = None
+    # The action offer the person declined or let lapse, carried to the very
+    # next turn and no further: a reply there that names its act with a
+    # negation or as a question ("you didn't install it") is asked once about
+    # it, never re-entered as a request for it.
+    refused_offer: tuple | None = None
     action_offer_ttl: int = 0
     offer_in_recent_history: bool = False
     offer_topic_terms: frozenset[str] = frozenset()
@@ -396,6 +401,7 @@ class ConversationState:
         self.pending_search_offer = None
         self.last_lapsed_offer = None
         self.pending_referent_gap = None
+        self.refused_offer = None
         # M3(ii) option B + PI-Z29: the preventive-grounding window is
         # per-conversation — a discarded conversation's offer must not inject a
         # no-dispatch note into a fresh one. Clear the TTL AND the topic terms.

@@ -1414,7 +1414,8 @@ def test_a_reply_that_is_neither_lets_the_offer_lapse_and_the_turn_keeps_what_la
     claim = router._claim_pending_action_offer(_reply(NEW_QUESTION))
     assert (claim.outcome, claim.why[0]) == ("none", "declined"), claim
     assert dict(claim.why[2]) == {"reason": "the staged offer did not take this reply"}
-    assert claim.declining == (("conv:last_lapsed_offer", ACTION_OFFER), ("conv:pending_action_offer", None))
+    assert claim.declining == (("conv:last_lapsed_offer", ACTION_OFFER), ("conv:refused_offer", ACTION_OFFER),
+                               ("conv:pending_action_offer", None))
     assert claim.declining[0][1] is router._conv.pending_action_offer     # handed on as it is held, never copied
     (writer, arguments, fields), = claim.notes
     assert (writer, arguments) == ("emit", ("decision", "offer_lapse"))

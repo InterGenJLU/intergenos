@@ -5752,7 +5752,8 @@ LADDER_ACTS = (
     "state_cache_answer", "identity_answer", "current_data_offer_made",
     "explicit_search_run", "action_offer_run", "action_offer_declined",
     "action_offer_ask_once", "referent_gap_resolved", "pro_verb_resolved", "direct_answer_attempt",
-    "typed_command_re_entry", "follow_up_re_entry", "follow_up_question",
+    "typed_command_re_entry", "follow_up_re_entry", "follow_up_ask_once",
+    "follow_up_question",
     "ip_answer", "memory_operation", "how_to_answer", "model_explanation",
     "assistant_template_answer", "clause_re_entry", "keyword_route",
     "semantic_route", "system_map_answer", "destructive_decline_answer",
@@ -6024,7 +6025,7 @@ class _LadderTurn:
         "decomposition", "dispatch", "explain_prior", "forget_in_compound",
         "has_safety_trigger", "instructional_compound", "lower_input",
         "lower_input_raw", "original_input", "pending_referent_gap",
-        "remember_beside", "route_compound_whole", "span",
+        "refused_offer", "remember_beside", "route_compound_whole", "span",
         "system_noun_teach", "t0", "web_clauses",
     )
 
@@ -7464,6 +7465,9 @@ class ConversationRouter(RouterInterface):
         # a turn later was acted on as its answer.
         turn.pending_referent_gap = self._conv.pending_referent_gap
         self._conv.pending_referent_gap = None
+        # The offer declined or lapsed on the turn before, for this turn only.
+        turn.refused_offer = self._conv.refused_offer
+        self._conv.refused_offer = None
         # The person's word for a web search, cleared on EVERY turn before
         # anything can write it, so a fresh turn carries none until the
         # recogniser or the offer resolver below says otherwise.
@@ -7610,6 +7614,7 @@ class ConversationRouter(RouterInterface):
             return Claim(
                 "pending_action_offer",
                 declining=(("conv:last_lapsed_offer", reading[2]),
+                           ("conv:refused_offer", reading[2]),
                            ("conv:pending_action_offer", None)),
                 why=("declined", _s,
                      (("reason", "the staged offer did not take this reply"),)),
@@ -8360,6 +8365,22 @@ class ConversationRouter(RouterInterface):
         _s = time.monotonic()
         carried = bool(self._conv.history) and depends_on_an_earlier_turn(
             turn.user_input)
+        refused = getattr(turn, "refused_offer", None)
+        if refused is not None and (
+                _NEGATION_WORDS & set(_reply_words(turn.user_input))
+                or (turn.user_input or "").rstrip().endswith("?")):
+            # After a no or a lapsed offer, "you didn't install it", "i didn't
+            # ask you to install it", "why would you install it?": the act
+            # named with a negation or as a question is no request for it.
+            # Re-entered, the ladder installed the very package the person had
+            # just refused. The refused offer is staged again and asked once,
+            # whatever the conversation holds besides; a reply whose referring
+            # word resolves to another act asks for nothing (below).
+            r_args = refused[3] if len(refused) > 3 else None
+            if _is_the_staged_verb_with_a_referent(
+                    turn.user_input, refused[0], refused[1], r_args):
+                return Claim("follow_up_action", "firm", answerer="code",
+                             act=("follow_up_ask_once", _s, refused, carried))
         referent_act = bool(not carried and self._conv.history
                             and _acts_on_a_referent(turn.user_input))
         if not (carried or referent_act):
@@ -8401,6 +8422,17 @@ class ConversationRouter(RouterInterface):
                 after_why=((("emit", ("route", "carried_subject"), (
                     ("detail", _held(self._carried_subject_detail(turn))),)),)
                            if carried else ()))
+        refused = getattr(turn, "refused_offer", None)
+        if resolved and refused is not None and (
+                _NEGATION_WORDS & set(_reply_words(turn.user_input))
+                or (turn.user_input or "").rstrip().endswith("?")):
+            return Claim(
+                "follow_up_action",
+                declining=(("turn:carried_subject", carried),),
+                why=("declined", _s, (
+                    ("carried_subject", carried),
+                    ("reason", "a negated or questioning reply after a refused "
+                               "offer asks for no act"))))
         if resolved:
             # The tool the resolved text reaches is not known before the act:
             # the re-entered ladder's own routes choose it, and a dispatch
@@ -8469,6 +8501,21 @@ class ConversationRouter(RouterInterface):
             glass.emit("route", "carried_subject",
                        detail=self._carried_subject_detail(turn))
         return None
+
+    def _act_follow_up_ask_once(self, turn: "_LadderTurn", claim: "Claim"
+                                ) -> "RouteResult":
+        """The follow_up_action entry's act on a negated or questioning reply
+        about the offer refused the turn before: that offer is staged again
+        exactly as it was shown, nothing runs, and the person is asked once,
+        yes or no."""
+        _name, since, refused, carried = claim.act
+        turn.carried_subject = carried
+        self._stage_single_offer(action=refused)
+        result = self._ask_action_offer_once(refused[0], turn.user_input,
+                                             turn.t0, "not-a-request")
+        self._stage("follow_up_action", "matched", since, result,
+                    carried_subject=carried)
+        return result
 
     def _act_follow_up_question(self, turn: "_LadderTurn", claim: "Claim"
                                 ) -> "RouteResult":
@@ -12963,6 +13010,7 @@ class ConversationRouter(RouterInterface):
                               ) -> RouteResult:
         """A bare no to an action offer: the offer is cleared, its record
         written and the declined line answered."""
+        self._conv.refused_offer = self._conv.pending_action_offer
         self._conv.pending_action_offer = None
         glass.emit("decision", "offer_decline", detail={
             "command": command, "user_msg": user_input})
@@ -12981,6 +13029,8 @@ class ConversationRouter(RouterInterface):
         "unread": "I couldn't read that as a plain yes, so I haven't run anything.",
         "more": ("That asks for more than the offer I made, so I haven't run "
                  "anything."),
+        "not-a-request": ("That doesn't read as asking me to do it, so I "
+                          "haven't run anything."),
     }
 
     def _ask_action_offer_once(self, command: str, user_input: str, t0: float,
@@ -13029,6 +13079,7 @@ class ConversationRouter(RouterInterface):
             glass.emit("decision", "offer_lapse", detail={
                 "command": reading[1], "user_msg": user_input})
             self._conv.last_lapsed_offer = self._conv.pending_action_offer
+            self._conv.refused_offer = self._conv.pending_action_offer
             self._conv.pending_action_offer = None
             return None
         _how, kept, tail, event, record, reminder = reading
