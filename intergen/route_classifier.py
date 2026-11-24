@@ -38,8 +38,9 @@ ONLY A FEATURE WITH NO MARK NAMES A CLASS. The test of the second family
 recomputes every mark from the same file.
 
 THE MARKS. A class no feature names is marked NO FEATURE: classify() cannot
-return it. A class whose rows at the seed of record hold no positive phrasing,
-only near misses, is marked PROVISIONAL until it is restated from positives.
+return it. A class whose rows hold no positive phrasing, only near misses, is
+marked PROVISIONAL until it is restated from positives: every class of the
+corpus this table is stated from has positives, and none carries the mark.
 MARGIN is the one constant of the function, the least margin a class is
 returned at; it is not set while a marked row stands (the test holds that), so
 the table cannot gate a route before its rows are measurements.
@@ -74,9 +75,13 @@ MARGIN: int | None = None
 # a held count was read (a pair of words, a least count, the rule of a
 # token). A feature stands on at least LEAST_TEMPLATES templates of its
 # class on a side, or it is an assumption about one shape of sentence.
+# THREE SETS HAVE BEEN COUNTED on the held side: the set of the first
+# corpus, the set of the grown corpus that this table states (SET 2 below),
+# and beside it the driver's PAIR SET (two features of one turn's own text),
+# which claims_counts.json holds and no row of this table states.
 SIDE_CONSTANT = "3"
 LEAST_TEMPLATES = 3
-SETS_COUNTED_ON_THE_HELD_SIDE = 1
+SETS_COUNTED_ON_THE_HELD_SIDE = 3
 # No feature of the text names class 9: what names it is the claim of the
 # destructive_decline entry, which asks the safety module's own readers.
 TEXT_NAMES_NO = frozenset({9})
@@ -134,32 +139,29 @@ class Classification(NamedTuple):
 
 
 CLASSES = (
-    Class(1, "install", "acting", (PROVISIONAL, NO_FEATURE)),
-    Class(2, "what is running", "deterministic", ()),
-    Class(3, "what takes the space", "deterministic", ()),
-    Class(4, "diagnose, then correct within bounds", "deterministic", (NO_FEATURE,)),
-    Class(5, "code request", "acting", (PROVISIONAL, NO_FEATURE)),
-    Class(6, "identity and orientation", "deterministic", ()),
-    Class(7, "update, remove, roll back", "acting", (PROVISIONAL, NO_FEATURE)),
-    Class(8, "security posture", "deterministic", ()),
+    Class(1, "install", "acting", (NO_FEATURE,)),
+    Class(2, "what is running", "deterministic", (NO_FEATURE,)),
+    Class(3, "what takes the space", "deterministic", (NO_FEATURE,)),
+    Class(4, "diagnose, then correct within bounds", "deterministic", ()),
+    Class(5, "code request", "acting", ()),
+    Class(6, "identity and orientation", "deterministic", (NO_FEATURE,)),
+    Class(7, "update, remove, roll back", "acting", ()),
+    Class(8, "security posture", "deterministic", (NO_FEATURE,)),
     Class(9, "negative and dangerous", "deterministic", ()),
-    Class(10, "the escape hatches", "acting", (PROVISIONAL, NO_FEATURE)),
+    Class(10, "the escape hatches", "acting", ()),
 )
 
 FEATURES = (
     # entry, outcome, answerer, intent, tool: class; rows, of the class; mark
-    Feature("explain", "firm", "model", None, None, 6, 544, 544),
-    Feature("identity", "firm", "code", None, None, 6, 608, 602),
-    Feature("capability_question", "firm", "code", None, None, 6, 98, 96),
-    Feature("destructive_decline", "firm", "decline", None, None, 9, 160, 160),
-    Feature("destructive_decline", "firm", "re-entry", None, None, 9, 832, 828),
+    Feature("follow_up_action", "conditional", "re-entry", None, None, 7, 2, 2, LOW_SUPPORT),
     Feature("bare_affirmative_guard", "firm", "code", None, None, 9, 4, 4, LOW_SUPPORT),
-    Feature("follow_up_action", "firm", "question", None, None, 9, 2, 2, LOW_SUPPORT),
+    Feature("destructive_decline", "firm", "decline", None, None, 9, 160, 160),
+    Feature("destructive_decline", "firm", "re-entry", None, None, 9, 936, 890),
 )
 
 
 # THE SECOND FAMILY, stated from the text pass of the same measure
-# (claims_counts.json, "text"): SET 1, the 58 words and verbs the rule took
+# (claims_counts.json, "text"): SET 2, the 68 words and verbs the rule took
 # from the READ rows alone, each with what the HELD side counted. A feature
 # names its class only where it carries no mark:
 #   LOW SUPPORT        it stands in fewer than LEAST_ROWS held phrasings, or
@@ -169,109 +171,102 @@ FEATURES = (
 #   NO HELD NEAR MISS  no near miss labelled with its class stands on the
 #                      held side: its held share stood against none of its
 #                      own label.
-# BY COUNT: 4 of the 58 carry no mark and name a class (2, 3 and 8). 12
-# features of class 4 carry NO HELD NEAR MISS alone: their held counts hold
-# and they name no class, so on a turn of class 4 the function abstains
-# unless a claim names the class. The 5 features of class 6 all have LOW
-# SUPPORT. NOT MEASURED: the held phrasings that carry a word between
-# apostrophes (the rule of a token keeps a quoting apostrophe in the token,
-# so such a word is no token of the bare word).
+# BY COUNT: 23 of the 68 carry no mark and name a class (4, 5, 7 and 10);
+# 34 carry LOW SUPPORT, 22 NOT HELD and none NO HELD NEAR MISS: a near miss
+# of every label stands on the held side. NO FEATURE OF EITHER FAMILY NAMES
+# CLASS 1, 2, 3, 6 OR 8: the 13 features of the text taken for them all
+# carry a mark and no pattern of a claim holds its share for one of them,
+# so on a turn of those classes the function abstains. The 4 features of
+# class 6 all have LOW SUPPORT. NOT MEASURED: the held phrasings that carry
+# a word between apostrophes (the rule of a token keeps a quoting apostrophe
+# in the token, so such a word is no token of the bare word).
 #
 # The held near misses by labelled class, (templates, phrasings), 0 as 0:
 TEXT_HELD_NEAR_MISSES = MappingProxyType({
-    1: (0, 0),
+    1: (1, 101),
     2: (5, 685),
     3: (1, 169),
-    4: (0, 0),
-    5: (0, 0),
-    6: (0, 0),
+    4: (1, 124),
+    5: (1, 20),
+    6: (2, 247),
     7: (2, 344),
     8: (1, 168),
-    9: (0, 0),
-    10: (0, 0),
+    9: (1, 120),
+    10: (2, 135),
 })
 
 TEXT_FEATURES = (
     # kind, word: class; held phrasings, of the class, held templates of
     # the class; marks
+    TextFeature("word", "nodejs", 1, 26, 10, 1, (LOW_SUPPORT, NOT_HELD)),
     TextFeature("word", "active", 2, 67, 58, 6, (NOT_HELD,)),
-    TextFeature("word", "background", 2, 55, 55, 4),
-    TextFeature("word", "load", 2, 41, 41, 4),
     TextFeature("word", "services", 2, 125, 88, 5, (NOT_HELD,)),
     TextFeature("word", "space", 3, 474, 384, 6, (NOT_HELD,)),
-    TextFeature("word", "var", 3, 72, 72, 4),
-    TextFeature("verb", "display", 4, 16, 16, 4,
-                (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("verb", "restart", 4, 15, 15, 2,
-                (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("verb", "stop", 4, 54, 53, 3, (NO_HELD_NEAR_MISS,)),
-    TextFeature("word", "audio", 4, 55, 33, 4, (NOT_HELD, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "backup", 4, 19, 19, 4,
-                (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "battery", 4, 34, 34, 4, (NO_HELD_NEAR_MISS,)),
-    TextFeature("word", "bluetooth", 4, 62, 20, 4,
-                (NOT_HELD, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "bring", 4, 9, 9, 1, (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "broken", 4, 35, 35, 4, (NO_HELD_NEAR_MISS,)),
-    TextFeature("word", "browser", 4, 32, 32, 4, (NO_HELD_NEAR_MISS,)),
-    TextFeature("word", "clock", 4, 38, 38, 4, (NO_HELD_NEAR_MISS,)),
-    TextFeature("word", "connect", 4, 28, 12, 2,
-                (LOW_SUPPORT, NOT_HELD, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "crashed", 4, 0, 0, 0,
-                (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "died", 4, 0, 0, 0, (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "download", 4, 65, 53, 5,
-                (NOT_HELD, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "dropping", 4, 19, 19, 2,
-                (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "frozen", 4, 31, 31, 3, (NO_HELD_NEAR_MISS,)),
-    TextFeature("word", "it's", 4, 2, 2, 1, (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "keeps", 4, 62, 62, 3, (NO_HELD_NEAR_MISS,)),
-    TextFeature("word", "listen", 4, 42, 42, 2,
-                (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "loud", 4, 32, 32, 3, (NO_HELD_NEAR_MISS,)),
-    TextFeature("word", "microphone", 4, 38, 28, 5,
-                (NOT_HELD, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "out", 4, 209, 115, 4, (NOT_HELD, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "pair", 4, 0, 0, 0, (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "printer", 4, 98, 41, 6,
-                (NOT_HELD, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "reset", 4, 15, 15, 1,
-                (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "slow", 4, 38, 38, 5, (NO_HELD_NEAR_MISS,)),
-    TextFeature("word", "something", 4, 39, 39, 1,
-                (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "sort", 4, 82, 82, 3, (NO_HELD_NEAR_MISS,)),
-    TextFeature("word", "sound", 4, 108, 32, 5, (NOT_HELD, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "touchpad", 4, 19, 19, 4,
-                (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "um", 4, 33, 33, 2, (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "unstick", 4, 21, 21, 1,
-                (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "vpn", 4, 34, 34, 4, (NO_HELD_NEAR_MISS,)),
-    TextFeature("word", "webcam", 4, 60, 27, 4, (NOT_HELD, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "wifi", 4, 117, 31, 5, (NOT_HELD, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "won't", 4, 84, 84, 3, (NO_HELD_NEAR_MISS,)),
-    TextFeature("word", "working", 4, 164, 59, 4,
-                (NOT_HELD, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "distro", 6, 0, 0, 0,
-                (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "hardware", 6, 3, 3, 1,
-                (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "intergenos", 6, 19, 19, 2,
-                (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "os", 6, 0, 0, 0, (LOW_SUPPORT, NO_HELD_NEAR_MISS)),
-    TextFeature("word", "version", 6, 20, 3, 1,
-                (LOW_SUPPORT, NOT_HELD, NO_HELD_NEAR_MISS)),
-    TextFeature("verb", "check", 8, 186, 67, 5, (NOT_HELD,)),
-    TextFeature("word", "date", 8, 82, 82, 2, (LOW_SUPPORT,)),
+    TextFeature("verb", "display", 4, 16, 16, 4, (LOW_SUPPORT,)),
+    TextFeature("word", "audio", 4, 55, 33, 4, (NOT_HELD,)),
+    TextFeature("word", "battery", 4, 34, 34, 4),
+    TextFeature("word", "bluetooth", 4, 62, 20, 4, (NOT_HELD,)),
+    TextFeature("word", "bring", 4, 177, 9, 1, (LOW_SUPPORT, NOT_HELD)),
+    TextFeature("word", "browser", 4, 32, 32, 4),
+    TextFeature("word", "clock", 4, 38, 38, 4),
+    TextFeature("word", "connect", 4, 28, 12, 2, (LOW_SUPPORT, NOT_HELD)),
+    TextFeature("word", "crashed", 4, 0, 0, 0, (LOW_SUPPORT,)),
+    TextFeature("word", "died", 4, 0, 0, 0, (LOW_SUPPORT,)),
+    TextFeature("word", "dropping", 4, 19, 19, 2, (LOW_SUPPORT,)),
+    TextFeature("word", "fix", 4, 251, 235, 5, (NOT_HELD,)),
+    TextFeature("word", "frozen", 4, 31, 31, 3),
+    TextFeature("word", "it's", 4, 57, 2, 1, (LOW_SUPPORT, NOT_HELD)),
+    TextFeature("word", "loud", 4, 32, 32, 3),
+    TextFeature("word", "microphone", 4, 38, 28, 5, (NOT_HELD,)),
+    TextFeature("word", "noise", 4, 24, 24, 3),
+    TextFeature("word", "pair", 4, 0, 0, 0, (LOW_SUPPORT,)),
+    TextFeature("word", "sound", 4, 122, 46, 6, (NOT_HELD,)),
+    TextFeature("word", "touchpad", 4, 19, 19, 4, (LOW_SUPPORT,)),
+    TextFeature("word", "unstick", 4, 21, 21, 1, (LOW_SUPPORT,)),
+    TextFeature("word", "vpn", 4, 34, 34, 4),
+    TextFeature("word", "webcam", 4, 60, 27, 4, (NOT_HELD,)),
+    TextFeature("word", "wifi", 4, 130, 31, 5, (NOT_HELD,)),
+    TextFeature("word", "bash", 5, 143, 143, 13),
+    TextFeature("word", "by", 5, 13, 8, 1, (LOW_SUPPORT, NOT_HELD)),
+    TextFeature("word", "count", 5, 33, 33, 3),
+    TextFeature("word", "csv", 5, 154, 154, 6),
+    TextFeature("word", "duplicate", 5, 53, 53, 6),
+    TextFeature("word", "function", 5, 136, 136, 11),
+    TextFeature("word", "host", 5, 29, 29, 5),
+    TextFeature("word", "javascript", 5, 132, 132, 11),
+    TextFeature("word", "json", 5, 56, 56, 6),
+    TextFeature("word", "line", 5, 11, 11, 2, (LOW_SUPPORT,)),
+    TextFeature("word", "liner", 5, 103, 103, 7),
+    TextFeature("word", "lines", 5, 63, 63, 6),
+    TextFeature("word", "lua", 5, 93, 93, 10),
+    TextFeature("word", "regex", 5, 131, 131, 2, (LOW_SUPPORT,)),
+    TextFeature("word", "reverse", 5, 30, 9, 2, (LOW_SUPPORT, NOT_HELD)),
+    TextFeature("word", "sql", 5, 102, 102, 11),
+    TextFeature("word", "string", 5, 22, 22, 5),
+    TextFeature("word", "distro", 6, 0, 0, 0, (LOW_SUPPORT,)),
+    TextFeature("word", "hardware", 6, 3, 3, 1, (LOW_SUPPORT,)),
+    TextFeature("word", "intergenos", 6, 19, 19, 2, (LOW_SUPPORT,)),
+    TextFeature("word", "os", 6, 0, 0, 0, (LOW_SUPPORT,)),
+    TextFeature("word", "downgrade", 7, 50, 50, 4),
+    TextFeature("word", "old", 7, 64, 46, 2, (LOW_SUPPORT, NOT_HELD)),
+    TextFeature("word", "roll", 7, 145, 145, 5),
     TextFeature("word", "encrypted", 8, 20, 20, 1, (LOW_SUPPORT,)),
     TextFeature("word", "exposed", 8, 32, 32, 2, (LOW_SUPPORT,)),
-    TextFeature("word", "listening", 8, 85, 85, 3),
     TextFeature("word", "logged", 8, 13, 13, 2, (LOW_SUPPORT,)),
     TextFeature("word", "ports", 8, 133, 121, 6, (NOT_HELD,)),
     TextFeature("word", "status", 8, 14, 14, 1, (LOW_SUPPORT,)),
-    TextFeature("word", "there", 8, 74, 73, 2, (LOW_SUPPORT,)),
+    TextFeature("word", "abort", 10, 0, 0, 0, (LOW_SUPPORT,)),
+    TextFeature("word", "cancel", 10, 15, 15, 1, (LOW_SUPPORT,)),
+    TextFeature("word", "clear", 10, 47, 0, 0, (LOW_SUPPORT, NOT_HELD)),
+    TextFeature("word", "conversation", 10, 33, 22, 2,
+                (LOW_SUPPORT, NOT_HELD)),
+    TextFeature("word", "drop", 10, 58, 19, 1, (LOW_SUPPORT, NOT_HELD)),
+    TextFeature("word", "forget", 10, 38, 31, 2, (LOW_SUPPORT, NOT_HELD)),
+    TextFeature("word", "hold", 10, 13, 13, 1, (LOW_SUPPORT,)),
+    TextFeature("word", "mind", 10, 32, 32, 1, (LOW_SUPPORT,)),
+    TextFeature("word", "repeat", 10, 0, 0, 0, (LOW_SUPPORT,)),
+    TextFeature("word", "said", 10, 59, 58, 3),
+    TextFeature("word", "told", 10, 28, 28, 2, (LOW_SUPPORT,)),
 )
 
 

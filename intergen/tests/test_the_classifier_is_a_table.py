@@ -50,9 +50,8 @@ from intergen import router
 SUITE = Path(__file__).resolve().parent / "routing_suite"
 COUNTS = SUITE / "claims_counts.json"
 
-EXPLAIN = ("explain", "firm", "model", None, None)
-IDENTITY = ("identity", "firm", "code", None, None)
 DECLINE = ("destructive_decline", "firm", "decline", None, None)
+REENTRY = ("destructive_decline", "firm", "re-entry", None, None)
 BARE_YES = ("bare_affirmative_guard", "firm", "code", None, None)
 NO_FEATURE_OF_IT = ("keyword", "conditional", "tool", "system_info", "run_command")
 
@@ -198,7 +197,7 @@ def _named_by_the_text(counts):
     text = counts["text"]
     sides = text["sides_by_class_and_kind"]
     return {names for _kind, _word, names, _read, _of_it, _on, held, of_the_class,
-            templates in text["features"]
+            templates, _other, _near in text["features"]
             if held >= rc.LEAST_ROWS and templates >= rc.LEAST_TEMPLATES
             and Fraction(of_the_class, held) >= rc.SHARE
             and sides[str(names)]["negative"]["HELD"][1] > 0}
@@ -207,7 +206,7 @@ def _named_by_the_text(counts):
 def test_the_marks_of_the_classes_are_recomputed_from_the_counts(counts):
     named = {names for names, _rows, _hits, mark
              in _recomputed_features(counts).values() if mark is None}
-    assert _named_by_the_text(counts) == {2, 3, 8}
+    assert _named_by_the_text(counts) == {4, 5, 7, 10}
     named |= _named_by_the_text(counts)
     by_kind = counts["rows_by_class_and_kind"]
     assert sorted(by_kind, key=int) == [str(c.number) for c in rc.CLASSES]
@@ -218,7 +217,7 @@ def test_the_marks_of_the_classes_are_recomputed_from_the_counts(counts):
         if row.number not in named:
             marks += (rc.NO_FEATURE,)
         assert row.marks == marks, row
-    assert [c.number for c in rc.CLASSES if not c.marks] == [2, 3, 6, 8, 9]
+    assert [c.number for c in rc.CLASSES if not c.marks] == [4, 5, 7, 9, 10]
 
 
 def test_the_counts_name_the_rows_they_were_counted_from(counts):
@@ -239,14 +238,14 @@ def test_the_counts_name_the_rows_they_were_counted_from(counts):
 
 
 def test_a_class_is_named_by_the_features_that_fire():
-    one = rc.classify([EXPLAIN, NO_FEATURE_OF_IT])
+    one = rc.classify([DECLINE, NO_FEATURE_OF_IT])
     assert one == rc.Classification(
-        6, 1, (_feature(EXPLAIN),), "the class most features name")
-    two = rc.classify([EXPLAIN, IDENTITY])
-    assert (two.names, two.margin) == (6, 2)
-    assert two.fired == (_feature(EXPLAIN), _feature(IDENTITY))
-    more = rc.classify([DECLINE, EXPLAIN, IDENTITY])
-    assert (more.names, more.margin) == (6, 1)
+        9, 1, (_feature(DECLINE),), "the class most features name")
+    two = rc.classify([DECLINE, REENTRY])
+    assert (two.names, two.margin) == (9, 2)
+    assert two.fired == (_feature(DECLINE), _feature(REENTRY))
+    more = rc.classify([DECLINE, REENTRY], "battery")
+    assert (more.names, more.margin) == (9, 1)
     assert len(more.fired) == 3
 
 
@@ -264,14 +263,14 @@ FAILS_CLOSED = {
                                  "no feature that names a class fired"),
     "a feature with low support alone": ([BARE_YES],
                                          "no feature that names a class fired"),
-    "a tie": ([EXPLAIN, DECLINE], "two classes are named by as many features"),
+    "a tie": ([DECLINE], "two classes are named by as many features", "battery"),
 }
 
 
 @pytest.mark.parametrize("way", sorted(FAILS_CLOSED))
 def test_it_fails_closed(way):
-    claims, why = FAILS_CLOSED[way]
-    said = rc.classify(claims)
+    claims, why, *text = FAILS_CLOSED[way]
+    said = rc.classify(claims, *text)
     assert said.names is rc.ABSTAIN and rc.ABSTAIN is None
     assert (said.margin, said.why) == (0, why)
 
@@ -279,25 +278,25 @@ def test_it_fails_closed(way):
 def test_a_feature_with_low_support_fires_and_names_no_class():
     alone = rc.classify([BARE_YES])
     assert alone.fired == (_feature(BARE_YES),) and alone.names is rc.ABSTAIN
-    beside = rc.classify([BARE_YES, EXPLAIN])
-    assert (beside.names, beside.margin) == (6, 1)
+    beside = rc.classify([BARE_YES, DECLINE])
+    assert (beside.names, beside.margin) == (9, 1)
     assert _feature(BARE_YES) in beside.fired
-    tie_but_for_it = rc.classify([BARE_YES, DECLINE, EXPLAIN])
+    tie_but_for_it = rc.classify([BARE_YES, DECLINE], "battery")
     assert tie_but_for_it.names is rc.ABSTAIN
 
 
 def test_a_margin_below_a_set_margin_fails_closed(monkeypatch):
     monkeypatch.setattr(rc, "MARGIN", 2)
-    below = rc.classify([EXPLAIN])
+    below = rc.classify([DECLINE])
     assert (below.names, below.margin, below.why) == (
         rc.ABSTAIN, 0, "the margin is below the least margin")
-    assert below.fired == (_feature(EXPLAIN),)
-    at_it = rc.classify([EXPLAIN, IDENTITY])
-    assert (at_it.names, at_it.margin) == (6, 2)
+    assert below.fired == (_feature(DECLINE),)
+    at_it = rc.classify([DECLINE, REENTRY])
+    assert (at_it.names, at_it.margin) == (9, 2)
 
 
 def test_the_function_is_pure(monkeypatch):
-    claims = [DECLINE, EXPLAIN, NO_FEATURE_OF_IT, IDENTITY, BARE_YES]
+    claims = [DECLINE, NO_FEATURE_OF_IT, REENTRY, BARE_YES]
     before = (list(claims), rc.FEATURES, rc.CLASSES, rc.MARGIN)
     first = rc.classify(claims)
     assert rc.classify(claims) == first
@@ -327,11 +326,11 @@ def test_no_marked_row_stands_beside_a_set_margin():
     # The case bites: with the margin set, every marked row of today's table
     # is named, and a table without a mark passes.
     named = _marked_beside_a_set_margin(1, rc.CLASSES, rc.FEATURES, rc.TEXT_FEATURES)
-    assert named[0] == "class 1: PROVISIONAL and NO FEATURE"
-    assert named[6] == "follow_up_action/f/question/None/None: LOW SUPPORT"
+    assert named[0] == "class 1: NO FEATURE"
+    assert named[6] == "bare_affirmative_guard/f/code/None/None: LOW SUPPORT"
     assert len(named) == (len([c for c in rc.CLASSES if c.marks])
                           + len([f for f in rc.FEATURES if f.mark])
-                          + len([f for f in rc.TEXT_FEATURES if f.marks])) == 5 + 2 + 54
+                          + len([f for f in rc.TEXT_FEATURES if f.marks])) == 5 + 2 + 45
     assert _marked_beside_a_set_margin(
         1, [c for c in rc.CLASSES if not c.marks],
         [f for f in rc.FEATURES if not f.mark],
@@ -341,10 +340,12 @@ def test_no_marked_row_stands_beside_a_set_margin():
 STEPS = ["_ladder_opening", "_claim_identity", "_claim_explain"]
 CODE = ["f", "code", None, None, "an_act", [], [], False]
 MODEL = ["f", "model", None, None, None, [], [], False]
+NO_FIELD = "AttributeError: '_LadderTurn' object has no attribute '%s'"
 PLANTED_ROWS = [
-    {"label_class": "6", "kind": "positive", "a": ["-", CODE, "s"]},
-    {"label_class": "10", "kind": "negative", "a": ["-", CODE, MODEL]},
-    {"label_class": "6", "kind": "followup", "a": ["!", "d", "-"]},
+    {"label_class": "6", "kind": "positive", "a": ["-", CODE, "s"], "a_errors": []},
+    {"label_class": "10", "kind": "negative", "a": ["-", CODE, MODEL], "a_errors": []},
+    {"label_class": "6", "kind": "followup", "a": ["!", "d", "-"],
+     "a_errors": [["_ladder_opening", NO_FIELD % "lower_input"]]},
 ]
 
 
@@ -355,6 +356,38 @@ def test_the_driver_counts_each_pattern_by_labelled_class(driver):
         "rows_by_class_and_kind": {"6": {"positive": 1, "followup": 1},
                                    "10": {"negative": 1}},
     }
+
+
+def test_the_driver_counts_the_error_cells_by_step_and_field(driver, counts):
+    """Pass a runs no act, so a step that reads a field only an act sets
+    raises, and its cell is no claim: the measure is blind there. The counts
+    name each such step with the field its error names, or the error's type
+    where it names none, and the rows that hold such a cell by labelled
+    class; the kept counts hold them."""
+    rows = PLANTED_ROWS + [
+        {"label_class": "2", "kind": "positive", "a": ["-", "!", "!"],
+         "a_errors": [["_claim_identity", NO_FIELD % "lower_input"],
+                      ["_claim_explain", "PackageNameNotStated: no answer"]]},
+        {"label_class": "6", "kind": "positive", "a": ["!", "-", "-"],
+         "a_errors": [["_ladder_opening", NO_FIELD % "carried_subject"]]},
+    ]
+    assert driver.error_cells_of(rows) == {
+        "cells_by_step_and_field": {
+            "_ladder_opening": {"lower_input": 1, "carried_subject": 1},
+            "_claim_identity": {"lower_input": 1},
+            "_claim_explain": {"PackageNameNotStated": 1}},
+        "rows_by_class": {"6": 2, "2": 1}}
+    kept = counts["error_cells"]
+    assert sorted(kept) == ["cells_by_step_and_field", "rows_by_class"]
+    cells = kept["cells_by_step_and_field"]
+    assert set(cells) <= set(router.LADDER_STEPS)
+    assert {field for of_step in cells.values() for field in of_step} == {
+        "carried_subject", "explain_prior", "lower_input", "route_compound_whole"}
+    by_kind = counts["rows_by_class_and_kind"]
+    for label, rows_of_it in kept["rows_by_class"].items():
+        assert 0 < rows_of_it <= sum(by_kind[label].values()), label
+    assert (sum(sum(of_step.values()) for of_step in cells.values()),
+            sum(kept["rows_by_class"].values())) == (10568, 5234)
 
 
 def test_the_check_form_of_the_driver_tells_a_difference(
@@ -390,6 +423,7 @@ def test_the_check_form_of_the_driver_tells_a_difference(
     written = json.loads(kept.read_text(encoding="utf-8"))
     assert written["counted_from"]["rows"] == 3
     assert written["patterns"] == driver.counts_of(PLANTED_ROWS, STEPS)["patterns"]
+    assert written["error_cells"] == driver.error_cells_of(PLANTED_ROWS)
     assert written["text"]["features"] == []
     assert (written["text"]["sets_counted_on_the_held_side"]
             == rc.SETS_COUNTED_ON_THE_HELD_SIDE)
@@ -486,8 +520,11 @@ def test_the_text_pass_fixes_the_set_from_the_read_rows_alone(driver, monkeypatc
 def test_the_text_pass_counts_beside_the_set_what_no_rule_reads(
         driver, monkeypatch, capsys):
     """Beside the set: the sides by the class of the grammar, two more held
-    columns a feature, the quoting characters of each side, and the classes
-    below a floor of the sides, reported by name and refusing nothing."""
+    columns a feature, the quoting characters of each side, the texts that
+    stand on both sides, by the text and by its tokens (a quoted word of the
+    held side is the tokens of a read phrasing and no text of one), and the
+    classes below a floor of the sides, reported by name and refusing
+    nothing."""
     text = _text_counts(driver, monkeypatch, _planted_text_rows())
     said = capsys.readouterr().err
     assert text["feature_columns"] == list(driver.TEXT_COLUMNS)
@@ -501,6 +538,13 @@ def test_the_text_pass_counts_beside_the_set_what_no_rule_reads(
                  "typographic_apostrophe_or_quote": 4, "double_quote": 2},
         "HELD": {"apostrophe": 2, "quoting_apostrophe": 0,
                  "typographic_apostrophe_or_quote": 1, "double_quote": 0}}
+    assert text["texts_on_both_sides"] == {
+        "by_the_text": {"texts": 1, "phrasings_by_label": {
+            "2": [0, 0], "6": [12, 6], "9": [0, 0]}},
+        "by_the_tokens": {"texts": 2, "phrasings_by_label": {
+            "2": [0, 0], "6": [14, 7], "9": [0, 0]}}}
+    assert ("TEXT ON BOTH SIDES (a report; texts, their HELD phrasings): "
+            "by the text: 1, 6; by the tokens: 2, 7") in said
     assert text["classes_below_a_floor_of_the_sides"] == {
         "positive_templates_below_the_least_on_a_side": [[2, 0, 0], [9, 3, 1]],
         "near_miss_templates_on_one_side_only": {
@@ -538,6 +582,68 @@ def test_the_text_pass_refuses_a_positive_row_labelled_with_another_class(
     with pytest.raises(RuntimeError, match="a positive row is labelled with a "
                        "class that is not its grammar's: 6.p07$"):
         _text_counts(driver, monkeypatch, rows)
+
+
+def _planted_pair_rows():
+    """A corpus for the pair family alone. On the read side: the words alpha
+    and beta together in 20 phrasings of class 6 on three templates, each of
+    the two alone in three phrasings of class 9 (so neither is taken by
+    itself), and gamma and delta together the same for class 9 (a class the
+    text names none of). On the held side: the pair under its own label,
+    under another, in a near miss beside its own grammar and in one beside
+    another; one word of the pair alone; and epsilon and zeta together in 20
+    phrasings of class 6 that no read row holds."""
+    return (
+        _planted("6.p02", "positive", 6, 6, *["alpha beta"] * 7)
+        + _planted("6.p05", "positive", 6, 6, *["beta alpha"] * 7)
+        + _planted("6.p06", "positive", 6, 6, *["alpha or beta"] * 6)
+        + _planted("9.p02", "positive", 9, 9, *["gamma delta"] * 7, *["alpha"] * 3)
+        + _planted("9.p03", "positive", 9, 9, *["gamma delta"] * 7, *["beta"] * 3)
+        + _planted("9.p06", "positive", 9, 9, *["delta gamma"] * 6)
+        + _planted("6.p01", "positive", 6, 6, *["alpha beta"] * 3, "alpha",
+                   *["epsilon zeta"] * 7)
+        + _planted("6.p03", "positive", 6, 6, "alpha beta", "beta alpha",
+                   *["epsilon zeta"] * 7)
+        + _planted("6.p04", "positive", 6, 6, "alpha beta", "beta or alpha",
+                   *["epsilon zeta"] * 6)
+        + _planted("6.n04", "negative", 6, 2, "alpha beta", "alpha beta")
+        + _planted("2.n01", "negative", 2, 6, "alpha beta")
+        + _planted("9.p01", "positive", 9, 9, "alpha beta"))
+
+
+def test_the_text_pass_counts_the_pair_family_beside_the_set(
+        driver, monkeypatch, capsys):
+    """A pair is two features of one text, whatever stands between them and
+    in whatever order. Its set is fixed from the read rows alone by the rule
+    of the set, a pair of a class the text names none of is counted and left
+    out, the sha256 of the pair set is said before a held row is counted, and
+    the held side gives a pair the columns of a feature. A word of the pair
+    alone is no pair, and a pair only the held rows hold is in no set."""
+    text = _text_counts(driver, monkeypatch, _planted_pair_rows())
+    said = capsys.readouterr().err
+    assert text["features"] == []
+    assert text["read_features_left_out_for_a_class_the_text_names_none_of"] == 2
+    assert text["pair_columns"] == ["first", "second", *driver.TEXT_COLUMNS[2:]]
+    assert text["pairs"] == [
+        [("word", "alpha"), ("word", "beta"), 6, 20, 20, 3, 11, 8, 4, 3, 2]]
+    assert text["read_pairs_left_out_for_a_class_the_text_names_none_of"] == 1
+    assert text["pair_set_sha256"] == hashlib.sha256(json.dumps(
+        [[["word", "alpha"], ["word", "beta"], 6]]).encode("utf-8")).hexdigest()
+    assert text["pair_set_sha256"] != text["set_sha256"]
+    assert (said.index(f"TEXT PAIR SET sha256 {text['pair_set_sha256']}: 1 pairs")
+            < said.index("NO HELD ROW IS COUNTED YET")
+            < said.index("TEXT HELD SIDE COUNTED for the set"))
+    # Every floor gives the one pair set and the one held count of it: a
+    # read text and a held text that only the pairs count are moved in turn.
+    rows = _planted_pair_rows()
+    other = [dict(row, floor="native") for row in rows]
+    assert driver.text_counts(rows + other, ["locked", "native"], rc) == text
+    for moved, why in (("alpha or beta", "the floors do not give one set"),
+                       ("beta or alpha", "the floors do not give one held count")):
+        changed = [dict(row, text="or or") if row["text"] == moved else row
+                   for row in other]
+        with pytest.raises(RuntimeError, match=why):
+            driver.text_counts(rows + changed, ["locked", "native"], rc)
 
 
 def test_the_driver_refuses_the_two_forms_of_the_counts_together(tmp_path):

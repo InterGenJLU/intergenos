@@ -35,9 +35,11 @@ COUNTS = Path(__file__).resolve().parent / "routing_suite" / "claims_counts.json
 MARKS = (rc.LOW_SUPPORT, rc.NOT_HELD, rc.NO_HELD_NEAR_MISS)
 COLUMNS = ["kind", "word", "class", "read phrasings", "read phrasings of the class",
            "read templates of the class", "held phrasings",
-           "held phrasings of the class", "held templates of the class"]
-IDENTITY = ("identity", "firm", "code", None, None)
-EXPLAIN = ("explain", "firm", "model", None, None)
+           "held phrasings of the class", "held templates of the class",
+           "held phrasings under another label",
+           "held near-miss phrasings beside the grammar of the class"]
+DECLINE = ("destructive_decline", "firm", "decline", None, None)
+REENTRY = ("destructive_decline", "firm", "re-entry", None, None)
 
 
 @pytest.fixture(scope="module")
@@ -62,7 +64,7 @@ def _recomputed(text):
     return {(kind, word): (names, held, of_the_class, templates,
                            _marks(text, names, held, of_the_class, templates))
             for kind, word, names, _read, _of_it, _on, held, of_the_class,
-            templates in text["features"]}
+            templates, _other, _near in text["features"]}
 
 
 def test_the_split_is_frozen(text):
@@ -70,7 +72,7 @@ def test_the_split_is_frozen(text):
     assert rc.LEAST_TEMPLATES == 3 == text["least_templates"]
     assert rc.LEAST_ROWS == text["least_rows"]
     assert str(rc.SHARE) == text["share"]
-    assert rc.SETS_COUNTED_ON_THE_HELD_SIDE == 1 == text["sets_counted_on_the_held_side"]
+    assert rc.SETS_COUNTED_ON_THE_HELD_SIDE == 3 == text["sets_counted_on_the_held_side"]
     assert rc.TEXT_NAMES_NO == frozenset({9}) == frozenset(text["names_no_class_of"])
 
 
@@ -78,14 +80,15 @@ def test_the_table_is_the_set_of_the_counts(text):
     assert text["feature_columns"] == COLUMNS
     stated = {(f.kind, f.word): (f.names, f.held, f.of_the_class, f.held_templates, f.marks)
               for f in rc.TEXT_FEATURES}
-    assert len(stated) == len(rc.TEXT_FEATURES) == 58
+    assert len(stated) == len(rc.TEXT_FEATURES) == 68
     assert stated == _recomputed(text)
     order = [(f.names, f.kind, f.word) for f in rc.TEXT_FEATURES]
     assert order == sorted(order)
 
 
 def test_the_rule_that_fixed_the_set_holds_on_every_row(text):
-    for kind, word, names, read, of_it, on, _held, _of_the_class, _templates in text["features"]:
+    for (kind, word, names, read, of_it, on, _held, _of_the_class, _templates,
+         _other, _near) in text["features"]:
         assert kind in ("verb", "word"), word
         assert read >= rc.LEAST_ROWS and on >= rc.LEAST_TEMPLATES, word
         assert Fraction(of_it, read) >= rc.SHARE, word
@@ -98,10 +101,15 @@ def test_every_mark_is_recomputed_from_the_counts(text):
         assert set(feature.marks) <= set(MARKS), feature
         assert feature.marks == recomputed[(feature.kind, feature.word)][4], feature
     carried = [mark for feature in rc.TEXT_FEATURES for mark in feature.marks]
-    assert [carried.count(mark) for mark in MARKS] == [27, 17, 43]
-    standing = [(f.names, f.kind, f.word) for f in rc.TEXT_FEATURES if not f.marks]
-    assert standing == [(2, "word", "background"), (2, "word", "load"),
-                        (3, "word", "var"), (8, "word", "listening")]
+    assert [carried.count(mark) for mark in MARKS] == [34, 22, 0]
+    assert {f.kind for f in rc.TEXT_FEATURES if not f.marks} == {"word"}
+    standing = [(f.names, f.word) for f in rc.TEXT_FEATURES if not f.marks]
+    assert standing == [(4, word) for word in (
+        "battery", "browser", "clock", "frozen", "loud", "noise", "vpn")] + [
+        (5, word) for word in (
+            "bash", "count", "csv", "duplicate", "function", "host", "javascript",
+            "json", "liner", "lines", "lua", "sql", "string")] + [
+        (7, "downgrade"), (7, "roll"), (10, "said")]
 
 
 def test_what_the_head_states_by_count_is_counted(text):
@@ -109,10 +117,14 @@ def test_what_the_head_states_by_count_is_counted(text):
             for names, kinds in text["sides_by_class_and_kind"].items()}
     assert dict(rc.TEXT_HELD_NEAR_MISSES) == held
     assert sorted(held) == [c.number for c in rc.CLASSES]
-    alone = [f for f in rc.TEXT_FEATURES if f.marks == (rc.NO_HELD_NEAR_MISS,)]
-    assert len(alone) == 12 and {f.names for f in alone} == {4}
+    assert all(phrasings > 0 for _templates, phrasings in held.values())
+    assert not [f for f in rc.TEXT_FEATURES if rc.NO_HELD_NEAR_MISS in f.marks]
+    standing = [f for f in rc.TEXT_FEATURES if not f.marks]
+    assert len(standing) == 23 and {f.names for f in standing} == {4, 5, 7, 10}
+    of_none = [f for f in rc.TEXT_FEATURES if f.names in (1, 2, 3, 6, 8)]
+    assert len(of_none) == 13 and all(f.marks for f in of_none)
     of_class_6 = [f for f in rc.TEXT_FEATURES if f.names == 6]
-    assert len(of_class_6) == 5 and all(rc.LOW_SUPPORT in f.marks for f in of_class_6)
+    assert len(of_class_6) == 4 and all(rc.LOW_SUPPORT in f.marks for f in of_class_6)
 
 
 def test_a_word_feature_is_no_verb_and_no_form_the_leaf_maps():
@@ -150,8 +162,8 @@ def test_the_rule_of_a_token():
 
 
 def test_only_a_feature_with_no_mark_names_a_class():
-    said = rc.classify([], "is anything listening")
-    assert (said.names, said.margin) == (8, 1)
+    said = rc.classify([], "is the battery ok")
+    assert (said.names, said.margin) == (4, 1)
     for feature in rc.TEXT_FEATURES:
         said = rc.classify([], feature.word)
         assert said.fired == (feature,), feature
@@ -163,27 +175,27 @@ def test_only_a_feature_with_no_mark_names_a_class():
 
 
 def test_a_feature_of_the_text_counts_in_the_one_count_with_a_claims():
-    assert rc.classify([IDENTITY]).names == 6
-    tied = rc.classify([IDENTITY], "listening")
+    assert rc.classify([DECLINE]).names == 9
+    tied = rc.classify([DECLINE], "battery")
     assert tied.names is rc.ABSTAIN
     assert tied.why == "two classes are named by as many features"
     assert [type(feature).__name__ for feature in tied.fired] == ["Feature", "TextFeature"]
-    more = rc.classify([IDENTITY, EXPLAIN], "listening")
-    assert (more.names, more.margin) == (6, 1)
+    more = rc.classify([DECLINE, REENTRY], "battery")
+    assert (more.names, more.margin) == (9, 1)
 
 
 @pytest.mark.parametrize("no_text", [None, 22, b"listening", ("listening",), ""])
 def test_without_a_text_the_answer_is_that_of_the_claims_alone(no_text):
-    for claims in ([], [IDENTITY], [IDENTITY, EXPLAIN]):
+    for claims in ([], [DECLINE], [DECLINE, REENTRY]):
         assert rc.classify(claims, no_text) == rc.classify(claims)
     assert rc.classify([], no_text).why == "no entry claims the turn"
 
 
 def test_the_answer_is_the_same_in_any_order_of_the_table(monkeypatch):
-    asked = "is anything listening in the background"
-    first = rc.classify([IDENTITY, EXPLAIN], asked)
-    assert (first.names, first.margin) == (6, 1)
+    asked = "the battery and the json"
+    first = rc.classify([DECLINE, REENTRY], asked)
+    assert (first.names, first.margin) == (9, 1)
     monkeypatch.setattr(rc, "TEXT_FEATURES", tuple(reversed(rc.TEXT_FEATURES)))
-    again = rc.classify([EXPLAIN, IDENTITY], asked)
+    again = rc.classify([REENTRY, DECLINE], asked)
     assert (first.names, first.margin, first.why) == (again.names, again.margin, again.why)
     assert set(first.fired) == set(again.fired) and len(first.fired) == 4
