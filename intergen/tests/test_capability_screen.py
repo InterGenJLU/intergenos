@@ -158,7 +158,11 @@ class RouterCapabilityWiring(unittest.TestCase):
         with glass.turn(glass.new_turn_id(), "test"):
             out = self.r._screen_and_correct_capability(
                 "run `pkm frobnicate x`", [], source="dbus")
-        self.assertEqual(out, honest_capability_fallback("pkm frobnicate"))
+        # No message of the person's holds the command: the text says the
+        # command was the draft's own.
+        self.assertEqual(out, honest_capability_fallback("pkm frobnicate", ""))
+        self.assertTrue(out.endswith(
+            "`pkm frobnicate` is not a command pkm accepts."), out)
         screened = glass_rows.last(self._cap_rows())
         self.assertEqual(screened["detail"]["verdict"],
                          "violation_regen_failed_fallback")

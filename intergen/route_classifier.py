@@ -14,8 +14,9 @@ holds no learned weight and reads no position in a list: a feature counts one
 for the class it names, and the margin is the count for the class named most
 less the count for the next. It imports the leaf of the verbs' forms and
 nothing else of the package, so nothing that acts. The ladder's walk asks it
-on a turn where a class is dispatched (intergen/route_dispatch.py), and every
-class there is marked NOT DISPATCHING: nothing routes by it yet.
+on a turn where a class is dispatched (intergen/route_dispatch.py): one class
+there carries no mark, the disk-space class, and a turn of it is routed by
+its row; every other class is marked NOT DISPATCHING.
 
 THE CRITERION. The table is stated from a measure, never from a reading of the
 code: intergen/tests/routing_suite/classify.py asks every entry for its claim

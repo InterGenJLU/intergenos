@@ -818,7 +818,14 @@ class PurposeClaimTests(unittest.TestCase):
         with mock.patch("intergen.router.glass.emit") as emit:
             out = router._screen_and_correct_capability(
                 BARE_PKM_PURPOSE, _turn(user=TURN14_USER), source="llm_freeform")
-        self.assertTrue(out.startswith("To be accurate: I can't confirm"), out)
+        # The person's question named no pkm command: the claim is said to
+        # be the draft's own.
+        self.assertEqual(out, safety.honest_capability_fallback(
+            "pkm (to list disk usage)", TURN14_USER))
+        self.assertTrue(out.startswith(
+            "I don't have an answer I can give you for that. My own draft of "
+            "one pointed to pkm to list disk usage, which I can't confirm pkm "
+            "does, so I have withheld it."), out)
         self.assertEqual(
             [r["verdict"] for r in _rows(emit, "capability_screen")],
             ["violation_regen_failed_fallback"])
@@ -862,7 +869,9 @@ class PurposeClaimTests(unittest.TestCase):
             out = router._screen_and_correct_capability(
                 BARE_PKM_PURPOSE, _turn(user=TURN14_USER), source="llm_freeform")
         self.assertTrue(out.startswith(
-            "To be accurate: I can't confirm that pkm can list disk usage."), out)
+            "I don't have an answer I can give you for that. My own draft of "
+            "one pointed to pkm to list disk usage, which I can't confirm pkm "
+            "does, so I have withheld it."), out)
         self.assertEqual(
             [r["verdict"] for r in _rows(emit, "capability_screen")],
             ["violation_regen_failed_fallback"])
@@ -984,7 +993,12 @@ class BothPathsTests(unittest.TestCase):
             ("state_claim_screen", "violation_regenerated"),
             ("model_offer_screen", "violation_regenerated"),
             ("capability_screen", "violation_regen_failed_fallback")])
-        self.assertEqual(text, safety.honest_capability_fallback("pkm add"))
+        # "check the printers" named no pkm command: the text says the
+        # command was the draft's own.
+        self.assertEqual(text, safety.honest_capability_fallback(
+            "pkm add", "check the printers"))
+        self.assertTrue(text.endswith(
+            "`pkm add` is not a command pkm accepts."), text)
 
     def test_a_general_turn_regenerates_at_most_once_per_screen_on_both_paths(self):
         # On a general turn the refusal screen runs after the four claim

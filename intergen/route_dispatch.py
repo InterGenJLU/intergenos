@@ -48,6 +48,14 @@ gives no answer, the free-space reading does not stand in for it. A turn
 whose own words ask for the free space keeps that reading. Each name is
 one of the readings the walk hands the check.
 
+THE SYSTEM MAP IS NO SOURCE OF THE DISK-SPACE CLASS. The system map holds
+failed units, recent errors, services, top processes, memory and load, and no
+reading of the disk. A question of the class that the map's own predicate
+claimed went to the model with that data as its only source, and the model
+gave the memory figure as the disk's free space. The contract forbids the
+class the map as a source and as a stage: the walk passes it over on a turn
+of the class, and the class's own route answers.
+
 THE CLOSED SIDE. faults() returns every row that fails, each with its
 reason, and the walk dispatches no class while it returns one: a contract
 that cannot be read, a class without its one row, a row that differs from the
@@ -152,20 +160,19 @@ TABLE = (
                              "keyword", "semantic", "system_map",
                              "llm_tools")),
     Row(3,
-        sources=_pair("keyword semantic system_map llm_tools direct_answer "
-                      "decomposed",
+        sources=_pair("keyword semantic llm_tools direct_answer decomposed",
                       "current_data_offer explicit_web_search "
-                      "search_offer_run llm_freeform explain memory"),
-        stages=_pair("keyword semantic system_map llm_tools direct_answer "
-                     "decomposed",
+                      "search_offer_run llm_freeform explain memory "
+                      "system_map"),
+        stages=_pair("keyword semantic llm_tools direct_answer decomposed",
                      "current_data_offer explicit_web_search llm_freeform "
-                     "explain memory"),
+                     "explain memory system_map"),
         intents=_pair("system_info run_command",
                       "web_search manage_packages write_file take_screenshot"),
         tools=_pair("run_command",
                     "web_search manage_packages write_file take_screenshot"),
         precedence=_in_order("direct_answer", "decomposed", "keyword",
-                             "semantic", "system_map", "llm_tools"),
+                             "semantic", "llm_tools"),
         route="disk_usage_probe", mark=None,
         never_given=frozenset({"disk_free"})),
     Row(4,

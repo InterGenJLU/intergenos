@@ -332,7 +332,9 @@ class _ForgetDeclined(str):
     every reader of the verdict reads a decline and nothing is forgotten. It
     also carries what the request named, so the reply can say what was not
     done: ``subjects``, the things it named to forget, and ``beside``, the rest
-    of the request that stood in front of the forget ("" when none did).
+    of the request beside the forget ("" when there is none): what stood in
+    front of it, as the parser reads it, or the clauses the route read behind
+    it from the decomposer's split.
     """
 
     subjects: tuple

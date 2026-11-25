@@ -60,8 +60,8 @@ from intergen.intents import (BOOT_PERF_COMPLAINT_PATTERN, FILE_SEARCH_PATTERN,
                               names_another_account_place,
                               names_another_machine, names_own_account_facts,
                               own_account_arm, without_another_place)
-from intergen.memory import (MemoryManager, _FORGET_DECLINED, fact_cache_text,
-                             fact_key)
+from intergen.memory import (MemoryManager, _FORGET_DECLINED, _ForgetDeclined,
+                             fact_cache_text, fact_key)
 from intergen.interfaces.router import RouterInterface
 from intergen.interfaces.semantic import MatchResult
 from intergen.state_cache import _QUERY_TO_CACHE, StateCache
@@ -7762,12 +7762,23 @@ class ConversationRouter(RouterInterface):
         # what's the weather right now" on the locked floor by the web-search
         # offer, and "forget my car and how do i check disk space" by a curated
         # how-to; the forget was dropped without a word in each.
+        verdict = MemoryManager.is_forget_request(turn.user_input)
         forget_in_compound = (turn.decomposition.needs_decomposition
-                              and MemoryManager.is_forget_request(turn.user_input) is not None)
-        if forget_in_compound and self._memory:
+                              and verdict is not None)
+        # A REQUEST IN FRONT OF THE FORGET IS HELD WHOLE TOO. "tell me what is
+        # taking up the space on my disk and forget my car" is not split by
+        # the decomposer, so this entry did not claim it, and an entry that
+        # stands ahead of the memory entry answered the front half (the
+        # direct answer's disk reading; the IP handler for "what's my ip and
+        # forget my car"): the forget was dropped without a word and the
+        # thing stayed kept. The parser reads such a request itself: its
+        # verdict is a decline that names the request beside the forget.
+        # With a memory store that verdict is this entry's to answer, split
+        # or not. With no store the turn goes on as it did.
+        beside_the_forget = bool(getattr(verdict, "beside", ""))
+        if (forget_in_compound or beside_the_forget) and self._memory:
             return Claim("forget_in_compound", "firm", answerer="code",
-                         declining=(("turn:forget_in_compound",
-                                     forget_in_compound),),
+                         declining=(("turn:forget_in_compound", True),),
                          act=("forget_declined",))
         return Claim(
             "forget_in_compound",
@@ -7777,9 +7788,43 @@ class ConversationRouter(RouterInterface):
                 else "no forget in the request" if not forget_in_compound
                 else "no memory store (held whole instead)")),)))
 
+    @staticmethod
+    def _declined_forget(turn: "_LadderTurn") -> str:
+        """The declined verdict the forget_in_compound entry's reply is
+        written from. NOTHING IS FORGOTTEN HERE: what is handed on is always
+        a decline, never a subject and never the reset.
+
+        The parser reads the rest of a request from the text in front of its
+        match alone, and its verdict is handed on as it stands where it names
+        that rest. A request that OPENS with the forget ("forget my car and
+        tell me what is taking up the space on my disk") reached the parser
+        as one forget of two things, the second of them the other request,
+        and the reply said nothing of that request: it was dropped without a
+        word. The decomposer has split such a request already: its clauses
+        that carry no forget are the rest, and its clauses that name one
+        thing to forget name what was not forgotten. The reply is the one
+        the memory slot writes for a request that asked for more than the
+        forget."""
+        verdict = MemoryManager.is_forget_request(turn.user_input)
+        if verdict != _FORGET_DECLINED:
+            verdict = _FORGET_DECLINED
+        if getattr(verdict, "beside", ""):
+            return verdict
+        named, rest = [], []
+        for clause in turn.decomposition.sub_queries:
+            read = MemoryManager.is_forget_request(clause)
+            if read is None:
+                rest.append(clause)
+            elif read not in ("__ALL__", _FORGET_DECLINED):
+                named.append(read)
+        if not rest:
+            return verdict
+        return _ForgetDeclined(named, "; ".join(rest))
+
     def _act_forget_declined(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
-        """The forget_in_compound entry's act: the forget parser's declined
-        reply for the whole request, with the entry's records."""
+        """The forget_in_compound entry's act: the memory slot's declined
+        reply for the whole request, which names the request beside the
+        forget where there is one, with the entry's records."""
         turn.forget_in_compound = True
         glass.emit("decision", "compound_route", detail={
             "is_compound": turn.decomposition.is_compound,
@@ -7788,7 +7833,8 @@ class ConversationRouter(RouterInterface):
             "forget_in_compound": True,
             "decomposed": False})
         result = RouteResult(
-            text=self._memory.format_forget_response(_FORGET_DECLINED),
+            text=self._memory.format_forget_response(
+                self._declined_forget(turn)),
             source="memory", handled=True,
             answer_linkage=AnswerLinkage(
                 kind="code", renderer="memory_template"))
@@ -15550,7 +15596,11 @@ class ConversationRouter(RouterInterface):
                 return capability_unverified_fallback(marker)
             if verdict == "unverifiable_tool_surface":
                 return capability_unintrospectable_fallback(marker)
-            return honest_capability_fallback(marker)
+            # The person's own question goes with it: a command the draft
+            # invented for a question that named none is said to be the
+            # draft's own, never corrected as if the person had typed it.
+            return honest_capability_fallback(
+                marker, question_text(messages) if question is None else question)
         if screen == "refusal_screen":
             return honest_scope_steer()
         if question is None:

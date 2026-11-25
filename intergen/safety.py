@@ -9355,18 +9355,50 @@ def capability_grounding_note(marker: str | None = None) -> str:
             "plainly instead of inventing a command or a flag.")
 
 
-def honest_capability_fallback(marker: str | None = None) -> str:
+def _named_by_the_person(command: str, asked: "str | None") -> bool:
+    """Whether the person's own text holds `command`, the command a draft
+    named, as words of its own. With no text handed (None) the caller knows no
+    question, and the command is taken as the person's."""
+    if asked is None:
+        return True
+    wanted = " ".join(command.lower().split())
+    held = " ".join(asked.lower().split())
+    return bool(wanted) and re.search(
+        r"(?<![\w-])" + re.escape(wanted) + r"(?![\w-])", held) is not None
+
+
+def honest_capability_fallback(marker: str | None = None,
+                               asked: "str | None" = None) -> str:
     """Deterministic non-fabricating reply if the model still invents a command
     after one corrective regeneration. Honesty over helpfulness. For a purpose
     marker it says the claim could not be confirmed and states what the command
-    does; it never says the command cannot do it."""
+    does; it never says the command cannot do it.
+
+    WHOSE COMMAND IT WAS. The text was written for a person who had named the
+    command. A draft also invents one for a question that named none: asked
+    what takes the space on the disk, a small model drafted `pkm df`, and
+    this text then corrected the person for a command the person never typed
+    and answered nothing. `asked` is the person's own text. Where it does not
+    hold the command, the text says the command was the draft's own and that
+    the draft was withheld, and gives no list of subcommands. The command is
+    still denied straight after its span, the form the capability screen
+    reads as a denial where it reads this text again."""
     claim = _purpose_claim(marker)
     if claim is not None:
         tool, command, purpose = claim
         named = tool if command == tool else f"`{command}`"
+        if not _named_by_the_person(command, asked):
+            return ("I don't have an answer I can give you for that. My own "
+                    f"draft of one pointed to {named} to {purpose}, which I "
+                    f"can't confirm {named} does, so I have withheld it. "
+                    f"{tool} can {_registry_phrase(tool)}.")
         return (f"To be accurate: I can't confirm that {named} can {purpose}. "
                 f"{tool} can {_registry_phrase(tool)}; {_surface_sentence(tool)}")
     tool = _tool_of(marker)
+    if marker and not _named_by_the_person(marker, asked):
+        return ("I don't have an answer I can give you for that. My own "
+                "draft of one named a command that does not exist, so I have "
+                f"withheld it: `{marker}` is not a command {tool} accepts.")
     named = f"`{marker}` is not a command {tool} accepts. " if marker else ""
     extra = (" To install software, use `pkm install <package>`."
              if tool == "pkm" else "")

@@ -528,6 +528,48 @@ def test_an_identity_question_inside_a_turn_of_the_class_leaves_no_reading_unset
     assert result.source and result.text
 
 
+def module_string_constants() -> dict:
+    """The string constants the router's module assigns at its top level, by
+    name, read from the source."""
+    tree = ast.parse(inspect.getsource(router))
+    return {target.id: node.value.value for node in tree.body
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+            for target in node.targets if isinstance(target, ast.Name)}
+
+
+def named_act(claim: ast.Call, constants: dict) -> "str | None":
+    """The act a Claim names, read from the source: the first element of its
+    act, a string constant or a module constant that holds one. None where
+    the claim names no act. THE CLOSED SIDE: an act named in any other form
+    FAILS the case that asks, since a claim this reader cannot follow would
+    stand unread and the case would pass over it in silence."""
+    act = {keyword.arg: keyword.value for keyword in claim.keywords}.get("act")
+    if act is None:
+        return None
+    first = act.elts[0] if isinstance(act, ast.Tuple) and act.elts else None
+    if isinstance(first, ast.Constant) and isinstance(first.value, str):
+        return first.value
+    if isinstance(first, ast.Name) and isinstance(constants.get(first.id), str):
+        return constants[first.id]
+    raise AssertionError("a claim names its act in a form the case cannot "
+                         f"read: {ast.unparse(act)}")
+
+
+def test_the_source_reader_resolves_a_module_constant_and_fails_on_a_form_it_cannot_read():
+    def claim(text: str) -> ast.Call:
+        return ast.parse(text).body[0].value
+
+    assert named_act(claim('Claim("entry", act=("kind", 1))'), {}) == "kind"
+    assert named_act(claim('Claim("entry", act=(KIND, 1))'), {"KIND": "kind"}) == "kind"
+    assert named_act(claim('Claim("entry")'), {"KIND": "kind"}) is None
+    for unread in ('Claim("entry", act=(KIND, 1))', 'Claim("entry", act=acting)',
+                   'Claim("entry", act=(self.kind, 1))', 'Claim("entry", act=())'):
+        with pytest.raises(AssertionError, match="cannot read"):
+            named_act(claim(unread), {})
+    assert module_string_constants()
+
+
 def test_a_claim_names_in_its_declining_every_shared_reading_its_act_sets():
     """A reading the entries share is one a claim's declining names. Every
     such reading that an entry's act sets is named in the declining of each
@@ -558,15 +600,15 @@ def test_a_claim_names_in_its_declining_every_shared_reading_its_act_sets():
             elif isinstance(node, ast.Call) and ast.unparse(node.func) == "self._set_readings":
                 sets.setdefault(kind, set()).add("owed")
     ahead = {(row.entry, row.answerer) for row in rc.AHEAD_OF_THE_COUNT}
+    constants = module_string_constants()
     checked = set()
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                 and node.func.id == "Claim"):
             continue
         keywords = {keyword.arg: keyword.value for keyword in node.keywords}
-        act = keywords.get("act")
-        if not (isinstance(act, ast.Tuple) and isinstance(act.elts[0], ast.Constant)
-                and act.elts[0].value in sets):
+        named_kind = named_act(node, constants)
+        if named_kind not in sets:
             continue
         stage = node.args[0].value if node.args else None
         answerer = getattr(keywords.get("answerer"), "value", None)
@@ -574,10 +616,10 @@ def test_a_claim_names_in_its_declining_every_shared_reading_its_act_sets():
                 and stage not in ("forget_in_compound", "memory")):
             continue
         named = ast.unparse(keywords["declining"]) if "declining" in keywords else ""
-        for name in sorted(sets[act.elts[0].value]):
+        for name in sorted(sets[named_kind]):
             assert (name if name == "owed" else f"'{name}'") in named, (
-                stage, act.elts[0].value, name)
-        checked.add(act.elts[0].value)
+                stage, named_kind, name)
+        checked.add(named_kind)
     assert {"forget_declined", "follow_up_re_entry", "clause_re_entry",
             "identity_answer", "how_to_answer", "model_explanation",
             "assistant_template_answer", "referent_gap_resolved",

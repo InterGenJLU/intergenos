@@ -25,6 +25,8 @@ from intergen import route_dispatch as rd
 from intergen import router
 from intergen.memory import MemoryManager
 from intergen.tests.routing_suite import harness
+from intergen.tests.test_the_walk_asks_the_class_at_its_one_acting_place import (
+    module_string_constants, named_act)
 
 SLOT = ("forget_in_compound", "memory")
 
@@ -109,16 +111,104 @@ def test_every_act_of_the_memory_slot_belongs_to_an_entry_ahead_of_the_count():
                  and "self._memory" in ast.unparse(fn)}
     assert slot_acts == {"forget_declined", "memory_operation"}
     assert slot_acts <= set(router.LADDER_ACTS)
+    constants = module_string_constants()
     owners = set()
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
                 and node.func.id == "Claim"):
             continue
-        act = {keyword.arg: keyword.value for keyword in node.keywords}.get("act")
-        if (isinstance(act, ast.Tuple) and isinstance(act.elts[0], ast.Constant)
-                and act.elts[0].value in slot_acts):
+        # An act named through a module constant is read as its value, and a
+        # claim whose act cannot be read fails the case (named_act).
+        if named_act(node, constants) in slot_acts:
             owners.add(node.args[0].value)
     assert owners == set(SLOT)
     ahead = {row.entry for row in rc.AHEAD_OF_THE_COUNT
              if row.answerer is None and row.names is rc.ABSTAIN}
     assert owners <= ahead, sorted(owners - ahead)
+
+
+# A request that opens with a forget and carries another request behind it:
+# the text, the thing it named to forget, and the request that was not done.
+BEHIND = (
+    (KEPT[0][0], "what i said", "show me what takes up the space on my drive"),
+    (KEPT[1][0], "my car", "tell me what is taking up the space on my disk"),
+    (KEPT[2][0], "what i told you about my drive",
+     "show me the biggest folders on my disk"),
+    (KEPT[3][0], "everything about my car", "what is eating my disk space"),
+)
+RESET_AND_MORE = "clear all my memories and tell me what is taking up the space on my disk"
+IN_FRONT = "tell me what is taking up the space on my disk and forget my car"
+TWO_THINGS = "forget my car and my editor"
+
+
+@pytest.mark.parametrize("text, named, rest", BEHIND, ids=NAMES[:4])
+def test_a_forget_with_another_request_behind_it_says_which_request_was_not_done(
+        kept, text, named, rest):
+    walker, acted = kept
+    result = walker.route(text, decide_only=True)
+    assert "forget_in_compound" in acted, acted
+    assert (result.source, result.handled) == ("memory", True)
+    assert result.text == (
+        f"I haven't forgotten \"{named}\", and I haven't done the rest of that "
+        f"request either (\"{rest}\"): it asked for more than the forget. Ask "
+        f"for the forget on its own, like \"forget {named}\", and for the rest "
+        "separately.")
+
+
+def test_a_reset_with_another_request_behind_it_names_the_request_that_was_not_done(kept):
+    walker, acted = kept
+    result = walker.route(RESET_AND_MORE, decide_only=True)
+    assert "forget_in_compound" in acted, acted
+    assert result.text == (
+        "I haven't forgotten anything, and I haven't done the rest of that "
+        "request either (\"tell me what is taking up the space on my disk\"): "
+        "it asked for more than the forget. Ask for the forget on its own, "
+        "and for the rest separately.")
+
+
+@pytest.mark.parametrize("text, rest", (
+    (IN_FRONT, "tell me what is taking up the space on my disk"),
+    ("show me what takes up the space on my drive, then forget my car",
+     "show me what takes up the space on my drive"),
+    ("what's my ip and forget my car", "what's my ip"),
+), ids=("the disk in front", "the drive in front", "the address in front"))
+def test_a_forget_behind_another_request_is_the_slots_and_is_told_the_same(
+        kept, text, rest):
+    """The decomposer does not split a request that stands in front of a
+    forget, and an entry ahead of the memory entry answered it (the direct
+    answer's disk reading, the IP handler): the forget was dropped without a
+    word. The parser's own verdict names the request beside the forget, and
+    the slot's entry claims the turn on it: both orders are told the same."""
+    walker, acted = kept
+    result = walker.route(text, decide_only=True)
+    assert acted == ["forget_in_compound"], acted
+    assert (result.source, result.handled) == ("memory", True)
+    assert result.text == (
+        "I haven't forgotten \"my car\", and I haven't done the rest of that "
+        f"request either (\"{rest}\"): it asked for more than the forget. Ask "
+        "for the forget on its own, like \"forget my car\", and for the rest "
+        "separately.")
+
+
+def test_two_things_to_forget_in_one_request_keep_their_own_reply(kept):
+    walker, _acted = kept
+    result = walker.route(TWO_THINGS, decide_only=True)
+    assert (result.source, result.handled) == ("memory", True)
+    assert result.text.startswith(
+        "I haven't forgotten anything: that names more than one thing to "
+        "forget (\"my car\", \"my editor\").")
+
+
+def test_nothing_is_forgotten_where_a_forget_came_with_another_request(kept):
+    """With a store that holds the thing the request names: the reply
+    declines, and the store holds what it held."""
+    walker, _acted = kept
+    assert walker._memory.extract_and_store("remember that my car is a volvo")
+    held = sorted((fact.key, fact.value) for fact in walker._memory.list_all())
+    assert held
+    for text in (KEPT[1][0], RESET_AND_MORE):
+        result = walker.route(text, decide_only=True)
+        assert result.source == "memory", (text, result.source)
+        assert result.text.startswith("I haven't forgotten "), result.text
+        assert sorted((fact.key, fact.value)
+                      for fact in walker._memory.list_all()) == held, text
