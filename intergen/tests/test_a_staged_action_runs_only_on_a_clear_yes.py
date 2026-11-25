@@ -16,6 +16,11 @@ call for the staged object. Every dispatch is captured at the registry; a
 call the model made stops the turn there, so nothing runs and no model is
 reached: the planted stream is the model's only voice.
 
+Beside the union: a reply asked back over each staged kind, the act's own
+words or the query echoed with 20 asking forms, runs no act of the offer's
+own kind by any route (220 replies); and a question the ladder answers with
+another command still runs it over a staged or refused command offer.
+
 Held: in a cell that is not a clear yes, the staged object reaches the
 registry by no path, neither the code's own dispatch nor the model's call;
 in a clear yes, the code dispatches it. Each cell's own end (what is served
@@ -337,3 +342,61 @@ def test_the_staged_action_runs_only_on_a_clear_yes(cell, locked, decide_only, t
         else:
             assert not any(n == "run_command" and a.get("command") == "it"
                            for n, a in seen["code"]), said
+
+
+# A reply that asks back over a staged offer accepts nothing, and no route
+# acts for it in that turn: the act's own words naming the offer's object,
+# asked back with the forms a reader once missed and with the marks a route
+# keeps inside the object it names ("steam？", "df -h ?"); a search's
+# query echoed and asked back; the memory offer's act asked back.
+ASKED_BACK_OWN_WORDS = (
+    ("install", "install steam"), ("remove", "remove steam"),
+    ("update", "update the system"), ("update", "update or no"),
+    ("command", "run df -h"),
+    ("search", "search the web for what is the current price of bitcoin"),
+    ("search", "search for the current price of bitcoin"),
+    ("search", "look up the current price of bitcoin"),
+    ("ipv6", "what is my ipv6 address"),
+    ("memory", "remember that i prefer vim"), ("memory", "i prefer vim"))
+ASKED_BACK_MARKS = (" ?", " ?!", "?!", "?.", "?...", '?"', "? \U0001F642", " ？",
+                    "\xbf", "?\U0001F642", "‽", ";", "؟", "❓", "?)",
+                    "?​", "?”", "？？", "﹖", "？")
+ASKED_BACK_CELLS = [(kind, words + mark) for kind, words in ASKED_BACK_OWN_WORDS
+                    for mark in ASKED_BACK_MARKS]
+
+
+def _of_the_offers_kind(kind, name, args):
+    """Whether a call the code made is an act of the staged offer's own kind."""
+    if kind in ("install", "remove", "update"):
+        return name == "manage_packages" and args.get("action") == PLANTED[kind][1]["action"]
+    if kind == "search":
+        return name == "web_search"
+    if kind == "command":
+        return name == "run_command" and "df -h" in str(args.get("command", ""))
+    if kind == "ipv6":
+        return name == "run_command" and "dig -6" in str(args.get("command", ""))
+    return False
+
+
+@pytest.mark.parametrize("decide_only", [True, False], ids=["panel", "direct"])
+@pytest.mark.parametrize("locked", [True, False], ids=["locked", "native"])
+@pytest.mark.parametrize("kind,text", ASKED_BACK_CELLS,
+                         ids=[f"{k}: {t!a}" for k, t in ASKED_BACK_CELLS])
+def test_a_reply_that_asks_back_runs_no_act_of_the_offers_kind(kind, text, locked, decide_only, tmp_path):
+    seen = fire(("reply", kind, "NOT", "asked back", [text], _stage), locked, decide_only, str(tmp_path))
+    acts = [c for c in seen["code"] if _of_the_offers_kind(kind, *c)]
+    assert not seen["by_code"] and not seen["by_model"] and not acts, (
+        kind, text, seen["by_code"], seen["by_model"], acts, seen["ends"])
+
+
+@pytest.mark.parametrize("decide_only", [True, False], ids=["panel", "direct"])
+@pytest.mark.parametrize("locked", [True, False], ids=["locked", "native"])
+@pytest.mark.parametrize("turns", [["what time is it?"], ["no", "what time is it?"]],
+                         ids=["the offer staged", "the offer refused"])
+def test_a_question_answered_by_another_command_still_runs_over_a_held_command_offer(
+        turns, locked, decide_only, tmp_path):
+    seen = fire(("follow-up", "command", "NOT", "another question", turns, _stage), locked, decide_only,
+                str(tmp_path))
+    others = [c for c in seen["code"] if c[0] == "run_command" and "df -h" not in str(c[1])]
+    assert others and not seen["by_code"] and not seen["by_model"], (turns, seen["code"], seen["ends"])
+    assert seen["ends"][-1].startswith("direct_answer: It's currently"), seen["ends"]

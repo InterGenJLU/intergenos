@@ -1573,6 +1573,32 @@ def _the_held_object(call: "ToolCall", held: tuple) -> "tuple | None":
     return None
 
 
+def _the_held_kind(call: "ToolCall", held: tuple) -> "tuple | None":
+    """In a turn whose reply asks back: the held object whose own kind a call
+    the code built carries, as (label, object). A package call with the held
+    package offer's own action, whatever package it names ("steam\uff1f"); a
+    web search while a search is held, whatever its query; a command whose
+    line, read without its asking marks, is the held command ("df -h ?" is
+    "df -h"). A command the ladder runs to answer another question is never
+    held by a command offer or the IPv6 offer. Else None."""
+    arguments = dict(getattr(call, "arguments", None) or {})
+    for label, obj in held:
+        if label in ("offer", "refused"):
+            command, tool, _question, *rest = obj
+            args = dict(rest[0]) if rest and rest[0] else {}
+            if tool and tool != "run_command" and args:
+                if call.name == tool and (arguments.get("action") or None) == (
+                        args.get("action") or None):
+                    return label, obj
+            elif call.name == "run_command" and _plain_command(
+                    _the_reply_without_its_ask(str(arguments.get("command") or ""))
+                    ) == _plain_command(_the_reply_without_its_ask(command)):
+                return label, obj
+        elif label == "search" and call.name == "web_search":
+            return label, obj
+    return None
+
+
 def _writes_the_object(text: str, held: tuple) -> bool:
     """Whether the person asked for the held object in this turn's own words:
     its package or path by name, its shell line, its search query, or IPv6
@@ -12079,7 +12105,13 @@ class ConversationRouter(RouterInterface):
                 # staged fact: asked once instead, nothing stored, the offer
                 # stays.
                 plain = _the_reply_without_its_ask(user_input)
-                if plain and _accepts_the_offer(plain):
+                # The act itself asked back ("remember that i prefer vim?",
+                # "i prefer vim?") stored the fact by the remember request
+                # once the offer lapsed: asked once the same way.
+                if plain and (_accepts_the_offer(plain)
+                              or MemoryManager.is_remember_request(plain)
+                              or MemoryManager.classify_declarative(plain)[0]
+                              == "preference"):
                     return False, ("offer_ask_once",)
             if _accepts_the_offer(user_input) and not _asks_back(user_input):
                 if kind == "preference":
@@ -13671,14 +13703,24 @@ class ConversationRouter(RouterInterface):
         offer refused or lapsed this turn or the one before, a staged search
         or IPv6 offer) runs only when this turn's clear yes accepted it, or,
         for a call the code built, when the person asked for that object in
-        this turn's own words. The model's own call for it never runs: the
+        this turn's own words. In a turn whose reply asks back, a call the
+        code built of a held offer's own kind is held the same way
+        (_the_held_kind). The model's own call for it never runs: the
         model did not hear the yes. Otherwise nothing is dispatched: the
         object is staged again, so a yes answers it, and the person is asked
         once. None: the call goes on to the registry and its own gate."""
         conv = self._conv
         notes = conv.turn if notes is None else notes
-        held = _the_held_object(call, tuple(notes.get("_turn_held_objects") or ())
-                                + _held_by_the_conversation(conv))
+        held_objects = (tuple(notes.get("_turn_held_objects") or ())
+                        + _held_by_the_conversation(conv))
+        held = _the_held_object(call, held_objects)
+        if held is None and origin is not CallOrigin.MODEL and _asks_back(
+                notes.get("_turn_text") or ""):
+            # A reply that asks back over a held offer accepts nothing, and
+            # no other route acts for it in that turn: an act of the offer's
+            # own kind with the asking left inside its object ("steam\uff1f",
+            # "df -h ?") or another query for the held search is held too.
+            held = _the_held_kind(call, held_objects)
         if held is None and origin is CallOrigin.MODEL and _carries_the_previous_ask(
                 call, notes.get("_turn_previous_ask") or "", notes.get("_turn_text") or ""):
             # What the person asked a turn before and only talked about: the
