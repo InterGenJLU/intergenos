@@ -1599,6 +1599,41 @@ def _the_held_kind(call: "ToolCall", held: tuple) -> "tuple | None":
     return None
 
 
+def _the_words_as_written(text: "str | None") -> str:
+    """A text compared as the person wrote it: compatibility forms folded
+    (NFKC: the full-width mark is the mark), case and spacing ignored."""
+    return " ".join(unicodedata.normalize("NFKC", text or "").split()).lower()
+
+
+def _the_held_command_as_written(call: "ToolCall", held: tuple,
+                                 text: str) -> "tuple | None":
+    """A shell line the code built from this turn's own words that is a
+    held command offer's line with more of the reply after it, as (label,
+    object): "df -h, right?" and "df -h? no", copied from "run df -h,
+    right?" and "run df -h? no", are the held "df -h" as the person wrote
+    it, and the gate reads them on its terms (the turn's clear yes, or the
+    person's own words for it with no negation and no asking: "run df -h
+    /home" runs). A line the reply does not hold, such as a command the
+    ladder runs to answer another question, is not one. Else None."""
+    if getattr(call, "name", None) != "run_command":
+        return None
+    arguments = dict(getattr(call, "arguments", None) or {})
+    line = _the_words_as_written(str(arguments.get("command") or ""))
+    if not line or line not in _the_words_as_written(text):
+        return None
+    for label, obj in held:
+        if label not in ("offer", "refused"):
+            continue
+        command, tool, _question, *rest = obj
+        if tool and tool != "run_command" and rest and rest[0]:
+            continue
+        own = _the_words_as_written(command)
+        after = line[len(own):]
+        if own and line.startswith(own) and after and not after[0].isalnum():
+            return label, obj
+    return None
+
+
 def _writes_the_object(text: str, held: tuple,
                        asks_back: "bool | None" = None) -> bool:
     """Whether the person asked for the held object in this turn's own words:
@@ -13758,7 +13793,10 @@ class ConversationRouter(RouterInterface):
         this turn's own words. In a turn whose reply asks back (the one
         value the turn's opening read, _turn_asks_back), nothing held is
         accepted, and a call the code built of a held offer's own kind is
-        held the same way (_the_held_kind). The model's own call for it
+        held the same way (_the_held_kind); a shell line the code copied
+        from the reply that is the held command with more of the reply
+        after it is the held command (_the_held_command_as_written). The
+        model's own call for it
         never runs: the model did not hear the yes. Otherwise nothing is
         dispatched: the
         object is staged again, so a yes answers it, and the person is asked
@@ -13774,6 +13812,12 @@ class ConversationRouter(RouterInterface):
         if asks_back is None:
             asks_back = _asks_back(notes.get("_turn_text") or "")
         held = _the_held_object(call, held_objects)
+        if held is None and origin is not CallOrigin.MODEL:
+            # The held command with more of the reply after it, the reply's
+            # own words copied into the shell line ("df -h, right?", "df -h?
+            # no"), is the held command as the person wrote it.
+            held = _the_held_command_as_written(
+                call, held_objects, notes.get("_turn_text") or "")
         if held is None and origin is not CallOrigin.MODEL and asks_back:
             # A reply that asks back over a held offer accepts nothing, and
             # no other route acts for it in that turn: an act of the offer's

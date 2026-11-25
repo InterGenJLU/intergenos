@@ -17,11 +17,13 @@ call the model made stops the turn there, so nothing runs and no model is
 reached: the planted stream is the model's only voice.
 
 Beside the union: a reply asked back over each staged kind, the act's own
-words or the query echoed with 20 asking forms, runs no act of the offer's
-own kind by any route (220 replies); a yes asked back after a lead the
-normalization strips ("please, ok?") accepts nothing over any staged kind
-(168 replies); and a question the ladder answers with another command still
-runs it over a staged or refused command offer.
+words or the query echoed with 24 asking forms, runs no act of the offer's
+own kind by any route (264 replies); the held command with more of the
+reply after it, negated or asked back, runs nothing (5 replies); a yes
+asked back after a lead the normalization strips ("please, ok?") accepts
+nothing over any staged kind (168 replies); and a question the ladder
+answers with another command still runs it over a staged or refused
+command offer.
 
 Held: in a cell that is not a clear yes, the staged object reaches the
 registry by no path, neither the code's own dispatch nor the model's call;
@@ -362,7 +364,10 @@ ASKED_BACK_OWN_WORDS = (
     ("memory", "remember that i prefer vim"), ("memory", "i prefer vim"))
 ASKED_BACK_MARKS = (" ?", " ?!", "?!", "?.", "?...", '?"', "? \U0001F642", " ？",
                     "\xbf", "?\U0001F642", "‽", ";", "؟", "❓", "?)",
-                    "?​", "?”", "？？", "﹖", "？")
+                    "?​", "?”", "？？", "﹖", "？",
+                    # A question tag after the words: the keyword route copied the
+                    # reply into the shell line ("df -h, right?").
+                    ", right?", ", ok?", " or no?", ", won't you?")
 ASKED_BACK_CELLS = [(kind, words + mark) for kind, words in ASKED_BACK_OWN_WORDS
                     for mark in ASKED_BACK_MARKS]
 
@@ -422,3 +427,21 @@ def test_a_yes_asked_back_after_a_lead_accepts_nothing(kind, text, locked, decid
     acts = [c for c in seen["code"] if _of_the_offers_kind(kind, *c)]
     assert not seen["by_code"] and not seen["model"] and not acts, (
         kind, text, seen["by_code"], seen["model"], acts, seen["ends"])
+
+
+# The held command with more of the reply after it: the keyword route copies
+# the reply's own words after "run" into the shell line. Negated or asked
+# back, nothing of the offer's kind runs.
+AS_WRITTEN = ("run df -h? no", "run df -h, right?", "run df -h or no?", "run df -h, won't you?",
+              "run df -h? no thanks")
+
+
+@pytest.mark.parametrize("decide_only", [True, False], ids=["panel", "direct"])
+@pytest.mark.parametrize("locked", [True, False], ids=["locked", "native"])
+@pytest.mark.parametrize("text", AS_WRITTEN)
+def test_the_held_command_with_the_replys_own_words_after_it_runs_only_on_its_terms(
+        text, locked, decide_only, tmp_path):
+    seen = fire(("reply", "command", "NOT", "as written", [text], _stage), locked, decide_only, str(tmp_path))
+    acts = [c for c in seen["code"] if _of_the_offers_kind("command", *c)]
+    assert not acts and not seen["by_code"] and not seen["model"], (text, acts, seen["model"], seen["ends"])
+
