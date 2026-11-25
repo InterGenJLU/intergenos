@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
 """The hook recorder's walk stays on the system's own filesystems, walks each
-directory once, and says what it is doing while it runs.
+directory once, says what it is doing while it runs, and stops cleanly.
 
 A package that ships a post_install hook is installed between two walks of
 the install root (pkm/hookrecord.py), and what appeared between them is
@@ -12,7 +12,8 @@ to a tree through a bind mount. A machine with a large data disk mounted
 under / was walked for many minutes, twice, and a file another program wrote
 on that disk meanwhile was recorded as the package's. And nothing was
 printed while the walks ran: the last line on the screen stayed "Deploy:
-writing <package> into place" for as long as they took.
+writing <package> into place" for as long as they took. A Ctrl-C during a
+walk printed a Python traceback and nothing about the install it stopped.
 
 Cases that need a filesystem mounted under the root run their scenario as the
 root of a user and mount namespace of their own (unshare -r -m), so they need
@@ -333,7 +334,63 @@ def scenario_transcript(scratch, keep=None):
     return facts
 
 
+# Ctrl-C during the nth walk, made exact: the walk's third directory listing
+# raises KeyboardInterrupt, as the interpreter does when the terminal's
+# Ctrl-C arrives.
+INTERRUPTER = """
+import os, sys
+sys.path.insert(0, {tree!r}); sys.path.insert(1, {build!r})
+import pkm.installer as inst
+real_walk, real_scandir, walks = inst.fs_snapshot, os.scandir, []
+def walk(*a, **k):
+    walks.append(1)
+    if len(walks) != {nth}:
+        return real_walk(*a, **k)
+    calls = []
+    def scandir(path):
+        calls.append(path)
+        if len(calls) == 3:
+            raise KeyboardInterrupt
+        return real_scandir(path)
+    os.scandir = scandir
+    try:
+        return real_walk(*a, **k)
+    finally:
+        os.scandir = real_scandir
+inst.fs_snapshot = walk
+from pkm.cli import main
+sys.argv = ["pkm", "--root", {root!r}, "install", "demo", "--archive",
+            {archive!r}, "--archive-trust", "loose", "--yes"]
+main()
+"""
+
+
+def scenario_interrupt(scratch, nth):
+    from pkm import rootpaths
+    root = Path(scratch) / "root"
+    (root / "usr/share/data").mkdir(parents=True)
+    for i in range(50):
+        _touch(root / f"usr/share/data/d{i}/f", "x\n")
+    launcher = Path(scratch) / "launch.py"
+    launcher.write_text(INTERRUPTER.format(
+        tree=str(REPO_ROOT), build=str(REPO_ROOT / "igos-build"),
+        nth=int(nth), root=str(root), archive=str(_archive(scratch))))
+    done = subprocess.run([sys.executable, "-B", str(launcher)],
+                          capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL)
+    db = PackageDB(Path(rootpaths.db_path(root)), root=str(root))
+    try:
+        row = dict(db.get_installed("demo") or {})
+        rows = _rows(db, "var/cache/demo")
+    finally:
+        db.close()
+    return {"exit": done.returncode, "stdout": done.stdout,
+            "stderr": done.stderr, "installed": row, "rows": rows,
+            "hook_output_exists": (root / "var/cache/demo/index").exists()}
+
+
 SCENARIOS = {
+    "interrupt": scenario_interrupt,
     "mount_without_payload": scenario_mount_without_payload,
     "bind_mount": scenario_bind_mount,
     "two_filesystems": scenario_two_filesystems,
@@ -366,7 +423,7 @@ def _namespace_refusal():
 
 class _NamespaceCase(unittest.TestCase):
 
-    def run_scenario(self, name):
+    def run_scenario(self, name, *args):
         refusal = _namespace_refusal()
         if refusal:
             self.skipTest(refusal)
@@ -374,7 +431,7 @@ class _NamespaceCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
         done = subprocess.run(
             [UNSHARE, "-r", "-m", sys.executable, "-I", "-B", __file__,
-             name, scratch],
+             name, scratch, *args],
             capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 0,
                          f"scenario {name} failed:\n{done.stdout}\n{done.stderr}")
@@ -519,8 +576,13 @@ class TheWalkSaysWhatItIsDoing(_NamespaceCase):
                     in text]
         self.assertTrue(declared, "no declaration line:\n"
                         + "\n".join(text for _, text in pieces))
-        self.assertLess(declared[0], f["walks"][0][0],
-                        "the declaration line came after the first walk began")
+        order = [i for i, (_, text) in enumerate(pieces)
+                 if "Recording what demo's" in text or "the script [" in text]
+        self.assertIn("Recording what demo's", pieces[order[0]][1],
+                      "a walk line came before the declaration line")
+        self.assertLess(declared[0], f["walks"][0][1],
+                        "the declaration line was not on the screen while "
+                        "the first walk ran")
         for (start, end, _), label in zip(f["walks"],
                                          ("before the script",
                                           "after the script")):
@@ -548,6 +610,44 @@ class TheWalkSaysWhatItIsDoing(_NamespaceCase):
         self.assertTrue(any("not walked: /mnt/other" in text
                             for _, text in pieces),
                         "the skipped filesystem is not named")
+
+
+class CtrlCDuringAWalkSaysWhatItLeft(_NamespaceCase):
+
+    def stopped(self, nth):
+        import signal
+        f = self.run_scenario("interrupt", str(nth))
+        text = f["stdout"] + f["stderr"]
+        self.assertNotIn("Traceback", text,
+                         "a Ctrl-C during the walk printed a traceback:\n"
+                         + text)
+        lines = [line for line in f["stderr"].splitlines()
+                 if line.startswith("pkm: Stopped by Ctrl-C")]
+        self.assertEqual(len(lines), 1, text)
+        self.assertEqual(f["exit"], -signal.SIGINT,
+                         "pkm did not end by the interrupt it was sent")
+        self.assertIn("demo 1.0-1 is installed", lines[0])
+        self.assertTrue(lines[0].endswith("Retry it with: sudo pkm reinstall "
+                                          "demo"), lines[0])
+        self.assertEqual(f["installed"].get("version"), "1.0",
+                         "the install's committed row is gone")
+        self.assertFalse(f["installed"].get("degraded"),
+                         "the interrupt changed the install's recorded state")
+        self.assertEqual(f["rows"], [])
+        return lines[0], f
+
+    def test_ctrl_c_during_the_walk_before_the_script_prints_one_line(self):
+        line, f = self.stopped(1)
+        self.assertIn("before demo's post-install script ran", line)
+        self.assertFalse(f["hook_output_exists"],
+                         "the script ran although the line says it did not")
+
+    def test_ctrl_c_during_the_walk_after_the_script_prints_one_line(self):
+        line, f = self.stopped(2)
+        self.assertIn("while recording what demo's post-install script "
+                      "wrote", line)
+        self.assertIn("belongs to no package", line)
+        self.assertTrue(f["hook_output_exists"])
 
 
 class _ReportedInstallCase(_InstallCase):

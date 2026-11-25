@@ -187,6 +187,20 @@ def hook_managed_by_rule(paths):
     return sorted({str(p).lstrip("/") for p in paths if is_depmod_table(p)})
 
 
+class WalkInterrupted(KeyboardInterrupt):
+    """Ctrl-C during the hook recorder's walk, carrying the one line that says
+    what state the install is left in (``line``) and the package (``name``).
+
+    A KeyboardInterrupt, so every handler of one and every ``finally`` on the
+    way out treat it exactly as before; pkm's command line prints the line in
+    place of a traceback."""
+
+    def __init__(self, line, name):
+        super().__init__(line)
+        self.line = line
+        self.name = name
+
+
 def _pruned(rel, prune_set):
     """True when root-relative `rel` is a pruned directory or lies under one."""
     parts = rel.split("/")

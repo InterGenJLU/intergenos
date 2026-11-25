@@ -34,6 +34,7 @@ from .installer import (
     release_held_archives,
 )
 from .remover import PackageRemover, ancestor_chain, prune_empty_unowned_dirs
+from .hookrecord import WalkInterrupted
 from .verifier import PackageVerifier
 from .repo import RepoManager, ArchiveReadError, _read_package_meta
 from .output import (
@@ -1573,6 +1574,34 @@ def parse_command_line(parser, argv=None):
 
 
 def main():
+    """pkm's command line.
+
+    A Ctrl-C during the hook recorder's walk (pkm.hookrecord.WalkInterrupted)
+    ends the command with one line on stderr saying what state the install
+    was left in and the command that finishes it, in place of a Python
+    traceback. The interrupt then ends the process as before: a plain
+    KeyboardInterrupt reaches the interpreter, which runs its exit handlers
+    and ends by SIGINT, so a shell or script running pkm sees the interrupt it
+    sent. Every other interrupt is untouched."""
+    try:
+        _main()
+    except WalkInterrupted as stop:
+        try:
+            print(f"pkm: {stop.line} {_unfinished_advice(stop.name, '')}",
+                  file=sys.stderr, flush=True)
+        finally:
+            sys.excepthook = _interrupt_already_reported
+        raise KeyboardInterrupt from None
+
+
+def _interrupt_already_reported(exc_type, exc, tb):
+    """sys.excepthook once main() has printed the interrupt's own line."""
+    if issubclass(exc_type, KeyboardInterrupt):
+        return
+    sys.__excepthook__(exc_type, exc, tb)
+
+
+def _main():
     parser = build_parser()
     args = parse_command_line(parser)
 

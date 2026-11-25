@@ -70,6 +70,7 @@ from .hookrecord import (
     walk_bound,
     format_bound_lines,
     format_walk_declaration,
+    WalkInterrupted,
     diff_snapshots,
     claimable,
     format_record_summary,
@@ -2759,16 +2760,21 @@ class PackageInstaller:
             hook_present = archive_lifecycle_hook_path(
                 staging, "post_install",
             ) is not None
-            walk = (
-                walk_bound(self.root, self.db.all_owned_paths(),
-                           exclude=(staging,))
-                if hook_present else None
-            )
-            if hook_present and reporter:
-                reporter.done(format_walk_declaration(name, walk))
-            snap_before = (
-                self._hook_walk(walk, reporter) if hook_present else None
-            )
+            try:
+                walk = (
+                    walk_bound(self.root, self.db.all_owned_paths(),
+                               exclude=(staging,))
+                    if hook_present else None
+                )
+                if hook_present and reporter:
+                    reporter.done(format_walk_declaration(name, walk))
+                snap_before = (
+                    self._hook_walk(walk, reporter) if hook_present else None
+                )
+            except KeyboardInterrupt:
+                raise WalkInterrupted(
+                    self._walk_stopped_line(name, script_ran=False),
+                    name) from None
             # What each of the package's own payload paths IS at the same
             # moment (a file's sha256, a link's target): the snapshot's ctime
             # says that a path was touched, and these decide whether its
@@ -4232,6 +4238,30 @@ class PackageInstaller:
             meter.close(meter.DONE)
         return snap
 
+    def _walk_stopped_line(self, name, script_ran):
+        """What a Ctrl-C during a hook recorder's walk leaves, in one line.
+
+        The walks run after the install's database transaction committed, so
+        the package is deployed and registered, its configuration sidecars
+        and text manifest written, its own post-install hook and the system
+        user and tmpfiles step run. What has not run is named: the
+        post-install script (or, after it ran, the recording of what it
+        wrote, which therefore belongs to no package), and the system
+        updates after it (the library cache, module tables, schema and icon
+        caches). pkm's interrupt path leaves that state as it is."""
+        row = self.db.get_installed(name) or {}
+        vr = (f"{row['version']}-{row.get('release', 1)}"
+              if row.get("version") else "")
+        what = f"{name} {vr}".strip()
+        if script_ran:
+            return (f"Stopped by Ctrl-C while recording what {name}'s "
+                    f"post-install script wrote: {what} is installed and the "
+                    f"script ran, but what it wrote belongs to no package and "
+                    f"the system updates after it did not run.")
+        return (f"Stopped by Ctrl-C before {name}'s post-install script ran: "
+                f"{what} is installed, but its post-install script and the "
+                f"system updates after it did not run.")
+
     def _record_hook_outputs(self, name, snap_before, own_before, walk=None,
                              reporter=None):
         """Register what a package's archive lifecycle hook just wrote (D-9).
@@ -4269,9 +4299,15 @@ class PackageInstaller:
         surface it until a successful reinstall clears it, which is the same
         mechanism a failed critical hook already uses (PKM-A25).
         """
-        snap_after = self._hook_walk(
-            walk, reporter, total=walk.entries if walk is not None else None,
-            label="after the script")
+        try:
+            snap_after = self._hook_walk(
+                walk, reporter,
+                total=walk.entries if walk is not None else None,
+                label="after the script")
+        except KeyboardInterrupt:
+            raise WalkInterrupted(
+                self._walk_stopped_line(name, script_ran=True),
+                name) from None
         created_files, created_dirs, modified = diff_snapshots(
             snap_before, snap_after,
         )
