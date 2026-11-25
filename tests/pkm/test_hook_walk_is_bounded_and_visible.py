@@ -358,6 +358,13 @@ def walk(*a, **k):
     finally:
         os.scandir = real_scandir
 inst.fs_snapshot = walk
+if {at_start!r}:
+    import pkm.progress as progress
+    real_start = progress.CountProgress.start
+    def start(self):
+        real_start(self)
+        raise KeyboardInterrupt
+    progress.CountProgress.start = start
 from pkm.cli import main
 sys.argv = ["pkm", "--root", {root!r}, "install", "demo", "--archive",
             {archive!r}, "--archive-trust", "loose", "--yes"]
@@ -365,7 +372,7 @@ main()
 """
 
 
-def scenario_interrupt(scratch, nth):
+def scenario_interrupt(scratch, nth, at_start=""):
     from pkm import rootpaths
     root = Path(scratch) / "root"
     (root / "usr/share/data").mkdir(parents=True)
@@ -374,7 +381,8 @@ def scenario_interrupt(scratch, nth):
     launcher = Path(scratch) / "launch.py"
     launcher.write_text(INTERRUPTER.format(
         tree=str(REPO_ROOT), build=str(REPO_ROOT / "igos-build"),
-        nth=int(nth), root=str(root), archive=str(_archive(scratch))))
+        nth=int(nth), at_start=bool(at_start), root=str(root),
+        archive=str(_archive(scratch))))
     done = subprocess.run([sys.executable, "-B", str(launcher)],
                           capture_output=True, text=True,
                           stdin=subprocess.DEVNULL)
@@ -614,9 +622,9 @@ class TheWalkSaysWhatItIsDoing(_NamespaceCase):
 
 class CtrlCDuringAWalkSaysWhatItLeft(_NamespaceCase):
 
-    def stopped(self, nth):
+    def stopped(self, nth, *more):
         import signal
-        f = self.run_scenario("interrupt", str(nth))
+        f = self.run_scenario("interrupt", str(nth), *more)
         text = f["stdout"] + f["stderr"]
         self.assertNotIn("Traceback", text,
                          "a Ctrl-C during the walk printed a traceback:\n"
@@ -641,6 +649,14 @@ class CtrlCDuringAWalkSaysWhatItLeft(_NamespaceCase):
         self.assertIn("before demo's post-install script ran", line)
         self.assertFalse(f["hook_output_exists"],
                          "the script ran although the line says it did not")
+
+    def test_ctrl_c_as_the_bar_first_draws_closes_the_bar_before_the_line(self):
+        line, f = self.stopped(1, "at-start")
+        self.assertIn("before demo's post-install script ran", line)
+        bars = [piece for piece in re.split(r"[\r\n]", f["stdout"])
+                if "before the script" in piece]
+        self.assertTrue(bars and bars[-1].rstrip().endswith("stopped"),
+                        "the bar was left drawing: " + repr(bars[-1:]))
 
     def test_ctrl_c_during_the_walk_after_the_script_prints_one_line(self):
         line, f = self.stopped(2)
@@ -728,7 +744,7 @@ class TheWalkReportsACountAndABar(_ReportedInstallCase):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) in (3, 4) and sys.argv[1] in SCENARIOS:
+    if len(sys.argv) >= 3 and sys.argv[1] in SCENARIOS:
         os.environ.setdefault("PKM_PRETXN_HANDLER_DIR",
                               tempfile.mkdtemp(prefix="pkm-walk-pretxn-"))
         print(json.dumps(SCENARIOS[sys.argv[1]](*sys.argv[2:]), default=str))

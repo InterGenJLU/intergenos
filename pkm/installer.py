@@ -4227,8 +4227,12 @@ class PackageInstaller:
                 level=getattr(reporter, "level", None),
                 upper_bound=total is None,
             )
-            meter.start()
         try:
+            # Started inside the guard: an interrupt that arrives as the bar
+            # first draws still closes it, so nothing draws after pkm's own
+            # line and that line starts on a line of its own.
+            if meter is not None:
+                meter.start()
             snap = fs_snapshot(self.root, bound=walk, progress=meter)
         except BaseException:
             if meter is not None:
