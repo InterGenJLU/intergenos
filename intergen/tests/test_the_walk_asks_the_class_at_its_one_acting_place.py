@@ -532,8 +532,10 @@ def test_a_claim_names_in_its_declining_every_shared_reading_its_act_sets():
     """A reading the entries share is one a claim's declining names. Every
     such reading that an entry's act sets is named in the declining of each
     claim that names that act, unless the claim stands ahead of the count
-    and is never passed over: an entry the dispatch passes over leaves no
-    reading unset, or as it stood, for the entries below it."""
+    and is never passed over (the memory slot's two entries named what they
+    owe before they stood there, and stay held to it): an entry the dispatch
+    passes over leaves no reading unset, or as it stood, for the entries
+    below it."""
     tree = ast.parse(textwrap.dedent(inspect.getsource(router.ConversationRouter)))
     source = ast.unparse(tree)
     shared = set(re.findall(r"'((?:turn|conv|note):[a-z_]+)'", source))
@@ -568,7 +570,8 @@ def test_a_claim_names_in_its_declining_every_shared_reading_its_act_sets():
             continue
         stage = node.args[0].value if node.args else None
         answerer = getattr(keywords.get("answerer"), "value", None)
-        if (stage, answerer) in ahead or (stage, None) in ahead:
+        if (((stage, answerer) in ahead or (stage, None) in ahead)
+                and stage not in ("forget_in_compound", "memory")):
             continue
         named = ast.unparse(keywords["declining"]) if "declining" in keywords else ""
         for name in sorted(sets[act.elts[0].value]):

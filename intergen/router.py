@@ -6962,8 +6962,9 @@ class ConversationRouter(RouterInterface):
 
         An entry that stands AHEAD OF THE COUNT (route_classifier.
         AHEAD_OF_THE_COUNT: the pending offers, the bare affirmative guard,
-        the follow-up's question back, the destructive decline) is never
-        passed over and asks no class: it acts where the walk reaches it.
+        the follow-up's question back, the destructive decline, the memory
+        slot's two entries) is never passed over and asks no class: it acts
+        where the walk reaches it.
         The class is asked ONCE a turn, before the first act of any other
         entry (_class_of_the_turn). Where no class is dispatched on the turn
         every entry acts as it does today. Where one is, an entry acts only

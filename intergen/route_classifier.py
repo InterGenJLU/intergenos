@@ -49,8 +49,10 @@ turn's text, and it counts one in the same count, beside the words.
 AHEAD OF THE COUNT. A turn that one of a few entries claims is decided before
 anything is counted (AHEAD_OF_THE_COUNT below): the destructive decline's turn
 is class 9 whatever its text names, and the turn of a pending offer, of the
-bare affirmative guard or of a follow-up's question back is that entry's own,
-so no class of its text is asked and the function abstains with that reason.
+bare affirmative guard, of a follow-up's question back or of the memory slot
+(a forget in a request the decomposer would split, and the memory entry) is
+that entry's own, so no class of its text is asked and the function abstains
+with that reason.
 No feature of the text, however many, outvotes such a claim.
 
 THE MARKS. A class no feature names is marked NO FEATURE: classify() cannot
@@ -207,6 +209,11 @@ FEATURES = (
 # HOLDS A PENDING OFFER: those three rows are stated from the ladder's own
 # entries and from no count.
 #
+# THE MEMORY SLOT'S TWO ENTRIES ARE HERE BY THE SLOT'S OWN RULE, and from no
+# count: what the assistant keeps (a forget, a recall, a stated preference,
+# a remember) is the slot's to answer, never a class's route. Any claim of
+# forget_in_compound or of the memory entry leaves the turn to that entry.
+#
 # THE WALK ASKS A PENDING OFFER BEFORE THE DECLINE, AND THE TWO DIFFER ON ONE
 # TURN: a staged act that is itself a removal, accepted in the person's own
 # words that name it ("remove it from the system" over a staged package
@@ -224,6 +231,8 @@ AHEAD_OF_THE_COUNT = (
     Ahead("pending_search_offer", None, ABSTAIN),
     Ahead("bare_affirmative_guard", None, ABSTAIN),
     Ahead("follow_up_action", "question", ABSTAIN),
+    Ahead("forget_in_compound", None, ABSTAIN),
+    Ahead("memory", None, ABSTAIN),
 )
 
 

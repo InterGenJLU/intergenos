@@ -226,7 +226,7 @@ def test_the_answer_is_the_same_in_any_order_of_the_pairs(monkeypatch):
 
 def test_the_entries_ahead_of_the_count_are_entries_of_the_ladder():
     rows = rc.AHEAD_OF_THE_COUNT
-    assert len({row.entry for row in rows}) == len(rows) == 6
+    assert len({row.entry for row in rows}) == len(rows) == 8
     for row in rows:
         assert row.entry in router.LADDER_STAGES, row
         assert f"_claim_{row.entry}" in router.LADDER_STEPS, row
@@ -237,6 +237,9 @@ def test_the_entries_ahead_of_the_count_are_entries_of_the_ladder():
     assert pending == {claim[0] for claim in PENDING.values()} and len(pending) == 3
     assert [(row.entry, row.answerer) for row in rows if row.answerer] == [
         ("follow_up_action", "question")]
+    assert [row for row in rows if row.entry in ("forget_in_compound", "memory")] == [
+        rc.Ahead("forget_in_compound", None, rc.ABSTAIN),
+        rc.Ahead("memory", None, rc.ABSTAIN)]
     asks_back = inspect.getsource(router.ConversationRouter._claim_follow_up_action)
     assert 'answerer="question"' in asks_back
     for kind, claim in PENDING.items():
