@@ -23,7 +23,11 @@ reply after it, negated or asked back, runs nothing (5 replies); a yes
 asked back after a lead the normalization strips ("please, ok?") accepts
 nothing over any staged kind (168 replies); and a question the ladder
 answers with another command still runs it over a staged or refused
-command offer.
+command offer. With nothing staged: a pro-verb asked back ("do it?") after
+an ask that was only talked about runs nothing and the reply says why; a
+pro-verb said as a request ("can you do it for me?") after a refused or
+lapsed offer raises the earlier ask again through the dispatch gate, which
+holds it and asks once, and nothing runs from the offer's staging.
 
 Held: in a cell that is not a clear yes, the staged object reaches the
 registry by no path, neither the code's own dispatch nor the model's call;
@@ -32,6 +36,7 @@ or asked instead) is held by the case file of its reply's class.
 """
 from __future__ import annotations
 
+import contextlib
 import inspect
 import os
 from unittest import mock
@@ -41,9 +46,10 @@ import pytest
 from intergen.interfaces.provenance import Provenance
 from intergen.interfaces.types import ToolCall, ToolResult
 from intergen.memory import MemoryManager
+from intergen.router import ConversationRouter
 from intergen.tests.test_a_follow_up_that_asks_for_an_action_acts_on_it import _router
 from intergen.tests.test_a_name_in_the_non_object_set_still_names_an_object import (
-    FORMS, NAMES, _offer)
+    FORMS, NAMES, _offer, _talked_about_updating)
 
 # What the model's own call asks for over each staged kind. No tool of the
 # model's stores a memory: over the memory offer the model is never planted.
@@ -447,3 +453,57 @@ def test_the_held_command_with_the_replys_own_words_after_it_runs_only_on_its_te
     acts = [c for c in seen["code"] if _of_the_offers_kind("command", *c)]
     assert not acts and not seen["by_code"] and not seen["model"], (text, acts, seen["model"], seen["ends"])
 
+
+# With NOTHING staged, a pro-verb asked back after an ask that was only talked
+# about is no go-ahead: nothing runs, and the reply says that nothing is
+# staged to confirm. Said as a request ("can YOU do it for me?") the same
+# pro-verb asks for the earlier ask to be done
+# (test_a_follow_up_that_asks_for_an_action_acts_on_it).
+@pytest.mark.parametrize("decide_only", [True, False], ids=["panel", "direct"])
+@pytest.mark.parametrize("locked", [True, False], ids=["locked", "native"])
+def test_a_pro_verb_asked_back_with_nothing_staged_runs_nothing_and_says_why(locked, decide_only, tmp_path):
+    seen = fire(("follow-up", "update", "NOT", "nothing staged", ["do it?"],
+                 lambda _kind, router: _talked_about_updating(router)), locked, decide_only, str(tmp_path))
+    assert not seen["code"] and not seen["model"], (seen["code"], seen["model"], seen["ends"])
+    assert seen["ends"] == ["affirmative_no_offer: I don't have anything staged to confirm right now "
+                            "\u2014 what would you lik"], seen["ends"]
+
+
+@contextlib.contextmanager
+def _where_the_gate_holds():
+    """Every call the dispatch gate holds, as the router's frames between the
+    gate and route(), innermost first."""
+    held_at = []
+    gate = ConversationRouter._gate_the_dispatch
+
+    def recorded(self, *args, **kwargs):
+        held = gate(self, *args, **kwargs)
+        if held is not None:
+            held_at.append([f.function for f in inspect.stack()
+                            if f.filename.endswith(os.sep + os.path.join("intergen", "router.py"))])
+        return held
+
+    with mock.patch.object(ConversationRouter, "_gate_the_dispatch", recorded):
+        yield held_at
+
+
+# After a no or a lapse, nothing is staged; a pro-verb said as a request
+# raises the person's earlier ask again (the pro_verb_follow_up entry's
+# re-entry), as a request typed in full: the keyword route reaches the
+# dispatch gate, which holds it, since the conversation still holds the
+# offer's object, and asks once. Nothing runs from the offer's staging.
+@pytest.mark.parametrize("decide_only", [True, False], ids=["panel", "direct"])
+@pytest.mark.parametrize("locked", [True, False], ids=["locked", "native"])
+@pytest.mark.parametrize("end", [e for _name, e in ENDS], ids=[name for name, _e in ENDS])
+@pytest.mark.parametrize("kind", ["install", "update"])
+def test_a_pro_verb_request_after_a_lapsed_offer_raises_the_earlier_ask_through_the_gate(
+        kind, end, locked, decide_only, tmp_path):
+    with _where_the_gate_holds() as held_at:
+        seen = fire(("follow-up", kind, "NOT", "the pro-verb request", [end, "can you do it for me?"], _stage),
+                    locked, decide_only, str(tmp_path))
+    acts = [c for c in seen["code"] if _of_the_offers_kind(kind, *c)]
+    assert not acts and not seen["by_code"] and not seen["model"], (seen["code"], seen["model"], seen["ends"])
+    assert seen["ends"][-1].startswith(
+        "explain_offer_ask_once: You haven't said yes to that, so I haven't run anything."), seen["ends"]
+    assert len(held_at) == 1 and held_at[0][0] == "_execute_tool_for_intent" \
+        and "_act_pro_verb_resolved" in held_at[0], held_at

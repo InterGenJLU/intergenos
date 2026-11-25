@@ -8238,10 +8238,17 @@ class ConversationRouter(RouterInterface):
                 "no conversation yet" if not _has_history
                 else "an action offer is staged" if not _nothing_staged
                 else "_PRO_VERB_AFFIRMATIVE_RE did not match")),)))
-        if self._asks_back_this_turn(turn.user_input):
+        if _the_reply_asks_back(turn.user_input):
             # "do it?" after "please update this system" was only talked
             # about ran the update: a pro-verb asked back as a question is no
-            # go-ahead for the previous ask.
+            # go-ahead for the previous ask. With NOTHING staged no offer
+            # waits on this reply, so the claim reads the person's own words
+            # as the turn normalized them, not the turn's one value: "can YOU
+            # do it for me?" is a request for the previous ask, which runs
+            # only as one typed in full would, through the dispatch gate
+            # (where the conversation still holds its object, the gate asks
+            # once) and the registry's own prompt. A bare "do it?", or
+            # "do it? no", is no go-ahead.
             return Claim("pro_verb_follow_up", why=("declined", _s, (
                 ("pattern", "_PRO_VERB_AFFIRMATIVE_RE"),
                 ("reason", "the reply asks back"))))
