@@ -264,7 +264,7 @@ class TheStampSitsBetweenTheDeployAndTheHook(unittest.TestCase):
         after_deploy = src.split(deploy_marker, 1)[1]
         stamp = "_stamp_deployed_python_sources("
         self.assertIn(stamp, after_deploy, "no stamp after the deploy extract")
-        snapshot = "self._hook_walk(walk) if hook_present else None"
+        snapshot = "self._hook_walk(walk, reporter) if hook_present else None"
         self.assertIn(snapshot, after_deploy)
         self.assertLess(after_deploy.index(stamp), after_deploy.index(snapshot),
                         "the stamp runs after the hook's snapshot")

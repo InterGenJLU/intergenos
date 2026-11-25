@@ -69,6 +69,7 @@ from .hookrecord import (
     fs_snapshot,
     walk_bound,
     format_bound_lines,
+    format_walk_declaration,
     diff_snapshots,
     claimable,
     format_record_summary,
@@ -2751,7 +2752,10 @@ class PackageInstaller:
             # table, which already holds this package's own rows, they stay on
             # the filesystems that hold installed packages' files and out of
             # this install's own staging directory, and both walks cover the
-            # same ground.
+            # same ground. A person watching is told before the first walk
+            # what is being walked and how much of it there is, and each walk
+            # shows its count and a bar while it runs (pkm/progress.py), so
+            # the deploy line no longer stands over a silent wait.
             hook_present = archive_lifecycle_hook_path(
                 staging, "post_install",
             ) is not None
@@ -2760,8 +2764,10 @@ class PackageInstaller:
                            exclude=(staging,))
                 if hook_present else None
             )
+            if hook_present and reporter:
+                reporter.done(format_walk_declaration(name, walk))
             snap_before = (
-                self._hook_walk(walk) if hook_present else None
+                self._hook_walk(walk, reporter) if hook_present else None
             )
             # What each of the package's own payload paths IS at the same
             # moment (a file's sha256, a link's target): the snapshot's ctime
@@ -2780,6 +2786,7 @@ class PackageInstaller:
                 (generated_paths, own_modified,
                  record_messages) = self._record_hook_outputs(
                     name, snap_before, own_before, walk=walk,
+                    reporter=reporter,
                 )
                 # What the bound left out, each path named once for both
                 # walks, whether or not the hook wrote anything.
@@ -4191,12 +4198,42 @@ class PackageInstaller:
         return own_payload_states(
             self.root, [entry["path"] for entry in self.db.get_files(name)])
 
-    def _hook_walk(self, walk):
+    def _hook_walk(self, walk, reporter, total=None,
+                   label="before the script"):
         """One walk of the hook recorder (pkm.hookrecord.fs_snapshot) over
-        this install's root, inside `walk` (a pkm.hookrecord.WalkBound)."""
-        return fs_snapshot(self.root, bound=walk)
+        this install's root, inside `walk` (a pkm.hookrecord.WalkBound).
 
-    def _record_hook_outputs(self, name, snap_before, own_before, walk=None):
+        With a reporter, the walk shows its count and a bar while it runs
+        (pkm.progress.CountProgress, the download's reporter counting
+        entries): against `total` when one is given, else against the
+        entries in use on the walked filesystems, which counts trees the walk
+        leaves out (a home directory on the root's filesystem) and so is
+        shown as an upper bound ("of at most"). Without one
+        (the system installer, a test) it prints nothing, as every install
+        step does for such a caller."""
+        meter = None
+        if reporter is not None:
+            from . import progress as _progress
+            meter = _progress.CountProgress(
+                label,
+                total=total if total is not None else walk.in_use,
+                stream=getattr(reporter, "stream", None),
+                level=getattr(reporter, "level", None),
+                upper_bound=total is None,
+            )
+            meter.start()
+        try:
+            snap = fs_snapshot(self.root, bound=walk, progress=meter)
+        except BaseException:
+            if meter is not None:
+                meter.close("stopped")
+            raise
+        if meter is not None:
+            meter.close(meter.DONE)
+        return snap
+
+    def _record_hook_outputs(self, name, snap_before, own_before, walk=None,
+                             reporter=None):
         """Register what a package's archive lifecycle hook just wrote (D-9).
 
         Args:
@@ -4207,6 +4244,9 @@ class PackageInstaller:
                 package's own rows taken at the same moment.
             walk: the pkm.hookrecord.WalkBound snap_before was taken in; the
                 walk after the hook is taken in the same one.
+            reporter: the install's reporter: the walk after the hook shows
+                its count and a bar against the count of the walk before it
+                (walk.entries).
 
         Returns (generated_paths, own_modified, messages): the paths
         registered to the package as hook-generated, in pkm's storage form
@@ -4229,7 +4269,9 @@ class PackageInstaller:
         surface it until a successful reinstall clears it, which is the same
         mechanism a failed critical hook already uses (PKM-A25).
         """
-        snap_after = self._hook_walk(walk)
+        snap_after = self._hook_walk(
+            walk, reporter, total=walk.entries if walk is not None else None,
+            label="after the script")
         created_files, created_dirs, modified = diff_snapshots(
             snap_before, snap_after,
         )

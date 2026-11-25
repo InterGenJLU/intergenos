@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
-"""The hook recorder's walk stays on the system's own filesystems and walks
-each directory once.
+"""The hook recorder's walk stays on the system's own filesystems, walks each
+directory once, and says what it is doing while it runs.
 
 A package that ships a post_install hook is installed between two walks of
 the install root (pkm/hookrecord.py), and what appeared between them is
@@ -10,7 +10,9 @@ recorded as the package's own. Before these cases the walks entered every
 filesystem mounted under the root: a data disk, a backup disk, a second path
 to a tree through a bind mount. A machine with a large data disk mounted
 under / was walked for many minutes, twice, and a file another program wrote
-on that disk meanwhile was recorded as the package's.
+on that disk meanwhile was recorded as the package's. And nothing was
+printed while the walks ran: the last line on the screen stayed "Deploy:
+writing <package> into place" for as long as they took.
 
 Cases that need a filesystem mounted under the root run their scenario as the
 root of a user and mount namespace of their own (unshare -r -m), so they need
@@ -19,13 +21,16 @@ Every scenario builds its own throwaway root; nothing outside it is written.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -39,6 +44,7 @@ import pkm.installer as inst  # noqa: E402
 from pkm import hookrecord  # noqa: E402
 from pkm.database import PackageDB  # noqa: E402
 from pkm.installer import PackageInstaller  # noqa: E402
+from pkm.output import NORMAL, QUIET, Reporter  # noqa: E402
 
 UNSHARE = "/usr/bin/unshare"
 MOUNT = "/usr/bin/mount"
@@ -216,10 +222,122 @@ def scenario_two_filesystems(scratch):
     return facts
 
 
+# The standing case of the silent walk: pkm's own command line, on a terminal,
+# installing a package with a post_install hook into a root with a large tree
+# of its own (the host's /usr/share, bound read-only under usr/) and a second
+# filesystem that holds no package's files (mnt/other). The child is a
+# launcher that stamps the start and end of each walk into a side file, never
+# into the transcript; every piece of the transcript is stamped as it arrives,
+# on the one clock both processes read.
+LAUNCHER = """
+import os, sys, time
+sys.path.insert(0, {tree!r}); sys.path.insert(1, {build!r})
+import pkm, pkm.installer as inst
+assert os.path.realpath(pkm.__file__).startswith({tree!r} + os.sep), pkm.__file__
+real = inst.fs_snapshot
+def stamped(*a, **k):
+    with open({walklog!r}, "a") as fh:
+        fh.write("WALK-START %.6f\\n" % time.monotonic())
+    snap = real(*a, **k)
+    with open({walklog!r}, "a") as fh:
+        fh.write("WALK-END %.6f %d\\n" % (time.monotonic(), len(snap)))
+    return snap
+inst.fs_snapshot = stamped
+from pkm.cli import main
+sys.argv = ["pkm", "--root", {root!r}, "install", "demo", "--archive",
+            {archive!r}, "--archive-trust", "loose", "--yes"]
+main()
+"""
+
+
+def _run_on_a_terminal(argv, env, columns=120):
+    """Run argv with a terminal for its output; (exit, [(stamp, piece)]),
+    each piece one stretch of text between carriage returns or newlines,
+    stamped (time.monotonic) as it arrived."""
+    import fcntl
+    import pty
+    import select
+    import struct
+    import termios
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, columns, 0, 0))
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=slave,
+                            stderr=slave, env=env, close_fds=True)
+    os.close(slave)
+    pieces, tail = [], ""
+    while True:
+        ready, _, _ = select.select([master], [], [], 0.5)
+        if not ready:
+            if proc.poll() is not None:
+                break
+            continue
+        try:
+            data = os.read(master, 65536)
+        except OSError:
+            break
+        if not data:
+            break
+        now = time.monotonic()
+        text = tail + data.decode("utf-8", "replace")
+        parts = re.split(r"[\r\n]", text)
+        tail = parts.pop()
+        pieces.extend((now, part) for part in parts if part.strip())
+    if tail.strip():
+        pieces.append((time.monotonic(), tail))
+    os.close(master)
+    return proc.wait(), pieces
+
+
+def scenario_transcript(scratch, keep=None):
+    from pkm import rootpaths
+    root = Path(scratch) / "root"
+    root.mkdir()
+    # The database pkm's command line opens for this root.
+    db_file = Path(rootpaths.db_path(root))
+    db_file.parent.mkdir(parents=True)
+    db = PackageDB(db_file, root=str(root))
+    _own_directories(db, "mnt")
+    db.close()
+    big = root / "usr/share/big"
+    big.mkdir(parents=True)
+    subprocess.run([MOUNT, "--bind", "-o", "ro", "/usr/share", str(big)],
+                   check=True, capture_output=True, text=True)
+    _mount_tmpfs(root / "mnt/other")
+    _touch(root / "mnt/other/archive/old.bin", "data\n")
+    archive = _archive(scratch, hook_body=HOOK + 'echo "demo: index written"\n')
+    walklog = Path(scratch) / "walks.log"
+    launcher = Path(scratch) / "launch.py"
+    launcher.write_text(LAUNCHER.format(
+        tree=str(REPO_ROOT), build=str(REPO_ROOT / "igos-build"),
+        walklog=str(walklog), root=str(root), archive=str(archive)))
+    t0 = time.monotonic()
+    rc, pieces = _run_on_a_terminal(
+        [sys.executable, "-B", str(launcher)],
+        dict(os.environ, PYTHONUNBUFFERED="1"))
+    walks, start = [], None
+    for raw in (walklog.read_text().splitlines() if walklog.exists() else []):
+        word, stamp, *rest = raw.split()
+        if word == "WALK-START":
+            start = float(stamp)
+        else:
+            walks.append([start - t0, float(stamp) - t0, int(rest[0])])
+    facts = {"exit": rc, "walks": walks,
+             "pieces": [[round(t - t0, 3), text] for t, text in pieces]}
+    if keep:
+        os.makedirs(keep, exist_ok=False)
+        with open(os.path.join(keep, "transcript.txt"), "w") as fh:
+            for t, text in facts["pieces"]:
+                fh.write(f"[{t:8.3f}] {text}\n")
+        with open(os.path.join(keep, "transcript.json"), "w") as fh:
+            json.dump(facts, fh, indent=1)
+    return facts
+
+
 SCENARIOS = {
     "mount_without_payload": scenario_mount_without_payload,
     "bind_mount": scenario_bind_mount,
     "two_filesystems": scenario_two_filesystems,
+    "transcript": scenario_transcript,
 }
 
 _NS_REFUSAL = []
@@ -388,10 +506,131 @@ class TheWalkEntersOnlyWhatPackagesHold(_InstallCase):
                       _rows(self.db, "var/cache/demo"))
 
 
+class TheWalkSaysWhatItIsDoing(_NamespaceCase):
+
+    def test_the_declaration_comes_before_the_first_walk_and_each_walk_shows_progress(self):
+        """leg1 v as a standing case: FAILS when a walk prints nothing."""
+        f = self.run_scenario("transcript")
+        self.assertEqual(f["exit"], 0, "\n".join(t for _, t in f["pieces"]))
+        self.assertEqual(len(f["walks"]), 2, f["walks"])
+        pieces = f["pieces"]
+        declared = [t for t, text in pieces
+                    if "Recording what demo's post-install script writes"
+                    in text]
+        self.assertTrue(declared, "no declaration line:\n"
+                        + "\n".join(text for _, text in pieces))
+        self.assertLess(declared[0], f["walks"][0][0],
+                        "the declaration line came after the first walk began")
+        for (start, end, _), label in zip(f["walks"],
+                                         ("before the script",
+                                          "after the script")):
+            during = [text for t, text in pieces
+                      if start < t < end and label in text]
+            self.assertTrue(
+                during, f"the walk {label} ({end - start:.1f} s) printed "
+                        f"nothing while it ran")
+            counts = [int(m.group(1).replace(",", "")) for m in
+                      (re.search(r"\] ([\d,]+) ", text) for text in during)
+                      if m]
+            self.assertTrue(counts, during)
+            for text in during:
+                self.assertNotRegex(text, r"elapsed|still working|/s\b",
+                                    "a walk line prints a time or a rate")
+        finals = [text for _, text in pieces if text.strip().endswith("done")
+                  and ("before the script" in text
+                       or "after the script" in text)]
+        self.assertEqual(len(finals), 2, finals)
+        before_count = re.search(r"\] ([\d,]+) entries", finals[0]).group(1)
+        self.assertTrue(any(f"of {before_count} entries" in text
+                            for _, text in pieces if "after the script" in text),
+                        "the second walk does not count against the first "
+                        "walk's count")
+        self.assertTrue(any("not walked: /mnt/other" in text
+                            for _, text in pieces),
+                        "the skipped filesystem is not named")
+
+
+class _ReportedInstallCase(_InstallCase):
+
+    def install_reported(self, level=NORMAL):
+        out = io.StringIO()
+        reporter = Reporter(level=level, stream=out, err_stream=io.StringIO())
+        ok, msg = self.installer.install(
+            "demo", archive_path=str(_archive(self.tmp)), reporter=reporter)
+        self.assertTrue(ok, msg)
+        return out.getvalue().splitlines()
+
+
+class TheWalkReportsACountAndABar(_ReportedInstallCase):
+
+    def test_the_declaration_names_the_walk_before_it_starts(self):
+        lines = self.install_reported()
+        declared = [i for i, line in enumerate(lines)
+                    if "Recording what demo's post-install script writes: "
+                       "walking / (" in line]
+        self.assertEqual(len(declared), 1, "\n".join(lines))
+        first_walk = [i for i, line in enumerate(lines)
+                      if "before the script" in line]
+        self.assertTrue(first_walk, "\n".join(lines))
+        self.assertLess(declared[0], first_walk[0])
+        deploy = [i for i, line in enumerate(lines)
+                  if "writing demo into place" in line]
+        self.assertTrue(deploy and deploy[-1] < declared[0],
+                        "the deploy line still stands over the walk")
+
+    def test_the_second_walk_counts_against_the_first_walk_s_count(self):
+        lines = self.install_reported()
+        done_before = [line for line in lines if "before the script" in line
+                       and line.rstrip().endswith("done")]
+        self.assertEqual(len(done_before), 1, "\n".join(lines))
+        walked = re.search(r"before the script  ([\d,]+) entries",
+                           done_before[0]).group(1)
+        self.assertTrue([line for line in lines if "after the script" in line
+                         and f"of {walked} entries" in line],
+                        "\n".join(lines))
+
+    def test_at_quiet_the_declaration_still_prints_and_no_bar_does(self):
+        lines = self.install_reported(level=QUIET)
+        self.assertTrue([line for line in lines if "Recording what demo's "
+                         "post-install script writes" in line],
+                        "-q silenced the line that says a wait is work")
+        self.assertFalse([line for line in lines if "the script" in line
+                          and "entries" in line], "\n".join(lines))
+
+    def test_the_entries_in_use_are_read_without_privilege(self):
+        if os.geteuid() == 0:
+            self.skipTest("runs as root; the case is about an unprivileged read")
+        st = os.statvfs(self.root)
+        if not st.f_files:
+            self.skipTest("the scratch root's filesystem keeps no inode count")
+        bound = hookrecord.walk_bound(self.root, {"usr/bin/demo"})
+        self.assertIsInstance(bound.in_use, int)
+        self.assertGreater(bound.in_use, 0)
+
+    def test_a_walk_line_prints_no_time_and_no_rate(self):
+        from pkm.progress import CountProgress
+        for upper in (False, True):
+            meter = CountProgress("before the script", total=4000,
+                                  stream=io.StringIO(), level=NORMAL,
+                                  upper_bound=upper)
+            meter.advance(1500)
+            for tty in (False, True):
+                for outcome in (None, meter.DONE, "stopped"):
+                    text = meter._render(time.monotonic(), tty=tty,
+                                         outcome=outcome)
+                    self.assertNotRegex(
+                        text, r"elapsed|still working|/s\b|\ds\b")
+                    self.assertIn("1,500", text)
+            during = meter._render(time.monotonic(), tty=False)
+            self.assertEqual("of at most 4,000 entries" in during, upper,
+                             during)
+            self.assertEqual("%" in during, not upper, during)
+
+
 if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] in SCENARIOS:
+    if len(sys.argv) in (3, 4) and sys.argv[1] in SCENARIOS:
         os.environ.setdefault("PKM_PRETXN_HANDLER_DIR",
                               tempfile.mkdtemp(prefix="pkm-walk-pretxn-"))
-        print(json.dumps(SCENARIOS[sys.argv[1]](sys.argv[2]), default=str))
+        print(json.dumps(SCENARIOS[sys.argv[1]](*sys.argv[2:]), default=str))
     else:
         unittest.main()

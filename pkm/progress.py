@@ -439,3 +439,56 @@ class ByteProgress:
                 print(line, file=stream, flush=True)
         except Exception:
             pass
+
+
+class CountProgress(ByteProgress):
+    """A count and a bar for work counted in items, on one rewritten line.
+
+    The download's reporter counting items instead of bytes: the same line
+    rewritten in place on a terminal, the same separate lines every
+    LOG_INTERVAL seconds off one, the same heartbeat while the work runs,
+    the same silence at -q, the same guarded writes. It prints no rate and
+    no time: how far along the work is, against its total when one is
+    known, is the whole report. ``close(DONE)`` draws the bar full with the
+    final count, because a total known in advance only as an upper bound
+    (the entries in use on a filesystem) can end the work early. Such a
+    total (``upper_bound``) reads "of at most" and carries no percentage.
+    """
+
+    DONE = "done"
+
+    def __init__(self, label, total=None, unit="entries", stream=None,
+                 level=None, upper_bound=False):
+        super().__init__(label, total_bytes=total, stream=stream, level=level)
+        self.unit = unit
+        self.upper_bound = upper_bound
+
+    def _render(self, now, tty=False, outcome=None):
+        count = f"{self._done:,}"
+        if outcome == self.DONE:
+            pct, amount = 100.0, f"{count} {self.unit}"
+        elif self.total and self.upper_bound:
+            pct = min(100.0, 100.0 * self._done / self.total)
+            amount = f"{count} of at most {self.total:,} {self.unit}"
+        elif self.total:
+            pct = min(100.0, 100.0 * self._done / self.total)
+            amount = f"{count} of {self.total:,} {self.unit}  {pct:5.1f}%"
+        else:
+            pct, amount = None, f"{count} {self.unit}"
+        suffix = f"  {outcome}" if outcome else ""
+        if not tty:
+            return f"  {self.label}  {amount}{suffix}"
+        import os
+        try:
+            width = os.get_terminal_size(
+                self._resolve_stream().fileno()).columns or 80
+        except (OSError, AttributeError, ValueError):
+            width = 80
+        width -= 1
+        metrics = f"{amount}{suffix}"
+        bar_width = max(1, min(20, width - len(metrics) - 5))
+        cells = int(pct * bar_width / 100) if pct is not None else 0
+        label = self.label[:max(0, width - len(metrics) - bar_width - 6)]
+        prefix = f"{label} " if label else ""
+        return (f"  {prefix}[{'=' * cells}{' ' * (bar_width - cells)}] "
+                f"{metrics}").ljust(width)

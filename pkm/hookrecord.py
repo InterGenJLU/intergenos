@@ -215,7 +215,8 @@ class WalkBound:
     skipped_mounts (directories on another filesystem), skipped_trees
     (top-level directories no installed package's rows name) and
     walked_again (a second path to a directory already walked: path -> the
-    path it was walked by).
+    path it was walked by). entries is how many entries the latest walk
+    met, the total the next walk's count is shown against.
     """
 
     def __init__(self, devices, top_level, owned=frozenset(),
@@ -231,6 +232,7 @@ class WalkBound:
         self.skipped_mounts = set()
         self.skipped_trees = set()
         self.walked_again = {}
+        self.entries = None
 
     def is_payload(self, rel):
         """True when the files table names `rel` or a path inside it."""
@@ -319,7 +321,12 @@ def walk_bound(root, owned_paths, exclude=(), prune=None):
                      filesystems=sorted(filesystems.values()), in_use=in_use)
 
 
-def fs_snapshot(root, prune=None, bound=None):
+# How many entries the walk counts between two reports to its progress object:
+# a report per entry would cost more than the walk.
+PROGRESS_EVERY = 1024
+
+
+def fs_snapshot(root, prune=None, bound=None, progress=None):
     """Snapshot the tree under `root` as rel_path -> (kind, size, ctime_ns).
 
     Args:
@@ -332,6 +339,10 @@ def fs_snapshot(root, prune=None, bound=None):
             and no directory twice (a bind mount of a tree already walked);
             what it leaves out is recorded on the bound. Without one, it
             walks every directory under the root that is not pruned.
+        progress: an object with advance(n) (pkm.progress.CountProgress),
+            told how many more entries the walk has met, every
+            PROGRESS_EVERY entries and once at the end; its own output is
+            its own (this module prints nothing).
 
     Returns:
         dict mapping the root-relative POSIX path (no leading slash) to
@@ -363,6 +374,7 @@ def fs_snapshot(root, prune=None, bound=None):
     # them, so a bind mount reached by another path meets a tree already
     # walked and the path recorded is the one the files table names.
     first, later = [""], []
+    met = 0
     while first or later:
         rel_dir = first.pop() if first else later.pop()
         dirpath = os.path.join(root, rel_dir) if rel_dir else root
@@ -372,6 +384,9 @@ def fs_snapshot(root, prune=None, bound=None):
             continue
         with entries:
             for entry in entries:
+                met += 1
+                if progress is not None and not met % PROGRESS_EVERY:
+                    progress.advance(PROGRESS_EVERY)
                 rel = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
                 try:
                     st = entry.stat(follow_symlinks=False)
@@ -411,7 +426,23 @@ def fs_snapshot(root, prune=None, bound=None):
                     snapshot[rel] = (KIND_LINK, st.st_size, st.st_ctime_ns)
                     continue
                 snapshot[rel] = (KIND_FILE, st.st_size, st.st_ctime_ns)
+    if progress is not None and met % PROGRESS_EVERY:
+        progress.advance(met % PROGRESS_EVERY)
+    if bound is not None:
+        bound.entries = met
     return snapshot
+
+
+def format_walk_declaration(name, bound):
+    """The one line a person reads before the first walk: what is about to
+    happen, over what, and how much of it there is."""
+    shown = [("/" + mount) if mount else "/" for mount in bound.filesystems]
+    where = (shown[0] if len(shown) == 1 else
+             ", ".join(shown[:-1]) + " and " + shown[-1])
+    line = f"Recording what {name}'s post-install script writes: walking {where}"
+    if bound.in_use is not None:
+        line += f" ({bound.in_use:,} entries in use)"
+    return line
 
 
 def format_bound_lines(bound):
