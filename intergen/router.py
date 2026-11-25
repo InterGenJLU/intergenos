@@ -8166,9 +8166,10 @@ class ConversationRouter(RouterInterface):
         answered: the ladder resumes at the next entry, on the person's own
         words."""
         _kind, since, previous = claim.act
-        done = self._act_on_resolved(
-            previous, turn.user_input, turn.t0, origin="follow_up:previous_ask",
-            decide_only=turn.decide_only, typed=previous)
+        with self._the_follow_ups_yes(turn.user_input):
+            done = self._act_on_resolved(
+                previous, turn.user_input, turn.t0, origin="follow_up:previous_ask",
+                decide_only=turn.decide_only, typed=previous)
         if done is not None:
             self._stage("pro_verb_follow_up", "matched", since, done,
                         pattern="_PRO_VERB_AFFIRMATIVE_RE", resolved=previous)
@@ -8759,9 +8760,10 @@ class ConversationRouter(RouterInterface):
         if origin == "follow_up:named_in_turn":
             typed = _the_name_as_typed(_follow_up_action(turn.user_input)[0],
                                        _object_the_turn_names)
-        acted = self._act_on_resolved(
-            resolved, turn.user_input, turn.t0, origin=origin,
-            decide_only=turn.decide_only, typed=typed)
+        with self._the_follow_ups_yes(turn.user_input):
+            acted = self._act_on_resolved(
+                resolved, turn.user_input, turn.t0, origin=origin,
+                decide_only=turn.decide_only, typed=typed)
         if acted is not None:
             self._stage("follow_up_action", "matched", since, acted,
                         carried_subject=carried)
@@ -13035,6 +13037,33 @@ class ConversationRouter(RouterInterface):
             return stripped
         return ""
 
+    @contextlib.contextmanager
+    def _the_follow_ups_yes(self, reply: str):
+        """THE TURN'S CLEAR YES FOR AN OFFER THE CONVERSATION HOLDS, while the
+        follow-up path re-enters the ladder for what the reply refers to.
+
+        After a no to the install offer, "do it", "go ahead", "install it" and
+        "install that package" re-enter the ladder for the install; the
+        dispatch gate held it, since the reply's own words name no package,
+        and the person who had just asked for it was asked again. Where the
+        staged offer's own reader, given the held offer, takes the whole reply
+        for its acceptance, that offer is this turn's clear yes (as _accepts
+        reads it) for as long as the re-entry runs. A reply that negates,
+        asks back, defers or names more is no acceptance there, and the gate
+        still asks once. The turn's yes as it stood before is restored after."""
+        before = self._turn_accepted
+        for label, obj in (tuple(self._turn_held_objects)
+                           + _held_by_the_conversation(self._conv)):
+            if label in ("offer", "refused"):
+                read = self._pending_action_reply(reply, obj)
+                if read is not None and read[0] == "run":
+                    self._turn_accepted = ("action", obj[0])
+                    break
+        try:
+            yield
+        finally:
+            self._turn_accepted = before
+
     def _act_on_resolved(self, resolved: str, user_input: str, t0: float, *,
                          origin: str, decide_only: bool = False,
                          typed: "str | Callable[[str], str | None] | None" = None
@@ -13144,10 +13173,13 @@ class ConversationRouter(RouterInterface):
         return "accepted", offered, _distilled_web_query(
             _merge_named_place(offered, tail))
 
-    def _pending_action_reply(self, user_input: str) -> "tuple | None":
+    def _pending_action_reply(self, user_input: str,
+                              offer: "tuple | None" = None) -> "tuple | None":
         """What a reply means for a staged explain-first action offer
         (PI-218-2), read without writing anything: None when no offer is
-        staged; else one of
+        staged (an offer passed in is read in the staged one's place: the
+        follow-up path reads an offer the conversation holds this way,
+        _the_follow_ups_yes); else one of
           ("run", command, tool, arguments, record)   an acceptance: the staged
               action as it was staged (its structured arguments held as pairs,
               or None) and the detail of its offer_consume record;
@@ -13164,7 +13196,7 @@ class ConversationRouter(RouterInterface):
               (its event and its detail);
           ("lapsed", command, offer)                  neither: the staged offer
               itself, which the turn keeps as what lapsed."""
-        offer = self._conv.pending_action_offer
+        offer = self._conv.pending_action_offer if offer is None else offer
         if offer is None:
             return None
         command, _tool, _original, *_rest = offer
@@ -13179,7 +13211,7 @@ class ConversationRouter(RouterInterface):
         # runs and the offer stays staged.
         if _asks_back(user_input):
             plain = _the_reply_without_its_ask(user_input)
-            read = self._pending_action_reply(plain) if plain else None
+            read = self._pending_action_reply(plain, offer) if plain else None
             if read is not None and read[0] == "run":
                 return ("ask", command, "question")
         # M3(i) — confirmation binding is CODE. The offer-state × input table:
