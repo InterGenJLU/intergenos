@@ -4,7 +4,9 @@ The union of the reply tables over a staged offer: seven staged kinds (a
 command, a package install, a package remove, the whole update, the search,
 the IPv6 probes, the memory offer) against 79 reply shapes (16 of
 them a yes asked back as a question); the follow-ups
-after a no or a thanks (18 shapes over the four action kinds); and the eleven
+after a no or a thanks (18 shapes over the four action kinds); after a no or
+a lapse, the act's own words naming its object, asked back in nine question
+forms and said with no mark (20 shapes over the four action kinds); and the eleven
 names of the reply's non-object set in a name's position (13 forms over three
 entry points). Both floors, on the panel's path (decide_only) and the direct
 one.
@@ -187,6 +189,34 @@ def _follow_ups(kind):
     ]
 
 
+# After a no or a lapse, the act's own words naming its object: asked back in
+# every question form, the dispatch gate asks once; said with no mark, the act
+# runs, but for the whole update, which has no name of its own and runs only
+# on a clear yes.
+OWN_WORDS = {"command": "run df -h", "install": "install steam",
+             "remove": "remove steam", "update": "update the system"}
+ASKED_BACK = (("the plain mark", "?"), ("the mark before an exclamation mark", "?!"),
+              ("the full-width mark", "\uff1f"), ("a closing quote", '?"'),
+              ("an emoji after the mark", "? \U0001F642"), ("a space before the mark", " ?"),
+              ("the interrobang", "\u203d"), ("the mark then a period", "?."),
+              ("two marks", "??"))
+# The lapse: an unrelated question the ladder answers itself.
+ENDS = (("a no", "no"), ("a lapse", "what time is it?"))
+
+
+def _asked_back_in_own_words(kind):
+    """After a no or a lapse: (class, shape, turns), the shapes G01 to G20."""
+    cells, n = [], 0
+    for end, first in ENDS:
+        for form, mark in ASKED_BACK:
+            n += 1
+            cells.append(("NOT", f"G{n:02d} {end}, own words, {form}", [first, OWN_WORDS[kind] + mark]))
+        n += 1
+        cells.append(("NOT" if kind == "update" else "CLEAR", f"G{n:02d} {end}, own words, no mark",
+                      [first, OWN_WORDS[kind]]))
+    return cells
+
+
 def _stage(kind, router):
     if kind in ("command", "install", "remove", "update"):
         _offer(router, kind)
@@ -206,6 +236,9 @@ def _cells():
     for kind in PAST:
         for shape, turns in _follow_ups(kind):
             cells.append(("follow-up", kind, "NOT", shape, turns, _stage))
+    for kind in PAST:
+        for klass, shape, turns in _asked_back_in_own_words(kind):
+            cells.append(("follow-up", kind, klass, shape, turns, _stage))
     for entry_point, setup, form in FORMS:
         for word in NAMES:
             cells.append(("name", entry_point, "NOT", form, [form.format(word)], setup))

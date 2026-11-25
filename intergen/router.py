@@ -1576,11 +1576,12 @@ def _the_held_object(call: "ToolCall", held: tuple) -> "tuple | None":
 def _writes_the_object(text: str, held: tuple) -> bool:
     """Whether the person asked for the held object in this turn's own words:
     its package or path by name, its shell line, its search query, or IPv6
-    itself, with no negation and not as a question. The whole update has no
-    name of its own: only a clear yes takes it."""
+    itself, with no negation and not asked back as a question in any of its
+    forms (_asks_back: "install steam?!", 'install steam?"'). The whole
+    update has no name of its own: only a clear yes takes it."""
     label, obj = held
     words = set(_reply_words(text))
-    if _NEGATION_WORDS & words or (text or "").rstrip().endswith("?"):
+    if _NEGATION_WORDS & words or _asks_back(text):
         return False
     plain = _plain_command(text)
     if label in ("offer", "refused"):
