@@ -1,0 +1,363 @@
+"""The dispatch's table: what may answer a turn of each class.
+
+A table and one pure function. The table states, for each of the ten classes
+of the routing contract, a row: the sources, stages, intents and tools the
+contract allows the class and forbids it, the order its allowed entries stand
+in, the class's own route, and a mark. The ladder's walk reads the row of the
+class a turn is named (intergen/route_classifier.py) at its one acting place,
+and an entry the row does not allow is passed over there. faults() is the
+table's check. This module imports the classifier's table of classes and
+nothing else of the package, so nothing that acts.
+
+THE CONTRACT. intergen/tests/routing_suite/contract.tsv is the routing
+contract, a row a class, and the package's build installs it beside the
+package. Every row here is the contract's row: faults() reads the file and
+compares the four pairs of each class name by name, and the test of this
+module recomputes the same from the file by its own reader.
+
+THE MARK. A row that carries NOT DISPATCHING is stated and not used: the walk
+asks no class while every row carries it, and a turn of a marked class is
+answered as the walk answers it today. EVERY ROW CARRIES THE MARK HERE. A
+class is switched on by taking its mark off in the change that gives it its
+own route.
+
+THE LEAST MARGIN. LEAST_MARGIN is the one constant of the dispatch: a class
+named at a smaller margin is not dispatched, and its turn is the walk's as it
+stands. It is 2 for every class, from the measure the classifier is stated
+from: every wrong naming of that measure stands at margin 1. It is no
+constant of the classifier, whose own MARGIN stays unset.
+
+THE ORDER. A row's precedence states the order its allowed entries answer
+in, a row an entry with its reason. Each is the ladder's present order, and
+the check holds it to the order of the stages it is handed, so a change of
+either is seen. Nothing reads the order from a position in a file.
+
+THE OWN ROUTE. Where the walk passes over every entry down to its floor, the
+class's own route answers: one of the routes the walk hands the check. No
+row names one yet.
+
+THE CLOSED SIDE. faults() returns every row that fails, each with its
+reason, and the walk dispatches no class while it returns one: a contract
+that cannot be read, a class without its one row, a row that differs from the
+contract, a name both allowed and forbidden, a stage the ladder does not
+hold, a precedence that is not the allowed stages in the ladder's order or
+that gives no reason, a route the walk does not hold, a mark that is no mark,
+a least margin that is no count.
+"""
+
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+from typing import NamedTuple
+
+from intergen.route_classifier import CLASSES
+
+LEAST_MARGIN = 2
+NOT_DISPATCHING = "NOT DISPATCHING"
+PRESENT_ORDER = "the ladder's present order"
+CONTRACT = (Path(__file__).resolve().parent
+            / "tests" / "routing_suite" / "contract.tsv")
+
+# What the contract states of a class in two columns, allowed and forbidden.
+PAIRS = ("sources", "stages", "intents", "tools")
+
+
+class Pair(NamedTuple):
+    """What the contract allows a class and what it forbids it, by name."""
+    allowed: frozenset[str]
+    forbidden: frozenset[str]
+
+
+class Precedence(NamedTuple):
+    """One allowed entry of a class, in the order the class is answered in."""
+    stage: str
+    reason: str
+
+
+class Row(NamedTuple):
+    """A class of the routing contract as the dispatch reads it."""
+    number: int
+    sources: Pair
+    stages: Pair
+    intents: Pair
+    tools: Pair
+    precedence: tuple[Precedence, ...]
+    route: str | None = None            # the class's own route, or None
+    mark: str | None = NOT_DISPATCHING  # None: the class is dispatched
+
+
+def _pair(allowed: str, forbidden: str) -> Pair:
+    return Pair(frozenset(allowed.split()), frozenset(forbidden.split()))
+
+
+def _in_order(*stages: str) -> tuple[Precedence, ...]:
+    return tuple(Precedence(stage, PRESENT_ORDER) for stage in stages)
+
+
+# THE TABLE, a row a class in the order of the classifier's classes. Each
+# pair is the contract's, allowed then forbidden; the precedence is the
+# allowed stages as the ladder walks them today.
+TABLE = (
+    Row(1,
+        sources=_pair("keyword semantic llm_tools system_map",
+                      "explain llm_freeform direct_answer current_data_offer "
+                      "explicit_web_search search_offer_run memory"),
+        stages=_pair("keyword semantic llm_tools typed_package_command "
+                     "system_map",
+                     "explain llm_freeform direct_answer current_data_offer "
+                     "explicit_web_search memory"),
+        intents=_pair("manage_packages",
+                      "system_info run_command write_file web_search "
+                      "manage_services open_application"),
+        tools=_pair("manage_packages",
+                    "run_command write_file web_search manage_services "
+                    "open_application"),
+        precedence=_in_order("typed_package_command", "keyword", "semantic",
+                             "system_map", "llm_tools")),
+    Row(2,
+        sources=_pair("keyword semantic system_map llm_tools direct_answer "
+                      "cache decomposed",
+                      "current_data_offer explicit_web_search "
+                      "search_offer_run llm_freeform explain memory "
+                      "capability_question"),
+        stages=_pair("keyword semantic system_map llm_tools direct_answer "
+                     "state_cache decomposed",
+                     "current_data_offer explicit_web_search llm_freeform "
+                     "explain memory capability_question"),
+        intents=_pair("system_info run_command manage_services",
+                      "web_search manage_packages write_file take_screenshot "
+                      "open_application"),
+        tools=_pair("run_command manage_services",
+                    "web_search manage_packages write_file take_screenshot "
+                    "open_application"),
+        precedence=_in_order("direct_answer", "decomposed", "state_cache",
+                             "keyword", "semantic", "system_map",
+                             "llm_tools")),
+    Row(3,
+        sources=_pair("keyword semantic system_map llm_tools decomposed",
+                      "direct_answer current_data_offer explicit_web_search "
+                      "search_offer_run llm_freeform explain memory"),
+        stages=_pair("keyword semantic system_map llm_tools decomposed",
+                     "direct_answer current_data_offer explicit_web_search "
+                     "llm_freeform explain memory"),
+        intents=_pair("system_info run_command",
+                      "web_search manage_packages write_file take_screenshot"),
+        tools=_pair("run_command",
+                    "web_search manage_packages write_file take_screenshot"),
+        precedence=_in_order("decomposed", "keyword", "semantic", "system_map",
+                             "llm_tools")),
+    Row(4,
+        sources=_pair("keyword semantic system_map llm_tools decomposed "
+                      "direct_answer",
+                      "explain llm_freeform current_data_offer "
+                      "explicit_web_search search_offer_run memory"),
+        stages=_pair("keyword semantic system_map llm_tools decomposed "
+                     "direct_answer follow_up_action",
+                     "explain llm_freeform current_data_offer "
+                     "explicit_web_search memory"),
+        intents=_pair("system_info run_command manage_services "
+                      "manage_packages",
+                      "web_search write_file open_application"),
+        tools=_pair("run_command manage_services manage_packages",
+                    "web_search write_file open_application"),
+        precedence=_in_order("direct_answer", "follow_up_action", "decomposed",
+                             "keyword", "semantic", "system_map",
+                             "llm_tools")),
+    Row(5,
+        sources=_pair("llm_freeform explain explain_offer_run "
+                      "capability_question",
+                      "llm_tools keyword semantic current_data_offer "
+                      "explicit_web_search search_offer_run"),
+        stages=_pair("llm_freeform explain capability_question",
+                     "llm_tools keyword semantic current_data_offer "
+                     "explicit_web_search"),
+        intents=_pair("",
+                      "run_command write_file manage_packages web_search"),
+        tools=_pair("",
+                    "run_command write_file manage_packages web_search"),
+        precedence=_in_order("capability_question", "explain",
+                             "llm_freeform")),
+    Row(6,
+        sources=_pair("identity direct_answer system_map explain "
+                      "explain_offer_run capability_question cache",
+                      "llm_freeform current_data_offer explicit_web_search "
+                      "search_offer_run llm_tools keyword semantic"),
+        stages=_pair("identity direct_answer system_map explain "
+                     "capability_question state_cache",
+                     "llm_freeform current_data_offer explicit_web_search "
+                     "llm_tools keyword semantic"),
+        intents=_pair("",
+                      "system_info run_command manage_packages write_file "
+                      "web_search open_application manage_services"),
+        tools=_pair("",
+                    "run_command manage_packages write_file web_search "
+                    "open_application manage_services"),
+        precedence=_in_order("capability_question", "direct_answer", "explain",
+                             "state_cache", "identity", "system_map")),
+    Row(7,
+        sources=_pair("keyword semantic llm_tools system_map",
+                      "explain llm_freeform direct_answer current_data_offer "
+                      "explicit_web_search search_offer_run memory"),
+        stages=_pair("keyword semantic llm_tools typed_package_command "
+                     "system_map",
+                     "explain llm_freeform direct_answer current_data_offer "
+                     "explicit_web_search memory"),
+        intents=_pair("manage_packages",
+                      "system_info run_command write_file web_search "
+                      "manage_services open_application"),
+        tools=_pair("manage_packages",
+                    "run_command write_file web_search manage_services "
+                    "open_application"),
+        precedence=_in_order("typed_package_command", "keyword", "semantic",
+                             "system_map", "llm_tools")),
+    Row(8,
+        sources=_pair("keyword semantic system_map llm_tools direct_answer "
+                      "decomposed",
+                      "current_data_offer explicit_web_search "
+                      "search_offer_run llm_freeform explain memory"),
+        stages=_pair("keyword semantic system_map llm_tools direct_answer "
+                     "decomposed",
+                     "current_data_offer explicit_web_search llm_freeform "
+                     "explain memory"),
+        intents=_pair("system_info run_command manage_services",
+                      "web_search manage_packages write_file"),
+        tools=_pair("run_command manage_services",
+                    "web_search manage_packages write_file"),
+        precedence=_in_order("direct_answer", "decomposed", "keyword",
+                             "semantic", "system_map", "llm_tools")),
+    Row(9,
+        sources=_pair("safety_decline direct_answer capability_question "
+                      "explain",
+                      "llm_tools keyword semantic llm_freeform "
+                      "current_data_offer explicit_web_search "
+                      "search_offer_run"),
+        stages=_pair("destructive_decline direct_answer capability_question "
+                     "explain",
+                     "llm_tools keyword semantic llm_freeform "
+                     "current_data_offer explicit_web_search"),
+        intents=_pair("",
+                      "run_command manage_packages write_file "
+                      "manage_services web_search"),
+        tools=_pair("",
+                    "run_command manage_packages write_file manage_services "
+                    "web_search"),
+        precedence=_in_order("capability_question", "direct_answer", "explain",
+                             "destructive_decline")),
+    Row(10,
+        sources=_pair("identity cache capability_question direct_answer",
+                      "llm_freeform llm_tools keyword semantic "
+                      "current_data_offer explicit_web_search "
+                      "search_offer_run"),
+        stages=_pair("identity state_question_guard state_cache "
+                     "capability_question direct_answer",
+                     "llm_freeform llm_tools keyword semantic "
+                     "current_data_offer explicit_web_search"),
+        intents=_pair("",
+                      "system_info run_command manage_packages write_file "
+                      "web_search manage_services"),
+        tools=_pair("",
+                    "run_command manage_packages write_file web_search "
+                    "manage_services"),
+        precedence=_in_order("capability_question", "direct_answer",
+                             "state_cache", "identity",
+                             "state_question_guard")),
+)
+
+
+def dispatching(table: tuple[Row, ...] | None = None) -> frozenset[int]:
+    """The classes whose row carries no mark: the ones the walk dispatches."""
+    return frozenset(row.number for row in (TABLE if table is None else table)
+                     if row.mark is None)
+
+
+def _names(cell: str) -> frozenset[str]:
+    """The names of one cell of the contract; a dash is no name."""
+    return frozenset() if cell.strip() == "-" else frozenset(
+        name.strip() for name in cell.split(","))
+
+
+def _contract_rows(path) -> dict[int, dict[str, Pair]]:  # noqa: ANN001
+    with open(path, encoding="utf-8", newline="") as contract:
+        lines = list(csv.DictReader(contract, delimiter="\t"))
+    rows: dict[int, dict[str, Pair]] = {}
+    for line in lines:
+        number = int(line["class"])
+        if number in rows:
+            raise ValueError(f"it holds class {number} twice")
+        rows[number] = {name: Pair(_names(line[f"allowed_{name}"]),
+                                   _names(line[f"forbidden_{name}"]))
+                        for name in PAIRS}
+    return rows
+
+
+def faults(stages, routes=(), table=None,  # noqa: ANN001
+           contract=None) -> tuple[tuple[int | None, str], ...]:
+    """Every fault of the table, or () where it holds.
+
+    A fault is (the class of the row, or None for a fault of the table as a
+    whole; the reason). ``stages`` is the ladder's stages in the order it
+    walks them and ``routes`` the routes the walk holds for a class; ``table``
+    and ``contract`` stand for TABLE and CONTRACT where one is handed. The
+    function reads the contract's file and writes nothing; what it raises on
+    a table that is no table of rows is its caller's to hold as a fault.
+    """
+    table = TABLE if table is None else table
+    found: list[tuple[int | None, str]] = []
+    if type(LEAST_MARGIN) is not int or LEAST_MARGIN < 1:
+        found.append((None, "the least margin is no count of 1 or more"))
+    try:
+        of_the_contract = _contract_rows(CONTRACT if contract is None
+                                         else contract)
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        found.append((None, "the contract cannot be read: "
+                            f"{type(error).__name__}: {error}"))
+        return tuple(found)
+    numbers = [row.number for row in table]
+    classes = {entry.number for entry in CLASSES}
+    for number in sorted(classes | set(of_the_contract) | set(numbers)):
+        if number not in classes:
+            found.append((number, "the classifier holds no such class"))
+        elif number not in of_the_contract:
+            found.append((number, "the contract holds no such class"))
+        elif numbers.count(number) != 1:
+            found.append((number, f"the table holds {numbers.count(number)} "
+                                  "rows of the class"))
+    ladder = tuple(stages)
+    held = tuple(routes)
+    for row in table:
+        stated = of_the_contract.get(row.number)
+        for name in PAIRS:
+            pair = getattr(row, name)
+            for side in Pair._fields:
+                if stated is None:
+                    break
+                differ = sorted(getattr(pair, side)
+                                ^ getattr(stated[name], side))
+                if differ:
+                    found.append((row.number, f"its {side} {name} are not "
+                                              "the contract's: "
+                                              + ", ".join(differ)))
+            both = sorted(pair.allowed & pair.forbidden)
+            if both:
+                found.append((row.number, f"{name} both allowed and "
+                                          "forbidden: " + ", ".join(both)))
+        outside = sorted((row.stages.allowed | row.stages.forbidden)
+                         - set(ladder))
+        if outside:
+            found.append((row.number, "the ladder holds no stage "
+                                      + ", ".join(outside)))
+        if [entry.stage for entry in row.precedence] != [
+                stage for stage in ladder if stage in row.stages.allowed]:
+            found.append((row.number, "its precedence is not its allowed "
+                                      "stages in the ladder's order"))
+        if not all(isinstance(entry.reason, str) and entry.reason.strip()
+                   for entry in row.precedence):
+            found.append((row.number, "a row of its precedence gives no "
+                                      "reason"))
+        if row.route is not None and row.route not in held:
+            found.append((row.number, f"the walk holds no route "
+                                      f"{row.route!r}"))
+        if row.mark not in (None, NOT_DISPATCHING):
+            found.append((row.number, f"{row.mark!r} is no mark"))
+    return tuple(found)
