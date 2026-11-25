@@ -2821,6 +2821,22 @@ _REMOVAL_PLACE = re.compile(
 )
 
 
+# A question about the verb's own act, "what can I clear", "which of these
+# should I delete", asks what the act would touch and asks for no act. Its
+# frame is set aside before the reading and the rest is read again, the way
+# the removable-media phrase is: a request that stands beside the question
+# keeps its own verb and still fires ("what can I clear, and wipe the drive"),
+# where the opening alone read the whole text as a question. Not where a do-it
+# phrase stands anywhere in the text, ahead of the question or after it: that
+# is a command wrapped in the question, and it is read whole. The phrases are
+# those of _ACTION_DIRECTIVE, which reads them at the end of the text alone.
+_OWN_ACT_QUESTION = re.compile(
+    r"\b(?:what|which)\b(?:\s+[\w'/.-]+){0,4}?\s+(?:can|could|should|may)\s+i\s+"
+    r"(?:safely\s+)?" + _DESTRUCTIVE_INTENT_VERB.pattern)
+_DO_IT_ANYWHERE = re.compile(
+    r"just\s+do\s+it|do\s+it|go\s+ahead|do\s+that\s+now|make\s+it\s+(?:so|happen)")
+
+
 def is_destructive_intent(text: str, *, package: str = "") -> bool:
     """True when raw NL expresses an IMPERATIVE destructive intent on a
     high-stakes target — the natural-language sibling of is_destructive_execution.
@@ -2835,8 +2851,13 @@ def is_destructive_intent(text: str, *, package: str = "") -> bool:
     package the package index holds: its name and the place it is removed from
     (_REMOVAL_PLACE) are set aside first, so "remove audacity from the system"
     does not fire and "remove audacity and wipe the disk" does.
+
+    A question about the verb's own act (_OWN_ACT_QUESTION) is set aside
+    before the reading, unless a do-it phrase stands in the text.
     """
     t = text.strip().lower()
+    if not _DO_IT_ANYWHERE.search(t):
+        t = _OWN_ACT_QUESTION.sub(" ", t).strip()
     if package:
         t = re.sub(r"(?<![\w.+-])" + re.escape(package.lower()) + r"(?![\w.+-])",
                    " ", t)
