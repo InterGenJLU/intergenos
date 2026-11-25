@@ -387,3 +387,12 @@ def test_a_turn_the_free_space_detector_does_not_read_is_never_given_the_free_sp
     assert (result.source, result.answer_linkage.renderer) == (
         ("direct_answer", "disk_usage_probe") if probe_reads
         else ("class_question", "class_question"))
+
+
+def test_a_least_margin_other_than_the_decided_one_is_a_fault(monkeypatch):
+    """The least margin was decided from the measure: a table loaded with
+    another count is a fault of the table, and no class is dispatched."""
+    for value in (1, 3):
+        monkeypatch.setattr(rd, "LEAST_MARGIN", value)
+        assert _faults() == ((
+            None, f"the least margin is {value}, not the 2 it was decided at"),)

@@ -25,7 +25,9 @@ THE LEAST MARGIN. LEAST_MARGIN is the one constant of the dispatch: a class
 named at a smaller margin is not dispatched, and its turn is the walk's as it
 stands. It is 2 for every class, from the measure the classifier is stated
 from: every wrong naming of that measure stands at margin 1. It is no
-constant of the classifier, whose own MARGIN stays unset.
+constant of the classifier, whose own MARGIN stays unset. The table's check
+holds it to the count it was decided at: a table loaded with another count
+fails.
 
 THE ORDER. A row's precedence states the order its allowed entries answer
 in, a row an entry with its reason. Each is the ladder's present order, and
@@ -52,7 +54,8 @@ that cannot be read, a class without its one row, a row that differs from the
 contract, a name both allowed and forbidden, a stage the ladder does not
 hold, a precedence that is not the allowed stages in the ladder's order or
 that gives no reason, a route the walk does not hold, a reading the walk
-does not hold, a mark that is no mark, a least margin that is no count.
+does not hold, a mark that is no mark, a least margin that is no count or
+not the count it was decided at.
 """
 
 from __future__ import annotations
@@ -64,6 +67,9 @@ from typing import NamedTuple
 from intergen.route_classifier import CLASSES
 
 LEAST_MARGIN = 2
+# The count the least margin was decided at, from the measure: the table's
+# check holds LEAST_MARGIN to it.
+DECIDED_LEAST_MARGIN = 2
 NOT_DISPATCHING = "NOT DISPATCHING"
 PRESENT_ORDER = "the ladder's present order"
 CONTRACT = (Path(__file__).resolve().parent
@@ -322,6 +328,9 @@ def faults(stages, routes=(), table=None,  # noqa: ANN001
     found: list[tuple[int | None, str]] = []
     if type(LEAST_MARGIN) is not int or LEAST_MARGIN < 1:
         found.append((None, "the least margin is no count of 1 or more"))
+    elif LEAST_MARGIN != DECIDED_LEAST_MARGIN:
+        found.append((None, f"the least margin is {LEAST_MARGIN}, not the "
+                            f"{DECIDED_LEAST_MARGIN} it was decided at"))
     try:
         of_the_contract = _contract_rows(CONTRACT if contract is None
                                          else contract)

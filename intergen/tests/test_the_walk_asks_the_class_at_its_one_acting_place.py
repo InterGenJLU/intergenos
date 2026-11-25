@@ -26,14 +26,21 @@ the router of the routing suite's harness:
   act: the disk-space class by the bounded disk-usage probe, where the
   toolless model answered. A class with no route, and a route that gives no
   answer, are asked one question from code, and no tool is called;
+* AN ENTRY PASSED OVER COMMITS WHAT IT OWES THE ENTRIES BELOW IT: the walk
+  commits its claim's declining, and every claim whose act sets a reading
+  the entries share names that reading there;
 * AN ACCEPTED STAGED ACT RUNS AHEAD OF THE DECLINE'S ROW with every class
   switched on: the two staged removals of the classifier's own cases.
 """
 
 from __future__ import annotations
 
+import ast
+import inspect
 import logging
+import re
 import sys
+import textwrap
 
 import pytest
 
@@ -55,6 +62,13 @@ PLAIN = "what time is it"                                    # no class
 # Class 3 at the least margin or more; no entry its row allows answers it,
 # and with no class dispatched the toolless model does.
 TOOLLESS = "hey, tell me what's taking up the disk space right now?"
+# After a turn, a request of class 3 (margin 8) that the follow-up's entry
+# claims for a re-entry: the class's row does not allow that entry.
+EARLIER = "what time is it"
+CARRIED = "run the command du, what takes up the space on my drive"
+# An identity question inside a request of class 3 (margin 9): the identity
+# entry claims it, and the class's row does not allow that entry.
+NAMED = "what is your name, you show what takes up the space on my drive"
 # As typed class 1 at margin 1; as the entries read it, its opening taken
 # off by the walk, no feature fires.
 FRAMED = "go ahead and install neovim and nodejs"
@@ -446,6 +460,128 @@ def test_where_the_route_gives_no_answer_the_floor_asks_its_one_question(
         "reason": "class 3 has no answer its row allows and its own route "
                   "disk_usage_probe gave none",
     }) in path
+
+
+def test_an_entry_passed_over_commits_what_it_owes_the_entries_below(
+        walked, monkeypatch, path):
+    """Where the check passes over an entry that claims, the walk commits
+    the claim's declining as it does for an entry that does not claim: a
+    reading of the turn that this entry alone sets is set for the entries
+    below it. Here the follow-up's entry claims a re-entry, the row of the
+    turn's class does not allow it, and the explain entry reads the turn's
+    carried subject next."""
+    walker = walked.router
+    walker.reset_conversation_state()
+    assert walker.route(EARLIER, decide_only=True).handled
+    assert rc.classify([], CARRIED)[:2] == (3, 8)
+    claimed, read, real_claim, real_explain = [], [], walker._claim_follow_up_action, walker._claim_explain
+
+    def follow_up(turn):  # noqa: ANN001
+        claimed.append(real_claim(turn))
+        return claimed[-1]
+
+    def explain(turn):  # noqa: ANN001
+        read.append(turn.carried_subject)
+        return real_explain(turn)
+
+    monkeypatch.setattr(walker, "_claim_follow_up_action", follow_up)
+    monkeypatch.setattr(walker, "_claim_explain", explain)
+    acted = _acts(monkeypatch, walker)
+    del path[:]
+    result = walker.route(CARRIED, decide_only=True)
+    assert [(claim.outcome, claim.answerer) for claim in claimed] == [
+        ("conditional", "re-entry")]
+    assert "follow_up_action" not in acted
+    assert ("follow_up_action", "skipped") in [
+        (fields.get("stage"), fields.get("outcome"))
+        for section, fields in path if section == "ladder"]
+    assert read == [dict(claimed[0].declining)["turn:carried_subject"]]
+    assert result.source and result.text
+
+
+def test_an_identity_question_inside_a_turn_of_the_class_leaves_no_reading_unset(
+        walked, monkeypatch):
+    """The identity entry claims the turn and the row of the turn's class
+    does not allow it: the reading of the turn that entry alone sets is set
+    for the state-question guard below it. The row handed in here does not
+    allow the direct answer either, whose probe would answer this turn
+    first: the row the class had before it was switched on."""
+    walker = walked.router
+    assert rc.classify([], NAMED)[:2] == (3, 9)
+    stages = rd.TABLE[2].stages
+    assert rd.TABLE[2].number == 3 and "direct_answer" in stages.allowed
+    _switched_on(monkeypatch, 3, stages=rd.Pair(
+        stages.allowed - {"direct_answer"},
+        stages.forbidden | {"direct_answer"}))
+    read, real = [], walker._claim_state_question_guard
+
+    def guard(turn):  # noqa: ANN001
+        read.append(turn.lower_input)
+        return real(turn)
+
+    monkeypatch.setattr(walker, "_claim_state_question_guard", guard)
+    acted = _acts(monkeypatch, walker)
+    walker.reset_conversation_state()
+    result = walker.route(NAMED, decide_only=True)
+    assert "identity" not in acted
+    assert read and all(isinstance(value, str) and value for value in read)
+    assert result.source and result.text
+
+
+def test_a_claim_names_in_its_declining_every_shared_reading_its_act_sets():
+    """A reading the entries share is one a claim's declining names. Every
+    such reading that an entry's act sets is named in the declining of each
+    claim that names that act, unless the claim stands ahead of the count
+    and is never passed over: an entry the dispatch passes over leaves no
+    reading unset, or as it stood, for the entries below it."""
+    tree = ast.parse(textwrap.dedent(inspect.getsource(router.ConversationRouter)))
+    source = ast.unparse(tree)
+    shared = set(re.findall(r"'((?:turn|conv|note):[a-z_]+)'", source))
+    assert {"turn:carried_subject", "turn:lower_input", "turn:route_compound_whole",
+            "turn:forget_in_compound", "conv:pending_referent_gap",
+            "conv:pending_memory_offer", "note:_last_semantic_score"} <= shared
+    owners = {"turn": "turn:", "self._conv": "conv:", "self": "note:"}
+    sets: dict = {}
+    for fn in ast.walk(tree):
+        if not (isinstance(fn, ast.FunctionDef) and fn.name.startswith("_act_")):
+            continue
+        kind = fn.name[len("_act_"):]
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Attribute):
+                        name = owners.get(ast.unparse(target.value), "?") + target.attr
+                        if name in shared:
+                            sets.setdefault(kind, set()).add(name)
+            elif isinstance(node, ast.Call) and ast.unparse(node.func) == "self._set_readings":
+                sets.setdefault(kind, set()).add("owed")
+    ahead = {(row.entry, row.answerer) for row in rc.AHEAD_OF_THE_COUNT}
+    checked = set()
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "Claim"):
+            continue
+        keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+        act = keywords.get("act")
+        if not (isinstance(act, ast.Tuple) and isinstance(act.elts[0], ast.Constant)
+                and act.elts[0].value in sets):
+            continue
+        stage = node.args[0].value if node.args else None
+        answerer = getattr(keywords.get("answerer"), "value", None)
+        if (stage, answerer) in ahead or (stage, None) in ahead:
+            continue
+        named = ast.unparse(keywords["declining"]) if "declining" in keywords else ""
+        for name in sorted(sets[act.elts[0].value]):
+            assert (name if name == "owed" else f"'{name}'") in named, (
+                stage, act.elts[0].value, name)
+        checked.add(act.elts[0].value)
+    assert {"forget_declined", "follow_up_re_entry", "clause_re_entry",
+            "identity_answer", "how_to_answer", "model_explanation",
+            "assistant_template_answer", "referent_gap_resolved",
+            "semantic_route"} <= checked, sorted(checked)
+    # The memory entry's act reaches the offer slot through the store's own
+    # setter: its three claims that claim name the lapsed offer.
+    assert source.count("declining=lapsed") == 3
 
 
 def test_the_dispatchs_act_is_its_own_table_and_any_other_kind_is_refused(walked):

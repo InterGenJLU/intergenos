@@ -1473,7 +1473,8 @@ def test_a_bare_name_in_reply_to_the_question_is_claimed_for_a_re_entry_with_its
     claim = router._claim_referent_gap_answer(_reply(reply))
     assert (claim.stage, claim.outcome, claim.answerer, claim.tool) == (ENTRY, "conditional", "re-entry", None), claim
     assert claim.gates == ("turn_forbids_tools", "destructive_barrier", "registry") == router_mod.LADDER_GATES
-    assert claim.arguments == (("text", "install htop"),) and claim.declining == () and claim.notes == ()
+    assert claim.arguments == (("text", "install htop"),) and claim.notes == ()
+    assert claim.declining == (("conv:pending_referent_gap", None),)     # what it owes where it is passed over
     assert (claim.act[0], claim.act[2]) == ("referent_gap_resolved", "install htop"), claim.act
     assert _digest(router) == before                                    # the claim left the question pending
 
@@ -2263,7 +2264,8 @@ def test_a_follow_up_whose_object_is_resolved_is_claimed_for_a_re_entry_with_its
     assert (claim.stage, claim.outcome, claim.answerer, claim.tool) == (FOLLOW, "conditional", "re-entry", None), claim
     assert claim.gates == ("turn_forbids_tools", "destructive_barrier", "registry") == router_mod.LADDER_GATES
     assert claim.arguments == (("text", resolved),) and (claim.intent, claim.decline) == (None, None), claim
-    assert claim.declining == () and claim.notes == () and claim.why == () and claim.after_why == ()
+    assert claim.declining == (("turn:carried_subject", claim.act[-1]),)  # what it owes where it is passed over
+    assert claim.notes == () and claim.why == () and claim.after_why == ()
     assert (claim.act[0],) + claim.act[2:] == ("follow_up_re_entry", resolved, origin, carried), claim.act
     assert len(claim.act) == 5 and dataclasses.replace(again, act=claim.act) == claim   # the same claim whenever made
     assert turns[0].carried_subject is carried                          # the act set the reading the claim took
@@ -2354,7 +2356,8 @@ def test_a_follow_up_with_nothing_to_act_on_is_claimed_firmly_for_one_question_a
     assert nothing_written, "the entry wrote while it claimed"
     assert (claim.stage, claim.outcome, claim.answerer) == (FOLLOW, "firm", "question"), claim
     assert (claim.tool, claim.arguments, claim.gates, claim.decline) == (None, None, (), None), claim
-    assert claim.declining == () and claim.notes == () and claim.why == () and claim.after_why == ()
+    assert claim.declining == (("turn:carried_subject", claim.act[-1]),)  # what it owes where it is passed over
+    assert claim.notes == () and claim.why == () and claim.after_why == ()
     assert (claim.act[0],) + claim.act[2:] == ("follow_up_question", "install", "package", True), claim.act
     assert len(claim.act) == 5 and dataclasses.replace(again, act=claim.act) == claim
     assert result.handled and "Which package would you like me to install?" in result.text, result
@@ -2742,7 +2745,8 @@ def test_a_request_the_memory_slot_reads_is_claimed_for_its_one_operation_and_th
     assert (claim.arguments, claim.gates) == (
         ((("text", COMPLAINT),), router_mod.LADDER_GATES) if re_enters else (None, ())), claim
     assert (claim.tool, claim.decline) == (None, None) and type(claim.act[1]) is float, claim
-    assert claim.declining == () and claim.notes == () and claim.why == () and claim.after_why == ()
+    assert claim.declining == ((("conv:pending_memory_offer", None),) if claim.act[2] else ())  # a lapsed offer
+    assert claim.notes == () and claim.why == () and claim.after_why == ()
     assert dataclasses.replace(again, act=claim.act) == claim and again.act[2:] == claim.act[2:]
     assert _digest(router) == before and written == [] and h.calls == []   # not the slot, the trace or the store
     assert router._conv.pending_memory_offer == offer and held() == [DRIVE, SHELL]
@@ -4200,7 +4204,8 @@ def test_a_split_request_is_claimed_conditionally_and_the_act_hands_its_clauses_
     assert (claim.stage, claim.outcome, claim.answerer, claim.gates) == (
         DECOMPOSED, "conditional", "re-entry", router_mod.LADDER_GATES), claim
     assert (claim.act[0], claim.act[2], claim.arguments, claim.declining) == (
-        "clause_re_entry", False, (("text", SPLIT),), ()), claim
+        "clause_re_entry", False, (("text", SPLIT),),
+        (("turn:route_compound_whole", False),) + tuple(("note:" + name, value) for name, value in claim.act[3])), claim
     assert _timeless(again) == _timeless(claim)
     assert [n[:2] for n in claim.notes] == _what_the_reading_owes(True, False), claim.notes
     (at_the_act, text, how), = handed
@@ -4274,7 +4279,8 @@ def test_a_working_note_the_fast_path_question_set_rides_the_claim_and_the_walk_
             ("turn:route_compound_whole", True), ("note:_referent_gap", "package")), claim.declining
         assert handed == [] and after[0][1].get("_referent_gap") == "package"   # the walk committed the note
     else:
-        assert (claim.outcome, claim.declining) == ("conditional", ()), claim
+        assert (claim.outcome, claim.declining[:1]) == (
+            "conditional", (("turn:route_compound_whole", claim.act[2]),)), claim
         assert claim.act[2:] == (False, (("_referent_gap", "package"),)), claim.act
         assert handed == ["package"]                    # the act set the note before the clause router was asked
 
@@ -4736,7 +4742,7 @@ def test_a_request_an_intent_names_is_claimed_conditionally_and_the_act_runs_the
     assert (claim.stage, claim.outcome, claim.answerer, claim.intent, claim.tool, claim.gates) == (
         SEMANTIC, "conditional", "tool", intent, tool, router_mod.LADDER_GATES), claim
     assert (claim.act[0], claim.act[2:], claim.arguments, claim.decline, claim.declining, claim.why) == (
-        "semantic_route", (score, runner_up), None, None, (), ()), claim
+        "semantic_route", (score, runner_up), None, None, (("note:_last_semantic_score", score),), ()), claim
     assert _timeless(again) == _timeless(claim)
     spans = _the_spans(intent, score, runner_up, ITS_GAP)
     assert claim.notes == tuple(span + ((),) for span in spans) and claim.after_why == (), claim

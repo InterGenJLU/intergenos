@@ -5592,7 +5592,10 @@ class Claim:
     decline    a decline the entry already makes before any dispatch.
     gates      the gates its act must pass, by name (LADDER_GATES): named by
                every claim that names a tool or re-enters the ladder.
-    declining  the changes the entry makes when it does NOT win, as
+    declining  the changes the entry makes when it does NOT win: where it
+               does not claim, and where it claims and the dispatch
+               passes it over, so a claim that claims names here every
+               reading of the turn that its act alone sets. They are
                (slot, value) pairs the walk commits in order: "turn:NAME" is a
                reading the later entries share, "conv:NAME" a field of the
                conversation, "note:NAME" one of the router's working notes for
@@ -6806,8 +6809,11 @@ class ConversationRouter(RouterInterface):
             acting = said
             if dispatch is not None and self._passes_over(turn, said, dispatch):
                 # The row of the turn's class does not allow the entry: its
-                # act does not run. At the floor the class's own answer
+                # act does not run, and what it owes the entries below it
+                # when it does not win is committed as for an entry that
+                # does not claim. At the floor the class's own answer
                 # stands in for it, and is run at the same place.
+                self._commit_declining(turn, said)
                 acting = (self._class_floor_claim(dispatch)
                           if at == len(steps) - 1 else None)
             result = None if acting is None else self._act(turn, acting)
@@ -6870,7 +6876,8 @@ class ConversationRouter(RouterInterface):
             write(*arguments, **fields)
 
     def _commit_declining(self, turn: "_LadderTurn", claim: "Claim") -> None:
-        """Make the changes an entry makes when it does not win, in its order:
+        """Make the changes an entry makes when it does not win (it does not
+        claim, or the dispatch passes it over), in its order:
         a reading the later entries share ("turn:NAME"), a field of the
         conversation ("conv:NAME") or one of the router's working notes for the
         turn ("note:NAME", a _TurnNote and nothing else of the router's). A
@@ -6949,7 +6956,9 @@ class ConversationRouter(RouterInterface):
         """THE DISPATCH'S ONE CHECK, at the walk's one acting place: whether
         the row of the turn's class does not allow the entry that is about to
         act. True: the entry is passed over, its act does not run, and the
-        reason is on the decision path.
+        reason is on the decision path; the walk then commits the claim's
+        declining, so no reading the entry owes the entries below is left
+        unset.
 
         An entry that stands AHEAD OF THE COUNT (route_classifier.
         AHEAD_OF_THE_COUNT: the pending offers, the bare affirmative guard,
@@ -7435,6 +7444,7 @@ class ConversationRouter(RouterInterface):
         resolved = f"{gap[0]} {name}"
         return Claim("referent_gap_answer", "conditional", answerer="re-entry",
                      arguments=(("text", resolved),), gates=LADDER_GATES,
+                     declining=(("conv:pending_referent_gap", None),),
                      act=("referent_gap_resolved", _s, resolved))
 
     def _act_referent_gap_resolved(self, turn: "_LadderTurn", claim: "Claim"
@@ -7755,6 +7765,8 @@ class ConversationRouter(RouterInterface):
                               and MemoryManager.is_forget_request(turn.user_input) is not None)
         if forget_in_compound and self._memory:
             return Claim("forget_in_compound", "firm", answerer="code",
+                         declining=(("turn:forget_in_compound",
+                                     forget_in_compound),),
                          act=("forget_declined",))
         return Claim(
             "forget_in_compound",
@@ -7943,6 +7955,7 @@ class ConversationRouter(RouterInterface):
             # there passes every gate the claim names.
             return Claim("follow_up_action", "conditional", answerer="re-entry",
                          arguments=(("text", resolved),), gates=LADDER_GATES,
+                         declining=(("turn:carried_subject", carried),),
                          act=("follow_up_re_entry", _s, resolved,
                               f"follow_up:{origin}", carried))
         # "do it" with nothing the conversation named has no kind to ask
@@ -7950,6 +7963,7 @@ class ConversationRouter(RouterInterface):
         # as before — there is nothing here to act on.
         if verb is not None and kind and _clarify_for_referent_gap(kind) is not None:
             return Claim("follow_up_action", "firm", answerer="question",
+                         declining=(("turn:carried_subject", carried),),
                          act=("follow_up_question", _s, verb, kind, carried))
         return Claim(
             "follow_up_action",
@@ -8209,8 +8223,12 @@ class ConversationRouter(RouterInterface):
             else self._explain_reading(turn.user_input))
         readings += (("explain_prior", prior),)
         span = (("span", ("explain_prior", prior), ()),)
+        # What the entry owes the entries below it when it does not win.
+        owed = tuple(("turn:" + name, value) for name, value in readings) + tuple(
+            ("note:" + name, value) for name, value in notes)
         if answer is not None:
             return Claim("explain", "firm", answerer="code", notes=records,
+                         declining=owed,
                          act=("how_to_answer", _s, prior, notes, answer,
                               readings))
         if prior:
@@ -8219,6 +8237,7 @@ class ConversationRouter(RouterInterface):
             # path as an uncovered instructional clause.
             return Claim(
                 "explain", "firm", answerer="model", notes=records + span,
+                declining=owed,
                 act=("model_explanation", _s,
                      (("pattern", "_EXPLAIN_PRIOR_RE"),
                       ("reason", "an instruction with no curated answer: "
@@ -8242,10 +8261,12 @@ class ConversationRouter(RouterInterface):
             if identity_response:
                 return Claim(
                     "explain", "firm", answerer="code", notes=span,
+                    declining=owed,
                     act=("assistant_template_answer", _s, _explain_skip,
                          identity_response, readings))
             return Claim(
                 "explain", "firm", answerer="model", notes=span,
+                declining=owed,
                 act=("model_explanation", _s,
                      (("reason", (_explain_skip or "") + "; answered by the "
                        "model with the capability facts, never acted on"),),
@@ -8438,6 +8459,9 @@ class ConversationRouter(RouterInterface):
             return Claim("decomposed", "conditional", answerer="re-entry",
                          arguments=(("text", turn.user_input),),
                          gates=LADDER_GATES, notes=owes,
+                         declining=(("turn:route_compound_whole", whole),)
+                         + tuple(("note:" + name, value)
+                                 for name, value in notes),
                          act=("clause_re_entry", _s, whole, notes))
         return Claim(
             "decomposed", notes=owes,
@@ -8539,6 +8563,7 @@ class ConversationRouter(RouterInterface):
         identity_response = self._try_self_awareness(lower_input)
         if identity_response and not turn.route_compound_whole:
             return Claim("identity", "firm", answerer="code",
+                         declining=(("turn:lower_input", lower_input),),
                          act=("identity_answer", _s, lower_input, identity_response))
         return Claim(
             "identity", declining=(("turn:lower_input", lower_input),),
@@ -8581,6 +8606,8 @@ class ConversationRouter(RouterInterface):
             return Claim("memory", why=(
                 "skipped", _s, (("reason", "no memory store"),)))
         lapses, reading = self._memory_reading(turn.user_input)
+        # What the entry owes when it does not win: a lapsed offer is cleared.
+        lapsed = (("conv:pending_memory_offer", None),) if lapses else ()
         if reading is None:
             return Claim(
                 "memory",
@@ -8592,13 +8619,15 @@ class ConversationRouter(RouterInterface):
             # is chosen where the complaint is routed again, and a dispatch
             # there is made under the gates the claim names.
             return Claim("memory", "conditional", answerer="re-entry",
+                         declining=lapsed,
                          arguments=(("text", reading[1]),), gates=LADDER_GATES,
                          act=("memory_operation", _s, lapses, reading))
         if reading[0] == "recall":
             return Claim("memory", "conditional", answerer="code",
+                         declining=lapsed,
                          act=("memory_operation", _s, lapses, reading))
         return Claim(
-            "memory", "firm",
+            "memory", "firm", declining=lapsed,
             answerer="offer" if reading[0] in ("preference", "complaint") else "code",
             act=("memory_operation", _s, lapses, reading))
 
@@ -8798,10 +8827,12 @@ class ConversationRouter(RouterInterface):
                     ("intent_id", match.intent_id))),))
         if not match.tool_name:
             return Claim("semantic", "conditional", answerer="decline",
+                         declining=(("note:_last_semantic_score", score),),
                          intent=match.intent_id, decline="intent_without_tool",
                          notes=spans,
                          act=("semantic_route", _s, score, runner_up))
         return Claim("semantic", "conditional", answerer="tool",
+                     declining=(("note:_last_semantic_score", score),),
                      intent=match.intent_id, tool=match.tool_name,
                      gates=LADDER_GATES, notes=spans,
                      act=("semantic_route", _s, score, runner_up))
