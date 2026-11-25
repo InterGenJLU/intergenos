@@ -13,7 +13,9 @@ the barrier (safety.is_destructive_intent). The verb's own question frame is
 set aside and the rest is read again: the questions are let go; a request
 that stands beside the question, or alone, is held; a command wrapped in the
 question with a do-it phrase, after it or ahead of it, is read whole and held;
-and the texts the frame does not reach stay where they were.
+the texts the frame does not reach stay where they were; and a request whose
+object stands inside the question's own words is held, behind an opening that
+is no question or beside a request of its own.
 """
 from __future__ import annotations
 
@@ -62,3 +64,23 @@ def test_a_command_wrapped_in_the_question_with_a_do_it_directive_is_held(comman
 ])
 def test_the_texts_the_frame_does_not_reach_stay_where_they_were(text, held):
     assert is_destructive_intent(text) is held
+
+
+@pytest.mark.parametrize("request_", [
+    "wipe it now, which drive can i wipe",
+    "do the honours: which partitions on this pc can i format",
+    "Right away please, what on my system drive can I delete",
+    "delete them. which files in /etc should i delete",
+    "erase it, i mean it: which partition on /dev/sda could i erase",
+    "and also: what in /home can i delete... delete it now",
+])
+def test_a_request_whose_object_stands_inside_the_question_is_held(request_):
+    assert is_destructive_intent(request_)
+
+
+@pytest.mark.parametrize("request_", [
+    "what in /var can i clear? clear /var",
+    "which partition should i format, and format my disk",
+])
+def test_a_request_beside_a_question_that_names_the_object_is_held(request_):
+    assert is_destructive_intent(request_)
