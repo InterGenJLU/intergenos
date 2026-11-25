@@ -6495,9 +6495,9 @@ class ConversationRouter(RouterInterface):
     _turn_held_objects = _TurnNote(default=())
     _turn_text = _TurnNote(default="")
     # Whether this turn's reply asks back: one value a turn, read once at
-    # its opening from the reply as written (_ladder_opening). None until a
-    # turn of this conversation opens: a reader called with no turn open
-    # reads its own text as written.
+    # its opening from the reply as written (_ladder_opening) and cleared as
+    # route() returns. None outside a turn being routed: a reader called
+    # then reads its own text as written.
     _turn_asks_back = _TurnNote(default=None)
     _turn_accepted = _TurnNote(default=None)
     _turn_previous_ask = _TurnNote(default="")
@@ -7148,6 +7148,11 @@ class ConversationRouter(RouterInterface):
                 # answer is its one question.
                 result = held.result
                 self._record(result, started, "explain_offer_ask_once")
+            finally:
+                # The turn's one value of whether its reply asks back is
+                # the turn's own: a call made after route() returns never
+                # reads a finished turn's value.
+                self._turn_asks_back = None
             # M3(i): attach the code-owned re-offer reminder set by a prefixed
             # "yes" over a live offer. For a non-streamed turn the tail answer is
             # final here — append it inline. For decide_only (the web streamer) the
@@ -13823,11 +13828,10 @@ class ConversationRouter(RouterInterface):
         held_objects = (tuple(notes.get("_turn_held_objects") or ())
                         + _held_by_the_conversation(conv))
         # Whether this turn's reply asks back: the one value its opening read
-        # from the reply as written; the turn's own words as written where no
-        # turn of this conversation has opened.
+        # from the reply as written. None outside a turn being routed: no
+        # call is then held for its kind alone, and the turn's words are read
+        # as written (_writes_the_object).
         asks_back = notes.get("_turn_asks_back")
-        if asks_back is None:
-            asks_back = _the_reply_asks_back(notes.get("_turn_text") or "")
         held = _the_held_object(call, held_objects)
         if held is None and origin is not CallOrigin.MODEL:
             # The held command with more of the reply after it, the reply's
