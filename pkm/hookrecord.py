@@ -57,11 +57,29 @@ the eleven names, never a kernel version. Every other
 file under usr/lib/modules/<release>/ — the modules themselves, modules.order,
 modules.builtin, modules.builtin.modinfo — keeps the bytes rule.
 
-The cost — a whole-tree walk, twice — is affordable for exactly one
-reason: it is paid ONLY by packages that actually ship a lifecycle hook.
-That is one recipe today and a small opt-in set by design (the hook
-contract is maintenance-only), so ~99% of installs pay nothing. The
-caller is responsible for that gating; see hooks.archive_lifecycle_hook_path.
+The cost is a walk of the tree, twice, paid ONLY by packages that ship a
+post_install hook (the caller gates it; see hooks.archive_lifecycle_hook_path).
+That is not a rare case: every recipe that defines post_install() has its
+hook sealed into its archive. So the walk is BOUNDED and VISIBLE (walk_bound,
+fs_snapshot's bound and progress):
+
+  * It stays on the filesystems that hold installed packages' files: the
+    root's own filesystem and each one a payload directory in the files
+    table lies on, computed once per install. A directory on any other
+    filesystem — a data disk, a backup disk, a network share mounted under
+    the root — is never entered, and its mount point is named once in the
+    install's record instead.
+  * It enters only the system's own top-level trees (SYSTEM_TREES) and the
+    ones some installed package's rows name.
+  * It walks each directory once: a bind mount of a tree already walked
+    (the same device and inode reached by a second path) is not walked
+    again, and the package's own paths are walked before any other, so the
+    path recorded is the one the files table names.
+  * It never enters the install's own staging directory, wherever that lies.
+  * It reports a count as it goes, to a progress object the caller passes.
+
+A hook write that lands outside the bound is not seen and stays unowned, as
+before the recorder existed; the record names what the walk left out.
 
 ATTRIBUTION RULE: a path this package may claim is one the hook CREATED
 and that no package already owns. Two exclusions are deliberate:
@@ -102,12 +120,26 @@ SNAPSHOT_PRUNE_DEFAULT = frozenset({
     # landing inside the hook window would otherwise sweep an entire
     # content-addressed blob store in as this package's payload.
     "var/lib/chronicle",
+    # pkm's own repository cache: the synced index and the archives it
+    # downloads. pkm's bookkeeping, as var/lib/igos is; no package installs
+    # payload there.
+    "var/cache/pkm",
     # Log output is operational noise, not payload.
     "var/log",
     # User state. A hook writing into a home directory is writing the
     # user's files, and pkm claiming ownership of a user's files inverts
     # the relationship the system exists to maintain.
     "root", "home",
+})
+
+# The system's own top-level trees (the Filesystem Hierarchy Standard's, and
+# the merged-usr compatibility names): the bounded walk enters these on any
+# root, as the trees a package's hook writes into, even before a base package
+# that names them is installed. Any other top-level directory is entered only
+# when an installed package's rows name it (walk_bound).
+SYSTEM_TREES = frozenset({
+    "bin", "boot", "etc", "lib", "lib32", "lib64", "libx32", "opt", "sbin",
+    "usr", "var",
 })
 
 # Snapshot entry kinds.
@@ -155,66 +187,251 @@ def hook_managed_by_rule(paths):
     return sorted({str(p).lstrip("/") for p in paths if is_depmod_table(p)})
 
 
-def fs_snapshot(root, prune=None):
-    """Snapshot the tree under `root` as rel_path -> (kind, size, ctime_ns).
+def _pruned(rel, prune_set):
+    """True when root-relative `rel` is a pruned directory or lies under one."""
+    parts = rel.split("/")
+    return any("/".join(parts[:i]) in prune_set
+               for i in range(1, len(parts) + 1))
+
+
+class WalkBound:
+    """What the hook recorder's walk may enter (walk_bound computes it).
+
+    devices      the st_dev of every filesystem the walk may enter
+    top_level    the top-level names under the root it may enter
+    owned, parents
+                 the root-relative paths the files table names, and their
+                 parent directories: these are walked before any other
+                 directory (is_payload)
+    exclude      root-relative directories never entered (the install's own
+                 staging directory when it lies under the root)
+    filesystems  the mount point of each walked filesystem, root-relative
+                 ("" for the root's own), for the declaration line
+    in_use       the entries in use on those filesystems (statvfs), an
+                 upper bound for the first walk; None when a filesystem does
+                 not report it
+
+    The walks record what they left out here, for the record to name once:
+    skipped_mounts (directories on another filesystem), skipped_trees
+    (top-level directories no installed package's rows name) and
+    walked_again (a second path to a directory already walked: path -> the
+    path it was walked by).
+    """
+
+    def __init__(self, devices, top_level, owned=frozenset(),
+                 parents=frozenset(), exclude=(), filesystems=("",),
+                 in_use=None):
+        self.devices = frozenset(devices)
+        self.top_level = frozenset(top_level)
+        self.owned = owned
+        self.parents = parents
+        self.exclude = frozenset(exclude)
+        self.filesystems = tuple(filesystems)
+        self.in_use = in_use
+        self.skipped_mounts = set()
+        self.skipped_trees = set()
+        self.walked_again = {}
+
+    def is_payload(self, rel):
+        """True when the files table names `rel` or a path inside it."""
+        return rel in self.owned or rel in self.parents
+
+
+def walk_bound(root, owned_paths, exclude=(), prune=None):
+    """The bound of the hook recorder's walk, from the files table.
 
     Args:
-        root: install root to walk (str or Path).
-        prune: root-relative POSIX directory paths not to descend into.
-            Defaults to SNAPSHOT_PRUNE_DEFAULT.
+        root: install root (str or Path).
+        owned_paths: every path an installed package owns, root-relative
+            with no leading or trailing slash (PackageDB.all_owned_paths).
+        exclude: directories the walk must never enter, as paths on this
+            machine; one that lies under the root is excluded there (the
+            install's own staging directory).
+        prune: as for fs_snapshot.
 
-    Returns:
-        dict mapping the root-relative POSIX path (no leading slash) to
-        (kind, st_size, st_ctime_ns). Directories carry (KIND_DIR, 0, 0):
-        their presence is the only thing tracked, because a directory's
-        own stat changes whenever any child does and that is already
-        observed on the child.
+    Returns a WalkBound. The filesystems it allows are the root's own and
+    each one that holds the parent directory of an owned path (lstat, so a
+    path's last component is never followed), paths under a pruned directory
+    left out. The top-level trees it allows are SYSTEM_TREES and every one
+    an owned path lies in. Computed once per install and used for both of its
+    walks, so the two snapshots are taken over the same ground.
     """
     root = os.path.abspath(str(root))
     prune_set = frozenset(
         p.strip("/") for p in
         (SNAPSHOT_PRUNE_DEFAULT if prune is None else prune)
     )
+    root_dev = os.lstat(root).st_dev
+    top_level, parents = set(SYSTEM_TREES), set()
+    for raw in owned_paths:
+        rel = str(raw).strip("/")
+        if not rel:
+            continue
+        top_level.add(rel.split("/", 1)[0])
+        if "/" in rel:
+            parents.add(rel.rsplit("/", 1)[0])
+    devices = {root_dev: ""}
+    for parent in sorted(parents):
+        if _pruned(parent, prune_set):
+            continue
+        try:
+            dev = os.lstat(os.path.join(root, parent)).st_dev
+        except OSError:
+            continue
+        devices.setdefault(dev, parent)
+    filesystems = {root_dev: ""}
+    for dev, first in devices.items():
+        if dev == root_dev:
+            continue
+        # The mount point: the highest directory above `first` that is
+        # still on this filesystem.
+        mount = first
+        while "/" in mount:
+            up = mount.rsplit("/", 1)[0]
+            try:
+                if os.lstat(os.path.join(root, up)).st_dev != dev:
+                    break
+            except OSError:
+                break
+            mount = up
+        filesystems[dev] = mount
+    in_use = 0
+    for mount in filesystems.values():
+        try:
+            st = os.statvfs(os.path.join(root, mount) if mount else root)
+        except OSError:
+            in_use = None
+            break
+        if not st.f_files:
+            # A filesystem that keeps no inode count (btrfs, vfat).
+            in_use = None
+            break
+        in_use += st.f_files - st.f_ffree
+    excluded = set()
+    real_root = os.path.realpath(root)
+    for path in exclude:
+        full = os.path.realpath(str(path))
+        if full != real_root and full.startswith(real_root.rstrip("/") + "/"):
+            excluded.add(
+                os.path.relpath(full, real_root).replace(os.sep, "/"))
+    return WalkBound(devices, top_level, owned=owned_paths, parents=parents,
+                     exclude=excluded,
+                     filesystems=sorted(filesystems.values()), in_use=in_use)
+
+
+def fs_snapshot(root, prune=None, bound=None):
+    """Snapshot the tree under `root` as rel_path -> (kind, size, ctime_ns).
+
+    Args:
+        root: install root to walk (str or Path).
+        prune: root-relative POSIX directory paths not to descend into.
+            Defaults to SNAPSHOT_PRUNE_DEFAULT.
+        bound: a WalkBound (walk_bound). With one, the walk enters no
+            directory on a filesystem outside bound.devices, no top-level
+            directory outside bound.top_level and nothing in bound.exclude,
+            and no directory twice (a bind mount of a tree already walked);
+            what it leaves out is recorded on the bound. Without one, it
+            walks every directory under the root that is not pruned.
+
+    Returns:
+        dict mapping the root-relative POSIX path (no leading slash) to
+        (kind, st_size, st_ctime_ns). Directories carry (KIND_DIR, 0, 0):
+        their presence is the only thing tracked, because a directory's
+        own stat changes whenever any child does and that is already
+        observed on the child. A symbolic link to a directory is recorded
+        as a link and never followed.
+    """
+    root = os.path.abspath(str(root))
+    prune_set = frozenset(
+        p.strip("/") for p in
+        (SNAPSHOT_PRUNE_DEFAULT if prune is None else prune)
+    )
+    if bound is not None:
+        prune_set = prune_set | bound.exclude
     snapshot = {}
     if not os.path.isdir(root):
         return snapshot
-    for dirpath, dirnames, filenames in os.walk(root, topdown=True,
-                                                followlinks=False):
-        rel_dir = os.path.relpath(dirpath, root)
-        rel_dir = "" if rel_dir == "." else rel_dir.replace(os.sep, "/")
-        # Never descend into a pruned directory. Rewriting dirnames in
-        # place is the documented os.walk prune idiom (topdown only).
-        kept = []
-        for dn in dirnames:
-            rel = f"{rel_dir}/{dn}" if rel_dir else dn
-            if rel in prune_set:
-                continue
-            kept.append(dn)
-            if os.path.islink(os.path.join(dirpath, dn)):
-                # A symlinked directory is a payload entry in its own
-                # right (the usr-merge compatibility links are exactly
-                # this), and os.walk will not descend it with
-                # followlinks=False, so record it here.
+    try:
+        top = os.lstat(root)
+    except OSError:
+        return snapshot
+    # Directories already walked, by (device, inode) -> the path that walked
+    # them: a directory cannot be hard-linked, so meeting one again means a
+    # second path to it (a bind mount).
+    seen = {(top.st_dev, top.st_ino): ""}
+    # The package's own directories are walked first and any other after
+    # them, so a bind mount reached by another path meets a tree already
+    # walked and the path recorded is the one the files table names.
+    first, later = [""], []
+    while first or later:
+        rel_dir = first.pop() if first else later.pop()
+        dirpath = os.path.join(root, rel_dir) if rel_dir else root
+        try:
+            entries = os.scandir(dirpath)
+        except OSError:
+            continue
+        with entries:
+            for entry in entries:
+                rel = f"{rel_dir}/{entry.name}" if rel_dir else entry.name
                 try:
-                    st = os.lstat(os.path.join(dirpath, dn))
+                    st = entry.stat(follow_symlinks=False)
                 except OSError:
+                    # An entry that vanished between the listing and the
+                    # stat is not observable either way; it cannot be
+                    # claimed.
                     continue
-                snapshot[rel] = (KIND_LINK, st.st_size, st.st_ctime_ns)
-            else:
-                snapshot[rel] = (KIND_DIR, 0, 0)
-        dirnames[:] = kept
-        for fn in filenames:
-            rel = f"{rel_dir}/{fn}" if rel_dir else fn
-            path = os.path.join(dirpath, fn)
-            try:
-                st = os.lstat(path)
-            except OSError:
-                # A file that vanished between the walk and the stat is
-                # not observable either way; it cannot be claimed.
-                continue
-            kind = KIND_LINK if os.path.islink(path) else KIND_FILE
-            snapshot[rel] = (kind, st.st_size, st.st_ctime_ns)
+                if stat.S_ISDIR(st.st_mode):
+                    if rel in prune_set:
+                        continue
+                    if bound is not None:
+                        if not rel_dir and entry.name not in bound.top_level:
+                            bound.skipped_trees.add(rel)
+                            continue
+                        if st.st_dev not in bound.devices:
+                            bound.skipped_mounts.add(rel)
+                            continue
+                        key = (st.st_dev, st.st_ino)
+                        if key in seen:
+                            bound.walked_again[rel] = seen[key]
+                            continue
+                        seen[key] = rel
+                    snapshot[rel] = (KIND_DIR, 0, 0)
+                    if bound is None or bound.is_payload(rel):
+                        first.append(rel)
+                    else:
+                        later.append(rel)
+                    continue
+                if stat.S_ISLNK(st.st_mode):
+                    # A symlinked directory is a payload entry in its own
+                    # right (the usr-merge compatibility links are exactly
+                    # this); it is recorded and never followed. One at a
+                    # pruned path is left out, as the directory it names.
+                    if rel in prune_set and entry.is_dir():
+                        continue
+                    snapshot[rel] = (KIND_LINK, st.st_size, st.st_ctime_ns)
+                    continue
+                snapshot[rel] = (KIND_FILE, st.st_size, st.st_ctime_ns)
     return snapshot
+
+
+def format_bound_lines(bound):
+    """The record's lines naming what the walk left out, each path once."""
+    def _paths(rels):
+        return ", ".join("/" + r for r in sorted(rels))
+    lines = []
+    if bound.skipped_mounts:
+        lines.append(
+            f"  hook[record] not walked: {_paths(bound.skipped_mounts)} — "
+            f"another filesystem that holds no installed package's files")
+    if bound.skipped_trees:
+        lines.append(
+            f"  hook[record] not walked: {_paths(bound.skipped_trees)} — "
+            f"no installed package's files lie there")
+    for rel in sorted(bound.walked_again):
+        lines.append(
+            f"  hook[record] not walked twice: /{rel} — the same directory "
+            f"as /{bound.walked_again[rel]}, already walked")
+    return lines
 
 
 def diff_snapshots(before, after):

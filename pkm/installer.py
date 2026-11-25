@@ -67,6 +67,8 @@ from .hooks import (
 )
 from .hookrecord import (
     fs_snapshot,
+    walk_bound,
+    format_bound_lines,
     diff_snapshots,
     claimable,
     format_record_summary,
@@ -2743,15 +2745,23 @@ class PackageInstaller:
             # unowned file — `pkm provides` denies it, `pkm remove` strands
             # it, and the squashfs ownership gate refuses the image or ships
             # it unaccounted. Bracket the hook with a filesystem snapshot so
-            # what it wrote is measured rather than predicted. The whole-tree
-            # walk is affordable because this branch is only taken when the
-            # archive actually SHIPS the hook; every other package skips it
-            # entirely and pays nothing.
+            # what it wrote is measured rather than predicted. Only an archive
+            # that SHIPS the hook takes the two walks, and they are bounded
+            # (pkm.hookrecord.walk_bound): computed once here from the files
+            # table, which already holds this package's own rows, they stay on
+            # the filesystems that hold installed packages' files and out of
+            # this install's own staging directory, and both walks cover the
+            # same ground.
             hook_present = archive_lifecycle_hook_path(
                 staging, "post_install",
             ) is not None
+            walk = (
+                walk_bound(self.root, self.db.all_owned_paths(),
+                           exclude=(staging,))
+                if hook_present else None
+            )
             snap_before = (
-                fs_snapshot(self.root) if hook_present else None
+                self._hook_walk(walk) if hook_present else None
             )
             # What each of the package's own payload paths IS at the same
             # moment (a file's sha256, a link's target): the snapshot's ctime
@@ -2769,8 +2779,11 @@ class PackageInstaller:
             if hook_present:
                 (generated_paths, own_modified,
                  record_messages) = self._record_hook_outputs(
-                    name, snap_before, own_before,
+                    name, snap_before, own_before, walk=walk,
                 )
+                # What the bound left out, each path named once for both
+                # walks, whether or not the hook wrote anything.
+                record_messages = record_messages + format_bound_lines(walk)
             # The module tables depmod writes are hook-managed BY RULE for a
             # package whose payload ships them, with a hook of its own or
             # without one (pkm.hookrecord, DEPMOD_TABLES): the next module any
@@ -4178,7 +4191,12 @@ class PackageInstaller:
         return own_payload_states(
             self.root, [entry["path"] for entry in self.db.get_files(name)])
 
-    def _record_hook_outputs(self, name, snap_before, own_before):
+    def _hook_walk(self, walk):
+        """One walk of the hook recorder (pkm.hookrecord.fs_snapshot) over
+        this install's root, inside `walk` (a pkm.hookrecord.WalkBound)."""
+        return fs_snapshot(self.root, bound=walk)
+
+    def _record_hook_outputs(self, name, snap_before, own_before, walk=None):
         """Register what a package's archive lifecycle hook just wrote (D-9).
 
         Args:
@@ -4187,6 +4205,8 @@ class PackageInstaller:
                 before the hook ran.
             own_before: the pkm.hookrecord.own_payload_states of the
                 package's own rows taken at the same moment.
+            walk: the pkm.hookrecord.WalkBound snap_before was taken in; the
+                walk after the hook is taken in the same one.
 
         Returns (generated_paths, own_modified, messages): the paths
         registered to the package as hook-generated, in pkm's storage form
@@ -4209,7 +4229,7 @@ class PackageInstaller:
         surface it until a successful reinstall clears it, which is the same
         mechanism a failed critical hook already uses (PKM-A25).
         """
-        snap_after = fs_snapshot(self.root)
+        snap_after = self._hook_walk(walk)
         created_files, created_dirs, modified = diff_snapshots(
             snap_before, snap_after,
         )
