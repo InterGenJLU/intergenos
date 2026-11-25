@@ -30,10 +30,13 @@ row says whether the table moves into verb_forms.py, stays where it is because
 it is no table of a verb's forms, or is undecided, and why. The -ing rule also
 finds word sets that are no table of forms; they stay listed with that reason.
 
-Two more stand by name, because no criterion finds their shape: verbs written
-inside the text of a pattern, and a rule that derives forms. The instrument
-does not find forms that stand in separate rows of a table, one string a row;
-its control says so.
+Three more stand by name, because no criterion finds their shape: verbs
+written inside the text of a pattern in a function, the -ing forms written
+inside the text of a pattern assigned at module level, and a rule that derives
+forms. Each stands once under its name, a function or a module-level
+assignment, and no criterion finds a table bound to that name or standing in
+a function of that name. The instrument does not find forms that stand in
+separate rows of a table, one string a row; its control says so.
 """
 
 from __future__ import annotations
@@ -141,13 +144,20 @@ OUTSIDE_THE_LEAF = {
         "does, no mapping of a form to its verb"),
 }
 
-# (file, the function): (what becomes of it, why no criterion finds it)
+# (file, the function or the module-level name): (what becomes of it, why no
+# criterion finds it)
 BY_NAME = {
     ("router.py", "_action_place"): (
         "moves",
         "the verbs of a table-built action, written inside the text of a "
         "pattern for each tool: it comes to read verb_forms.py with the change "
         "that makes the code-owned answers read it"),
+    ("router.py", "_PKG_ACTION_GERUND_RE"): (
+        "moves",
+        "the -ing forms a how-to names a package act by, written inside the "
+        "text of a pattern assigned at module level: it comes to read "
+        "verb_forms.py with the table of those forms, in the change that "
+        "makes the code-owned answers read it"),
     ("safety.py", "_act_forms"): (
         "moves",
         "a rule that derives the forms of a command word and writes no table: "
@@ -277,9 +287,18 @@ def _held_against(found, listed):
 
 
 def _defs(text, name):
-    return [node for node in ast.walk(ast.parse(text))
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and node.name == name]
+    """Where a module defines the name: each function of that name, and each
+    assignment of it at module level."""
+    module = ast.parse(text)
+    functions = [node for node in ast.walk(module)
+                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                 and node.name == name]
+    assigned = [
+        node for node in module.body
+        if isinstance(node, (ast.Assign, ast.AnnAssign))
+        and name in [getattr(target, "id", None) for target in (
+            node.targets if isinstance(node, ast.Assign) else [node.target])]]
+    return functions + assigned
 
 
 @pytest.fixture(scope="module")
@@ -453,4 +472,5 @@ def test_each_row_says_what_becomes_of_its_table():
 def test_the_rows_by_name_stand_and_no_criterion_finds_them(sources, found):
     for (path, name), _row in BY_NAME.items():
         assert len(_defs(sources[path], name)) == 1, (path, name)
-        assert [key for key in found if key[0] == path and key[2] == name] == []
+        assert [key for key in found
+                if key[0] == path and name in key[1:]] == [], (path, name)

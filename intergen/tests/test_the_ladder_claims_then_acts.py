@@ -6405,7 +6405,8 @@ def test_the_llm_tools_acts_hand_on_the_text_as_the_turn_holds_it(h, monkeypatch
     (_word, _since, turn, _score, _query_type), = seen
     given = [text for _at, text, _to in grounds] if decide_only else [text for _at, text in handed]
     assert given == [turn.user_input], (grounds, handed)
-    assert questions == ([] if decide_only else [turn.original_input]), questions
+    assert questions == ([] if decide_only else [router._turn_typed_text]), questions
+    assert router._turn_typed_text not in (turn.user_input, turn.lower_input), "the typed text is not told apart"
     assert turn.user_input not in (turn.lower_input, turn.original_input), "the wording does not tell the three apart"
     assert (len(grounds), len(handed)) == ((1, 0) if decide_only else (0, 1)), (grounds, handed)
 
