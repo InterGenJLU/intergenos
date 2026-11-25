@@ -5524,14 +5524,16 @@ def _dispatch_loaded() -> "tuple[types.MappingProxyType | None, str | None]":
 
 
 class _DispatchTurn:
-    """What the dispatch knows of one turn: the table's rows and, once the
-    class has been asked, the row of the class that is dispatched on this
-    turn (None: no class is) with the margin it was named at."""
+    """What the dispatch knows of one turn: the table's rows, the turn's
+    text as it was typed and, once the class has been asked, the row of the
+    class that is dispatched on this turn (None: no class is) with the
+    margin it was named at."""
 
-    __slots__ = ("rows", "asked", "row", "margin")
+    __slots__ = ("rows", "text", "asked", "row", "margin")
 
-    def __init__(self, rows) -> None:  # noqa: ANN001
+    def __init__(self, rows, text: str) -> None:  # noqa: ANN001
         self.rows = rows
+        self.text = text
         self.asked = False
         self.row = None
         self.margin = 0
@@ -6766,7 +6768,7 @@ class ConversationRouter(RouterInterface):
         turn = _LadderTurn(user_input, decide_only=decide_only,
                            review_callback=review_callback)
         steps = LADDER_STEPS
-        dispatch = self._dispatch_for_the_turn()
+        dispatch = self._dispatch_for_the_turn(user_input)
         at = 0
         while at < len(steps):
             said = getattr(self, steps[at])(turn)
@@ -6902,11 +6904,13 @@ class ConversationRouter(RouterInterface):
         nothing is replayed. One function, with one call site in the walk."""
         return at + 1
 
-    def _dispatch_for_the_turn(self) -> "_DispatchTurn | None":
+    def _dispatch_for_the_turn(self, typed: str) -> "_DispatchTurn | None":
         """The dispatch's state for one turn, or None where no class is
         dispatched: every row of the table carries its mark, or the table
         failed its check. A failed table is marked on the turn's decision
-        path here, on every turn, and the walk asks no class."""
+        path here, on every turn, and the walk asks no class. ``typed`` is
+        the turn's text as the walk was handed it, before its opening
+        rewrites the text the entries read."""
         rows, fault = _dispatch_loaded()
         if rows is None:
             glass.path_entry("screens", screen="dispatch_table",
@@ -6914,7 +6918,7 @@ class ConversationRouter(RouterInterface):
             return None
         if not any(row.mark is None for row in rows.values()):
             return None
-        return _DispatchTurn(rows)
+        return _DispatchTurn(rows, typed)
 
     def _passes_over(self, turn: "_LadderTurn", claim: "Claim",
                      dispatch: "_DispatchTurn") -> bool:
@@ -6957,9 +6961,13 @@ class ConversationRouter(RouterInterface):
         """The row of the class that is dispatched on this turn and the
         margin it is named at; (None, 0) where no class is.
 
-        The classifier is asked with the turn's text as the entries read it
-        here and with the destructive decline's claim, asked of that entry's
-        own claim function, which reads the text and writes nothing: a turn
+        The classifier is asked with the turn's text AS IT WAS TYPED, the
+        text its table is measured on: the walk's opening rewrites the text
+        its entries read (a command frame and a polite opening are taken
+        off: go ahead and, could you), and a word it takes off may be a
+        feature of the table. Beside it stands
+        the destructive decline's claim, asked of that entry's own claim
+        function, which reads the turn and writes nothing: a turn
         the decline claims is class 9 ahead of the count, at margin 0, and no
         class of its text is dispatched. A class is dispatched where its row
         carries no mark and its margin is at least the table's least margin.
@@ -6971,7 +6979,7 @@ class ConversationRouter(RouterInterface):
             claims = [] if decline.outcome == "none" else [(
                 decline.stage, decline.outcome, decline.answerer,
                 decline.intent, decline.tool)]
-            said = route_classifier.classify(claims, turn.user_input)
+            said = route_classifier.classify(claims, dispatch.text)
             if said.names is route_classifier.ABSTAIN:
                 return None, 0
             row = dispatch.rows[said.names]

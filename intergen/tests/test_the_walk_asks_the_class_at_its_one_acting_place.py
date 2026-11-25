@@ -48,6 +48,9 @@ BELOW = "how much disk space do i have left"                 # class 3, margin 1
 MARKED = "remove htop and roll back the last update"         # class 7, margin 3
 DECLINED = "format my disk and show what takes the most disk space"
 PLAIN = "what time is it"                                    # no class
+# As typed class 1 at margin 1; as the entries read it, its opening taken
+# off by the walk, no feature fires.
+FRAMED = "go ahead and install neovim and nodejs"
 AHEAD = {row.entry for row in rc.AHEAD_OF_THE_COUNT}
 NOT_ASKED = "the dispatch could not ask the class of a turn and no class is dispatched on it: "
 NOT_LOADED = "the dispatch's table failed its check and no class is dispatched: "
@@ -132,7 +135,7 @@ def test_as_the_table_stands_no_class_is_dispatched_and_the_walk_asks_none(
     assert router.LADDER_ROUTES == ()
     rows, fault = router._dispatch_loaded()
     assert fault is None and sorted(rows) == list(range(1, 11))
-    assert walked.router._dispatch_for_the_turn() is None
+    assert walked.router._dispatch_for_the_turn(DISK) is None
 
     def never(*_args, **_kwargs):  # noqa: ANN002, ANN003
         raise AssertionError("the classifier was asked")
@@ -196,7 +199,7 @@ def test_an_entry_ahead_of_the_count_is_never_passed_over_and_asks_no_class(
         walked, monkeypatch, ahead):
     _switched_on(monkeypatch, *range(1, 11),
                  stages=rd.Pair(frozenset(), frozenset()))
-    dispatch = walked.router._dispatch_for_the_turn()
+    dispatch = walked.router._dispatch_for_the_turn(DISK)
     claim = router.Claim(ahead.entry, "firm", answerer=ahead.answerer or "code",
                          act=("bare_reply",))
     assert walked.router._passes_over(_turn(DISK), claim, dispatch) is False
@@ -205,7 +208,7 @@ def test_an_entry_ahead_of_the_count_is_never_passed_over_and_asks_no_class(
 
 def test_the_follow_ups_other_claims_stand_in_the_count(walked, monkeypatch):
     _switched_on(monkeypatch, 3, stages=rd.Pair(frozenset(), frozenset()))
-    dispatch = walked.router._dispatch_for_the_turn()
+    dispatch = walked.router._dispatch_for_the_turn(DISK)
     claim = router.Claim("follow_up_action", "conditional", answerer="re-entry",
                          gates=router.LADDER_GATES, act=("follow_up_re_entry",))
     assert walked.router._passes_over(_turn(DISK), claim, dispatch) is True
@@ -226,7 +229,7 @@ def test_an_entry_the_row_does_not_allow_is_passed_over_with_the_reason_on_the_p
 
     monkeypatch.setattr(rc, "classify", classify)
     walker, turn = walked.router, _turn(DISK)
-    dispatch = walker._dispatch_for_the_turn()
+    dispatch = walker._dispatch_for_the_turn(DISK)
     passed = {}
     with glass.route_path():
         for stage in ("direct_answer", "keyword", "identity", "keyword"):
@@ -241,6 +244,26 @@ def test_an_entry_the_row_does_not_allow_is_passed_over_with_the_reason_on_the_p
         ("direct_answer", "skipped", reason), ("identity", "skipped", reason)]
 
 
+def test_the_class_is_asked_on_the_turns_text_as_it_was_typed(walked, monkeypatch):
+    # The walk's opening rewrites the text its entries read; the classifier's
+    # table is measured on the text as typed.
+    as_read = walked.router._semantic._normalize_input(
+        router.strip_command_frame(FRAMED))
+    assert as_read == "install neovim and nodejs"
+    assert rc.classify([], FRAMED)[:2] == (1, 1)
+    assert rc.classify([], as_read).names is None
+    _switched_on(monkeypatch, 3)
+    asked, real = [], rc.classify
+
+    def classify(claims, text=None):  # noqa: ANN001
+        asked.append(text)
+        return real(claims, text)
+
+    monkeypatch.setattr(rc, "classify", classify)
+    assert _answered(walked.router, FRAMED)[0]
+    assert asked and set(asked) == {FRAMED}
+
+
 def test_an_entry_the_path_does_not_record_is_passed_over_with_a_screen_entry(
         walked, monkeypatch, path):
     _switched_on(monkeypatch, 3)
@@ -248,7 +271,7 @@ def test_an_entry_the_path_does_not_record_is_passed_over_with_a_screen_entry(
     claim = router.Claim(None, "firm", answerer="code", act=("bare_reply",))
     with glass.route_path():
         assert walker._passes_over(_turn(DISK), claim,
-                                   walker._dispatch_for_the_turn()) is True
+                                   walker._dispatch_for_the_turn(DISK)) is True
     assert path == [("screens", {
         "screen": "dispatch", "verdict": "passed_over",
         "reason": "class 3 is dispatched at margin 7 and its row does not allow this entry"})]
@@ -269,7 +292,7 @@ def test_a_class_is_dispatched_without_its_mark_and_at_the_least_margin(
     walker = walked.router
     assert (walker._claim_destructive_decline(_turn(text)).outcome
             == ("firm" if text == DECLINED else "none"))
-    row, margin = walker._class_of_the_turn(_turn(text), walker._dispatch_for_the_turn())
+    row, margin = walker._class_of_the_turn(_turn(text), walker._dispatch_for_the_turn(text))
     assert (row.number if row is not None else None, margin) == dispatched
     assert rd.LEAST_MARGIN == 2
 
@@ -306,7 +329,7 @@ def test_a_failure_reads_as_no_class_in_the_log_and_on_the_path(
     del path[:]
     with caplog.at_level(logging.ERROR, logger="intergen.router"), glass.route_path():
         assert walker._class_of_the_turn(
-            _turn(DISK), walker._dispatch_for_the_turn()) == (None, 0)
+            _turn(DISK), walker._dispatch_for_the_turn(DISK)) == (None, 0)
     assert _errors(caplog) == [NOT_ASKED + fault]
     assert path == [("screens", {"screen": "dispatch", "verdict": "failed",
                                  "fault": fault})]
