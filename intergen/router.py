@@ -5484,13 +5484,27 @@ LADDER_ACTS = (
 LADDER_GATES = ("turn_forbids_tools", "destructive_barrier", "registry")
 
 # THE ROUTES OF A CLASS the walk holds, by the names a row of the dispatch's
-# table gives them (route_dispatch.Row.route). The table is closed, and it is
-# empty: no class has a route of its own yet, so a row that names one fails
-# the table's check.
-LADDER_ROUTES: "tuple[str, ...]" = ()
+# table gives them (route_dispatch.Row.route). The table is closed: a row that
+# names a route outside it fails the table's check. disk_usage_probe is the
+# bounded disk-usage probe's own answer (_class_route_disk_usage_probe).
+LADDER_ROUTES: "tuple[str, ...]" = ("disk_usage_probe",)
+
+# THE DIRECT READINGS the walk holds, by the names a row of the dispatch's
+# table gives them (route_dispatch.Row.never_given): the fixed local probes
+# of the direct answer. A row that names a reading outside them fails the
+# table's check.
+LADDER_READINGS: "tuple[str, ...]" = tuple(
+    probe[0] for probe in _DA_LOCAL_PROBES)
+
+# THE ACT OF THE DISPATCH, run at the walk's one acting place beside the
+# entries' acts (LADDER_ACTS) and named by no entry: what answers a
+# dispatched class at the walk's floor (_class_floor_claim), run by the
+# method _dispatch_act_<kind>.
+DISPATCH_ACTS = ("class_floor",)
 
 # What a person is asked where a dispatched class has no answer its row
-# allows and no route of its own: one question from code, and no tool.
+# allows and its own route, where it has one, gives none: one question from
+# code, and no tool.
 _CLASS_QUESTION = ("I don't have a sure answer to that as you asked it. "
                    "Can you say it another way?")
 
@@ -5501,13 +5515,15 @@ def _dispatch_loaded() -> "tuple[types.MappingProxyType | None, str | None]":
     rows by class and no fault, or no rows and the fault.
 
     The table's check (route_dispatch.faults) runs here: against the routing
-    contract, the ladder's stages and the routes the walk holds. A table that
+    contract, the ladder's stages, and the routes and the direct readings
+    the walk holds. A table that
     fails it, or a check that raises, dispatches no class: every turn is the
     walk's as it stands, with the fault on its decision path
     (_dispatch_for_the_turn). THE FAILURE IS LOUD: ONE line at error level
     in the service's log, naming the row and the reason."""
     try:
-        found = route_dispatch.faults(LADDER_STAGES, LADDER_ROUTES)
+        found = route_dispatch.faults(LADDER_STAGES, LADDER_ROUTES,
+                                      readings=LADDER_READINGS)
         rows = {row.number: row for row in route_dispatch.TABLE}
     except Exception as error:  # noqa: BLE001 - any failure is the closed side
         found, rows = ((None, "its check raised "
@@ -5691,11 +5707,13 @@ _SAFETY_TRIGGERS = (
 class _LadderTurn:
     """One turn as the ladder's steps share it: what was asked, and the
     readings the steps take on the way. A step reads what an earlier step set;
-    an attribute read before the step that sets it has run is an error."""
+    an attribute read before the step that sets it has run is an error.
+    ``dispatch`` is the dispatch's state for the turn (_DispatchTurn), which
+    the walk sets where a class may be dispatched; None where none is."""
 
     __slots__ = (
         "user_input", "decide_only", "review_callback", "carried_subject",
-        "decomposition", "explain_prior", "forget_in_compound",
+        "decomposition", "dispatch", "explain_prior", "forget_in_compound",
         "has_safety_trigger", "instructional_compound", "lower_input",
         "lower_input_raw", "original_input", "route_compound_whole", "span",
         "system_noun_teach", "t0", "web_clauses",
@@ -5706,6 +5724,7 @@ class _LadderTurn:
         self.user_input = user_input
         self.decide_only = decide_only
         self.review_callback = review_callback
+        self.dispatch = None
 
 
 def _linkage_detail(result: "RouteResult | None") -> "dict | None":
@@ -6741,7 +6760,8 @@ class ConversationRouter(RouterInterface):
         a claiming entry's act at ONE place (_act). Where a class is
         dispatched (route_dispatch), an entry that the row of the turn's
         class does not allow is passed over at that place and its act does
-        not run (_passes_over). An act that answers nothing, and an entry
+        not run (_passes_over); at the floor the class's own answer is run
+        there in its stead (_class_floor_claim). An act that answers nothing, and an entry
         passed over, let the ladder resume at the next entry (_resume_after, THE
         RESUME ROW). An entry not yet separated returns its answer, or None.
         The first answer wins, and the last step answers every turn that
@@ -6768,7 +6788,7 @@ class ConversationRouter(RouterInterface):
         turn = _LadderTurn(user_input, decide_only=decide_only,
                            review_callback=review_callback)
         steps = LADDER_STEPS
-        dispatch = self._dispatch_for_the_turn(user_input)
+        dispatch = turn.dispatch = self._dispatch_for_the_turn(user_input)
         at = 0
         while at < len(steps):
             said = getattr(self, steps[at])(turn)
@@ -6783,14 +6803,14 @@ class ConversationRouter(RouterInterface):
                 self._commit_declining(turn, said)
                 at += 1
                 continue
+            acting = said
             if dispatch is not None and self._passes_over(turn, said, dispatch):
                 # The row of the turn's class does not allow the entry: its
                 # act does not run. At the floor the class's own answer
-                # stands in for it.
-                result = (self._dispatch_floor(turn, dispatch)
+                # stands in for it, and is run at the same place.
+                acting = (self._class_floor_claim(dispatch)
                           if at == len(steps) - 1 else None)
-            else:
-                result = self._act(turn, said)
+            result = None if acting is None else self._act(turn, acting)
             if result is not None:
                 return result
             at = self._resume_after(at, turn, said)
@@ -6873,13 +6893,16 @@ class ConversationRouter(RouterInterface):
         """THE ONE PLACE THE LADDER ACTS: run the act a claim names.
 
         The claim's act is (kind, *inputs) and the method _act_<kind> runs it,
-        for a kind of LADDER_ACTS; any other kind is refused. Whatever a
+        for a kind of LADDER_ACTS; the dispatch's own act (DISPATCH_ACTS),
+        which no entry names, is run by _dispatch_act_<kind>; any other
+        kind is refused. Whatever a
         separated entry does to the machine, the model, a store, an offer slot
-        or the turn's record is done under this call. A firm claim's act
+        or the turn's record is done under this call, and so is what the
+        dispatch does at the floor. A firm claim's act
         answers on every path: one that answers nothing is an error raised
         here, never a turn that walks on to the entries below it."""
         kind = claim.act[0] if claim.act else None
-        if kind not in LADDER_ACTS:
+        if kind not in LADDER_ACTS and kind not in DISPATCH_ACTS:
             raise ValueError(
                 f"the ladder's entry {claim.stage!r} names an act outside the "
                 f"table: {kind!r}")
@@ -6891,7 +6914,8 @@ class ConversationRouter(RouterInterface):
                 + ("re-enters the ladder and " if re_enters else "names a tool and ")
                 + (f"a gate outside the table: {outside[0]!r}" if outside
                    else "no gate its act passes"))
-        result = getattr(self, f"_act_{kind}")(turn, claim)
+        result = getattr(self, ("_act_" if kind in LADDER_ACTS
+                                else "_dispatch_act_") + kind)(turn, claim)
         if result is None and claim.outcome != "conditional":
             raise RuntimeError(
                 f"the ladder's entry {claim.stage!r} claimed the turn firmly "
@@ -6994,20 +7018,58 @@ class ConversationRouter(RouterInterface):
             return None, 0
         return row, said.margin
 
-    def _dispatch_floor(self, turn: "_LadderTurn", dispatch: "_DispatchTurn"
-                        ) -> "RouteResult":
-        """What answers a dispatched class at the walk's floor, where every
-        entry its row allows was passed or answered nothing and the floor
-        itself is not allowed: the class's own route, and no row names one
-        yet (LADDER_ROUTES is empty), so ONE question from code, with no tool
-        and no model."""
+    def _class_floor_claim(self, dispatch: "_DispatchTurn") -> "Claim":
+        """WHAT STANDS IN AT THE WALK'S FLOOR for a dispatched class whose
+        row does not allow the floor: the class's own route where its row
+        names one, else one question from code. The claim is the dispatch's
+        and no entry's: its act is of DISPATCH_ACTS, and the walk runs it at
+        its one acting place as it runs an entry's. It reads the dispatch's
+        state and writes nothing."""
+        row = dispatch.row
+        return Claim(None, "firm",
+                     answerer="question" if row.route is None else "probe",
+                     act=("class_floor", row.number, row.route, dispatch.text))
+
+    def _dispatch_act_class_floor(self, turn: "_LadderTurn", claim: "Claim"
+                                  ) -> "RouteResult":
+        """The dispatch's act at the walk's floor, where every entry the row
+        of the turn's class allows was passed or answered nothing and the
+        floor itself is not allowed: the class's own route answers
+        (LADDER_ROUTES). Where the row names none, or the route gives no
+        answer, ONE question from code, with no tool and no model. What
+        answered is on the decision path."""
+        _kind, number, route, typed = claim.act
+        result = (getattr(self, f"_class_route_{route}")(turn, typed)
+                  if route in LADDER_ROUTES else None)
+        if result is not None:
+            glass.path_entry("screens", screen="dispatch", verdict="own_route",
+                             route=route,
+                             reason=f"class {number} has no answer its row "
+                                    "allows above the floor")
+            return result
         glass.path_entry("screens", screen="dispatch", verdict="question",
-                         reason=f"class {dispatch.row.number} has no answer "
-                                "its row allows and no route of its own")
+                         reason=f"class {number} has no answer its row allows "
+                                + ("and no route of its own" if route is None
+                                   else f"and its own route {route} gave none"))
         return RouteResult(
             text=_CLASS_QUESTION, source="class_question", handled=True,
             answer_linkage=AnswerLinkage(kind="code",
                                          renderer="class_question"))
+
+    def _class_route_disk_usage_probe(self, turn: "_LadderTurn", typed: str
+                                      ) -> "RouteResult | None":
+        """THE ROUTE OF THE DISK-SPACE CLASS: the bounded disk-usage probe's
+        own answer (_da_disk_usage), read from the turn's text as it was
+        typed and delivered as the direct answer delivers it: composed in
+        code from the probe's measurement, with no dispatch and no model.
+        None where the probe declines (the question names another place, or
+        the probe cannot read): the floor's question follows."""
+        answer = self._da_disk_usage(typed)
+        if answer is None:
+            return None
+        return self._direct_answer_result(
+            turn.user_input, answer, "disk_usage", "local", turn.t0,
+            linkage=AnswerLinkage(kind="code", renderer="disk_usage_probe"))
 
     def _ladder_opening(self, turn: "_LadderTurn") -> "RouteResult | None":
         """The turn's opening: its per-turn readings and resets. It answers nothing."""
@@ -7755,9 +7817,15 @@ class ConversationRouter(RouterInterface):
         the stage is noted declined with the probes the attempt ran and the
         verdict of each class that matched and declined, and nothing is
         answered: the ladder resumes at the next entry. The attempt's working
-        notes are taken and cleared here on both paths."""
+        notes are taken and cleared here on both paths. The attempt is
+        handed the readings that the row of the class dispatched on the
+        turn never gives as the answer to the class's own question
+        (route_dispatch.Row.never_given)."""
         _kind, since = claim.act
-        _da = self._try_direct_answer(turn.user_input, turn.original_input, turn.t0)
+        row = turn.dispatch.row if turn.dispatch is not None else None
+        _da = self._try_direct_answer(
+            turn.user_input, turn.original_input, turn.t0,
+            frozenset() if row is None else row.never_given)
         _da_runs, self._probe_runs = (self._probe_runs or []), None
         _da_verdicts, self._direct_verdicts = (self._direct_verdicts or []), None
         if _da is not None:
@@ -9931,7 +9999,8 @@ class ConversationRouter(RouterInterface):
                 "yet. Want me to look it up?")
 
     # ── DIRECT-ANSWER intent class (ge9b finding #3) ─────────────────────────
-    def _try_direct_answer(self, user_input: str, original_input: str, t0: float
+    def _try_direct_answer(self, user_input: str, original_input: str, t0: float,
+                           never_given: "frozenset[str]" = frozenset()
                            ) -> "RouteResult | None":
         """DIRECT-ANSWER class: an enumerated basic that just needs an ANSWER is
         answered in ONE turn from a code-owned probe, ranked AHEAD of the explain
@@ -9950,7 +10019,9 @@ class ConversationRouter(RouterInterface):
         result), so a probe that ran and failed answers in its own words and a
         decline names the probes it ran; every class that matched and declined
         keeps its verdict on ``_direct_verdicts`` (_direct_declined), so a
-        decline that ran nothing names the class."""
+        decline that ran nothing names the class. ``never_given`` names the
+        local readings that do not stand in for the probe of what takes the
+        space on this turn (_try_direct_local)."""
         self._probe_runs = []
         self._direct_verdicts = []
         text = user_input or ""
@@ -9962,7 +10033,7 @@ class ConversationRouter(RouterInterface):
         ordinal = self._try_direct_ordinal(user_input, t0)
         if ordinal is not None:
             return ordinal
-        local = self._try_direct_local(user_input, t0)
+        local = self._try_direct_local(user_input, t0, never_given=never_given)
         if local is not None:
             return local
         return self._try_direct_external(user_input, original_input, t0)
@@ -10020,7 +10091,9 @@ class ConversationRouter(RouterInterface):
             linkage=AnswerLinkage(kind="code", renderer="conversation_transcript"))
 
     def _try_direct_local(self, user_input: str, t0: float, *,
-                          deliver: bool = True) -> "RouteResult | None":
+                          deliver: bool = True,
+                          never_given: "frozenset[str]" = frozenset()
+                          ) -> "RouteResult | None":
         """D1 — LOCAL basics: a fixed, code-owned, read-only probe per enumerated
         intent (uptime / time / date / hostname / disk-free / battery). The probe
         command carries NO user text and runs through the safety-gated run_command
@@ -10039,7 +10112,14 @@ class ConversationRouter(RouterInterface):
 
         A probe answers only a sentence that asks about the state
         (_state_question): "My battery died yesterday" names the battery and
-        asks for no reading of it."""
+        asks for no reading of it.
+
+        A fixed probe named in ``never_given`` (the row of the class
+        dispatched on the turn, route_dispatch.Row.never_given) does not
+        stand in for the probe of what takes the space: where the turn asks
+        that and that probe gives no answer, the fixed probe declines. A
+        turn whose own words ask for the reading keeps it: "how much free
+        space is on the disk" is answered with the free space."""
         text = user_input or ""
         action_place = self._action_place("run_command", text)
         if (action_place is not None
@@ -10147,7 +10227,8 @@ class ConversationRouter(RouterInterface):
             prior = transcript[-1][0] if transcript else ""
             prior_ask = _disk_usage_question(prior)
             usage_text = f"{prior_ask} {text}" if prior_ask else ""
-        if usage_text and _DA_DISK_USAGE_RE.search(usage_text):
+        asks_usage = bool(usage_text and _DA_DISK_USAGE_RE.search(usage_text))
+        if asks_usage:
             answer = self._da_disk_usage(usage_text)
             if answer is not None:
                 return self._direct_answer_result(
@@ -10158,6 +10239,13 @@ class ConversationRouter(RouterInterface):
         for intent, detector, command, render in _DA_LOCAL_PROBES:
             if not detector.search(_state_question(text, detector)):
                 continue
+            if asks_usage and intent in never_given:
+                # The turn asks what takes the space and the probe above
+                # gave no answer: this reading does not stand in for it.
+                self._direct_declined({
+                    "class": "local", "intent": intent,
+                    "verdict": "declined_never_given_to_the_class"})
+                return None if deliver else _NO_READING
             if not self._readonly_available(command):
                 self._direct_declined({
                     "class": "local", "intent": intent,

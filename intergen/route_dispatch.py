@@ -17,9 +17,9 @@ module recomputes the same from the file by its own reader.
 
 THE MARK. A row that carries NOT DISPATCHING is stated and not used: the walk
 asks no class while every row carries it, and a turn of a marked class is
-answered as the walk answers it today. EVERY ROW CARRIES THE MARK HERE. A
-class is switched on by taking its mark off in the change that gives it its
-own route.
+answered as the walk answers it without the dispatch. ONE ROW CARRIES NO
+MARK HERE: the disk-space class (3). A class is switched on by taking its
+mark off in the change that gives it its own route.
 
 THE LEAST MARGIN. LEAST_MARGIN is the one constant of the dispatch: a class
 named at a smaller margin is not dispatched, and its turn is the walk's as it
@@ -33,16 +33,26 @@ the check holds it to the order of the stages it is handed, so a change of
 either is seen. Nothing reads the order from a position in a file.
 
 THE OWN ROUTE. Where the walk passes over every entry down to its floor, the
-class's own route answers: one of the routes the walk hands the check. No
-row names one yet.
+class's own route answers: one of the routes the walk hands the check. The
+disk-space class names disk_usage_probe, the bounded disk-usage probe's own
+answer; where a route gives no answer the walk asks its one question.
+
+THE READINGS NEVER GIVEN. A row may name direct readings that are never
+given as the answer to its class's own question: what the contract's
+columns cannot say. The contract allows the disk-space class the direct
+answer, and the free-space reading (disk_free) is no answer to what takes
+the space: where a turn of the class asks that and the disk-usage probe
+gives no answer, the free-space reading does not stand in for it. A turn
+whose own words ask for the free space keeps that reading. Each name is
+one of the readings the walk hands the check.
 
 THE CLOSED SIDE. faults() returns every row that fails, each with its
 reason, and the walk dispatches no class while it returns one: a contract
 that cannot be read, a class without its one row, a row that differs from the
 contract, a name both allowed and forbidden, a stage the ladder does not
 hold, a precedence that is not the allowed stages in the ladder's order or
-that gives no reason, a route the walk does not hold, a mark that is no mark,
-a least margin that is no count.
+that gives no reason, a route the walk does not hold, a reading the walk
+does not hold, a mark that is no mark, a least margin that is no count.
 """
 
 from __future__ import annotations
@@ -85,6 +95,7 @@ class Row(NamedTuple):
     precedence: tuple[Precedence, ...]
     route: str | None = None            # the class's own route, or None
     mark: str | None = NOT_DISPATCHING  # None: the class is dispatched
+    never_given: frozenset[str] = frozenset()  # no answer to its question
 
 
 def _pair(allowed: str, forbidden: str) -> Pair:
@@ -135,18 +146,22 @@ TABLE = (
                              "keyword", "semantic", "system_map",
                              "llm_tools")),
     Row(3,
-        sources=_pair("keyword semantic system_map llm_tools decomposed",
-                      "direct_answer current_data_offer explicit_web_search "
+        sources=_pair("keyword semantic system_map llm_tools direct_answer "
+                      "decomposed",
+                      "current_data_offer explicit_web_search "
                       "search_offer_run llm_freeform explain memory"),
-        stages=_pair("keyword semantic system_map llm_tools decomposed",
-                     "direct_answer current_data_offer explicit_web_search "
-                     "llm_freeform explain memory"),
+        stages=_pair("keyword semantic system_map llm_tools direct_answer "
+                     "decomposed",
+                     "current_data_offer explicit_web_search llm_freeform "
+                     "explain memory"),
         intents=_pair("system_info run_command",
                       "web_search manage_packages write_file take_screenshot"),
         tools=_pair("run_command",
                     "web_search manage_packages write_file take_screenshot"),
-        precedence=_in_order("decomposed", "keyword", "semantic", "system_map",
-                             "llm_tools")),
+        precedence=_in_order("direct_answer", "decomposed", "keyword",
+                             "semantic", "system_map", "llm_tools"),
+        route="disk_usage_probe", mark=None,
+        never_given=frozenset({"disk_free"})),
     Row(4,
         sources=_pair("keyword semantic system_map llm_tools decomposed "
                       "direct_answer",
@@ -292,12 +307,13 @@ def _contract_rows(path) -> dict[int, dict[str, Pair]]:  # noqa: ANN001
 
 
 def faults(stages, routes=(), table=None,  # noqa: ANN001
-           contract=None) -> tuple[tuple[int | None, str], ...]:
+           contract=None, readings=()) -> tuple[tuple[int | None, str], ...]:
     """Every fault of the table, or () where it holds.
 
     A fault is (the class of the row, or None for a fault of the table as a
     whole; the reason). ``stages`` is the ladder's stages in the order it
-    walks them and ``routes`` the routes the walk holds for a class; ``table``
+    walks them, ``routes`` the routes the walk holds for a class and
+    ``readings`` the direct readings it holds; ``table``
     and ``contract`` stand for TABLE and CONTRACT where one is handed. The
     function reads the contract's file and writes nothing; what it raises on
     a table that is no table of rows is its caller's to hold as a fault.
@@ -358,6 +374,10 @@ def faults(stages, routes=(), table=None,  # noqa: ANN001
         if row.route is not None and row.route not in held:
             found.append((row.number, f"the walk holds no route "
                                       f"{row.route!r}"))
+        unheld = sorted(set(row.never_given) - set(readings))
+        if unheld:
+            found.append((row.number, "the walk holds no reading "
+                                      + ", ".join(unheld)))
         if row.mark not in (None, NOT_DISPATCHING):
             found.append((row.number, f"{row.mark!r} is no mark"))
     return tuple(found)

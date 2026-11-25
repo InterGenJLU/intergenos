@@ -2992,12 +2992,23 @@ def _the_walk_at(h, monkeypatch, entry: str, written: list, claims: list, after:
     with the trace writes in the order made (a step held while a question is asked as a reading is not written).
     And where the walk reaches the entry after it, onto `after`: (how many writes stood, the turn's notes, the
     turn). An act that asks its own entry again, with more than the turn, reaches the entry itself. No entry follows
-    the ladder's last one: `after` stays empty there."""
+    the ladder's last one: `after` stays empty there. The dispatch asks the destructive decline's claim function
+    where it asks the class of a turn: that ask is neither the walk asking the entry nor the walk reaching it,
+    and is recorded on neither list."""
     router = h.router
     steps = router_mod.LADDER_STEPS
     following = None if entry == steps[-1] else steps[steps.index(entry) + 1]
     real_trail, real_claim = router._trail_note, getattr(router, entry)
     real_next = following and getattr(router, following)
+    asking: list = []
+    real_class = router._class_of_the_turn
+
+    def class_of_the_turn(turn, dispatch):
+        asking.append(True)
+        try:
+            return real_class(turn, dispatch)
+        finally:
+            asking.pop()
 
     def trail(stage, what, **why):
         if router._held_records is None:
@@ -3008,7 +3019,7 @@ def _the_walk_at(h, monkeypatch, entry: str, written: list, claims: list, after:
         return _digest(router), len(written), len(h.calls), h.model_calls["n"]
 
     def asked(turn, **more):
-        if more:
+        if more or asking:
             return real_claim(turn, **more)
         before = state()
         first, second = real_claim(turn), real_claim(turn)
@@ -3016,11 +3027,13 @@ def _the_walk_at(h, monkeypatch, entry: str, written: list, claims: list, after:
         return first
 
     def next_entry(turn):
-        after.append((len(written), dict(router._conv.turn), turn))
+        if not asking:
+            after.append((len(written), dict(router._conv.turn), turn))
         return real_next(turn)
 
     _trace_writes(monkeypatch, written)
     monkeypatch.setattr(router, "_trail_note", trail)
+    monkeypatch.setattr(router, "_class_of_the_turn", class_of_the_turn)
     monkeypatch.setattr(router, entry, asked)
     if following:
         monkeypatch.setattr(router, following, next_entry)

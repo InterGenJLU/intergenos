@@ -45,7 +45,8 @@ class Mutant:
 # The direct answer's entry is a claim and an act: the act's attempt, and the
 # claim's reading of the split, each found once.
 _DA_ATTEMPT = ("        _kind, since = claim.act\n"
-               "        _da = self._try_direct_answer(turn.user_input, turn.original_input, turn.t0)\n")
+               "        row = turn.dispatch.row if turn.dispatch is not None else None\n"
+               "        _da = self._try_direct_answer(\n")
 _DA_SPLIT = ("        if turn.decomposition.needs_decomposition:\n"
              "            return Claim(\"direct_answer\", why=(\"skipped\", _s, (\n")
 # The keyword entry and the state-question guard stand in the ladder's table of
@@ -65,8 +66,7 @@ _CONTRACT_2_NEW = ("2\twhat is running\tdeterministic\tkeyword,semantic,system_m
 
 MUTANTS = (
     Mutant("direct_answer_removed", "stage_removed", "router", _DA_ATTEMPT,
-           _DA_ATTEMPT.replace("_da = self._try_direct_answer(turn.user_input, turn.original_input, turn.t0)",
-                               "_da = None"),
+           _DA_ATTEMPT.replace("_da = self._try_direct_answer(", "_da = None if True else ("),
            "the direct-answer stage never answers: its turns fall to the stages below it"),
     Mutant("keyword_and_state_guard_swapped", "stages_swapped", "router", _STEPS, _STEPS_SWAPPED,
            "the keyword stage and the state-question guard exchange places (the guard first, the keyword stage "
@@ -90,10 +90,16 @@ def apply_mutant(m: Mutant, router_text: str, contract_text: str) -> tuple[str, 
 
 
 def scratch_copy(tree: Path, dest: Path) -> Path:
-    """A copy of the tree's intergen package (without its tests and bytecode) and of the contract table."""
+    """A copy of the tree's intergen package (without its tests and bytecode) and of the contract table. The
+    table stands twice: beside the copy for the gate, where a mutant may change it, and where the package's
+    dispatch reads it (intergen/tests/routing_suite), always as the tree has it."""
     shutil.copytree(tree / "intergen", dest / "intergen",
                     ignore=shutil.ignore_patterns("__pycache__", "tests"))
-    (dest / "contract.tsv").write_text(CONTRACT_TSV.read_text(encoding="utf-8"), encoding="utf-8")
+    contract = CONTRACT_TSV.read_text(encoding="utf-8")
+    (dest / "contract.tsv").write_text(contract, encoding="utf-8")
+    inside = dest / "intergen" / "tests" / "routing_suite"
+    inside.mkdir(parents=True)
+    (inside / "contract.tsv").write_text(contract, encoding="utf-8")
     return dest
 
 

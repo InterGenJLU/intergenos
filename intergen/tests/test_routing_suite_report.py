@@ -39,8 +39,8 @@ def test_a_forbidden_source_fails_on_that_clause(contract):
 
 
 def test_a_forbidden_stage_fails_when_the_source_is_not_named(contract):
-    # class 3 forbids the direct_answer stage and source; a decomposed source through that stage fails on the stage
-    assert judge(_row(3, "decomposed", "direct_answer"), contract, True) == ("FAIL", "forbidden_stages:direct_answer")
+    # class 3 forbids the explain stage and source; a decomposed source through that stage fails on the stage
+    assert judge(_row(3, "decomposed", "explain"), contract, True) == ("FAIL", "forbidden_stages:explain")
 
 
 def test_an_allowed_answerer_passes(contract):
@@ -64,7 +64,7 @@ def test_an_answerer_no_class_allows_fails_as_not_allowed(contract):
 
 
 def test_the_stage_clauses_are_not_read_at_a_tree_that_records_none(contract):
-    row = _row(3, "decomposed", "direct_answer")
+    row = _row(3, "decomposed", "explain")
     assert judge(row, contract, False) == ("PASS", "")
     assert tree_records_stages([_row(2, "keyword")]) is False
 

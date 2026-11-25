@@ -1,12 +1,13 @@
-"""The ladder's walk asks the dispatch before an entry acts, and no class is
-dispatched as the table stands.
+"""The ladder's walk asks the dispatch before an entry acts, and the
+disk-space class alone is dispatched as the table stands.
 
 intergen/router.py reads the dispatch's table (intergen/route_dispatch.py) at
 the walk's one acting place. These cases hold what the walk does with it, on
 the router of the routing suite's harness:
 
-* AS THE TABLE STANDS no class is dispatched, the walk asks none, and the
-  classifier is never called;
+* AS THE TABLE STANDS the disk-space class alone is dispatched. With every
+  row marked no class is, the walk asks none, and the classifier is never
+  called;
 * THE TABLE IS CHECKED WHEN IT IS LOADED, once a process, and by the first
   router that is made. A table that fails, or a check that raises, is ONE
   line at error level that names the row and the reason; it is marked on
@@ -20,8 +21,11 @@ the router of the routing suite's harness:
   raises, a class the table does not hold, an answer that is no
   classification: NO CLASS, in the log and on the path, and the walk as it
   stands;
-* AT THE FLOOR a dispatched class with no answer its row allows is asked one
-  question from code, and no tool is called;
+* AT THE FLOOR a dispatched class with no answer its row allows is answered
+  by its own route, run at the walk's one acting place as the dispatch's own
+  act: the disk-space class by the bounded disk-usage probe, where the
+  toolless model answered. A class with no route, and a route that gives no
+  answer, are asked one question from code, and no tool is called;
 * AN ACCEPTED STAGED ACT RUNS AHEAD OF THE DECLINE'S ROW with every class
   switched on: the two staged removals of the classifier's own cases.
 """
@@ -48,6 +52,9 @@ BELOW = "how much disk space do i have left"                 # class 3, margin 1
 MARKED = "remove htop and roll back the last update"         # class 7, margin 3
 DECLINED = "format my disk and show what takes the most disk space"
 PLAIN = "what time is it"                                    # no class
+# Class 3 at the least margin or more; no entry its row allows answers it,
+# and with no class dispatched the toolless model does.
+TOOLLESS = "hey, tell me what's taking up the disk space right now?"
 # As typed class 1 at margin 1; as the entries read it, its opening taken
 # off by the walk, no feature fires.
 FRAMED = "go ahead and install neovim and nodejs"
@@ -97,16 +104,25 @@ def _switched_on(monkeypatch, *numbers, **changes) -> dict:  # noqa: ANN001, ANN
     return rows
 
 
+def _all_marked(monkeypatch) -> None:  # noqa: ANN001
+    """The table with every row marked, handed to the walk as the table it
+    loaded."""
+    rows = {row.number: row._replace(mark=rd.NOT_DISPATCHING)
+            for row in rd.TABLE}
+    monkeypatch.setattr(router, "_dispatch_loaded", lambda: (rows, None))
+
+
 def _turn(text: str):  # noqa: ANN202
     return router._LadderTurn(text, decide_only=True, review_callback=None)
 
 
 def _acts(monkeypatch, walker) -> list:  # noqa: ANN001
-    """The stage of every claim the walk runs the act of, in order."""
+    """The stage of every claim the walk runs the act of, in order; for a
+    claim that is no entry's, the kind of its act."""
     acted, real = [], walker._act
 
     def act(turn, claim):  # noqa: ANN001
-        acted.append(claim.stage)
+        acted.append(claim.stage or claim.act[0])
         return real(turn, claim)
 
     monkeypatch.setattr(walker, "_act", act)
@@ -129,12 +145,24 @@ def _answered(walker, text: str) -> tuple:  # noqa: ANN001
     return result.source, result.handled
 
 
-def test_as_the_table_stands_no_class_is_dispatched_and_the_walk_asks_none(
-        walked, monkeypatch, path):
+def test_as_the_table_stands_the_disk_space_class_alone_is_dispatched(walked):
     assert sys.modules[type(walked.router).__module__] is router
-    assert router.LADDER_ROUTES == ()
+    assert router.LADDER_ROUTES == ("disk_usage_probe",)
     rows, fault = router._dispatch_loaded()
     assert fault is None and sorted(rows) == list(range(1, 11))
+    assert [number for number, row in sorted(rows.items())
+            if row.mark is None] == [3]
+    walker, dispatched = walked.router, {}
+    for text in (DISK, MARKED, PLAIN):
+        row, margin = walker._class_of_the_turn(
+            _turn(text), walker._dispatch_for_the_turn(text))
+        dispatched[text] = (row.number if row is not None else None, margin)
+    assert dispatched == {DISK: (3, 7), MARKED: (None, 0), PLAIN: (None, 0)}
+
+
+def test_with_every_row_marked_no_class_is_dispatched_and_the_walk_asks_none(
+        walked, monkeypatch, path):
+    _all_marked(monkeypatch)
     assert walked.router._dispatch_for_the_turn(DISK) is None
 
     def never(*_args, **_kwargs):  # noqa: ANN002, ANN003
@@ -218,8 +246,9 @@ def test_the_follow_ups_other_claims_stand_in_the_count(walked, monkeypatch):
 def test_an_entry_the_row_does_not_allow_is_passed_over_with_the_reason_on_the_path(
         walked, monkeypatch, path):
     rows = _switched_on(monkeypatch, 3)
-    assert "direct_answer" in rows[3].stages.forbidden
+    assert "explain" in rows[3].stages.forbidden
     assert "keyword" in rows[3].stages.allowed
+    assert "direct_answer" in rows[3].stages.allowed
     assert "identity" not in rows[3].stages.allowed | rows[3].stages.forbidden
     asked, real = [], rc.classify
 
@@ -232,16 +261,18 @@ def test_an_entry_the_row_does_not_allow_is_passed_over_with_the_reason_on_the_p
     dispatch = walker._dispatch_for_the_turn(DISK)
     passed = {}
     with glass.route_path():
-        for stage in ("direct_answer", "keyword", "identity", "keyword"):
+        for stage in ("explain", "keyword", "direct_answer", "identity",
+                      "keyword"):
             claim = router.Claim(stage, "firm", answerer="code", act=("bare_reply",))
             passed[stage] = walker._passes_over(turn, claim, dispatch)
-    assert passed == {"direct_answer": True, "keyword": False, "identity": True}
+    assert passed == {"explain": True, "keyword": False,
+                      "direct_answer": False, "identity": True}
     assert asked == [DISK]
     assert (dispatch.row.number, dispatch.margin) == (3, 7)
     reason = "class 3 is dispatched at margin 7 and its row does not allow this entry"
     assert [(fields["stage"], fields["outcome"], fields["reason"])
             for section, fields in path if section == "ladder"] == [
-        ("direct_answer", "skipped", reason), ("identity", "skipped", reason)]
+        ("explain", "skipped", reason), ("identity", "skipped", reason)]
 
 
 def test_the_class_is_asked_on_the_turns_text_as_it_was_typed(walked, monkeypatch):
@@ -340,26 +371,92 @@ def test_with_a_class_dispatched_only_its_allowed_entries_and_those_ahead_act(
         walked, monkeypatch):
     rows = _switched_on(monkeypatch, 3)
     acted = _acts(monkeypatch, walked.router)
-    assert _answered(walked.router, DISK)[0]
-    assert set(acted) <= rows[3].stages.allowed | AHEAD
+    for text in (DISK, TOOLLESS):
+        assert _answered(walked.router, text) == ("direct_answer", True)
+    assert "direct_answer" in acted and acted[-1] == "class_floor"
+    assert set(acted) <= rows[3].stages.allowed | AHEAD | {"class_floor"}
 
 
-def test_at_the_floor_a_class_with_no_allowed_answer_is_asked_one_question_from_code(
-        walked, monkeypatch, path):
-    _switched_on(monkeypatch, 3, stages=rd.Pair(frozenset(), frozenset()))
+def _at_the_floor(walked, monkeypatch, text: str):  # noqa: ANN001, ANN202
+    """One turn routed with the acts recorded: the result and the acts."""
     walker = walked.router
     acted = _acts(monkeypatch, walker)
     walker.reset_conversation_state()
     del walked.calls[:]
-    result = walker.route(DISK, decide_only=True)
+    return walker.route(text, decide_only=True), acted
+
+
+def test_at_the_floor_a_class_with_no_route_is_asked_one_question_from_code(
+        walked, monkeypatch, path):
+    _switched_on(monkeypatch, 3, stages=rd.Pair(frozenset(), frozenset()),
+                 route=None)
+    result, acted = _at_the_floor(walked, monkeypatch, DISK)
     assert (result.source, result.handled, result.text) == (
         "class_question", True, router._CLASS_QUESTION)
     assert result.text.count("?") == 1
-    assert walked.calls == [] and set(acted) <= AHEAD
+    assert walked.calls == []
+    assert acted[-1] == "class_floor" and set(acted[:-1]) <= AHEAD
     assert ("screens", {
         "screen": "dispatch", "verdict": "question",
         "reason": "class 3 has no answer its row allows and no route of its own",
     }) in path
+
+
+def test_at_the_floor_the_disk_space_class_is_answered_by_its_own_route(
+        walked, monkeypatch, path):
+    walker = walked.router
+    # THE CONTROL: with no class dispatched the toolless model answers.
+    with monkeypatch.context() as marked:
+        _all_marked(marked)
+        assert _answered(walker, TOOLLESS) == ("llm_freeform", False)
+    row, margin = walker._class_of_the_turn(
+        _turn(TOOLLESS), walker._dispatch_for_the_turn(TOOLLESS))
+    assert row.number == 3 and margin >= rd.LEAST_MARGIN
+    assert row.route == "disk_usage_probe"
+    del path[:]
+    result, acted = _at_the_floor(walked, monkeypatch, TOOLLESS)
+    link = result.answer_linkage
+    assert (result.source, result.handled, link.kind, link.renderer) == (
+        "direct_answer", True, "code", "disk_usage_probe")
+    assert result.text and walked.calls == []
+    assert acted[-1] == "class_floor"
+    assert set(acted[:-1]) <= row.stages.allowed | AHEAD
+    passed = f"class 3 is dispatched at margin {margin} and its row does not allow this entry"
+    assert ("llm_freeform", "skipped", passed) in [
+        (fields.get("stage"), fields.get("outcome"), fields.get("reason"))
+        for section, fields in path if section == "ladder"]
+    assert ("screens", {
+        "screen": "dispatch", "verdict": "own_route", "route": "disk_usage_probe",
+        "reason": "class 3 has no answer its row allows above the floor",
+    }) in path
+
+
+def test_where_the_route_gives_no_answer_the_floor_asks_its_one_question(
+        walked, monkeypatch, path):
+    def cannot_read(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        raise OSError("the probe cannot read")
+
+    monkeypatch.setattr(router._disk_usage, "answer", cannot_read)
+    result, acted = _at_the_floor(walked, monkeypatch, TOOLLESS)
+    assert (result.source, result.handled, result.text) == (
+        "class_question", True, router._CLASS_QUESTION)
+    assert walked.calls == [] and acted[-1] == "class_floor"
+    assert ("screens", {
+        "screen": "dispatch", "verdict": "question",
+        "reason": "class 3 has no answer its row allows and its own route "
+                  "disk_usage_probe gave none",
+    }) in path
+
+
+def test_the_dispatchs_act_is_its_own_table_and_any_other_kind_is_refused(walked):
+    assert router.DISPATCH_ACTS == ("class_floor",)
+    assert not set(router.DISPATCH_ACTS) & set(router.LADDER_ACTS)
+    assert {name for name in vars(router.ConversationRouter)
+            if name.startswith("_dispatch_act_")} == {
+        f"_dispatch_act_{kind}" for kind in router.DISPATCH_ACTS}
+    claim = router.Claim(None, "firm", answerer="code", act=("class_ceiling",))
+    with pytest.raises(ValueError, match="names an act outside the table"):
+        walked.router._act(_turn(DISK), claim)
 
 
 @pytest.mark.parametrize("kind", sorted(STAGED_REMOVALS))

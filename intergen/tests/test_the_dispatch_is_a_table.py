@@ -10,8 +10,16 @@ reader and never through the table's:
   for each class of the classifier;
 * THE PRECEDENCE of a row is its allowed stages in the order the ladder walks
   them (router.LADDER_STAGES), each with a reason;
-* NO CLASS IS SWITCHED ON: every row carries the mark and names no route, the
-  least margin is 2, and the classifier's own MARGIN stays unset;
+* THE DISK-SPACE CLASS ALONE IS SWITCHED ON: its row carries no mark and
+  names the one route the walk holds; every other row carries the mark and
+  names none; the least margin is 2, and the classifier's own MARGIN stays
+  unset;
+* A READING NEVER GIVEN: the disk-space class's row names the free-space
+  reading, one of the readings the walk holds. On the router of the
+  routing suite's harness that reading does not answer a turn of the class
+  that asks what takes the space, where the probe of that cannot read; a
+  turn the free-space detector does not read is never given it; and a turn
+  whose own words ask for the free space keeps it, rendered by code;
 * THE CHECK HOLDS ON THE TABLE AS IT STANDS, and on a table or a contract
   changed in one thing it names the row and the reason: one case a failure;
 * the module imports the classifier and nothing else of the package.
@@ -24,13 +32,36 @@ from pathlib import Path
 
 import pytest
 
+from intergen import glass
 from intergen import route_classifier as rc
 from intergen import route_dispatch as rd
 from intergen import router
+from intergen.tests.routing_suite import harness
 
 CONTRACT = Path(__file__).resolve().parent / "routing_suite" / "contract.tsv"
 STAGES = router.LADDER_STAGES
 BY_CLASS = {row.number: row for row in rd.TABLE}
+# A turn of the disk-space class (class 3, margin 6) that the free-space
+# detector reads too, and the fixed command of the free-space reading.
+FREE = "what is using up all the free space on my disk"
+DF = "df -h --output=size,avail /"
+# The free-space reading as the direct answer renders the stand-in's output.
+READING = "You have 40G free on the root filesystem (of 100G total)."
+# A turn of the class that asks what takes the space (class 3, margin 7), and
+# one neither detector reads (its verb is misspelt): the direct answer's
+# fixed probes are reached, and no entry answers it but the floor.
+ASKS = "what is taking up the most space on my disk"
+NEITHER = "so what's takiing up the disk space?"
+
+
+@pytest.fixture(scope="module")
+def walked():
+    harness.assert_private_environment()
+    made = harness.Harness(harness.OWN_TREE, "locked", frozenset())
+    try:
+        yield made
+    finally:
+        made.close()
 
 
 def _contract() -> dict[int, dict[str, frozenset[str]]]:
@@ -73,10 +104,25 @@ def test_the_precedence_is_the_allowed_stages_in_the_ladders_order(number):
     assert {entry.reason for entry in row.precedence} == {rd.PRESENT_ORDER}
 
 
-def test_no_class_is_switched_on():
-    assert {row.mark for row in rd.TABLE} == {rd.NOT_DISPATCHING}
-    assert {row.route for row in rd.TABLE} == {None}
-    assert rd.dispatching() == frozenset()
+def test_the_disk_space_class_alone_is_switched_on_with_its_route():
+    assert {row.number: (row.mark, row.route) for row in rd.TABLE
+            if row.mark is None or row.route is not None} == {
+        3: (None, "disk_usage_probe")}
+    assert {row.mark for row in rd.TABLE if row.number != 3} == {
+        rd.NOT_DISPATCHING}
+    assert rd.dispatching() == frozenset({3})
+    assert router.LADDER_ROUTES == ("disk_usage_probe",)
+    assert "direct_answer" in BY_CLASS[3].stages.allowed
+    assert "llm_freeform" in BY_CLASS[3].stages.forbidden
+
+
+def test_the_free_space_reading_is_the_one_reading_a_row_never_gives():
+    assert {row.number: row.never_given for row in rd.TABLE
+            if row.never_given} == {3: frozenset({"disk_free"})}
+    assert router.LADDER_READINGS == tuple(
+        probe[0] for probe in router._DA_LOCAL_PROBES)
+    assert "disk_free" in router.LADDER_READINGS
+    assert rd.Row._field_defaults["never_given"] == frozenset()
 
 
 def test_the_least_margin_is_the_dispatchs_and_not_the_classifiers():
@@ -84,9 +130,21 @@ def test_the_least_margin_is_the_dispatchs_and_not_the_classifiers():
     assert rc.MARGIN is None
 
 
+def _faults(stages=STAGES, **handed) -> tuple:  # noqa: ANN001, ANN003
+    """The check as the walk runs it: handed the routes and the readings
+    the walk holds."""
+    return rd.faults(stages, router.LADDER_ROUTES,
+                     readings=router.LADDER_READINGS, **handed)
+
+
 def test_the_check_holds_on_the_table_as_it_stands():
     assert rd.CONTRACT == CONTRACT
-    assert rd.faults(STAGES) == ()
+    assert _faults() == ()
+    # Without what the walk holds, the row that names a route and a reading
+    # fails on each.
+    assert rd.faults(STAGES) == (
+        (3, "the walk holds no route 'disk_usage_probe'"),
+        (3, "the walk holds no reading disk_free"))
 
 
 def _changed(number: int, **fields) -> tuple:  # noqa: ANN003
@@ -140,8 +198,11 @@ ONE_FAILURE = {
             entry._replace(reason=" ") for entry in ROW_3.precedence))},
         (3, "a row of its precedence gives no reason")),
     "a route the walk does not hold": (
-        {"table": _changed(3, route="disk_usage_probe")},
-        (3, "the walk holds no route 'disk_usage_probe'")),
+        {"table": _changed(3, route="another_route")},
+        (3, "the walk holds no route 'another_route'")),
+    "a reading the walk does not hold": (
+        {"table": _changed(3, never_given=ROW_3.never_given | {"disk_full"})},
+        (3, "the walk holds no reading disk_full")),
     "a mark that is no mark": (
         {"table": _changed(3, mark="OFF")},
         (3, "'OFF' is no mark")),
@@ -151,21 +212,23 @@ ONE_FAILURE = {
 @pytest.mark.parametrize("failure", sorted(ONE_FAILURE))
 def test_the_check_names_the_row_and_the_reason(failure):
     handed, fault = ONE_FAILURE[failure]
-    found = rd.faults(handed.get("stages", STAGES), table=handed.get("table"))
+    found = _faults(handed.get("stages", STAGES), table=handed.get("table"))
     assert fault in found, found
     assert {number for number, _ in found if number != fault[0]} <= (
         set(BY_CLASS) if "stages" in handed else set())
 
 
 def test_a_route_the_walk_holds_is_no_fault():
-    table = _changed(3, route="disk_usage_probe")
-    assert rd.faults(STAGES, ("disk_usage_probe",), table=table) == ()
+    table = _changed(3, route="another_route")
+    assert rd.faults(STAGES, ("disk_usage_probe", "another_route"),
+                     table=table, readings=router.LADDER_READINGS) == ()
 
 
 def test_a_row_without_its_mark_is_a_dispatching_class_and_no_fault():
-    table = _changed(3, mark=None)
-    assert rd.faults(STAGES, table=table) == ()
-    assert rd.dispatching(table) == frozenset({3})
+    table = _changed(5, mark=None)
+    assert _faults(table=table) == ()
+    assert rd.dispatching(table) == frozenset({3, 5})
+    assert rd.dispatching(_changed(3, mark=rd.NOT_DISPATCHING)) == frozenset()
 
 
 def test_a_contract_that_cannot_be_read_is_one_fault_of_the_table(tmp_path):
@@ -194,7 +257,7 @@ def test_a_changed_cell_of_the_contract_is_a_fault_of_its_row(tmp_path):
                   "take_screenshot\t-\t2\t",
         "\trun_command,write_file\tweb_search,manage_packages,"
         "take_screenshot\t-\t2\t")
-    assert rd.faults(STAGES, contract=made) == (
+    assert _faults(contract=made) == (
         (3, "its allowed tools are not the contract's: write_file"),
         (3, "its forbidden tools are not the contract's: write_file"))
 
@@ -202,7 +265,7 @@ def test_a_changed_cell_of_the_contract_is_a_fault_of_its_row(tmp_path):
 def test_a_least_margin_that_is_no_count_is_a_fault(monkeypatch):
     for value in (0, True, 2.0, None):
         monkeypatch.setattr(rd, "LEAST_MARGIN", value)
-        assert rd.faults(STAGES) == ((
+        assert _faults() == ((
             None, "the least margin is no count of 1 or more"),)
 
 
@@ -216,3 +279,111 @@ def test_the_module_imports_the_classifier_and_nothing_else_of_the_package():
             imported.add(node.module)
     assert imported == {"__future__", "csv", "pathlib", "typing",
                         "intergen.route_classifier"}
+
+
+def test_a_free_space_reading_is_never_the_answer_to_a_turn_of_the_disk_space_class(
+        walked, monkeypatch):
+    """The contract allows the class the direct answer for the bounded
+    disk-usage probe's own rendering. Where that probe cannot read, the
+    free-space reading does not stand in for it: how much is left is no
+    answer to what takes the space."""
+    assert rc.classify([], FREE)[:2] == (3, 6)
+    assert router._DA_DISK_USAGE_RE.search(FREE) and router._DA_DISK_RE.search(FREE)
+    walker, asked, seen, real = walked.router, [], [], glass.emit
+
+    def cannot_read(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        raise OSError("the probe cannot read")
+
+    def fixed(command, *_args, **_kwargs):  # noqa: ANN001, ANN002, ANN003
+        asked.append(command)
+        return "Size Avail\n 100G   40G\n"
+
+    def emit(phase, event, *args, **fields):  # noqa: ANN001, ANN002, ANN003
+        seen.append((phase, event, fields.get("detail")))
+        return real(phase, event, *args, **fields)
+
+    monkeypatch.setattr(router._disk_usage, "answer", cannot_read)
+    monkeypatch.setattr(walker, "_run_fixed_command", fixed)
+    monkeypatch.setattr(walker, "_readonly_available", lambda command: True)
+    monkeypatch.setattr(glass, "emit", emit)
+    walker.reset_conversation_state()
+    result = walker.route(FREE, decide_only=True)
+    assert DF not in asked, (result.source, result.text)
+    assert "free on the root filesystem" not in result.text
+    assert ("decision", "direct_answer", {
+        "class": "local", "intent": "disk_free",
+        "verdict": "declined_never_given_to_the_class"}) in seen
+    # THE CONTROL: the same turn on a table whose row names no such reading
+    # is answered with the free-space reading, by the same stand-ins.
+    rows = {row.number: (row._replace(never_given=frozenset())
+                         if row.number == 3 else row) for row in rd.TABLE}
+    monkeypatch.setattr(router, "_dispatch_loaded", lambda: (rows, None))
+    del asked[:]
+    walker.reset_conversation_state()
+    again = walker.route(FREE, decide_only=True)
+    assert asked == [DF]
+    assert again.text == READING
+
+
+@pytest.mark.parametrize("text, margin", [
+    ("how much free space is on the disk", 3),
+    ("how much space is left on my drive", 5),
+])
+def test_a_turn_that_asks_for_the_free_space_keeps_its_reading_rendered_by_code(
+        walked, monkeypatch, text, margin):
+    """A turn whose own words ask for the free space is answered with the
+    free-space reading, rendered by code, also where the classifier names it
+    the disk-space class at the least margin or more."""
+    assert rc.classify([], text)[:2] == (3, margin)
+    assert router._DA_DISK_RE.search(text)
+    assert not router._DA_DISK_USAGE_RE.search(text)
+    walker, asked = walked.router, []
+
+    def fixed(command, *_args, **_kwargs):  # noqa: ANN001, ANN002, ANN003
+        asked.append(command)
+        return "Size Avail\n 100G   40G\n"
+
+    monkeypatch.setattr(walker, "_run_fixed_command", fixed)
+    monkeypatch.setattr(walker, "_readonly_available", lambda command: True)
+    walker.reset_conversation_state()
+    result = walker.route(text, decide_only=True)
+    assert asked == [DF], (result.source, result.text)
+    link = result.answer_linkage
+    assert (result.source, link.kind, link.renderer) == (
+        "direct_answer", "dispatch", "direct_answer_render")
+    assert result.text == READING
+
+
+@pytest.mark.parametrize("text, probe_reads", [(ASKS, False), (NEITHER, True)],
+                         ids=["it asks what takes the space",
+                              "neither detector reads it"])
+def test_a_turn_the_free_space_detector_does_not_read_is_never_given_the_free_space_reading(
+        walked, monkeypatch, text, probe_reads):
+    """A turn of the disk-space class that the free-space detector does not
+    read gets no free-space reading. Where it asks what takes the space and
+    the probe of that cannot read, the floor asks its question; where neither
+    detector reads it, the class's own route answers."""
+    said = rc.classify([], text)
+    assert said.names == 3 and said.margin >= rd.LEAST_MARGIN
+    assert not router._DA_DISK_RE.search(
+        router._state_question(text, router._DA_DISK_RE))
+    walker, asked = walked.router, []
+
+    def cannot_read(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        raise OSError("the probe cannot read")
+
+    def fixed(command, *_args, **_kwargs):  # noqa: ANN001, ANN002, ANN003
+        asked.append(command)
+        return "Size Avail\n 100G   40G\n"
+
+    if not probe_reads:
+        monkeypatch.setattr(router._disk_usage, "answer", cannot_read)
+    monkeypatch.setattr(walker, "_run_fixed_command", fixed)
+    monkeypatch.setattr(walker, "_readonly_available", lambda command: True)
+    walker.reset_conversation_state()
+    result = walker.route(text, decide_only=True)
+    assert DF not in asked, (result.source, result.text)
+    assert result.text != READING
+    assert (result.source, result.answer_linkage.renderer) == (
+        ("direct_answer", "disk_usage_probe") if probe_reads
+        else ("class_question", "class_question"))
