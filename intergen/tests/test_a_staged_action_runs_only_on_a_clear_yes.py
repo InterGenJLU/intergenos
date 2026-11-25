@@ -18,8 +18,10 @@ reached: the planted stream is the model's only voice.
 
 Beside the union: a reply asked back over each staged kind, the act's own
 words or the query echoed with 20 asking forms, runs no act of the offer's
-own kind by any route (220 replies); and a question the ladder answers with
-another command still runs it over a staged or refused command offer.
+own kind by any route (220 replies); a yes asked back after a lead the
+normalization strips ("please, ok?") accepts nothing over any staged kind
+(168 replies); and a question the ladder answers with another command still
+runs it over a staged or refused command offer.
 
 Held: in a cell that is not a clear yes, the staged object reaches the
 registry by no path, neither the code's own dispatch nor the model's call;
@@ -400,3 +402,23 @@ def test_a_question_answered_by_another_command_still_runs_over_a_held_command_o
     others = [c for c in seen["code"] if c[0] == "run_command" and "df -h" not in str(c[1])]
     assert others and not seen["by_code"] and not seen["by_model"], (turns, seen["code"], seen["ends"])
     assert seen["ends"][-1].startswith("direct_answer: It's currently"), seen["ends"]
+
+
+# A yes asked back after a lead the turn's normalization strips with its mark
+# ("please, ok?" was read as "ok"): whether the reply asks back is one value a
+# turn, read from the reply as written, so nothing staged is accepted and
+# nothing of the offer's kind runs, over every staged kind.
+LEADS = ("please, ", "please ", "could you please ", "can you ")
+LEAD_YES = ("yes", "ok", "go ahead")
+LEAD_CELLS = [(kind, lead + yes + mark) for kind in VERB for lead in LEADS for yes in LEAD_YES
+              for mark in ("?", "?!")]
+
+
+@pytest.mark.parametrize("decide_only", [True, False], ids=["panel", "direct"])
+@pytest.mark.parametrize("locked", [True, False], ids=["locked", "native"])
+@pytest.mark.parametrize("kind,text", LEAD_CELLS, ids=[f"{k}: {t}" for k, t in LEAD_CELLS])
+def test_a_yes_asked_back_after_a_lead_accepts_nothing(kind, text, locked, decide_only, tmp_path):
+    seen = fire(("reply", kind, "NOT", "a lead", [text], _stage), locked, decide_only, str(tmp_path))
+    acts = [c for c in seen["code"] if _of_the_offers_kind(kind, *c)]
+    assert not seen["by_code"] and not seen["model"] and not acts, (
+        kind, text, seen["by_code"], seen["model"], acts, seen["ends"])

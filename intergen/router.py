@@ -1599,15 +1599,18 @@ def _the_held_kind(call: "ToolCall", held: tuple) -> "tuple | None":
     return None
 
 
-def _writes_the_object(text: str, held: tuple) -> bool:
+def _writes_the_object(text: str, held: tuple,
+                       asks_back: "bool | None" = None) -> bool:
     """Whether the person asked for the held object in this turn's own words:
     its package or path by name, its shell line, its search query, or IPv6
     itself, with no negation and not asked back as a question in any of its
-    forms (_asks_back: "install steam?!", 'install steam?"'). The whole
-    update has no name of its own: only a clear yes takes it."""
+    forms (_asks_back: "install steam?!", 'install steam?"'): the turn's
+    one value of it when ``asks_back`` is given, else the text as written.
+    The whole update has no name of its own: only a clear yes takes it."""
     label, obj = held
     words = set(_reply_words(text))
-    if _NEGATION_WORDS & words or _asks_back(text):
+    if _NEGATION_WORDS & words or (
+            _asks_back(text) if asks_back is None else asks_back):
         return False
     plain = _plain_command(text)
     if label in ("offer", "refused"):
@@ -6440,6 +6443,11 @@ class ConversationRouter(RouterInterface):
     # words, and the object this turn's clear yes accepted.
     _turn_held_objects = _TurnNote(default=())
     _turn_text = _TurnNote(default="")
+    # Whether this turn's reply asks back: one value a turn, read once at
+    # its opening from the reply as written (_ladder_opening). None until a
+    # turn of this conversation opens: a reader called with no turn open
+    # reads its own text as written.
+    _turn_asks_back = _TurnNote(default=None)
     _turn_accepted = _TurnNote(default=None)
     _turn_previous_ask = _TurnNote(default="")
     # Set at the top of every turn (_route_impl) and read until then with each
@@ -7714,6 +7722,16 @@ class ConversationRouter(RouterInterface):
         self._turn_held_objects = _held_by_the_conversation(
             self._conv, turn.refused_offer)
         self._turn_text = turn.user_input or ""
+        # WHETHER THE REPLY ASKS BACK, read ONCE, here, from the reply as
+        # written. The normalization (_ladder_opening_readings) strips a
+        # "please" or "could you please" lead and the mark with it, so
+        # "please, ok?" read after it was the bare yes, and each staged offer
+        # whose reader read the normalized text ran. Every offer entry hands
+        # this value to its reader and the dispatch gate reads it; none reads
+        # whether the reply asks back from another text. The follow-up
+        # path's re-entry (_route_single) opens no turn: the value stands
+        # through it, as the turn's yes does.
+        self._turn_asks_back = _asks_back(self._turn_text)
         self._turn_accepted = None
         self._turn_previous_ask = next(
             (m.content for m in reversed(self._conv.history or [])
@@ -7834,7 +7852,8 @@ class ConversationRouter(RouterInterface):
         # re-routing — "yes" dispatches through the normal safety-gated path.
         _s = time.monotonic()
         _staged = self._conv.pending_action_offer is not None
-        reading = self._pending_action_reply(turn.user_input)
+        reading = self._pending_action_reply(
+            turn.user_input, asks_back=self._turn_asks_back)
         if reading is None:
             return Claim("pending_action_offer", why=(
                 "declined" if _staged else "skipped", _s,
@@ -7932,12 +7951,14 @@ class ConversationRouter(RouterInterface):
         # resolves it here (yes -> the gated v6 answer), before re-routing.
         _s = time.monotonic()
         _staged = self._conv.pending_ipv6_offer is not None
-        accepted = self._pending_ipv6_reply(turn.user_input)
+        accepted = self._pending_ipv6_reply(
+            turn.user_input, asks_back=self._turn_asks_back)
         if accepted is not None:
             return Claim("pending_ipv6_offer", "firm",
                          answerer="probe" if accepted else "code",
                          act=("ipv6_offer_reply", _s, accepted))
-        if self._ipv6_reply_asks_back(turn.user_input):
+        if self._ipv6_reply_asks_back(
+                turn.user_input, asks_back=self._turn_asks_back):
             return Claim("pending_ipv6_offer", "firm", answerer="code",
                          act=("ipv6_offer_ask_once", _s))
         return Claim(
@@ -7981,7 +8002,8 @@ class ConversationRouter(RouterInterface):
         # no affirmative vocabulary recognises. The words a person used to say
         # yes are the words this has to read.
         _s = time.monotonic()
-        reply = self._pending_search_reply(turn.original_input)
+        reply = self._pending_search_reply(
+            turn.original_input, asks_back=self._turn_asks_back)
         if reply is None:
             return Claim("pending_search_offer", why=(
                 "skipped", _s, (("reason", "no search offer is staged"),)))
@@ -8159,7 +8181,7 @@ class ConversationRouter(RouterInterface):
                 "no conversation yet" if not _has_history
                 else "an action offer is staged" if not _nothing_staged
                 else "_PRO_VERB_AFFIRMATIVE_RE did not match")),)))
-        if _asks_back(turn.user_input):
+        if self._asks_back_this_turn(turn.user_input):
             # "do it?" after "please update this system" was only talked
             # about ran the update: a pro-verb asked back as a question is no
             # go-ahead for the previous ask.
@@ -8193,7 +8215,8 @@ class ConversationRouter(RouterInterface):
         answered: the ladder resumes at the next entry, on the person's own
         words."""
         _kind, since, previous = claim.act
-        with self._the_follow_ups_yes(turn.user_input):
+        with self._the_follow_ups_yes(
+                turn.user_input, asks_back=self._turn_asks_back):
             done = self._act_on_resolved(
                 previous, turn.user_input, turn.t0, origin="follow_up:previous_ask",
                 decide_only=turn.decide_only, typed=previous)
@@ -8665,7 +8688,7 @@ class ConversationRouter(RouterInterface):
         refused = getattr(turn, "refused_offer", None)
         if refused is not None and (
                 _NEGATION_WORDS & set(_reply_words(turn.user_input))
-                or (turn.user_input or "").rstrip().endswith("?")):
+                or self._asks_back_this_turn(turn.user_input)):
             # After a no or a lapsed offer, "you didn't install it", "i didn't
             # ask you to install it", "why would you install it?": the act
             # named with a negation or as a question is no request for it.
@@ -8701,7 +8724,7 @@ class ConversationRouter(RouterInterface):
             named = _object_the_turn_names(turn.user_input)
             if named:
                 resolved, origin = f"{verb} {named}", "named_in_turn"
-            elif kind or not _asks_back(turn.user_input):
+            elif kind or not self._asks_back_this_turn(turn.user_input):
                 # A follow-up with no kind ("do it") resolves to the person's
                 # own previous ask; asked back as a question ("do it?") it is
                 # no go-ahead for it, and nothing is resolved.
@@ -8725,7 +8748,7 @@ class ConversationRouter(RouterInterface):
         refused = getattr(turn, "refused_offer", None)
         if resolved and refused is not None and (
                 _NEGATION_WORDS & set(_reply_words(turn.user_input))
-                or (turn.user_input or "").rstrip().endswith("?")):
+                or self._asks_back_this_turn(turn.user_input)):
             return Claim(
                 "follow_up_action",
                 declining=(("turn:carried_subject", carried),),
@@ -8787,7 +8810,8 @@ class ConversationRouter(RouterInterface):
         if origin == "follow_up:named_in_turn":
             typed = _the_name_as_typed(_follow_up_action(turn.user_input)[0],
                                        _object_the_turn_names)
-        with self._the_follow_ups_yes(turn.user_input):
+        with self._the_follow_ups_yes(
+                turn.user_input, asks_back=self._turn_asks_back):
             acted = self._act_on_resolved(
                 resolved, turn.user_input, turn.t0, origin=origin,
                 decide_only=turn.decide_only, typed=typed)
@@ -9417,7 +9441,8 @@ class ConversationRouter(RouterInterface):
         if not self._memory:
             return Claim("memory", why=(
                 "skipped", _s, (("reason", "no memory store"),)))
-        lapses, reading = self._memory_reading(turn.user_input)
+        lapses, reading = self._memory_reading(
+            turn.user_input, asks_back=self._turn_asks_back)
         # What the entry owes when it does not win: a lapsed offer is cleared.
         lapsed = (("conv:pending_memory_offer", None),) if lapses else ()
         if reading is None:
@@ -12073,7 +12098,9 @@ class ConversationRouter(RouterInterface):
         return self._memory_performed(
             user_input, *self._memory_reading(user_input))
 
-    def _memory_reading(self, user_input: str) -> "tuple[bool, tuple | None]":
+    def _memory_reading(self, user_input: str, *,
+                        asks_back: "bool | None" = None
+                        ) -> "tuple[bool, tuple | None]":
         """What the memory slot reads in a request, before anything acts on
         it: (lapses, reading).
 
@@ -12082,7 +12109,9 @@ class ConversationRouter(RouterInterface):
         ``lapses`` is True where a standing memory offer does not take this
         reply: the offer ends with the turn, whatever the request then reads
         as. The request's words and the offer slot are read and nothing is
-        written: not the slot, not the store."""
+        written: not the slot, not the store. ``asks_back`` is the turn's one
+        value of whether the reply asks back (_turn_asks_back); None reads
+        the request as written."""
         lapses = False
         # Pending-offer follow-up: a prior turn offered to store a preference or
         # to look into a complaint. Resolve it on a yes/no reply; an unrelated
@@ -12100,7 +12129,8 @@ class ConversationRouter(RouterInterface):
                     # "sure, go ahead and remember it": the acceptance
                     # and the act of remembering, nothing more.
                     or _holds_only_the_acceptance(tail, _MEMORY_ACT_WORDS))
-            if _asks_back(user_input):
+            asks = _asks_back(user_input) if asks_back is None else asks_back
+            if asks:
                 # A yes asked back as a question ("yes please?") stored the
                 # staged fact: asked once instead, nothing stored, the offer
                 # stays.
@@ -12113,7 +12143,7 @@ class ConversationRouter(RouterInterface):
                               or MemoryManager.classify_declarative(plain)[0]
                               == "preference"):
                     return False, ("offer_ask_once",)
-            if _accepts_the_offer(user_input) and not _asks_back(user_input):
+            if _accepts_the_offer(user_input) and not asks:
                 if kind == "preference":
                     return False, ("offer_stored", key, value)
                 return False, ("offer_re_route", original)
@@ -13070,8 +13100,16 @@ class ConversationRouter(RouterInterface):
             return stripped
         return ""
 
+    def _asks_back_this_turn(self, text: str) -> bool:
+        """Whether this turn's reply asks back: THE ONE VALUE the turn's
+        opening read from the reply as written (_turn_asks_back). A reader
+        called with no turn open reads ``text`` as written."""
+        value = self._turn_asks_back
+        return _asks_back(text) if value is None else value
+
     @contextlib.contextmanager
-    def _the_follow_ups_yes(self, reply: str):
+    def _the_follow_ups_yes(self, reply: str, *,
+                            asks_back: "bool | None" = None):
         """THE TURN'S CLEAR YES FOR AN OFFER THE CONVERSATION HOLDS, while the
         follow-up path re-enters the ladder for what the reply refers to.
 
@@ -13083,12 +13121,15 @@ class ConversationRouter(RouterInterface):
         for its acceptance, that offer is this turn's clear yes (as _accepts
         reads it) for as long as the re-entry runs. A reply that negates,
         asks back, defers or names more is no acceptance there, and the gate
-        still asks once. The turn's yes as it stood before is restored after."""
+        still asks once. ``asks_back`` is the turn's one value of whether the
+        reply asks back. The turn's yes as it stood before is restored
+        after."""
         before = self._turn_accepted
         for label, obj in (tuple(self._turn_held_objects)
                            + _held_by_the_conversation(self._conv)):
             if label in ("offer", "refused"):
-                read = self._pending_action_reply(reply, obj)
+                read = self._pending_action_reply(reply, obj,
+                                                  asks_back=asks_back)
                 if read is not None and read[0] == "run":
                     self._turn_accepted = ("action", obj[0])
                     break
@@ -13135,7 +13176,8 @@ class ConversationRouter(RouterInterface):
         self._record(result, t0, result.source)
         return result
 
-    def _pending_search_reply(self, user_input: str
+    def _pending_search_reply(self, user_input: str, *,
+                              asks_back: "bool | None" = None
                               ) -> "tuple[str, str, Any] | None":
         """Read a reply against a standing web-search offer.
 
@@ -13172,13 +13214,14 @@ class ConversationRouter(RouterInterface):
         if MemoryManager.is_bare_negative(user_input) or \
                 MemoryManager.is_negative(user_input):
             return "declined", offered, None
-        if _asks_back(user_input):
+        if _asks_back(user_input) if asks_back is None else asks_back:
             # A yes asked back as a question ("yes please?", "yes, go
             # ahead?!") sent the offered question to the search service. Where
             # the reply's words, without the asking, consent to the offer, the
             # person is asked once instead: nothing is searched, the offer stays.
             plain = _the_reply_without_its_ask(user_input)
-            read = self._pending_search_reply(plain) if plain else None
+            read = (self._pending_search_reply(plain, asks_back=False)
+                    if plain else None)
             if read is not None and read[0] == "accepted":
                 return "ask", offered, None
         if not MemoryManager.is_affirmative(user_input):
@@ -13207,7 +13250,9 @@ class ConversationRouter(RouterInterface):
             _merge_named_place(offered, tail))
 
     def _pending_action_reply(self, user_input: str,
-                              offer: "tuple | None" = None) -> "tuple | None":
+                              offer: "tuple | None" = None, *,
+                              asks_back: "bool | None" = None
+                              ) -> "tuple | None":
         """What a reply means for a staged explain-first action offer
         (PI-218-2), read without writing anything: None when no offer is
         staged (an offer passed in is read in the staged one's place: the
@@ -13242,9 +13287,15 @@ class ConversationRouter(RouterInterface):
         # the staged action. A reply whose words, without the asking, this
         # reader takes for the acceptance is asked once instead: nothing
         # runs and the offer stays staged.
-        if _asks_back(user_input):
+        # ``asks_back``: the turn's one value of whether the reply asks back
+        # (_turn_asks_back), handed in by the entry; None reads the reply,
+        # and a tail of it, as written. The words without the asking carry
+        # no ask of their own.
+        asks = _asks_back(user_input) if asks_back is None else asks_back
+        if asks:
             plain = _the_reply_without_its_ask(user_input)
-            read = self._pending_action_reply(plain, offer) if plain else None
+            read = (self._pending_action_reply(plain, offer, asks_back=False)
+                    if plain else None)
             if read is not None and read[0] == "run":
                 return ("ask", command, "question")
         # M3(i) — confirmation binding is CODE. The offer-state × input table:
@@ -13277,7 +13328,8 @@ class ConversationRouter(RouterInterface):
         if MemoryManager.is_affirmative(user_input):
             tail = MemoryManager.strip_affirmative_prefix(user_input)
             if (MemoryManager.is_acceptance_restating_tail(tail)
-                    and not _asks_back(tail)):
+                    and not (_asks_back(tail) if asks_back is None
+                             else asks_back)):
                 # "Yes, please check" / "yes, go ahead" — the tail restates the
                 # acceptance rather than asking anything new, so this IS the
                 # consent: execute exactly as a bare yes (offer-consent
@@ -13302,7 +13354,7 @@ class ConversationRouter(RouterInterface):
                         restated_acceptance=True, tail=tail))
                 if _NEGATION_WORDS & set(_reply_words(tail)):
                     return ("ask", command)
-                if _asks_back(tail):
+                if _asks_back(tail) if asks_back is None else asks_back:
                     return ("ask", command, "question")
                 if _is_the_staged_act_with_words_unread(tail, command, _tool, _args):
                     return ("ask", command, "unread")
@@ -13343,7 +13395,7 @@ class ConversationRouter(RouterInterface):
                 # the same breath, so it is no clear yes to it. Nothing runs,
                 # the offer stays staged and the person is asked once.
                 return ("ask", command)
-            if _asks_back(user_input):
+            if asks:
                 # "Install it?": the person's own words for the act, asked
                 # back as a question, are no clear yes to it. Nothing runs,
                 # the offer stays staged and the person is asked once.
@@ -13703,19 +13755,26 @@ class ConversationRouter(RouterInterface):
         offer refused or lapsed this turn or the one before, a staged search
         or IPv6 offer) runs only when this turn's clear yes accepted it, or,
         for a call the code built, when the person asked for that object in
-        this turn's own words. In a turn whose reply asks back, a call the
-        code built of a held offer's own kind is held the same way
-        (_the_held_kind). The model's own call for it never runs: the
-        model did not hear the yes. Otherwise nothing is dispatched: the
+        this turn's own words. In a turn whose reply asks back (the one
+        value the turn's opening read, _turn_asks_back), nothing held is
+        accepted, and a call the code built of a held offer's own kind is
+        held the same way (_the_held_kind). The model's own call for it
+        never runs: the model did not hear the yes. Otherwise nothing is
+        dispatched: the
         object is staged again, so a yes answers it, and the person is asked
         once. None: the call goes on to the registry and its own gate."""
         conv = self._conv
         notes = conv.turn if notes is None else notes
         held_objects = (tuple(notes.get("_turn_held_objects") or ())
                         + _held_by_the_conversation(conv))
+        # Whether this turn's reply asks back: the one value its opening read
+        # from the reply as written; the turn's own words as written where no
+        # turn of this conversation has opened.
+        asks_back = notes.get("_turn_asks_back")
+        if asks_back is None:
+            asks_back = _asks_back(notes.get("_turn_text") or "")
         held = _the_held_object(call, held_objects)
-        if held is None and origin is not CallOrigin.MODEL and _asks_back(
-                notes.get("_turn_text") or ""):
+        if held is None and origin is not CallOrigin.MODEL and asks_back:
             # A reply that asks back over a held offer accepts nothing, and
             # no other route acts for it in that turn: an act of the offer's
             # own kind with the asking left inside its object ("steam\uff1f",
@@ -13732,9 +13791,10 @@ class ConversationRouter(RouterInterface):
             question = ""
         if held is None:
             return None
-        if origin is not CallOrigin.MODEL and (
+        if origin is not CallOrigin.MODEL and not asks_back and (
                 _accepts(notes.get("_turn_accepted"), held)
-                or _writes_the_object(notes.get("_turn_text") or "", held)):
+                or _writes_the_object(notes.get("_turn_text") or "", held,
+                                      asks_back=asks_back)):
             return None
         label, obj = held
         if label in ("offer", "refused"):
@@ -14138,7 +14198,8 @@ class ConversationRouter(RouterInterface):
             return None
         return self._answer_pending_ipv6_offer(accepted, t0)
 
-    def _pending_ipv6_reply(self, user_input: str) -> "bool | None":
+    def _pending_ipv6_reply(self, user_input: str, *,
+                            asks_back: "bool | None" = None) -> "bool | None":
         """What a reply says to a staged IPv6 offer: True for a yes, False for
         a no, None when no offer is staged or the reply is neither. It reads
         the slot and changes nothing."""
@@ -14156,20 +14217,26 @@ class ConversationRouter(RouterInterface):
             # A yes asked back as a question ("yes, go ahead?") is no yes:
             # the probes leave the machine. The entry asks it once
             # (_ipv6_reply_asks_back); read alone it is no answer.
-            return None if _asks_back(user_input) else True
+            asks = _asks_back(user_input) if asks_back is None else asks_back
+            return None if asks else True
         if MemoryManager.is_negative(user_input):
             tail = MemoryManager.strip_negative_prefix(user_input)
             return False if MemoryManager.is_acceptance_restating_tail(tail) else None
         return None
 
-    def _ipv6_reply_asks_back(self, user_input: str) -> bool:
+    def _ipv6_reply_asks_back(self, user_input: str, *,
+                              asks_back: "bool | None" = None) -> bool:
         """Whether a reply to a staged IPv6 offer is a yes asked back as a
         question: it ends in a question mark and its words, without the
-        asking, are the yes. It reads the slot and changes nothing."""
-        if self._conv.pending_ipv6_offer is None or not _asks_back(user_input):
+        asking, are the yes. ``asks_back`` is the turn's one value of whether
+        the reply asks back; None reads the reply as written. It reads the
+        slot and changes nothing."""
+        asks = _asks_back(user_input) if asks_back is None else asks_back
+        if self._conv.pending_ipv6_offer is None or not asks:
             return False
         plain = _the_reply_without_its_ask(user_input)
-        return bool(plain) and self._pending_ipv6_reply(plain) is True
+        return bool(plain) and self._pending_ipv6_reply(
+            plain, asks_back=False) is True
 
     def _ask_ipv6_offer_once(self, user_input: str, t0: float) -> RouteResult:
         """A yes asked back over a staged IPv6 offer: nothing is probed, the
