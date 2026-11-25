@@ -13,8 +13,9 @@ returns the class, its margin and the features that fired, or ABSTAIN. It
 holds no learned weight and reads no position in a list: a feature counts one
 for the class it names, and the margin is the count for the class named most
 less the count for the next. It imports the leaf of the verbs' forms and
-nothing else of the package, so nothing that acts, and nothing routes by it
-yet.
+nothing else of the package, so nothing that acts. The ladder's walk asks it
+on a turn where a class is dispatched (intergen/route_dispatch.py), and every
+class there is marked NOT DISPATCHING: nothing routes by it yet.
 
 THE CRITERION. The table is stated from a measure, never from a reading of the
 code: intergen/tests/routing_suite/classify.py asks every entry for its claim
@@ -56,13 +57,15 @@ THE MARKS. A class no feature names is marked NO FEATURE: classify() cannot
 return it. A class whose rows hold no positive phrasing, only near misses, is
 marked PROVISIONAL until it is restated from positives: every class of the
 corpus this table is stated from has positives, and none carries the mark.
-MARGIN is the one constant of the function, the least margin a class is
-returned at; it is not set while a marked row stands (the test holds that), so
-the table cannot gate a route before its rows are measurements.
+MARGIN is the one constant of the count, the least margin a counted class is
+returned at (a class named ahead of the count is returned at margin 0
+whatever MARGIN is); it is not set while a marked row stands (the test holds
+that), so the table cannot gate a route before its rows are measurements.
 
 ABSTAIN is the closed side: no claim and no feature of the text, a claim that
-is not five fields, no feature that names a class, a tie, or a margin below a
-set MARGIN all return it, each with its reason.
+is not five fields, a turn an entry ahead of the count keeps as its own, two
+classes named ahead of the count, no feature that names a class, a tie, or a
+margin below a set MARGIN all return it, each with its reason.
 """
 
 from __future__ import annotations

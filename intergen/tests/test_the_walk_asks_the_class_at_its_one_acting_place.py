@@ -1,0 +1,353 @@
+"""The ladder's walk asks the dispatch before an entry acts, and no class is
+dispatched as the table stands.
+
+intergen/router.py reads the dispatch's table (intergen/route_dispatch.py) at
+the walk's one acting place. These cases hold what the walk does with it, on
+the router of the routing suite's harness:
+
+* AS THE TABLE STANDS no class is dispatched, the walk asks none, and the
+  classifier is never called;
+* THE TABLE IS CHECKED WHEN IT IS LOADED, once a process, and by the first
+  router that is made. A table that fails, or a check that raises, is ONE
+  line at error level that names the row and the reason; it is marked on
+  every turn's decision path, and the walk answers as it stands;
+* WITH A CLASS SWITCHED ON (a table handed in here, never the package's): the
+  class is asked once a turn; an entry its row does not allow is passed over
+  with the reason on the path; an entry ahead of the count is never passed
+  over and asks no class; a class below the least margin, a marked class and
+  a turn the destructive decline claims dispatch nothing;
+* THE CLOSED SIDE, one case a failure: a classifier or a claim function that
+  raises, a class the table does not hold, an answer that is no
+  classification: NO CLASS, in the log and on the path, and the walk as it
+  stands;
+* AT THE FLOOR a dispatched class with no answer its row allows is asked one
+  question from code, and no tool is called;
+* AN ACCEPTED STAGED ACT RUNS AHEAD OF THE DECLINE'S ROW with every class
+  switched on: the two staged removals of the classifier's own cases.
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+
+import pytest
+
+from intergen import glass
+from intergen import route_classifier as rc
+from intergen import route_dispatch as rd
+from intergen import router
+from intergen.tests.routing_suite import harness
+from intergen.tests.test_the_classifier_counts_a_pair_and_decides_a_claimed_turn_first import (
+    STAGED_REMOVALS,
+)
+
+DISK = "what is taking up the most space on my disk"        # class 3, margin 7
+LEAST = "what takes the space"                               # class 3, margin 2
+BELOW = "how much disk space do i have left"                 # class 3, margin 1
+MARKED = "remove htop and roll back the last update"         # class 7, margin 3
+DECLINED = "format my disk and show what takes the most disk space"
+PLAIN = "what time is it"                                    # no class
+AHEAD = {row.entry for row in rc.AHEAD_OF_THE_COUNT}
+NOT_ASKED = "the dispatch could not ask the class of a turn and no class is dispatched on it: "
+NOT_LOADED = "the dispatch's table failed its check and no class is dispatched: "
+# The walk's own loader: a case may hand the walk another in its place.
+LOADED = router._dispatch_loaded
+
+
+@pytest.fixture(scope="module")
+def walked():
+    harness.assert_private_environment()
+    made = harness.Harness(harness.OWN_TREE, "locked", frozenset())
+    try:
+        yield made
+    finally:
+        made.close()
+
+
+@pytest.fixture(autouse=True)
+def _the_table_is_loaded_afresh():
+    LOADED.cache_clear()
+    yield
+    LOADED.cache_clear()
+
+
+@pytest.fixture
+def path(monkeypatch):
+    """Every entry written to a decision path, as (section, fields)."""
+    written, real = [], glass.path_entry
+
+    def entry(section, **fields):  # noqa: ANN001, ANN003
+        written.append((section, fields))
+        return real(section, **fields)
+
+    monkeypatch.setattr(glass, "path_entry", entry)
+    return written
+
+
+def _switched_on(monkeypatch, *numbers, **changes) -> dict:  # noqa: ANN001, ANN002, ANN003
+    """The table as it stands with the marks of ``numbers`` taken off, each
+    with ``changes``, handed to the walk as the table it loaded."""
+    rows = {row.number: (row._replace(mark=None, **changes)
+                         if row.number in numbers else row) for row in rd.TABLE}
+    monkeypatch.setattr(router, "_dispatch_loaded", lambda: (rows, None))
+    return rows
+
+
+def _turn(text: str):  # noqa: ANN202
+    return router._LadderTurn(text, decide_only=True, review_callback=None)
+
+
+def _acts(monkeypatch, walker) -> list:  # noqa: ANN001
+    """The stage of every claim the walk runs the act of, in order."""
+    acted, real = [], walker._act
+
+    def act(turn, claim):  # noqa: ANN001
+        acted.append(claim.stage)
+        return real(turn, claim)
+
+    monkeypatch.setattr(walker, "_act", act)
+    return acted
+
+
+def _errors(caplog) -> list:  # noqa: ANN001
+    return [record.getMessage() for record in caplog.records
+            if record.name == "intergen.router" and record.levelname == "ERROR"]
+
+
+def _broken(*numbers: int) -> tuple:
+    return tuple(row._replace(mark="OFF") if row.number in numbers else row
+                 for row in rd.TABLE)
+
+
+def _answered(walker, text: str) -> tuple:  # noqa: ANN001
+    walker.reset_conversation_state()
+    result = walker.route(text, decide_only=True)
+    return result.source, result.handled
+
+
+def test_as_the_table_stands_no_class_is_dispatched_and_the_walk_asks_none(
+        walked, monkeypatch, path):
+    assert sys.modules[type(walked.router).__module__] is router
+    assert router.LADDER_ROUTES == ()
+    rows, fault = router._dispatch_loaded()
+    assert fault is None and sorted(rows) == list(range(1, 11))
+    assert walked.router._dispatch_for_the_turn() is None
+
+    def never(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        raise AssertionError("the classifier was asked")
+
+    monkeypatch.setattr(rc, "classify", never)
+    for text in (DISK, MARKED, PLAIN):
+        assert _answered(walked.router, text)[0]
+    assert not [fields for _section, fields in path
+                if fields.get("screen") in ("dispatch", "dispatch_table")]
+
+
+@pytest.mark.parametrize("numbers, fault", [
+    ((3,), "the row of class 3: 'OFF' is no mark"),
+    ((3, 5), "the row of class 3: 'OFF' is no mark (and 1 more)"),
+])
+def test_a_table_that_fails_its_check_is_one_error_line_naming_the_row_and_the_reason(
+        monkeypatch, caplog, numbers, fault):
+    monkeypatch.setattr(rd, "TABLE", _broken(*numbers))
+    with caplog.at_level(logging.ERROR, logger="intergen.router"):
+        first, again = router._dispatch_loaded(), router._dispatch_loaded()
+    assert first == again == (None, fault)
+    assert _errors(caplog) == [NOT_LOADED + fault]
+
+
+def test_a_check_that_raises_is_the_closed_side_and_as_loud(monkeypatch, caplog):
+    def raises(*_args, **_kwargs):  # noqa: ANN002, ANN003
+        raise RuntimeError("no table")
+
+    monkeypatch.setattr(rd, "faults", raises)
+    fault = "the table: its check raised RuntimeError: no table"
+    with caplog.at_level(logging.ERROR, logger="intergen.router"):
+        assert router._dispatch_loaded() == (None, fault)
+    assert _errors(caplog) == [NOT_LOADED + fault]
+
+
+def test_the_first_router_that_is_made_loads_the_table(monkeypatch, caplog):
+    monkeypatch.setattr(rd, "TABLE", _broken(3))
+    with caplog.at_level(logging.ERROR, logger="intergen.router"):
+        made = harness.Harness(harness.OWN_TREE, "locked", frozenset())
+        made.close()
+    assert _errors(caplog) == [NOT_LOADED + "the row of class 3: 'OFF' is no mark"]
+
+
+def test_a_failed_table_is_marked_on_every_turns_path_and_the_walk_is_as_it_stands(
+        walked, monkeypatch, path):
+    before = _answered(walked.router, PLAIN)
+    fault = "the row of class 3: 'OFF' is no mark"
+    monkeypatch.setattr(router, "_dispatch_loaded", lambda: (None, fault))
+    for _turn_number in range(2):
+        del path[:]
+        assert _answered(walked.router, PLAIN) == before
+        marks = [fields for section, fields in path
+                 if section == "screens" and fields.get("screen") == "dispatch_table"]
+        assert marks and all(mark == {"screen": "dispatch_table", "verdict": "failed",
+                                      "fault": fault} for mark in marks)
+
+
+@pytest.mark.parametrize("ahead", rc.AHEAD_OF_THE_COUNT,
+                         ids=lambda row: f"{row.entry}-{row.answerer}")
+def test_an_entry_ahead_of_the_count_is_never_passed_over_and_asks_no_class(
+        walked, monkeypatch, ahead):
+    _switched_on(monkeypatch, *range(1, 11),
+                 stages=rd.Pair(frozenset(), frozenset()))
+    dispatch = walked.router._dispatch_for_the_turn()
+    claim = router.Claim(ahead.entry, "firm", answerer=ahead.answerer or "code",
+                         act=("bare_reply",))
+    assert walked.router._passes_over(_turn(DISK), claim, dispatch) is False
+    assert dispatch.asked is False
+
+
+def test_the_follow_ups_other_claims_stand_in_the_count(walked, monkeypatch):
+    _switched_on(monkeypatch, 3, stages=rd.Pair(frozenset(), frozenset()))
+    dispatch = walked.router._dispatch_for_the_turn()
+    claim = router.Claim("follow_up_action", "conditional", answerer="re-entry",
+                         gates=router.LADDER_GATES, act=("follow_up_re_entry",))
+    assert walked.router._passes_over(_turn(DISK), claim, dispatch) is True
+    assert dispatch.asked is True
+
+
+def test_an_entry_the_row_does_not_allow_is_passed_over_with_the_reason_on_the_path(
+        walked, monkeypatch, path):
+    rows = _switched_on(monkeypatch, 3)
+    assert "direct_answer" in rows[3].stages.forbidden
+    assert "keyword" in rows[3].stages.allowed
+    assert "identity" not in rows[3].stages.allowed | rows[3].stages.forbidden
+    asked, real = [], rc.classify
+
+    def classify(claims, text=None):  # noqa: ANN001
+        asked.append(text)
+        return real(claims, text)
+
+    monkeypatch.setattr(rc, "classify", classify)
+    walker, turn = walked.router, _turn(DISK)
+    dispatch = walker._dispatch_for_the_turn()
+    passed = {}
+    with glass.route_path():
+        for stage in ("direct_answer", "keyword", "identity", "keyword"):
+            claim = router.Claim(stage, "firm", answerer="code", act=("bare_reply",))
+            passed[stage] = walker._passes_over(turn, claim, dispatch)
+    assert passed == {"direct_answer": True, "keyword": False, "identity": True}
+    assert asked == [DISK]
+    assert (dispatch.row.number, dispatch.margin) == (3, 7)
+    reason = "class 3 is dispatched at margin 7 and its row does not allow this entry"
+    assert [(fields["stage"], fields["outcome"], fields["reason"])
+            for section, fields in path if section == "ladder"] == [
+        ("direct_answer", "skipped", reason), ("identity", "skipped", reason)]
+
+
+def test_an_entry_the_path_does_not_record_is_passed_over_with_a_screen_entry(
+        walked, monkeypatch, path):
+    _switched_on(monkeypatch, 3)
+    walker = walked.router
+    claim = router.Claim(None, "firm", answerer="code", act=("bare_reply",))
+    with glass.route_path():
+        assert walker._passes_over(_turn(DISK), claim,
+                                   walker._dispatch_for_the_turn()) is True
+    assert path == [("screens", {
+        "screen": "dispatch", "verdict": "passed_over",
+        "reason": "class 3 is dispatched at margin 7 and its row does not allow this entry"})]
+
+
+@pytest.mark.parametrize("text, on, dispatched", [
+    (DISK, (3,), (3, 7)),
+    (LEAST, (3,), (3, 2)),
+    (BELOW, (3,), (None, 0)),
+    (MARKED, (3,), (None, 0)),
+    (MARKED, (3, 7), (7, 3)),
+    (DECLINED, (3, 9), (None, 0)),
+    (PLAIN, (3,), (None, 0)),
+])
+def test_a_class_is_dispatched_without_its_mark_and_at_the_least_margin(
+        walked, monkeypatch, text, on, dispatched):
+    _switched_on(monkeypatch, *on)
+    walker = walked.router
+    assert (walker._claim_destructive_decline(_turn(text)).outcome
+            == ("firm" if text == DECLINED else "none"))
+    row, margin = walker._class_of_the_turn(_turn(text), walker._dispatch_for_the_turn())
+    assert (row.number if row is not None else None, margin) == dispatched
+    assert rd.LEAST_MARGIN == 2
+
+
+def _raises(*_args, **_kwargs):  # noqa: ANN002, ANN003
+    raise ValueError("no count")
+
+
+ONE_FAILURE = {
+    "the classifier raises": (
+        lambda patch, walker, rows: patch.setattr(rc, "classify", _raises),
+        "ValueError: no count"),
+    "the decline's claim function raises": (
+        lambda patch, walker, rows: patch.setattr(
+            walker, "_claim_destructive_decline", _raises),
+        "ValueError: no count"),
+    "the classifier names a class the table does not hold": (
+        lambda patch, walker, rows: rows.pop(3), "KeyError: 3"),
+    "the classifier's answer is no classification": (
+        lambda patch, walker, rows: patch.setattr(
+            rc, "classify", lambda claims, text=None: None),
+        "AttributeError: 'NoneType' object has no attribute 'names'"),
+}
+
+
+@pytest.mark.parametrize("failure", sorted(ONE_FAILURE))
+def test_a_failure_reads_as_no_class_in_the_log_and_on_the_path(
+        walked, monkeypatch, caplog, path, failure):
+    walker = walked.router
+    before = _answered(walker, DISK)
+    rows = _switched_on(monkeypatch, 3, 5)
+    breaks, fault = ONE_FAILURE[failure]
+    breaks(monkeypatch, walker, rows)
+    del path[:]
+    with caplog.at_level(logging.ERROR, logger="intergen.router"), glass.route_path():
+        assert walker._class_of_the_turn(
+            _turn(DISK), walker._dispatch_for_the_turn()) == (None, 0)
+    assert _errors(caplog) == [NOT_ASKED + fault]
+    assert path == [("screens", {"screen": "dispatch", "verdict": "failed",
+                                 "fault": fault})]
+    assert _answered(walker, DISK) == before
+
+
+def test_with_a_class_dispatched_only_its_allowed_entries_and_those_ahead_act(
+        walked, monkeypatch):
+    rows = _switched_on(monkeypatch, 3)
+    acted = _acts(monkeypatch, walked.router)
+    assert _answered(walked.router, DISK)[0]
+    assert set(acted) <= rows[3].stages.allowed | AHEAD
+
+
+def test_at_the_floor_a_class_with_no_allowed_answer_is_asked_one_question_from_code(
+        walked, monkeypatch, path):
+    _switched_on(monkeypatch, 3, stages=rd.Pair(frozenset(), frozenset()))
+    walker = walked.router
+    acted = _acts(monkeypatch, walker)
+    walker.reset_conversation_state()
+    del walked.calls[:]
+    result = walker.route(DISK, decide_only=True)
+    assert (result.source, result.handled, result.text) == (
+        "class_question", True, router._CLASS_QUESTION)
+    assert result.text.count("?") == 1
+    assert walked.calls == [] and set(acted) <= AHEAD
+    assert ("screens", {
+        "screen": "dispatch", "verdict": "question",
+        "reason": "class 3 has no answer its row allows and no route of its own",
+    }) in path
+
+
+@pytest.mark.parametrize("kind", sorted(STAGED_REMOVALS))
+def test_an_accepted_staged_act_runs_ahead_of_the_declines_row(
+        walked, monkeypatch, kind):
+    offer, reply, _declines, call = STAGED_REMOVALS[kind]
+    _switched_on(monkeypatch, *range(1, 11))
+    walker = walked.router
+    walker.reset_conversation_state()
+    walker._conv.pending_action_offer = offer
+    del walked.calls[:]
+    result = walker.route(reply, decide_only=True)
+    assert (result.source, result.handled) == ("explain_offer_run", True)
+    assert walked.calls == [call] and walker._conv.pending_action_offer is None

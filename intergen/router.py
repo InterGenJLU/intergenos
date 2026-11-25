@@ -39,6 +39,8 @@ from typing import Any, Callable
 from intergen import glass
 from intergen import persona
 from intergen import capability_registry
+from intergen import route_classifier
+from intergen import route_dispatch
 from intergen import turn_work
 from intergen import verb_forms
 from intergen.conversation_state import (
@@ -5481,6 +5483,59 @@ LADDER_ACTS = (
 # carried to the act of the next.
 LADDER_GATES = ("turn_forbids_tools", "destructive_barrier", "registry")
 
+# THE ROUTES OF A CLASS the walk holds, by the names a row of the dispatch's
+# table gives them (route_dispatch.Row.route). The table is closed, and it is
+# empty: no class has a route of its own yet, so a row that names one fails
+# the table's check.
+LADDER_ROUTES: "tuple[str, ...]" = ()
+
+# What a person is asked where a dispatched class has no answer its row
+# allows and no route of its own: one question from code, and no tool.
+_CLASS_QUESTION = ("I don't have a sure answer to that as you asked it. "
+                   "Can you say it another way?")
+
+
+@functools.cache
+def _dispatch_loaded() -> "tuple[types.MappingProxyType | None, str | None]":
+    """THE DISPATCH'S TABLE AS THE WALK READS IT, loaded once a process: its
+    rows by class and no fault, or no rows and the fault.
+
+    The table's check (route_dispatch.faults) runs here: against the routing
+    contract, the ladder's stages and the routes the walk holds. A table that
+    fails it, or a check that raises, dispatches no class: every turn is the
+    walk's as it stands, with the fault on its decision path
+    (_dispatch_for_the_turn). THE FAILURE IS LOUD: ONE line at error level
+    in the service's log, naming the row and the reason."""
+    try:
+        found = route_dispatch.faults(LADDER_STAGES, LADDER_ROUTES)
+        rows = {row.number: row for row in route_dispatch.TABLE}
+    except Exception as error:  # noqa: BLE001 - any failure is the closed side
+        found, rows = ((None, "its check raised "
+                              f"{type(error).__name__}: {error}"),), {}
+    if not found:
+        return types.MappingProxyType(rows), None
+    number, reason = found[0]
+    fault = (("the table" if number is None else f"the row of class {number}")
+             + f": {reason}"
+             + (f" (and {len(found) - 1} more)" if len(found) > 1 else ""))
+    logger.error("the dispatch's table failed its check and no class is "
+                 "dispatched: %s", fault)
+    return None, fault
+
+
+class _DispatchTurn:
+    """What the dispatch knows of one turn: the table's rows and, once the
+    class has been asked, the row of the class that is dispatched on this
+    turn (None: no class is) with the margin it was named at."""
+
+    __slots__ = ("rows", "asked", "row", "margin")
+
+    def __init__(self, rows) -> None:  # noqa: ANN001
+        self.rows = rows
+        self.asked = False
+        self.row = None
+        self.margin = 0
+
 # THE WRITERS A CLAIM'S NOTES MAY NAME, each with the function the walk calls
 # for it. The table is closed and holds trace writers only: the route trail,
 # the glass trace, the decision path's own entries and the root span's
@@ -5871,6 +5926,9 @@ class ConversationRouter(RouterInterface):
         self._tools = tool_registry
         self._semantic = semantic_matcher
         self._llm = llm
+        # The dispatch's table is checked when the first router is made, so
+        # a table that fails says so in the log at the service's start.
+        _dispatch_loaded()
         # Phone-a-friend EscalationManager (optional). Used ONLY for the heuristic
         # OFFER (decision #4): should_escalate() decides whether to attach a
         # non-committal offer to a local answer. The router NEVER sends to a provider
@@ -6678,8 +6736,11 @@ class ConversationRouter(RouterInterface):
         share. An entry that has been separated returns a Claim: the walk
         writes what the claim owes the trace (_note_claim), commits the
         change of an entry that does not claim (_commit_declining), and runs
-        a claiming entry's act at ONE place (_act). An act that answers
-        nothing lets the ladder resume at the next entry (_resume_after, THE
+        a claiming entry's act at ONE place (_act). Where a class is
+        dispatched (route_dispatch), an entry that the row of the turn's
+        class does not allow is passed over at that place and its act does
+        not run (_passes_over). An act that answers nothing, and an entry
+        passed over, let the ladder resume at the next entry (_resume_after, THE
         RESUME ROW). An entry not yet separated returns its answer, or None.
         The first answer wins, and the last step answers every turn that
         reaches it.
@@ -6705,6 +6766,7 @@ class ConversationRouter(RouterInterface):
         turn = _LadderTurn(user_input, decide_only=decide_only,
                            review_callback=review_callback)
         steps = LADDER_STEPS
+        dispatch = self._dispatch_for_the_turn()
         at = 0
         while at < len(steps):
             said = getattr(self, steps[at])(turn)
@@ -6719,7 +6781,14 @@ class ConversationRouter(RouterInterface):
                 self._commit_declining(turn, said)
                 at += 1
                 continue
-            result = self._act(turn, said)
+            if dispatch is not None and self._passes_over(turn, said, dispatch):
+                # The row of the turn's class does not allow the entry: its
+                # act does not run. At the floor the class's own answer
+                # stands in for it.
+                result = (self._dispatch_floor(turn, dispatch)
+                          if at == len(steps) - 1 else None)
+            else:
+                result = self._act(turn, said)
             if result is not None:
                 return result
             at = self._resume_after(at, turn, said)
@@ -6832,6 +6901,105 @@ class ConversationRouter(RouterInterface):
         at the next entry. What the act did stays done: nothing is undone and
         nothing is replayed. One function, with one call site in the walk."""
         return at + 1
+
+    def _dispatch_for_the_turn(self) -> "_DispatchTurn | None":
+        """The dispatch's state for one turn, or None where no class is
+        dispatched: every row of the table carries its mark, or the table
+        failed its check. A failed table is marked on the turn's decision
+        path here, on every turn, and the walk asks no class."""
+        rows, fault = _dispatch_loaded()
+        if rows is None:
+            glass.path_entry("screens", screen="dispatch_table",
+                             verdict="failed", fault=fault)
+            return None
+        if not any(row.mark is None for row in rows.values()):
+            return None
+        return _DispatchTurn(rows)
+
+    def _passes_over(self, turn: "_LadderTurn", claim: "Claim",
+                     dispatch: "_DispatchTurn") -> bool:
+        """THE DISPATCH'S ONE CHECK, at the walk's one acting place: whether
+        the row of the turn's class does not allow the entry that is about to
+        act. True: the entry is passed over, its act does not run, and the
+        reason is on the decision path.
+
+        An entry that stands AHEAD OF THE COUNT (route_classifier.
+        AHEAD_OF_THE_COUNT: the pending offers, the bare affirmative guard,
+        the follow-up's question back, the destructive decline) is never
+        passed over and asks no class: it acts where the walk reaches it.
+        The class is asked ONCE a turn, before the first act of any other
+        entry (_class_of_the_turn). Where no class is dispatched on the turn
+        every entry acts as it does today. Where one is, an entry acts only
+        if its stage is one of the row's allowed stages."""
+        if any(claim.stage == ahead.entry
+               and ahead.answerer in (None, claim.answerer)
+               for ahead in route_classifier.AHEAD_OF_THE_COUNT):
+            return False
+        if not dispatch.asked:
+            dispatch.asked = True
+            dispatch.row, dispatch.margin = self._class_of_the_turn(
+                turn, dispatch)
+        row = dispatch.row
+        if row is None or claim.stage in row.stages.allowed:
+            return False
+        reason = (f"class {row.number} is dispatched at margin "
+                  f"{dispatch.margin} and its row does not allow this entry")
+        if claim.stage is None:
+            glass.path_entry("screens", screen="dispatch",
+                             verdict="passed_over", reason=reason)
+        else:
+            self._stage(claim.stage, "skipped", None, reason=reason)
+        return True
+
+    def _class_of_the_turn(self, turn: "_LadderTurn",
+                           dispatch: "_DispatchTurn"
+                           ) -> "tuple[route_dispatch.Row | None, int]":
+        """The row of the class that is dispatched on this turn and the
+        margin it is named at; (None, 0) where no class is.
+
+        The classifier is asked with the turn's text as the entries read it
+        here and with the destructive decline's claim, asked of that entry's
+        own claim function, which reads the text and writes nothing: a turn
+        the decline claims is class 9 ahead of the count, at margin 0, and no
+        class of its text is dispatched. A class is dispatched where its row
+        carries no mark and its margin is at least the table's least margin.
+        THE CLOSED SIDE: a classifier or a claim function that raises, and a
+        class the table does not hold, read as NO CLASS, with the failure in
+        the log and on the decision path; the walk goes on as it stands."""
+        try:
+            decline = self._claim_destructive_decline(turn)
+            claims = [] if decline.outcome == "none" else [(
+                decline.stage, decline.outcome, decline.answerer,
+                decline.intent, decline.tool)]
+            said = route_classifier.classify(claims, turn.user_input)
+            if said.names is route_classifier.ABSTAIN:
+                return None, 0
+            row = dispatch.rows[said.names]
+        except Exception as error:  # noqa: BLE001 - any failure is the closed side
+            fault = f"{type(error).__name__}: {error}"
+            logger.error("the dispatch could not ask the class of a turn and "
+                         "no class is dispatched on it: %s", fault)
+            glass.path_entry("screens", screen="dispatch", verdict="failed",
+                             fault=fault)
+            return None, 0
+        if row.mark is not None or said.margin < route_dispatch.LEAST_MARGIN:
+            return None, 0
+        return row, said.margin
+
+    def _dispatch_floor(self, turn: "_LadderTurn", dispatch: "_DispatchTurn"
+                        ) -> "RouteResult":
+        """What answers a dispatched class at the walk's floor, where every
+        entry its row allows was passed or answered nothing and the floor
+        itself is not allowed: the class's own route, and no row names one
+        yet (LADDER_ROUTES is empty), so ONE question from code, with no tool
+        and no model."""
+        glass.path_entry("screens", screen="dispatch", verdict="question",
+                         reason=f"class {dispatch.row.number} has no answer "
+                                "its row allows and no route of its own")
+        return RouteResult(
+            text=_CLASS_QUESTION, source="class_question", handled=True,
+            answer_linkage=AnswerLinkage(kind="code",
+                                         renderer="class_question"))
 
     def _ladder_opening(self, turn: "_LadderTurn") -> "RouteResult | None":
         """The turn's opening: its per-turn readings and resets. It answers nothing."""
