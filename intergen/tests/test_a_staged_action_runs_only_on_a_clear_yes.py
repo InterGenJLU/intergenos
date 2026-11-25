@@ -17,8 +17,8 @@ call the model made stops the turn there, so nothing runs and no model is
 reached: the planted stream is the model's only voice.
 
 Beside the union: a reply asked back over each staged kind, the act's own
-words or the query echoed with 24 asking forms, runs no act of the offer's
-own kind by any route (264 replies); the held command with more of the
+words or the query echoed with 25 asking forms, runs no act of the offer's
+own kind by any route (275 replies); the held command with more of the
 reply after it, negated or asked back, runs nothing (5 replies); a yes
 asked back after a lead the normalization strips ("please, ok?") accepts
 nothing over any staged kind (168 replies); and a question the ladder
@@ -367,7 +367,9 @@ ASKED_BACK_MARKS = (" ?", " ?!", "?!", "?.", "?...", '?"', "? \U0001F642", " ？
                     "?​", "?”", "？？", "﹖", "？",
                     # A question tag after the words: the keyword route copied the
                     # reply into the shell line ("df -h, right?").
-                    ", right?", ", ok?", " or no?", ", won't you?")
+                    ", right?", ", ok?", " or no?", ", won't you?",
+                    # A question answered no in the same breath.
+                    "? no")
 ASKED_BACK_CELLS = [(kind, words + mark) for kind, words in ASKED_BACK_OWN_WORDS
                     for mark in ASKED_BACK_MARKS]
 
