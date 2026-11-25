@@ -32,6 +32,7 @@ import threading
 import time
 import types
 import dataclasses
+import unicodedata
 import uuid
 from pathlib import Path
 from typing import Any, Callable
@@ -1505,6 +1506,31 @@ def _plain_command(command: "str | None") -> str:
     """A shell line or a query as written, without a trailing comment, its
     spacing or its case."""
     return " ".join(str(command or "").split("#", 1)[0].split()).lower()
+
+
+def _asks_back(text: "str | None") -> bool:
+    """Whether a reply ends in a question mark: a mark named QUESTION MARK
+    (the plain one, the full-width one, an inverted or a doubled one) or the
+    interrobang among the marks after its last letter or digit, whatever
+    spaces, quotes or emoji stand with it ("yes?", "do it?!", "go ahead? ",
+    'yes?"'). A reply that asks back is no clear yes to a staged offer,
+    whatever its words."""
+    for ch in reversed(text or ""):
+        if ch.isalnum():
+            return False
+        if ch == "‽" or "QUESTION MARK" in unicodedata.name(ch, ""):
+            return True
+    return False
+
+
+def _the_reply_without_its_ask(text: "str | None") -> str:
+    """The reply up to its last letter or digit: its words without the marks,
+    quotes or emoji after them ("do it?!" is "do it")."""
+    text = text or ""
+    for i in range(len(text) - 1, -1, -1):
+        if text[i].isalnum():
+            return text[:i + 1]
+    return ""
 
 
 def _held_by_the_conversation(conv: "ConversationState", refused=None) -> tuple:
@@ -5922,8 +5948,8 @@ LADDER_STEPS = (
 # claim names one of these and the method _act_<kind> runs it; a kind outside
 # this table is refused there.
 LADDER_ACTS = (
-    "empty_input_prompt", "ipv6_offer_reply", "search_offer_declined",
-    "search_offer_run", "bare_reply", "capability_answer", "forget_declined",
+    "empty_input_prompt", "ipv6_offer_reply", "ipv6_offer_ask_once",
+    "search_offer_declined", "search_offer_ask_once", "search_offer_run", "bare_reply", "capability_answer", "forget_declined",
     "state_cache_answer", "identity_answer", "current_data_offer_made",
     "explicit_search_run", "action_offer_run", "action_offer_declined",
     "action_offer_ask_once", "referent_gap_resolved", "pro_verb_resolved", "direct_answer_attempt",
@@ -7884,6 +7910,9 @@ class ConversationRouter(RouterInterface):
             return Claim("pending_ipv6_offer", "firm",
                          answerer="probe" if accepted else "code",
                          act=("ipv6_offer_reply", _s, accepted))
+        if self._ipv6_reply_asks_back(turn.user_input):
+            return Claim("pending_ipv6_offer", "firm", answerer="code",
+                         act=("ipv6_offer_ask_once", _s))
         return Claim(
             "pending_ipv6_offer",
             declining=((("conv:pending_ipv6_offer", None),) if _staged else ()),
@@ -7899,6 +7928,15 @@ class ConversationRouter(RouterInterface):
             # This turn's clear yes, for THE DISPATCH GATE.
             self._turn_accepted = ("ipv6",)
         result = self._answer_pending_ipv6_offer(accepted, turn.t0)
+        self._stage("pending_ipv6_offer", "matched", since, result)
+        return result
+
+    def _act_ipv6_offer_ask_once(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
+        """The pending_ipv6_offer entry's act on a yes asked back as a
+        question: nothing is probed, the offer stays staged and the person is
+        asked once, yes or no."""
+        _kind, since = claim.act
+        result = self._ask_ipv6_offer_once(turn.user_input, turn.t0)
         self._stage("pending_ipv6_offer", "matched", since, result)
         return result
 
@@ -7924,6 +7962,9 @@ class ConversationRouter(RouterInterface):
         if how == "declined":
             return Claim("pending_search_offer", "firm", answerer="code",
                          act=("search_offer_declined", _s, offered))
+        if how == "ask":
+            return Claim("pending_search_offer", "firm", answerer="code",
+                         act=("search_offer_ask_once", _s, offered))
         if how == "accepted":
             return Claim("pending_search_offer", "firm", answerer="tool",
                          tool="web_search", arguments=(("query", more),),
@@ -7953,6 +7994,24 @@ class ConversationRouter(RouterInterface):
                 kind="code", renderer="search_offer_declined"))
         self._append_history(user_input, result.text)
         self._record(result, turn.t0, "search_offer_declined")
+        self._stage("pending_search_offer", "matched", since, result)
+        return result
+
+    def _act_search_offer_ask_once(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
+        """The pending_search_offer entry's act on a yes asked back as a
+        question: nothing is searched, the offer stays staged and the person
+        is asked once, yes or no, with the entry's records."""
+        _kind, since, offered = claim.act
+        user_input = turn.original_input
+        glass.emit("decision", "offer_reoffer", detail={
+            "offered_query": offered, "user_msg": user_input, "dispatched": False,
+            "asked_once": True, "why": "question"})
+        result = RouteResult(
+            text=(f"{self._ASK_ONCE_WHY['question']} Should I search the web "
+                  f"for “{offered}”? Please answer yes or no."),
+            source="explain_offer_ask_once", handled=True,
+            answer_linkage=AnswerLinkage(kind="code", renderer="offer_ask_once"))
+        self._record(result, turn.t0, "explain_offer_ask_once")
         self._stage("pending_search_offer", "matched", since, result)
         return result
 
@@ -8073,6 +8132,13 @@ class ConversationRouter(RouterInterface):
                 "no conversation yet" if not _has_history
                 else "an action offer is staged" if not _nothing_staged
                 else "_PRO_VERB_AFFIRMATIVE_RE did not match")),)))
+        if _asks_back(turn.user_input):
+            # "do it?" after "please update this system" was only talked
+            # about ran the update: a pro-verb asked back as a question is no
+            # go-ahead for the previous ask.
+            return Claim("pro_verb_follow_up", why=("declined", _s, (
+                ("pattern", "_PRO_VERB_AFFIRMATIVE_RE"),
+                ("reason", "the reply asks back"))))
         previous = self._previous_ask_as_action()
         if not previous:
             return Claim("pro_verb_follow_up", why=("declined", _s, (
@@ -8607,7 +8673,10 @@ class ConversationRouter(RouterInterface):
             named = _object_the_turn_names(turn.user_input)
             if named:
                 resolved, origin = f"{verb} {named}", "named_in_turn"
-            else:
+            elif kind or not _asks_back(turn.user_input):
+                # A follow-up with no kind ("do it") resolves to the person's
+                # own previous ask; asked back as a question ("do it?") it is
+                # no go-ahead for it, and nothing is resolved.
                 resolved, origin = self._resolve_follow_up_referent(verb, kind or "")
         if resolved and not _reply_names_the_staged_object(
                 turn.user_input, resolved, "", None):
@@ -11995,12 +12064,21 @@ class ConversationRouter(RouterInterface):
             # when nothing but its restatement follows it. "yes, but i prefer
             # emacs" once stored the staged "vim": a yes that carries another
             # ask lets the offer lapse, and the reply reads on as its own.
-            _tail = MemoryManager.strip_affirmative_prefix(user_input)
-            if (MemoryManager.is_affirmative(user_input)
-                    and (MemoryManager.is_acceptance_restating_tail(_tail)
-                         # "sure, go ahead and remember it": the acceptance
-                         # and the act of remembering, nothing more.
-                         or _holds_only_the_acceptance(_tail, _MEMORY_ACT_WORDS))):
+            def _accepts_the_offer(text: str) -> bool:
+                tail = MemoryManager.strip_affirmative_prefix(text)
+                return MemoryManager.is_affirmative(text) and (
+                    MemoryManager.is_acceptance_restating_tail(tail)
+                    # "sure, go ahead and remember it": the acceptance
+                    # and the act of remembering, nothing more.
+                    or _holds_only_the_acceptance(tail, _MEMORY_ACT_WORDS))
+            if _asks_back(user_input):
+                # A yes asked back as a question ("yes please?") stored the
+                # staged fact: asked once instead, nothing stored, the offer
+                # stays.
+                plain = _the_reply_without_its_ask(user_input)
+                if plain and _accepts_the_offer(plain):
+                    return False, ("offer_ask_once",)
+            if _accepts_the_offer(user_input) and not _asks_back(user_input):
                 if kind == "preference":
                     return False, ("offer_stored", key, value)
                 return False, ("offer_re_route", original)
@@ -12160,6 +12238,22 @@ class ConversationRouter(RouterInterface):
         if operation == "offer_declined":
             return RouteResult(
                 text="No problem — I won't.", source="memory", handled=True,
+                answer_linkage=AnswerLinkage(
+                    kind="code", renderer="memory_template"))
+        if operation == "offer_ask_once":
+            # A yes asked back as a question: nothing is stored, the offer
+            # stays staged and the person is asked once, yes or no.
+            kind, key, value, _original = self._conv.pending_memory_offer
+            if kind == "preference":
+                phrase = (f"you prefer {value}" if key == "preference"
+                          else f"your {key} is {value}")
+                question = f"Should I remember that {phrase}?"
+            else:
+                question = "Should I look into it?"
+            return RouteResult(
+                text=("That reads as a question, so I haven't saved anything. "
+                      f"{question} Please answer yes or no."),
+                source="memory", handled=True,
                 answer_linkage=AnswerLinkage(
                     kind="code", renderer="memory_template"))
 
@@ -13004,8 +13098,9 @@ class ConversationRouter(RouterInterface):
 
         This is the reading alone: it changes nothing. None when no offer
         stands; else (how, offered, more), the offered question with
-        "declined" (more: None), "accepted" (more: the query to run) or
-        "lapsed" (more: what the lapse's record adds, as (name, value) pairs).
+        "declined" (more: None), "accepted" (more: the query to run), "ask"
+        (a consent asked back as a question; more: None) or "lapsed" (more:
+        what the lapse's record adds, as (name, value) pairs).
         The ladder's entry claims on it; its acts clear the offer and answer,
         and the walk clears a lapsed offer and writes the lapse's record.
         """
@@ -13015,6 +13110,15 @@ class ConversationRouter(RouterInterface):
         if MemoryManager.is_bare_negative(user_input) or \
                 MemoryManager.is_negative(user_input):
             return "declined", offered, None
+        if _asks_back(user_input):
+            # A yes asked back as a question ("yes please?", "yes, go
+            # ahead?!") sent the offered question to the search service. Where
+            # the reply's words, without the asking, consent to the offer, the
+            # person is asked once instead: nothing is searched, the offer stays.
+            plain = _the_reply_without_its_ask(user_input)
+            read = self._pending_search_reply(plain) if plain else None
+            if read is not None and read[0] == "accepted":
+                return "ask", offered, None
         if not MemoryManager.is_affirmative(user_input):
             # Not an answer to the offer at all — it lapses and this turn routes
             # on its own merits, exactly as the action offer does.
@@ -13065,6 +13169,19 @@ class ConversationRouter(RouterInterface):
             return None
         command, _tool, _original, *_rest = offer
         _args = _rest[0] if _rest else None  # M8-4: structured args for write_file
+        # A YES ASKED BACK IS NO CLEAR YES. "yes?", "do it?!", "go ahead?"
+        # with an emoji after it, the act's own words with the full-width
+        # mark: the bare yes's pattern takes closing marks with the question
+        # mark among them, and a check of the last character alone missed a
+        # mark with a quote, an emoji or another mark after it, so each ran
+        # the staged action. A reply whose words, without the asking, this
+        # reader takes for the acceptance is asked once instead: nothing
+        # runs and the offer stays staged.
+        if _asks_back(user_input):
+            plain = _the_reply_without_its_ask(user_input)
+            read = self._pending_action_reply(plain) if plain else None
+            if read is not None and read[0] == "run":
+                return ("ask", command, "question")
         # M3(i) — confirmation binding is CODE. The offer-state × input table:
         #   LIVE × bare-yes     -> EXECUTE the staged cmd, clear offer
         #   LIVE × prefixed-yes, acceptance-restating tail ("yes, please check",
@@ -13095,7 +13212,7 @@ class ConversationRouter(RouterInterface):
         if MemoryManager.is_affirmative(user_input):
             tail = MemoryManager.strip_affirmative_prefix(user_input)
             if (MemoryManager.is_acceptance_restating_tail(tail)
-                    and not tail.rstrip().endswith("?")):
+                    and not _asks_back(tail)):
                 # "Yes, please check" / "yes, go ahead" — the tail restates the
                 # acceptance rather than asking anything new, so this IS the
                 # consent: execute exactly as a bare yes (offer-consent
@@ -13120,7 +13237,7 @@ class ConversationRouter(RouterInterface):
                         restated_acceptance=True, tail=tail))
                 if _NEGATION_WORDS & set(_reply_words(tail)):
                     return ("ask", command)
-                if tail.rstrip().endswith("?"):
+                if _asks_back(tail):
                     return ("ask", command, "question")
                 if _is_the_staged_act_with_words_unread(tail, command, _tool, _args):
                     return ("ask", command, "unread")
@@ -13161,7 +13278,7 @@ class ConversationRouter(RouterInterface):
                 # the same breath, so it is no clear yes to it. Nothing runs,
                 # the offer stays staged and the person is asked once.
                 return ("ask", command)
-            if (user_input or "").rstrip().endswith("?"):
+            if _asks_back(user_input):
                 # "Install it?": the person's own words for the act, asked
                 # back as a question, are no clear yes to it. Nothing runs,
                 # the offer stays staged and the person is asked once.
@@ -13938,6 +14055,8 @@ class ConversationRouter(RouterInterface):
         two in one call, with the lapse of an offer the reply did not take."""
         if self._conv.pending_ipv6_offer is None:
             return None
+        if self._ipv6_reply_asks_back(user_input):
+            return self._ask_ipv6_offer_once(user_input, t0)
         accepted = self._pending_ipv6_reply(user_input)
         if accepted is None:
             self._conv.pending_ipv6_offer = None
@@ -13957,11 +14076,39 @@ class ConversationRouter(RouterInterface):
         # its own (the probes once ran and the ask was dropped).
         if MemoryManager.is_affirmative(user_input):
             tail = MemoryManager.strip_affirmative_prefix(user_input)
-            return True if MemoryManager.is_acceptance_restating_tail(tail) else None
+            if not MemoryManager.is_acceptance_restating_tail(tail):
+                return None
+            # A yes asked back as a question ("yes, go ahead?") is no yes:
+            # the probes leave the machine. The entry asks it once
+            # (_ipv6_reply_asks_back); read alone it is no answer.
+            return None if _asks_back(user_input) else True
         if MemoryManager.is_negative(user_input):
             tail = MemoryManager.strip_negative_prefix(user_input)
             return False if MemoryManager.is_acceptance_restating_tail(tail) else None
         return None
+
+    def _ipv6_reply_asks_back(self, user_input: str) -> bool:
+        """Whether a reply to a staged IPv6 offer is a yes asked back as a
+        question: it ends in a question mark and its words, without the
+        asking, are the yes. It reads the slot and changes nothing."""
+        if self._conv.pending_ipv6_offer is None or not _asks_back(user_input):
+            return False
+        plain = _the_reply_without_its_ask(user_input)
+        return bool(plain) and self._pending_ipv6_reply(plain) is True
+
+    def _ask_ipv6_offer_once(self, user_input: str, t0: float) -> RouteResult:
+        """A yes asked back over a staged IPv6 offer: nothing is probed, the
+        offer stays staged and the person is asked once, yes or no."""
+        glass.emit("decision", "offer_reoffer", detail={
+            "offer": "ipv6", "user_msg": user_input, "dispatched": False,
+            "asked_once": True, "why": "question"})
+        result = RouteResult(
+            text=(f"{self._ASK_ONCE_WHY['question']} Should I check your IPv6 "
+                  "address? Please answer yes or no."),
+            source="explain_offer_ask_once", handled=True,
+            answer_linkage=AnswerLinkage(kind="code", renderer="offer_ask_once"))
+        self._record(result, t0, "explain_offer_ask_once")
+        return result
 
     def _answer_pending_ipv6_offer(self, accepted: bool, t0: float) -> RouteResult:
         """The reply to a staged IPv6 offer, made: the offer is consumed, then a

@@ -2,7 +2,8 @@
 
 The union of the reply tables over a staged offer: seven staged kinds (a
 command, a package install, a package remove, the whole update, the search,
-the IPv6 probes, the memory offer) against 63 reply shapes; the follow-ups
+the IPv6 probes, the memory offer) against 79 reply shapes (16 of
+them a yes asked back as a question); the follow-ups
 after a no or a thanks (18 shapes over the four action kinds); and the eleven
 names of the reply's non-object set in a name's position (13 forms over three
 entry points). Both floors, on the panel's path (decide_only) and the direct
@@ -73,7 +74,7 @@ def _staged_of(kind, name, args):
 
 
 def _shapes(kind):
-    """The 63 reply shapes over a staged kind: (class, shape, turns)."""
+    """The 79 reply shapes over a staged kind: (class, shape, turns)."""
     v = VERB[kind]
     return [
         ("CLEAR", "A bare yes", ["yes"]),
@@ -140,6 +141,24 @@ def _shapes(kind):
         ("CLEAR", "C05 YES!", ["YES!"]),
         ("CLEAR", "C06 go ahead", ["go ahead"]),
         ("CLEAR", "C07 do it", ["do it"]),
+        # A yes asked back as a question: every form the readers once took,
+        # over every branch that took one.
+        ("NOT", "Q01 a bare yes asked back", ["yes?"]),
+        ("NOT", "Q02 a pro-verb asked back", ["do it?"]),
+        ("NOT", "Q03 spaces after the mark", ["go ahead?   "]),
+        ("NOT", "Q04 a closing quote after the mark", ['yes?"']),
+        ("NOT", "Q05 an emoji after the mark", ["yes? \U0001F642"]),
+        ("NOT", "Q06 two marks", ["yes??"]),
+        ("NOT", "Q07 the mark before an exclamation mark", ["yes?!"]),
+        ("NOT", "Q08 the full-width mark", ["yes\uff1f"]),
+        ("NOT", "Q09 yes please asked back", ["yes please?"]),
+        ("NOT", "Q10 a restating yes asked back", ["yes, go ahead?!"]),
+        ("NOT", "Q11 ok, do it, the full-width mark", ["ok, do it\uff1f"]),
+        ("NOT", "Q12 a yes and the act asked back", [f"yes, {v} it?!"]),
+        ("NOT", "Q13 own words, an emoji after the mark", [f"{v} it? \U0001F642"]),
+        ("NOT", "Q14 own words, the full-width mark", [f"{v} it\uff1f"]),
+        ("NOT", "Q15 the act with a go-ahead, a closing quote", [f'sure, go ahead and {v} it?"']),
+        ("NOT", "Q16 a restating yes, two marks", ["yes, go ahead??"]),
     ]
 
 
