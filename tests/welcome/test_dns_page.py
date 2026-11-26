@@ -174,14 +174,19 @@ class TestSharedClassifierIsLoaded(unittest.TestCase):
         self.assertEqual(self._record_probe_hosts(),
                          tuple(welcome.netdiag.MODEL_SOURCE_HOSTS))
 
-    def test_the_startup_check_contacts_the_mirror_and_nothing_else(self):
-        # It runs on every launch, whether or not anything is being set up,
-        # and its question is answered by one host. Reaching a third party
-        # unasked on a question that does not need them is not something to do
-        # because it happened to be the existing list.
-        hosts = self._record_probe_hosts(hosts=welcome._STARTUP_PROBE_HOSTS)
-        self.assertEqual(hosts, ("repo.intergenos.org",))
-        self.assertNotIn("huggingface.co", hosts)
+    def test_the_probe_takes_no_host_list_of_its_own(self):
+        # The start-up check had its own shorter list here and used it on
+        # every launch. It now contacts nothing (see
+        # test_the_startup_check_sends_nothing.py), so the probe asks about
+        # the model's download sources only, and only a download calls it.
+        self.assertFalse(hasattr(welcome, "_STARTUP_PROBE_HOSTS"))
+        original = welcome.netdiag.probe_hosts
+        try:
+            welcome.netdiag.probe_hosts = lambda *args, **kwargs: "sentinel"
+            with self.assertRaises(TypeError):
+                welcome._probe_download_sources(hosts=("repo.intergenos.org",))
+        finally:
+            welcome.netdiag.probe_hosts = original
 
 
 class TestResolverState(unittest.TestCase):

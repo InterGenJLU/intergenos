@@ -2391,7 +2391,10 @@ def _resolver_state(run=None, dropin_exists=None):
          'default_route': bool,
          'servers': [{'address': str, 'name': str | None}],
          'current': str | None,
-         'over_tls': str}       # 'yes' | 'no' | 'opportunistic'
+         'over_tls': str,       # 'yes' | 'no' | 'opportunistic'
+         'fallback': [...] | None}  # global scope: the fallback servers the
+                                    # resolver reports, None when it reports
+                                    # none at all (links: always None)
 
     ``read`` False is reported to the user as "this could not be read", never
     smoothed into a guess: a page about what the machine is doing is worthless
@@ -2440,13 +2443,26 @@ def _resolver_state(run=None, dropin_exists=None):
                 servers.append({'address': address, 'name': server.get('name')})
         current = (item.get('currentServer') or {}).get('addressString') \
             if isinstance(item.get('currentServer'), dict) else None
+        scope = 'link' if item.get('ifindex') is not None else 'global'
+        # The fallback list is reported for the global scope only. A missing
+        # or malformed list stays None — "not reported" — so that nothing
+        # reads it as "reported empty".
+        fallback = None
+        raw_fallback = item.get('fallbackServers')
+        if scope == 'global' and isinstance(raw_fallback, list):
+            fallback = [{'address': server.get('addressString'),
+                         'name': server.get('name')}
+                        for server in raw_fallback
+                        if isinstance(server, dict)
+                        and server.get('addressString')]
         entries.append({
-            'scope': 'link' if item.get('ifindex') is not None else 'global',
+            'scope': scope,
             'ifname': item.get('ifname'),
             'default_route': bool(item.get('defaultRoute')),
             'servers': servers,
             'current': current,
             'over_tls': str(item.get('dnsOverTLS') or 'no'),
+            'fallback': fallback,
         })
 
     return {'read': True, 'error': None,
@@ -2760,10 +2776,12 @@ def build_dns_page():
     it — with the encryption question answered honestly for every option.
 
     The returned widget carries ``_show_resolution_cause(cause)``: the
-    application calls it when its startup probe finds that name lookups are
-    what failed, which reveals a banner naming the cause. Building the banner
-    hidden and revealing it later is required because every page is built
-    before the window is shown, long before any probe can have finished.
+    application calls it when its start-up check finds, in the machine's own
+    state, that there is no name server to use, and when the probe a download
+    makes finds that name lookups are what failed; either reveals a banner
+    naming the cause. Building the banner hidden and revealing it later is
+    required because every page is built before the window is shown, long
+    before either can have answered.
     """
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
     box.set_margin_top(24)
@@ -2788,9 +2806,10 @@ def build_dns_page():
     subtitle.set_halign(Gtk.Align.CENTER)
     box.append(subtitle)
 
-    # The cause banner — hidden until the startup probe says name lookups are
-    # what failed. Same loud treatment as the driver advisory, for the same
-    # reason: this is the one thing on the page a user must not miss.
+    # The cause banner — hidden until the start-up check or a download's probe
+    # names a cause this page can fix. Same loud treatment as the driver
+    # advisory, for the same reason: this is the one thing on the page a user
+    # must not miss.
     cause_banner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     cause_banner.add_css_class('intergen-advisory')
     cause_banner.set_halign(Gtk.Align.CENTER)
@@ -3043,12 +3062,9 @@ def build_dns_page():
 
     def _show_resolution_cause(cause):
         """Reveal the banner naming why the user was brought here."""
-        cause_headline.set_text(netdiag.cause_headline(cause))
-        cause_detail.set_text(
-            netdiag.cause_detail(cause)
-            + '\n\nYou were brought to this page because that is what failed. '
-              'Choosing a different name server below is the change that '
-              'fixes it.')
+        headline, detail, why = _cause_words(cause)
+        cause_headline.set_text(headline)
+        cause_detail.set_text(detail + '\n\n' + why)
         cause_banner.set_visible(True)
 
     _refresh_current()
@@ -3130,7 +3146,7 @@ def build_shortcuts_page():
     return wrap_with_background(box, 'shortcuts-bg', scroll=True)
 
 
-def _probe_download_sources(timeout=4.0, hosts=None):
+def _probe_download_sources(timeout=4.0):
     """Can a model download source be reached, and if not, WHY?
 
     Delegates to net_diagnostics, the module intergen.setup uses for the same
@@ -3145,26 +3161,103 @@ def _probe_download_sources(timeout=4.0, hosts=None):
     user to connect to WiFi — a network they were already on. Reporting the
     cause is what lets the caller say something the user can act on.
 
-    ``hosts`` defaults to the model download's own sources — the mirror first,
-    the vendor second — which is right when the question is "can the download
-    run". The start-up check passes a shorter list; see _STARTUP_PROBE_HOSTS.
+    The hosts are the model download's own sources — the mirror first, the
+    vendor second — because the question is "can the download run". It is
+    asked only when the person starts a download, by the set-up card
+    (_launch_intergen_setup); the start-up check looks up no name and opens no
+    connection (see _startup_name_server_cause).
 
     Always called off the GTK main thread; the connect timeouts would freeze
     the interface otherwise.
     """
-    if hosts is None:
-        hosts = netdiag.MODEL_SOURCE_HOSTS
-    return netdiag.probe_hosts(hosts, timeout=timeout)
+    return netdiag.probe_hosts(netdiag.MODEL_SOURCE_HOSTS, timeout=timeout)
 
 
-# The start-up check contacts the InterGenOS mirror and nothing else.
+# The start-up check, and the one thing it can find.
 #
-# It runs on every launch of this application, whether or not the user is
-# going to set anything up, and its question is only "do name lookups work" —
-# which one host answers as well as two. Reaching out to a third party on a
-# question that does not need them, unasked, is not something to do because it
-# happened to be the existing list.
-_STARTUP_PROBE_HOSTS = ('repo.intergenos.org',)
+# The Welcomer opens by itself at each new account's first login and whenever
+# someone opens it from the app grid, before the person has asked it for
+# anything, so whatever it does at start-up it does on nobody's request. The
+# start-up check therefore reads and never asks: it looks up no name and opens
+# no connection, and answers from the machine's own state alone. The download
+# sources are probed when the person starts a download, and not before.
+_NO_NAME_SERVER = 'no-name-server'
+
+# The banner's words for the cause the start-up check can find. Every other
+# cause is one a download's probe found, and net_diagnostics words those, so
+# the command line and this application say the same thing about them; this
+# one is found only here, from the resolver's own report.
+_LOCAL_CAUSE_WORDS = {
+    _NO_NAME_SERVER: (
+        'This machine is connected, but it has no name server to look up '
+        'website names with.',
+        'The network connection itself is working, but no name server is set '
+        'for it: the network handed out none, none is set on this machine, '
+        'and no fallback is configured. Without one, a name such as '
+        'repo.intergenos.org cannot be turned into an address to connect to.',
+        'This page was opened for you because this machine reports that it '
+        'has no name server; nothing was sent over the network to find that '
+        'out. Choosing a name server below is the change that fixes it.'),
+}
+
+
+def _cause_words(cause):
+    """The Finding Websites banner's words for ``cause``: (headline, detail,
+    and why the person was brought to the page)."""
+    if cause in _LOCAL_CAUSE_WORDS:
+        return _LOCAL_CAUSE_WORDS[cause]
+    return (netdiag.cause_headline(cause), netdiag.cause_detail(cause),
+            'You were brought to this page because that is what failed. '
+            'Choosing a different name server below is the change that fixes '
+            'it.')
+
+
+def _startup_name_server_cause(state=None, route_check=None):
+    """Does this machine's own state show that it has no name server to use?
+
+    The start-up check. It reads two things and sends nothing:
+
+      * systemd-resolved's report of the name servers in use, through
+        _resolver_state (``resolvectl status``, the read the Finding Websites
+        page already makes; it asks the local resolver service and nothing
+        beyond it), and
+      * the kernel's routing tables (net_diagnostics.has_default_route, a file
+        read).
+
+    Returns _NO_NAME_SERVER when the machine is on a network (a default route
+    exists) and the resolver reports no server it could send a lookup to: none
+    handed out by a network, none set on this machine, and a fallback list it
+    reports as empty. Returns None otherwise. A state that could not be read,
+    and a fallback list the resolver does not report at all, return None as
+    well: they show nothing, and this page is not opened on a guess.
+
+    What local state cannot show, stated rather than papered over: a name
+    server that a network handed out and that does not answer looks, from
+    here, the same as one that does. Only a lookup can tell them apart, and
+    this check makes none. That case is found when the person starts a
+    download: the set-up card's probe names the cause and opens this page.
+
+    ``state`` and ``route_check`` are injectable, so tests can present any
+    machine without needing one configured that way.
+    """
+    if state is None:
+        state = _resolver_state()
+    if route_check is None:
+        route_check = netdiag.has_default_route
+    if not state.get('read'):
+        return None
+    entries = state.get('entries') or []
+    if any(entry.get('servers') for entry in entries):
+        return None
+    global_entry = next((entry for entry in entries
+                         if entry.get('scope') == 'global'), None)
+    if global_entry is None or global_entry.get('fallback') is None:
+        return None
+    if global_entry['fallback']:
+        return None
+    if not route_check():
+        return None
+    return _NO_NAME_SERVER
 
 
 def _model_offer():
@@ -5714,9 +5807,13 @@ class WelcomeApp(Adw.Application):
         # the user who has no way of knowing it exists, because from where
         # they are sitting the machine simply does not work.
         #
-        # The probe runs on a worker thread: it does name lookups and TCP
-        # connects with timeouts, and the interface has to stay responsive
-        # while it does. The result arrives back on the main loop.
+        # At start-up the cause comes from the machine's own state alone
+        # (_startup_name_server_cause): no name is looked up and no connection
+        # is opened, because nobody has asked for anything yet. The read runs
+        # on a worker thread, since resolvectl is a subprocess with a timeout
+        # and the interface has to stay responsive; the result arrives back on
+        # the main loop. A download the person starts later surfaces the page
+        # through _request_dns_page when its probe finds name lookups failing.
         dns_page_title = 'Finding Websites'
         dns_nav_page = next(p for p in nav_pages
                             if p.get_title() == dns_page_title)
@@ -5731,12 +5828,12 @@ class WelcomeApp(Adw.Application):
         global _surface_dns_page
         _surface_dns_page = _surface
 
-        def _startup_probe():
-            probe = _probe_download_sources(hosts=_STARTUP_PROBE_HOSTS)
-            if netdiag.cause_is_name_resolution(probe.cause):
-                GLib.idle_add(_surface, probe.cause)
+        def _startup_check():
+            cause = _startup_name_server_cause()
+            if cause is not None:
+                GLib.idle_add(_surface, cause)
 
-        threading.Thread(target=_startup_probe, daemon=True).start()
+        threading.Thread(target=_startup_check, daemon=True).start()
 
         win.present()
 
