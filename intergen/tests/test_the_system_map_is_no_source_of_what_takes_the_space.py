@@ -15,6 +15,15 @@ The texts here are requests the map's predicate claims, each of the
 disk-space class at a margin the table dispatches, on both floors, with a
 state cache on the router that holds the map's blocks and a reading of the
 disk the map does not carry.
+
+THE MAP'S OWN PREDICATE. The row passes the map over only on a turn the
+table dispatches. A question of the class that is named under the least
+margin, or named no class, is not dispatched, and the map's predicate claimed
+it: the same wrong figure. The predicate itself now leaves a turn that names
+the disk's space, by a word read as a whole word or by a path, and names none
+of the readings the map holds. A turn that names both stays the map's: swap
+space is the memory block's. The first tests keep the row proven where a
+predicate claims: they switch that reading of the turn off.
 """
 
 from __future__ import annotations
@@ -47,6 +56,35 @@ CLAIMED = (
     "offline please, what's using my disk space",
 )
 OF_THE_MAP = "what is hogging the cpu on this machine"
+# Requests of the class that the table does not dispatch: each is named class
+# 3 under the least margin or named no class, and the map's predicate claimed
+# each one.
+NOT_DISPATCHED = (
+    "FROM THIS MACHINE, WHAT'S EATING UP THE MOST SPACE",
+    "frm this machine, what is eating so much space?",
+    "from this machine, what is eating so much space?",
+    "from this machine, what's eating up the most space",
+    "from this machine, what's using space in /var?",
+    "locally, what's using all my space",
+    "no web search, what's using so much space",
+    "no web search, what's using the space",
+    "offline please, what's using the room on the disk",
+    "offline please, what's using the room on the dissk",
+    "what's consuming so much space and is it my downloads?",
+    "what's eating up all my space and is it my downloads?",
+    "without searching the web, what's using the room on the disk?",
+)
+# A word of the disk beside a reading the map holds: the map's own.
+A_READING_OF_THE_MAP_BESIDE_A_DISK_WORD = (
+    "what's using swap space",
+    "what's using all the memory, is it full",
+    "what is hogging the cpu, the disk is full",
+)
+# No word of the disk: the letters stand inside a longer word.
+NO_WORD_OF_THE_DISK = (
+    "what's using the spacebar",
+    "whats using the driveway",
+)
 HELD = {
     "load_average": "0.42 0.36 0.31 2/1234 56789",
     "memory_usage": ("               total        used        free      shared"
@@ -136,10 +174,14 @@ def test_the_map_carries_no_reading_of_the_disk_that_the_cache_holds():
 
 @pytest.mark.parametrize("text", CLAIMED)
 def test_a_turn_of_the_class_that_the_map_claims_is_answered_by_the_class(
-        mapped, text):
+        mapped, monkeypatch, text):
     walker, floor, acted = mapped
     named = rc.classify([], text)
     assert named.names == 3 and named.margin >= rd.LEAST_MARGIN, named
+    # The row is proven where a predicate claims: the predicate's own
+    # reading of the disk's words is switched off here.
+    monkeypatch.setattr(walker, "_names_the_disk_and_no_reading_of_the_map",
+                        lambda _lower: False, raising=False)
     assert walker._is_system_map_query(text)
     result = walker.route(text, decide_only=True)
     assert "system_map" not in acted, acted
@@ -155,3 +197,31 @@ def test_a_question_of_the_maps_own_data_stays_the_maps(mapped):
     result = walker.route(OF_THE_MAP, decide_only=True)
     assert "system_map" in acted, acted
     assert result.source == "system_map"
+
+
+@pytest.mark.parametrize("text", NOT_DISPATCHED + CLAIMED + (
+    "what's using /var", "what's using my disks"))
+def test_the_maps_predicate_leaves_a_question_of_the_disks_space(mapped, text):
+    walker, _floor, _acted = mapped
+    assert not walker._is_system_map_query(text)
+
+
+@pytest.mark.parametrize("text", NOT_DISPATCHED)
+def test_a_turn_the_table_does_not_dispatch_is_not_answered_from_the_map(
+        mapped, text):
+    """Under the least margin the row passes nothing over: what keeps the
+    map's data from such a turn is the map's own predicate."""
+    walker, _floor, acted = mapped
+    named = rc.classify([], text)
+    assert named.names is rc.ABSTAIN or (
+        named.names == 3 and named.margin < rd.LEAST_MARGIN), named
+    result = walker.route(text, decide_only=True)
+    assert "system_map" not in acted, acted
+    assert result.source != "system_map"
+
+
+@pytest.mark.parametrize(
+    "text", A_READING_OF_THE_MAP_BESIDE_A_DISK_WORD + NO_WORD_OF_THE_DISK)
+def test_a_turn_that_names_a_reading_of_the_map_stays_the_maps(mapped, text):
+    walker, _floor, _acted = mapped
+    assert walker._is_system_map_query(text)

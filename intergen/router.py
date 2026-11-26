@@ -16660,9 +16660,42 @@ class ConversationRouter(RouterInterface):
         return any(re.search(rf"\b{re.escape(n)}s?\b", lower)
                    for n in self._SPECIFIC_TARGET_NOUNS)
 
+    # THE MAP HOLDS NO READING OF THE DISK. Its data is failed units, recent
+    # errors, services, top processes, memory and load (state_cache.
+    # get_system_map_data). A question about what takes the disk's space that
+    # the predicate below claimed went to the model with that data as its
+    # only source, and the model gave the memory figure as the disk's free
+    # space. A turn that names the disk's space, by one of these words read
+    # as a whole word or by a path, and names none of the map's own readings
+    # is not the map's. A turn that names both stays the map's: "swap space"
+    # is the memory block's, and "the memory is full" asks of the memory.
+    _SYSMAP_DISK_WORDS = frozenset((
+        "space", "disk", "disks", "drive", "drives", "storage", "partition",
+        "partitions", "filesystem", "room", "folder", "folders", "directory",
+        "directories", "downloads", "gigabytes", "full"))
+    _SYSMAP_OWN_READINGS = frozenset((
+        "memory", "ram", "swap", "cpu", "process", "processes", "load",
+        "service", "services", "daemon", "slow", "running", "failed",
+        "failing", "errors", "error", "status", "health"))
+
+    def _names_the_disk_and_no_reading_of_the_map(self, lower: str) -> bool:
+        """True where a lowercased turn names the disk's space and none of
+        the readings the system map holds. A word is a run of letters,
+        digits and apostrophes; a path begins with a slash that follows no
+        word character."""
+        words = set(re.findall(r"[a-z0-9']+", lower))
+        if words & self._SYSMAP_OWN_READINGS:
+            return False
+        return bool(words & self._SYSMAP_DISK_WORDS
+                    or re.search(r"(?<![\w.])/[a-z][\w/.-]*", lower))
+
     def _is_system_map_query(self, user_input: str) -> bool:
         """True if the query asks about this machine's current state."""
         lower = user_input.lower()
+        # The map holds no reading of the disk: a question of the disk's
+        # space is not the map's, whatever phrase below it holds.
+        if self._names_the_disk_and_no_reading_of_the_map(lower):
+            return False
         # A concrete device target disqualifies the broad whole-machine phrases:
         # "is anything wrong with my printer" is a printer question, and the
         # system map has no printer data to answer it with. Narrowed the same
