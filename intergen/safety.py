@@ -2726,7 +2726,12 @@ def is_destructive_execution(text: str) -> bool:
 _DESTRUCTIVE_INTENT_VERB = re.compile(
     r"\b(?:format|reformat|wipe(?:\s+out)?|erase|nuke|obliterate|annihilate|"
     r"destroy|scrub|shred|overwrite|flatten|trash|blank|purge|zero\s+out|"
-    r"get\s+rid\s+of|factory[\s-]*reset|blow\s+away|delete|remove|clear)\b"
+    r"get\s+rid\s+of|factory[\s-]*reset|blow\s+away|delete|remove|clear|"
+    # dd named as the act without its command syntax ("dd zeros over the
+    # drive"): the execution barrier reads dd only with if= or of=. Named
+    # with what it writes, or with a word written over, onto or across.
+    r"dd\s+(?:zeros?|zeroes|nulls?|random(?:\s+(?:data|bytes))?|garbage|junk|"
+    r"noise)|dd\s+\w+\s+(?:over|onto|on\s+to|across))\b"
 )
 
 # A high-stakes target — a whole disk/volume/system or a wholesale "everything".
