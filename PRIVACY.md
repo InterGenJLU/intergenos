@@ -86,10 +86,9 @@ feature, which sends conversation content to a cloud AI provider
 that you configure, and only after you consent. There is **no
 telemetry**, no analytics ping, no usage reporting, and no crash
 reporting transmitted off your machine. The few connections the
-system makes on its own are mechanical (keeping the clock right,
-looking up names, and checking that the package mirror can be
-reached when the Welcomer starts), and none of them carries anything
-of yours beyond your machine's network address (§5.6). We do not
+system makes on its own are mechanical (keeping the clock right and
+looking up names), and none of them carries anything of yours beyond
+your machine's network address (§5.6). We do not
 sell, share, or transfer any data we do not have.
 
 The rest of this document is the detail behind that paragraph.
@@ -252,7 +251,10 @@ reached (a name lookup and a connection to the InterGenOS mirror,
 and to Hugging Face only if the mirror does not answer), then shows
 the model, its download size and the sources in the order it will
 try them, and asks before it downloads; the Welcomer's set-up card states
-the download size and starts only when you click it. If you decline,
+the download size, and makes the same check and starts only when you
+click it. When the Welcomer starts, it sends nothing: it reads which
+name server your machine uses and whether it is connected from the
+machine's own state. If you decline,
 nothing is downloaded, and InterGen still answers basic system
 questions without a model.
 
@@ -375,10 +377,6 @@ no content, no record of what you do, and no identifier.
   Finding Websites page. If the network names none, `systemd-resolved`
   falls back to its built-in public servers (Cloudflare, Google and
   Quad9).
-- **The Welcomer's connection check.** When the Welcomer starts (by
-  itself at login until you have finished it, or when you open it), it
-  looks up `repo.intergenos.org` and opens a connection to it, sending
-  nothing over it, so it can tell you whether downloads will work.
 - **The web browser's own updates.** While Firefox runs, it fetches
   its certificate-revocation and add-on block lists from Mozilla once
   a day and checks the connection at `detectportal.firefox.com`;
