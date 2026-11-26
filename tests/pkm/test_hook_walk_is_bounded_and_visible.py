@@ -574,7 +574,9 @@ class TheWalkEntersOnlyWhatPackagesHold(_InstallCase):
 class TheWalkSaysWhatItIsDoing(_NamespaceCase):
 
     def test_the_declaration_comes_before_the_first_walk_and_each_walk_shows_progress(self):
-        """leg1 v as a standing case: FAILS when a walk prints nothing."""
+        """leg1 v as a standing case: FAILS when a walk prints nothing, when
+        its count stands still while it runs, or when its bar is not drawn
+        before it counts its first entry."""
         f = self.run_scenario("transcript")
         self.assertEqual(f["exit"], 0, "\n".join(t for _, t in f["pieces"]))
         self.assertEqual(len(f["walks"]), 2, f["walks"])
@@ -603,6 +605,21 @@ class TheWalkSaysWhatItIsDoing(_NamespaceCase):
                       (re.search(r"\] ([\d,]+) ", text) for text in during)
                       if m]
             self.assertTrue(counts, during)
+            # The walk's final line is drawn after the walk returns; its
+            # arrival, rounded to the millisecond, can fall inside the walk.
+            moving = [int(m.group(1).replace(",", "")) for m in
+                      (re.search(r"\] ([\d,]+) ", text) for text in during
+                       if not text.rstrip().endswith(("done", "stopped")))
+                      if m]
+            self.assertTrue(
+                any(count > 0 for count in moving),
+                f"the walk {label} showed a count that stood still while it "
+                f"ran: {during}")
+            first = next(text for _, text in pieces if f"{label} [" in text)
+            self.assertRegex(
+                first, r"\] 0 of ",
+                f"the bar of the walk {label} was not drawn before the walk "
+                f"counted its first entry: {first!r}")
             for text in during:
                 self.assertNotRegex(text, r"elapsed|still working|/s\b",
                                     "a walk line prints a time or a rate")
