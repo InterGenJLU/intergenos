@@ -742,6 +742,40 @@ class TheWalkReportsACountAndABar(_ReportedInstallCase):
                              during)
             self.assertEqual("%" in during, not upper, during)
 
+    def test_a_walk_s_label_stays_whole_on_an_eighty_column_terminal(self):
+        # The two labels are pkm's own phrases, not file names. On a terminal
+        # of 80 columns, with the counts a system's walk reaches, the bar
+        # narrows before a label loses a letter, and the line still fits.
+        import fcntl
+        import pty
+        import struct
+        import termios
+        from pkm.progress import CountProgress
+        walks = (("before the script", 24_985_691, True),
+                 ("after the script", 1_234_567, False))
+        for columns in (80, 100, 120):
+            master, slave = pty.openpty()
+            fcntl.ioctl(slave, termios.TIOCSWINSZ,
+                        struct.pack("HHHH", 24, columns, 0, 0))
+            terminal = os.fdopen(slave, "w")
+            try:
+                for label, total, upper in walks:
+                    for count in (0, 396_288, 1_234_567):
+                        meter = CountProgress(label, total=total,
+                                              stream=terminal, level=NORMAL,
+                                              upper_bound=upper)
+                        meter.advance(count)
+                        for outcome in (None, meter.DONE, "stopped"):
+                            line = meter._render(time.monotonic(), tty=True,
+                                                 outcome=outcome).rstrip()
+                            self.assertIn(f"  {label} [", line,
+                                          f"{columns} columns: {line!r}")
+                            self.assertLessEqual(len(line), columns - 1,
+                                                 f"{columns} columns: {line!r}")
+            finally:
+                terminal.close()
+                os.close(master)
+
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] in SCENARIOS:

@@ -486,7 +486,9 @@ class CountProgress(ByteProgress):
             width = 80
         width -= 1
         metrics = f"{amount}{suffix}"
-        bar_width = max(1, min(20, width - len(metrics) - 5))
+        # The label is one of the caller's own short phrases, not a file
+        # name: the bar gives up its cells before the label gives up a letter.
+        bar_width = max(1, min(20, width - len(metrics) - len(self.label) - 6))
         cells = int(pct * bar_width / 100) if pct is not None else 0
         label = self.label[:max(0, width - len(metrics) - bar_width - 6)]
         prefix = f"{label} " if label else ""
