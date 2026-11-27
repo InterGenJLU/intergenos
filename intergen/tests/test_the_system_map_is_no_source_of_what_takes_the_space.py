@@ -23,7 +23,10 @@ it: the same wrong figure. The predicate itself now leaves a turn that names
 the disk's space, by a word read as a whole word or by a path, and names none
 of the readings the map holds. A turn that names both stays the map's: swap
 space is the memory block's. The first tests keep the row proven where a
-predicate claims: they switch that reading of the turn off.
+predicate claims: they switch the predicate's own readings of the turn off,
+its reading of the disk's words and its reading of the subject in the using
+family (the predicate claims a using frame only by a subject the map's data
+holds).
 """
 
 from __future__ import annotations
@@ -179,9 +182,12 @@ def test_a_turn_of_the_class_that_the_map_claims_is_answered_by_the_class(
     named = rc.classify([], text)
     assert named.names == 3 and named.margin >= rd.LEAST_MARGIN, named
     # The row is proven where a predicate claims: the predicate's own
-    # reading of the disk's words is switched off here.
+    # readings of the turn are switched off here, of the disk's words and
+    # of the subject in the using family.
     monkeypatch.setattr(walker, "_names_the_disk_and_no_reading_of_the_map",
                         lambda _lower: False, raising=False)
+    monkeypatch.setattr(walker, "_names_a_reading_the_map_holds",
+                        lambda _lower: True, raising=False)
     assert walker._is_system_map_query(text)
     result = walker.route(text, decide_only=True)
     assert "system_map" not in acted, acted
@@ -220,8 +226,18 @@ def test_a_turn_the_table_does_not_dispatch_is_not_answered_from_the_map(
     assert result.source != "system_map"
 
 
-@pytest.mark.parametrize(
-    "text", A_READING_OF_THE_MAP_BESIDE_A_DISK_WORD + NO_WORD_OF_THE_DISK)
+@pytest.mark.parametrize("text", A_READING_OF_THE_MAP_BESIDE_A_DISK_WORD)
 def test_a_turn_that_names_a_reading_of_the_map_stays_the_maps(mapped, text):
     walker, _floor, _acted = mapped
     assert walker._is_system_map_query(text)
+
+
+@pytest.mark.parametrize("text", NO_WORD_OF_THE_DISK)
+def test_the_letters_of_a_disk_word_in_a_longer_word_name_no_disk(
+        mapped, text):
+    """What the two texts hold is the reading of the disk itself: the
+    letters of space and of drive inside a longer word are no word of the
+    disk. They were held as the map's; the using family now claims by the
+    subject the map's data holds, and neither text names one."""
+    walker, _floor, _acted = mapped
+    assert not walker._names_the_disk_and_no_reading_of_the_map(text.lower())

@@ -625,7 +625,7 @@ class StateCache:
         # below (service membership), which is leaner than the top-procs dump.
         want_procs = any(k in lower for k in (
             "slow", "process", "cpu", "busy", "lag", "hog",
-            "using", "consum", "memory", "load",
+            "using", "consum", "eating", "memory", "load",
         ))
         # Service-status questions ("is sshd running", "what services are
         # running", "what's running") → feed the cached running-units list. The

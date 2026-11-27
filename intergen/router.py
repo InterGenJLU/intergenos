@@ -5508,6 +5508,17 @@ DISPATCH_ACTS = ("class_floor",)
 _CLASS_QUESTION = ("I don't have a sure answer to that as you asked it. "
                    "Can you say it another way?")
 
+# What the system map's stage says by code, on the locked floor, to a turn of
+# its using family whose subject its data holds no reading of
+# (_names_no_reading_in_a_using_frame): what the map reads, that it has no
+# reading of that, and where the disk's own answer is. The last sentence
+# keeps the line true of a wording of the disk's space that no word of the
+# disk names: the machine does read the disk, by the probe that answers the
+# question the sentence gives.
+_MAP_HOLDS_NO_READING = (
+    "I read the processor, the memory and the load here; I have no reading "
+    "of that. For the disk, ask me what is taking up the disk space.")
+
 
 @functools.cache
 def _dispatch_loaded() -> "tuple[types.MappingProxyType | None, str | None]":
@@ -8920,7 +8931,10 @@ class ConversationRouter(RouterInterface):
         """The ladder's system_map entry: a question about this machine's live
         state is this entry's while a state cache stands. With no state cache,
         or for a teaching question about a system noun, the entry is skipped;
-        a request that is not such a question is declined. Otherwise the claim
+        a request that is not such a question is declined, but for a turn of
+        the using family whose subject the map holds no reading of: on the
+        locked floor that turn is claimed for the map's plain line, said by
+        code (_names_no_reading_in_a_using_frame). Otherwise the claim
         names the model as the answerer and no tool, and its act asks the
         cache for the grounded data. That ask is the act's and not the
         claim's: for a health question the cache first refreshes its own
@@ -8943,11 +8957,48 @@ class ConversationRouter(RouterInterface):
                 else "a teaching question about a system noun "
                      "(system_noun_teach)"),)))
         if not self._is_system_map_query(turn.user_input):
+            if self._names_no_reading_in_a_using_frame(turn):
+                # The map's own plain line, by code: what it reads, and that
+                # it holds no reading of the turn's subject.
+                return Claim("system_map", "conditional", answerer="code",
+                             act=("system_map_answer", _s, "no_reading"))
             return Claim("system_map", why=("declined", _s, ((
                 "reason", "not a question about this machine's live state "
                           "(_is_system_map_query)"),)))
         return Claim("system_map", "conditional", answerer="model",
                      act=("system_map_answer", _s))
+
+    def _names_no_reading_in_a_using_frame(self, turn: "_LadderTurn") -> bool:
+        """True where the map's stage owes its plain line: on the locked
+        floor, a turn the using family's letters hold and the predicate left
+        because it names no reading the map holds, where the turn names no
+        word of the disk's space and the classifier, asked the turn as it was
+        typed, names no class. On the native floor the model with tools
+        keeps such a turn: it can read what the map does not. A turn of the
+        disk's space and a turn a class is named for are the walk's as it
+        stands. THE CLOSED SIDE: a classifier that raises reads as a class
+        named, with the failure in the log, and the line is not said. It
+        reads the turn and writes nothing."""
+        if not getattr(self, "_lock_dispatch", True):
+            return False
+        lower = turn.user_input.lower()
+        if self._has_specific_target(lower) \
+                or self._names_the_disk_and_no_reading_of_the_map(lower):
+            return False
+        if not (any(p in lower for p in self._SYSMAP_USING_PHRASES)
+                or (any(w in lower for w in self._SYSMAP_USING_VERBS)
+                    and any(w in lower for w in self._SYSMAP_STATE_WORDS))):
+            return False
+        typed = (turn.user_input if turn.dispatch is None
+                 else turn.dispatch.text)
+        try:
+            named = route_classifier.classify([], typed).names
+        except Exception as error:  # noqa: BLE001 - the closed side: no line
+            logger.error("the system map could not ask the class of a turn "
+                         "and does not say its plain line on it: %s: %s",
+                         type(error).__name__, error)
+            return False
+        return named is route_classifier.ABSTAIN
 
     def _act_system_map_answer(self, turn: "_LadderTurn", claim: "Claim"
                                ) -> "RouteResult | None":
@@ -8961,8 +9012,23 @@ class ConversationRouter(RouterInterface):
         not from a second read. Otherwise the grounded synthesis runs here,
         with no tools offered: where it answers, the stage is noted matched,
         the turn is recorded and the answer is the turn's; where it does not,
-        the stage is noted declined and the ladder resumes."""
-        _kind, since = claim.act
+        the stage is noted declined and the ladder resumes.
+
+        THE PLAIN LINE. Where the claim read a turn of the using family
+        whose subject the map holds no reading of
+        (_names_no_reading_in_a_using_frame), the cache is not asked and no
+        model is: the answer is one line from code that says what the map
+        reads, that it has no reading of that, and where the disk's own
+        answer is."""
+        _kind, since, *plain = claim.act
+        if plain:
+            result = RouteResult(
+                text=_MAP_HOLDS_NO_READING, source="system_map", handled=True,
+                answer_linkage=AnswerLinkage(
+                    kind="code", renderer="map_holds_no_reading"))
+            self._stage("system_map", "matched", since, result)
+            self._record(result, turn.t0, "system_map")
+            return result
         sysmap_data = self._state_cache.get_system_map_data(turn.user_input)
         if not sysmap_data:
             # No grounded data → fall through; P4's no-fabricate guard answers
@@ -16689,6 +16755,86 @@ class ConversationRouter(RouterInterface):
         return bool(words & self._SYSMAP_DISK_WORDS
                     or re.search(r"(?<![\w.])/[a-z][\w/.-]*", lower))
 
+    # THE USING FAMILY CLAIMS BY THE SUBJECT THE MAP'S DATA HOLDS. Its two
+    # phrases and its four verbs beside a state word are read as letters, and
+    # they claimed any turn that held them: "what's using my bandwidth" was
+    # answered from the top processes, and a turn that said "without using
+    # any tools" beside "this system" was read as a question of the machine.
+    # The family claims a turn only where the turn names a reading the map
+    # holds (the processor, the memory with its swap, the load) by a whole
+    # word that no unknown word qualifies ("video memory" is another
+    # subject), or where it holds no word outside a closed vocabulary: the
+    # frames' own words, the machine's names and grammar words (the bare
+    # frame, "what's hogging my machine"). The sets state what the map HOLDS
+    # and what a frame is made of, never the subjects the map does not hold.
+    # A turn that another phrase of the predicate claims stays claimed.
+    _SYSMAP_USING_PHRASES = ("what's using", "whats using")
+    _SYSMAP_USING_VERBS = ("using", "consuming", "hogging", "eating")
+    _SYSMAP_USING_READINGS = frozenset((
+        "cpu", "processor", "core", "memory", "ram", "swap", "load"))
+    _SYSMAP_USING_VOCABULARY = frozenset((
+        "a about active actually after again all already alright also "
+        "although always am among an and another any anyone anything app "
+        "application are aren around as assistant at ate away back "
+        "basically be because been before being between bit both box broken "
+        "bunch but by can check computer consume consumed consumes "
+        "consuming could curious current currently d daemon day days "
+        "desktop did didn do does doesn doing don done down during each eat "
+        "eating eats either else enabled entire error errors even ever "
+        "every everyone everything exactly explain fail failed failing "
+        "fails failure few figure find fine for from get give go going gone "
+        "gonna got guess had has have having he health healthy hello help "
+        "her here hey hi him his hog hogged hoggin hogging hogs hour hours "
+        "how hows i id if im in intergen into is isn it its itself ive job "
+        "just kind kindly know laptop lately least less let like list "
+        "literally ll log long look looks lot lots m machine make many may "
+        "maybe me mean might minute minutes moment more most much must my "
+        "myself near need neither never no not nothing now of off often oh "
+        "ok okay on one ones only onto or other our out over overview own "
+        "pc per perhaps please presently pretty process processes program "
+        "quick quickly quite ran rather re really recent recently report "
+        "resource resources right run rundown running runs s same say "
+        "second seconds see seem seems service several shall she should "
+        "show simply since slow slowly snapshot so some someone something "
+        "soon sort started state status still stuff such summary system t "
+        "take takes taking task tell than thank thanks that thats the their "
+        "them then there these they thing things think this those though "
+        "through time to today ton tonight tons too took top total uh um "
+        "under unit until up update us usage use used uses using usually ve "
+        "very via wanna want was wasn we week weeks well were what whats "
+        "when where whether which while who whole whom whose why will with "
+        "without won wonder wondering workstation would wrong yet yo you "
+        "your yourself "
+    ).split())
+
+    def _names_a_reading_the_map_holds(self, lower: str) -> bool:
+        """True where a lowercased turn of the using family is the map's by
+        its subject: it names one of the map's readings by a whole word that
+        no unknown word qualifies, or it holds no word outside the family's
+        vocabulary and the readings. A word is a run of letters and digits,
+        and a final s is tried off. A reading is qualified where the word
+        before it, in its own run between punctuation, is unknown, or where
+        it is the thing of an unknown word's possessive."""
+        known = self._SYSMAP_USING_VOCABULARY | self._SYSMAP_USING_READINGS
+
+        def among(word: str, words: frozenset) -> bool:
+            return word in words or (word.endswith("s") and word[:-1] in words)
+
+        if all(among(w, known) for w in re.findall(r"[a-z0-9]+", lower)):
+            return True
+        for run in re.split(r"[,.;:!?()]", lower):
+            words = re.findall(r"[a-z0-9]+", run)
+            for at, word in enumerate(words):
+                if not among(word, self._SYSMAP_USING_READINGS):
+                    continue
+                before = words[at - 1] if at else ""
+                if (before == "s" and at >= 2
+                        and not among(words[at - 2], known)):
+                    continue
+                if not before or among(before, known):
+                    return True
+        return False
+
     def _is_system_map_query(self, user_input: str) -> bool:
         """True if the query asks about this machine's current state."""
         lower = user_input.lower()
@@ -16701,7 +16847,9 @@ class ConversationRouter(RouterInterface):
         # system map has no printer data to answer it with. Narrowed the same
         # way the bare-"status" branch below already is.
         specific_target = self._has_specific_target(lower)
-        if any(p in lower for p in self._SYSMAP_PHRASES) and not specific_target:
+        if any(p in lower for p in self._SYSMAP_PHRASES
+               if p not in self._SYSMAP_USING_PHRASES) \
+                and not specific_target:
             return True
         # Bare, OBJECTLESS "status" → a general health check. Narrow to the
         # whole-input forms so a specific status query ("status of nginx", "git
@@ -16717,10 +16865,15 @@ class ConversationRouter(RouterInterface):
         # question as the bare form above, asked with an object.
         if self._SYSMAP_OVERVIEW_RE.search(lower) and not specific_target:
             return True
-        # "what is X using / consuming / hogging" style with a state word.
-        if any(w in lower for w in ("using", "consuming", "hogging", "eating")) \
-                and any(w in lower for w in self._SYSMAP_STATE_WORDS) \
-                and not specific_target:
+        # The using family: one of its two phrases, or one of its verbs
+        # beside a state word. It claims by the subject the map's data
+        # holds (_names_a_reading_the_map_holds).
+        if (any(p in lower for p in self._SYSMAP_USING_PHRASES)
+                or (any(w in lower for w in self._SYSMAP_USING_VERBS)
+                    and any(w in lower
+                            for w in self._SYSMAP_STATE_WORDS))) \
+                and not specific_target \
+                and self._names_a_reading_the_map_holds(lower):
             return True
         # Service-status question: "is/are <svc> running/active/enabled/started".
         # The service NAME is matched against the cached running-list in code by
