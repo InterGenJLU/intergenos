@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 InterGenJLU
-"""Every MODEL_CATALOG filename must have a row in models-manifest.json.
+"""Every MODEL_CATALOG filename must have a row in models-manifest.json, and
+every row must be a model that a tier or the embedding model serves.
 
 The defect class this pins, driven against the shipped code before writing
 it: the tier-2 payload is selected by MODEL_CATALOG but PINNED by
@@ -13,6 +14,12 @@ sees. This test makes the quiet direction loud at suite time: a filename the
 catalog serves without a manifest row fails here, before any box ever caps
 down.
 
+The reverse direction is the second class: a row that no tier and not the
+embedding model serves pins a file that nothing fetches, yet a hand-staged
+copy of that file still passes the pin check (the INTERGEN_MODEL_PATH
+override and the privileged installer accept any pinned filename). A model
+retired from the catalog therefore leaves the signed list in the same change.
+
 Both files ship; this reads the same shipped pair the daemon reads.
 """
 
@@ -22,7 +29,7 @@ import json
 import unittest
 from pathlib import Path
 
-from intergen.model_manager import MODEL_CATALOG
+from intergen.model_manager import EMBEDDING_MODEL, MODEL_CATALOG
 
 _MANIFEST = Path(__file__).resolve().parents[1] / "data" / "models-manifest.json"
 
@@ -60,6 +67,20 @@ class CatalogManifestLockstepTests(unittest.TestCase):
                     mmproj, entry.get("mmproj_filename"),
                     f"{tier.name}'s catalog projector and its manifest "
                     f"entry disagree")
+
+    def test_every_manifest_entry_is_a_model_that_is_served(self):
+        served = {model.filename for model in MODEL_CATALOG.values()}
+        served.add(EMBEDDING_MODEL.filename)
+        entries = self._entries_by_filename()
+        self.assertTrue(entries, "models-manifest.json has no entries, so "
+                                 "the check below would read nothing")
+        for filename, entry in entries.items():
+            with self.subTest(name=entry.get("name"), filename=filename):
+                self.assertIn(
+                    filename, served,
+                    f"models-manifest.json pins {filename!r} "
+                    f"({entry.get('name')!r}), which no tier and not the "
+                    f"embedding model serves")
 
 
 if __name__ == "__main__":

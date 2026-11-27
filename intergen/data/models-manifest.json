@@ -17,16 +17,6 @@
       "mmproj_size_bytes": 636106144
     },
     {
-      "name": "Qwen3.5-2B",
-      "filename": "Qwen3.5-2B-Q4_K_M.gguf",
-      "repo_id": "unsloth/Qwen3.5-2B-GGUF",
-      "quant": "Q4_K_M",
-      "size_bytes": 1280835840,
-      "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
-      "tier": null,
-      "license_ref": "Apache-2.0"
-    },
-    {
       "name": "Qwen3.5-9B",
       "filename": "Qwen3.5-9B-intergen-round3-Q4_K_M.gguf",
       "repo_id": "unsloth/Qwen3.5-9B-GGUF",
