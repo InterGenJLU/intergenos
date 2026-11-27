@@ -2358,15 +2358,72 @@ _surface_dns_page = None
 
 
 def _request_dns_page(cause):
-    """Ask for the Finding Websites page to be shown, naming ``cause``.
+    """Ask for the Finding Websites page to be put in front, naming ``cause``,
+    and say whether it is now the page the person sees.
 
-    Safe to call before the application has installed its hook (nothing
-    happens) and safe to call from a worker thread only via GLib.idle_add —
-    it touches widgets.
+    Returns True only when the application's hook is installed and the page
+    reads back as the visible one afterwards; False before the hook exists
+    (nothing happens) and when the page could not be brought in front. It
+    touches widgets, so it runs on the main loop only: a worker thread reaches
+    it through an idle callback that returns False (_surface_dns_page_once,
+    _finish_on_the_dns_page). It is never itself handed to GLib.idle_add,
+    where a True return would have it called again on every pass of the main
+    loop.
     """
-    if _surface_dns_page is not None:
-        _surface_dns_page(cause)
+    if _surface_dns_page is None:
+        return False
+    return bool(_surface_dns_page(cause))
+
+
+def _surface_dns_page_once(cause):
+    """GLib.idle_add callback: put the Finding Websites page in front for
+    ``cause``, once."""
+    _request_dns_page(cause)
     return False
+
+
+def _in_navigation_stack(nav, page):
+    """Is ``page`` in the navigation stack of ``nav``, visible or below it?"""
+    stack = nav.get_navigation_stack()
+    return any(stack.get_item(i) is page for i in range(stack.get_n_items()))
+
+
+def _put_page_in_front(nav, page):
+    """Put ``page`` in front of the person in the navigation view ``nav``, and
+    read back whether it is now the page they see.
+
+    libadwaita refuses to push a page that is already in the navigation stack
+    and leaves the visible page as it was, so a page the person has walked
+    past is returned to with pop_to_page, which takes the pages after it off
+    the stack; a page not in the stack is pushed. Returns True only when the
+    visible page read back afterwards is ``page``.
+    """
+    if nav.get_visible_page() is not page:
+        if _in_navigation_stack(nav, page):
+            nav.pop_to_page(page)
+        else:
+            nav.push(page)
+    return nav.get_visible_page() is page
+
+
+def _surface_page_for_cause(nav, page, content, cause):
+    """Main loop: put ``page`` in front for ``cause``, and only then reveal the
+    banner on ``content`` that says why the person is on it.
+
+    Returns the read-back of _put_page_in_front: when the page is not the one
+    the person sees, nothing is revealed and the caller is told False. When
+    later pages were taken off the stack to bring it back, the banner names
+    the page the person was on, which Next leads back to.
+    """
+    was_on = nav.get_visible_page()
+    came_back = (was_on is not None and was_on is not page
+                 and _in_navigation_stack(nav, page))
+    if not _put_page_in_front(nav, page):
+        return False
+    if hasattr(content, '_show_resolution_cause'):
+        content._show_resolution_cause(
+            cause, was_on.get_title() if came_back else None)
+    return True
 
 
 def _resolver_state(run=None, dropin_exists=None):
@@ -3060,9 +3117,14 @@ def build_dns_page():
 
     apply_btn.connect('clicked', _on_apply)
 
-    def _show_resolution_cause(cause):
-        """Reveal the banner naming why the user was brought here."""
+    def _show_resolution_cause(cause, came_from=None):
+        """Reveal the banner naming why the user was brought here; with
+        ``came_from``, the title of the page they were on when this one was
+        brought back in front of them, say that Next leads back to it."""
         headline, detail, why = _cause_words(cause)
+        if came_from:
+            why += (' Next leads back, page by page, to the ' + came_from
+                    + ' page you were on.')
         cause_headline.set_text(headline)
         cause_detail.set_text(detail + '\n\n' + why)
         cause_banner.set_visible(True)
@@ -4674,6 +4736,27 @@ def _setup_failure_reason(returncode, lines):
             'try again, or run "intergen setup" in a terminal.')
 
 
+# The set-up card's last sentence when its probe finds name lookups failing:
+# the first only once the Finding Websites page reads back as the page the
+# person sees, the second otherwise, so the card never says that the page was
+# opened when it was not.
+_DNS_PAGE_OPENED = ' The Finding Websites page has been opened for you.'
+_DNS_PAGE_IS_BACK = (' Back leads to the Finding Websites page, where a '
+                     'different name server can be chosen.')
+
+
+def _finish_on_the_dns_page(cause, message, on_done):
+    """GLib.idle_add callback for the set-up card's worker: put the Finding
+    Websites page in front for ``cause``, read it back, then report
+    ``message`` with the sentence that is true. Runs once."""
+    if _request_dns_page(cause):
+        message += _DNS_PAGE_OPENED
+    else:
+        message += _DNS_PAGE_IS_BACK
+    on_done(False, message)
+    return False
+
+
 def _launch_intergen_setup(on_line, on_done, tier=None):
     """Run the InterGen model setup as a one-click action (Issue #2).
 
@@ -4711,11 +4794,14 @@ def _launch_intergen_setup(on_line, on_done, tier=None):
                 message = (netdiag.cause_headline(probe.cause) + ' '
                            + netdiag.cause_detail(probe.cause))
                 if netdiag.cause_is_name_resolution(probe.cause):
-                    GLib.idle_add(_request_dns_page, probe.cause)
-                    message += (' The Finding Websites page has been opened '
-                                'for you.')
-                else:
-                    message += (' Then click "Set up InterGen now" again.')
+                    # The page is put in front, and the card's sentence
+                    # chosen, on the main loop once the page the person sees
+                    # has been read back: the card says that the page was
+                    # opened only when it is the one in front of them.
+                    GLib.idle_add(_finish_on_the_dns_page, probe.cause,
+                                  message, on_done)
+                    return
+                message += (' Then click "Set up InterGen now" again.')
                 GLib.idle_add(on_done, False, message)
                 return
             argv = _intergen_setup_argv(tier)
@@ -5814,16 +5900,19 @@ class WelcomeApp(Adw.Application):
         # and the interface has to stay responsive; the result arrives back on
         # the main loop. A download the person starts later surfaces the page
         # through _request_dns_page when its probe finds name lookups failing.
+        #
+        # Both go through the one hook below. The page is put in front first
+        # and read back (_surface_page_for_cause): a page the person has
+        # already walked past is returned to, since libadwaita refuses to push
+        # a page that is in the stack, and its banner then says that Next
+        # leads back to where they were; the banner is revealed, and anything
+        # said about the page being opened, only once it is the page they see.
         dns_page_title = 'Finding Websites'
         dns_nav_page = next(p for p in nav_pages
                             if p.get_title() == dns_page_title)
 
         def _surface(cause):
-            if hasattr(dns, '_show_resolution_cause'):
-                dns._show_resolution_cause(cause)
-            if nav.get_visible_page() is not dns_nav_page:
-                nav.push(dns_nav_page)
-            return False
+            return _surface_page_for_cause(nav, dns_nav_page, dns, cause)
 
         global _surface_dns_page
         _surface_dns_page = _surface
@@ -5831,7 +5920,7 @@ class WelcomeApp(Adw.Application):
         def _startup_check():
             cause = _startup_name_server_cause()
             if cause is not None:
-                GLib.idle_add(_surface, cause)
+                GLib.idle_add(_surface_dns_page_once, cause)
 
         threading.Thread(target=_startup_check, daemon=True).start()
 
