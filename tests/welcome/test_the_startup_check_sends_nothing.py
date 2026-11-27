@@ -382,7 +382,7 @@ class TheStartUpPathSendsNothing(unittest.TestCase):
         self.assertTrue(result["window"], "no window was shown")
         return run, result
 
-    def test_starting_the_welcomer_looks_up_no_name_and_opens_no_socket(self):
+    def test_the_start_up_path_calls_no_lookup_or_connect_of_the_socket_module(self):
         run, result = self._started(WITH_A_NAME_SERVER)
         start_up = [t for t in result["touched"] if t[0] == "start-up"]
         self.assertEqual(start_up, [],
