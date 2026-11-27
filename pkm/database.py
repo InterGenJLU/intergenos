@@ -518,7 +518,14 @@ CREATE TABLE IF NOT EXISTS history (
     old_version TEXT,
     new_version TEXT,
     method TEXT,
-    success BOOLEAN
+    success BOOLEAN,
+    -- A removal's row is written in the same transaction that deletes the
+    -- package's installed row, before its post-remove hook runs; `ended` is
+    -- the time that work ended. NULL on a removal row = the removal stopped
+    -- before its post-remove hook had ended (`pkm list` and `pkm verify` name
+    -- it, `pkm remove --finish` runs the hook again and ends it). Other
+    -- operations leave it NULL.
+    ended TEXT
 );
 
 CREATE TABLE IF NOT EXISTS config_files (
@@ -731,6 +738,7 @@ class PackageDB:
             # _col) instead of raising "no such column" on an un-migrated DB.
             self._installed_cols = self._table_columns("installed")
             self._files_cols = self._table_columns("files")
+            self._history_cols = self._table_columns("history")
             return
 
         if not create_if_missing and not self.db_path.exists():
@@ -758,6 +766,7 @@ class PackageDB:
         self._migrate_files_generated_column()
         self._migrate_files_source_column()
         self._migrate_payload_version_column()
+        self._migrate_history_ended_column()
         self._migrate_files_unique_path()
         self._repair_helper_package_versions()
         self._repair_release_suffixed_versions()
@@ -766,6 +775,7 @@ class PackageDB:
         # helper correct on both open paths.
         self._installed_cols = self._table_columns("installed")
         self._files_cols = self._table_columns("files")
+        self._history_cols = self._table_columns("history")
 
     # Reclaimable-space reporting and the explicit compaction command.
     #
@@ -1043,6 +1053,23 @@ class PackageDB:
         except sqlite3.OperationalError as e:
             if "duplicate column" not in str(e):
                 raise
+        self.conn.commit()
+
+    def _migrate_history_ended_column(self):
+        """Idempotent migration: add `ended` to a pre-existing history table.
+        Every removal recorded before the column existed is given its own
+        timestamp: those removals ran their post-remove hooks in the same
+        command that recorded them, and no record of one that stopped before
+        its hook had ended exists to carry over."""
+        try:
+            self.conn.execute("ALTER TABLE history ADD COLUMN ended TEXT")
+        except sqlite3.OperationalError as e:
+            if "duplicate column" not in str(e):
+                raise
+        else:
+            self.conn.execute(
+                "UPDATE history SET ended = timestamp "
+                "WHERE operation = 'remove' AND ended IS NULL")
         self.conn.commit()
 
     def _migrate_files_unique_path(self):
@@ -1972,8 +1999,11 @@ class PackageDB:
         )
         return pkg_id
 
-    def remove_installed(self, name):
-        """Remove an installed package record and its files."""
+    def remove_installed(self, name, commit=True):
+        """Remove an installed package record and its files.
+
+        commit: False leaves the deletion in the caller's open transaction,
+        so a removal commits it together with its history row."""
         pkg = self.get_installed(name)
         if pkg:
             self.conn.execute("DELETE FROM files WHERE package_id = ?", (pkg["id"],))
@@ -1988,7 +2018,8 @@ class PackageDB:
             self.conn.execute(
                 "DELETE FROM config_files WHERE package_id = ?", (pkg["id"],))
             self.conn.execute("DELETE FROM installed WHERE id = ?", (pkg["id"],))
-            self.conn.commit()
+            if commit:
+                self.conn.commit()
             _emit_db_event(
                 "remove_installed", pkg=name, pkg_id=pkg["id"],
             )
@@ -2618,19 +2649,27 @@ class PackageDB:
     # ------------------------------------------------------------------
 
     def log_operation(self, operation, package_name, old_version=None,
-                      new_version=None, method=None, success=True, commit=True):
-        """Log a package operation.
+                      new_version=None, method=None, success=True, commit=True,
+                      ended=False):
+        """Log a package operation. Returns the history row's id.
 
         commit: when True (default), commit immediately. Set to False when
         called inside an outer transaction (e.g. atomic supersede in the
         installer), so the caller manages BEGIN/COMMIT/ROLLBACK.
+
+        ended: True records the operation's remaining work as ended when the
+        row is written (a removal with no post-remove hook to run). A removal
+        that still has its hook to run passes False and ends the row with
+        end_removal once the hook has ended.
         """
         now = datetime.now(timezone.utc).isoformat()
-        self.conn.execute(
+        cur = self.conn.execute(
             """INSERT INTO history
-               (timestamp, operation, package_name, old_version, new_version, method, success)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            (now, operation, package_name, old_version, new_version, method, success)
+               (timestamp, operation, package_name, old_version, new_version, method, success,
+                ended)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (now, operation, package_name, old_version, new_version, method, success,
+             now if ended else None)
         )
         if commit:
             self.conn.commit()
@@ -2640,6 +2679,34 @@ class PackageDB:
             old_version=old_version, new_version=new_version,
             method=method, success=success, statement_executed=True,
         )
+        return cur.lastrowid
+
+    def end_removal(self, history_id):
+        """Record that a removal's post-remove work has ended."""
+        self.conn.execute(
+            "UPDATE history SET ended = ? WHERE id = ? AND ended IS NULL",
+            (datetime.now(timezone.utc).isoformat(), history_id))
+        self.conn.commit()
+        _emit_db_event("end_removal", history_id=history_id)
+
+    def open_removals(self, name=None):
+        """Removals that stopped before their post-remove hook had ended:
+        the removal's history row has no end and is still the latest record
+        of that package (a later install or removal of the same name answers
+        for it). An older database without the column has recorded none."""
+        if "ended" not in getattr(self, "_history_cols", ()):
+            return []
+        sql = ("SELECT h.id, h.package_name, h.old_version, h.timestamp "
+               "FROM history h WHERE h.operation = 'remove' "
+               "AND h.ended IS NULL AND NOT EXISTS (SELECT 1 FROM history l "
+               "WHERE l.package_name = h.package_name AND l.id > h.id)")
+        args = ()
+        if name is not None:
+            sql += " AND h.package_name = ?"
+            args = (name,)
+        rows = self.conn.execute(sql + " ORDER BY h.id", args).fetchall()
+        return [{"id": r[0], "package_name": r[1], "old_version": r[2],
+                 "timestamp": r[3]} for r in rows]
 
     def packages_changed_since(self, since_iso):
         """{package_name: newest successful install/upgrade timestamp} for

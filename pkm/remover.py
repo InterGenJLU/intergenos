@@ -436,6 +436,44 @@ class PackageRemover:
         self._run_remove_hook(name, version, kind="post_remove",
                               filename="post-remove")
 
+    def _post_remove_hook_present(self, name):
+        """True when the package's post-remove hook is on disk to run."""
+        hook = self.root / "var" / "lib" / "pkm" / "hooks" / name / "post-remove"
+        return hook.is_file() and os.access(str(hook), os.X_OK)
+
+    def _record_removal_and_finish(self, name, version, run_post_remove_hook):
+        """Delete the package's row and write its removal record in ONE
+        commit, then run the post-remove hook and only then end the record.
+
+        The row is gone before the hook runs (the hook needs the finished
+        state), so the row cannot say that the removal's work is still to
+        do; the removal's own record does. Its `ended` stays empty until the
+        hook has ended, so a removal stopped in between (a Ctrl-C, a kill, a
+        crash, a power loss) is named by `pkm list` and `pkm verify` with the
+        command that finishes it. With no hook to run, the record ends in the
+        same commit that writes it."""
+        hook_runs = bool(run_post_remove_hook) and \
+            self._post_remove_hook_present(name)
+        self.db.remove_installed(name, commit=False)
+        removal = self.db.log_operation(
+            "remove", name, old_version=version, commit=False,
+            ended=not hook_runs)
+        self.db.conn.commit()
+        if hook_runs:
+            self._run_post_remove_hook(name, version)
+            self.db.end_removal(removal)
+
+    def finish_removal(self, record):
+        """Finish a removal that stopped before its post-remove hook had
+        ended: run the hook again from the removal's record, then end the
+        record. Returns True when a hook was on disk to run."""
+        name = record["package_name"]
+        present = self._post_remove_hook_present(name)
+        if present:
+            self._run_post_remove_hook(name, record["old_version"])
+        self.db.end_removal(record["id"])
+        return present
+
     def _run_remove_hook(self, name, version, kind, filename):
         """Shared implementation of both removal hooks.
 
@@ -670,10 +708,8 @@ class PackageRemover:
             helper_manifest = self.root / "var/lib/igos/helpers" / f"{name}.manifest"
             if helper_manifest.exists() and not keep_helper_payload:
                 helper_manifest.unlink()
-            self.db.remove_installed(name)
-            self.db.log_operation("remove", name, old_version=pkg["version"])
-            if run_post_remove_hook:
-                self._run_post_remove_hook(name, pkg["version"])
+            self._record_removal_and_finish(
+                name, pkg["version"], run_post_remove_hook)
             return True, (f"Removed {_txn.describe_subject(name, pkg)} "
                           f"(no files tracked)")
 
@@ -970,13 +1006,10 @@ class PackageRemover:
 
         # Remove from database
         if not dry_run:
-            self.db.remove_installed(name)
-            self.db.log_operation("remove", name, old_version=pkg["version"])
-
             # The payload is off disk and the package is out of the database,
             # so the post-remove hook sees the finished state it exists for.
-            if run_post_remove_hook:
-                self._run_post_remove_hook(name, pkg["version"])
+            self._record_removal_and_finish(
+                name, pkg["version"], run_post_remove_hook)
 
         # Record what was kept on purpose, for a caller that audits whether
         # the removal actually cleared what the package owned. Normalised the

@@ -1064,6 +1064,13 @@ def build_parser():
              "and change nothing. Removal is the one verb that can delete a "
              "file the package cannot put back, so this is the preview for it.",
     )
+    p_remove.add_argument(
+        "--finish", action="store_true", dest="remove_finish",
+        help="Finish a removal that stopped before its post-remove hook had "
+             "ended (pkm list and pkm verify name one): run the hook again "
+             "from the removal's record and end the record. The package is "
+             "already out of the database; nothing else is removed.",
+    )
 
     # -- reinstall --
     p_reinstall = sub.add_parser("reinstall", help="Remove + reinstall a package (repo-fetched)",
@@ -3177,6 +3184,41 @@ def cmd_reinstall(db, args):
             sys.exit(1)
 
 
+def _open_removal_line(record):
+    """What `pkm list` and `pkm verify` say of a removal that stopped before
+    its post-remove hook had ended, with the command that finishes it."""
+    return (f"{record['package_name']} {record['old_version']} — its removal "
+            f"did not finish: the package was removed at "
+            f"{record['timestamp']}, and its post-remove hook has not ended. "
+            f"Finish it with: sudo pkm remove --finish "
+            f"{record['package_name']}")
+
+
+def _finish_removals(db, remover, names, reporter):
+    """`pkm remove --finish`: for each name, run the post-remove hook again
+    from the removal's record and end the record. Returns the exit status."""
+    status = 0
+    for name in names:
+        records = db.open_removals(name)
+        if not records:
+            reporter.error(
+                f"no unfinished removal of {name} is recorded; nothing to "
+                f"finish.")
+            status = 1
+            continue
+        record = records[-1]
+        if remover.finish_removal(record):
+            reporter.info(
+                f"Finished the removal of {name} {record['old_version']}: "
+                f"its post-remove hook ran again.")
+        else:
+            reporter.info(
+                f"Finished the removal of {name} {record['old_version']}: its "
+                f"post-remove hook is no longer on disk, so nothing was left "
+                f"to run.")
+    return status
+
+
 def cmd_remove(db, args):
     remover = PackageRemover(db)
     reporter = Reporter.from_args(args)
@@ -3189,6 +3231,8 @@ def cmd_remove(db, args):
     if not names:
         reporter.error("no package named")
         sys.exit(1)
+    if getattr(args, "remove_finish", False):
+        sys.exit(_finish_removals(db, remover, names, reporter))
     subject = ", ".join(names)
     ordered = _removal_order(db, names)
     # ONE TRANSACTION means the whole set is checked before any of it goes.
@@ -4287,11 +4331,24 @@ def _print_pkg_entry(name, version, tier, description, status):
             print(indent + line)
 
 
+def _print_open_removals(records):
+    if not records:
+        return
+    print(f"  Unfinished removals ({len(records)}):")
+    for record in records:
+        print(f"    ✗ {_open_removal_line(record)}")
+
+
 def cmd_list(db, args):
     if args.what == "installed":
         packages = db.list_installed(tier=args.tier)
+        # A removal that stopped before its post-remove hook had ended has no
+        # row left to carry a mark; its own record says it, here and in
+        # `pkm verify`, whether or not anything is still installed.
+        unfinished_removals = db.open_removals()
         if not packages:
             emit_info("No packages installed" + (f" in tier '{args.tier}'" if args.tier else ""))
+            _print_open_removals(unfinished_removals)
             return
         installed_names = {p["name"] for p in packages}
         print(f"  Installed packages ({len(packages)}):")
@@ -4314,6 +4371,7 @@ def cmd_list(db, args):
                 pkg["name"], version, pkg.get("tier", ""),
                 pkg.get("description", ""), tag,
             )
+        _print_open_removals(unfinished_removals)
     elif args.what == "available":
         repo = repo_manager()
         try:
@@ -4935,6 +4993,11 @@ def cmd_verify(db, args):
                 print(f"  ✗ {p['name']} {p['version']} — DEGRADED: "
                       f"{_degraded_cause(p['degraded'])}. "
                       f"{_unfinished_advice(p['name'], p['degraded'])}")
+        # A removal that stopped before its post-remove hook had ended has no
+        # row to verify; its own record is the problem to report.
+        for record in db.open_removals():
+            problem_count += 1
+            print(f"  ✗ {_open_removal_line(record)}")
         print()
         ea_note = _expected_absent_note(expected_absent_classes)
         gen_note = _generated_note(generated_total)
@@ -4968,6 +5031,8 @@ def cmd_verify(db, args):
 
     result = verifier.verify(args.package, mode=mode)
     if result is None:
+        for record in db.open_removals(args.package):
+            emit_done(f"✗ {_open_removal_line(record)}")
         emit_info(f"Package '{args.package}' is not installed")
         return VERIFY_EXIT_NOT_INSTALLED
     if result.get("superseded_by"):
