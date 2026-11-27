@@ -78,6 +78,8 @@ _COMPARISONS = {
         "the account's own; in the daemon: a file another account owns reads as the overflow id and takes everyone's bits — fails closed to the privileged path",
     ("tools/write_file.py", "_mode_allows", "st.st_gid", "In", "groups"):
         "the account's own groups; in the daemon: another group reads as the overflow id and takes everyone's bits — fails closed to the privileged path",
+    ("tools/write_file.py", "_replace_refusal", "st.st_uid", "NotEq", "os.geteuid()"):
+        "the process's own id, and only when it is not root; in the daemon: a file another account owns, root's included, reads as the overflow id and its replacement is refused; never made under the privileged runner",
     ("dispatch_token.py", "resolved_for_a_write", "found.st_uid", "NotEq", "0"):
         "root's id; under the privileged runner only, outside any user namespace",
     ("dispatch_token.py", "_walk_making", "st.st_uid", "Eq", "os.geteuid()"):
@@ -115,12 +117,17 @@ _RENDERINGS = {
     ("tool_process.py", "_not_root_alone.judge"): "daemon",
 }
 
-#: Every account lookup: the account's own entry or one the runner names, never
-#: an owner read from a file.
+#: Every account lookup: the account's own entry or one the runner names; an
+#: owner or a group read from a file is looked up only to name it in a
+#: refusal's words, never to decide anything.
 _LOOKUPS = {
     ("safety.py", "_persons_home", "pwd.getpwuid"),
     ("safety.py", "_names_another_account", "pwd.getpwnam"),
     ("tools/write_file.py", "_the_owners_ids", "pwd.getpwuid"),
+    # The owner a replacement's refusal names; the refusal is the comparison's.
+    ("tools/write_file.py", "_replace_refusal", "pwd.getpwuid"),
+    # The groups a replacement's refusal names; the refusal is the ids'.
+    ("tools/write_file.py", "_group_name", "grp.getgrgid"),
     ("dispatch_token.py", "_owning_home", "pwd.getpwuid"),
     ("dispatch_token.py", "_requesting_owner", "pwd.getpwuid"),
     ("dispatch_token.py", "dispatch_key_path_for_user", "pwd.getpwnam"),
