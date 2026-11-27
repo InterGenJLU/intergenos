@@ -745,6 +745,7 @@ def test_the_parts_of_a_question_about_another_place_are_read_before_they_are_an
     router.reset_conversation_state()
     turn = router_mod._LadderTurn("what kernel am I running?", decide_only=True, review_callback=None)
     turn.carried_subject, turn.has_safety_trigger, turn.route_compound_whole = False, False, False
+    turn.remember_beside = False
     turn.lower_input_raw = turn.user_input.lower()
     for elsewhere, answerer in ((None, "code"), (("on the server", None), "code"), (("in tokyo", None), "code"),
                                 (("in tokyo", "time"), "probe"), (("in brazil", "time"), "code"),

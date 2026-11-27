@@ -16,7 +16,10 @@ model turn. A remember clause is stored and the reply says what was kept; a
 recall clause is answered from the store, and when the store holds nothing the
 clause names the reply says so. The other clause routes as before. A forget
 never reaches a clause: a request that carries one is held whole before any
-split (the cells of test_a_forget_request_reaches_the_memory_slot_whole).
+split (the cells of test_a_forget_request_reaches_the_memory_slot_whole). A
+remember clause beside another request is the memory entry's own
+(MemoryManager.remember_beside): it is kept, and the other clause is routed
+as it is when asked alone, so the turn's source is that clause's own route.
 
 THE CONTROLS beside the cells are green at both ends: a remember or a recall
 asked on its own is answered by the memory slot as before, and with no memory
@@ -168,15 +171,23 @@ class _Case(unittest.TestCase):
         self.assertIn(memory_clause, d.sub_queries,
                       "control: %r is not a clause of %r" % (memory_clause, request))
 
+    def _alone_source(self, request: str) -> str:
+        """The source of ``request`` asked alone, on a router and a store of
+        its own."""
+        return self._turn(self._router(self._store()), request).source
+
     def assertAnsweredByTheSlot(self, request: str, memory_clause: str, *,
-                                facts, says, holds_after) -> None:
-        """The cell's outcome: the decomposed turn's reply carries the memory
-        slot's answer, the store holds ``holds_after``, and the model was asked
-        once, for the other clause only; nothing run or reached."""
+                                facts, says, holds_after,
+                                source: str = "decomposed") -> None:
+        """The cell's outcome: the turn's reply carries the memory slot's
+        answer, its source is ``source`` (the decomposed turn's, or for a
+        remember beside another request the other clause's own route), the
+        store holds ``holds_after``, and the model was asked once, for the
+        other clause only; nothing run or reached."""
         self._split(request, memory_clause)
         mm = self._store(facts)
         result = self._turn(self._router(mm), request)
-        self.assertEqual((result.source, result.handled), ("decomposed", True),
+        self.assertEqual((result.source, result.handled), (source, True),
                          "%r was not answered clause by clause: %r"
                          % (request, result.text))
         for words in says:
@@ -203,7 +214,8 @@ class ARememberClauseIsStored(_Case):
             "remember that my editor is vim",
             facts=[("name", "Ada")],
             says=["I'll remember", "editor", "vim"],
-            holds_after=[("name", "Ada"), ("editor", "vim")])
+            holds_after=[("name", "Ada"), ("editor", "vim")],
+            source=self._alone_source(JOKE))
 
 
 class ARecallClauseIsAnsweredFromTheStore(_Case):

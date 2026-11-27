@@ -275,6 +275,37 @@ _REMEMBER_PATTERNS = [
 
 _COMPILED_PATTERNS = [(re.compile(p, re.IGNORECASE), ext) for p, ext in _REMEMBER_PATTERNS]
 
+# THE PRODUCT'S OWN TRIGGERS of a request to remember: is_remember_request
+# reads them at the start of a message, remember_beside after a clause
+# boundary too.
+_REMEMBER_TRIGGERS = ("remember", "save that", "store that", "note that",
+                      "don't forget", "keep in mind")
+_TRIGGER_ALT = "|".join(re.escape(t) for t in _REMEMBER_TRIGGERS)
+# A clause boundary: a comma, a full stop, a semicolon, a question or an
+# exclamation mark before a space, or a word that joins two requests.
+_CLAUSE_BOUNDARY = (r"(?:\s*[,;.!?]\s+|"
+                    r"\s+(?:and\s+then|and\s+also|and|then|also)\s+)")
+_TRIGGER_AFTER_BOUNDARY_RE = re.compile(
+    rf"{_CLAUSE_BOUNDARY}(?=(?:{_TRIGGER_ALT})\b)", re.IGNORECASE)
+_BESIDE_READERS: "list[tuple[re.Pattern[str], re.Pattern[str]]]" = []
+
+
+def _beside_readers() -> "tuple[re.Pattern[str], re.Pattern[str]]":
+    """The two readers remember_beside asks, built once: a boundary that a
+    request of its own follows, and a request of its own at a clause's start.
+    A request of its own opens with the splitter's own interrogatives or
+    action verbs (decomposer), or a trigger of this list, after an optional
+    please or can you. Built at first use: the splitter's module imports
+    modules that import this one."""
+    if not _BESIDE_READERS:
+        from intergen.decomposer import _ACTION_VERB_ALT, _INTERROGATIVES
+        lead = (rf"(?:please\s+|(?:can|could|would|will)\s+you\s+)?"
+                rf"(?:{_INTERROGATIVES}|{_ACTION_VERB_ALT}|{_TRIGGER_ALT})\b")
+        _BESIDE_READERS.append((
+            re.compile(rf"{_CLAUSE_BOUNDARY}(?={lead})", re.IGNORECASE),
+            re.compile(rf"\s*{lead}", re.IGNORECASE)))
+    return _BESIDE_READERS[0]
+
 # Transparency patterns
 _TRANSPARENCY_PATTERNS = [
     re.compile(p, re.IGNORECASE) for p in [
@@ -1245,12 +1276,48 @@ class MemoryManager:
         shape were served by the DELETE path instead.
         """
         lower = message.lower()
-        if any(lower.startswith(p) for p in [
-            "remember", "save that", "store that", "note that",
-            "don't forget", "keep in mind",
-        ]):
+        if any(lower.startswith(p) for p in _REMEMBER_TRIGGERS):
             return True
         return _NEGATED_FORGET_RE.search(message) is not None
+
+    @staticmethod
+    def remember_beside(message: str) -> "tuple[str, str] | None":
+        """A request to remember beside another request: (clause, rest).
+
+        One clause opens with a trigger of the product's own list
+        (_REMEMBER_TRIGGERS, the list is_remember_request reads) and the rest
+        is a request of its own. LEADING, the message opens with the trigger.
+        TRAILING, a trigger that follows a clause boundary opens the clause,
+        and the words in front of it read as a request of their own. Either
+        way the clause ends at the next boundary that a request of its own
+        follows, or at the end of the message, so its value ends at its
+        clause; a value that holds a comma or an and ("my colours are green,
+        blue and red") stays whole, because no request follows its comma or
+        its and. ``rest`` is the other request: the words on both sides of
+        the clause, joined as the person joined them. None where the message
+        holds no such clause, or nothing beside it."""
+        text = " ".join(message.split())
+        ends, request_start = _beside_readers()
+        if any(text.lower().startswith(t) for t in _REMEMBER_TRIGGERS):
+            stop = ends.search(text)
+            if stop is None:
+                return None
+            clause, rest = text[:stop.start()], text[stop.end():]
+        else:
+            start = _TRIGGER_AFTER_BOUNDARY_RE.search(text)
+            if start is None:
+                return None
+            head, tail = text[:start.start()], text[start.end():]
+            if not request_start.match(head):
+                return None
+            stop = ends.search(tail)
+            clause = tail[:stop.start()] if stop else tail
+            rest = head + stop.group(0) + tail[stop.end():] if stop else head
+        clause = clause.rstrip(" .!?;,")
+        rest = rest.strip(" .;,")
+        if not rest or len(clause.split()) < 2:
+            return None
+        return clause, rest
 
     @staticmethod
     def classify_declarative(message: str) -> tuple[str | None, str | None, str | None]:

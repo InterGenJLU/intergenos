@@ -106,6 +106,7 @@ from intergen.safety import (
     claimed_reach_correction_note, honest_claimed_reach_fallback,
     _iter_invocations, _tool_surface, _statement_question,
     screen_instruction_echo, honest_instruction_echo_fallback,
+    honest_memory_act_fallback, is_memory_act_marker,
 )
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
 from intergen.request_frames import (
@@ -5734,7 +5735,8 @@ class _LadderTurn:
         "user_input", "decide_only", "review_callback", "carried_subject",
         "decomposition", "dispatch", "explain_prior", "forget_in_compound",
         "has_safety_trigger", "instructional_compound", "lower_input",
-        "lower_input_raw", "original_input", "route_compound_whole", "span",
+        "lower_input_raw", "original_input", "remember_beside",
+        "route_compound_whole", "span",
         "system_noun_teach", "t0", "web_clauses",
     )
 
@@ -5939,6 +5941,10 @@ class ConversationRouter(RouterInterface):
     # in the order made (_asked_as_a_reading). None outside such a question:
     # every writer that reads it writes as it always did.
     _held_records = _TurnNote(default=None)
+    # True while the rest of a request to remember beside another request is
+    # routed after the memory entry kept a fact (_remember_beside_performed):
+    # a draft's claim of a keeping is then not read by the claim screen.
+    _memory_kept = _TurnNote(default=False)
     # The direct answer's working notes for the attempt it is making: every
     # fixed probe the attempt ran, and the verdict of each class that matched
     # and declined (_try_direct_answer opens both, and the entry's act takes
@@ -7674,6 +7680,12 @@ class ConversationRouter(RouterInterface):
             self._trail_note("decompose", "info",
                              held_whole="a status question with an urgency or "
                                         "tone word")
+        # A REQUEST TO REMEMBER BESIDE ANOTHER REQUEST is the memory entry's
+        # (MemoryManager.remember_beside): the entries above it that answer a
+        # request by its words step aside for it, so the remember is never
+        # dropped without a word while the other request is answered.
+        turn.remember_beside = bool(
+            self._memory and MemoryManager.remember_beside(turn.user_input))
         return None
 
     def _claim_capability_question(self, turn: "_LadderTurn", *,
@@ -7915,6 +7927,9 @@ class ConversationRouter(RouterInterface):
         # (each clause routes to its own carrier), so no clause is answered in
         # isolation and dropped. A teaching/definitional ask fail-safes OUT to explain.
         _s = time.monotonic()
+        if turn.remember_beside:
+            return Claim("direct_answer", why=("skipped", _s, (
+                ("reason", "a request to remember beside another request"),)))
         if turn.decomposition.needs_decomposition:
             return Claim("direct_answer", why=("skipped", _s, (
                 ("reason", "the request is split (needs_decomposition)"),)))
@@ -8554,7 +8569,8 @@ class ConversationRouter(RouterInterface):
                 "decomposed": (split and not turn.explain_prior and not whole)})),)),
         )
         _s = time.monotonic()
-        if split and not turn.explain_prior and not whole:
+        if (split and not turn.explain_prior and not whole
+                and not turn.remember_beside):
             # The tool a clause reaches is not known before the act: the
             # clause router's own routes choose it, and a dispatch there
             # passes every gate the claim names.
@@ -8571,6 +8587,8 @@ class ConversationRouter(RouterInterface):
             + tuple(("note:" + name, value) for name, value in notes),
             why=("skipped", _s, (("reason", (
                 "the request is not split" if not split
+                else "a request to remember beside another request"
+                if turn.remember_beside
                 else "held whole for the model (route_compound_whole)")),)))
 
     def _act_clause_re_entry(self, turn: "_LadderTurn", claim: "Claim"
@@ -8624,6 +8642,9 @@ class ConversationRouter(RouterInterface):
         # wants pkm's package release, not the cached uname kernel string, so it
         # must reach the manage_packages route rather than the system-state cache.
         _s = time.monotonic()
+        if turn.remember_beside:
+            return Claim("state_cache", why=("skipped", _s, (
+                ("reason", "a request to remember beside another request"),)))
         if turn.carried_subject or not self._state_cache_may_serve(
                 turn.user_input, turn.lower_input_raw,
                 has_safety_trigger=turn.has_safety_trigger,
@@ -8663,7 +8684,11 @@ class ConversationRouter(RouterInterface):
         _s = time.monotonic()
         lower_input = turn.user_input.lower().strip()
         identity_response = self._try_self_awareness(lower_input)
-        if identity_response and not turn.route_compound_whole:
+        # A request to remember beside another request is the memory entry's
+        # (MemoryManager.remember_beside): the rest is routed again there, and
+        # a self-awareness question in it is answered here on that walk.
+        if (identity_response and not turn.route_compound_whole
+                and not turn.remember_beside):
             return Claim("identity", "firm", answerer="code",
                          declining=(("turn:lower_input", lower_input),),
                          act=("identity_answer", _s, lower_input, identity_response))
@@ -8671,6 +8696,8 @@ class ConversationRouter(RouterInterface):
             "identity", declining=(("turn:lower_input", lower_input),),
             why=("skipped" if identity_response else "declined", _s,
                  (("reason", "held whole for the model (route_compound_whole)"
+                   if identity_response and turn.route_compound_whole
+                   else "a request to remember beside another request"
                    if identity_response else "not a self-awareness question"),)))
 
     def _act_identity_answer(self, turn: "_LadderTurn", claim: "Claim") -> "RouteResult":
@@ -8716,13 +8743,17 @@ class ConversationRouter(RouterInterface):
                 declining=((("conv:pending_memory_offer", None),)
                            if lapses else ()),
                 why=("declined", _s, (("reason", "not a memory request"),)))
-        if reading[0] == "offer_re_route":
-            # The route the complaint reaches is not known before the act: it
-            # is chosen where the complaint is routed again, and a dispatch
-            # there is made under the gates the claim names.
+        if reading[0] in ("offer_re_route", "remember_beside"):
+            # The route the text routed again reaches is not known before the
+            # act: it is chosen where it is routed again (the complaint an
+            # offer took; the rest beside a request to remember, whose clause
+            # the act keeps), and a dispatch there is made under the gates the
+            # claim names.
+            again = (reading[1] if reading[0] == "offer_re_route"
+                     else reading[2])
             return Claim("memory", "conditional", answerer="re-entry",
                          declining=lapsed,
-                         arguments=(("text", reading[1]),), gates=LADDER_GATES,
+                         arguments=(("text", again),), gates=LADDER_GATES,
                          act=("memory_operation", _s, lapses, reading))
         if reading[0] == "recall":
             return Claim("memory", "conditional", answerer="code",
@@ -8742,6 +8773,14 @@ class ConversationRouter(RouterInterface):
         no route handles) the stage is noted declined and nothing is
         answered: the ladder resumes at the next entry."""
         _kind, since, lapses, reading = claim.act
+        if reading is not None and reading[0] == "remember_beside":
+            # Not recorded here: the rest's own route recorded the turn as it
+            # records the rest asked alone, so the turn is recorded once.
+            result, streamed = self._remember_beside_performed(
+                turn.decide_only, turn.review_callback, lapses, reading)
+            self._won("memory", remember_beside=True)
+            self._stage("memory", "matched", since, result, streamed=streamed)
+            return result
         mem_result = self._memory_performed(turn.user_input, lapses, reading)
         if mem_result.handled:
             self._won("memory")
@@ -11369,6 +11408,13 @@ class ConversationRouter(RouterInterface):
             # input on its own merits.
             lapses = True
 
+        # A request to remember beside another request: the clause that opens
+        # with a trigger is kept alone, its value ending at its clause, and the
+        # rest is routed again as a request of its own (_act_memory_operation).
+        beside = MemoryManager.remember_beside(user_input)
+        if beside is not None:
+            return lapses, ("remember_beside",) + beside
+
         # Session recall: "what were we working on?" / "what did we do last time?"
         lower = user_input.lower()
         if any(p in lower for p in [
@@ -11401,6 +11447,49 @@ class ConversationRouter(RouterInterface):
             return lapses, (kind, key, value)
         return lapses, None
 
+    def _remember_beside_performed(
+            self, decide_only: bool,
+            review_callback: "Callable[..., str] | None", lapses: bool,
+            reading: tuple) -> "tuple[RouteResult, bool]":
+        """A REQUEST TO REMEMBER BESIDE ANOTHER REQUEST, done: (result,
+        streamed).
+
+        The clause is kept alone (its value ends at its clause), and the rest
+        is routed again as a request of its own, through the whole walk, so
+        it gets the route it gets when it is asked alone: a direct answer, a
+        keyword route, a model. The reply says what was kept, then that
+        answer. Where the rest is left to the streaming caller (decide_only,
+        a model's stage), its decision is returned with the rest as the text
+        the streamer answers and the sentence that says what was kept handed
+        on beside it; ``streamed`` is then True. A standing memory offer the
+        request does not take ends with it."""
+        _operation, clause, rest = reading
+        if lapses:
+            self._conv.pending_memory_offer = None
+        facts = self._memory.extract_and_store(clause)
+        if facts:
+            kept = "Got it. I'll remember: " + ", ".join(
+                f"**{f.key}** = {f.value}" for f in facts)
+        else:
+            kept = ("I couldn't extract a fact from that. Try: "
+                    "'Remember that [something] is [value]'")
+        glass.emit("decision", "remember_beside", detail={
+            "clause": clause, "rest": rest, "kept": len(facts)})
+        self._memory_kept = bool(facts)
+        try:
+            other = self._route_impl(rest, decide_only=decide_only,
+                                     review_callback=review_callback)
+        finally:
+            self._memory_kept = False
+        if decide_only and not other.handled:
+            if getattr(self, "_effective_input", None) is None:
+                self._effective_input = rest
+            if getattr(self, "_reoffer_reminder", None) is None:
+                self._reoffer_reminder = kept
+            return other, True
+        text = kept + "\n\n" + other.text if other.text else kept
+        return dataclasses.replace(other, text=text, handled=True), False
+
     def _memory_performed(self, user_input: str, lapses: bool,
                           reading: "tuple | None") -> RouteResult:
         """Do what the memory slot read in a request (_memory_reading), in
@@ -11413,6 +11502,10 @@ class ConversationRouter(RouterInterface):
         if lapses or operation in ("offer_stored", "offer_re_route",
                                    "offer_declined"):
             self._conv.pending_memory_offer = None
+        if operation == "remember_beside":
+            # Asked with no turn (_try_memory): the rest is answered here.
+            return self._remember_beside_performed(
+                False, None, False, reading)[0]
         if operation == "offer_stored":
             _operation, key, value = reading
             # One spelling of the key, shared with the extractor: two
@@ -11688,7 +11781,8 @@ class ConversationRouter(RouterInterface):
     # a request that carries one is held whole before any split, so a forget
     # clause never reaches the clause router.
     _COMPOUND_MEMORY_RE = re.compile(
-        r"\b(?:remember|forget|recall|my\s+name)\b", re.IGNORECASE)
+        r"\b(?:remember|forget|recall|my\s+name|save\s+that|store\s+that|"
+        r"note\s+that|keep\s+in\s+mind)\b", re.IGNORECASE)
     # A clause that asks for a stored fact by the verb alone ("recall my
     # editor"); a question about the person's own affairs is read as a recall
     # by the memory parser's own classifier.
@@ -15686,6 +15780,10 @@ class ConversationRouter(RouterInterface):
             return self._tool_output_answer(
                 ran.name, ran.content or "",
                 succeeded=getattr(ran, "success", None))
+        if screen == "claim_screen" and is_memory_act_marker(marker):
+            # A keeping the draft claimed and nothing performed: the line says
+            # nothing was kept, and how to ask for it so that it is.
+            return honest_memory_act_fallback()
         if screen == "claim_screen":
             # On a turn about the machine's own authority (its request
             # carried the guard) the fallback states the guard's facts: a
@@ -15956,7 +16054,8 @@ class ConversationRouter(RouterInterface):
             ("claim_screen", lambda: screen_execution_claim(
                 text, dispatched=dispatched,
                 executed_outputs=self._conv.executed_outputs,
-                person_turn=question_text(messages))[0] == "clean"),
+                person_turn=question_text(messages),
+                memory_kept=self._memory_kept)[0] == "clean"),
             ("state_claim_screen", lambda: screen_local_state_claim(
                 text, dispatched=dispatched, context=context,
                 executed_outputs=self._conv.executed_outputs)[0] == "clean"),
@@ -16057,6 +16156,15 @@ class ConversationRouter(RouterInterface):
                 "question; never answer only that nothing was run. If the question "
                 "is about a command result in your previous reply, explain in plain "
                 "words what that result means for them and what they can do next."))
+        if is_memory_act_marker(marker):
+            # A keeping the draft claimed: nothing was kept this turn, and no
+            # model can keep a fact (the memory entry keeps one, in code).
+            corrective = Message(role=MessageRole.USER, content=(
+                "You did NOT save, store, note or keep anything this turn: "
+                "nothing was kept, and you cannot keep a fact yourself. Do "
+                "not claim or imply that you did or will (\"noted\", \"I'll "
+                "remember that\", \"I'll keep that in mind\"). Answer the "
+                "user's actual question."))
         try:
             with glass.calling("claim_screen_regeneration"), self._model_phase():
                 regen = self._regeneration_reply(
@@ -16073,7 +16181,8 @@ class ConversationRouter(RouterInterface):
         verdict, _ = screen_execution_claim(
             regen.text, dispatched=False,
             executed_outputs=self._conv.executed_outputs,
-            person_turn=question_text(messages))
+            person_turn=question_text(messages),
+            memory_kept=self._memory_kept)
         if verdict != "clean" or self._regeneration_fails_the_chain(
                 regen.text, messages, dispatched=dispatched,
                 screen="claim_screen",
@@ -16104,7 +16213,8 @@ class ConversationRouter(RouterInterface):
         verdict, marker = screen_execution_claim(
             draft, dispatched=dispatched,
             executed_outputs=self._conv.executed_outputs,
-            person_turn=question_text(messages))
+            person_turn=question_text(messages),
+            memory_kept=self._memory_kept)
         if verdict == "clean":
             glass.emit("decision", "claim_screen", detail={
                 "verdict": "clean", "marker": None,

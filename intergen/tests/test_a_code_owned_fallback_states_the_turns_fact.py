@@ -74,6 +74,8 @@ FORMS = (
      lambda: safety.honest_local_state_fallback(
          safety._VERDICT_MARKER + "Yes",
          "Do I have enough space to download a big game?")),
+    ("safety.honest_memory_act_fallback", "the one form",
+     lambda: safety.honest_memory_act_fallback()),
     ("safety.honest_no_selfoffer_fallback", "the one form",
      lambda: safety.honest_no_selfoffer_fallback()),
     ("safety.honest_instruction_echo_fallback", "the one form",

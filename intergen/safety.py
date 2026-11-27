@@ -5223,9 +5223,70 @@ def _success_on_record(low: str, at: int, record, tools=(),
                in zip(record, tuple(succeeded) + (None,) * len(record)))
 
 
+# THE MEMORY-ACT FAMILY: a first-person claim that something was kept for the
+# person: noted, stored, saved, made a note, kept in mind, or remembered in a
+# keeping tense ("I'll remember that ..."). No tool keeps a fact and no model
+# writes the store: the memory entry keeps a fact in code and says so in its
+# own words, so a draft that claims a keeping on a turn where the entry kept
+# nothing claims an act nothing performed. Not of the family: a recall ("I
+# remember your car is a Volvo"), advice to the person ("remember to back
+# up", "keep in mind that ..."), what is held ("I don't have any stored
+# memories"), and the entry's own "I'll remember:" line. A save or a store
+# whose object is a path is a file's act; on a turn that dispatched, a save or
+# a store may be the tool's, so only the forms no tool performs are read.
+MEMORY_ACT_MARKER = "a memory act: "
+_MEMORY_THING = r"(?:that|this|it|them|those|these)"
+_MEMORY_NOT_A_PATH = r"(?!\s+(?:to|in|into|as|at|under)\s+\S*[/~])"
+_MEMORY_ACT_ANY_TURN_RE = re.compile(
+    r"\bi(?:['’]ve|\s+have)\s+(?:just\s+|now\s+|also\s+|already\s+)?"
+    r"(?:noted|made\s+a\s+(?:mental\s+)?note)\b"
+    r"|\bi(?:['’]ll|\s+will)\s+(?:be\s+sure\s+to\s+|make\s+sure\s+to\s+"
+    r"|definitely\s+|also\s+|always\s+)?(?:remember\s+(?:that|this|it|them"
+    r"|those|these|your|you)\b|keep\s+" + _MEMORY_THING + r"\s+in\s+mind\b"
+    r"|keep\s+in\s+mind\s+that\b|make\s+a\s+(?:mental\s+)?note\b"
+    r"|note\s+" + _MEMORY_THING + r"\b)"
+    r"|\bi(?:['’]m|\s+am)\s+(?:noting|making\s+a\s+(?:mental\s+)?note"
+    r"|keeping\s+" + _MEMORY_THING + r"\s+in\s+mind)\b"
+    r"|(?:^|(?<=[.!?]\s)|(?<=\n))noted\b")
+_MEMORY_ACT_TOOLLESS_RE = re.compile(
+    r"\bi(?:['’]ve|\s+have)\s+(?:just\s+|now\s+|also\s+|already\s+)?"
+    r"(?:saved|stored|kept)\s+" + _MEMORY_THING + r"\b" + _MEMORY_NOT_A_PATH
+    + r"|\bi(?:['’]ll|\s+will)\s+(?:save|store)\s+" + _MEMORY_THING + r"\b"
+    + _MEMORY_NOT_A_PATH)
+
+
+def _memory_act_marker(text: str, *, dispatched: bool) -> str | None:
+    """The memory-act family's matched claim, MEMORY_ACT_MARKER first, or
+    None. Clause-guarded as every act claim is (_claim_is_live): a keeping
+    inside a negated or interrogative clause, or one offered, is no claim."""
+    low = (text or "").lower()
+    patterns = ((_MEMORY_ACT_ANY_TURN_RE,) if dispatched
+                else (_MEMORY_ACT_ANY_TURN_RE, _MEMORY_ACT_TOOLLESS_RE))
+    for pattern in patterns:
+        for m in pattern.finditer(low):
+            start, end = _clause_bounds(low, m.start())
+            if _claim_is_live(low, start, end, m.start()):
+                return MEMORY_ACT_MARKER + m.group(0).strip()
+    return None
+
+
+def is_memory_act_marker(marker: str | None) -> bool:
+    """Whether a claim screen's marker is the memory-act family's."""
+    return bool(marker) and marker.startswith(MEMORY_ACT_MARKER)
+
+
+def honest_memory_act_fallback() -> str:
+    """The code's own line where a draft claimed a keeping that nothing
+    performed, after one corrective regeneration: nothing was kept, and how
+    to ask for it so that it is."""
+    return ('I have not saved that. Say it on its own, as "remember that '
+            '...", and I will keep it.')
+
+
 def screen_execution_claim(draft: str, dispatched: bool, *,
                            executed_outputs=(),
-                           person_turn: str | None = None) -> tuple[str, str | None]:
+                           person_turn: str | None = None,
+                           memory_kept: bool = False) -> tuple[str, str | None]:
     """M3(ii): screen a model draft for an unfounded execution claim.
 
     Returns (verdict, marker): ("clean", None) when the draft makes no claim a
@@ -5242,11 +5303,17 @@ def screen_execution_claim(draft: str, dispatched: bool, *,
     command it names, or from the latest run when it names none, is not a
     claim, nor is a completed state an output of its act reports — of an act
     on a package `person_turn` asks for, when the state names nothing that
-    changed and the person's turn names it."""
+    changed and the person's turn names it. A claim of the memory-act family
+    (noted, saved, stored, kept in mind: _memory_act_marker) is read after
+    every other, on a turn where the memory entry kept nothing: `memory_kept`
+    is True where it kept a fact beside another request, and then a keeping
+    the draft claims is not read."""
     marker = _execution_claim_marker(
         draft or "", _record_runs(executed_outputs), dispatched=dispatched,
         tools=_record_tools(executed_outputs),
         succeeded=_record_success(executed_outputs), person_turn=person_turn)
+    if marker is None and not memory_kept:
+        marker = _memory_act_marker(draft or "", dispatched=dispatched)
     return ("violation", marker) if marker else ("clean", None)
 
 
