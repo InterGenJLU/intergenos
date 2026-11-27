@@ -8776,11 +8776,13 @@ class ConversationRouter(RouterInterface):
         if reading is not None and reading[0] == "remember_beside":
             # Not recorded here: the rest's own route recorded the turn as it
             # records the rest asked alone, so the turn is recorded once.
-            # The turn as typed goes with it: a model stage that answers the
-            # rest is handed the whole turn (_remember_beside_performed).
+            # The turn as typed goes with it, read as its run of the text as
+            # typed (_text_as_typed, as a reply's tail is handed on): a model
+            # stage that answers the rest is handed the whole turn
+            # (_remember_beside_performed).
             result, streamed = self._remember_beside_performed(
                 turn.decide_only, turn.review_callback, lapses, reading,
-                whole=self._turn_typed_text or turn.user_input)
+                whole=self._text_as_typed(turn.user_input) or turn.user_input)
             self._won("memory", remember_beside=True)
             self._stage("memory", "matched", since, result, streamed=streamed)
             return result
