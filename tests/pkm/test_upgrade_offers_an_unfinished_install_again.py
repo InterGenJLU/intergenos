@@ -96,10 +96,20 @@ class TheQueueOffersTheSameBuildAgain(_CandidacyCase):
         self.assertEqual([(p["name"], r["version"]) for p, r in got],
                          [("demo", "1.0")], said)
 
-    def test_a_degraded_install_at_the_repository_s_build_is_queued(self):
+    def test_a_degraded_install_at_the_repository_s_build_is_not_queued(self):
+        # A failed critical hook's cause (a signing that needs its passphrase
+        # in hand, for one) stands until the person acts: offered again, the
+        # reinstall would fail on it again at every pkm upgrade.
         self._mark("linux-uki-sign")
         got, said = self._candidates()
-        self.assertEqual([p["name"] for p, _r in got], ["demo"], said)
+        self.assertEqual(got, [], said)
+
+    def test_a_replacement_that_did_not_finish_is_queued(self):
+        self._mark("unfinished: the replacement of 1.0-1 began at "
+                   "2026-11-27T00:00:00+00:00 and has not ended")
+        got, said = self._candidates()
+        self.assertEqual([(p["name"], r["version"]) for p, r in got],
+                         [("demo", "1.0")], said)
 
     def test_a_whole_install_at_the_repository_s_build_is_not(self):
         got, said = self._candidates()

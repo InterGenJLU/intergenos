@@ -6090,12 +6090,14 @@ def _topological_upgrade_order(upgradable, kernel_last_name=None):
 
 def _reinstall_reason(installed_pkg, remote_pkg):
     """Why pkm upgrade offers a package again at the build it already has, or
-    None: its row is marked (an install that did not finish, or one a failed
-    critical hook left degraded), and the repository carries that same build.
-    The reinstall runs the post-install work again; a finished one clears the
-    mark."""
+    None: its row carries the unfinished mark (an install, an upgrade or a
+    reinstall that stopped before its end), and the repository carries that
+    same build. The reinstall runs the work again; a finished one clears the
+    mark. A row a failed critical hook left degraded is not offered: its cause
+    (a signing that needs its passphrase in hand, for one) stands until the
+    person acts, and pkm upgrade would fail on it again each time."""
     reason = installed_pkg.get("degraded")
-    if not reason:
+    if not is_unfinished_install(reason):
         return None
     try:
         same = (str(installed_pkg["version"]) == str(remote_pkg["version"])
@@ -6105,9 +6107,7 @@ def _reinstall_reason(installed_pkg, remote_pkg):
         return None
     if not same:
         return None
-    if is_unfinished_install(reason):
-        return "its last install did not finish"
-    return f"it is marked DEGRADED: {reason}"
+    return "its last install did not finish"
 
 
 def _repository_upgrade_candidates(db, repo, args):
