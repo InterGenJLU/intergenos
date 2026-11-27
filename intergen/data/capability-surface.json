@@ -259,6 +259,12 @@
           },
           {
             "names": [
+              "--finish"
+            ],
+            "takes_value": false
+          },
+          {
+            "names": [
               "--wait"
             ],
             "takes_value": false
