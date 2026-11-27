@@ -35,12 +35,24 @@ name's release is read by (pkm/archive_names.py), not by int(), which takes
 release in it that cannot be read, fails the audit by name. Each .PKGINFO is
 read once here, in full: it is an archive's last member.
 
+With --kept-list (the basic-set recipe's README, which the image build
+passes), the audit also resolves the installation a person gets when they
+change nothing (the default groups) from the staged archives, by the
+installer's own resolver, on every display-vendor case its hardware gate
+reads, and FAILS when that installation misses a function of the kept list:
+an image whose default installation carries no web browser, say, is refused
+before it is sealed. A kept list that is absent, unreadable or empty is
+refused, never taken for a list with nothing in it.
+
 Exit codes:
   0 — every staged archive is parsed (and, with --strict-tier, tier-resolvable)
-      and agrees with its own .PKGINFO
+      and agrees with its own .PKGINFO, and (with --kept-list) the default
+      installation carries every function of the kept list
   1 — one or more archives are dropped / collide / orphaned / disagree with
-      their .PKGINFO / carry none that can be read
-  2 — argument or environment error
+      their .PKGINFO / carry none that can be read, or the default
+      installation misses a function of the kept list
+  2 — argument or environment error, a kept list that cannot be read among
+      them
 """
 
 import argparse
@@ -314,6 +326,11 @@ def main():
                          "repo packages/)")
     ap.add_argument("--strict-tier", action="store_true",
                     help="also fail if a parsed archive maps to no packages/<tier>/ dir")
+    ap.add_argument("--kept-list", metavar="README",
+                    help="the basic-set recipe's README: also fail if the default "
+                         "installation from these archives misses a function of "
+                         "its kept list (an absent, unreadable or empty list is "
+                         "refused)")
     args = ap.parse_args()
 
     adir = Path(args.archive_dir)
@@ -325,6 +342,14 @@ def main():
     if not pdir.is_dir():
         sys.stderr.write(f"ERROR: packages dir not found: {pdir}\n")
         return 2
+
+    kept = None
+    if args.kept_list is not None:
+        try:
+            kept = read_kept_list(args.kept_list)
+        except ValueError as e:
+            sys.stderr.write(f"ERROR: refusing: {e}\n")
+            return 2
 
     files = sorted(f for f in adir.iterdir() if f.name.endswith(".igos.tar.gz"))
     if not files:
@@ -389,6 +414,24 @@ def main():
           f"{sum(e.startswith('PKGINFO-UNREADABLE') for e in disagreements)} "
           f"unreadable; read in {time.monotonic() - t0:.1f} s")
 
+    # 4. The kept list: the installation a person gets when they change
+    #    nothing carries every basic function, on every display-vendor case.
+    if kept is not None:
+        groups = default_groups()
+        sets = resolve_defaults(adir, pdir)
+        for case, names in sets.items():
+            for function, providers in kept_list_gaps(kept, names):
+                errors.append(
+                    f"KEPT-LIST: the default installation ({', '.join(groups)}) "
+                    f"on a machine with {case} carries no package for "
+                    f"{function!r} (any one of: {' '.join(providers)}) -> a "
+                    f"person's installed system misses it")
+        print(f"kept list: {len(kept)} functions from {args.kept_list}; the "
+              f"default installation ({', '.join(groups)}) resolved on "
+              f"{len(sets)} display-vendor cases: "
+              + "; ".join(f"{case} {len(names)} packages"
+                          for case, names in sets.items()))
+
     if errors:
         sys.stderr.write("install-set audit FAILED:\n")
         for e in errors:
@@ -398,7 +441,8 @@ def main():
     print(f"install-set audit OK: {len(files)} staged archives all parsed by "
           f"Forge get_archives() ({len(parsed)} unique names"
           f"{', all tier-resolvable' if args.strict_tier else ''}"
-          f", each the build its own .PKGINFO states).")
+          f", each the build its own .PKGINFO states"
+          f"{', the default installation carrying every kept function' if kept is not None else ''}).")
     return 0
 
 
