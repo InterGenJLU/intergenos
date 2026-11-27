@@ -1016,18 +1016,25 @@ if [ "$failed_count" -gt 0 ]; then
     find "$ARCHIVE_DIR" -maxdepth 1 -name '*.failed' -print | logpipe "[quarantine-sweep]"
     find "$ARCHIVE_DIR" -maxdepth 1 -name '*.failed' -delete
 fi
-log "install-set audit (Forge get_archives parses every staged archive; strict tier resolution)..."
-iset_out="$(python3 "$ISET_SCRIPT" --archive-dir "$ARCHIVE_DIR" --packages-dir "$PKGS_DIR" --strict-tier 2>&1)" && iset_rc=0 || iset_rc=$?
+# --kept-list: the default installation from these archives must carry every
+# function of the basic-set recipe's kept list (a browser, email, video
+# players, the desktop's applications, the command-line set); an image whose
+# default installation misses one is refused here, before it is sealed.
+log "install-set audit (Forge get_archives parses every staged archive; strict tier resolution; the kept list)..."
+iset_out="$(python3 "$ISET_SCRIPT" --archive-dir "$ARCHIVE_DIR" --packages-dir "$PKGS_DIR" --strict-tier --kept-list "$PKGS_DIR/desktop/intergenos-basic-set/README" 2>&1)" && iset_rc=0 || iset_rc=$?
 [ -n "$iset_out" ] && printf '%s\n' "$iset_out" | logpipe "[install-set]"
 if [ "$iset_rc" -eq 0 ]; then
-    detail "every staged archive parses, resolves to a packages/<tier>/ dir AND is the build its .PKGINFO states"
-    status_line "install-set audit (Forge-parseable + tier-resolved)" PASS
+    detail "every staged archive parses, resolves to a packages/<tier>/ dir AND is the build its .PKGINFO states,"
+    detail "and the default installation carries every function of the kept list"
+    status_line "install-set audit (Forge-parseable + tier-resolved + kept list)" PASS
 else
     detail "an archive ships in the image but Forge would never install it, or would"
     detail "install it as a build it is not (silent-drop / tier-orphan / .PKGINFO"
-    detail "disagreement class). Run: python3 $ISET_SCRIPT --archive-dir"
-    detail "$ARCHIVE_DIR --strict-tier  for the full list."
-    status_line "install-set audit (Forge-parseable + tier-resolved)" FAIL
+    detail "disagreement class), or the default installation misses a function of"
+    detail "the kept list (KEPT-LIST), or the kept list cannot be read. Run: python3"
+    detail "$ISET_SCRIPT --archive-dir $ARCHIVE_DIR --packages-dir $PKGS_DIR --strict-tier"
+    detail "--kept-list $PKGS_DIR/desktop/intergenos-basic-set/README  for the full list."
+    status_line "install-set audit (Forge-parseable + tier-resolved + kept list)" FAIL
     die "install-set audit failed (rc=$iset_rc) — refusing to build squashfs"
 fi
 
