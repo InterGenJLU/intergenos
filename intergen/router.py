@@ -17001,10 +17001,16 @@ class ConversationRouter(RouterInterface):
     # "overheating" holds "eating", and on the locked floor a question the
     # map's readings answer was told by code that the map holds no reading of
     # it. A QUESTION OF THE MACHINE'S LAG OR SLOWNESS is the map's: a word of
-    # slowness beside a word that names the machine, both whole words.
+    # slowness beside a word that names the machine, both whole words. A
+    # QUESTION OF WHAT STALLS, ABUSES OR MISUSES THE MACHINE is the map's by
+    # its frame (_asks_what_stalls_or_misuses_the_machine): beside the
+    # machine the same words also name the person's own acts or another
+    # person's ("pausing my system updates", "someone is abusing my
+    # computer"), which the map's readings do not answer.
     _SYSMAP_SLOWNESS_WORDS = frozenset((
         "slow", "slower", "slowing", "slowness", "sluggish",
         "lag", "lags", "lagging", "laggy"))
+    _SYSMAP_STALL_OR_MISUSE_WORDS = ("pausing", "abusing", "misusing")
     _SYSMAP_MACHINE_WORDS = frozenset((
         "system", "computer", "machine", "pc", "laptop", "desktop",
         "workstation"))
@@ -17030,6 +17036,23 @@ class ConversationRouter(RouterInterface):
         words = set(re.findall(r"[a-z0-9]+", lower))
         return bool(words & self._SYSMAP_SLOWNESS_WORDS
                     and words & self._SYSMAP_MACHINE_WORDS)
+
+    def _asks_what_stalls_or_misuses_the_machine(self, lower: str) -> bool:
+        """True where a lowercased turn asks what stalls, abuses or misuses
+        the machine (pausing, abusing, misusing) in one of two frames: the
+        machine is the word's subject and the word takes no object ("why is
+        my system pausing", "my laptop keeps pausing for a second"), or the
+        turn asks what does it to the machine ("what is abusing my computer",
+        "which process is misusing my pc", "something is abusing my
+        machine"). It reads the turn and writes nothing."""
+        machine = "|".join(sorted(self._SYSMAP_MACHINE_WORDS))
+        word = "|".join(self._SYSMAP_STALL_OR_MISUSE_WORDS)
+        subject = (rf"\b(?:{machine})\s+(?:(?:is|keeps|keep)\s+)?(?:{word})\b"
+                   r"(?!\s+(?:the|my|a|an|this|your)\b)")
+        asks_what = (rf"\b(?:(?:what|which)(?:'s|s)?(?:\s+[a-z]+)?|something)"
+                     rf"\s+(?:(?:is|keeps)\s+)?(?:{word})\s+"
+                     rf"(?:(?:my|the|this)\s+)?(?:{machine})\b")
+        return bool(re.search(subject, lower) or re.search(asks_what, lower))
 
     def _names_a_reading_the_map_holds(self, lower: str) -> bool:
         """True where a lowercased turn of the using family is the map's by
@@ -17089,9 +17112,12 @@ class ConversationRouter(RouterInterface):
         # question as the bare form above, asked with an object.
         if self._SYSMAP_OVERVIEW_RE.search(lower) and not specific_target:
             return True
-        # A question of the machine's lag or slowness: its readings, the load
-        # and the top processes, answer it (_asks_the_machines_lag_or_slowness).
-        if self._asks_the_machines_lag_or_slowness(lower) \
+        # A question of the machine's lag or slowness, or of what stalls,
+        # abuses or misuses it: its readings, the load and the top processes,
+        # answer it (_asks_the_machines_lag_or_slowness,
+        # _asks_what_stalls_or_misuses_the_machine).
+        if (self._asks_the_machines_lag_or_slowness(lower)
+                or self._asks_what_stalls_or_misuses_the_machine(lower)) \
                 and not specific_target:
             return True
         # The using family, by whole words (_holds_the_using_family). It
