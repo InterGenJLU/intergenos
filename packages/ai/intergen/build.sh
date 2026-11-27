@@ -511,9 +511,16 @@ DBUS
     # triggers fail-closed verify_model + download_model refusal per the
     # T0-4-D contract. The detached .asc file is the release-key-PIV-rooted
     # supply-chain anchor (master FP 5597A3E0587B253006D0DD7B8C50826182083050
-    # per docs/signing-key.md), produced via `gpg --detach-sign --armor`;
-    # v1.0 ships structural signature chain; consumer-side gpg --verify
-    # wiring is v1.x scope per the audit doc.
+    # per docs/signing-key.md), produced via `gpg --detach-sign --armor`.
+    # The pair is checked before it is installed: the list must verify
+    # against its detached signature with the project keyring and the pinned
+    # primary key, or the build stops. A list edited after it was signed
+    # fails here and is signed again with scripts/sign-with-gpg.sh.
+    if ! python3 /mnt/intergenos/scripts/check-models-manifest-signature.py \
+            --root /mnt/intergenos; then
+        echo "intergen: the models list's signature does not hold; it is not installed" >&2
+        exit 1
+    fi
     install -Dm644 /mnt/intergenos/intergen/data/models-manifest.json \
         "${DESTDIR}/usr/share/intergen/models-manifest.json"
     install -Dm644 /mnt/intergenos/intergen/data/models-manifest.json.asc \

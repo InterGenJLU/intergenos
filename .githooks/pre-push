@@ -1489,6 +1489,24 @@ else
             2>&1) || PKM_INV_RC=$?
     fi
 
+    # ---- 9f. The models list's detached signature (dev + master) ----------
+    # The pushed commit's intergen/data/models-manifest.json must verify against
+    # its detached signature with the tree's own keyring and the pinned primary
+    # key, so a list edited without being signed again cannot reach dev or
+    # master. Same detached worktree as 9b to 9e; gpgv uses no network. A pushed
+    # commit that carries the list but not its checker is refused: a check that
+    # did not run has not passed.
+    MODELS_SIG_RC=0
+    MODELS_SIG_OUT=""
+    if [ -f "$RELCHECK_WT/scripts/check-models-manifest-signature.py" ] \
+            && [ ! -L "$RELCHECK_WT/scripts/check-models-manifest-signature.py" ]; then
+        MODELS_SIG_OUT=$("$PY_BIN" -P "$RELCHECK_WT/scripts/check-models-manifest-signature.py" \
+            --root "$RELCHECK_WT" 2>&1) || MODELS_SIG_RC=$?
+    elif [ -e "$RELCHECK_WT/intergen/data/models-manifest.json" ]; then
+        MODELS_SIG_RC=2
+        MODELS_SIG_OUT="models list signature: COULD NOT RUN, which is not a pass: the pushed commit carries the list but no regular scripts/check-models-manifest-signature.py"
+    fi
+
     cleanup_relcheck_worktree
     trap - EXIT HUP INT TERM
     printf '%s\n' "$PKM_INV_OUT" | sed 's/^/  /'
@@ -1548,6 +1566,13 @@ else
         exit 1
     elif [ "$PKM_INV_RC" -ne 0 ]; then
         echo "[pre-push] BLOCK: package-manager execution inventory exited unexpectedly with $PKM_INV_RC (gate 9e)."
+        exit 1
+    fi
+    if [ -n "$MODELS_SIG_OUT" ]; then
+        printf '%s\n' "$MODELS_SIG_OUT" | sed 's/^/  /'
+    fi
+    if [ "$MODELS_SIG_RC" -ne 0 ]; then
+        echo "[pre-push] BLOCK: the models list's signature does not hold for the pushed commit (gate 9f)."
         exit 1
     fi
 fi
