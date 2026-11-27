@@ -47,8 +47,10 @@ hostname: "intergenos"
 # canonical definitions):
 #   - core           : Essential system (kernel, shell, coreutils, systemd, SSH)
 #   - base           : CLI utilities (htop, rsync, strace, screen)
-#   - desktop-gnome  : GNOME desktop environment on Wayland
-#   - extra          : Browsers, editors, dev tooling
+#   - desktop-gnome  : GNOME desktop on Wayland, with the basic applications
+#                      (Firefox, Thunderbird, Celluloid)
+#   - extra          : More applications & virtualization (LibreOffice, GIMP,
+#                      Inkscape, Rhythmbox, QEMU/libvirt)
 #   - ai             : Local AI runtime (llama.cpp + models)
 #
 # Default proposal:
