@@ -1459,6 +1459,12 @@ def install_packages(target, archive_dir, groups, package_dir=None,
                 reporter=reporter,
             )
             duration_ms = int((time.monotonic() - t0) * 1000)
+            # Off a terminal this process's stdout is block-buffered (the
+            # backend's is its journal), and a package without a post-install
+            # script draws no walk line to flush it: its lines are handed over
+            # here, before the next package starts, not when a buffer fills.
+            reporter.stream.flush()
+            reporter.err_stream.flush()
             trace.trace_event(
                 "package_install",
                 phase="packages",

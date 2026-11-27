@@ -32,22 +32,35 @@ HOOK = (
 )
 
 
-def _archive(tmp):
-    """A demo archive with a post_install script, in the shape pkm's own hook
-    tests build."""
-    stg = Path(tmp) / "stg"
+def _archive(tmp, name="demo", hook=True):
+    """A demo archive, with a post_install script unless `hook` is false, in
+    the shape pkm's own hook tests build."""
+    stg = Path(tmp) / f"stg-{name}"
     (stg / "usr/bin").mkdir(parents=True)
-    (stg / "usr/bin/demo").write_text("payload\n")
-    (stg / ".PKGINFO").write_text("pkgname = demo\npkgver = 1.0\n")
-    scripts = stg / ".scripts"
-    scripts.mkdir()
-    hook = scripts / "post_install.sh"
-    hook.write_text("#!/bin/bash\nset -e\n" + HOOK)
-    hook.chmod(0o755)
-    arc = Path(tmp) / "demo-1.0.igos.tar.gz"
+    (stg / "usr/bin" / name).write_text("payload\n")
+    (stg / ".PKGINFO").write_text(f"pkgname = {name}\npkgver = 1.0\n")
+    if hook:
+        scripts = stg / ".scripts"
+        scripts.mkdir()
+        script = scripts / "post_install.sh"
+        script.write_text("#!/bin/bash\nset -e\n" + HOOK)
+        script.chmod(0o755)
+    arc = Path(tmp) / f"{name}-1.0.igos.tar.gz"
     with tarfile.open(arc, "w:gz") as tf:
         tf.add(stg, arcname=".")
     return arc
+
+
+class _HeldStream(io.StringIO):
+    """Keeps what is written until it is flushed, as a block-buffered pipe
+    does: `handed` is what a reader on the far side has received."""
+
+    def __init__(self):
+        super().__init__()
+        self.handed = ""
+
+    def flush(self):
+        self.handed = self.getvalue()
 
 
 class ThePackagePhaseShowsAHookWalk(unittest.TestCase):
@@ -97,6 +110,40 @@ class ThePackagePhaseShowsAHookWalk(unittest.TestCase):
         self.assertTrue(any("%" in line for line in after), "\n".join(after))
         self.assertTrue(before[-1].rstrip().endswith("done"), before[-1])
         self.assertTrue(after[-1].rstrip().endswith("done"), after[-1])
+
+
+class EachPackagesLinesAreHandedOverWhenItIsInstalled(unittest.TestCase):
+    """Off a terminal this process's stdout is block-buffered: /usr/bin/forge
+    runs python3 without -u, and the backend's stdout is its journal. A walk's
+    lines are flushed as they are drawn, but a package without a
+    post-install script draws none, so its lines waited for a later walk or
+    a full buffer, and the live log pane showed packages the bar had long
+    passed."""
+
+    def test_a_package_s_lines_arrive_before_the_next_package_starts(self):
+        tmp = Path(tempfile.mkdtemp(prefix="forge-handover-"))
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        target = tmp / "target"
+        target.mkdir()
+        queue = [(name, "1.0", _archive(tmp, name=name, hook=False))
+                 for name in ("first", "second")]
+        out, received = _HeldStream(), {}
+
+        def per_package(current, total, name):
+            received[name] = out.handed
+
+        with patch("installer.backend.packages.get_group_packages",
+                   return_value=queue), \
+                redirect_stdout(out), redirect_stderr(io.StringIO()):
+            result = install_packages(str(target), str(tmp), ["core"],
+                                      progress_callback=per_package)
+        self.assertEqual(result[3], ["first", "second"], result)
+        self.assertIn("Installed  first 1.0-1", received["second"],
+                      "the first package's lines were still held when the "
+                      "second package started:\n" + out.getvalue())
+        self.assertIn("Installed  second 1.0-1", out.handed,
+                      "the last package's lines were still held when the "
+                      "phase ended:\n" + out.getvalue())
 
 
 if __name__ == "__main__":
