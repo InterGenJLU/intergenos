@@ -297,7 +297,9 @@ class TheRecordEndsOnlyWhenTheHookHasEnded(_StoppedRemovalCase):
         self.assertEqual(len(removals), 1, output)
         self.assertIsNotNone(removals[0].get("ended"), output)
 
-    def test_a_removal_with_no_hook_is_ended_in_the_same_commit(self):
+    def test_a_removal_with_no_hook_is_ended_in_the_row_s_commit(self):
+        # The record is opened before the removal's first change and, with no
+        # hook to run, ends in the commit that deletes the row.
         with tempfile.TemporaryDirectory(prefix="unfinished-rm-") as scratch:
             root, _stub = _setup(scratch)
             db = PackageDB(rootpaths.db_path(str(root)), root=str(root))
@@ -311,7 +313,8 @@ class TheRecordEndsOnlyWhenTheHookHasEnded(_StoppedRemovalCase):
                 db.close()
         self.assertTrue(ok)
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0][0], rows[0][1])
+        self.assertIsNotNone(rows[0][1])
+        self.assertLessEqual(rows[0][0], rows[0][1])
 
 
 def _namespace_refusal():
@@ -369,8 +372,7 @@ class WhatAPersonSeesAfterAStoppedRemoval(_StoppedRemovalCase):
         words = {k: " ".join(v.split()) for k, v in (
             ("list", listed), ("verify", verified), ("one", one),
             ("finish", finished), ("after", after), ("again", again))}
-        line = ("demo 1.0 — its removal did not finish: the package was "
-                "removed at ")
+        line = "demo 1.0 — its removal began at "
         self.assertEqual(list_rc, 0, listed)
         self.assertIn("Unfinished removals (1):", words["list"])
         self.assertIn(line, words["list"])

@@ -441,33 +441,50 @@ class PackageRemover:
         hook = self.root / "var" / "lib" / "pkm" / "hooks" / name / "post-remove"
         return hook.is_file() and os.access(str(hook), os.X_OK)
 
-    def _record_removal_and_finish(self, name, version, run_post_remove_hook):
-        """Delete the package's row and write its removal record in ONE
-        commit, then run the post-remove hook and only then end the record.
+    def _record_removal_and_finish(self, name, version, run_post_remove_hook,
+                                   removal=None):
+        """Delete the package's row in ONE commit with the removal's record,
+        then run the post-remove hook and only then end the record.
 
-        The row is gone before the hook runs (the hook needs the finished
-        state), so the row cannot say that the removal's work is still to
-        do; the removal's own record does. Its `ended` stays empty until the
-        hook has ended, so a removal stopped in between (a Ctrl-C, a kill, a
-        crash, a power loss) is named by `pkm list` and `pkm verify` with the
-        command that finishes it. With no hook to run, the record ends in the
-        same commit that writes it."""
+        The record is opened before the removal's first change (remove()
+        writes it ahead of the pre-remove hook and the file walk), so a
+        removal stopped anywhere (a Ctrl-C, a kill, a crash, a power loss)
+        is named by `pkm list` and `pkm verify` with the command that
+        finishes it, whether or not its row is gone yet. The row is gone
+        before the hook runs (the hook needs the finished state); the
+        record's `ended` stays empty until the hook has ended. With no hook
+        to run, the record ends in the commit that deletes the row. A caller
+        with no record open (removal=None) has it written in that commit."""
         hook_runs = bool(run_post_remove_hook) and \
             self._post_remove_hook_present(name)
         self.db.remove_installed(name, commit=False)
-        removal = self.db.log_operation(
-            "remove", name, old_version=version, commit=False,
-            ended=not hook_runs)
+        if removal is None:
+            removal = self.db.log_operation(
+                "remove", name, old_version=version, commit=False,
+                ended=not hook_runs)
+        elif not hook_runs:
+            self.db.end_removal(removal, commit=False)
         self.db.conn.commit()
         if hook_runs:
             self._run_post_remove_hook(name, version)
             self.db.end_removal(removal)
 
     def finish_removal(self, record):
-        """Finish a removal that stopped before its post-remove hook had
-        ended: run the hook again from the removal's record, then end the
-        record. Returns True when a hook was on disk to run."""
+        """Finish a removal that stopped before its end. When its row is
+        still there the stop came before the row's commit (in the
+        pre-remove hook or the file walk): the removal runs again under the
+        same record, from its file walk on. Then, or when the row was
+        already gone, the post-remove hook runs again from the record and
+        the record ends. Returns True when a hook was on disk to run."""
         name = record["package_name"]
+        if self.db.get_installed(name):
+            present = self._post_remove_hook_present(name)
+            ok, msg = self.remove(name, force=True, run_pre_remove_hook=False,
+                                  run_post_remove_hook=True,
+                                  _removal=record["id"])
+            if not ok:
+                raise RuntimeError(msg)
+            return present
         present = self._post_remove_hook_present(name)
         if present:
             self._run_post_remove_hook(name, record["old_version"])
@@ -562,7 +579,7 @@ class PackageRemover:
     def remove(self, name, force=False, reporter=None, on_file=None,
                run_pre_remove_hook=True, run_post_remove_hook=None,
                keep_helper_payload=False, dry_run=False,
-               also_removing=()):
+               also_removing=(), _removal=None):
         """Remove an installed package.
 
         Checks reverse dependencies unless force=True.
@@ -661,6 +678,17 @@ class PackageRemover:
         if run_post_remove_hook is None:
             run_post_remove_hook = run_pre_remove_hook
 
+        # The removal's record, open, before its first change (the
+        # pre-remove hook, then the file walk): from this commit on a stop
+        # anywhere reads as an unfinished removal in pkm list and pkm verify,
+        # with the command that finishes it, until the record ends after the
+        # last step. finish_removal() runs a stopped removal again under the
+        # record it left (_removal).
+        removal = _removal
+        if removal is None and not dry_run:
+            removal = self.db.log_operation(
+                "remove", name, old_version=pkg["version"], ended=False)
+
         if run_pre_remove_hook and not dry_run:
             self._run_pre_remove_hook(name, pkg["version"])
 
@@ -709,7 +737,7 @@ class PackageRemover:
             if helper_manifest.exists() and not keep_helper_payload:
                 helper_manifest.unlink()
             self._record_removal_and_finish(
-                name, pkg["version"], run_post_remove_hook)
+                name, pkg["version"], run_post_remove_hook, removal=removal)
             return True, (f"Removed {_txn.describe_subject(name, pkg)} "
                           f"(no files tracked)")
 
@@ -1009,7 +1037,7 @@ class PackageRemover:
             # The payload is off disk and the package is out of the database,
             # so the post-remove hook sees the finished state it exists for.
             self._record_removal_and_finish(
-                name, pkg["version"], run_post_remove_hook)
+                name, pkg["version"], run_post_remove_hook, removal=removal)
 
         # Record what was kept on purpose, for a caller that audits whether
         # the removal actually cleared what the package owned. Normalised the

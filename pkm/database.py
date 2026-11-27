@@ -2681,12 +2681,14 @@ class PackageDB:
         )
         return cur.lastrowid
 
-    def end_removal(self, history_id):
-        """Record that a removal's post-remove work has ended."""
+    def end_removal(self, history_id, commit=True):
+        """Record that a removal's remaining work has ended. commit=False
+        lets the caller end it inside its own transaction."""
         self.conn.execute(
             "UPDATE history SET ended = ? WHERE id = ? AND ended IS NULL",
             (datetime.now(timezone.utc).isoformat(), history_id))
-        self.conn.commit()
+        if commit:
+            self.conn.commit()
         _emit_db_event("end_removal", history_id=history_id)
 
     def open_removals(self, name=None):

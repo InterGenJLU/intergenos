@@ -3210,10 +3210,9 @@ def _open_removal_line(record):
     """What `pkm list` and `pkm verify` say of a removal that stopped before
     its post-remove hook had ended, with the command that finishes it."""
     return (f"{record['package_name']} {record['old_version']} — its removal "
-            f"did not finish: the package was removed at "
-            f"{record['timestamp']}, and its post-remove hook has not ended. "
-            f"Finish it with: sudo pkm remove --finish "
-            f"{record['package_name']}")
+            f"began at {record['timestamp']} and did not finish (its files, "
+            f"its record or its post-remove hook). Finish it with: sudo pkm "
+            f"remove --finish {record['package_name']}")
 
 
 def _finish_removals(db, remover, names, reporter):
@@ -5086,11 +5085,18 @@ def cmd_verify(db, args):
         return
 
     result = verifier.verify(args.package, mode=mode)
+    _open = db.open_removals(args.package)
     if result is None:
-        for record in db.open_removals(args.package):
+        for record in _open:
             emit_done(f"✗ {_open_removal_line(record)}")
         emit_info(f"Package '{args.package}' is not installed")
         return VERIFY_EXIT_NOT_INSTALLED
+    if _open:
+        # Its removal began and stopped before the row's commit: the row is
+        # still here, and what it records is partly gone by design.
+        for record in _open:
+            emit_done(f"✗ {_open_removal_line(record)}")
+        sys.exit(1)
     if result.get("superseded_by"):
         emit_info(result["message"])
         return

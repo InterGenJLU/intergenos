@@ -1,12 +1,13 @@
-"""A stop anywhere in an install reads as unfinished in pkm list, pkm verify
-and the upgrade queue.
+"""A stop anywhere in an install or a removal reads as unfinished in pkm
+list, pkm verify and the upgrade queue.
 
 The install's row and its file list are written with the unfinished mark in
-ONE commit before the first file is placed. Each case here installs into a
-scratch root in a child process, stops that child with SIGKILL on entry to a
-named step, and then reads what a person reads: the row, pkm list, pkm verify
---all, pkm verify <name>, and the upgrade queue against a stub index at the
-build the install was placing.
+ONE commit before the first file is placed; a removal opens its record before
+its first change. Each case here installs into a scratch root in a child
+process, stops that child with SIGKILL on entry to a named step, and then
+reads what a person reads: the row, pkm list, pkm verify --all, pkm verify
+<name>, and the upgrade queue against a stub index at the build the step was
+placing.
 """
 import os
 import sqlite3
@@ -172,6 +173,20 @@ class _StopCase(unittest.TestCase):
             self.assertIn("did not finish", said, f"{key}: {said}")
         self.assertEqual(got["queue"], repr(queue), repr(got))
 
+    def assert_removal_unfinished(self, got, point):
+        """The removal's record is open: pkm list and pkm verify name it with
+        the command that finishes it, and pkm upgrade offers nothing."""
+        self.assert_stopped(got, point)
+        list_rc, listed = got["list"]
+        self.assertIn("Unfinished removals (1)", listed, listed)
+        self.assertIn("pkm remove --finish demo", listed, listed)
+        for key in ("verify_all", "verify"):
+            rc, said = got[key]
+            self.assertEqual(rc, 1, f"{key}: {said}")
+            self.assertIn("demo 1.0 — its removal began at", said, f"{key}: {said}")
+            self.assertIn("pkm remove --finish demo", said, f"{key}: {said}")
+        self.assertEqual(got["queue"], "[]", repr(got))
+
 
 class AFreshInstallStoppedBeforeItsRow(_StopCase):
 
@@ -212,6 +227,50 @@ class TheMediumsPackagePhaseStoppedBeforeARow(_StopCase):
         self.assert_install_unfinished(got, "_stamp_deployed_python_sources call 2",
                                        "1.0", [("demo2", "1.0", "1.0")],
                                        name="demo2")
+
+
+class ARemovalStoppedBeforeItsRecord(_StopCase):
+
+    def _fire(self, body):
+        with tempfile.TemporaryDirectory(prefix="stoprow-") as tmp:
+            s = _Scratch(tmp)
+            a10 = _archive(tmp, "1.0", hook=False)
+            s.child(f"install('demo', {str(a10)!r})\n")
+            s.child(body)
+            return s.readings("1.0")
+
+    WALK_STOP = (
+        "def stop_here(i, n, p):\n"
+        "    side.write('STOP on entry to the walk call 1\\n')\n"
+        "    os.kill(os.getpid(), signal.SIGKILL)\n"
+        "ok, msg = rem.PackageRemover(db).remove('demo', on_file=stop_here)\n"
+        "side.write('REMOVE RETURNED %r\\n' % (ok,))\n")
+
+    def test_a_stop_in_its_file_walk_reads_unfinished(self):
+        self.assert_removal_unfinished(self._fire(self.WALK_STOP), "the walk call 1")
+
+    def test_finish_completes_a_removal_stopped_in_its_walk(self):
+        with tempfile.TemporaryDirectory(prefix="stoprow-") as tmp:
+            s = _Scratch(tmp)
+            a10 = _archive(tmp, "1.0", hook=False)
+            s.child(f"install('demo', {str(a10)!r})\n")
+            s.child(self.WALK_STOP)
+            s.child("record = db.open_removals('demo')[-1]\n"
+                    "side.write('FINISH %r\\n' % "
+                    "(rem.PackageRemover(db).finish_removal(record),))\n")
+            got = s.readings("1.0")
+            on_disk = (s.root / "usr/bin/demo").exists()
+        self.assertIn("FINISH False", got["side"], got["side"])
+        self.assertIsNone(got["row"], repr(got))
+        self.assertFalse(on_disk, repr(got))
+        self.assertNotIn("Unfinished removals", got["list"][1])
+        self.assertEqual(got["verify_all"][0], 0, got["verify_all"][1])
+
+    def test_a_stop_after_its_file_walk_reads_unfinished(self):
+        self.assert_removal_unfinished(self._fire(
+            "kill_on(rem.PackageRemover, '_record_removal_and_finish')\n"
+            "ok, msg = rem.PackageRemover(db).remove('demo')\n"
+            "side.write('REMOVE RETURNED %r\\n' % (ok,))\n"), "_record_removal_and_finish call 1")
 
 
 if __name__ == "__main__":
