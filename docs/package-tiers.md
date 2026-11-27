@@ -174,6 +174,8 @@ When `polkit`, `NetworkManager`, `Node.js`, `Ruby`, `Rust`, or any other `tier: 
 
 **On a capability's own diagnostic (`libva-utils`).** `libva-utils` provides `vainfo`, the command that reports which VA-API driver a machine has and what it can decode. It was `tier: extra` with `iso_include: false`, so the one command that answers "is hardware video acceleration working here" had to be downloaded first — on a fresh install, over a network, on the machine whose acceleration was in doubt. It was re-tiered extra -> desktop on 2026-09-19 and now ships on the image beside `libva`, the dispatcher it interrogates. The rule this reads from: a diagnostic belongs in the tier of the capability it reports on, not in the application tier, because it is not an application a user installs to do work. `amdgpu` (`tier: extra`) still declares it as a runtime dependency; an extra-tier consumer depending on a desktop-tier provider is the allowed direction.
 
+**On the basic set (`intergenos-basic-set`).** The functions every installed system carries — a web browser, email, video players, the desktop's own applications and a set of command-line tools — are listed, with the packages that provide each, in the README of `packages/desktop/intergenos-basic-set`: the kept list. A provider that is an extra-tier application (Firefox, Thunderbird, Celluloid, mpv, bottom, dust, eza, tealdeer, zoxide, lazygit) keeps its tier, and the desktop-tier meta-package `intergenos-basic-set` depends on it: the installer pulls every runtime dependency of a package it installs from the medium, so the required desktop group carries the set into every installation. Every provider ships on the medium (`iso_include: true`). `tests/installer/test_the_default_install_carries_the_basic_set.py` and the image build's install-set audit (`scripts/preflight-install-set.py`) refuse a default installation that misses a function of the list. A package joins the basic set by a row of the kept list and, when no default group already carries it, a runtime dependency of the meta-package.
+
 **Counter-examples — these MUST NOT be in `tier: desktop`:**
 
   - User-facing applications layered on the desktop (those belong in `tier: extra`).
@@ -200,6 +202,8 @@ When `polkit`, `NetworkManager`, `Node.js`, `Ruby`, `Rust`, or any other `tier: 
   - It is NOT part of the AI assistant stack (that's `tier: ai`).
 
 **Examples.** LibreOffice, GIMP, Inkscape, browser variants, media players beyond GNOME defaults, IDEs, communication apps.
+
+**Extra-tier applications in every installation.** Some extra-tier applications provide a basic function of an installed system. They keep `tier: extra` and reach every installation through the desktop tier's `intergenos-basic-set` (see the desktop tier above); the Extras group installs the rest of the tier's medium set.
 
 **Counter-examples — these MUST NOT be in `tier: extra`:**
 

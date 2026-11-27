@@ -55,7 +55,7 @@ gschema override.
 
 ## 2. What's Installed by Default
 
-The desktop installation provides a fully functional workstation out of the box — the 450+-package GNOME desktop tier plus ISO-bundled applications (such as Firefox, which ships on the ISO from the extra tier). Here are the headline applications:
+The desktop installation provides a fully functional workstation out of the box — the 450+-package GNOME desktop tier, which carries the basic set (`intergenos-basic-set`): Firefox, Thunderbird, Celluloid and mpv, and a set of command-line tools, drawn from the extra tier into every installation. Other applications on the ISO install with the Extras group. Here are the headline applications:
 
 | Application | Purpose |
 |---|---|
@@ -88,10 +88,13 @@ fails the build when a label here disagrees with that field.
 
 These ship on the ISO and are installed by default:
 
+- **Celluloid** (`celluloid`) — GTK4 frontend for mpv, also listed among the default applications above
+
+These ship on the ISO and install with the Extras group:
+
 - **Audacity** (`audacity`) — Multi-track audio editor
 - **Rhythmbox** (`rhythmbox`) — Music player with podcast support
 - **Transmission** (`transmission`) — BitTorrent client
-- **Celluloid** (`celluloid`) — GTK4 frontend for mpv, also listed among the default applications above
 
 ### Development Tools
 
