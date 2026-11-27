@@ -18,6 +18,7 @@ import pytest
 
 from pkm import cli, output, pretxn
 from pkm import installer as installer_module
+from pkm.database import PackageDB
 from pkm.hooks import HookResult
 from pkm.installer import PackageInstaller
 from pkm.remover import PackageRemover
@@ -49,21 +50,22 @@ def _entry(name, archive, release=4, depends=()):
 
 
 def fail(monkeypatch, outcome):
-    """Make the next install land degraded, or fail its database step."""
+    """Make the next install land degraded, or fail its database step: the
+    commit that writes its row before its first file, so nothing is placed."""
     if outcome == "degraded":
         monkeypatch.setattr(installer_module, "run_archive_lifecycle_hook",
                             lambda *a, **k: HookResult(["post-install"], [], []))
         return
-    ratchet = installer_module.ratchet_baselines
+    add_files = PackageDB.add_files
     calls = []
 
     def failing(*args, **kwargs):
         calls.append(True)
         if len(calls) == 1:
-            raise RuntimeError("test database failure after deploy")
-        return ratchet(*args, **kwargs)
+            raise RuntimeError("test database failure at the row's commit")
+        return add_files(*args, **kwargs)
 
-    monkeypatch.setattr(installer_module, "ratchet_baselines", failing)
+    monkeypatch.setattr(PackageDB, "add_files", failing)
 
 
 def run(local, monkeypatch, argv, repo, call=None):
@@ -105,7 +107,7 @@ def next_step_once(said, outcome, name, command):
         assert "Package marked DEGRADED" in said
     else:
         sentence = f"Retry it with: {command}"
-        assert "FAILED at DB transaction after deploy" in said
+        assert installer_module.DB_FAILED_BEFORE_DEPLOY in said
     assert said.count(sentence) == 1, said
     assert said.count("Retry it with") == 1, said
 

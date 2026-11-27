@@ -184,7 +184,10 @@ def test_archive_install_failure_after_write_names_restore_point(local, monkeypa
     monkeypatch.setattr(installer_module, "_safe_extract_tar", extracting)
     rc, said = attempt(local, monkeypatch, verb="install", points=points)
     assert rc == 1 and deployed == [True], said
-    assert local.db.get_installed("widget") is None
+    # The row and its file list were written, marked unfinished, before the
+    # deploy: what the failed deploy left on disk is recorded, and says so.
+    assert local.db.get_installed("widget")["degraded"].startswith("unfinished: ")
+    assert said.count("sudo pkm reinstall widget") == 1, said
     assert (local.root / "usr/bin/widget").read_bytes() == b"new\n"
     assert "test refusal after target write" in said
     if points:
@@ -326,7 +329,10 @@ def test_archive_install_database_failure_has_one_recovery_sentence(local, monke
     calls = database_fails_once(monkeypatch)
     rc, said = attempt(local, monkeypatch, verb="install")
     assert rc == 1 and len(calls) == 1, said
-    assert local.db.get_installed("widget") is None
+    # The baselines' commit after the deploy failed; the row written before
+    # the deploy stays marked unfinished.
+    assert local.db.get_installed("widget")["degraded"].startswith("unfinished: ")
+    assert said.count("sudo pkm reinstall widget") == 1, said
     assert "FAILED at DB transaction after deploy" in said
     for phrase in INSTALLER_ADVICE:
         assert phrase not in said

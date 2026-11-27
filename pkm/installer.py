@@ -208,6 +208,10 @@ BOOT_PATH_STALE_EXIT = 78
 # which knows what the person ran and what was there before; a caller with no
 # outcome of its own to report reads the failure by these words.
 DB_FAILED_AFTER_DEPLOY = "FAILED at DB transaction after deploy"
+# The words install() reports when the commit that writes its row, before the
+# first file, fails: it rolled back and nothing was placed, so the next step is
+# the command the person ran, again.
+DB_FAILED_BEFORE_DEPLOY = "FAILED at the DB transaction before the deploy, so nothing was placed"
 
 
 class HelperEnvironmentError(ValueError):
@@ -1971,11 +1975,16 @@ class PackageInstaller:
 
     def install(self, name, archive_path=None, queue=None, expected_sha256=None,
                 install_reason="manual", reporter=None, sidecars_out=None,
-                name_header_mismatch="refuse", named_on_command_line=False):
+                name_header_mismatch="refuse", named_on_command_line=False,
+                replacing=False):
         """Install a package from its .igos.tar.gz archive.
 
         Args:
             name: Package name.
+            replacing: True from the step that replaces an installed package
+                (pkm upgrade, pkm reinstall, an upgrade's rollback): the
+                installed row of `name` is the one being replaced, and the
+                commit that writes this install's row deletes it.
             archive_path: Path to archive, or None to search ARCHIVE_DIR.
             queue: Optional iterable of package names representing the full
                    install queue this install is part of. When provided,
@@ -2021,7 +2030,7 @@ class PackageInstaller:
             (success: bool, message: str)
         """
         existing = self.db.get_installed(name)
-        if existing and not existing.get("superseded_by"):
+        if existing and not existing.get("superseded_by") and not replacing:
             # ROUTING BY RELEASE, not a bare "already installed, use
             # reinstall". That line stated something true and gave advice that
             # was reasonable in general — and it is the line that invited a
@@ -2240,6 +2249,142 @@ class PackageInstaller:
                 staging, file_list, self.root, self.db,
             )
 
+            _deploy_remaps = _usrmerge_remaps(self.root)
+            _pre_existing_dirs = set()
+            try:
+                with tarfile.open(str(archive_path)) as _tf:
+                    for _m in _tf:
+                        if not _m.isdir():
+                            continue
+                        _rel = _member_target_path(_m.name, _deploy_remaps)
+                        if _rel is None or _climbs_out(_rel):
+                            continue
+                        try:
+                            _p = (self.root / _rel).resolve()
+                            _p.relative_to(self.root.resolve())
+                        except (ValueError, OSError):
+                            continue
+                        if _p.exists():
+                            _pre_existing_dirs.add(_rel)
+            except (OSError, tarfile.TarError) as e:
+                return False, (
+                    f"cannot read the archive's directory members for {name}: "
+                    f"{e}"
+                )
+
+            # The version is the archive's own statement when it carries one
+            # (every archive from the project's build tool does); the file
+            # name is the fallback for an archive built before .PKGINFO. The
+            # release was already read from .PKGINFO (PKM-A02 below) while the
+            # version still came from the name, so an archive saved under a
+            # release-qualified name — the rollback cache's own shape,
+            # widget-1.0-3.igos.tar.gz — registered version "1.0-3" beside
+            # release 3, a row no later comparison could order.
+            version = self._version_from_archive(name, archive_path.name)
+            if pkginfo.get("version"):
+                version = str(pkginfo["version"])
+
+            # The row first. add_installed + add_files + the unfinished mark +
+            # mark_superseded + transfer_file_ownership + log_operation ride
+            # one BEGIN/COMMIT, and that commit comes BEFORE the first change
+            # to the filesystem (the bytecode purge, then the deploy): from
+            # then on a stop anywhere (a Ctrl-C, a kill, a crash, a power
+            # loss) finds the row and its file list on disk carrying the
+            # unfinished mark, never files that nothing records. Each check
+            # that can refuse has run by now, so a refusal leaves no row. If
+            # this transaction fails it rolls back and nothing has been placed.
+            # An upgrade or a reinstall (replacing=True) swaps the rows here:
+            # add_installed's INSERT OR REPLACE deletes the old row, whose
+            # payload the step's removal took off disk under its own mark.
+            self.db.conn.execute("BEGIN")
+            try:
+                # H-008: populate tier/description/license/build_date from
+                # archive .PKGINFO. pkm._parse_pkginfo returned an empty dict
+                # for pre-H-008 archives so this stays backward-compatible.
+                # PKM-A02: capture the package release from .PKGINFO. Without
+                # this, every install recorded release=1 (the add_installed
+                # default), so a same-version release bump on the mirror showed
+                # as a phantom upgrade against a perpetual local "release 1"
+                # (23 phantom upgrades on a real install once the index started
+                # carrying release). _parse_pkginfo already parsed pkgrel into
+                # pkginfo["release"]; coerce defensively here — a malformed
+                # release falls back to 1 rather than failing the install, since
+                # the build-side .PKGINFO gate is the authoritative guard.
+                try:
+                    _release = int(pkginfo.get("release", 1))
+                except (TypeError, ValueError):
+                    _release = 1
+                pkg_id = self.db.add_installed(
+                    name=name, version=version, release=_release,
+                    install_method="archive",
+                    archive_path=recorded_archive_path(archive_path),
+                    tier=pkginfo.get("tier"),
+                    description=pkginfo.get("description"),
+                    license_=pkginfo.get("license"),
+                    # _parse_pkginfo renames the on-disk `builddate` key
+                    # to `build_date` (pkm/repo.py:593-595). Look up the
+                    # post-rename key.
+                    build_date=pkginfo.get("build_date"),
+                    # Q9: caller threads 'manual' (user-requested) or
+                    # 'dependency' (dep-resolution-pulled) per the
+                    # install_reason kwarg on PackageInstaller.install.
+                    install_reason=install_reason,
+                    # 3.0-F28: persist the declared activation semantics so the
+                    # post-transaction reboot banner + restart classification
+                    # read it back off the installed row. Absent key => 0.
+                    reboot_required=1 if pkginfo.get("reboot_required") else 0,
+                    commit=False,
+                    # Declared per the add_installed destructive contract: a
+                    # reinstall or upgrade of an installed name cascades its
+                    # files and depends away here, and both are re-added
+                    # immediately below inside this same transaction.
+                    replace_existing=True,
+                )
+                self.db.add_files(pkg_id, file_list, hashes=hashes_for_db, commit=False)
+                # Until its last post-install step has ended this install is
+                # unfinished, and the row says so from the moment it exists:
+                # the mark rides this transaction, so it reaches the disk in
+                # the same commit as the row, before the first file. The end
+                # of the last step below clears it; a step that fails in a
+                # way pkm already marks writes its own reason in its place.
+                unfinished = unfinished_install_mark(
+                    version, _release,
+                    datetime.now(timezone.utc).isoformat(timespec="seconds"))
+                self.db.mark_unfinished_install(pkg_id, unfinished)
+
+                # H-004: persist runtime deps so `pkm depends` works + `pkm
+                # remove` reverse-dep safety check has data to trip on. Deps
+                # come from .PKGINFO depend=X lines (per-entry, repeated).
+                runtime_deps = pkginfo.get("depends", [])
+                if runtime_deps:
+                    self.db.add_depends(
+                        pkg_id,
+                        [(d, "runtime") for d in runtime_deps],
+                        commit=False,
+                    )
+
+                superseded_names = []
+                for pred in predecessors_to_supersede:
+                    overlap = self._paths_owned_by(pred["name"], file_list)
+                    if overlap:
+                        self.db.transfer_file_ownership(
+                            pred["name"], pkg_id, overlap, hashes=hashes_for_db
+                        )
+                    self.db.mark_superseded(pred["name"], name)
+                    superseded_names.append(pred["name"])
+
+                self.db.log_operation(
+                    "install", name, new_version=version, method="archive",
+                    commit=False,
+                )
+                self.db.conn.execute("COMMIT")
+            except Exception as e:
+                self.db.conn.execute("ROLLBACK")
+                return False, (
+                    f"Install of {name} {version} {DB_FAILED_BEFORE_DEPLOY}. "
+                    f"Error: {e}"
+                )
+
             # Deploy to target filesystem. This is the gate-3 line: if the
             # extract succeeds, the supersede transaction below records the
             # ownership transfer; if it fails, no DB changes happen and
@@ -2297,39 +2442,6 @@ class PackageInstaller:
             # compiled files and they stay.
             _purge_stale_bytecode(self.root, file_list)
 
-            # WHICH DIRECTORIES THE TARGET ALREADY HAD, read BEFORE the
-            # extract because afterwards every directory the archive names
-            # exists and the two cases are indistinguishable. This is the
-            # discriminator the directory-ownership rule below needs: a
-            # directory this deploy created is the package's own to own; one
-            # the machine already had belongs to the machine.
-            #
-            # This pass and the ownership pass after the deploy name each
-            # member by the path the deploy lands it at (_member_target_path,
-            # with the remaps the deploy below reads from this same root), so
-            # they look at the object the deploy wrote, whatever the spelling.
-            _deploy_remaps = _usrmerge_remaps(self.root)
-            _pre_existing_dirs = set()
-            try:
-                with tarfile.open(str(archive_path)) as _tf:
-                    for _m in _tf:
-                        if not _m.isdir():
-                            continue
-                        _rel = _member_target_path(_m.name, _deploy_remaps)
-                        if _rel is None or _climbs_out(_rel):
-                            continue
-                        try:
-                            _p = (self.root / _rel).resolve()
-                            _p.relative_to(self.root.resolve())
-                        except (ValueError, OSError):
-                            continue
-                        if _p.exists():
-                            _pre_existing_dirs.add(_rel)
-            except (OSError, tarfile.TarError) as e:
-                return False, (
-                    f"cannot read the archive's directory members for {name}: "
-                    f"{e}"
-                )
 
             # The second long part, and the one that writes to the live
             # filesystem — named for the same reason as the extract above.
@@ -2339,7 +2451,9 @@ class PackageInstaller:
                 archive_path, self.root, exclude_paths=deploy_excludes,
             )
             if not ok:
-                return False, f"Failed to deploy: {err}"
+                return False, (
+                    f"Failed to deploy: {err}. The row and its file list stay "
+                    f"marked unfinished; a reinstall finishes it.")
 
             # A cached compiled copy of a module this deploy replaced can live
             # where the purge above never looks (a bytecode cache prefix); the
@@ -2561,114 +2675,15 @@ class PackageInstaller:
                         file=sys.stderr,
                     )
 
-            # The version is the archive's own statement when it carries one
-            # (every archive from the project's build tool does); the file
-            # name is the fallback for an archive built before .PKGINFO. The
-            # release was already read from .PKGINFO (PKM-A02 below) while the
-            # version still came from the name, so an archive saved under a
-            # release-qualified name — the rollback cache's own shape,
-            # widget-1.0-3.igos.tar.gz — registered version "1.0-3" beside
-            # release 3, a row no later comparison could order.
-            version = self._version_from_archive(name, archive_path.name)
-            if pkginfo.get("version"):
-                version = str(pkginfo["version"])
-
-            # Atomic supersede transaction. add_installed + add_files +
-            # mark_superseded + transfer_file_ownership + log_operation all
-            # ride inside one BEGIN/COMMIT, so any failure rolls back to a
-            # consistent DB state. Filesystem deploy already happened — the
-            # FS-level mv window is the documented atomicity tradeoff
-            # (RFC §4c). If the DB transaction fails, recovery is
-            # `pkm install <name>` re-run; idempotent because INSERT OR
-            # REPLACE handles re-registration.
+            # Q4 ratchet: for unedited /etc/* paths that deployed normally,
+            # advance the recorded baseline to the new stock so subsequent
+            # upgrades treat new stock as the comparison surface. After the
+            # deploy, because a baseline names content that is on disk: a
+            # stop before this commit leaves the old baseline and the row
+            # still marked unfinished, and the reinstall that finishes it
+            # ratchets then.
             self.db.conn.execute("BEGIN")
             try:
-                # H-008: populate tier/description/license/build_date from
-                # archive .PKGINFO. pkm._parse_pkginfo returned an empty dict
-                # for pre-H-008 archives so this stays backward-compatible.
-                # PKM-A02: capture the package release from .PKGINFO. Without
-                # this, every install recorded release=1 (the add_installed
-                # default), so a same-version release bump on the mirror showed
-                # as a phantom upgrade against a perpetual local "release 1"
-                # (23 phantom upgrades on a real install once the index started
-                # carrying release). _parse_pkginfo already parsed pkgrel into
-                # pkginfo["release"]; coerce defensively here — a malformed
-                # release falls back to 1 rather than failing the install, since
-                # the build-side .PKGINFO gate is the authoritative guard.
-                try:
-                    _release = int(pkginfo.get("release", 1))
-                except (TypeError, ValueError):
-                    _release = 1
-                pkg_id = self.db.add_installed(
-                    name=name, version=version, release=_release,
-                    install_method="archive",
-                    archive_path=recorded_archive_path(archive_path),
-                    tier=pkginfo.get("tier"),
-                    description=pkginfo.get("description"),
-                    license_=pkginfo.get("license"),
-                    # _parse_pkginfo renames the on-disk `builddate` key
-                    # to `build_date` (pkm/repo.py:593-595). Look up the
-                    # post-rename key.
-                    build_date=pkginfo.get("build_date"),
-                    # Q9: caller threads 'manual' (user-requested) or
-                    # 'dependency' (dep-resolution-pulled) per the
-                    # install_reason kwarg on PackageInstaller.install.
-                    install_reason=install_reason,
-                    # 3.0-F28: persist the declared activation semantics so the
-                    # post-transaction reboot banner + restart classification
-                    # read it back off the installed row. Absent key => 0.
-                    reboot_required=1 if pkginfo.get("reboot_required") else 0,
-                    commit=False,
-                    # Declared per the add_installed destructive contract: a
-                    # reinstall or upgrade of an installed name cascades its
-                    # files and depends away here, and both are re-added
-                    # immediately below inside this same transaction.
-                    replace_existing=True,
-                )
-                self.db.add_files(pkg_id, file_list, hashes=hashes_for_db, commit=False)
-                # Until its last post-install step has ended this install is
-                # unfinished, and the row says so from the moment it exists:
-                # the mark rides this transaction, so it reaches the disk in
-                # the same commit as the row, and a stop at any step after
-                # that commit (a Ctrl-C, a kill, a crash, a power loss)
-                # leaves the row reading unfinished instead of whole. The end
-                # of the last step below clears it; a step that fails in a
-                # way pkm already marks writes its own reason in its place.
-                unfinished = unfinished_install_mark(
-                    version, _release,
-                    datetime.now(timezone.utc).isoformat(timespec="seconds"))
-                self.db.mark_unfinished_install(pkg_id, unfinished)
-
-                # H-004: persist runtime deps so `pkm depends` works + `pkm
-                # remove` reverse-dep safety check has data to trip on. Deps
-                # come from .PKGINFO depend=X lines (per-entry, repeated).
-                runtime_deps = pkginfo.get("depends", [])
-                if runtime_deps:
-                    self.db.add_depends(
-                        pkg_id,
-                        [(d, "runtime") for d in runtime_deps],
-                        commit=False,
-                    )
-
-                superseded_names = []
-                for pred in predecessors_to_supersede:
-                    overlap = self._paths_owned_by(pred["name"], file_list)
-                    if overlap:
-                        self.db.transfer_file_ownership(
-                            pred["name"], pkg_id, overlap, hashes=hashes_for_db
-                        )
-                    self.db.mark_superseded(pred["name"], name)
-                    superseded_names.append(pred["name"])
-
-                self.db.log_operation(
-                    "install", name, new_version=version, method="archive",
-                    commit=False,
-                )
-                # Q4 ratchet: for unedited /etc/* paths that deployed
-                # normally, advance the recorded baseline to the new stock
-                # so subsequent upgrades treat new stock as the comparison
-                # surface. Rides this BEGIN/COMMIT transaction (commit=False)
-                # so any DB-side failure rolls back the ratchets too.
                 ratchet_baselines(
                     self.db, config_plan["update_baselines"], commit=False,
                 )
@@ -2677,8 +2692,8 @@ class PackageInstaller:
                 self.db.conn.execute("ROLLBACK")
                 return False, (
                     f"Install of {name} {version} {DB_FAILED_AFTER_DEPLOY}. "
-                    f"DB rolled back; filesystem may have partial changes. "
-                    f"Error: {e}"
+                    f"The configuration baselines were not advanced; the row "
+                    f"stays marked unfinished. Error: {e}"
                 )
 
             # Q4 materialize: copy each staging→<live>.pkmnew for the

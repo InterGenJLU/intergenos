@@ -31,7 +31,8 @@ from .database import PackageDB, _sha256, is_unfinished_install
 from .installer import (
     PackageInstaller, is_download_helper, payload_installed, APT_DOWNLOAD_HELPERS,
     acceptance_record_exists, deliberate_install_command, archive_preflight,
-    DB_FAILED_AFTER_DEPLOY, NamedArchiveRefused, hold_named_archive,
+    DB_FAILED_AFTER_DEPLOY, DB_FAILED_BEFORE_DEPLOY, NamedArchiveRefused,
+    hold_named_archive,
     release_held_archives,
 )
 from .remover import PackageRemover, ancestor_chain, prune_empty_unowned_dirs
@@ -2298,7 +2299,11 @@ def _failed_install_message(name, message, capture, *, removed=None,
     packages, and those are known only then."""
     if removed or unfinished:
         message = message.replace("Nothing was changed.", "").strip()
-    if unfinished:
+    if unfinished and not is_unfinished_install(unfinished):
+        # It landed, and its own step wrote why it is degraded: the finish
+        # advice is the whole next step. A row that still carries the mark
+        # install() wrote before its first file stopped short of its end, as
+        # a failed install that left no row did: its recovery is named below.
         return message
     if restored:
         return (f"{name} {txn.format_vr(removed)} was removed and restored "
@@ -3007,7 +3012,8 @@ def _failed_install_next_step(db, name, ok, message, retry):
     if unfinished:
         return (f"{name} is installed, but its install did not finish "
                 f"({unfinished}). {_unfinished_advice(name, unfinished)}")
-    if not ok and DB_FAILED_AFTER_DEPLOY in message:
+    if not ok and (DB_FAILED_AFTER_DEPLOY in message
+                   or DB_FAILED_BEFORE_DEPLOY in message):
         return f"Retry it with: {retry}"
     return None
 
@@ -4079,10 +4085,16 @@ def cmd_upgrade(db, args):
         # Q1 (O-007): install-failure rollback. If installer.install
         # returned not-ok, the old package is gone (removed) and the new
         # package didn't land. Reinstall from the rollback archive to
-        # leave the system at its pre-upgrade state.
+        # leave the system at its pre-upgrade state. install() writes its
+        # row, marked unfinished, before its first file, so a failure before
+        # its end leaves that row and that mark: the new build did not land
+        # whole, and the rollback copy goes back over it. A row whose own
+        # step wrote another reason (a critical hook, a refused signing)
+        # landed, and is not rolled back.
+        _stopped_short = not ok and is_unfinished_install(unfinished)
         _rollback_usable = (
             not ok
-            and not unfinished
+            and (not unfinished or _stopped_short)
             and rollback_archive is not None
             and rollback_archive.exists()
         )
@@ -4121,6 +4133,7 @@ def cmd_upgrade(db, args):
                 # save-to-restore window too.
                 expected_sha256=rollback_sha,
                 install_reason=installed_pkg.get("install_reason", "manual"),
+                replacing=_stopped_short,
             )
             # The rollback install has every install's outcomes: restored, not
             # landed, or LANDED with a critical post-install hook failed (a
@@ -4129,6 +4142,9 @@ def cmd_upgrade(db, args):
             # one next step is the command that finishes it, named below after
             # the new build's failure, never the transaction's restore point.
             rb_unfinished = _unfinished_install(db, installed_pkg["name"], rb_ok)
+            if rb_ok or rb_unfinished:
+                # The rollback's own row replaced the new build's.
+                unfinished = None
             if rb_ok:
                 emit_info(
                     f"Rollback succeeded: {installed_pkg['name']} "
@@ -4986,9 +5002,16 @@ def cmd_verify(db, args):
                             f"link{'' if len(dng) == 1 else 's'}" if dng else "")
                 unv_note = f", {len(unv)} unverifiable" if unv else ""
                 und_note = (f", {len(und)} could not be checked" if und else "")
+                # A row whose install has not ended can be missing files it
+                # records because the stop came before they were placed: the
+                # line says so, as the per-package verify does, and the
+                # degraded loop below does not count it again.
+                _marked = (db.get_installed(name) or {}).get("degraded")
+                _why = (f" — DEGRADED: {_degraded_cause(_marked)}. "
+                        f"{_unfinished_advice(name, _marked)}" if _marked else "")
                 print(f"  ✗ {name} {version} — {len(result['missing'])} missing, "
                       f"{len(result['modified'])} modified{dng_note}{unv_note}"
-                      f"{und_note}")
+                      f"{und_note}{_why}")
             elif und or unv:
                 # Nothing is wrong that we can see; we were prevented from
                 # looking. A separate marker and a separate count, so this

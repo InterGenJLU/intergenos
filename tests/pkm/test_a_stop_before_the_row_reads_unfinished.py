@@ -1,0 +1,218 @@
+"""A stop anywhere in an install reads as unfinished in pkm list, pkm verify
+and the upgrade queue.
+
+The install's row and its file list are written with the unfinished mark in
+ONE commit before the first file is placed. Each case here installs into a
+scratch root in a child process, stops that child with SIGKILL on entry to a
+named step, and then reads what a person reads: the row, pkm list, pkm verify
+--all, pkm verify <name>, and the upgrade queue against a stub index at the
+build the install was placing.
+"""
+import os
+import sqlite3
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+if str(REPO_ROOT / "igos-build") not in sys.path:
+    sys.path.insert(1, str(REPO_ROOT / "igos-build"))
+
+from pkm import rootpaths  # noqa: E402
+
+HOOK = (
+    'mkdir -p "$PKM_PACKAGE_ROOT/var/cache/demo"\n'
+    'printf generated > "$PKM_PACKAGE_ROOT/var/cache/demo/index"\n'
+)
+
+PRELUDE = r'''
+import os, signal, sys, types
+sys.path.insert(0, {repo!r})
+sys.path.insert(1, {repo!r} + "/igos-build")
+import pkm, pkm.installer as inst, pkm.database as dbm, pkm.remover as rem
+from pkm import rootpaths, cli
+assert os.path.realpath(pkm.__file__).startswith({repo!r} + os.sep), pkm.__file__
+side = open({side!r}, "a", buffering=1)
+root = {root!r}
+db = dbm.PackageDB(rootpaths.db_path(root), root=root)
+
+def kill_on(owner, attr, nth=1):
+    real = getattr(owner, attr)
+    calls = []
+    def wrapped(*a, **k):
+        calls.append(1)
+        if len(calls) == nth:
+            side.write("STOP on entry to %s call %d\n" % (attr, nth))
+            os.kill(os.getpid(), signal.SIGKILL)
+        return real(*a, **k)
+    setattr(owner, attr, wrapped)
+
+def install(name, archive):
+    ok, msg = inst.PackageInstaller(db, root=root).install(name, archive_path=archive)
+    side.write("INSTALL %s RETURNED %r\n" % (name, ok))
+'''
+
+QUEUE = r'''
+class _Repo:
+    def __init__(self, **e): self.e = e
+    def get_package(self, n): return self.e.get(n)
+A = types.SimpleNamespace(allow_downgrade=False, ignore_holds=False,
+                          upgrade_security_only=False, packages=[])
+R = _Repo(**{{n: {{"name": n, "version": {version!r}, "release": 1,
+                   "depends": [], "size": 0}} for n in ("demo", "demo2")}})
+got, held = cli._repository_upgrade_candidates(db, R, A)
+side.write("QUEUE %r\n" % sorted((p["name"], p["version"], r["version"]) for p, r in got))
+'''
+
+
+def _archive(tmp, version, name="demo", hook=True):
+    stg = Path(tmp) / f"stg-{name}-{version}"
+    (stg / "usr/bin").mkdir(parents=True)
+    (stg / f"usr/bin/{name}").write_text(f"payload {version}\n")
+    (stg / ".PKGINFO").write_text(f"pkgname = {name}\npkgver = {version}\n")
+    if hook:
+        scripts = stg / ".scripts"
+        scripts.mkdir()
+        script = scripts / "post_install.sh"
+        script.write_text("#!/bin/bash\nset -e\n" + HOOK)
+        script.chmod(0o755)
+    arc = Path(tmp) / f"{name}-{version}.igos.tar.gz"
+    with tarfile.open(arc, "w:gz") as tf:
+        tf.add(stg, arcname=".")
+    return arc
+
+
+class _Scratch:
+    def __init__(self, tmp):
+        self.tmp = Path(tmp)
+        self.root = self.tmp / "root"
+        self.root.mkdir()
+        self.side = self.tmp / "side.log"
+        self.n = 0
+
+    def child(self, body):
+        self.n += 1
+        script = self.tmp / f"child-{self.n}.py"
+        script.write_text(PRELUDE.format(repo=str(REPO_ROOT), side=str(self.side),
+                                         root=str(self.root)) + body)
+        done = subprocess.run([sys.executable, "-I", "-B", str(script)],
+                              capture_output=True, text=True, timeout=300,
+                              stdin=subprocess.DEVNULL)
+        return done.returncode, done.stdout + done.stderr
+
+    def pkm(self, *argv):
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", "-c",
+             "import sys; sys.path.insert(0, %r); sys.path.insert(1, %r); "
+             "from pkm.cli import main; sys.argv = ['pkm', '--root', %r] + %r; "
+             "main()" % (str(REPO_ROOT), str(REPO_ROOT / "igos-build"),
+                         str(self.root), list(argv))],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+        return done.returncode, " ".join((done.stdout + done.stderr).split())
+
+    def row(self, name="demo"):
+        db_file = rootpaths.db_path(str(self.root))
+        if not Path(db_file).exists():
+            return None
+        conn = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
+        try:
+            got = conn.execute(
+                "SELECT version, degraded FROM installed WHERE name = ? "
+                "AND superseded_by IS NULL", (name,)).fetchone()
+        finally:
+            conn.close()
+        return None if got is None else {"version": got[0], "degraded": got[1]}
+
+    def readings(self, version, name="demo"):
+        self.child(QUEUE.format(version=version))
+        side = self.side.read_text()
+        queue = [ln[6:] for ln in side.splitlines() if ln.startswith("QUEUE ")]
+        return {
+            "row": self.row(name),
+            "list": self.pkm("list"),
+            "verify_all": self.pkm("verify", "--all"),
+            "verify": self.pkm("verify", name),
+            "queue": queue[-1] if queue else "NO QUEUE LINE",
+            "side": side,
+        }
+
+
+class _StopCase(unittest.TestCase):
+
+    def assert_stopped(self, got, point):
+        """The last stop is the one this case fired, and nothing after it
+        returned."""
+        stops = [ln for ln in got["side"].splitlines() if ln.startswith("STOP ")]
+        self.assertTrue(stops and f"STOP on entry to {point} " in stops[-1] + " ",
+                        f"the stop at {point} did not fire:\n" + got["side"])
+        self.assertNotIn("RETURNED", got["side"].split(stops[-1])[-1],
+                         "the step ran to its end:\n" + got["side"])
+
+    def assert_install_unfinished(self, got, point, version, queue, name="demo"):
+        """The row is there at `version`, marked unfinished, and every reading
+        a person has names it so."""
+        self.assert_stopped(got, point)
+        row = got["row"]
+        self.assertIsNotNone(row, f"no row for {name}: nothing names the stop\n"
+                             + repr(got))
+        self.assertEqual(row["version"], version, repr(got))
+        self.assertTrue((row["degraded"] or "").startswith("unfinished: "),
+                        f"the row reads {row['degraded']!r}\n" + repr(got))
+        list_rc, listed = got["list"]
+        self.assertEqual(list_rc, 0, listed)
+        self.assertIn("[DEGRADED: unfinished: ", listed)
+        for key in ("verify_all", "verify"):
+            rc, said = got[key]
+            self.assertEqual(rc, 1, f"{key}: {said}")
+            self.assertIn("did not finish", said, f"{key}: {said}")
+        self.assertEqual(got["queue"], repr(queue), repr(got))
+
+
+class AFreshInstallStoppedBeforeItsRow(_StopCase):
+
+    def _fire(self, attr, nth=1):
+        with tempfile.TemporaryDirectory(prefix="stoprow-") as tmp:
+            s = _Scratch(tmp)
+            a10 = _archive(tmp, "1.0")
+            s.child(f"kill_on(inst, {attr!r}, {nth})\ninstall('demo', {str(a10)!r})\n")
+            return s.readings("1.0")
+
+    def test_a_stop_before_its_first_file_reads_unfinished(self):
+        self.assert_install_unfinished(self._fire("_purge_stale_bytecode"),
+                                       "_purge_stale_bytecode call 1", "1.0", [("demo", "1.0", "1.0")])
+
+    def test_a_stop_after_its_deploy_reads_unfinished(self):
+        self.assert_install_unfinished(self._fire("_stamp_deployed_python_sources"),
+                                       "_stamp_deployed_python_sources call 1", "1.0", [("demo", "1.0", "1.0")])
+
+
+class TheMediumsPackagePhaseStoppedBeforeARow(_StopCase):
+
+    def test_the_second_package_reads_unfinished(self):
+        with tempfile.TemporaryDirectory(prefix="stoprow-") as tmp:
+            s = _Scratch(tmp)
+            a10 = _archive(tmp, "1.0")
+            b10 = _archive(tmp, "1.0", name="demo2")
+            s.child(
+                "from installer.backend import packages\n"
+                "packages.get_group_packages = lambda groups, archive_dir, "
+                f"package_dir=None: [('demo', '1.0', {str(a10)!r}), "
+                f"('demo2', '1.0', {str(b10)!r})]\n"
+                "kill_on(inst, '_stamp_deployed_python_sources', 2)\n"
+                f"side.write('PHASE RETURNED %r\\n' % (packages.install_packages("
+                f"root, {str(tmp)!r}, ['core']),))\n")
+            got = s.readings("1.0", name="demo2")
+            first = s.row("demo")
+        self.assertEqual(first, {"version": "1.0", "degraded": None}, repr(got))
+        self.assert_install_unfinished(got, "_stamp_deployed_python_sources call 2",
+                                       "1.0", [("demo2", "1.0", "1.0")],
+                                       name="demo2")
+
+
+if __name__ == "__main__":
+    unittest.main()
