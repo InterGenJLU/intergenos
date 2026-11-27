@@ -680,7 +680,3 @@ class TheDownloadPathStillProbes(unittest.TestCase):
         self.assertIn('Then click "Set up InterGen now" again.',
                       outcome["message"])
         self.assertEqual(requested, [])
-
-
-if __name__ == "__main__":
-    unittest.main()
