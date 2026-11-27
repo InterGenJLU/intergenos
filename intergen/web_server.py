@@ -29,6 +29,7 @@ Connection lifecycle:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import hashlib
 import hmac
@@ -3581,7 +3582,8 @@ class WebServer:
         # a tool keeps toolless regenerations: one tool call per turn.
         try:
             with regenerations_offered(
-                    tool_schemas if not tool_calls_made else (), messages[0]):
+                    tool_schemas if not tool_calls_made else (), messages[0]), \
+                    self._the_keeping_held(ctx, route_result):
                 full_response, _draft, _refused, _stream_link, elapsed_ms = (
                     await self._deliver_the_streamed_answer(
                         ctx, turn_id, route_result, user_msg, messages,
@@ -3622,12 +3624,16 @@ class WebServer:
                 else "the answer was asked for again with the assistant's "
                 "tools, and the action it asked for did not run, so a plain "
                 "statement replaced it")
-            full_response, _draft, _refused, _stream_link, elapsed_ms = (
-                await self._deliver_the_streamed_answer(
-                    ctx, turn_id, route_result, user_msg, messages,
-                    full_response, tool_results, syntheses, collected_tokens,
-                    kept_answer_reasons, _code_owned, loop=loop,
-                    stream_started=stream_started, _stream_finish=_stream_finish, refusals_told=refusals_told, tool_schemas=tool_schemas))
+            with self._the_keeping_held(ctx, route_result):
+                full_response, _draft, _refused, _stream_link, elapsed_ms = (
+                    await self._deliver_the_streamed_answer(
+                        ctx, turn_id, route_result, user_msg, messages,
+                        full_response, tool_results, syntheses,
+                        collected_tokens, kept_answer_reasons, _code_owned,
+                        loop=loop, stream_started=stream_started,
+                        _stream_finish=_stream_finish,
+                        refusals_told=refusals_told,
+                        tool_schemas=tool_schemas))
 
         # Cite the verified wiki page the answer was grounded in, as the route
         # cites it (RC001): last, after the screens, and only when the answer
@@ -3677,6 +3683,28 @@ class WebServer:
             ctx, turn_id, user_msg, route_result, full_response,
             collected_tokens, tool_calls_made, tool_results,
             kept_answer_reasons, elapsed_ms, _stream_link, _offer)
+
+    @contextlib.contextmanager
+    def _the_keeping_held(self, ctx: ConnectionContext,
+                          route_result: RouteResult):
+        """Hold the router's note of the turn's keeping on this connection's
+        conversation while the streamed answer to `route_result` is screened
+        (_deliver_the_streamed_answer), and clear it after, whatever ends the
+        screening. A request to remember beside another request whose rest
+        is answered here kept its fact before route() returned, and the
+        router reset its note then (RouteResult.memory_kept): the claim
+        screen's regeneration and the chain each screen's regeneration meets
+        read the note, so a keeping the answer claims is not read here, as
+        the route's own screens do not read it. A decision that kept nothing
+        leaves the note as it is. Yields whether the keeping is held."""
+        kept = getattr(route_result, "memory_kept", False) is True
+        if kept:
+            self._bound(ctx, self._router._hold_the_keeping, True)
+        try:
+            yield kept
+        finally:
+            if kept:
+                self._bound(ctx, self._router._hold_the_keeping, False)
 
     async def _deliver_the_streamed_answer(
             self, ctx: ConnectionContext, turn_id: str,
@@ -3842,10 +3870,15 @@ class WebServer:
                                _code_owned)
         _before = full_response
         if not _client_text():
+            # The keeping the decision carries (RouteResult.memory_kept): a
+            # keeping the answer to the rest claims is not read where the
+            # memory entry kept a fact beside it, as on the route.
             _verdict, _marker = safety.screen_execution_claim(
                 full_response, dispatched=_dispatched,
                 executed_outputs=ctx.conversation.executed_outputs,
-                person_turn=question_text(messages))
+                person_turn=question_text(messages),
+                memory_kept=getattr(route_result, "memory_kept",
+                                    False) is True)
             if _verdict == "clean":
                 glass.emit("decision", "claim_screen", detail={
                     "verdict": "clean", "marker": None, "dispatched": _dispatched,

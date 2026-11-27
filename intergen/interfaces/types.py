@@ -368,6 +368,14 @@ class RouteResult:
     # prompt the model with the clean tail (not "Yes, …", which — with the offer
     # now in history — stalls the small model). Empty = use the raw input.
     effective_input: str = ""
+    # THE KEEPING BESIDE THE REST: True where the memory entry kept a fact
+    # beside another request whose rest the web streamer answers after route()
+    # returns (_remember_beside_performed). Where one was kept, the claim
+    # screen does not read a keeping that the answer to the rest claims
+    # (safety.screen_execution_claim's memory_kept); the route's own note of
+    # it is reset before route() returns, so the streamer answers with this
+    # (WebServer._stream_llm_response). False = nothing was kept beside it.
+    memory_kept: bool = False
     # The turn's semantic-match confidence (cosine score), stamped by route()
     # from the turn's own reading as it returns; None when the turn was decided
     # before semantic matching (a deterministic route has no score). The web

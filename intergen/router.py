@@ -11459,9 +11459,11 @@ class ConversationRouter(RouterInterface):
         keyword route, a model. The reply says what was kept, then that
         answer. Where the rest is left to the streaming caller (decide_only,
         a model's stage), its decision is returned with the rest as the text
-        the streamer answers and the sentence that says what was kept handed
-        on beside it; ``streamed`` is then True. A standing memory offer the
-        request does not take ends with it."""
+        the streamer answers, the sentence that says what was kept handed
+        on beside it, and whether a fact was kept (RouteResult.memory_kept:
+        the streamer screens its answer after this returns, when the turn's
+        note of the keeping has been reset); ``streamed`` is then True. A
+        standing memory offer the request does not take ends with it."""
         _operation, clause, rest = reading
         if lapses:
             self._conv.pending_memory_offer = None
@@ -11485,9 +11487,20 @@ class ConversationRouter(RouterInterface):
                 self._effective_input = rest
             if getattr(self, "_reoffer_reminder", None) is None:
                 self._reoffer_reminder = kept
-            return other, True
+            return dataclasses.replace(other, memory_kept=bool(facts)), True
         text = kept + "\n\n" + other.text if other.text else kept
         return dataclasses.replace(other, text=text, handled=True), False
+
+    def _hold_the_keeping(self, kept: bool) -> None:
+        """Set the turn's note that the memory entry kept a fact beside
+        another request (_memory_kept), for the web streamer. It answers the
+        rest after route() returns, when the note has been reset, and its
+        claim screen's regeneration and the chain each screen's regeneration
+        meets read the note. The streamer sets it from the decision it
+        answers (RouteResult.memory_kept) while it screens its answer and
+        clears it after (WebServer._the_keeping_held); like every turn note
+        it is the conversation's own."""
+        self._memory_kept = kept
 
     def _memory_performed(self, user_input: str, lapses: bool,
                           reading: "tuple | None") -> RouteResult:
