@@ -5123,7 +5123,9 @@ def cmd_verify(db, args):
         return
 
     result = verifier.verify(args.package, mode=mode)
-    _open = db.open_removals(args.package)
+    # Read as a list: a stand-in database (a test's double) answers with an
+    # object that is true and holds nothing.
+    _open = list(db.open_removals(args.package) or [])
     if result is None:
         for record in _open:
             emit_done(f"✗ {_open_removal_line(record)}")
