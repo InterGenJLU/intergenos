@@ -2174,8 +2174,18 @@ class WebServer:
 
         if turn_ended():
             raise TurnStopped(result.tool_results)
+        # THE SYSTEM MAP'S PLAIN LINE IS SAID BY CODE (the map's entry claims
+        # the turn with code as its answerer): the decision carries the line
+        # as its text, and it is delivered as the fast path delivers. Only a
+        # system_map decision with no text is the streamer's, which builds
+        # the model's grounded prompt from the map's data; streamed with no
+        # grounding, the line was answered by the model with no reading.
+        _the_maps_own_line = (result.source == "system_map"
+                              and result.handled
+                              and bool((result.text or "").strip()))
         stop = bound_turn_stop()
-        if result.source not in ("llm_tools", "llm_freeform", "system_map"):
+        if result.source not in ("llm_tools", "llm_freeform", "system_map") \
+                or _the_maps_own_line:
             if isinstance(stop, TurnStop) and stop.finish():
                 raise TurnStopped(result.tool_results)
         # M3(i): a prefixed "yes" over a live offer routed the tail through the
@@ -2187,7 +2197,7 @@ class WebServer:
                       if _reminder and result.text else result.text)
 
         if result.source in ("cache", "keyword", "semantic", "decomposed",
-                              "identity", "memory"):
+                              "identity", "memory") or _the_maps_own_line:
             # Fast path — send complete response without streaming
             msg = {
                 "type": "response",
