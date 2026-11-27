@@ -115,6 +115,7 @@ _RENDERINGS = {
     ("privileged_request.py", "resolve_request"): "privileged runner",
     ("privileged_request.py", "read_request"): "privileged runner",
     ("tool_process.py", "_not_root_alone.judge"): "daemon",
+    ("tools/write_file.py", "_replace_refusal"): "daemon",
 }
 
 #: Every account lookup: the account's own entry or one the runner names; an
