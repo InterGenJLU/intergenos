@@ -1,0 +1,38 @@
+name: intergenos-basic-set
+version: "1.0.0"
+release: 1
+description: The basic applications every installed system carries — a web browser, email, video players and the command-line set
+license: GPL-3.0-or-later
+homepage: https://github.com/InterGenOS
+tier: desktop
+build_style: custom
+install_func: do_install
+iso_include: true   # the tier default, declared explicitly: the package exists
+                    # so that the default installation carries the set, and the
+                    # installer installs only what the medium carries.
+# A dependency-only meta-package, the shape of packages/extra/network-diagnostics:
+# no source, no compilation, one README, and a runtime dependency list that is
+# the whole point of the package.
+#
+# Why it exists: the desktop group is required and installs the desktop tier,
+# while the basic applications below live in the extra tier, which no default
+# installation selects. The installer pulls every runtime dependency of a
+# package it installs from the archives on the medium
+# (installer/backend/packages._close_runtime_deps), so a desktop-tier package
+# that depends on them puts them on every installed system, with no change to
+# how groups resolve.
+#
+# The README is the kept list: the functions every installed system must carry
+# and the packages that provide each. The installer's test and the image
+# build's install-set audit read it from this directory; an installed system
+# carries it at /usr/share/doc/intergenos-basic-set/README.
+source: []
+dependencies:
+  build: []
+  host: []
+  runtime: []
+tests:
+  enabled: false
+  reason: "a meta-package with no source and no compilation: the install step writes one README. What it must pull is checked against that README by tests/installer/test_the_default_install_carries_the_basic_set.py and by the image build's scripts/preflight-install-set.py."
+verify_paths:
+  - /usr/share/doc/intergenos-basic-set/README

@@ -1,0 +1,45 @@
+intergenos-basic-set — InterGenOS
+=================================
+
+Every installed InterGenOS system carries this package. It installs no
+program of its own: it depends on the basic applications that live in the
+extra tier, so that the desktop installation brings them in. The desktop
+group installs the desktop tier, and the installer pulls each runtime
+dependency of a package it installs from the archives on the installation
+medium.
+
+Kept list
+---------
+
+Each line below names one function a person expects of an installed
+system, then the packages that provide it; any one of them installed meets
+it. This list is the one the checks read: the installer's test
+(tests/installer/test_the_default_install_carries_the_basic_set.py) and
+the image build's install-set audit (scripts/preflight-install-set.py)
+refuse a default installation that misses one of these functions.
+
+  browse the web: firefox
+  read and send email: thunderbird
+  play video: celluloid
+  play video from the command line: mpv
+  play music: gnome-music
+  media codecs: gst-plugins-good
+  more media codecs: gst-plugins-bad gst-plugins-ugly gst-libav ffmpeg
+  read and edit text: gnome-text-editor
+  read documents: evince
+  manage files: nautilus
+  open archives: file-roller
+  a terminal: gnome-terminal
+  view images: loupe
+  change settings: gnome-control-center
+  read a file with colour: bat
+  find files by name: fd
+  search inside files: ripgrep
+  watch processes and resources: bottom
+  see what fills a disk: dust
+  list files: eza
+  read short examples of a command: tealdeer
+  change to a directory by part of its name: zoxide
+  use git in a terminal: lazygit
+  a shell prompt: starship
+  detect the encoding of a text: uchardet

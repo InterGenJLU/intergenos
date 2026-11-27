@@ -46,6 +46,7 @@ Exit codes:
 import argparse
 import logging
 import os
+import re
 import sys
 import tarfile
 import time
@@ -158,6 +159,83 @@ def pkginfo_agreement(files, declared):
             continue
         agreed += 1
     return agreed, errors
+
+
+#: The kept list: the functions every installed system carries and the packages
+#: that provide each. Its one source is the basic-set recipe's README, the
+#: section under this heading; the installer's test reads it with the function
+#: below too, so the two cannot disagree about what the list says.
+KEPT_LIST_HEADING = "Kept list"
+_KEPT_ROW = re.compile(
+    r"  (?P<function>[a-z][^:]*): "
+    r"(?P<providers>[a-z0-9][a-z0-9+._-]*(?: [a-z0-9][a-z0-9+._-]*)*)")
+_UNDERLINE = re.compile(r"[-=]{3,}")
+
+
+def read_kept_list(path):
+    """The kept list in a README, as [(function, (package, ...)), ...] in order.
+
+    The section is the line 'Kept list' with a line of dashes under it, up to
+    the next underlined heading. Every line in it that starts with a space is a
+    row and must read '  <function>: <package> [<package> ...]'; any one
+    package of a row installed meets its function. A README that is absent or
+    unreadable, a section that is missing, given twice or empty, a row that
+    does not read so, or a function named twice raises ValueError with the
+    reason: a list that cannot be read is never taken for one with nothing in
+    it.
+    """
+    try:
+        lines = Path(path).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as e:
+        raise ValueError(f"the kept list {path} cannot be read ({e})") from e
+    heads = [i for i in range(len(lines) - 1)
+             if lines[i] == KEPT_LIST_HEADING
+             and _UNDERLINE.fullmatch(lines[i + 1])]
+    if len(heads) != 1:
+        raise ValueError(f"{path} carries {len(heads)} '{KEPT_LIST_HEADING}' "
+                         f"headings, not one")
+    rows, seen = [], set()
+    for number in range(heads[0] + 2, len(lines)):
+        line = lines[number]
+        if (line and number + 1 < len(lines)
+                and _UNDERLINE.fullmatch(lines[number + 1])):
+            break  # the next heading ends the section
+        if not line.startswith(" "):
+            continue  # prose, or a blank line
+        m = _KEPT_ROW.fullmatch(line)
+        if m is None:
+            raise ValueError(f"{path} line {number + 1} is not a kept-list row "
+                             f"('  <function>: <package> ...'): {line!r}")
+        function = m.group("function")
+        if function in seen:
+            raise ValueError(f"{path} line {number + 1} names {function!r} "
+                             f"a second time")
+        seen.add(function)
+        rows.append((function, tuple(m.group("providers").split(" "))))
+    if not rows:
+        raise ValueError(f"{path}: the '{KEPT_LIST_HEADING}' section holds "
+                         f"no row")
+    return rows
+
+
+def kept_list_gaps(kept, names):
+    """The rows of `kept` that no package in `names` meets, in their order."""
+    names = set(names)
+    return [(function, providers) for function, providers in kept
+            if not names.intersection(providers)]
+
+
+def default_groups():
+    """The groups an installation selects when the person changes nothing.
+
+    Forge's packages screen turns a required group on and locked, and any
+    other group on when GROUPS marks it default
+    (installer/frontend/gui/screens/packages.py); the TUI's own defaults are
+    held to the same set by
+    tests/installer/test_the_default_install_carries_the_basic_set.py.
+    """
+    return [name for name, spec in P.GROUPS.items()
+            if spec.get("required") or spec.get("default")]
 
 
 def main():
