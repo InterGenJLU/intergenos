@@ -4233,7 +4233,7 @@ class PackageInstaller:
         entries in use on the walked filesystems, which counts trees the walk
         leaves out (a home directory on the root's filesystem) and so is
         shown as an upper bound ("of at most"). Without one
-        (the system installer, a test) it prints nothing, as every install
+        (a test) it prints nothing, as every install
         step does for such a caller."""
         meter = None
         if reporter is not None:

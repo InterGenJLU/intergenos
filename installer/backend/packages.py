@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 from pkm.archive_names import SUFFIX, parse_archive_filename
 from pkm.database import PackageDB
 from pkm.installer import PackageInstaller
+from pkm.output import NORMAL, Reporter
 
 from . import trace
 
@@ -1429,6 +1430,15 @@ def install_packages(target, archive_dir, groups, package_dir=None,
 
     with PackageDB(str(db_path), root=target) as db:
         installer = PackageInstaller(db, root=target)
+        # pkm's own reporter, on this process's streams. A package that ships
+        # a post-install script is installed between two walks of the target
+        # (pkm/hookrecord.py); the reporter is what says what is walked and
+        # shows each walk's count while it runs. Without one the walks printed
+        # nothing, so the text installer's screen, and the backend's journal
+        # that the graphical installer's live log pane follows, stood still
+        # for as long as both walks took. The returned message is the same
+        # with or without it, so the per-package trace below is unchanged.
+        reporter = Reporter(level=NORMAL)
 
         # Build the install queue once so the per-package install() call can
         # enforce the supersede install-order invariant: a successor declaring
@@ -1445,7 +1455,8 @@ def install_packages(target, archive_dir, groups, package_dir=None,
 
             t0 = time.monotonic()
             ok, msg = installer.install(
-                name, archive_path=str(archive_path), queue=queue_names
+                name, archive_path=str(archive_path), queue=queue_names,
+                reporter=reporter,
             )
             duration_ms = int((time.monotonic() - t0) * 1000)
             trace.trace_event(
