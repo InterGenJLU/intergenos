@@ -8776,8 +8776,11 @@ class ConversationRouter(RouterInterface):
         if reading is not None and reading[0] == "remember_beside":
             # Not recorded here: the rest's own route recorded the turn as it
             # records the rest asked alone, so the turn is recorded once.
+            # The turn as typed goes with it: a model stage that answers the
+            # rest is handed the whole turn (_remember_beside_performed).
             result, streamed = self._remember_beside_performed(
-                turn.decide_only, turn.review_callback, lapses, reading)
+                turn.decide_only, turn.review_callback, lapses, reading,
+                whole=self._turn_typed_text or turn.user_input)
             self._won("memory", remember_beside=True)
             self._stage("memory", "matched", since, result, streamed=streamed)
             return result
@@ -9627,7 +9630,11 @@ class ConversationRouter(RouterInterface):
         recorded and the answer is the turn's."""
         _kind, since = claim.act
         with get_tracer().span("router.llm_freeform", kind="llm") as _llm_span:
-            result = self._try_llm_freeform(turn.user_input)
+            # The text a model stage is handed where the turn handed one on
+            # (_effective_input: a reply's tail, or the whole turn beside a
+            # request to remember), else the turn's own.
+            result = self._try_llm_freeform(
+                getattr(self, "_effective_input", None) or turn.user_input)
             _llm_span.set_attribute("prompt_tok_count", result.tokens_prompt)
             _llm_span.set_attribute("completion_tok_count", result.tokens_completion)
         self._stage("llm_freeform", "matched", since, result)
@@ -11449,7 +11456,7 @@ class ConversationRouter(RouterInterface):
     def _remember_beside_performed(
             self, decide_only: bool,
             review_callback: "Callable[..., str] | None", lapses: bool,
-            reading: tuple) -> "tuple[RouteResult, bool]":
+            reading: tuple, whole: str = "") -> "tuple[RouteResult, bool]":
         """A REQUEST TO REMEMBER BESIDE ANOTHER REQUEST, done: (result,
         streamed).
 
@@ -11463,7 +11470,14 @@ class ConversationRouter(RouterInterface):
         on beside it, and whether a fact was kept (RouteResult.memory_kept:
         the streamer screens its answer after this returns, when the turn's
         note of the keeping has been reset); ``streamed`` is then True. A
-        standing memory offer the request does not take ends with it."""
+        standing memory offer the request does not take ends with it.
+
+        A MODEL STAGE THAT ANSWERS THE REST IS HANDED THE WHOLE TURN,
+        ``whole``, as it was typed (_effective_input, the text a model stage
+        is handed): the clause can be a condition of the rest ("what should I
+        cook tonight? keep in mind I'm allergic to peanuts"), and handed the
+        rest alone the model was asked the question without it. The route is
+        still the rest's own, and a code answer to the rest is the code's."""
         _operation, clause, rest = reading
         if lapses:
             self._conv.pending_memory_offer = None
@@ -11476,10 +11490,17 @@ class ConversationRouter(RouterInterface):
                     "'Remember that [something] is [value]'")
         glass.emit("decision", "remember_beside", detail={
             "clause": clause, "rest": rest, "kept": len(facts)})
+        handed = getattr(self, "_effective_input", None)
+        if whole and handed is None:
+            self._effective_input = whole
         self._memory_kept = bool(facts)
         try:
             other = self._route_impl(rest, decide_only=decide_only,
                                      review_callback=review_callback)
+        except BaseException:
+            # A turn that ends here hands no text on to a later turn.
+            self._effective_input = handed
+            raise
         finally:
             self._memory_kept = False
         if decide_only and not other.handled:
@@ -17149,7 +17170,11 @@ class ConversationRouter(RouterInterface):
         synthesis answers from THE DATA IN HAND, which is the ground truth the
         model was asked to phrase. No second ladder, no second predicate.
         """
-        messages = self._build_system_map_messages(user_input, data)
+        # The question is the text a model stage is handed where the turn
+        # handed one on (_effective_input), else the turn's own; the data is
+        # the map's for the turn that was routed.
+        messages = self._build_system_map_messages(
+            getattr(self, "_effective_input", None) or user_input, data)
         with glass.calling("system_map_synthesis"), self._model_phase():
             response = self._llm.chat(
                 messages, max_tokens=self._SYSTEM_MAP_MAX_TOKENS)
@@ -19871,7 +19896,12 @@ class ConversationRouter(RouterInterface):
         screened — a package listing or a mount table legitimately repeats
         itself, and a corruption check written for prose would reject a correct
         answer.
+
+        The question the model is asked is the text a model stage is handed
+        where the turn handed one on (_effective_input: a reply's tail, or
+        the whole turn beside a request to remember), else ``user_input``.
         """
+        user_input = getattr(self, "_effective_input", None) or user_input
         self._last_synthesis_rejection = None
         content_answer = self._content_result_answer(tool_result)
         if content_answer is not None:
