@@ -452,8 +452,8 @@ TIMEZONES_COMMON = [
 PACKAGE_GROUP_CHOICES = [
     ("core",          "Essential system (kernel, shell, coreutils, systemd)", "on"),
     ("base",          "CLI utilities (htop, rsync, strace, screen)",          "on"),
-    ("desktop-gnome", "GNOME desktop environment on Wayland",                  "on"),
-    ("extra",         "Apps & virtualization (Firefox, LibreOffice, QEMU)",    "off"),
+    ("desktop-gnome", "GNOME desktop, Firefox, Thunderbird, video players",    "on"),
+    ("extra",         "More apps & virtualization (LibreOffice, GIMP, QEMU)",  "off"),
     ("ai",            "Local AI runtime (InterGen + llama.cpp serving)",       "off"),
 ]
 

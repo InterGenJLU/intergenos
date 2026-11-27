@@ -499,7 +499,8 @@ GROUPS = {
         "default": True,
     },
     "desktop-gnome": {
-        "description": "GNOME desktop environment on Wayland",
+        "description": ("GNOME desktop on Wayland, with the basic applications "
+                        "(Firefox, Thunderbird, Celluloid)"),
         "tiers": ["desktop"],
         # Decided 2026-05-26: GNOME is required for now. The
         # user-facing choice of other DEs (or none) is a planned future
@@ -515,11 +516,15 @@ GROUPS = {
     # the prior text advertised download-helpers that are mirror-only now
     # and labeled the AI runtime "text-only", both stale). Groups resolve
     # dynamically against the archives staged on the ISO, so the honest
-    # description is the tier's shipped membership, not its full tree.
+    # description is the tier's shipped membership, not its full tree. The
+    # desktop tier carries the basic set (packages/desktop/intergenos-basic-set),
+    # which pulls Firefox, Thunderbird, the video players and the command-line
+    # set from this tier into every installation, so this group names only
+    # what it adds beyond them.
     "extra": {
         "description": (
-            "Applications & virtualization (Firefox, Thunderbird, "
-            "LibreOffice, GIMP, media players, QEMU/libvirt, CLI tools)"
+            "More applications & virtualization (LibreOffice, GIMP, "
+            "Inkscape, Rhythmbox, QEMU/libvirt)"
         ),
         "tiers": ["extra"],
         "required": False,
