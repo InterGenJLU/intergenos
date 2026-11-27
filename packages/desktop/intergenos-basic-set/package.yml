@@ -1,6 +1,7 @@
 name: intergenos-basic-set
 version: "1.0.0"
 release: 1
+content_hash: 59f73f254f9168d4
 description: The basic applications every installed system carries — a web browser, email, video players and the command-line set
 license: GPL-3.0-or-later
 homepage: https://github.com/InterGenOS

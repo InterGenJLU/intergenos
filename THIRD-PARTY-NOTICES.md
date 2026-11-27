@@ -29,7 +29,7 @@ The aggregate ships on the installed system at
 ## Coverage summary
 
 
-**Total packages:** 1194
+**Total packages:** 1195
 
 **Distribution by tier:**
 
@@ -38,7 +38,7 @@ The aggregate ships on the installed system at
 | toolchain | 28 |
 | core | 315 |
 | base | 37 |
-| desktop | 484 |
+| desktop | 485 |
 | extra | 217 |
 | ai | 58 |
 | compute | 55 |
@@ -48,7 +48,7 @@ The aggregate ships on the installed system at
 | License | Count |
 |---|---:|
 | `MIT` | 277 |
-| `GPL-3.0-or-later` | 159 |
+| `GPL-3.0-or-later` | 160 |
 | `LGPL-2.1-or-later` | 155 |
 | `GPL-2.0-or-later` | 148 |
 | `BSD-3-Clause` | 98 |
@@ -3764,6 +3764,13 @@ Chronicle — the InterGenOS backup utility. A browse-by-time history of three l
 
 - License: `GPL-3.0-or-later`
 - Homepage: https://github.com/InterGenJLU/intergenos
+
+### intergenos-basic-set (1.0.0)
+
+The basic applications every installed system carries — a web browser, email, video players and the command-line set
+
+- License: `GPL-3.0-or-later`
+- Homepage: https://github.com/InterGenOS
 
 ### intergenos-extensions-appearance (1.0)
 
