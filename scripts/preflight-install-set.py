@@ -44,6 +44,7 @@ Exit codes:
 """
 
 import argparse
+import importlib
 import logging
 import os
 import re
@@ -59,6 +60,7 @@ try:
     from installer.backend import packages as P
     from pkm.archive_names import _RELEASE_TEXT, parse_archive_filename
     from pkm.repo import _parse_pkginfo
+    parse_template = importlib.import_module("igos-build.parser").parse_template
 except Exception as e:  # noqa: BLE001 — surface import failure as an env error
     sys.stderr.write(f"ERROR: cannot import installer.backend.packages: {e}\n")
     sys.exit(2)
@@ -236,6 +238,69 @@ def default_groups():
     """
     return [name for name, spec in P.GROUPS.items()
             if spec.get("required") or spec.get("default")]
+
+
+#: The display-controller PCI vendors the installer's hardware gate reads, and a
+#: machine with none of them (a virtual machine's display).
+VENDOR_CASES = {
+    "no listed display vendor": frozenset(),
+    "AMD": frozenset({"1002"}),
+    "Intel": frozenset({"8086"}),
+    "NVIDIA": frozenset({"10de"}),
+}
+
+
+def resolve_defaults(archive_dir, packages_dir):
+    """{vendor case: the names a default installation installs} from the
+    archives in archive_dir, by the installer's own resolver."""
+    return {
+        case: {name for (name, _version, _path) in P.get_group_packages(
+            default_groups(), Path(archive_dir), Path(packages_dir),
+            detected_vendors=set(vendors))}
+        for case, vendors in VENDOR_CASES.items()
+    }
+
+
+def medium_recipes(packages_dir):
+    """{name: version} of every recipe the medium carries, by its ship name.
+
+    The image build's partition (scripts/derive-iso-exclusions.py): a recipe
+    whose resolved iso_include is true ships, under its ships_as name when it
+    declares one; a same-named twin of a ships_as name is decided by its
+    declarer.
+    """
+    templates, declarers = [], {}
+    for tier_dir in sorted(p for p in Path(packages_dir).iterdir() if p.is_dir()):
+        for pkg_dir in sorted(tier_dir.iterdir()):
+            yml = pkg_dir / "package.yml"
+            if not yml.is_file():
+                continue
+            pkg = parse_template(yml)
+            templates.append(pkg)
+            if pkg.ships_as:
+                declarers[pkg.ships_as] = pkg
+    medium = {}
+    for pkg in templates:
+        declarer = declarers.get(pkg.name)
+        if declarer is not None and declarer is not pkg:
+            continue
+        if pkg.iso_include:
+            medium[pkg.ships_as or pkg.name] = pkg.version
+    return medium
+
+
+def default_install_sets(packages_dir, scratch_dir):
+    """resolve_defaults() over the medium a packages tree would build.
+
+    One empty archive per recipe of medium_recipes() is staged in scratch_dir,
+    which must not exist yet, so the resolver reads the names the medium
+    would carry without an image being built.
+    """
+    archives = Path(scratch_dir)
+    archives.mkdir(parents=True, exist_ok=False)
+    for name, version in sorted(medium_recipes(packages_dir).items()):
+        (archives / f"{name}-{version}{P.SUFFIX}").touch(exist_ok=False)
+    return resolve_defaults(archives, packages_dir)
 
 
 def main():

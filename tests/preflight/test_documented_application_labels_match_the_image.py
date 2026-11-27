@@ -10,17 +10,24 @@ installed on demand" were present with install timestamps from the initial
 deployment, and one of them was also listed as a default application earlier in
 the same document — so the document contradicted both the machine and itself.
 
-WHERE THE TRUTH LIVES. Not in this document and not in this test: in the
-``iso_include`` field of each package's own recipe, which the build reads when
-it decides what enters the squashfs. The field is resolved through the in-tree
-recipe parser rather than re-read here, so the "tier extra and compute default
-to excluded, every other tier defaults to included" rule has exactly one
-implementation and this gate cannot drift from the build.
+WHERE THE TRUTH LIVES. Not in this document and not in this test. Whether an
+application is on the image is the ``iso_include`` field of its own recipe,
+which the build reads when it decides what enters the squashfs, resolved through
+the in-tree recipe parser so the "tier extra and compute default to excluded,
+every other tier defaults to included" rule has exactly one implementation.
+Whether it is installed by default is what the installer's own resolver installs
+at the default groups from the archives that image carries
+(scripts/preflight-install-set.py, default_install_sets), on every display-vendor
+case its hardware gate reads. Measured at R001.4 on 2026-11-27, the guide called
+five applications "installed by default" that ship on the image but that no
+default installation carries, and this gate passed them because it read the
+first field alone.
 
 HOW THE GUIDE DECLARES A LABEL. A list item names its package in backticks, and
-the sentence introducing the list carries one of two markers:
+the sentence introducing the list carries one of three markers:
 
     These ship on the ISO and are installed by default:
+    These ship on the ISO and install with the Extras group:
     The following are optional, installed on demand:
 
 Every backticked package under such a sentence is judged against its recipe. A
@@ -36,6 +43,7 @@ Nothing here writes to the tree, reads the network, or needs privilege.
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import re
 import sys
 from pathlib import Path
@@ -45,25 +53,44 @@ import pytest
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _GUIDE = _REPO_ROOT / "docs" / "users" / "desktop-experience.md"
 
-_SHIPS_MARKER = "ship on the ISO and are installed by default"
+_DEFAULT_MARKER = "ship on the ISO and are installed by default"
+_EXTRAS_MARKER = "ship on the ISO and install with the Extras group"
 _OPTIONAL_MARKER = "optional, installed on demand"
+_MARKERS = {_DEFAULT_MARKER: "default", _EXTRAS_MARKER: "extras",
+            _OPTIONAL_MARKER: "optional"}
+_WORDS = {"default": "installed by default",
+          "extras": "on the image, installed with the Extras group",
+          "optional": "optional, installed on demand",
+          "elsewhere": "on the image, installed by no default and not by the Extras group"}
 
 _ITEM = re.compile(r"^\s*-\s+\*\*[^*]+\*\*\s+\(`([a-z0-9][a-z0-9._+-]*)`\)")
 
 sys.path.insert(0, str(_REPO_ROOT))
 _parse_template = importlib.import_module("igos-build.parser").parse_template
+_spec = importlib.util.spec_from_file_location(
+    "_the_install_set_audit_for_the_guide",
+    _REPO_ROOT / "scripts" / "preflight-install-set.py")
+_audit = importlib.util.module_from_spec(_spec)
+sys.modules[_spec.name] = _audit
+_spec.loader.exec_module(_audit)
 
 
-def _declared_labels() -> dict[str, bool]:
-    """{package: expected iso_include} as the guide declares it."""
-    labels: dict[str, bool] = {}
-    expecting: bool | None = None
+@pytest.fixture(scope="module")
+def default_set(tmp_path_factory):
+    """The names a default installation carries on every display-vendor case."""
+    sets = _audit.default_install_sets(
+        _REPO_ROOT / "packages", tmp_path_factory.mktemp("guide") / "archives")
+    return set.intersection(*sets.values())
+
+
+def _declared_labels() -> dict[str, str]:
+    """{package: 'default' | 'extras' | 'optional'} as the guide declares it."""
+    labels: dict[str, str] = {}
+    expecting: str | None = None
     for line in _GUIDE.read_text(encoding="utf-8").splitlines():
-        if _SHIPS_MARKER in line:
-            expecting = True
-            continue
-        if _OPTIONAL_MARKER in line:
-            expecting = False
+        marker = next((m for m in _MARKERS if m in line), None)
+        if marker is not None:
+            expecting = _MARKERS[marker]
             continue
         match = _ITEM.match(line)
         if match and expecting is not None:
@@ -82,11 +109,25 @@ def _recipe_for(package: str) -> Path | None:
     return None
 
 
-def _ships_in_the_image(package: str) -> bool:
+def _what_it_is(package: str, default_set: set[str]) -> str:
     recipe = _recipe_for(package)
     assert recipe is not None, (
         f"the guide names a package `{package}` that has no recipe in this tree")
-    return bool(_parse_template(recipe).iso_include)
+    if not _parse_template(recipe).iso_include:
+        return "optional"
+    if package in default_set:
+        return "default"
+    return "extras" if recipe.parent.parent.name == "extra" else "elsewhere"
+
+
+def _mislabels(labels: dict[str, str], default_set: set[str]) -> list[str]:
+    wrong = []
+    for package, expected in sorted(labels.items()):
+        actual = _what_it_is(package, default_set)
+        if actual != expected:
+            wrong.append(f"  `{package}` is documented as {_WORDS[expected]}, "
+                         f"but it is {_WORDS[actual]}")
+    return wrong
 
 
 def test_the_guide_declares_labels_for_something():
@@ -95,32 +136,28 @@ def test_the_guide_declares_labels_for_something():
     assert labels, (
         f"no labelled application was found in {_GUIDE.name}; the comparison "
         "below would have judged nothing")
-    assert True in labels.values() and False in labels.values(), (
-        "the guide declares only one kind of label, so the comparison cannot "
-        f"show it distinguishes them: {labels}")
+    assert set(labels.values()) == {"default", "extras", "optional"}, (
+        "the guide does not declare all three kinds of label, so the comparison "
+        f"cannot show it distinguishes them: {labels}")
 
 
-def test_every_labelled_application_matches_its_recipe():
-    wrong = []
-    for package, expected in sorted(_declared_labels().items()):
-        actual = _ships_in_the_image(package)
-        if actual != expected:
-            wrong.append(
-                f"  `{package}` is documented as "
-                f"{'shipping by default' if expected else 'optional, installed on demand'}"
-                f", but its recipe resolves iso_include={actual}")
+def test_every_labelled_application_matches_its_recipe(default_set):
+    wrong = _mislabels(_declared_labels(), default_set)
     assert not wrong, (
-        "\nThe desktop guide labels an application differently from the field "
-        "the build reads when it decides what enters the image:\n"
+        "\nThe desktop guide labels an application differently from what the "
+        "image carries and what a default installation installs:\n"
         + "\n".join(wrong)
         + "\n\nCorrect the label, or change the recipe — but the two have to "
           "say the same thing, because a reader treats the guide as the answer.")
 
 
-def test_the_comparison_rejects_a_planted_mislabel(tmp_path, monkeypatch):
-    """Negative control."""
-    planted = {"audacity": False}   # audacity ships; claiming otherwise must fail
-    monkeypatch.setattr(sys.modules[__name__], "_declared_labels",
-                        lambda: planted)
-    with pytest.raises(AssertionError):
-        test_every_labelled_application_matches_its_recipe()
+@pytest.mark.parametrize("package,label", [
+    ("audacity", "optional"),   # on the image: calling it optional must fail
+    ("audacity", "default"),    # on the image, installed by no default
+    ("celluloid", "extras"),    # every default installation carries it
+    ("hyperfine", "default"),   # not on the image at all
+])
+def test_the_comparison_rejects_a_planted_mislabel(package, label, default_set):
+    """Negative control, one planted mislabel of each kind."""
+    assert _mislabels({package: label}, default_set), (
+        f"a planted label of `{package}` as {_WORDS[label]} was not refused")
