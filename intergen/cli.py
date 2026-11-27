@@ -1083,7 +1083,17 @@ def offline_status() -> dict:
         env_override = os.environ.get("INTERGEN_MODEL_PATH")
         path = None
         name = None
-        if env_override:
+        override_refused = False
+        if env_override and not mm.is_pinned(_Path(env_override).name):
+            # A start refuses an override whose file the signed models list
+            # does not pin, before reading it, and serves the model the other
+            # routes resolve; the report follows the start, and says so.
+            override_refused = True
+            status["model_override_refused"] = {
+                "path": env_override,
+                "reason": "the signed models list has no pin for this file",
+            }
+        if env_override and not override_refused:
             path = _Path(env_override)
             name = path.stem
             selected_by = "the INTERGEN_MODEL_PATH override"
@@ -1368,6 +1378,12 @@ def print_status(status: dict) -> None:
         print()
         print("  The InterGen daemon is not running, so this is what can be")
         print("  established without starting one:")
+        refused = status.get("model_override_refused") or {}
+        if refused:
+            print(f"  Override:   INTERGEN_MODEL_PATH names {refused.get('path', '?')},")
+            print("      which the signed models list does not pin, so a start "
+                  "refuses it")
+            print("      and serves the model below instead.")
         mf = status.get("model_file") or {}
         if mf:
             if mf.get("present"):

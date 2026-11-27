@@ -1129,6 +1129,14 @@ class ModelManager(ModelManagerInterface):
         )
         return False
 
+    def is_pinned(self, filename: str) -> bool:
+        """Whether the signed models list this manager read pins ``filename``.
+
+        The half of verify_arbitrary_path that needs no hashing: a file with
+        no pin is refused by a start before its bytes are read, so a report
+        of what a start will serve can ask this and say so."""
+        return bool(self._pins.get(filename))
+
     def verify_arbitrary_path(self, path: Path) -> bool:
         """Verify an arbitrary on-disk model file against the package-
         shipped pin manifest. Used by intergen.dbus_daemon to gate the
@@ -1154,7 +1162,7 @@ class ModelManager(ModelManagerInterface):
             log.error(
                 "verify_arbitrary_path: %s has no pin entry in %s — "
                 "env-var override refused per T0-4-D (closes I-016)",
-                path.name, PINS_MANIFEST_PATH,
+                path.name, self._pins_path,
             )
             return False
         synthetic = ModelInfo(

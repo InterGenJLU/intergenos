@@ -229,3 +229,26 @@ def test_intergen_model_path_env_pin_verify(tmp_path):
     forged = tmp_path / model_file.name
     forged.write_bytes(b"forged-content-different-sha")
     assert mgr.verify_arbitrary_path(forged) is False
+
+
+def test_is_pinned_answers_from_the_list_it_read(tmp_path):
+    """The cheap half of the override gate, without hashing: a report that
+    says what a start will serve asks the same list the start asks."""
+    pins_path = _write_pins_manifest([
+        {"filename": "pinned-model.gguf", "sha256": "a" * 64},
+    ])
+    mgr = ModelManager(pins_path=pins_path, model_dir=tmp_path)
+    assert mgr.is_pinned("pinned-model.gguf") is True
+    assert mgr.is_pinned("Qwen3.5-2B-Q4_K_M.gguf") is False
+
+
+def test_the_override_refusal_names_the_list_it_read(tmp_path, caplog):
+    pins_path = _write_pins_manifest([
+        {"filename": "pinned-model.gguf", "sha256": "a" * 64},
+    ])
+    mgr = ModelManager(pins_path=pins_path, model_dir=tmp_path)
+    unpinned = tmp_path / "Qwen3.5-2B-Q4_K_M.gguf"
+    unpinned.write_bytes(b"not-in-the-list")
+    with caplog.at_level("ERROR", logger="intergen.model_manager"):
+        assert mgr.verify_arbitrary_path(unpinned) is False
+    assert f"has no pin entry in {pins_path}" in caplog.text

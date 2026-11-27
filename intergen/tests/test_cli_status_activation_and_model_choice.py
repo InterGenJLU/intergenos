@@ -159,6 +159,8 @@ class OfflineModelSelectionTests(unittest.TestCase):
         with self._detected(), \
              mock.patch.dict(os.environ,
                              {"INTERGEN_MODEL_PATH": str(self.served)}), \
+             mock.patch.object(ModelManager, "is_pinned", return_value=True,
+                               create=True), \
              mock.patch.object(ModelManager, "resolve_for_detected",
                                return_value=floor), \
              mock.patch.object(ModelManager, "get_model_for_tier",
@@ -169,6 +171,36 @@ class OfflineModelSelectionTests(unittest.TestCase):
         self.assertTrue(mf["present"])
         self.assertIn("INTERGEN_MODEL_PATH", mf["selected_by"])
         self.assertFalse(mf["integrity_checked"])
+        self.assertNotIn("model_override_refused", status)
+
+    def test_an_override_the_signed_list_does_not_pin_is_reported_refused(self):
+        """A start refuses an override whose file has no pin in the signed
+        models list and serves the hardware's model instead. The report says
+        so and names that model, not the refused file."""
+        served = _model("Big Serving Model", self.served)
+        refused = self.store / "Qwen3.5-2B-Q4_K_M.gguf"
+        refused.write_bytes(b"z" * 64)
+        with self._detected(), \
+             mock.patch.dict(os.environ,
+                             {"INTERGEN_MODEL_PATH": str(refused)}), \
+             mock.patch.object(ModelManager, "is_pinned", return_value=False,
+                               create=True), \
+             mock.patch.object(ModelManager, "resolve_for_detected",
+                               return_value=served):
+            status = cli.offline_status()
+        mf = status["model_file"]
+        self.assertEqual(mf["name"], "Big Serving Model",
+                         "status named a file a start refuses")
+        self.assertEqual(mf["path"], str(self.served))
+        self.assertIn("hardware", mf["selected_by"])
+        self.assertEqual(status["model_override_refused"]["path"], str(refused))
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            cli.print_status(status)
+        out = buf.getvalue()
+        self.assertIn(str(refused), out)
+        self.assertIn("a start refuses it", out)
+        self.assertIn("Big Serving Model", out)
 
     def test_an_unresolvable_machine_falls_back_and_says_it_did(self):
         floor = _model("Small Floor Model", self.floor)
