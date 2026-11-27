@@ -21,13 +21,23 @@ answered as the walk answers it without the dispatch. ONE ROW CARRIES NO
 MARK HERE: the disk-space class (3). A class is switched on by taking its
 mark off in the change that gives it its own route.
 
-THE LEAST MARGIN. LEAST_MARGIN is the one constant of the dispatch: a class
-named at a smaller margin is not dispatched, and its turn is the walk's as it
-stands. It is 2 for every class, from the measure the classifier is stated
-from: every wrong naming of that measure stands at margin 1. It is no
-constant of the classifier, whose own MARGIN stays unset. The table's check
-holds it to the count it was decided at: a table loaded with another count
-fails.
+THE LEAST MARGIN. A class named at a margin smaller than its row's least
+margin is not dispatched, and its turn is the walk's as it stands.
+LEAST_MARGIN is the table's constant, 2 for every row that states no other,
+from the measure the classifier is stated from: every wrong naming of that
+measure stands at margin 1. ONE ROW STATES ITS OWN: the disk-space class is
+dispatched at margin 1, and there in one place only. A class named under
+the table's constant is named by few features: in the measure 13 of the
+class's 440 namings at margin 1 are wrong namings, and outside the measure
+more are. So under the constant the row takes no entry that answers by
+code. The one entry passed over for it is the model's own-words stage,
+which holds no reading of the disk and answered 147 questions of the class
+in the measure; the class stands in for that stage at the walk's floor.
+Two turns stay the walk's there: a turn the route grounds in the
+capability facts, and a turn classified safety. Neither margin
+is a constant of the classifier, whose own MARGIN stays unset. The table's
+check holds the constant and each row's own margin to the count it was
+decided at: a table loaded with another count fails.
 
 THE ORDER. A row's precedence states the order its allowed entries answer
 in, a row an entry with its reason. Each is the ladder's present order, and
@@ -78,6 +88,9 @@ LEAST_MARGIN = 2
 # The count the least margin was decided at, from the measure: the table's
 # check holds LEAST_MARGIN to it.
 DECIDED_LEAST_MARGIN = 2
+# The rows that state a least margin of their own, each with the count it
+# was decided at: the table's check holds the row to it.
+DECIDED_ROW_LEAST_MARGINS = {3: 1}
 NOT_DISPATCHING = "NOT DISPATCHING"
 PRESENT_ORDER = "the ladder's present order"
 CONTRACT = (Path(__file__).resolve().parent
@@ -110,6 +123,7 @@ class Row(NamedTuple):
     route: str | None = None            # the class's own route, or None
     mark: str | None = NOT_DISPATCHING  # None: the class is dispatched
     never_given: frozenset[str] = frozenset()  # no answer to its question
+    least_margin: int = LEAST_MARGIN    # the least margin it is dispatched at
 
 
 def _pair(allowed: str, forbidden: str) -> Pair:
@@ -174,7 +188,7 @@ TABLE = (
         precedence=_in_order("direct_answer", "decomposed", "keyword",
                              "semantic", "llm_tools"),
         route="disk_usage_probe", mark=None,
-        never_given=frozenset({"disk_free"})),
+        never_given=frozenset({"disk_free"}), least_margin=1),
     Row(4,
         sources=_pair("keyword semantic system_map llm_tools decomposed "
                       "direct_answer",
@@ -338,6 +352,16 @@ def faults(stages, routes=(), table=None,  # noqa: ANN001
     elif LEAST_MARGIN != DECIDED_LEAST_MARGIN:
         found.append((None, f"the least margin is {LEAST_MARGIN}, not the "
                             f"{DECIDED_LEAST_MARGIN} it was decided at"))
+    for row in table:
+        decided = DECIDED_ROW_LEAST_MARGINS.get(row.number,
+                                                DECIDED_LEAST_MARGIN)
+        if type(row.least_margin) is not int or row.least_margin < 1:
+            found.append((row.number,
+                          "its least margin is no count of 1 or more"))
+        elif row.least_margin != decided:
+            found.append((row.number,
+                          f"its least margin is {row.least_margin}, not "
+                          f"the {decided} it was decided at"))
     try:
         of_the_contract = _contract_rows(CONTRACT if contract is None
                                          else contract)

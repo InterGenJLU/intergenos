@@ -5502,6 +5502,11 @@ LADDER_READINGS: "tuple[str, ...]" = tuple(
 # method _dispatch_act_<kind>.
 DISPATCH_ACTS = ("class_floor",)
 
+# The stage of the model's own words: the one entry passed over for a class
+# that is named under the table's least margin (ConversationRouter.
+# _passes_over), which stands in for it at the walk's floor.
+THE_MODELS_OWN_WORDS = "llm_freeform"
+
 # What a person is asked where a dispatched class has no answer its row
 # allows and its own route, where it has one, gives none: one question from
 # code, and no tool.
@@ -6979,7 +6984,13 @@ class ConversationRouter(RouterInterface):
         The class is asked ONCE a turn, before the first act of any other
         entry (_class_of_the_turn). Where no class is dispatched on the turn
         every entry acts as it does today. Where one is, an entry acts only
-        if its stage is one of the row's allowed stages."""
+        if its stage is one of the row's allowed stages.
+
+        A CLASS NAMED UNDER THE TABLE'S LEAST MARGIN, by a row that states a
+        smaller one of its own, takes no entry that answers by code: the
+        one entry passed over for it is the model's own-words stage, and the
+        class stands in for that stage at the walk's floor. Every other
+        entry acts as it does today."""
         if any(claim.stage == ahead.entry
                and ahead.answerer in (None, claim.answerer)
                for ahead in route_classifier.AHEAD_OF_THE_COUNT):
@@ -6990,6 +7001,9 @@ class ConversationRouter(RouterInterface):
                 turn, dispatch)
         row = dispatch.row
         if row is None or claim.stage in row.stages.allowed:
+            return False
+        if (dispatch.margin < route_dispatch.LEAST_MARGIN
+                and claim.stage != THE_MODELS_OWN_WORDS):
             return False
         reason = (f"class {row.number} is dispatched at margin "
                   f"{dispatch.margin} and its row does not allow this entry")
@@ -7015,7 +7029,11 @@ class ConversationRouter(RouterInterface):
         function, which reads the turn and writes nothing: a turn
         the decline claims is class 9 ahead of the count, at margin 0, and no
         class of its text is dispatched. A class is dispatched where its row
-        carries no mark and its margin is at least the table's least margin.
+        carries no mark and its margin is at least its row's least margin.
+        UNDER THE TABLE'S LEAST MARGIN a class is named by few features, and
+        two turns are not its to take (_not_a_weakly_named_classes_turn): a
+        turn the route grounds in the capability facts, and a turn
+        classified safety. On either no class is dispatched.
         THE CLOSED SIDE: a classifier or a claim function that raises, and a
         class the table does not hold, read as NO CLASS, with the failure in
         the log and on the decision path; the walk goes on as it stands."""
@@ -7035,9 +7053,35 @@ class ConversationRouter(RouterInterface):
             glass.path_entry("screens", screen="dispatch", verdict="failed",
                              fault=fault)
             return None, 0
-        if row.mark is not None or said.margin < route_dispatch.LEAST_MARGIN:
+        if row.mark is not None or said.margin < row.least_margin:
             return None, 0
+        if said.margin < route_dispatch.LEAST_MARGIN:
+            try:
+                kept = self._not_a_weakly_named_classes_turn(turn)
+            except Exception as error:  # noqa: BLE001 - the closed side
+                fault = f"{type(error).__name__}: {error}"
+                logger.error("the dispatch could not read a turn named "
+                             "under the least margin and no class is "
+                             "dispatched on it: %s", fault)
+                glass.path_entry("screens", screen="dispatch",
+                                 verdict="failed", fault=fault)
+                return None, 0
+            if kept:
+                return None, 0
         return row, said.margin
+
+    def _not_a_weakly_named_classes_turn(self, turn: "_LadderTurn") -> bool:
+        """Whether a turn stays the walk's though a class is named for it
+        under the table's least margin. Two turns do: one the route grounds
+        in the capability facts (the predicate of the freeform route's own
+        guards, asked before any draft: the model's stage answers such a
+        turn within those facts, and where its draft claims an authority the
+        code states them), and one classified safety (the model's stage may
+        refuse it, and its refusal is left alone). It reads the turn and
+        writes nothing."""
+        if "SYSTEM_CAPABILITY_GUARD" in self._freeform_guards(turn.user_input):
+            return True
+        return getattr(self, "_current_query_type", "") == "safety"
 
     def _class_floor_claim(self, dispatch: "_DispatchTurn") -> "Claim":
         """WHAT STANDS IN AT THE WALK'S FLOOR for a dispatched class whose

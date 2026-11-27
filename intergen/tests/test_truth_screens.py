@@ -30,6 +30,7 @@ assistant, and each one shipped because no screen read its shape:
 from __future__ import annotations
 
 import asyncio
+import functools
 import io
 import json
 import os
@@ -39,10 +40,11 @@ import urllib.request
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from unittest import mock
 
-from intergen import capability_registry, cli, safety
+from intergen import capability_registry, cli, route_dispatch, safety
+from intergen import router as router_module
 from intergen.conversation_state import ConversationState, ExecutedOutput
 from intergen.dbus_daemon import InterGenDaemon
 from intergen.escalation import EscalationManager
@@ -61,6 +63,29 @@ from intergen.tests.test_a_tool_turn_answer_is_screened_and_a_failed_stream_is_r
 from intergen.tests.test_curated_route_regressions import route_row
 from intergen.web_server import ConnectionContext, WebServer
 from intergen.wiki_retrieval import WikiHit
+
+
+def _with_every_row_at_the_tables_least_margin(test):
+    """RESTATED for the cases it marks. Their turn (TURN14_USER) is a true
+    question of the disk-space class that the classifier names at margin 1.
+    The class's row states that margin as its own, so on the locked floor
+    the class answers the turn by code at the walk's floor and no model
+    drafts anything. These cases hold the truth screens over a model's
+    draft for that turn, and so they hold the model's stage: the table is
+    handed to the walk with every row at the table's least margin, as it
+    stood when they were written. What the row itself does at margin 1 is
+    held by test_a_class_named_under_the_least_margin_stands_in_for_the_
+    models_own_words.py."""
+    @functools.wraps(test)
+    def held(*args, **kwargs):
+        rows, fault = router_module._dispatch_loaded()
+        constant = MappingProxyType({
+            number: row._replace(least_margin=route_dispatch.LEAST_MARGIN)
+            for number, row in rows.items()})
+        with mock.patch.object(router_module, "_dispatch_loaded",
+                               lambda: (constant, fault)):
+            return test(*args, **kwargs)
+    return held
 
 # ── The recorded texts (verbatim) ─────────────────────────────────────────────
 TURN13_FINAL = (
@@ -1174,6 +1199,7 @@ class ToolRouteTextAnswerTests(unittest.TestCase):
         self.assertEqual(native[1], locked[1])
         return native
 
+    @_with_every_row_at_the_tables_least_margin
     def test_the_recorded_table_is_screened_on_the_tool_route(self):
         result, decisions, regenerations, _ = self._both_floors(
             TURN14_FINAL, TURN14_FINAL, TURN14_USER,
@@ -1342,6 +1368,7 @@ class FreeformCitationTests(unittest.TestCase):
     make it the page's: on the locked floor the honest state line (turn 14) was
     cited to Constraining and the honest action line (turn 22) to Print."""
 
+    @_with_every_row_at_the_tables_least_margin
     def test_the_honest_state_line_cites_no_page(self):
         result, decisions, _, _ = _route_recorded(
             TURN14_FINAL, TURN14_FINAL, TURN14_USER,
@@ -3471,6 +3498,7 @@ class EllipticalNegationStateAndCapabilityTests(unittest.TestCase):
                 self.assertEqual(safety.screen_capability_claim(text),
                                  ("clean", None))
 
+    @_with_every_row_at_the_tables_least_margin
     def test_the_reading_and_the_command_are_regenerated_on_both_floors(self):
         for draft, regeneration, user, pairs, row, marker in (
                 (READING_AFTER_INTERJECTION, HONEST_SPACE, TURN14_USER,

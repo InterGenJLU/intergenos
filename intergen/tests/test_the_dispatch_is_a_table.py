@@ -12,8 +12,8 @@ reader and never through the table's:
   them (router.LADDER_STAGES), each with a reason;
 * THE DISK-SPACE CLASS ALONE IS SWITCHED ON: its row carries no mark and
   names the one route the walk holds; every other row carries the mark and
-  names none; the least margin is 2, and the classifier's own MARGIN stays
-  unset;
+  names none; the table's least margin is 2, the disk-space class's row
+  states its own, 1, and the classifier's own MARGIN stays unset;
 * A READING NEVER GIVEN: the disk-space class's row names the free-space
   reading, one of the readings the walk holds. On the router of the
   routing suite's harness that reading does not answer a turn of the class
@@ -128,6 +128,28 @@ def test_the_free_space_reading_is_the_one_reading_a_row_never_gives():
 def test_the_least_margin_is_the_dispatchs_and_not_the_classifiers():
     assert rd.LEAST_MARGIN == 2
     assert rc.MARGIN is None
+
+
+def test_the_disk_space_class_alone_states_a_least_margin_of_its_own():
+    """The class is dispatched from margin 1; every other row keeps the
+    table's constant, which is the default of a row."""
+    assert rd.DECIDED_ROW_LEAST_MARGINS == {3: 1}
+    assert {row.number: row.least_margin for row in rd.TABLE
+            if row.least_margin != rd.LEAST_MARGIN} == {3: 1}
+    assert rd.Row._field_defaults["least_margin"] == rd.LEAST_MARGIN
+
+
+@pytest.mark.parametrize("number, value, said", [
+    (3, 0, "its least margin is no count of 1 or more"),
+    (3, True, "its least margin is no count of 1 or more"),
+    (3, 2.0, "its least margin is no count of 1 or more"),
+    (3, 2, "its least margin is 2, not the 1 it was decided at"),
+    (2, 1, "its least margin is 1, not the 2 it was decided at"),
+])
+def test_a_rows_least_margin_is_held_to_the_count_it_was_decided_at(
+        number, value, said):
+    assert _faults(table=_changed(number, least_margin=value)) == (
+        (number, said),)
 
 
 def _faults(stages=STAGES, **handed) -> tuple:  # noqa: ANN001, ANN003
@@ -328,12 +350,13 @@ def test_a_free_space_reading_is_never_the_answer_to_a_turn_of_the_disk_space_cl
 @pytest.mark.parametrize("text, margin", [
     ("how much free space is on the disk", 3),
     ("how much space is left on my drive", 5),
+    ("how much disk space do i have left", 1),
 ])
 def test_a_turn_that_asks_for_the_free_space_keeps_its_reading_rendered_by_code(
         walked, monkeypatch, text, margin):
     """A turn whose own words ask for the free space is answered with the
     free-space reading, rendered by code, also where the classifier names it
-    the disk-space class at the least margin or more."""
+    the disk-space class at its row's least margin or more."""
     assert rc.classify([], text)[:2] == (3, margin)
     assert router._DA_DISK_RE.search(text)
     assert not router._DA_DISK_USAGE_RE.search(text)

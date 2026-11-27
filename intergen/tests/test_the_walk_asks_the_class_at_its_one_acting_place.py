@@ -15,7 +15,7 @@ the router of the routing suite's harness:
 * WITH A CLASS SWITCHED ON (a table handed in here, never the package's): the
   class is asked once a turn; an entry its row does not allow is passed over
   with the reason on the path; an entry ahead of the count is never passed
-  over and asks no class; a class below the least margin, a marked class and
+  over and asks no class; a class below its row's margin, a marked class and
   a turn the destructive decline claims dispatch nothing;
 * THE CLOSED SIDE, one case a failure: a classifier or a claim function that
   raises, a class the table does not hold, an answer that is no
@@ -55,7 +55,8 @@ from intergen.tests.test_the_classifier_counts_a_pair_and_decides_a_claimed_turn
 
 DISK = "what is taking up the most space on my disk"        # class 3, margin 7
 LEAST = "what takes the space"                               # class 3, margin 2
-BELOW = "how much disk space do i have left"                 # class 3, margin 1
+AT_ONE = "how much disk space do i have left"               # class 3, margin 1
+BELOW = "running processes"                                 # class 2, margin 1
 MARKED = "remove htop and roll back the last update"         # class 7, margin 3
 DECLINED = "format my disk and show what takes the most disk space"
 PLAIN = "what time is it"                                    # no class
@@ -325,7 +326,8 @@ def test_an_entry_the_path_does_not_record_is_passed_over_with_a_screen_entry(
 @pytest.mark.parametrize("text, on, dispatched", [
     (DISK, (3,), (3, 7)),
     (LEAST, (3,), (3, 2)),
-    (BELOW, (3,), (None, 0)),
+    (AT_ONE, (3,), (3, 1)),
+    (BELOW, (2,), (None, 0)),
     (MARKED, (3,), (None, 0)),
     (MARKED, (3, 7), (7, 3)),
     (DECLINED, (3, 9), (None, 0)),
