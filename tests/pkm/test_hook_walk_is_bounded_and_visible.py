@@ -656,8 +656,13 @@ class CtrlCDuringAWalkSaysWhatItLeft(_NamespaceCase):
                                           "demo"), lines[0])
         self.assertEqual(f["installed"].get("version"), "1.0",
                          "the install's committed row is gone")
-        self.assertFalse(f["installed"].get("degraded"),
-                         "the interrupt changed the install's recorded state")
+        # The row the install committed carries the unfinished mark from that
+        # commit, and the interrupt leaves it standing: an install stopped
+        # before its last step has ended never reads as a finished one.
+        self.assertTrue(
+            (f["installed"].get("degraded") or "").startswith(
+                "unfinished: the post-install work of 1.0-1 began at "),
+            f"the interrupted install reads {f['installed'].get('degraded')!r}")
         self.assertEqual(f["rows"], [])
         return lines[0], f
 
