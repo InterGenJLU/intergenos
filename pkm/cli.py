@@ -26,7 +26,7 @@ from . import rootpaths
 from . import txn
 from .archive_names import candidate_filenames
 from .configprotect import summary_lines as configprotect_summary_lines
-from .database import PackageDB, _sha256
+from .database import PackageDB, _sha256, is_unfinished_install
 from .installer import (
     PackageInstaller, is_download_helper, payload_installed, APT_DOWNLOAD_HELPERS,
     acceptance_record_exists, deliberate_install_command, archive_preflight,
@@ -2955,6 +2955,15 @@ def _unfinished_install(db, name, ok):
     return (row or {}).get("degraded") or None
 
 
+def _degraded_cause(reason):
+    """What a degraded row says happened at its install: the install was
+    stopped before its last post-install step had ended (the unfinished mark
+    it carries from its commit), or critical hooks failed."""
+    if is_unfinished_install(reason):
+        return f"its install did not finish ({reason})"
+    return f"critical hook(s) failed at install: {reason}"
+
+
 def _unfinished_advice(name, reason):
     """The one command that finishes an install that landed degraded."""
     if "refused to sign" in reason:
@@ -4923,8 +4932,8 @@ def cmd_verify(db, args):
         for p in db.list_installed():
             if p.get("degraded") and p["name"] not in file_problem_names:
                 problem_count += 1
-                print(f"  ✗ {p['name']} {p['version']} — DEGRADED: critical "
-                      f"hook(s) failed at install: {p['degraded']}. "
+                print(f"  ✗ {p['name']} {p['version']} — DEGRADED: "
+                      f"{_degraded_cause(p['degraded'])}. "
                       f"{_unfinished_advice(p['name'], p['degraded'])}")
         print()
         ea_note = _expected_absent_note(expected_absent_classes)
@@ -4973,8 +4982,8 @@ def cmd_verify(db, args):
             and not result.get("unverifiable")
             and not result.get("undeterminable")):
         if _degraded:
-            emit_done(f"✗ {args.package}: DEGRADED — files ok, but critical "
-                      f"hook(s) failed at install: {_degraded}. "
+            emit_done(f"✗ {args.package}: DEGRADED — files ok, but "
+                      f"{_degraded_cause(_degraded)}. "
                       f"{_unfinished_advice(args.package, _degraded)}")
             sys.exit(1)
         # The same honesty as `pkm info`: a download-helper package whose
@@ -5002,8 +5011,8 @@ def cmd_verify(db, args):
                   f"{ea_note}{gen_note}{gen_absent_note})")
         return
     if _degraded:
-        emit_done(f"✗ {args.package}: DEGRADED — critical hook(s) failed at "
-                  f"install: {_degraded}")
+        emit_done(f"✗ {args.package}: DEGRADED — "
+                  f"{_degraded_cause(_degraded)}")
     # Without --detail this stays the summary it has always been: the first
     # twenty of each kind, with the remainder counted. Under --detail nothing
     # is capped, and `modified` gains the "… and N more" line that `missing`

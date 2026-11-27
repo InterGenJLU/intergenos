@@ -45,6 +45,27 @@ def _emit_db_event(operation, **fields):
         except Exception:
             pass
 
+
+# An install whose row has committed and whose post-install work has not yet
+# ended carries this mark in the row's `degraded` column, from the transaction
+# that writes the row until the last post-install step has ended
+# (PackageInstaller.install). A stop anywhere in that stretch, a kill or a
+# power loss among them, leaves the row saying so, and `pkm list`, `pkm
+# verify` and `pkm upgrade` read it as they read any other degraded reason.
+UNFINISHED_INSTALL = "unfinished: "
+
+
+def unfinished_install_mark(version, release, began):
+    """The mark an install's row carries until its last step has ended."""
+    return (f"{UNFINISHED_INSTALL}the post-install work of {version}-{release}"
+            f" began at {began} and has not ended")
+
+
+def is_unfinished_install(reason):
+    """True when a row's `degraded` value is the unfinished-install mark."""
+    return bool(reason) and str(reason).startswith(UNFINISHED_INSTALL)
+
+
 class _OneTimeUpdateReport:
     """Console reporting for a one-time database update that can take a while.
 
@@ -386,6 +407,10 @@ CREATE TABLE IF NOT EXISTS installed (
     -- registered, but a critical hook (e.g. UKI rebuild/sign, depmod) failed,
     -- so the live system may diverge from package metadata. Surfaced by
     -- `pkm list` + `pkm verify`; cleared by a successful reinstall (fresh row).
+    -- From the transaction that writes the row until the install's last
+    -- post-install step has ended it holds the unfinished-install mark
+    -- (UNFINISHED_INSTALL), so an install stopped in between never reads as
+    -- a finished one.
     degraded TEXT,
     -- Component A (deploy-layer content-keyed re-register): sha256 of the TEXT
     -- MANIFEST BYTES this row was imported from. import_manifests re-registers
@@ -1287,6 +1312,28 @@ class PackageDB:
         )
         self.conn.commit()
         _emit_db_event("mark_degraded", pkg=name, reason=reason)
+
+    def mark_unfinished_install(self, pkg_id, mark):
+        """Set the unfinished-install mark on a row inside the caller's open
+        transaction, without committing it: the mark reaches the disk in the
+        same commit as the row, so no stop after that commit can leave the
+        row reading whole before the install's work has ended."""
+        self.conn.execute(
+            "UPDATE installed SET degraded = ? WHERE id = ?", (mark, pkg_id))
+        _emit_db_event("mark_unfinished_install", pkg_id=pkg_id, reason=mark)
+
+    def clear_unfinished_install(self, name, mark):
+        """Clear an install's own unfinished mark once its last step has
+        ended. Only that exact mark is cleared: a reason a failing step wrote
+        in its place (mark_degraded) stands. Returns the rows cleared."""
+        cur = self.conn.execute(
+            "UPDATE installed SET degraded = NULL "
+            "WHERE name = ? AND superseded_by IS NULL AND degraded = ?",
+            (name, mark))
+        self.conn.commit()
+        _emit_db_event("clear_unfinished_install", pkg=name,
+                       rows=cur.rowcount)
+        return cur.rowcount
 
     def update_helper_merge(self, pkg_id, name, version, release, commit=True,
                             payload_version=None):

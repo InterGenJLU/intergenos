@@ -38,6 +38,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 # Forensic-trace shim — defensive import.
@@ -53,6 +54,7 @@ from .database import (
     _sha256,
     _parse_manifest_line,
     _parse_manifest,
+    unfinished_install_mark,
 )
 from . import rootpaths
 from .repo import _read_package_meta, ArchiveReadError
@@ -2624,6 +2626,18 @@ class PackageInstaller:
                     replace_existing=True,
                 )
                 self.db.add_files(pkg_id, file_list, hashes=hashes_for_db, commit=False)
+                # Until its last post-install step has ended this install is
+                # unfinished, and the row says so from the moment it exists:
+                # the mark rides this transaction, so it reaches the disk in
+                # the same commit as the row, and a stop at any step after
+                # that commit (a Ctrl-C, a kill, a crash, a power loss)
+                # leaves the row reading unfinished instead of whole. The end
+                # of the last step below clears it; a step that fails in a
+                # way pkm already marks writes its own reason in its place.
+                unfinished = unfinished_install_mark(
+                    version, _release,
+                    datetime.now(timezone.utc).isoformat(timespec="seconds"))
+                self.db.mark_unfinished_install(pkg_id, unfinished)
 
                 # H-004: persist runtime deps so `pkm depends` works + `pkm
                 # remove` reverse-dep safety check has data to trip on. Deps
@@ -2949,6 +2963,10 @@ class PackageInstaller:
                     + (f"\n{degraded_pkmnew}" if degraded_pkmnew else "")
                     + "".join(f"\n{line}" for line in co_owned_lines)
                 )
+
+            # The last step has ended. Only now does the row stop saying that
+            # this install is unfinished.
+            self.db.clear_unfinished_install(name, unfinished)
 
             msg = (f"Installed {name} {self._installed_vr(name, version)} "
                    f"({file_count} files){extra}")
