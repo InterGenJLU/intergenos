@@ -5988,6 +5988,28 @@ def _topological_upgrade_order(upgradable, kernel_last_name=None):
     return ordered, cycle_groups
 
 
+def _reinstall_reason(installed_pkg, remote_pkg):
+    """Why pkm upgrade offers a package again at the build it already has, or
+    None: its row is marked (an install that did not finish, or one a failed
+    critical hook left degraded), and the repository carries that same build.
+    The reinstall runs the post-install work again; a finished one clears the
+    mark."""
+    reason = installed_pkg.get("degraded")
+    if not reason:
+        return None
+    try:
+        same = (str(installed_pkg["version"]) == str(remote_pkg["version"])
+                and int(installed_pkg.get("release") or 1)
+                == int(remote_pkg.get("release") or 1))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not same:
+        return None
+    if is_unfinished_install(reason):
+        return "its last install did not finish"
+    return f"it is marked DEGRADED: {reason}"
+
+
 def _repository_upgrade_candidates(db, repo, args):
     """The upgrade queue from the signed index: every installed package the
     repository carries a newer (or, with --allow-downgrade, different) build
@@ -6020,6 +6042,12 @@ def _repository_upgrade_candidates(db, repo, args):
                 continue
         except VersionParseError as e:
             emit_warn(f"cannot compare versions for {pkg['name']}: {e}")
+            continue
+        # The same build again, when the row says its install is not whole:
+        # passing it over as current would leave the mark standing with no
+        # command that offers to clear it.
+        if _reinstall_reason(pkg, remote):
+            upgradable.append((pkg, remote))
             continue
         _d = txn.downgrade_decision(
             pkg["name"], pkg, remote, allow_downgrade=allow_downgrade)
@@ -6330,6 +6358,13 @@ def _local_archive_upgrade_candidates(db, repo, args, archive):
         # reaches now (a link, a FIFO, another build), not the bytes the trust
         # gate and the preflight judged.
         _verdict, _detail = _archive_matches_installed_build(db, name, held.path)
+        _why = _reinstall_reason(existing, candidate)
+        if _verdict == "match" and _why:
+            emit_warn(
+                f"{txn.describe_subject(name, existing)} is installed at "
+                f"exactly the archive's build ({_detail}), but {_why}. "
+                f"Reinstalling it from the archive runs that work again.")
+            return [(existing, candidate)], []
         if _verdict == "match":
             emit_info(
                 f"{txn.describe_subject(name, existing)} is already "
@@ -6411,10 +6446,12 @@ def _print_upgrade_plan_summary(upgradable, held_excluded_names, db):
     n = len(upgradable)
     print(f"  Upgrade plan: {n} package(s)")
     for installed_pkg, remote_pkg in upgradable:
+        _why = _reinstall_reason(installed_pkg, remote_pkg)
         print(
             f"    {installed_pkg['name']:30s} "
             f"{_vr_str(installed_pkg['version'], installed_pkg.get('release', 1)):15s}"
             f" -> {_vr_str(remote_pkg['version'], remote_pkg.get('release', 1))}"
+            + (f"  (reinstall: {_why})" if _why else "")
         )
 
     # Download size summary — sum repo-declared sizes for packages where
