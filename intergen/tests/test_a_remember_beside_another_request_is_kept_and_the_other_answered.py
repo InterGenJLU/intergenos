@@ -252,14 +252,14 @@ def test_a_rest_the_streamer_answers_is_handed_on_with_the_kept_sentence(
         turned, text):
     """On the streaming path (decide_only) a rest the model answers is left
     to the streamer, as it is asked alone: its decision comes back
-    unhandled, the rest is the text the streamer answers, and the kept
-    sentence is handed on beside it. The fact is kept in the act, before the
-    streamer runs."""
+    unhandled, the streamer is handed the whole turn as typed (the clause
+    can be a condition of the rest), and the kept sentence is handed on
+    beside it. The fact is kept in the act, before the streamer runs."""
     by_itself = turned("tell me a joke", decide_only=True)
     assert not by_itself.result.handled, by_itself.source
     assert by_itself.source in ("llm_freeform", "llm_tools")
     said = turned(text, decide_only=True)
     assert said.held == [("car", "a volvo")], (said.held, said.source)
     assert (said.source, said.result.handled) == (by_itself.source, False)
-    assert said.result.effective_input == "tell me a joke"
+    assert said.result.effective_input == text
     assert said.result.reoffer_reminder == KEPT

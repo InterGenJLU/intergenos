@@ -19,7 +19,9 @@ never reaches a clause: a request that carries one is held whole before any
 split (the cells of test_a_forget_request_reaches_the_memory_slot_whole). A
 remember clause beside another request is the memory entry's own
 (MemoryManager.remember_beside): it is kept, and the other clause is routed
-as it is when asked alone, so the turn's source is that clause's own route.
+as it is when asked alone, so the turn's source is that clause's own route;
+the model that answers the other clause is handed the whole turn as typed,
+since the remember clause can be a condition of it.
 
 THE CONTROLS beside the cells are green at both ends: a remember or a recall
 asked on its own is answered by the memory slot as before, and with no memory
@@ -178,12 +180,14 @@ class _Case(unittest.TestCase):
 
     def assertAnsweredByTheSlot(self, request: str, memory_clause: str, *,
                                 facts, says, holds_after,
-                                source: str = "decomposed") -> None:
+                                source: str = "decomposed",
+                                asked: "list[str] | None" = None) -> None:
         """The cell's outcome: the turn's reply carries the memory slot's
         answer, its source is ``source`` (the decomposed turn's, or for a
         remember beside another request the other clause's own route), the
-        store holds ``holds_after``, and the model was asked once, for the
-        other clause only; nothing run or reached."""
+        store holds ``holds_after``, and the model was asked once: for the
+        other clause only, or ``asked`` (for a remember beside another
+        request, the whole turn as typed); nothing run or reached."""
         self._split(request, memory_clause)
         mm = self._store(facts)
         result = self._turn(self._router(mm), request)
@@ -196,9 +200,10 @@ class _Case(unittest.TestCase):
                           % (request, words, result.text))
         self.assertEqual(self._live(mm), dict(holds_after),
                          "%r: the store holds the wrong facts" % request)
+        expected = asked if asked is not None else [JOKE]
         self.assertEqual(
-            [q for _e, q in self.asked], [JOKE],
-            "%r: the model was asked %r, not the joke alone" % (request, self.asked))
+            [q for _e, q in self.asked], expected,
+            "%r: the model was asked %r, not %r" % (request, self.asked, expected))
         self.assertEqual((self.processes, self.connections, self.urls), ([], [], []),
                          "%r ran or reached something" % request)
 
@@ -215,7 +220,8 @@ class ARememberClauseIsStored(_Case):
             facts=[("name", "Ada")],
             says=["I'll remember", "editor", "vim"],
             holds_after=[("name", "Ada"), ("editor", "vim")],
-            source=self._alone_source(JOKE))
+            source=self._alone_source(JOKE),
+            asked=["remember that my editor is vim and tell me a joke"])
 
 
 class ARecallClauseIsAnsweredFromTheStore(_Case):
