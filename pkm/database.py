@@ -61,6 +61,21 @@ def unfinished_install_mark(version, release, began):
             f" began at {began} and has not ended")
 
 
+def unfinished_replacement_mark(version, release, began):
+    """The mark a row carries while the step that replaces it (pkm upgrade,
+    pkm reinstall) takes its payload off disk: the new build's row, written
+    with its own mark in the commit that deletes this one, is still to come."""
+    return (f"{UNFINISHED_INSTALL}the replacement of {version}-{release} began"
+            f" at {began} and has not ended")
+
+
+def is_replacement_mark(reason):
+    """True when a row's `degraded` value is the mark of a replacement whose
+    new row has not been written yet."""
+    return bool(reason) and str(reason).startswith(
+        f"{UNFINISHED_INSTALL}the replacement of ")
+
+
 def is_unfinished_install(reason):
     """True when a row's `degraded` value is the unfinished-install mark."""
     return bool(reason) and str(reason).startswith(UNFINISHED_INSTALL)

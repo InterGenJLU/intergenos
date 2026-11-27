@@ -99,7 +99,7 @@ class FakeInstaller:
 
     def install(self, name, archive_path=None, expected_sha256=None,
                 install_reason="manual", reporter=None, sidecars_out=None,
-                queue=None):
+                queue=None, replacing=False):
         self.calls.append(name)
         if sidecars_out is not None:
             sidecars_out.extend(self.sidecars)
@@ -116,7 +116,7 @@ class FakeRemover:
 
     def remove(self, name, force=False, reporter=None, on_file=None,
                run_pre_remove_hook=True, run_post_remove_hook=None,
-               keep_helper_payload=False):
+               keep_helper_payload=False, replacing=False):
         # Signature mirrors PackageRemover.remove exactly. A double whose
         # signature has drifted from the real one stops standing in for it —
         # it starts hiding whatever the caller now passes.
@@ -207,7 +207,7 @@ class ExitCodeTruthTest(UpgradeTruthTestBase):
         class RefusingRemover(FakeRemover):
             def remove(self, name, force=False, reporter=None, on_file=None,
                        run_pre_remove_hook=True, run_post_remove_hook=None,
-                       keep_helper_payload=False):
+                       keep_helper_payload=False, replacing=False):
                 return False, "another package depends on it"
 
         installer = FakeInstaller(result=(True, "Installed kern"))

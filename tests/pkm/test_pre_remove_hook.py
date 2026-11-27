@@ -448,17 +448,28 @@ class CallSiteDecisionTest(unittest.TestCase):
     def test_b3_iso_prep_does_not_fire_the_hook(self):
         self._assert_single("cmd_iso_prep", False)
 
+    def _calls_the_step(self, func_name):
+        """True when the named function calls _replace_installed(...), the one
+        step pkm upgrade and pkm reinstall replace a package by."""
+        for node in ast.walk(self.tree):
+            if isinstance(node, ast.FunctionDef) and node.name == func_name:
+                return any(
+                    isinstance(c, ast.Call) and isinstance(c.func, ast.Name)
+                    and c.func.id == "_replace_installed"
+                    for c in ast.walk(node))
+        self.fail(f"{func_name} not found in {CLI_PY}")
+
     def test_b4_upgrade_does_not_fire_the_hook(self):
-        calls = self._calls_in("cmd_upgrade")
-        self.assertTrue(calls, "cmd_upgrade should hold a remove() call")
-        for c in calls:
-            self.assertIs(self._hook_kwarg(c), False)
+        # The remove-then-install of an upgrade is the shared step; its one
+        # remove() call opts out, and cmd_upgrade holds no other.
+        self.assertTrue(self._calls_the_step("cmd_upgrade"))
+        self.assertEqual(self._calls_in("cmd_upgrade"), [])
+        self._assert_single("_replace_installed", False)
 
     def test_b5_reinstall_does_not_fire_the_hook(self):
-        calls = self._calls_in("cmd_reinstall")
-        self.assertTrue(calls, "cmd_reinstall should hold a remove() call")
-        for c in calls:
-            self.assertIs(self._hook_kwarg(c), False)
+        self.assertTrue(self._calls_the_step("cmd_reinstall"))
+        self.assertEqual(self._calls_in("cmd_reinstall"), [])
+        self._assert_single("_replace_installed", False)
 
     def test_b6_proprietary_rollback_does_not_fire_the_hook(self):
         self._assert_single("_rollback_proprietary", False)

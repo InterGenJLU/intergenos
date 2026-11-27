@@ -1,13 +1,14 @@
-"""A stop anywhere in an install or a removal reads as unfinished in pkm
-list, pkm verify and the upgrade queue.
+"""A stop anywhere in an install, an upgrade, a reinstall or a removal reads
+as unfinished in pkm list, pkm verify and the upgrade queue.
 
 The install's row and its file list are written with the unfinished mark in
-ONE commit before the first file is placed; a removal opens its record before
-its first change. Each case here installs into a scratch root in a child
-process, stops that child with SIGKILL on entry to a named step, and then
-reads what a person reads: the row, pkm list, pkm verify --all, pkm verify
-<name>, and the upgrade queue against a stub index at the build the step was
-placing.
+ONE commit before the first file is placed; an upgrade or a reinstall removes
+the old payload under the old row, marked, and swaps the rows in the commit
+that writes the new one; a removal opens its record before its file walk. Each
+case here installs into a scratch root in a child process, stops that child
+with SIGKILL on entry to a named step, and then reads what a person reads: the
+row, pkm list, pkm verify --all, pkm verify <name>, and the upgrade queue
+against a stub index at the build the step was installing.
 """
 import os
 import sqlite3
@@ -56,6 +57,14 @@ def kill_on(owner, attr, nth=1):
 def install(name, archive):
     ok, msg = inst.PackageInstaller(db, root=root).install(name, archive_path=archive)
     side.write("INSTALL %s RETURNED %r\n" % (name, ok))
+'''
+
+STEP = r'''
+row = db.get_installed("demo")
+ok, msg, removed = cli._replace_installed(
+    db, inst.PackageInstaller(db, root=root), rem.PackageRemover(db),
+    row, {archive!r})
+side.write("STEP RETURNED %r %s\n" % (ok, msg))
 '''
 
 QUEUE = r'''
@@ -271,6 +280,67 @@ class ARemovalStoppedBeforeItsRecord(_StopCase):
             "kill_on(rem.PackageRemover, '_record_removal_and_finish')\n"
             "ok, msg = rem.PackageRemover(db).remove('demo')\n"
             "side.write('REMOVE RETURNED %r\\n' % (ok,))\n"), "_record_removal_and_finish call 1")
+
+
+class AnUpgradeOrAReinstallStoppedBetweenItsRows(_StopCase):
+    """pkm upgrade's step and pkm reinstall's step: the same call."""
+
+    def _fire(self, version, kill, first="install('demo', {a10!r})\n"):
+        with tempfile.TemporaryDirectory(prefix="stoprow-") as tmp:
+            s = _Scratch(tmp)
+            a10 = _archive(tmp, "1.0")
+            target = _archive(tmp, version) if version != "1.0" else a10
+            s.child(first.format(a10=str(a10)))
+            s.child(kill + STEP.format(archive=str(target)))
+            return s.readings(version)
+
+    def test_an_upgrade_stopped_in_the_old_payload_s_walk_reads_unfinished(self):
+        got = self._fire("1.1", "kill_on(os, 'remove')\n")
+        self.assert_install_unfinished(got, "remove call 1", "1.0", [("demo", "1.0", "1.1")])
+
+    def test_an_upgrade_stopped_before_the_new_row_reads_unfinished(self):
+        got = self._fire("1.1", "kill_on(inst.PackageInstaller, 'install')\n")
+        self.assert_install_unfinished(got, "install call 1", "1.0", [("demo", "1.0", "1.1")])
+
+    def test_an_upgrade_stopped_after_the_new_deploy_reads_unfinished(self):
+        got = self._fire("1.1", "kill_on(inst, '_stamp_deployed_python_sources')\n")
+        self.assert_install_unfinished(got, "_stamp_deployed_python_sources call 1", "1.1", [("demo", "1.1", "1.1")])
+
+    def test_a_reinstall_stopped_before_the_new_row_reads_unfinished(self):
+        got = self._fire("1.0", "kill_on(inst.PackageInstaller, 'install')\n")
+        self.assert_install_unfinished(got, "install call 1", "1.0", [("demo", "1.0", "1.0")])
+
+    def test_a_reinstall_of_a_marked_row_keeps_it_marked_until_it_finishes(self):
+        got = self._fire(
+            "1.0", "kill_on(inst.PackageInstaller, 'install')\n",
+            first="kill_on(inst, 'run_canonical_hooks', 2)\ninstall('demo', {a10!r})\n")
+        self.assert_install_unfinished(got, "install call 1", "1.0", [("demo", "1.0", "1.0")])
+
+    def test_a_step_that_runs_to_its_end_reads_whole(self):
+        with tempfile.TemporaryDirectory(prefix="stoprow-") as tmp:
+            s = _Scratch(tmp)
+            a10, a11 = _archive(tmp, "1.0"), _archive(tmp, "1.1")
+            s.child(f"install('demo', {str(a10)!r})\n")
+            s.child(STEP.format(archive=str(a11)))
+            got = s.readings("1.1")
+        self.assertIn("STEP RETURNED True", got["side"], got["side"])
+        self.assertEqual(got["row"], {"version": "1.1", "degraded": None}, repr(got))
+        self.assertEqual(got["verify"][0], 0, got["verify"][1])
+        self.assertEqual(got["queue"], "[]", repr(got))
+
+
+class BothCommandsTakeTheOneStep(unittest.TestCase):
+    """pkm upgrade and pkm reinstall replace a package by the same call."""
+
+    def test_the_step_is_called_by_both(self):
+        source = (REPO_ROOT / "pkm" / "cli.py").read_text()
+        upgrade = source[source.index("def cmd_upgrade("):]
+        upgrade = upgrade[:upgrade.index("\ndef ")]
+        reinstall = source[source.index("def cmd_reinstall("):]
+        reinstall = reinstall[:reinstall.index("\ndef ")]
+        for name, body in (("cmd_upgrade", upgrade), ("cmd_reinstall", reinstall)):
+            self.assertIn("_replace_installed(", body, name)
+            self.assertNotIn("run_pre_remove_hook=False", body, name)
 
 
 if __name__ == "__main__":

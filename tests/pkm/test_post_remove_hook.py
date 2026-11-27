@@ -446,7 +446,9 @@ class PostRemoveCallSiteTest(unittest.TestCase):
                       "the exclusion vocabulary must exist to be meaningful")
 
     def test_b2_every_pre_remove_exclusion_also_excludes_post_remove(self):
-        """The four documented exclusions cover both hooks.
+        """The documented exclusions cover both hooks. pkm upgrade and pkm
+        reinstall share one call site (_replace_installed), so the four
+        documented exclusions are three call sites.
 
         They inherit rather than repeat: A11 proves the default, so a call
         site that opts out of the pre-remove hook and says nothing about
@@ -455,9 +457,9 @@ class PostRemoveCallSiteTest(unittest.TestCase):
         the inheritance without a stated reason.
         """
         lines = self._opted_out_lines()
-        self.assertGreaterEqual(len(lines), 4,
-                                "expected at least the four documented "
-                                f"exclusions, found {len(lines)}")
+        self.assertGreaterEqual(len(lines), 3,
+                                "expected at least the three call sites of "
+                                f"the documented exclusions, found {len(lines)}")
         for line in lines:
             pre, post = self._flag_at_line(line)
             self.assertIs(pre, False)

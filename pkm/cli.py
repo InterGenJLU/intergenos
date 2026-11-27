@@ -27,7 +27,7 @@ from . import stop
 from . import txn
 from .archive_names import candidate_filenames
 from .configprotect import summary_lines as configprotect_summary_lines
-from .database import PackageDB, _sha256, is_unfinished_install
+from .database import PackageDB, _sha256, is_unfinished_install, is_replacement_mark
 from .installer import (
     PackageInstaller, is_download_helper, payload_installed, APT_DOWNLOAD_HELPERS,
     acceptance_record_exists, deliberate_install_command, archive_preflight,
@@ -3018,6 +3018,50 @@ def _failed_install_next_step(db, name, ok, message, retry):
     return None
 
 
+def _replace_installed(db, installer, remover, installed_pkg, archive_path, *,
+                       expected_sha256=None, install_reason=None, reporter=None,
+                       keep_helper_payload=False, sidecars_out=None):
+    """The one step by which pkm upgrade and pkm reinstall replace an
+    installed package.
+
+    The old payload goes first, as it always did, but under the old row
+    itself, marked unfinished in one commit before the walk
+    (remover.remove(replacing=True)); install(replacing=True) then writes the
+    new build's row, its file list and its own mark in the commit that
+    deletes the old row, before its first file. A stop anywhere in the step
+    (a Ctrl-C, a kill, a crash, a power loss) leaves a row marked
+    unfinished, which pkm list, pkm verify and pkm upgrade name; the old row
+    carries the file list its walk needs until then, so the swap leaves no
+    file that nothing records.
+
+    Returns (ok, message, removed). removed is False when the removal
+    refused before it changed anything, and message is the refusal."""
+    name = installed_pkg["name"]
+    ok, msg = remover.remove(name, force=True, reporter=reporter,
+                             run_pre_remove_hook=False,
+                             keep_helper_payload=keep_helper_payload,
+                             replacing=True)
+    if not ok:
+        return False, msg, False
+    extra = {}
+    if install_reason is not None:
+        extra["install_reason"] = install_reason
+    if sidecars_out is not None:
+        extra["sidecars_out"] = sidecars_out
+    ok, msg = installer.install(
+        name, archive_path=str(archive_path), expected_sha256=expected_sha256,
+        reporter=reporter, replacing=True, **extra)
+    if not ok and is_replacement_mark(
+            (db.get_installed(name) or {}).get("degraded")):
+        # install() refused or failed before it wrote the new build's row:
+        # nothing of the new build is on disk and the old payload is off it.
+        # The removal is finished as a removal, and the caller's own recovery
+        # (the rollback copy, or the package named as not installed) follows
+        # as it did. A stop instead of a failure leaves the marked row.
+        remover.end_replacement(name)
+    return ok, msg, True
+
+
 def cmd_reinstall(db, args):
     """Reinstall packages — ACQUIRE the verified replacement BEFORE removing.
 
@@ -3173,16 +3217,12 @@ def cmd_reinstall(db, args):
         # for an uninstall would tear down state the replacement expects
         # to keep (nvidia's, for one, disables the units its own package
         # ships and nothing re-enables them).
-        ok, rmsg = remover.remove(pkg_name, force=True, reporter=reporter,
-                                  run_pre_remove_hook=False)
-        if not ok:
-            reporter.error(f"remove step failed for {pkg_name}: {rmsg}")
+        ok, imsg, removed = _replace_installed(
+            db, installer, remover, db.get_installed(pkg_name), archive_path,
+            expected_sha256=expected_sha, reporter=reporter)
+        if not removed:
+            reporter.error(f"remove step failed for {pkg_name}: {imsg}")
             sys.exit(1)
-
-        ok, imsg = installer.install(
-            pkg_name, archive_path=str(archive_path),
-            expected_sha256=expected_sha, reporter=reporter,
-        )
         unfinished = _unfinished_install(db, pkg_name, ok)
         if unfinished:
             # It landed; a critical post-install hook failed after it did. The
@@ -4048,32 +4088,30 @@ def cmd_upgrade(db, args):
         # to the new version's install and its rollback: a TERM from here is
         # held until the next package (pkm/stop.py).
         stop.begin_write(installed_pkg["name"])
-        remove_ok, remove_msg = remover.remove(
-            installed_pkg["name"], force=True, run_pre_remove_hook=False,
-            keep_helper_payload=payload_kept)
-        if not remove_ok:
-            # The return value was previously discarded outright. A remove
-            # that refuses leaves the OLD package in place, and the install
-            # that follows then lands on top of a package that was supposed
-            # to be gone — a state nobody was told about.
-            emit_error(
-                f"removing the installed {installed_pkg['name']} before "
-                f"upgrading it did not succeed: {remove_msg}"
-            )
-            failed_this_txn.append((installed_pkg["name"], remove_msg))
-            continue
-        state_changed = True
         pkg_sidecars = []
-        ok, msg = installer.install(
-            remote_pkg["name"], archive_path=dl_result,
+        ok, msg, removed = _replace_installed(
+            db, installer, remover, installed_pkg, dl_result,
             # Thread the signed-index sha through to the install-time
             # re-hash gate, like every other download-then-install site.
             expected_sha256=remote_pkg.get("sha256"),
             # Q9: preserve install_reason across the upgrade so an
             # autoremove-eligible dependency stays dependency-marked.
             install_reason=installed_pkg.get("install_reason", "manual"),
+            keep_helper_payload=payload_kept,
             sidecars_out=pkg_sidecars,
         )
+        if not removed:
+            # The return value was previously discarded outright. A remove
+            # that refuses leaves the OLD package in place, and the install
+            # that follows then lands on top of a package that was supposed
+            # to be gone — a state nobody was told about.
+            emit_error(
+                f"removing the installed {installed_pkg['name']} before "
+                f"upgrading it did not succeed: {msg}"
+            )
+            failed_this_txn.append((installed_pkg["name"], msg))
+            continue
+        state_changed = True
         sidecars_this_txn.extend(pkg_sidecars)
         # A new release that LANDED and then had a critical post-install hook
         # fail (a refused signing among them) is not a failed install: its

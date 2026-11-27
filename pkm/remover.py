@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 # Forensic-trace shim — defensive import, same shape as installer.py and
@@ -18,7 +19,7 @@ except ImportError:
     _trace = None
     _TRACE_AVAILABLE = False
 
-from .database import PackageDB, MANIFEST_DIR, _sha256
+from .database import PackageDB, MANIFEST_DIR, _sha256, unfinished_replacement_mark
 from .hooks import HOOK_ENV_ALLOWLIST
 
 
@@ -469,6 +470,19 @@ class PackageRemover:
             self._run_post_remove_hook(name, version)
             self.db.end_removal(removal)
 
+    def end_replacement(self, name):
+        """A replacement whose new build failed before its row was written:
+        nothing of the new build was placed and the old payload is off disk,
+        so the removal is finished as a removal. The row goes with its
+        removal record, ended, in one commit."""
+        pkg = self.db.get_installed(name)
+        if not pkg:
+            return
+        self.db.remove_installed(name, commit=False)
+        self.db.log_operation("remove", name, old_version=pkg["version"],
+                              commit=False, ended=True)
+        self.db.conn.commit()
+
     def finish_removal(self, record):
         """Finish a removal that stopped before its end. When its row is
         still there the stop came before the row's commit (in the
@@ -579,7 +593,7 @@ class PackageRemover:
     def remove(self, name, force=False, reporter=None, on_file=None,
                run_pre_remove_hook=True, run_post_remove_hook=None,
                keep_helper_payload=False, dry_run=False,
-               also_removing=(), _removal=None):
+               also_removing=(), replacing=False, _removal=None):
         """Remove an installed package.
 
         Checks reverse dependencies unless force=True.
@@ -684,8 +698,18 @@ class PackageRemover:
         # with the command that finishes it, until the record ends after the
         # last step. finish_removal() runs a stopped removal again under the
         # record it left (_removal).
+        # A step that replaces the package (pkm upgrade, pkm reinstall:
+        # replacing=True) takes its payload off disk under the row itself,
+        # marked unfinished in one commit before the walk, and leaves the row:
+        # the commit that writes the new build's row deletes it, so no moment
+        # of the step is without a marked row. It runs no post-remove hook.
         removal = _removal
-        if removal is None and not dry_run:
+        if replacing and not dry_run:
+            self.db.mark_unfinished_install(pkg["id"], unfinished_replacement_mark(
+                pkg["version"], pkg.get("release") or 1,
+                datetime.now(timezone.utc).isoformat(timespec="seconds")))
+            self.db.conn.commit()
+        elif removal is None and not dry_run:
             removal = self.db.log_operation(
                 "remove", name, old_version=pkg["version"], ended=False)
 
@@ -736,8 +760,9 @@ class PackageRemover:
             helper_manifest = self.root / "var/lib/igos/helpers" / f"{name}.manifest"
             if helper_manifest.exists() and not keep_helper_payload:
                 helper_manifest.unlink()
-            self._record_removal_and_finish(
-                name, pkg["version"], run_post_remove_hook, removal=removal)
+            if not replacing:
+                self._record_removal_and_finish(
+                    name, pkg["version"], run_post_remove_hook, removal=removal)
             return True, (f"Removed {_txn.describe_subject(name, pkg)} "
                           f"(no files tracked)")
 
@@ -1036,8 +1061,9 @@ class PackageRemover:
         if not dry_run:
             # The payload is off disk and the package is out of the database,
             # so the post-remove hook sees the finished state it exists for.
-            self._record_removal_and_finish(
-                name, pkg["version"], run_post_remove_hook, removal=removal)
+            if not replacing:
+                self._record_removal_and_finish(
+                    name, pkg["version"], run_post_remove_hook, removal=removal)
 
         # Record what was kept on purpose, for a caller that audits whether
         # the removal actually cleared what the package owned. Normalised the

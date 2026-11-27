@@ -189,7 +189,7 @@ class _Installer:
 
     def install(self, name, archive_path=None, expected_sha256=None,
                 install_reason="manual", reporter=None, sidecars_out=None,
-                queue=None):
+                queue=None, replacing=False):
         self.calls.append({"name": name, "archive_path": archive_path})
         return self.result
 
@@ -203,7 +203,7 @@ class _Remover:
 
     def remove(self, name, force=False, reporter=None, on_file=None,
                run_pre_remove_hook=True, run_post_remove_hook=None,
-               keep_helper_payload=False):
+               keep_helper_payload=False, replacing=False):
         return True, f"Removed {name}"
 
 
