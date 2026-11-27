@@ -9053,8 +9053,9 @@ class ConversationRouter(RouterInterface):
 
     def _names_no_reading_in_a_using_frame(self, turn: "_LadderTurn") -> bool:
         """True where the map's stage owes its plain line: on the locked
-        floor, a turn the using family's letters hold and the predicate left
-        because it names no reading the map holds, where the turn names no
+        floor, a turn that holds the using family by whole words
+        (_holds_the_using_family) and that the predicate left because it
+        names no reading the map holds, where the turn names no
         word of the disk's space and the classifier, asked the turn as it was
         typed, names no class. On the native floor the model with tools
         keeps such a turn: it can read what the map does not. A turn of the
@@ -9068,9 +9069,7 @@ class ConversationRouter(RouterInterface):
         if self._has_specific_target(lower) \
                 or self._names_the_disk_and_no_reading_of_the_map(lower):
             return False
-        if not (any(p in lower for p in self._SYSMAP_USING_PHRASES)
-                or (any(w in lower for w in self._SYSMAP_USING_VERBS)
-                    and any(w in lower for w in self._SYSMAP_STATE_WORDS))):
+        if not self._holds_the_using_family(lower):
             return False
         typed = (turn.user_input if turn.dispatch is None
                  else turn.dispatch.text)
@@ -16961,6 +16960,41 @@ class ConversationRouter(RouterInterface):
         "your yourself "
     ).split())
 
+    # THE FAMILY IS READ BY WHOLE WORDS. Read as letters, a word that only
+    # holds a verb claimed the turn: "causing" and "confusing" hold "using",
+    # "overheating" holds "eating", and on the locked floor a question the
+    # map's readings answer was told by code that the map holds no reading of
+    # it. A QUESTION OF THE MACHINE'S LAG OR SLOWNESS is the map's: a word of
+    # slowness beside a word that names the machine, both whole words.
+    _SYSMAP_SLOWNESS_WORDS = frozenset((
+        "slow", "slower", "slowing", "slowness", "sluggish",
+        "lag", "lags", "lagging", "laggy"))
+    _SYSMAP_MACHINE_WORDS = frozenset((
+        "system", "computer", "machine", "pc", "laptop", "desktop",
+        "workstation"))
+
+    def _holds_the_using_family(self, lower: str) -> bool:
+        """True where a lowercased turn holds the using family by whole words:
+        one of its two phrases, or one of its four verbs beside one of the
+        state words, a final s tried off a state word. A word that only holds
+        the letters ("causing", "confusing", "overheating") is not the
+        family. It reads the turn and writes nothing."""
+        if re.search(r"\bwhat'?s using\b", lower):
+            return True
+        words = re.findall(r"[a-z0-9]+", lower)
+        state = self._SYSMAP_STATE_WORDS
+        return (any(w in self._SYSMAP_USING_VERBS for w in words)
+                and any(w in state or (w.endswith("s") and w[:-1] in state)
+                        for w in words))
+
+    def _asks_the_machines_lag_or_slowness(self, lower: str) -> bool:
+        """True where a lowercased turn holds a word of slowness beside a word
+        that names the machine, both whole words. It reads the turn and
+        writes nothing."""
+        words = set(re.findall(r"[a-z0-9]+", lower))
+        return bool(words & self._SYSMAP_SLOWNESS_WORDS
+                    and words & self._SYSMAP_MACHINE_WORDS)
+
     def _names_a_reading_the_map_holds(self, lower: str) -> bool:
         """True where a lowercased turn of the using family is the map's by
         its subject: it names one of the map's readings by a whole word that
@@ -17019,13 +17053,15 @@ class ConversationRouter(RouterInterface):
         # question as the bare form above, asked with an object.
         if self._SYSMAP_OVERVIEW_RE.search(lower) and not specific_target:
             return True
-        # The using family: one of its two phrases, or one of its verbs
-        # beside a state word. It claims by the subject the map's data
-        # holds (_names_a_reading_the_map_holds).
-        if (any(p in lower for p in self._SYSMAP_USING_PHRASES)
-                or (any(w in lower for w in self._SYSMAP_USING_VERBS)
-                    and any(w in lower
-                            for w in self._SYSMAP_STATE_WORDS))) \
+        # A question of the machine's lag or slowness: its readings, the load
+        # and the top processes, answer it (_asks_the_machines_lag_or_slowness).
+        if self._asks_the_machines_lag_or_slowness(lower) \
+                and not specific_target:
+            return True
+        # The using family, by whole words (_holds_the_using_family). It
+        # claims by the subject the map's data holds
+        # (_names_a_reading_the_map_holds).
+        if self._holds_the_using_family(lower) \
                 and not specific_target \
                 and self._names_a_reading_the_map_holds(lower):
             return True

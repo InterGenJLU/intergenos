@@ -182,10 +182,15 @@ def test_a_turn_of_the_class_that_the_map_claims_is_answered_by_the_class(
     named = rc.classify([], text)
     assert named.names == 3 and named.margin >= rd.LEAST_MARGIN, named
     # The row is proven where a predicate claims: the predicate's own
-    # readings of the turn are switched off here, of the disk's words and
-    # of the subject in the using family.
+    # readings of the turn are switched off here, of the disk's words, of
+    # the using family's own words for the turn as a whole (read whole,
+    # "downloads" holds no "load"; its clauses stay unclaimed, as they were)
+    # and of the subject in the using family.
     monkeypatch.setattr(walker, "_names_the_disk_and_no_reading_of_the_map",
                         lambda _lower: False, raising=False)
+    monkeypatch.setattr(walker, "_holds_the_using_family",
+                        lambda lower, whole=text.lower(): lower == whole,
+                        raising=False)
     monkeypatch.setattr(walker, "_names_a_reading_the_map_holds",
                         lambda _lower: True, raising=False)
     assert walker._is_system_map_query(text)
