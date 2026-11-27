@@ -1094,6 +1094,10 @@ INTERGENOS_FIRSTPARTY_DESKTOP = {
     # InterGen* — AI/first-boot/GNOME-extensions
     "intergen-firstboot", "intergen-mark", "intergen-no-overview",
     "intergen-pkm-notifier", "intergen-toggle", "intergen-welcome",
+    # The basic set: a dependency-only meta-package that puts the basic
+    # applications (which keep tier: extra) in every desktop installation
+    # (docs/package-tiers.md, the desktop tier's note on the basic set).
+    "intergenos-basic-set",
     # InterGenOS GNOME extension bundles
     "intergenos-extensions-appearance", "intergenos-extensions-layout",
     "intergenos-extensions-productivity", "intergenos-extensions-utilities",
