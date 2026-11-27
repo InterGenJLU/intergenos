@@ -22,7 +22,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from intergen import dispatch_token
+from intergen import dispatch_token, tool_process
 from intergen.held_open import HeldOpenRefused, held_directory
 from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
@@ -662,10 +662,25 @@ def _renamed_without_replacing(dir_fd: int, name: str, new_name: str) -> None:
 
 
 def _group_name(gid: int) -> str:
+    """The group `gid` by its name, followed by _unseen_group_note's words."""
     try:
-        return grp.getgrgid(gid).gr_name
+        name = grp.getgrgid(gid).gr_name
     except KeyError:
-        return f"gid {gid}"
+        name = f"gid {gid}"
+    return name + _unseen_group_note(gid)
+
+
+def _unseen_group_note(gid: int) -> str:
+    """What follows a group's name where it is named: when it is the overflow id
+    this process's namespace hides (tool_process.hides_other_owners), that it is
+    not the real group; "" otherwise. The group's counterpart of
+    tool_process.unseen_owner_note."""
+    if (gid == tool_process.OVERFLOW_ID and gid != os.getgid()
+            and tool_process.hides_other_owners()):
+        return (", which is how every group other than your main group reads "
+                "inside the assistant's sandbox, your other groups included, so "
+                "the real group is not known here")
+    return ""
 
 
 def _mount_id(fd: int) -> str | None:
@@ -847,8 +862,9 @@ def _replace_refusal(path: Path, target_fd: int, st: os.stat_result,
             owner = pwd.getpwuid(st.st_uid).pw_name
         except KeyError:
             owner = f"uid {st.st_uid}"
-        return ((f"{shown} belongs to {owner}; a replacement made here would "
-                 f"belong to this account instead"), "")
+        return ((f"{shown} belongs to {owner}"
+                 f"{tool_process.unseen_owner_note(st.st_uid)}; a replacement "
+                 f"made here would belong to this account instead"), "")
     if st.st_mode & (stat.S_ISUID | stat.S_ISGID):
         return ((f"{shown} carries a set-user-ID or set-group-ID bit, which a "
                  f"replacement made here would not keep"), "")

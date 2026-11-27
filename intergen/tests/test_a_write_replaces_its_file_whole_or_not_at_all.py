@@ -41,7 +41,10 @@ These cells hold that, by run:
   never as a file left beside the target, and nothing is left;
 * a name as long as a folder takes (255 bytes, and 254 bytes of two-byte
   characters) is written whole, for a file there and a new one: the file
-  made beside it carries the name shortened by whole characters.
+  made beside it carries the name shortened by whole characters;
+* a refusal that names an owner or a group which the daemon's user namespace
+  hides (read there as the overflow id) says that the real one is not known
+  there; where no namespace hides it, the name is told alone.
 
 Hermetic: every file lives in a throwaway directory, and in process the signed
 never-list is pinned absent, as the other write_file cells pin it.
@@ -579,6 +582,54 @@ class ANameAsLongAsAFolderTakesIsWrittenWhole(_InProcess):
         self.assertTrue(beside.startswith(".ü"), beside)
         self.assertTrue(beside.endswith(write_file_tool.BESIDE_SUFFIX), beside)
         self.assertEqual(os.fsencode(beside).decode("utf-8"), beside)
+
+
+class AnOwnerOrGroupTheNamespaceHidesIsToldAsUnseen(_InProcess):
+    """Inside the daemon's user namespace every owner but the account's own,
+    root's included, and every group but its main group read as the overflow
+    id; a replacement's refusal that names one says the real one is not known
+    there (tool_process.hides_other_owners answers in process)."""
+
+    OVERFLOW = 65534
+
+    def _owner_words(self, hides: bool) -> str:
+        if os.geteuid() == 0:
+            self.skipTest("root never reaches the refusal of another owner's file")
+        target = self._file("notes.txt")
+        fields = list(os.stat(target)[:10])
+        fields[4] = self.OVERFLOW
+        as_read_there = os.stat_result(fields)
+        with mock.patch("intergen.tool_process.hides_other_owners",
+                        return_value=hides):
+            refusal = write_file_tool._replace_refusal(
+                target, -1, as_read_there, -1, target.name)
+        self.assertIsNotNone(refusal)
+        return refusal[0]
+
+    def test_an_owner_read_as_the_overflow_id_is_told_as_unseen(self):
+        words = self._owner_words(hides=True)
+        self.assertIn("belongs to", words)
+        self.assertIn("the real owner is not known here", words)
+        self.assertIn("would belong to this account instead", words)
+
+    def test_where_no_namespace_hides_owners_the_owner_is_named_alone(self):
+        words = self._owner_words(hides=False)
+        self.assertIn("belongs to", words)
+        self.assertNotIn("not known here", words)
+
+    def test_a_group_read_as_the_overflow_id_is_told_as_unseen(self):
+        with mock.patch("intergen.tool_process.hides_other_owners",
+                        return_value=True):
+            hidden = write_file_tool._group_name(self.OVERFLOW)
+            main = write_file_tool._group_name(os.getgid())
+        self.assertIn("the real group is not known here", hidden)
+        self.assertNotIn("not known here", main)
+
+    def test_where_no_namespace_hides_groups_the_group_is_named_alone(self):
+        with mock.patch("intergen.tool_process.hides_other_owners",
+                        return_value=False):
+            words = write_file_tool._group_name(self.OVERFLOW)
+        self.assertNotIn("not known here", words)
 
 
 if __name__ == "__main__":
