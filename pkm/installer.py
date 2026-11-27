@@ -4227,12 +4227,13 @@ class PackageInstaller:
         """One walk of the hook recorder (pkm.hookrecord.fs_snapshot) over
         this install's root, inside `walk` (a pkm.hookrecord.WalkBound).
 
-        With a reporter, the walk shows its count and a bar while it runs
+        With a reporter, the walk shows its count while it runs
         (pkm.progress.CountProgress, the download's reporter counting
-        entries): against `total` when one is given, else against the
-        entries in use on the walked filesystems, which counts trees the walk
-        leaves out (a home directory on the root's filesystem) and so is
-        shown as an upper bound ("of at most"). Without one
+        entries), with a bar against `total` when one is given. Else its only
+        total is the entries in use on the walked filesystems, which counts
+        trees the walk leaves out (a home directory on the root's filesystem)
+        and so is only an upper bound: that walk shows its count alone, as a
+        bar against it stood empty until the walk ended. Without one
         (a test) it prints nothing, as every install
         step does for such a caller."""
         meter = None

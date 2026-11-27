@@ -575,8 +575,10 @@ class TheWalkSaysWhatItIsDoing(_NamespaceCase):
 
     def test_the_declaration_comes_before_the_first_walk_and_each_walk_shows_progress(self):
         """leg1 v as a standing case: FAILS when a walk prints nothing, when
-        its count stands still while it runs, or when its bar is not drawn
-        before it counts its first entry."""
+        its count stands still while it runs, when its first line is drawn
+        only after it counted its first entry, or when the first walk, whose
+        only total is an upper bound, draws a bar it cannot fill (a bar that
+        stood empty until the walk ended)."""
         f = self.run_scenario("transcript")
         self.assertEqual(f["exit"], 0, "\n".join(t for _, t in f["pieces"]))
         self.assertEqual(len(f["walks"]), 2, f["walks"])
@@ -587,39 +589,53 @@ class TheWalkSaysWhatItIsDoing(_NamespaceCase):
         self.assertTrue(declared, "no declaration line:\n"
                         + "\n".join(text for _, text in pieces))
         order = [i for i, (_, text) in enumerate(pieces)
-                 if "Recording what demo's" in text or "the script [" in text]
+                 if "Recording what demo's" in text or "the script [" in text
+                 or "the script  " in text]
         self.assertIn("Recording what demo's", pieces[order[0]][1],
                       "a walk line came before the declaration line")
         self.assertLess(declared[0], f["walks"][0][1],
                         "the declaration line was not on the screen while "
                         "the first walk ran")
-        for (start, end, _), label in zip(f["walks"],
-                                         ("before the script",
-                                          "after the script")):
+        # The first walk counts against nothing it can fill, so it shows its
+        # count alone; the second counts against the first walk's count and
+        # shows its bar.
+        shapes = (("before the script", r"before the script  ([\d,]+) entries",
+                   r"before the script  0 entries", False),
+                  ("after the script", r"\] ([\d,]+) ",
+                   r"after the script \[ *\] 0 of ", True))
+        for (start, end, _), (label, count_re, first_re, bar) in zip(
+                f["walks"], shapes):
             during = [text for t, text in pieces
                       if start < t < end and label in text]
             self.assertTrue(
                 during, f"the walk {label} ({end - start:.1f} s) printed "
                         f"nothing while it ran")
             counts = [int(m.group(1).replace(",", "")) for m in
-                      (re.search(r"\] ([\d,]+) ", text) for text in during)
+                      (re.search(count_re, text) for text in during)
                       if m]
             self.assertTrue(counts, during)
             # The walk's final line is drawn after the walk returns; its
             # arrival, rounded to the millisecond, can fall inside the walk.
             moving = [int(m.group(1).replace(",", "")) for m in
-                      (re.search(r"\] ([\d,]+) ", text) for text in during
+                      (re.search(count_re, text) for text in during
                        if not text.rstrip().endswith(("done", "stopped")))
                       if m]
             self.assertTrue(
                 any(count > 0 for count in moving),
                 f"the walk {label} showed a count that stood still while it "
                 f"ran: {during}")
-            first = next(text for _, text in pieces if f"{label} [" in text)
+            first = next(text for _, text in pieces if label in text)
             self.assertRegex(
-                first, r"\] 0 of ",
-                f"the bar of the walk {label} was not drawn before the walk "
-                f"counted its first entry: {first!r}")
+                first, first_re,
+                f"the walk {label} drew its first line only after it counted "
+                f"its first entry: {first!r}")
+            if not bar:
+                drawn = [text for _, text in pieces
+                         if label in text and "[" in text]
+                self.assertFalse(
+                    drawn, f"the walk {label} drew a bar against an upper "
+                           f"bound, which stays empty until the walk ends: "
+                           f"{drawn[:2]}")
             for text in during:
                 self.assertNotRegex(text, r"elapsed|still working|/s\b",
                                     "a walk line prints a time or a rate")
@@ -627,7 +643,8 @@ class TheWalkSaysWhatItIsDoing(_NamespaceCase):
                   and ("before the script" in text
                        or "after the script" in text)]
         self.assertEqual(len(finals), 2, finals)
-        before_count = re.search(r"\] ([\d,]+) entries", finals[0]).group(1)
+        before_count = re.search(r"before the script  ([\d,]+) entries",
+                                 finals[0]).group(1)
         self.assertTrue(any(f"of {before_count} entries" in text
                             for _, text in pieces if "after the script" in text),
                         "the second walk does not count against the first "
@@ -760,9 +777,30 @@ class TheWalkReportsACountAndABar(_ReportedInstallCase):
                         text, r"elapsed|still working|/s\b|\ds\b")
                     self.assertIn("1,500", text)
             during = meter._render(time.monotonic(), tty=False)
-            self.assertEqual("of at most 4,000 entries" in during, upper,
-                             during)
+            self.assertEqual("of 4,000 entries" in during, not upper, during)
             self.assertEqual("%" in during, not upper, during)
+            self.assertNotIn("at most", during)
+
+    def test_a_walk_with_no_total_to_fill_shows_its_count_alone(self):
+        # The first walk's total is the entries in use on the walked
+        # filesystems, an upper bound the walk ends far below (418,820 of
+        # 25,346,546 in a transcript), and a filesystem that keeps no inode
+        # count gives no total at all. A bar against either stood empty while
+        # the walk ran and filled at once when it ended; the count alone moves.
+        from pkm.progress import CountProgress
+        for total, upper in ((24_985_691, True), (None, False)):
+            meter = CountProgress("before the script", total=total,
+                                  stream=io.StringIO(), level=NORMAL,
+                                  upper_bound=upper)
+            meter.advance(396_288)
+            for tty in (False, True):
+                for outcome in (None, meter.DONE, "stopped"):
+                    text = meter._render(time.monotonic(), tty=tty,
+                                         outcome=outcome).rstrip()
+                    tail = f"  {outcome}" if outcome else ""
+                    self.assertEqual(
+                        text, f"  before the script  396,288 entries{tail}",
+                        f"total {total}, tty {tty}")
 
     def test_a_walk_s_label_stays_whole_on_an_eighty_column_terminal(self):
         # The two labels are pkm's own phrases, not file names. On a terminal
@@ -790,7 +828,11 @@ class TheWalkReportsACountAndABar(_ReportedInstallCase):
                         for outcome in (None, meter.DONE, "stopped"):
                             line = meter._render(time.monotonic(), tty=True,
                                                  outcome=outcome).rstrip()
-                            self.assertIn(f"  {label} [", line,
+                            # The first walk shows its count alone, the
+                            # second its bar.
+                            whole = (f"  {label}  {count:,} entries" if upper
+                                     else f"  {label} [")
+                            self.assertIn(whole, line,
                                           f"{columns} columns: {line!r}")
                             self.assertLessEqual(len(line), columns - 1,
                                                  f"{columns} columns: {line!r}")

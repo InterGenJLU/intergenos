@@ -449,10 +449,13 @@ class CountProgress(ByteProgress):
     LOG_INTERVAL seconds off one, the same heartbeat while the work runs,
     the same silence at -q, the same guarded writes. It prints no rate and
     no time: how far along the work is, against its total when one is
-    known, is the whole report. ``close(DONE)`` draws the bar full with the
-    final count, because a total known in advance only as an upper bound
-    (the entries in use on a filesystem) can end the work early. Such a
-    total (``upper_bound``) reads "of at most" and carries no percentage.
+    known, is the whole report, and ``close(DONE)`` draws the bar full with
+    the final count. Work with no total it can fill against shows its count
+    alone, with no bar: a total known in advance only as an upper bound
+    (``upper_bound``: the entries in use on a filesystem, which the walk
+    ends far below) or no total at all (a filesystem that keeps no inode
+    count). A bar against either stood empty while the work ran and filled
+    at once when it ended; the count is what moves.
     """
 
     DONE = "done"
@@ -463,33 +466,39 @@ class CountProgress(ByteProgress):
         self.unit = unit
         self.upper_bound = upper_bound
 
-    def _render(self, now, tty=False, outcome=None):
-        count = f"{self._done:,}"
-        if outcome == self.DONE:
-            pct, amount = 100.0, f"{count} {self.unit}"
-        elif self.total and self.upper_bound:
-            pct = min(100.0, 100.0 * self._done / self.total)
-            amount = f"{count} of at most {self.total:,} {self.unit}"
-        elif self.total:
-            pct = min(100.0, 100.0 * self._done / self.total)
-            amount = f"{count} of {self.total:,} {self.unit}  {pct:5.1f}%"
-        else:
-            pct, amount = None, f"{count} {self.unit}"
-        suffix = f"  {outcome}" if outcome else ""
-        if not tty:
-            return f"  {self.label}  {amount}{suffix}"
+    def _width(self):
+        """The terminal's columns less the last one, so a rewritten line
+        never wraps."""
         import os
         try:
             width = os.get_terminal_size(
                 self._resolve_stream().fileno()).columns or 80
         except (OSError, AttributeError, ValueError):
             width = 80
-        width -= 1
+        return width - 1
+
+    def _render(self, now, tty=False, outcome=None):
+        count = f"{self._done:,}"
+        suffix = f"  {outcome}" if outcome else ""
+        if not self.total or self.upper_bound:
+            line = f"  {self.label}  {count} {self.unit}{suffix}"
+            if not tty:
+                return line
+            width = self._width()
+            return line[:width].ljust(width)
+        if outcome == self.DONE:
+            pct, amount = 100.0, f"{count} {self.unit}"
+        else:
+            pct = min(100.0, 100.0 * self._done / self.total)
+            amount = f"{count} of {self.total:,} {self.unit}  {pct:5.1f}%"
+        if not tty:
+            return f"  {self.label}  {amount}{suffix}"
+        width = self._width()
         metrics = f"{amount}{suffix}"
         # The label is one of the caller's own short phrases, not a file
         # name: the bar gives up its cells before the label gives up a letter.
         bar_width = max(1, min(20, width - len(metrics) - len(self.label) - 6))
-        cells = int(pct * bar_width / 100) if pct is not None else 0
+        cells = int(pct * bar_width / 100)
         label = self.label[:max(0, width - len(metrics) - bar_width - 6)]
         prefix = f"{label} " if label else ""
         return (f"  {prefix}[{'=' * cells}{' ' * (bar_width - cells)}] "
