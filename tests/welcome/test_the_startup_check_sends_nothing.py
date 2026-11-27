@@ -16,12 +16,14 @@ are probed only when the person starts a download.
 
 What is proven here:
 
-(1) THE START-UP PATH LOOKS UP NO NAME AND OPENS NO SOCKET. The real
-    application is started under a headless display (the GTK broadway
-    backend, as the driver-leg tests run it) with every name-lookup and
-    connect entry point of Python's socket module made to raise and to record
-    the call. No download is started, so any call at all is the start-up
-    path's.
+(1) THE START-UP PATH CALLS NO NAME-LOOKUP OR CONNECT ENTRY POINT OF
+    PYTHON'S SOCKET MODULE IN THE APPLICATION'S OWN PROCESS; a lookup by
+    native code or by a child process is outside this layer, and the
+    real-consumer trace is what sees those. The real application is started
+    under a headless display (the GTK broadway backend, as the driver-leg
+    tests run it) with every name-lookup and connect entry point of Python's
+    socket module made to raise and to record the call. No download is
+    started, so any call at all is the start-up path's.
 (2) THE FINDING WEBSITES PAGE OPENS FROM LOCAL STATE ALONE when that state
     shows a machine on a network with no name server it could use, and the
     banner says why, with the same socket layer raising.
