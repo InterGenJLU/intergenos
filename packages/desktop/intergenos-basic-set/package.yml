@@ -30,7 +30,17 @@ source: []
 dependencies:
   build: []
   host: []
-  runtime: []
+  runtime:
+  - firefox      # browse the web
+  - thunderbird  # read and send email
+  - celluloid    # play video
+  - mpv          # play video from the command line, and the engine celluloid drives
+  - bottom       # watch processes and resources
+  - dust         # see what fills a disk
+  - eza          # list files
+  - tealdeer     # read short examples of a command
+  - zoxide       # change to a directory by part of its name
+  - lazygit      # use git in a terminal
 tests:
   enabled: false
   reason: "a meta-package with no source and no compilation: the install step writes one README. What it must pull is checked against that README by tests/installer/test_the_default_install_carries_the_basic_set.py and by the image build's scripts/preflight-install-set.py."

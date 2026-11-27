@@ -7,6 +7,8 @@ homepage: https://github.com/jesseduffield/lazygit
 tier: extra
 build_style: custom
 install_func: do_install
+iso_include: true  # the basic set (packages/desktop/intergenos-basic-set) depends on it, and
+                   # a package on the medium may depend only on what the medium carries.
 source:
   - url: https://github.com/jesseduffield/lazygit/archive/v0.41.0/lazygit-0.41.0.tar.gz
     sha256: f2176fa253588fe4b7118bf83f4316ae3ecb914ae1e99aad8c474e23cea49fb8
