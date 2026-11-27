@@ -40,6 +40,12 @@ dependencies:
   - intergenos-extensions-productivity
   - intergenos-extensions-layout
   - intergenos-extensions-utilities
+  # The basic set, for systems installed before it existed: pkm upgrade
+  # installs every runtime dependency a new release adds that is not
+  # installed (pkm/cli.py, O-005), and every default installation carries
+  # this greeter. A dependency for the transition: it goes once every
+  # supported system carries the set by its installation.
+  - intergenos-basic-set
 verify_paths:
   - /usr/bin/intergen-welcome
   - /usr/libexec/intergen-welcome/intergen-welcome.py

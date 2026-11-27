@@ -43,3 +43,16 @@ refuse a default installation that misses one of these functions.
   use git in a terminal: lazygit
   a shell prompt: starship
   detect the encoding of a text: uchardet
+
+Removing the set
+----------------
+
+pkm remove refuses a package that another installed package depends on,
+and takes several names as one transaction, removing them in the order
+their dependencies allow. The first-boot greeter, intergen-welcome,
+depends on this package, so the two go together:
+
+  pkm remove intergen-welcome intergenos-basic-set
+
+After that, pkm remove takes an application of the set by its own name,
+and refuses, saying why, while another installed package still needs it.
