@@ -2820,7 +2820,7 @@ class InterGenDaemon(InterGenDBusInterface):
             if self._config.get("sentinel.scan.deep_scanner", "local-qwen") != "local-qwen":
                 return  # cloud deep-scanner rides the substrate; wired separately
             from pathlib import Path
-            model_name = self._config.get("sentinel.scan.qwen_model", "Qwen3.5-2B")
+            model_name = self._config.get("sentinel.scan.qwen_model", "InternVL3.5-2B")
             from intergen.model_manager import ModelManager
             mm = ModelManager()
             info = mm.get_model_by_name(model_name)
