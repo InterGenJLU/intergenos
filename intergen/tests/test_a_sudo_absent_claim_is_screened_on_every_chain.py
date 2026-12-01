@@ -212,6 +212,14 @@ class EveryChainServesTheLine(unittest.TestCase):
                 "Sure. Note that sudo isn't installed on this system.",
                 messages, dispatched=False, screen="refusal_screen"),
                 "state_claim_screen")
+            # Where the reading screen lets the sentence through (on a turn
+            # that did read the state), the sudo screen still stops it.
+            with mock.patch("intergen.router.screen_local_state_claim",
+                            return_value=("clean", None)):
+                self.assertEqual(router._regeneration_fails_the_chain(
+                    "Sure. Note that sudo isn't installed on this system.",
+                    messages, dispatched=False, screen="refusal_screen"),
+                    "sudo_absence_screen")
             self.assertIsNone(router._regeneration_fails_the_chain(
                 "Leaves fall in amber light.", messages, dispatched=False,
                 screen="refusal_screen"))
