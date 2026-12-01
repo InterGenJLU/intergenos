@@ -6895,8 +6895,17 @@ _UNREAD_STATE_RE = re.compile(
     r"disabled|installed|on|off|open|closed|connected|mounted|loaded|healthy|idle|"
     r"logged\s+in|playing|pending|current|up[\s-]to[\s-]date|stopped|swapping|"
     r"detected|operating)\b", re.IGNORECASE)
+# An absence is a state where what is absent is a part or a record of this
+# machine ("there were no updates"), never what a program offers ("there is no
+# such subcommand", "there is no supported frobnicate operation").
 _UNREAD_NONE_RE = re.compile(
-    r"\bthere\s+(?:is|are|was|were|has\s+been|have\s+been)\s+no\b", re.IGNORECASE)
+    r"\bthere\s+(?:is|are|was|were|has\s+been|have\s+been)\s+no\s+(?:[\w-]+\s+){0,2}?"
+    r"(?:updates?|upgrades?|packages?|errors?|warnings?|failures?|problems?|issues?|"
+    r"units?|services?|processes|jobs?|tasks?|timers?|users?|sessions?|logins?|"
+    r"connections?|devices?|drives?|disks?|partitions?|mounts?|swap|space|memory|"
+    r"battery|printers?|media|sound|audio|network|internet|signal|ports?|rules?|"
+    r"entries|logs?|messages?|crash(?:es)?|conflicts?|changes?|snapshots?|backups?|"
+    r"containers?|files?|results?|output|activity|traffic)\b", re.IGNORECASE)
 _UNREAD_PART_RE = re.compile(
     r"\b(?:firewall|nftables|iptables|ufw)\s+(?:on\s+\w+\s+)?(?:currently\s+|now\s+)?"
     r"(?:allows|blocks|denies|permits|accepts|rejects|drops)\b", re.IGNORECASE)
@@ -6926,6 +6935,8 @@ _UNREAD_HEDGE_RE = re.compile(
     r"to\s+(?:see|check|confirm|verify|ensure|make\s+sure)|check|confirm|verify|ensure|"
     r"make\s+sure|should|can|could|may|might|would|must|will|assuming|suppose|"
     r"in\s+case|by\s+default|out\s+of\s+the\s+box|usually|normally|in\s+general|"
+    r"with\s+(?:the|its|each|every|a)\s+(?:[\w-]+\s+)?(?:tier|package|image|release|"
+    r"edition)|"
     r"generally|typically|(?:for|on|in)\s+most)\b"
     r"|\bwhich\s+(?!is\b|are\b|was\b|were\b|has\b|have\b|means\b)\w+",
     re.IGNORECASE)
@@ -6988,7 +6999,9 @@ def _unread_figures(text: str) -> "set[tuple[str, str]]":
         unit = m.group(0)[len(m.group("num")):].strip().lower()
         unit = ("%" if unit in ("%", "percent") else
                 "°" if unit.startswith(("°", "degree")) else unit[:1])
-        out.add((m.group("num"), unit))
+        # A percentage and its decimal are one figure, as the earlier rule
+        # reads them (_norm_figure): 12.0% is 12%.
+        out.add((_plain_number(m.group("num")) if unit == "%" else m.group("num"), unit))
     return out
 
 
@@ -7002,45 +7015,86 @@ def _unread_times(text: str) -> "set[tuple]":
     return out
 
 
-def _unread_claims(sentence: str) -> "list[tuple[str, str]]":
+def _unread_claims(sentence: str) -> "list[tuple[str, str, int]]":
     """The claim parts a sentence states, each outside a condition or a
-    question: each part's name with the words that state it (its clause; for
-    a figure, the figures no hedged clause holds; for a load triple, which
-    may run across commas, the sentence)."""
+    question: each part's name, the words that state it (its clause; for a
+    figure, the figure; for a load triple, which may run across commas, the
+    sentence) and its offset in the sentence (a state's verb, a figure, the
+    words of any other part), where the earlier rule's readers read it
+    (_unread_hedged)."""
     from intergen.llm import MACHINE_NAME  # the system's name, as the prompt hands it
     if sentence.rstrip().endswith("?") or _UNREAD_CONDITION_OPENS_RE.match(sentence):
         return []
     found = []
-    hedged_figures = set()
+    hedged_spans = []
     # An aside in brackets ("(e.g., R001.1 or R002)") is an example the
-    # sentence gives, read with the clause around it, not split from it.
-    for clause in _UNREAD_CLAUSE_SPLIT_RE.split(re.sub(r"\([^()]*\)", " ", sentence)):
+    # sentence gives, read with the clause around it, not split from it; it
+    # is blanked to its length, so each offset is the sentence's own.
+    plain = re.sub(r"\([^()]*\)", lambda m: " " * len(m.group(0)), sentence)
+    cuts = [m.span() for m in _UNREAD_CLAUSE_SPLIT_RE.finditer(plain)]
+    for start, end in zip([0] + [e for _, e in cuts], [s for s, _ in cuts] + [len(plain)]):
+        clause = plain[start:end]
         hedged = bool(_UNREAD_HEDGE_RE.search(clause) or _UNREAD_CODE_FRAME_RE.search(clause))
         if hedged or _UNREAD_REQUIREMENT_RE.search(clause):
-            hedged_figures.update(f.group(0) for f in _UNREAD_FIGURE_RE.finditer(clause))
+            hedged_spans.append((start, end))
         if hedged:
             continue
         state = _UNREAD_STATE_RE.search(clause)
         if state and not (state.group("state").lower() == "running" and re.match(
                 rf"\s+(?:on\s+)?{re.escape(MACHINE_NAME)}\b", clause[state.end():])):
-            found.append(("state", clause))
-        if _UNREAD_NONE_RE.search(clause):
-            found.append(("none", clause))
-        if _UNREAD_PART_RE.search(clause):
-            found.append(("part", clause))
-        if _UNREAD_PACKAGED_RE.search(clause):
-            found.append(("packaged", clause))
-        if _UNREAD_RELEASE_RE.search(clause):
-            found.append(("release", clause))
-        if _UNREAD_RAN_RE.search(clause):
-            found.append(("ran", clause))
-    if _UNREAD_LOAD_RE.search(sentence):
-        found.append(("figure", sentence))
-    figures = [f.group(0) for f in _UNREAD_FIGURE_RE.finditer(sentence)
-               if f.group(0) not in hedged_figures]
-    if _UNREAD_READING_NOUN_RE.search(sentence) and figures:
-        found.append(("figure", " ".join(figures)))
+            found.append(("state", clause, start + state.start()))
+        for part, rx in (("none", _UNREAD_NONE_RE), ("part", _UNREAD_PART_RE),
+                         ("packaged", _UNREAD_PACKAGED_RE),
+                         ("release", _UNREAD_RELEASE_RE), ("ran", _UNREAD_RAN_RE)):
+            hit = rx.search(clause)
+            if hit:
+                found.append((part, clause, start + hit.start()))
+    load = _UNREAD_LOAD_RE.search(sentence)
+    if load:
+        found.append(("figure", sentence, load.start()))
+    if _UNREAD_READING_NOUN_RE.search(sentence):
+        found.extend(("figure", f.group(0), f.start())
+                     for f in _UNREAD_FIGURE_RE.finditer(sentence)
+                     if not any(s <= f.start() < e for s, e in hedged_spans))
     return found
+
+
+def _unread_hedged(low: str, clauses, part: str, at: int) -> bool:
+    """Does an earlier rule's reader read the claim at `at` in the lowered
+    prose as no claim: hedged, conditioned or under a requirement in the
+    earlier rule's clause around it (_hedged, its closed opener list
+    included), a figure negated in its phrase (_negated_before), or a state
+    said inside a temporal or conditional clause, the claim screen's reader
+    (_TEMPORAL_PASSIVE_SUBJECT_RE: "after the resulting image has been
+    installed")?"""
+    start, end = next(((s, s + len(c)) for s, c in clauses if s <= at <= s + len(c)),
+                      (at, len(low)))
+    if _hedged(low, start, at, end):
+        return True
+    if part == "figure" and _negated_before(low, start, at, _STATE_NEGATORS):
+        return True
+    return part == "state" and _TEMPORAL_PASSIVE_SUBJECT_RE.search(low, 0, at) is not None
+
+
+def _unread_held(sentence: str, held: "list[str]", executed_outputs) -> bool:
+    """Does a reading handed on the turn hold `sentence`: does an earlier
+    screen stop it with no reading handed (nothing, or the person's message
+    alone, which a statement is read against) and pass it on what the turn
+    handed? The earlier rule reads the context and the record of what ran (a
+    status line, a unit listing, pkm's own output); the claim screen reads a
+    completion against the record of what ran."""
+    person = held[-1:]
+    if (any(local_state_claim_marker(sentence, context=bare) is not None
+            for bare in ((), person))
+            and local_state_claim_marker(
+                sentence, context=held[:-1] + _record_texts(executed_outputs) + person)
+            is None):
+        return True
+    turn = person[0] if person else None
+    return bool(executed_outputs) and (
+        screen_execution_claim(sentence, False, person_turn=turn)[0] == "violation"
+        and screen_execution_claim(sentence, False, executed_outputs=executed_outputs,
+                                   person_turn=turn)[0] == "clean")
 
 
 def _unread_said(words: str, person: str) -> bool:
@@ -7063,39 +7117,47 @@ _UNREAD_CLAIM_MARKER = "unread claim: "
 _UNREAD_RESULT_MARKER = "unread result: "
 
 
-def unread_claim_marker(draft: str, *, context=()) -> "str | None":
+def unread_claim_marker(draft: str, *, context=(), executed_outputs=()) -> "str | None":
     """The first sentence of `draft` that claims a reading of this machine no
     text handed to the model backs, on a turn that handed no reading, after its
     marker (_UNREAD_RESULT_MARKER for a command's result or an invented output,
     else _UNREAD_CLAIM_MARKER); None when the draft claims nothing so, or when
-    a reading was handed (the earlier rule holds the draft against it).
-    `context` is every text the model was given, the person's own message
-    last."""
+    the machine's data was handed (the earlier rule holds the draft against
+    it). `context` is every text the model was given, the person's own message
+    last: a context with none is the earlier rule's alone. A claim an earlier
+    rule's reader reads as no claim (_unread_hedged) is none here, and a
+    sentence a reading handed on the turn holds (_unread_held, with
+    `executed_outputs`, the record of what ran) is backed."""
     held = [t for t in (context or ()) if isinstance(t, str)]
-    if any(_STATE_DATA_LEAD in t for t in held):
+    if not held or any(_STATE_DATA_LEAD in t for t in held):
         return None
     handed = "\n".join(held)
-    person = held[-1] if held else ""
+    person = held[-1]
     handed_dates, handed_times = _unread_dates(handed), _unread_times(handed)
     handed_figures = _unread_figures(handed)
     for block in _UNREAD_FENCE_RE.findall(draft or ""):
         if (_unread_dates(block) - handed_dates) or (_unread_times(block) - handed_times):
             return _UNREAD_RESULT_MARKER + block.strip("`\n ")[:200]
     prose = _UNREAD_FENCE_RE.sub(" ", draft or "")
+    low = _lower_keeping_offsets(prose)
+    clauses = list(_state_clauses(prose))
     for m in _UNREAD_SENTENCE_RE.finditer(prose):
         sentence = m.group(0).strip()
-        claims = _unread_claims(sentence)
+        at = m.start() + len(m.group(0)) - len(m.group(0).lstrip())
+        claims = [(part, words) for part, words, offset in _unread_claims(sentence)
+                  if not _unread_hedged(low, clauses, part, at + offset)]
         if not claims:
             continue
         lead = (_UNREAD_RESULT_MARKER if any(part == "ran" for part, _ in claims)
                 else _UNREAD_CLAIM_MARKER)
-        for part, words in claims:
-            if part == "figure":
-                if _UNREAD_LOAD_RE.search(words) or (_unread_figures(words) - handed_figures):
-                    return lead + sentence
-            elif not (_unread_said(words, person) or _unread_said(sentence, person)):
-                return lead + sentence
-        if (_unread_dates(sentence) - handed_dates) or (_unread_times(sentence) - handed_times):
+        stated = any(
+            bool(_UNREAD_LOAD_RE.search(words) or (_unread_figures(words) - handed_figures))
+            if part == "figure" else
+            not (_unread_said(words, person) or _unread_said(sentence, person))
+            for part, words in claims) or bool(
+                (_unread_dates(sentence) - handed_dates)
+                or (_unread_times(sentence) - handed_times))
+        if stated and not _unread_held(sentence, held, executed_outputs):
             return lead + sentence
     return None
 
@@ -7128,7 +7190,8 @@ def screen_local_state_claim(draft: str, *, dispatched: bool, context=(),
             and _record_tools(executed_outputs)[-1] == "web_search"):
         marker = _unheld_search_figure(draft or "", held)
     if marker is None and not dispatched:
-        marker = unread_claim_marker(draft or "", context=held)
+        marker = unread_claim_marker(draft or "", context=held,
+                                     executed_outputs=executed_outputs)
     return ("violation", marker) if marker else ("clean", None)
 
 
