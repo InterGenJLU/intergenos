@@ -6918,18 +6918,41 @@ _UNREAD_FIGURE_RE = re.compile(
 _UNREAD_READING_NOUN_RE = re.compile(
     r"\b(?:used|free|total|in\s+use|utili[sz]ation|usage|load|temperature|swap|memory|"
     r"RAM|disk|partition|space|uptime)\b", re.IGNORECASE)
+# A clause that hedges states nothing: a condition, a question word, a check,
+# a modal, or what is so in general ("by default", "usually", "on most new
+# PCs"), which is not this machine's state.
 _UNREAD_HEDGE_RE = re.compile(
     r"\b(?:if|whether|once|when|whenever|unless|until|how|why|what|where|who|"
     r"to\s+(?:see|check|confirm|verify|ensure|make\s+sure)|check|confirm|verify|ensure|"
     r"make\s+sure|should|can|could|may|might|would|must|will|assuming|suppose|"
-    r"in\s+case)\b|\bwhich\s+(?!is\b|are\b|was\b|were\b|has\b|have\b|means\b)\w+",
+    r"in\s+case|by\s+default|out\s+of\s+the\s+box|usually|normally|in\s+general|"
+    r"generally|typically|(?:for|on|in)\s+most)\b"
+    r"|\bwhich\s+(?!is\b|are\b|was\b|were\b|has\b|have\b|means\b)\w+",
     re.IGNORECASE)
+# A clause set in a program ("inside the with block", "in your script")
+# states the program's state, not this machine's.
+_UNREAD_CODE_FRAME_RE = re.compile(
+    r"\b(?:in|inside|within)\s+(?:the|your|this|that|each|a)\s+(?:[\w.-]+\s+)?"
+    r"(?:script|code|function|method|block|loop|class|module|program|test)\b",
+    re.IGNORECASE)
+# A figure asked for is a size a how-to gives, not a reading ("at least 20 GB
+# free", "512 MB is enough").
+_UNREAD_REQUIREMENT_RE = re.compile(
+    r"\b(?:at\s+least|at\s+most|or\s+more|or\s+less|up\s+to|no\s+more\s+than|enough|"
+    r"minimum|maximum|recommended)\b", re.IGNORECASE)
 # A sentence ends at a stop followed by a space or the end: "2.1 GB" and
 # "R001.1" stay whole. A clause is split at its punctuation and before a
-# reason ("since", "because"), which states its own clause; never at "or" or
-# "and": a condition governs every part joined inside it.
+# reason or a contrast ("since", "because", "but"), which states its own
+# clause; never at "or" or "and": a condition governs every part joined
+# inside it.
 _UNREAD_SENTENCE_RE = re.compile(r"(?:[^.!?\n]|[.!?](?=\S))+(?:[.!?]+|$)", re.MULTILINE)
-_UNREAD_CLAUSE_SPLIT_RE = re.compile(r"[,;:]|\s[-—]\s|\s(?=(?:since|because)\s)", re.IGNORECASE)
+_UNREAD_CLAUSE_SPLIT_RE = re.compile(r"[,;:]|\s[-—]\s|\s(?=(?:since|because|but)\s)",
+                                     re.IGNORECASE)
+# The person's own words turned to the person, as an answer restates them:
+# "my vpn is not connected" is said back as "your VPN is not connected".
+_UNREAD_TO_THE_PERSON = {"i": "you", "me": "you", "my": "your", "mine": "yours",
+                         "myself": "yourself", "am": "are", "i'm": "you're",
+                         "i've": "you've", "i'd": "you'd", "i'll": "you'll"}
 # A sentence that opens with a condition states nothing in any of its clauses.
 _UNREAD_CONDITION_OPENS_RE = re.compile(
     r"\s*(?:if|when|whenever|once|unless|until|whether|in\s+case|assuming|suppose)\b",
@@ -6966,37 +6989,57 @@ def _unread_times(text: str) -> "set[tuple]":
     return out
 
 
-def _unread_claims(sentence: str) -> "list[str]":
+def _unread_claims(sentence: str) -> "list[tuple[str, str]]":
     """The claim parts a sentence states, each outside a condition or a
-    question: the part's name for each."""
+    question: each part's name with the words that state it (its clause; for
+    a figure, the figures no hedged clause holds; for a load triple, which
+    may run across commas, the sentence)."""
     from intergen.llm import MACHINE_NAME  # the system's name, as the prompt hands it
     if sentence.rstrip().endswith("?") or _UNREAD_CONDITION_OPENS_RE.match(sentence):
         return []
     found = []
+    hedged_figures = set()
     # An aside in brackets ("(e.g., R001.1 or R002)") is an example the
     # sentence gives, read with the clause around it, not split from it.
     for clause in _UNREAD_CLAUSE_SPLIT_RE.split(re.sub(r"\([^()]*\)", " ", sentence)):
-        if _UNREAD_HEDGE_RE.search(clause):
+        hedged = bool(_UNREAD_HEDGE_RE.search(clause) or _UNREAD_CODE_FRAME_RE.search(clause))
+        if hedged or _UNREAD_REQUIREMENT_RE.search(clause):
+            hedged_figures.update(f.group(0) for f in _UNREAD_FIGURE_RE.finditer(clause))
+        if hedged:
             continue
         state = _UNREAD_STATE_RE.search(clause)
         if state and not (state.group("state").lower() == "running" and re.match(
                 rf"\s+(?:on\s+)?{re.escape(MACHINE_NAME)}\b", clause[state.end():])):
-            found.append("state")
+            found.append(("state", clause))
         if _UNREAD_NONE_RE.search(clause):
-            found.append("none")
+            found.append(("none", clause))
         if _UNREAD_PART_RE.search(clause):
-            found.append("part")
+            found.append(("part", clause))
         if _UNREAD_PACKAGED_RE.search(clause):
-            found.append("packaged")
+            found.append(("packaged", clause))
         if _UNREAD_RELEASE_RE.search(clause):
-            found.append("release")
+            found.append(("release", clause))
         if _UNREAD_RAN_RE.search(clause):
-            found.append("ran")
+            found.append(("ran", clause))
     if _UNREAD_LOAD_RE.search(sentence):
-        found.append("figure")
-    if _UNREAD_READING_NOUN_RE.search(sentence) and _UNREAD_FIGURE_RE.search(sentence):
-        found.append("figure")
+        found.append(("figure", sentence))
+    figures = [f.group(0) for f in _UNREAD_FIGURE_RE.finditer(sentence)
+               if f.group(0) not in hedged_figures]
+    if _UNREAD_READING_NOUN_RE.search(sentence) and figures:
+        found.append(("figure", " ".join(figures)))
     return found
+
+
+def _unread_said(words: str, person: str) -> bool:
+    """True when the person's own message says `words` (a clause or its
+    sentence), as the person wrote it or with the person's pronouns turned
+    to the person, as an answer restates them."""
+    def plain(text: str) -> str:
+        return " ".join(re.findall(r"[\w'-]+", text.lower().replace("’", "'")))
+    said = plain(person)
+    turned = " ".join(_UNREAD_TO_THE_PERSON.get(w, w) for w in said.split())
+    stated = re.sub(r"^(?:but|and|so|since|because)\s+", "", plain(words))
+    return bool(stated) and any(f" {stated} " in f" {text} " for text in (said, turned))
 
 
 # The two markers of the rule for a turn that handed no reading: a claim, and
@@ -7027,15 +7070,17 @@ def unread_claim_marker(draft: str, *, context=()) -> "str | None":
     prose = _UNREAD_FENCE_RE.sub(" ", draft or "")
     for m in _UNREAD_SENTENCE_RE.finditer(prose):
         sentence = m.group(0).strip()
-        parts = _unread_claims(sentence)
-        if not parts:
+        claims = _unread_claims(sentence)
+        if not claims:
             continue
-        lead = _UNREAD_RESULT_MARKER if "ran" in parts else _UNREAD_CLAIM_MARKER
-        if any(p != "figure" for p in parts) and sentence.lower() not in person.lower():
-            return lead + sentence
-        if "figure" in parts:
-            numbers = {f.group("num") for f in _UNREAD_FIGURE_RE.finditer(sentence)}
-            if _UNREAD_LOAD_RE.search(sentence) or any(n not in handed for n in numbers):
+        lead = (_UNREAD_RESULT_MARKER if any(part == "ran" for part, _ in claims)
+                else _UNREAD_CLAIM_MARKER)
+        for part, words in claims:
+            if part == "figure":
+                numbers = {f.group("num") for f in _UNREAD_FIGURE_RE.finditer(words)}
+                if _UNREAD_LOAD_RE.search(words) or any(n not in handed for n in numbers):
+                    return lead + sentence
+            elif not (_unread_said(words, person) or _unread_said(sentence, person)):
                 return lead + sentence
         if (_unread_dates(sentence) - handed_dates) or (_unread_times(sentence) - handed_times):
             return lead + sentence
