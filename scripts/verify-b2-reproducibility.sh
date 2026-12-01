@@ -130,18 +130,18 @@ for BIN in "$WORK/A/shimx64.efi" "$WORK/B/shimx64.efi"; do
 done
 
 # Check 9: Vendor cert consistency — DER and PEM encode same certificate
-OPENSSL_AVAILABLE=0
-if command -v openssl &>/dev/null; then
-    OPENSSL_AVAILABLE=1
-    DER_FP_A=$(openssl x509 -inform DER -in "$WORK/A/vendor_cert.der" -noout -fingerprint -sha256 2>/dev/null | sed 's/.*=//')
-    PEM_FP_A=$(openssl x509 -in "$WORK/A/vendor_cert.pem" -noout -fingerprint -sha256 2>/dev/null | sed 's/.*=//')
+OPENSSL="$(command -v openssl 2>/dev/null || true)"
+if [ -n "$OPENSSL" ] && [ -x "$OPENSSL" ]; then
+    DER_FP_A=$("$OPENSSL" x509 -inform DER -in "$WORK/A/vendor_cert.der" -noout -fingerprint -sha256 2>/dev/null | sed 's/.*=//')
+    PEM_FP_A=$("$OPENSSL" x509 -in "$WORK/A/vendor_cert.pem" -noout -fingerprint -sha256 2>/dev/null | sed 's/.*=//')
     if [ "$DER_FP_A" = "$PEM_FP_A" ] && [ -n "$DER_FP_A" ]; then
         pass "CERT-CONSISTENCY: DER and PEM encode same cert (SHA256 FP: $DER_FP_A)"
     else
         fail "CERT-CONSISTENCY: DER FP ($DER_FP_A) != PEM FP ($PEM_FP_A)"
     fi
 else
-    pass "CERT-CONSISTENCY: SKIPPED (openssl not available in this environment)"
+    echo "error: cannot check certificate consistency: openssl is not available as an executable in PATH." >&2
+    exit 1
 fi
 
 # Final verdict
