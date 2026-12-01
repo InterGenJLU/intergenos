@@ -56,7 +56,7 @@ def read(root: str | Path = "/") -> dict:
                 raise ValueError("battery capacity and charging status are unavailable")
             readings.append({"path": device.relative_to(root).as_posix(),
                              "name": device.name, "capacity_percent": capacity,
-                             "charge_status": status})
+                             "charge_status": status, "scope": optional(device / "scope")})
         except (OSError, ValueError) as error:
             failed(device, error)
 

@@ -28,8 +28,8 @@ def test_capacity_status_multiple_batteries_and_mains(tmp_path):
     put(tmp_path, "BAT1", type="Battery", capacity="0", status="Charging")
     put(tmp_path, "AC", type="Mains", online="1")
     assert reader()(tmp_path) == {"status": "ok", "readings": [
-        {"path": "sys/class/power_supply/BAT0", "name": "BAT0", "capacity_percent": 73, "charge_status": "Discharging"},
-        {"path": "sys/class/power_supply/BAT1", "name": "BAT1", "capacity_percent": 0, "charge_status": "Charging"},
+        {"path": "sys/class/power_supply/BAT0", "name": "BAT0", "capacity_percent": 73, "charge_status": "Discharging", "scope": None},
+        {"path": "sys/class/power_supply/BAT1", "name": "BAT1", "capacity_percent": 0, "charge_status": "Charging", "scope": None},
     ], "errors": []}
 
 
@@ -121,3 +121,12 @@ def test_capacity_above_one_hundred_is_preserved_as_reported(tmp_path, value):
     assert result["status"] == "ok"
     assert result["readings"][0]["capacity_percent"] == value
     assert result["errors"] == []
+
+
+def test_device_and_system_batteries_keep_their_kernel_scope(tmp_path):
+    put(tmp_path, "BAT0", type="Battery", capacity="80", scope="System")
+    put(tmp_path, "mouse0", type="Battery", capacity="60", scope="Device")
+    result = reader()(tmp_path)
+    assert result["status"] == "ok"
+    assert {row["name"]: row.get("scope") for row in result["readings"]} == {
+        "BAT0": "System", "mouse0": "Device"}
