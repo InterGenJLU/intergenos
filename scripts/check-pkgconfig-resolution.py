@@ -81,6 +81,8 @@ def resolve(pkg_config: str, root: Path, libdir: str, sharedir: str, module: str
                        env=env, capture_output=True, text=True)
     if r.returncode == 0:
         return True, ""
+    if r.returncode != 1:
+        raise RuntimeError(f"pkg-config failed with exit {r.returncode}")
     err = (r.stderr or r.stdout).strip().splitlines()
     first = next((l for l in err if "not found" in l or "Package" in l), err[0] if err else "")
     return False, first.strip()
@@ -114,16 +116,25 @@ def main() -> int:
     seen: set[str] = set()
     for libdir, sharedir in PKGCONFIG_DIRS:
         d = args.root / libdir
-        if not d.is_dir():
+        try:
+            files = sorted(p for p in d.iterdir() if p.match("*.pc"))
+        except FileNotFoundError:
             continue
-        files = sorted(p for p in d.glob("*.pc"))
+        except OSError as error:
+            print(f"FATAL: cannot enumerate pkg-config files at {d}: {error}", file=sys.stderr)
+            return 2
         n_dir = 0
         for pc in files:
             module = pc.name[:-3]
             n_dir += 1
             scanned += 1
             seen.add(module)
-            ok, err = resolve(pkg_config, args.root, libdir, sharedir, module)
+            try:
+                pc.read_bytes()
+                ok, err = resolve(pkg_config, args.root, libdir, sharedir, module)
+            except (OSError, RuntimeError) as error:
+                print(f"FATAL: cannot check pkg-config module {pc}: {error}", file=sys.stderr)
+                return 2
             if ok:
                 continue
             if module in allow:
