@@ -486,7 +486,9 @@ PHRASINGS = (
     ("what's my ip on that server?", "ip_answer", "ip", ["direct_answer", "ip"], ""),
     ("how do i take a screenshot", "explain", "explain", ["direct_answer", "explain"], ""),
     ("how do i fold a paper crane", "llm_freeform", "explain", ["direct_answer", "explain"], ""),
-    ("what can you do", "identity", "identity", ["direct_answer", "explain"], ""),
+    # A question about what the assistant does: the direct-answer entry is
+    # skipped before its probe, and the explain entry answers it.
+    ("what can you do", "identity", "identity", ["explain"], ""),
     ("take a screenshot", "keyword", "keyword", ["direct_answer", "keyword"], ""),
     ("is sshd running on the server", "keyword", "keyword", ["direct_answer", "keyword"], ""),
     ("can you take a screenshot?", "keyword", "keyword", ["direct_answer", "keyword"], ""),
