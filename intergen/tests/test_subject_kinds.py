@@ -231,3 +231,42 @@ def test_package_inventory_does_not_load_network_clients(fixture_root):
         text=True,
     )
     assert json.loads(result) == []
+
+
+@pytest.mark.parametrize("text", [
+    "is the update still running",
+    "is the update stiill running",
+    "THE UPDATE IS STILL RUNNING",
+    "are the updates running",
+    "the updates are still running",
+    "was the update running",
+    "the update is not running",
+    "the update is no longer running",
+    "is the update\tstill  running?",
+])
+def test_a_running_update_names_an_activity(text):
+    assert reader().read_subject_kinds(text, names={}) == {
+        "part:run": frozenset({"update"})
+    }
+
+
+@pytest.mark.parametrize("text", [
+    "check for updates",
+    "show the update status",
+    "are security updates available",
+    "is the update current",
+    "the update is available while axview is running",
+    "is the update and axview still running",
+    "is the update utterly running",
+    "is the update still runningly",
+])
+def test_other_update_meanings_keep_the_security_kind(text):
+    kinds = reader().read_subject_kinds(text, names={})
+    assert "update" in kinds["part:security"]
+    assert "part:run" not in kinds
+
+
+def test_a_running_update_preserves_other_security_subjects():
+    assert reader().read_subject_kinds(
+        "is the update still running and is the firewall on", names={}
+    ) == {"part:run": frozenset({"update"}), "part:security": frozenset({"firewall"})}

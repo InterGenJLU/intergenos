@@ -41,6 +41,18 @@ _FUNCTION = frozenset((
 ).split())
 # Keep this token rule independent of the classifier that calls the lookup.
 _TOKEN = re.compile(r"(?:[^\W_]|')+")
+# These predicates are held data, like the subject table. No arbitrary word
+# can occupy a modifier position; the repeated vowel is an explicit spelling.
+_RUNNING_PREDICATES = (
+    "running", "still running", "stiill running", "not running", "no longer running",
+    "is running", "is still running", "is stiill running",
+    "are running", "are still running", "was running", "was still running",
+    "were running", "were still running", "isn't running", "aren't running",
+    "is not running", "are not running", "is no longer running", "are no longer running",
+)
+_RUNNING_UPDATE = re.compile(
+    r"\bupdates? (?:" + "|".join(re.escape(value) for value in _RUNNING_PREDICATES) + r")\b"
+)
 
 
 @lru_cache(maxsize=1)
@@ -87,6 +99,12 @@ def read_subject_kinds(
     for pattern, family, entry in phrases:
         if pattern.search(low):
             found["part:" + family].add(entry)
+    if ("update" in found.get("part:security", ())
+            and _RUNNING_UPDATE.search(" ".join(low.split()))):
+        found["part:security"].remove("update")
+        if not found["part:security"]:
+            del found["part:security"]
+        found["part:run"].add("update")
     tabled = {word for matched in found.values() for word in matched} | set(table_words)
     for kind, known in names.items():
         for word in words:
