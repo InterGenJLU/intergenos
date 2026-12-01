@@ -137,3 +137,11 @@ def test_fixture_links_cannot_read_another_root(tmp_path):
     assert result["status"] == "unavailable"
     assert result["readings"] == []
     assert "outside the supplied root" in result["errors"][0]["error"]
+
+
+def test_regular_class_file_beside_an_interface_is_ignored(tmp_path):
+    interface(tmp_path)
+    (tmp_path / "sys/class/net/bonding_masters").write_text("")
+    assert reader()(tmp_path) == {"status": "ok", "readings": [
+        {"kind": "interface", "name": "wifi0", "path": "sys/class/net/wifi0", "operstate": "up"},
+    ], "errors": []}

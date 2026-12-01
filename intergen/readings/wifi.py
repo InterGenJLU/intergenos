@@ -46,6 +46,8 @@ def read(root: str | Path = "/") -> dict:
 
     for device in entries(root / "sys/class/net"):
         try:
+            if not stat.S_ISDIR(checked(device).stat().st_mode):
+                continue
             markers = [path for path in entries(device) if path.name in {"wireless", "phy80211"}]
             if not any(stat.S_ISDIR(checked(path).stat().st_mode) for path in markers):
                 continue
