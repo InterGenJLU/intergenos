@@ -938,15 +938,20 @@ def ensure_extracted(tarball: Path, cache_root: Path, pkg_name: str,
                 for name in wanted:
                     zf.extract(name, pkg_cache)
         elif suffix.endswith(".tar.lz"):
-            # lzip: use subprocess + tar's --wildcards to extract selectively
-            cmd = ["tar", "--lzip", "-xf", str(tarball), "-C", str(pkg_cache),
-                   "--wildcards"]
-            for n in WANTED_FILE_NAMES:
-                cmd.append(f"*/{n}")
-            # Tar exits 0 even if no matches found
-            res = subprocess.run(cmd, capture_output=True)
-            if res.returncode != 0 and b"Not found in archive" not in res.stderr:
-                return None, f"extract-failed (lzip): {res.stderr.decode(errors='replace')[:200]}"
+            # List successfully first, so absent patterns need no failed
+            # extraction and no operational error is excused by its text.
+            listing = subprocess.run(["tar", "--lzip", "-tf", str(tarball)],
+                                     capture_output=True)
+            if listing.returncode != 0:
+                return None, f"extract-failed (lzip listing): {listing.stderr.decode(errors='replace')[:200]}"
+            wanted = [name for name in listing.stdout.decode().splitlines()
+                      if _wanted_member(name)]
+            if wanted:
+                cmd = ["tar", "--lzip", "-xf", str(tarball), "-C", str(pkg_cache),
+                       "--", *wanted]
+                res = subprocess.run(cmd, capture_output=True)
+                if res.returncode != 0:
+                    return None, f"extract-failed (lzip): {res.stderr.decode(errors='replace')[:200]}"
         else:
             with tarfile.open(tarball) as tf:
                 # Walk members; extract only wanted basenames
@@ -1021,7 +1026,10 @@ def scan_package(pkg_name: str, pkg_info: dict, sources: Path, cache: Path,
     configure_ac = None
     meson_builds: list[Path] = []
     cmake_lists: list[Path] = []
-    for root, dirs, files in os.walk(extracted):
+    def walk_error(error):
+        raise error
+
+    for root, dirs, files in os.walk(extracted, onerror=walk_error):
         # Skip vendored deps + test fixtures dirs to reduce noise
         dirs[:] = [d for d in dirs if d not in
                    ("vendor", "third_party", "thirdparty", "subprojects",
@@ -1062,10 +1070,7 @@ def scan_package(pkg_name: str, pkg_info: dict, sources: Path, cache: Path,
 
     def read(file_path: Path) -> str:
         if file_path not in file_contents:
-            try:
-                file_contents[file_path] = file_path.read_text(errors="replace")
-            except OSError:
-                file_contents[file_path] = ""
+            file_contents[file_path] = file_path.read_text()
         return file_contents[file_path]
 
     if configure_ac is not None:
@@ -1264,6 +1269,9 @@ def scan(repo: Path, sources: Path, cache: Path, aliases: dict,
                 pkg_paths[pkg_dir.name] = yml
 
     known_pkgs = set(pkg_paths.keys())
+    if not known_pkgs:
+        return [{"type": "SCAN-ERROR", "consumer": "package inventory",
+                 "error": f"no package manifests found under {pkgs_dir}"}]
 
     selected = sorted(known_pkgs)
     if only:
