@@ -509,13 +509,22 @@ if [ "$SKIP_SIGN" != true ]; then
             CORRECTIVE_SERVED_INDEX=$(mktemp)
             cp "$LIVE_INDEX_TMP" "$CORRECTIVE_SERVED_INDEX"
         else
-        python3 - "$ARCHIVE_DIR" "$LIVE_INDEX_TMP" <<'PYGATE' || { rm -f "$LIVE_INDEX_TMP"; echo "ERROR: version-release gate failed — bump release(s) and re-run" >&2; exit 1; }
-import sys, gzip, json, hashlib, tarfile, glob, os
+        python3 - "$ARCHIVE_DIR" "$LIVE_INDEX_TMP" <<'PYGATE' || { rm -f "$LIVE_INDEX_TMP"; echo "ERROR: version-release gate failed — see the diagnostic above" >&2; exit 1; }
+import sys, gzip, json, hashlib, tarfile, os
 sys.path.insert(0, ".")
 from pkm.version import compare, VersionParseError
 archive_dir, live_index = sys.argv[1], sys.argv[2]
-with gzip.open(live_index, "rt", encoding="utf-8") as f:
-    live = json.load(f).get("packages", {})
+def cannot_check(detail):
+    print(f"ERROR: cannot check staged package advancement: {detail}", file=sys.stderr)
+    sys.exit(2)
+try:
+    with gzip.open(live_index, "rt", encoding="utf-8") as f:
+        document = json.load(f)
+    live = document.get("packages") if isinstance(document, dict) else None
+    if not isinstance(live, dict):
+        cannot_check("live index has no packages mapping")
+except (OSError, ValueError) as error:
+    cannot_check(f"live index is unreadable: {error}")
 def pkginfo(tar_path):
     with tarfile.open(tar_path, "r:gz") as t:
         for cand in ("./.PKGINFO", ".PKGINFO"):
@@ -523,13 +532,16 @@ def pkginfo(tar_path):
                 m = t.getmember(cand)
             except KeyError:
                 continue
+            handle = t.extractfile(m) if m.isfile() else None
+            if handle is None:
+                raise ValueError(f"{tar_path}: .PKGINFO is not a readable file")
             kv = {}
-            for line in t.extractfile(m).read().decode().splitlines():
+            for line in handle.read().decode().splitlines():
                 if "=" in line:
                     k, v = line.split("=", 1)
                     kv[k.strip()] = v.strip()
             return kv
-    return {}
+    raise ValueError(f"{tar_path}: .PKGINFO is absent")
 def sha256(p):
     h = hashlib.sha256()
     with open(p, "rb") as fh:
@@ -537,16 +549,39 @@ def sha256(p):
             h.update(chunk)
     return h.hexdigest()
 problems = []
-for arc in sorted(glob.glob(os.path.join(archive_dir, "*.igos.tar.gz"))):
-    info = pkginfo(arc)
+try:
+    with os.scandir(archive_dir) as entries:
+        archives = sorted(entry.path for entry in entries if entry.name.endswith(".igos.tar.gz"))
+except OSError as error:
+    cannot_check(f"archive directory is unreadable: {error}")
+if not archives:
+    print("  NOT RUN — no staged archives to compare")
+    sys.exit(0)
+compared = new = unchanged = 0
+for arc in archives:
+    try:
+        info = pkginfo(arc)
+    except (OSError, ValueError, tarfile.TarError) as error:
+        cannot_check(f"{arc}: {error}")
     name, ver, rel = info.get("pkgname"), info.get("pkgver"), info.get("pkgrel")
-    if not name or name not in live:
+    if not name or not ver:
+        cannot_check(f"{arc}: pkgname or pkgver is absent")
+    staged = {"version": ver, "release": rel}
+    try:
+        compare(staged, staged)
+    except VersionParseError as error:
+        cannot_check(f"{arc}: {error}")
+    if name not in live:
+        new += 1
         continue  # brand-new package — nothing live to advance past
     lv = live[name]
+    if not isinstance(lv, dict):
+        cannot_check(f"live entry for {name} is not a mapping")
     if lv.get("sha256") == sha256(arc):
+        unchanged += 1
         continue  # unchanged bytes — no advancement required
     # bytes differ → must be strictly newer than the live (version, release)
-    staged = {"version": ver, "release": rel}
+    compared += 1
     livev = {"version": lv.get("version"), "release": lv.get("release", 1)}
     try:
         if compare(staged, livev) <= 0:
@@ -565,7 +600,8 @@ if problems:
     print("  live version-release will never see it via `pkm upgrade`. Bump `release:` in each", file=sys.stderr)
     print("  package.yml, rebuild, re-stage, then re-publish.", file=sys.stderr)
     sys.exit(1)
-print(f"  OK — all changed packages strictly advance ({len(live)} live entries checked)")
+print(f"  OK — {compared} changed package(s) strictly advance; "
+      f"{new} new package(s) have readable identity; {unchanged} unchanged archive(s)")
 PYGATE
         fi
     else
