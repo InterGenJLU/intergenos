@@ -1303,13 +1303,22 @@ def _state_question(text: str, subject: "re.Pattern | None" = None, *,
     given the stage's subject pattern, a sentence that is the subject alone
     asks too."""
     from intergen.intents import without_a_local_place
+    from intergen.reading_openings import plain_opening, without_opening_clause
     t = (text or "").strip()
     if not t or _STATE_RELAY_FRAME_RE.match(t):
         return ""
     asks = []
     for sentence in _STATE_SENTENCE_END_RE.split(t):
         s = sentence.strip()
-        bare = _without_discourse_lead(_STATE_LEAD_IN_RE.sub("", s).strip())
+        # The opening is read through the closed lists of reading_openings: a
+        # word of it typed one key off reads as its word ("plaese", "tlel me"),
+        # and a no-web or place clause closed by a comma ("without going
+        # online, ...", "from this machine, ...") is set aside with the
+        # lead-ins after it. The sentence kept is the one typed.
+        bare = _without_discourse_lead(_STATE_LEAD_IN_RE.sub("", plain_opening(s)).strip())
+        clause_free = without_opening_clause(bare)
+        if clause_free != bare:
+            bare = _without_discourse_lead(_STATE_LEAD_IN_RE.sub("", clause_free).strip())
         if request_prefix is not None:
             prefix = request_prefix.match(bare)
             if prefix is not None:

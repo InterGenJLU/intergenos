@@ -493,7 +493,14 @@ _PLACE_WORD_RE = re.compile(r"[\w'./~%+@-]+")
 _PLACE_CLOSING_WORDS = (
     ("right", "here"), ("here",), ("right", "now"), ("now",), ("today",),
     ("currently",), ("at", "the", "moment"),
-    ("at", "this", "moment"), ("at", "present"), ("please",), ("thanks",),
+    ("at", "this", "moment"), ("at", "present"),
+    # A time tail is a closed list, never a pattern: these days and its
+    # like, and the forms typed one key off that the questions of the class
+    # held ("is secure boot on these dyas", "at thiis moment"), which were
+    # read as another place.
+    ("these", "days"), ("nowadays",), ("these", "dyas"), ("currntly",),
+    ("at", "thiis", "moment"), ("at", "ths", "moment"), ("at", "this", "moemnt"),
+    ("please",), ("thanks",),
     ("thank", "you"), ("for", "me"), ("already",), ("again",), ("exactly",),
     ("precisely",), ("roughly",), ("approximately",), ("too",), ("as", "well"),
 )

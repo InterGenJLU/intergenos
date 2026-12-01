@@ -62,6 +62,9 @@ verify_paths:
   # read these via Path(__file__)/data/; missing = a silently-degraded gate.
   - /usr/lib/python3.14/site-packages/intergen/data/capability-surface.json
   - /usr/lib/python3.14/site-packages/intergen/data/readonly-state-map.json
+  # The state-question gate's closed opening lists (intergen/reading_openings.py):
+  # missing = every opening read as typed, logged at WARN.
+  - /usr/lib/python3.14/site-packages/intergen/data/reading-openings.json
   # Secondary-AMD-GPU runtime-PM pin (desktop monitor-layout integrity on
   # multi-GPU systems; the rule file documents the measured mechanism).
   - /usr/lib/udev/rules.d/70-intergen-compute-gpu-pm.rules
