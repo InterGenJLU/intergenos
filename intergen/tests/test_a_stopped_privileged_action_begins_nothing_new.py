@@ -23,6 +23,12 @@ and the stores and the runtime tree are temporary directories.
 
 The control case has no Stop: the tool runs, which is what shows an absence
 in the other cases is a measurement.
+
+A last case stops the action while it runs: the runner runs the real
+manage_packages tool (told uid 0, as the runner is root), whose pkm is a
+stand-in that holds a TERM with the tree's own pkm/stop.py while it installs
+a dependency and then the package; the Stop lands inside the dependency's
+write, and the reply names what was installed and what was not.
 """
 
 import json
@@ -114,7 +120,18 @@ UNIT = """\
                 time.sleep(0.01)
             return 1
         def get_tool(self, name):
-            return Tool()
+            return TOOL
+
+    if os.environ.get("STANDIN_TOOL") == "manage_packages":
+        # The real tool with the stand-in pkm; the runner is root and this
+        # stand-in is not, so the tool alone is told uid 0.
+        import types
+        from intergen.tools import manage_packages as mp
+        mp.PKM_VENDOR_PATH = os.environ["STANDIN_PKM"]
+        mp.os = types.SimpleNamespace(**{**vars(os), "geteuid": lambda: 0})
+        TOOL = mp.ManagePackagesTool()
+    else:
+        TOOL = Tool()
 
     store = os.environ["STANDIN_STORE"]
     pd._CONSUMED_NONCE_DIR = store
@@ -132,6 +149,36 @@ UNIT = """\
     sys.stdout.flush()
     mark("runner-ended")
     sys.exit(code)
+"""
+
+PKM = """\
+    import os, signal, sys, time
+    sys.path.insert(0, os.environ["STANDIN_TREE"])
+    from pkm import stop
+    d = os.environ["STANDIN_DIR"]
+    def mark(name):
+        open(os.path.join(d, name), "w").close()
+    # pkm install --yes a-neutral-package, holding a TERM as pkm/stop.py does:
+    # the dependency is written first, and the test's Stop lands in that write.
+    try:
+        with stop.command():
+            for name in stop.packages(["a-neutral-dependency", "a-neutral-package"],
+                                      verb="installed"):
+                with stop.writing(name):
+                    held = signal.getsignal(signal.SIGTERM)
+                    def seen(signum, frame, held=held):
+                        mark("pkm-got-term")
+                        held(signum, frame)
+                    signal.signal(signal.SIGTERM, seen)
+                    mark("pkm-writing-" + name)
+                    end = time.monotonic() + 10
+                    while (not os.path.exists(os.path.join(d, "pkm-go"))
+                           and time.monotonic() < end):
+                        time.sleep(0.01)
+                    stop.done(name)
+                print("installed " + name, flush=True)
+    except stop.Stopped as stopped:
+        sys.exit(stop.report(stopped))
 """
 
 SYSTEMCTL = """\
@@ -179,8 +226,10 @@ def chain(monkeypatch):
     systemd_run = _script(bins, "systemd-run", SYSTEMD_RUN)
     systemctl = _script(bins, "systemctl", SYSTEMCTL)
     unit = _script(bins, "unit", UNIT)
+    pkm = _script(bins, "pkm", PKM)
     for name, value in (("STANDIN_DIR", d), ("STANDIN_STORE", store),
                         ("STANDIN_RUNTIME_ROOT", runtime), ("STANDIN_UNIT", unit),
+                        ("STANDIN_PKM", pkm),
                         ("STANDIN_TREE", TREE), ("STANDIN_KEY", KEY),
                         ("XDG_RUNTIME_DIR", uid_dir)):
         monkeypatch.setenv(name, value)
@@ -275,6 +324,15 @@ def _exchange(chain, *, stop_at):
                     for name in os.listdir(os.path.join(chain["uid_dir"], "intergen"))):
                 time.sleep(0.01)
         Path(marks, "go").touch()
+        if stop_at == "while pkm installs":
+            assert _wait_for(os.path.join(marks, "pkm-writing-a-neutral-dependency")), \
+                "pkm never began"
+            stop_at_time = time.monotonic()
+            stop.cancel("stopped-by-user")
+            # The write the Stop came in is finished once the TERM has reached
+            # pkm (or after five seconds, when it never does).
+            _wait_for(os.path.join(marks, "pkm-got-term"), 5.0)
+            Path(marks, "pkm-go").touch()
         serving.join(30)
     assert not serving.is_alive(), "no reply was given"
     _wait_for(os.path.join(marks, "runner-ended"), 3.0)
@@ -320,3 +378,28 @@ def test_a_privileged_action_stopped_before_it_began_runs_nothing(chain, stop_at
         assert words.startswith("Stopped at your request."), exchange
         assert NOTHING_RAN in words, exchange
         assert "may still complete" not in words, exchange
+
+
+def test_a_stop_while_pkm_installs_stops_it_between_packages_and_names_both_lists(
+        chain, monkeypatch):
+    monkeypatch.setenv("STANDIN_TOOL", "manage_packages")
+    seen, _stop_at = _exchange(chain, stop_at="while pkm installs")
+    marks = chain["marks"]
+    exchange = {"request": REQUEST, "call": CALL, "stop": "while pkm installs",
+                "words": seen.get("words"), "panel_words": seen.get("panel_words"),
+                "pkm_marks": sorted(n for n in os.listdir(marks) if n.startswith("pkm-")),
+                "states": seen["states"]}
+    # What went on after the Stop: pkm was handed it inside the dependency's
+    # write, finished that write, and never began the package.
+    assert os.path.exists(os.path.join(marks, "pkm-got-term")), exchange
+    assert not os.path.exists(os.path.join(marks, "pkm-writing-a-neutral-package")), exchange
+    assert seen["states"][-1:] == ["terminal-stopped"], exchange
+    # The words: how the turn ended and pkm's own account, the facts only.
+    for words in (seen.get("words"), seen.get("panel_words")):
+        assert words.startswith("Stopped at your request."), exchange
+        assert ("a-neutral-dependency was being written when the stop came, "
+                "and was finished.") in words, exchange
+        assert "Installed: a-neutral-dependency." in words, exchange
+        assert "Not installed: a-neutral-package." in words, exchange
+        assert "may still complete" not in words, exchange
+        assert NOTHING_RAN not in words, exchange
