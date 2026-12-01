@@ -1103,6 +1103,8 @@ ANSWERED_BY_THE_LIST = [
     ("what is the default gateway", ("part:network", "unit"), "", "is",
      {"part:network": ("gateway",), "unit": ("default",)},
      WHAT_IS_FORM, "network", NETWORK_READS, "IPv4 addresses: address 192.0.2.10"),
+    ("which wifi is this", ("part:device",), "", "", {"part:device": ("wifi",)},
+     "what WORD is this", "wifi", WIFI_READS, WIFI_REPLY),
     # The guard does not read the words i need to know.
     ("i need to know, is the printer online right now", ("part:device", "unit"), "", "",
      {"part:device": ("printer",)}, STATE_FORM, "printer", PRINTER_READS, PRINTER_REPLY),
@@ -1147,6 +1149,27 @@ def test_a_question_form_whose_reader_reads_nothing_is_replied_to_with_the_card(
     assert (request_text, result.source, result.text) == (request_text, SUBJECT_READING, card)  # the request beside
     assert result.answer_linkage.renderer == "subject_card"
     assert not STATE_WORDS & set(rc.tokens(result.text.lower()))
+
+
+def test_a_question_form_a_gate_already_holds_is_answered_by_the_same_reader(walked, monkeypatch):
+    # The words this machine give the subject the kind machine, and a gate of the read-only group holds the turn:
+    # the entry answers it as before the list, by the reader the list's form (what WORD does this machine use)
+    # would ask, and names no form.
+    made, floor = walked
+    request_text, kinds, words = "which dns servers does this machine use", ("machine", "part:network", "unit"), {
+        "part:network": ("dns",)}
+    _named(request_text, kinds, "", "", None)
+    assert router_module._question_form(request_text, frozenset({"dns"})) == "what WORD does this machine use"
+    _hand_in(monkeypatch, made, kinds, "", "", words)
+    _stand_in_reader(monkeypatch, "network", lambda root="/": NETWORK_READS)
+    result = _routed(made, request_text)
+    if floor == "native":
+        assert result.source == TOOL_STAGE, result.source
+        return
+    assert (request_text, result.source, result.text) == (
+        request_text, SUBJECT_READING, "IPv4 addresses: address 192.0.2.10")     # the request beside the reply
+    record = _record_of(SUBJECT_READING)
+    assert record["readings"] == ["reader:network"] and "form" not in record, record
 
 
 # WHAT THE LIST MUST NOT TAKE, each walked with a printer's reader that would answer were it asked: a request to act
