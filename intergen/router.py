@@ -9975,12 +9975,12 @@ class ConversationRouter(RouterInterface):
         # The rule is read for the request's plain form, as the route reads
         # it (_try_keyword_match): a status ask's, else, for a request to act
         # that no rule claims as typed, the package rules' own words
-        # (_act_request_plain_form).
+        # (_request_to_act_plain_form).
         plain = self._status_ask_plain_form(turn.user_input)
         read = turn.user_input if plain is None else plain
         match, owed, notes = self._asked_as_a_reading(self._keyword_claim, read)
         if match.intent_id is None and plain is None:
-            act = self._act_request_plain_form(turn.user_input, typed_claim=match)
+            act = self._request_to_act_plain_form(turn.user_input, typed_claim=match)
             if act is not None:
                 read = act
                 match, owed, notes = self._asked_as_a_reading(self._keyword_claim, read)
@@ -15890,9 +15890,9 @@ class ConversationRouter(RouterInterface):
         barrier_read = match is not None
         plain = self._status_ask_plain_form(user_input)
         # A request to act that no rule claims as typed is read in the package
-        # rules' own words (_act_request_plain_form), as the ladder's keyword
+        # rules' own words (_request_to_act_plain_form), as the ladder's keyword
         # entry read it when it claimed the turn.
-        act = (self._act_request_plain_form(user_input)
+        act = (self._request_to_act_plain_form(user_input)
                if plain is None and match is None else None)
         # Noted for the typed re-read (_typed_arguments): the plain form is cut
         # from the typed text with the same words set aside.
@@ -19647,7 +19647,7 @@ class ConversationRouter(RouterInterface):
         act = getattr(self._typed_storage(), "act_plain_form", None)
         if not spans and typed is not None and act is not None and clause == act:
             # The keyword stage read a request to act in the package rules'
-            # own words (_act_request_plain_form: "need git insatlled" read
+            # own words (_request_to_act_plain_form: "need git insatlled" read
             # as "install git"): no run of the typed words is that form, so
             # it is read from the typed text with the same words set aside and
             # the same verb mapped, its object exactly as the person typed it.
@@ -20852,7 +20852,7 @@ class ConversationRouter(RouterInterface):
             return None
         return plain
 
-    def _act_request_plain_form(self, text: str, *,
+    def _request_to_act_plain_form(self, text: str, *,
                                 typed_claim: "MatchResult | None" = None
                                 ) -> "str | None":
         """THE PLAIN FORM OF A REQUEST TO ACT THAT NO RULE CLAIMS AS TYPED.
