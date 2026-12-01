@@ -8658,8 +8658,13 @@ class ConversationRouter(RouterInterface):
         direct-answer class takes the request is not known before the act, so
         the claim is conditional and names no tool: where no class answers,
         the ladder resumes at the next entry. A split request is left to the
-        entries below, where each clause routes to its own carrier. The claim
-        reads the turn's split and writes nothing."""
+        entries below, where each clause routes to its own carrier. A question
+        about what the assistant does is skipped before any probe runs, read
+        as the explain entry's guard reads it: the attempt reads the act inside
+        the question as the person's own ask ("what do you do when I ask you
+        how much storage I have left" ran the free-space probe), and the
+        explain entry answers it, never acting on it. The claim reads the
+        turn's split and writes nothing."""
         # DIRECT-ANSWER intent class (ge9b finding #3): an enumerated basic that just
         # needs an ANSWER (current time/date, uptime, hostname, disk-free, battery;
         # and the location-gated external basics — weather/daylight/store-open) is
@@ -8675,6 +8680,11 @@ class ConversationRouter(RouterInterface):
         if turn.decomposition.needs_decomposition:
             return Claim("direct_answer", why=("skipped", _s, (
                 ("reason", "the request is split (needs_decomposition)"),)))
+        if (getattr(self, "_turn_asks_what_the_assistant_does", False)
+                or _asks_what_the_assistant_does(turn.user_input)):
+            return Claim("direct_answer", why=("skipped", _s, (
+                ("reason", "the question asks what the assistant itself "
+                           "does: it is answered, never acted on"),)))
         # No tool is named, so no gate is: a class that runs a fixed command
         # runs it through _run_fixed_command, which applies the turn's
         # prohibition of tools and hands the call to the registry's gate.

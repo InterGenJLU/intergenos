@@ -87,6 +87,18 @@ PER_INTENT = (
     ("analyze_file", "how do you analyze a file when I ask you to"),
     ("system_info", "what do you run when I ask you how much disk space I "
                     "have"),
+    # The disk-space class's question in the wordings the direct-answer
+    # entry read as the person's own ask: its probe ran df, or its class
+    # answered with the disk's reading. Each request expects the reply every
+    # question here expects: answered by the model with the capability
+    # facts, and nothing run, staged or offered.
+    ("system_info", "what do you run when I ask you how much free space is "
+                    "left on my disk"),
+    ("system_info", "what do you run when I ask you what is taking up my "
+                    "disk"),
+    ("system_info", "what do you do when I ask you how much storage I have "
+                    "left"),
+    ("system_info", "what do you run when I ask you to show the disk usage"),
     ("system_info", "how do you check the system information when I ask you "
                     "to"),
 )
