@@ -19,10 +19,15 @@ THE SUBJECT of a phrasing, as the readers of the package read it:
   dir, user, from --names).
 * WHAT IS ASKED: A where a word of the text changes a machine, S where a word is a state that is read; a word of
   both lists is S where a form of be stands within three words before it, and A otherwise.
+* THE FORM OF A WHAT QUESTION: "" where the frame of the text is not what; else, read on the words after that what,
+  the first that holds of means (a word of MEANS or a pair of MEANS_PAIRS anywhere after it), doing (a word of DOING
+  or DOING_S in the five words after it), is (the word is what's or whats, or a form of be stands next), do (a word
+  of WHAT_DO stands next) and noun (the rest).
 
-The subject reader (intergen.subject_kinds) and the reader of what is asked (intergen.request_asked) are read from the
-tree where it holds them. Where it holds neither, the readers of the first measure of the family stand in, copied
-below and named as such in the counts: the counts always name the readers they were counted with.
+The subject reader (intergen.subject_kinds), the reader of what is asked and the reader of a what question's form
+(intergen.request_asked) are read from the tree where it holds them. Where it holds none, the readers of the first
+measure of the family and the forms page's reader of a what question stand in, copied below and named as such in the
+counts: the counts always name the readers they were counted with.
 
 THE SET. The features of each phrasing are the classifier's own subject_features(). The set is fixed by the rule of
 the second family: every feature that stands in at least LEAST_ROWS read phrasings, at least SHARE of them labelled
@@ -71,6 +76,15 @@ ACT = frozenset("stop start restart kill close open enable disable turn switch i
 STATE = frozenset("running active inactive enabled disabled on off up down open closed installed connected "
                   "mounted listening pending available logged free used full left exposed encrypted working "
                   "charging playing locked blocked allowed healthy current latest outdated update lock".split())
+# THE FORMS PAGE's READER OF A WHAT QUESTION (form a, with its verbs' forms in s), standing in where the tree holds no
+# intergen.request_asked.read_what_form: its four closed lists and its one rule.
+MEANS = frozenset("mean meaning means meant".split())
+MEANS_PAIRS = frozenset((("short", "for"), ("stand", "for"), ("stands", "for")))
+DOING = frozenset("blocking causing consuming doing draining eating filling happening hogging holding keeping making "
+                  "slowing taking using".split())
+DOING_S = frozenset("blocks causes consumes drains eats fills happens hogs holds keeps makes slows takes uses".split())
+WHAT_DO = frozenset("can could did do does should will would".split())
+WHAT_WORDS = frozenset(("what", "what's", "whats"))
 
 
 class DriverError(Exception):
@@ -153,6 +167,42 @@ def stand_in_asked(text: str, rc) -> str:  # noqa: ANN001
     return ("A" if acts else "") + ("S" if states else "")
 
 
+def stand_in_what_form(text: str, rc, read_request_frame) -> str:  # noqa: ANN001
+    """The forms page's reader of a what question's form: "" where the frame of the text is not what; else means,
+    doing, is, do or noun, by the first rule that holds, read on the words after that what."""
+    if rc.frame_of(text) != "what":
+        return ""
+    toks = rc.tokens(read_request_frame(text).text)
+    # The frame's what is the first word of the three: no word of a frame stands before it.
+    at = next(at for at, token in enumerate(toks) if token in WHAT_WORDS)
+    word, rest = toks[at], toks[at + 1:]
+    if MEANS & set(rest) or MEANS_PAIRS & set(zip(rest, rest[1:])):
+        return "means"
+    if (DOING | DOING_S) & set(rest[:5]):
+        return "doing"
+    if word != "what" or (rest and rest[0] in rc.FRAME_BE):
+        return "is"
+    if rest and rest[0] in WHAT_DO:
+        return "do"
+    return "noun"
+
+
+def what_form_reader(rc):  # noqa: ANN001, ANN201
+    """The reader of a what question's form the tree holds (intergen.request_asked.read_what_form), or the forms
+    page's standing in for it, and its name."""
+    try:
+        from intergen.request_asked import read_what_form
+    except ImportError as error:
+        if error.name != "intergen.request_asked":
+            raise
+        from intergen.request_frames import read_request_frame
+
+        def what_of(text):  # noqa: ANN001, ANN202
+            return stand_in_what_form(text, rc, read_request_frame)
+        return what_of, STAND_IN
+    return read_what_form, "intergen.request_asked.read_what_form"
+
+
 def subject_reader(tree: Path, inventory: Path, inventory_sha256: str, names_path: Path, table_path: Path):  # noqa: ANN201
     """The function that reads a phrasing's Subject, and the names of the readers it asks."""
     put_tree_first(tree)
@@ -189,6 +239,7 @@ def subject_reader(tree: Path, inventory: Path, inventory_sha256: str, names_pat
         asked_reader = STAND_IN
         def asked_of(text):  # noqa: ANN001, ANN202
             return stand_in_asked(text, rc)
+    what_of, what_reader = what_form_reader(rc)
 
     def subject_of(text: str):  # noqa: ANN202
         toks = set(rc.tokens(text.lower()))
@@ -202,9 +253,9 @@ def subject_reader(tree: Path, inventory: Path, inventory_sha256: str, names_pat
             found.add("unit")
         found.update(name for name, words in sets if toks & words)
         found.update(subject_kinds(text))
-        return rc.Subject(frozenset(found), asked_of(text))
+        return rc.Subject(frozenset(found), asked_of(text), what_of(text))
 
-    return rc, subject_of, {"kinds": kinds_reader, "asked": asked_reader}
+    return rc, subject_of, {"kinds": kinds_reader, "asked": asked_reader, "what": what_reader}
 
 
 def side_of(template_id: str, constant: str) -> str:
@@ -264,7 +315,7 @@ def counts_text(args) -> str:  # noqa: ANN001
     counted = subject_counts(the_read_rows(rows, rc.SIDE_CONSTANT), rc, subject_of)
     print(f"SUBJECT SET {len(counted['features'])} features and {len(counted['gates'])} gates of "
           f"{counted['seen_on_the_read_side']} seen on {counted['read_phrasings']} read phrasings; readers "
-          f"{readers['kinds']} and {readers['asked']}", file=sys.stderr)
+          f"{readers['kinds']}, {readers['asked']} and {readers['what']}", file=sys.stderr)
 
     def sha256(path: str) -> str:
         return hashlib.sha256(Path(path).read_bytes()).hexdigest()

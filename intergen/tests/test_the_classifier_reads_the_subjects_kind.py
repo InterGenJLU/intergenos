@@ -15,9 +15,12 @@ the function to its shape:
   counts, the rule that fixed each holds on every row, what the head states
   by count is counted, and the counts name the readers they were counted
   with;
-* the frame of a text; every row fires on its own frame, kind and asked; a
-  READ row of each read-only class that no other family names is named by
-  the subject; a gate is returned whatever is named;
+* the frame of a text; where it is what, the form of the what question the
+  subject carries is the frame's value, and the counts' reader of that form
+  reads the forms page's lines; every row fires on its own frame, kind and
+  asked; a READ row of each read-only class that no other family names is
+  named by the subject, and one of each that only the form names is named
+  with it and not without it; a gate is returned whatever is named;
 * without a subject every answer is that of the other three families; a
   subject that is no Subject fails closed; a turn decided ahead of the count
   reads no subject; the answer is the same in any order of the tables;
@@ -44,6 +47,14 @@ FRAME_TEXT = {"be": "is it", "have": "has it", "what": "what", "which": "which",
               "who": "who", "where": "where", "when": "when", "why": "why",
               "how-quantity": "how many", "how-to": "how to", "how-other": "how",
               "none": "it"}
+
+
+def _frame_and_form(frame):
+    """A frame of the table and the form of a what question it is stated with:
+    what-doing is the frame what with the form doing."""
+    if frame.startswith("what-"):
+        return "what", frame.removeprefix("what-")
+    return frame, ""
 
 
 @pytest.fixture(scope="module")
@@ -80,7 +91,7 @@ def test_the_table_is_the_set_of_the_counts(counts):
                                          "read templates of the class"]
     stated = [list(f[:7]) for f in rc.SUBJECT_FEATURES]
     assert stated == counts["features"]
-    assert len(stated) == 41
+    assert len(stated) == 55
     order = [(f.names, f.frame, f.kind, f.asked) for f in rc.SUBJECT_FEATURES]
     assert order == sorted(order) and len(set(order)) == len(order)
 
@@ -91,7 +102,7 @@ def test_the_gates_are_the_gates_of_the_counts(counts):
                                       "read templates of the group"]
     stated = [list(g) for g in rc.SUBJECT_GATES]
     assert stated == counts["gates"]
-    assert len(stated) == 35
+    assert len(stated) == 49
     order = [g[:3] for g in rc.SUBJECT_GATES]
     assert order == sorted(order) and len(set(order)) == len(order)
 
@@ -117,21 +128,24 @@ def test_what_the_head_states_by_count_is_counted(counts):
     by = {}
     for f in rc.SUBJECT_FEATURES:
         by[f.names] = by.get(f.names, 0) + 1
-    assert by == {1: 5, 2: 6, 3: 2, 4: 10, 5: 3, 6: 1, 7: 4, 8: 9, 10: 1}
+    assert by == {1: 5, 2: 12, 3: 8, 4: 10, 5: 2, 6: 3, 7: 4, 8: 10, 10: 1}
     assert counts["read_features_left_out_for_a_class_the_text_names_none_of"] == 7
-    assert counts["seen_on_the_read_side"] == 1005
+    assert counts["seen_on_the_read_side"] == 1123
     assert (counts["read_phrasings"], counts["read_templates"]) == (12032, 86)
     assert counts["counted_from"]["rows"] == 25380
 
 
 def test_the_counts_name_the_readers_they_were_counted_with(counts, driver):
-    """Where the tree holds the subject reader or the reader of what is asked,
-    the counts were counted with it; where it holds neither, they name the
-    readers that stood in."""
+    """Where the tree holds the subject reader, the reader of what is asked or
+    the reader of a what question's form, the counts were counted with it;
+    where it holds none, they name the readers that stood in."""
     readers = counts["counted_from"]["readers"]
+    assert set(readers) == {"kinds", "asked", "what"}
     for name, reader, function in (("kinds", "intergen.subject_kinds", "read_subject_kinds"),
-                                   ("asked", "intergen.request_asked", "read_request_asked")):
-        held = importlib.util.find_spec(reader) is not None
+                                   ("asked", "intergen.request_asked", "read_request_asked"),
+                                   ("what", "intergen.request_asked", "read_what_form")):
+        held = (importlib.util.find_spec(reader) is not None
+                and hasattr(importlib.import_module(reader), function))
         assert readers[name] == (f"{reader}.{function}" if held else driver.STAND_IN), name
     assert (counts["counted_from"]["table_sha256"] is None) == (readers["kinds"] != driver.STAND_IN)
 
@@ -158,45 +172,113 @@ def test_the_frame_of_a_text(text, frame):
 
 def test_every_row_fires_on_its_own_frame_kind_and_asked():
     for f in rc.SUBJECT_FEATURES:
-        text = FRAME_TEXT.get(f.frame, f.frame.removeprefix("verb:"))
-        assert rc.frame_of(text) == f.frame, f
-        said = rc.classify([], text, rc.Subject(frozenset({f.kind}), f.asked))
+        frame, form = _frame_and_form(f.frame)
+        assert form in rc.WHAT_FORMS, f
+        text = FRAME_TEXT.get(frame, frame.removeprefix("verb:"))
+        assert rc.frame_of(text) == frame, f
+        said = rc.classify([], text, rc.Subject(frozenset({f.kind}), f.asked, form))
         assert f in said.fired, f
     for g in rc.SUBJECT_GATES:
-        text = FRAME_TEXT.get(g.frame, g.frame.removeprefix("verb:"))
-        said = rc.classify([], text, rc.Subject(frozenset({g.kind}), g.asked))
+        frame, form = _frame_and_form(g.frame)
+        assert form in rc.WHAT_FORMS, g
+        text = FRAME_TEXT.get(frame, frame.removeprefix("verb:"))
+        said = rc.classify([], text, rc.Subject(frozenset({g.kind}), g.asked, form))
         assert g in said.gates, g
+
+
+def test_the_form_of_a_what_question_is_the_frames_value_where_the_frame_is_what():
+    memory = frozenset({"part:resource"})
+    for form in rc.WHAT_FORMS[1:]:
+        assert rc.subject_features("what is using my memory", rc.Subject(memory, "", form)) == {
+            (f"what-{form}", "part:resource", "")}
+    # A what question handed in without a form keeps the frame what, which no
+    # row of the table holds: the counts read a form for every what question.
+    assert rc.subject_features("what is using my memory", rc.Subject(memory, "")) == {
+        ("what", "part:resource", "")}
+    assert not [f for f in rc.SUBJECT_FEATURES + rc.SUBJECT_GATES if f.frame == "what"]
+    # Where the frame is not what, a form changes nothing.
+    assert rc.subject_features("is the memory full", rc.Subject(memory, "S", "doing")) == {
+        ("be", "part:resource", "S")}
+
+
+# The forms page's lines, as the counts' reader of a what question's form
+# reads them (the reader the tree holds, or the page's standing in for it).
+WHAT_FORM_OF = [
+    ("what does swap mean", "means"),
+    ("what is swap short for", "means"),
+    ("what is using my memory", "doing"),
+    ("what's eating the disk", "doing"),
+    ("what fills the system drive", "doing"),
+    ("what is the load", "is"),
+    ("what's my ip", "is"),
+    ("what do i have installed", "do"),
+    ("what kernel is this", "noun"),
+    ("tell me what is using the disk", "doing"),
+    ("can you tell me what is using the disk", "doing"),
+    ("is the firewall on", ""),
+    ("show me what is using the disk", ""),
+]
+
+
+@pytest.mark.parametrize("text, form", WHAT_FORM_OF)
+def test_the_counts_read_the_form_of_a_what_question_as_the_forms_page_does(driver, text, form):
+    what_of, _ = driver.what_form_reader(rc)
+    assert what_of(text) == form
+    assert (form != "") == (rc.frame_of(text) == "what")
 
 
 # READ rows of the corpus that no other family names, each with the Subject
 # the readers of the measure gave it (subject.py at the seed of record).
 NAMED_BY_THE_SUBJECT = [
-    ("Hey, is anything running in the background?", ("part:run",), "S", 2),
+    ("Hey, is anything running in the background?", ("part:run",), "S", "", 2),
     ("I want to know what is the biggest thing on the disk now",
-     ("cache:disk_usage", "disk", "part:storage"), "S", 3),
-    ("Ok so which release is this", ("part:identity",), "", 6),
-    ("CAN YOU CHECK IS ANYONE ELSE LOGGED IN CURRENTLY", ("assistant", "part:security"), "S", 8),
+     ("cache:disk_usage", "disk", "part:storage"), "S", "is", 3),
+    ("Ok so which release is this", ("part:identity",), "", "", 6),
+    ("CAN YOU CHECK IS ANYONE ELSE LOGGED IN CURRENTLY", ("assistant", "part:security"), "S", "",
+     8),
 ]
 
 
-@pytest.mark.parametrize("text, kinds, asked, names", NAMED_BY_THE_SUBJECT)
-def test_a_read_row_no_other_family_names_is_named_by_its_subject(text, kinds, asked, names):
+@pytest.mark.parametrize("text, kinds, asked, what, names", NAMED_BY_THE_SUBJECT)
+def test_a_read_row_no_other_family_names_is_named_by_its_subject(text, kinds, asked, what,
+                                                                 names):
     assert rc.classify([], text).names is rc.ABSTAIN
-    said = rc.classify([], text, rc.Subject(frozenset(kinds), asked))
+    said = rc.classify([], text, rc.Subject(frozenset(kinds), asked, what))
     assert said.names == names and said.margin >= 1
     # A marked word or pair may fire beside it; only the subject names.
     assert {type(f).__name__ for f in said.fired if rc._names_a_class(f)} == {"SubjectFeature"}
     assert said.why == "the class most features name"
 
 
+# READ rows of the corpus, one of each read-only class, that the model
+# answered in its own words, that no other family names and that the subject
+# names only with the form of its what question.
+NAMED_BY_THE_WHAT_FORM = [
+    ("Please what is the gpu doing?", ("cache:gpu_info", "part:resource"), "", "doing", 2),
+    ("HEY, WHAT IS FILLING UP /HOME AT THE MOMENT?", ("dir", "unit"), "S", "doing", 3),
+    ("HEY, WHAT VERSION OF INTERGENOS IS THIS", ("part:identity",), "", "noun", 6),
+    ("LOCALLY, WHAT PORTS ARE OPEN", ("part:security",), "S", "noun", 8),
+]
+
+
+@pytest.mark.parametrize("text, kinds, asked, what, names", NAMED_BY_THE_WHAT_FORM)
+def test_a_read_row_only_the_form_names_is_named_with_it_and_not_without(text, kinds, asked,
+                                                                        what, names):
+    assert rc.classify([], text).names is rc.ABSTAIN
+    assert rc.classify([], text, rc.Subject(frozenset(kinds), asked)).names is rc.ABSTAIN
+    said = rc.classify([], text, rc.Subject(frozenset(kinds), asked, what))
+    assert said.names == names and said.margin >= 1
+    assert {f.frame for f in said.fired if isinstance(f, rc.SubjectFeature)} == {f"what-{what}"}
+
+
 def test_a_gate_is_returned_whatever_is_named():
     # A READ row of class 2 that no feature names: a gate of the read-only
     # group holds it.
     text = "CAN YOU TELL ME WHAT IS THE SYSTEM DOING NOW?"
-    subject = rc.Subject(frozenset({"assistant", "machine", "part:identity", "unit"}), "")
+    subject = rc.Subject(frozenset({"assistant", "machine", "part:identity", "unit"}), "", "doing")
     said = rc.classify([], text, subject)
     assert said.names is rc.ABSTAIN
-    assert [g[:3] for g in said.gates] == [("what", "machine", "")]
+    assert [g[:3] for g in said.gates] == [("what-doing", "machine", "")]
     named = rc.classify([], "Hey, is anything running in the background?",
                         rc.Subject(frozenset({"part:run"}), "S"))
     assert [g[:3] for g in named.gates] == [("be", "part:run", "S")]
@@ -219,8 +301,13 @@ def test_without_a_subject_the_answer_is_that_of_the_other_three(text):
     rc.Subject(frozenset({7}), "S"),
     rc.Subject(frozenset({"part:security"}), "Q"),
     rc.Subject(frozenset({"part:security"}), None),
+    # Built in the case: a form that is none of WHAT_FORMS, and no form.
+    lambda: rc.Subject(frozenset({"part:security"}), "S", "where"),
+    lambda: rc.Subject(frozenset({"part:security"}), "S", None),
 ])
 def test_a_subject_that_is_no_subject_fails_closed(subject):
+    if callable(subject):
+        subject = subject()
     said = rc.classify([], "is the firewall on", subject)
     assert said == rc.Classification(
         rc.ABSTAIN, 0, (), "the subject is no Subject of kinds and what is asked")

@@ -59,11 +59,16 @@ unit, the system map's words, the assistant's own words, and the kinds of
 intergen.subject_kinds: a part of the machine by its family, a name the
 machine lists by its kind) and what is asked of it (A where a word asks to
 change the machine, S where a word is a state that is read, AS for both, ""
-for neither). A feature of the family is one kind with the FRAME of the text
-(frame_of() below: the first word that says what the sentence is, a form of
-be or of have, a question word, how with the word after it, or a verb of the
-leaf; "none" where no word does) and what is asked; a subject that names no
-kind stands in the kind "none". The set is fixed from the READ rows alone by
+for neither), and the form of a what question (one of WHAT_FORMS: means,
+doing, is, do or noun, as intergen.request_asked.read_what_form reads the
+words after the what; "" for a text that is no what question). A feature of
+the family is one kind with the FRAME of the text (frame_of() below: the
+first word that says what the sentence is, a form of be or of have, a
+question word, how with the word after it, or a verb of the leaf; "none"
+where no word does; where the frame is what and the subject carries a form,
+the frame is what- with that form, five values in place of one) and what is
+asked; a subject that names no kind stands in the kind "none". The set is
+fixed from the READ rows alone by
 the rule of the second family (intergen/tests/routing_suite/subject.py, and
 subject_counts.json beside it), and a feature of a class the text names none
 of is counted and left out. A feature of the family counts one in the same
@@ -147,6 +152,11 @@ GATE_SHARE = Fraction(1)
 # What is asked of a subject: A, a word that changes the machine; S, a word
 # of a state that is read; both; or neither.
 ASKED = ("", "A", "S", "AS")
+# The form of a what question, read on the words after its what
+# (intergen.request_asked.read_what_form): what it means, what is doing a
+# thing, what a thing is, what to do, what thing; "" for a text that is no
+# what question.
+WHAT_FORMS = ("", "means", "doing", "is", "do", "noun")
 
 ABSTAIN = None
 NO_FEATURE = "NO FEATURE"
@@ -207,9 +217,11 @@ class TextPair(NamedTuple):
 
 class Subject(NamedTuple):
     """What the walk hands in of a turn's subject: the kinds of thing its
-    words name, and what is asked of it (one of ASKED)."""
+    words name, what is asked of it (one of ASKED), and the form of a what
+    question (one of WHAT_FORMS)."""
     kinds: frozenset[str]
     asked: str
+    what: str = ""
 
 
 class SubjectFeature(NamedTuple):
@@ -1121,10 +1133,10 @@ TEXT_PAIRS = (
 # THE FOURTH FAMILY, stated from its own pass over the READ rows
 # (subject_counts.json, "features" and "gates"). THE HELD SIDE HAS NOT
 # COUNTED IT: no row carries a mark, and each holds its read counts alone.
-# BY COUNT: of the 1005 features seen on the read side, 48 hold the rule's
-# share for one class; the 7 of class 9 are counted and left out, and 41
-# name a class: 5 class 1, 6 class 2, 2 class 3, 10 class 4, 3 class 5, 1
-# class 6, 4 class 7, 9 class 8 and 1 class 10. 35 gate a turn.
+# BY COUNT: of the 1123 features seen on the read side, 62 hold the rule's
+# share for one class; the 7 of class 9 are counted and left out, and 55
+# name a class: 5 class 1, 12 class 2, 8 class 3, 10 class 4, 2 class 5, 3
+# class 6, 4 class 7, 10 class 8 and 1 class 10. 49 gate a turn.
 SUBJECT_FEATURES: tuple[SubjectFeature, ...] = (
     # frame, kind, asked: class; read phrasings, of the class, read
     # templates of the class
@@ -1135,12 +1147,24 @@ SUBJECT_FEATURES: tuple[SubjectFeature, ...] = (
     SubjectFeature("verb:put", "unit", "AS", 1, 114, 114, 3),
     SubjectFeature("be", "part:run", "S", 2, 55, 55, 4),
     SubjectFeature("how-quantity", "unit", "S", 2, 54, 54, 3),
-    SubjectFeature("what", "cache:service_list", "S", 2, 36, 36, 4),
+    SubjectFeature("what-doing", "cache:cpu_info", "", 2, 91, 91, 5),
+    SubjectFeature("what-doing", "cache:memory_usage", "", 2, 67, 67, 4),
+    SubjectFeature("what-doing", "part:resource", "", 2, 175, 175, 5),
+    SubjectFeature("what-doing", "reading", "", 2, 150, 150, 5),
+    SubjectFeature("what-is", "cache:cpu_info", "", 2, 24, 23, 3),
+    SubjectFeature("what-noun", "cache:service_list", "S", 2, 36, 36, 4),
+    SubjectFeature("what-noun", "part:run", "S", 2, 50, 50, 4),
     SubjectFeature("which", "cache:service_list", "S", 2, 53, 53, 4),
     SubjectFeature("which", "none", "S", 2, 42, 42, 4),
     SubjectFeature("which", "part:run", "S", 2, 53, 53, 4),
-    SubjectFeature("what", "cache:disk_usage", "S", 3, 158, 155, 5),
-    SubjectFeature("what", "user", "S", 3, 47, 47, 4),
+    SubjectFeature("what-doing", "cache:disk_usage", "S", 3, 104, 104, 3),
+    SubjectFeature("what-doing", "dir", "", 3, 56, 56, 3),
+    SubjectFeature("what-doing", "dir", "S", 3, 79, 79, 3),
+    SubjectFeature("what-doing", "disk", "S", 3, 188, 188, 3),
+    SubjectFeature("what-doing", "part:storage", "S", 3, 185, 185, 3),
+    SubjectFeature("what-doing", "unit", "S", 3, 53, 53, 3),
+    SubjectFeature("what-doing", "user", "S", 3, 31, 31, 3),
+    SubjectFeature("what-is", "cache:disk_usage", "S", 3, 30, 30, 3),
     SubjectFeature("be", "cache:cpu_info", "A", 4, 22, 22, 3),
     SubjectFeature("be", "part:device", "A", 4, 54, 54, 3),
     SubjectFeature("be", "part:resource", "A", 4, 31, 31, 5),
@@ -1153,7 +1177,8 @@ SUBJECT_FEATURES: tuple[SubjectFeature, ...] = (
     SubjectFeature("verb:stop", "part:device", "AS", 4, 29, 29, 3),
     SubjectFeature("how-to", "package", "", 5, 51, 51, 3),
     SubjectFeature("how-to", "program", "", 5, 60, 60, 3),
-    SubjectFeature("what", "package", "", 5, 72, 72, 3),
+    SubjectFeature("what-noun", "machine", "", 6, 39, 39, 3),
+    SubjectFeature("what-noun", "part:identity", "", 6, 89, 89, 3),
     SubjectFeature("which", "part:identity", "", 6, 50, 50, 4),
     SubjectFeature("verb:remove", "program", "A", 7, 22, 22, 4),
     SubjectFeature("verb:update", "cache:kernel", "A", 7, 29, 29, 3),
@@ -1167,6 +1192,7 @@ SUBJECT_FEATURES: tuple[SubjectFeature, ...] = (
     SubjectFeature("verb:check", "mount", "", 8, 95, 95, 3),
     SubjectFeature("verb:check", "part:security", "", 8, 61, 61, 3),
     SubjectFeature("verb:check", "part:security", "S", 8, 53, 51, 5),
+    SubjectFeature("what-noun", "part:security", "S", 8, 58, 58, 3),
     SubjectFeature("who", "part:security", "S", 8, 80, 80, 4),
     SubjectFeature("verb:stop", "none", "A", 10, 46, 46, 6),
 )
@@ -1190,18 +1216,32 @@ SUBJECT_GATES: tuple[SubjectGate, ...] = (
     SubjectGate("verb:check", "part:security", "", 61, 61, 3),
     SubjectGate("verb:check", "part:security", "S", 53, 53, 6),
     SubjectGate("verb:use", "part:network", "S", 37, 37, 3),
-    SubjectGate("what", "cache:cpu_info", "", 144, 144, 8),
-    SubjectGate("what", "cache:disk_usage", "", 71, 71, 4),
-    SubjectGate("what", "cache:disk_usage", "S", 158, 158, 6),
-    SubjectGate("what", "cache:gpu_info", "", 36, 36, 3),
-    SubjectGate("what", "cache:memory_usage", "", 77, 77, 5),
-    SubjectGate("what", "cache:service_list", "S", 36, 36, 4),
-    SubjectGate("what", "machine", "", 198, 198, 10),
-    SubjectGate("what", "machine", "S", 69, 69, 8),
-    SubjectGate("what", "part:run", "", 61, 61, 4),
-    SubjectGate("what", "part:run", "S", 83, 83, 5),
-    SubjectGate("what", "part:security", "S", 95, 95, 6),
-    SubjectGate("what", "user", "S", 47, 47, 4),
+    SubjectGate("what-doing", "cache:cpu_info", "", 91, 91, 5),
+    SubjectGate("what-doing", "cache:disk_usage", "", 57, 57, 4),
+    SubjectGate("what-doing", "cache:disk_usage", "S", 104, 104, 3),
+    SubjectGate("what-doing", "cache:memory_usage", "", 67, 67, 4),
+    SubjectGate("what-doing", "dir", "", 56, 56, 3),
+    SubjectGate("what-doing", "dir", "S", 79, 79, 3),
+    SubjectGate("what-doing", "disk", "", 187, 187, 4),
+    SubjectGate("what-doing", "disk", "S", 188, 188, 3),
+    SubjectGate("what-doing", "machine", "", 84, 84, 6),
+    SubjectGate("what-doing", "part:resource", "", 175, 175, 5),
+    SubjectGate("what-doing", "part:storage", "", 175, 175, 4),
+    SubjectGate("what-doing", "part:storage", "S", 185, 185, 3),
+    SubjectGate("what-doing", "reading", "", 150, 150, 5),
+    SubjectGate("what-doing", "unit", "S", 53, 53, 3),
+    SubjectGate("what-doing", "user", "S", 31, 31, 3),
+    SubjectGate("what-is", "cache:cpu_info", "", 24, 24, 4),
+    SubjectGate("what-is", "cache:disk_usage", "S", 30, 30, 3),
+    SubjectGate("what-is", "machine", "", 57, 57, 5),
+    SubjectGate("what-is", "machine", "S", 43, 43, 5),
+    SubjectGate("what-is", "part:run", "", 59, 59, 3),
+    SubjectGate("what-noun", "cache:cpu_info", "", 28, 28, 3),
+    SubjectGate("what-noun", "cache:service_list", "S", 36, 36, 4),
+    SubjectGate("what-noun", "machine", "", 39, 39, 3),
+    SubjectGate("what-noun", "part:identity", "", 89, 89, 3),
+    SubjectGate("what-noun", "part:run", "S", 50, 50, 4),
+    SubjectGate("what-noun", "part:security", "S", 58, 58, 3),
     SubjectGate("which", "assistant", "", 29, 29, 3),
     SubjectGate("which", "cache:service_list", "S", 53, 53, 4),
     SubjectGate("which", "none", "S", 42, 42, 4),
@@ -1300,20 +1340,26 @@ def frame_of(text: str) -> str:
 
 
 def _is_a_subject(subject) -> bool:  # noqa: ANN001
-    """A Subject of kinds that are words and an ``asked`` of ASKED."""
+    """A Subject of kinds that are words, an ``asked`` of ASKED and a
+    ``what`` of WHAT_FORMS."""
     return (isinstance(subject, Subject)
             and isinstance(subject.kinds, frozenset)
             and all(isinstance(kind, str) and kind for kind in subject.kinds)
-            and subject.asked in ASKED)
+            and subject.asked in ASKED
+            and subject.what in WHAT_FORMS)
 
 
 def subject_features(text, subject) -> frozenset[tuple[str, str, str]]:  # noqa: ANN001
     """What the fourth family reads of a turn: (frame, kind, asked) for each
-    kind of its subject, or for the kind "none" where it names none. A text
-    that is not a string, or a subject that is no Subject, holds nothing."""
+    kind of its subject, or for the kind "none" where it names none; where
+    the frame is what and the subject carries the form of a what question,
+    the frame is what- with that form. A text that is not a string, or a
+    subject that is no Subject, holds nothing."""
     if not isinstance(text, str) or not _is_a_subject(subject):
         return frozenset()
     frame = frame_of(text)
+    if frame == "what" and subject.what:
+        frame = f"what-{subject.what}"
     return frozenset((frame, kind, subject.asked)
                      for kind in (subject.kinds or {"none"}))
 

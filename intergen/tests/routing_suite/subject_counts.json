@@ -5,7 +5,8 @@
   "names_sha256": "750f7f1236211cdf0b9b0a5f71f7cedad5adb9800776e2bccc16e08cd2fc00ce",
   "readers": {
    "asked": "the first measure's readers, copied in subject.py",
-   "kinds": "the first measure's readers, copied in subject.py"
+   "kinds": "the first measure's readers, copied in subject.py",
+   "what": "the first measure's readers, copied in subject.py"
   },
   "rows": 25380,
   "service_inventory_sha256": "d6ae68fa8c933b95c42ec3b48f4bbae9f361378365101a0afd68e342142e618b",
@@ -85,12 +86,66 @@
    3
   ],
   [
-   "what",
+   "what-doing",
+   "cache:cpu_info",
+   "",
+   2,
+   91,
+   91,
+   5
+  ],
+  [
+   "what-doing",
+   "cache:memory_usage",
+   "",
+   2,
+   67,
+   67,
+   4
+  ],
+  [
+   "what-doing",
+   "part:resource",
+   "",
+   2,
+   175,
+   175,
+   5
+  ],
+  [
+   "what-doing",
+   "reading",
+   "",
+   2,
+   150,
+   150,
+   5
+  ],
+  [
+   "what-is",
+   "cache:cpu_info",
+   "",
+   2,
+   24,
+   23,
+   3
+  ],
+  [
+   "what-noun",
    "cache:service_list",
    "S",
    2,
    36,
    36,
+   4
+  ],
+  [
+   "what-noun",
+   "part:run",
+   "S",
+   2,
+   50,
+   50,
    4
   ],
   [
@@ -121,22 +176,76 @@
    4
   ],
   [
-   "what",
+   "what-doing",
    "cache:disk_usage",
    "S",
    3,
-   158,
-   155,
-   5
+   104,
+   104,
+   3
   ],
   [
-   "what",
+   "what-doing",
+   "dir",
+   "",
+   3,
+   56,
+   56,
+   3
+  ],
+  [
+   "what-doing",
+   "dir",
+   "S",
+   3,
+   79,
+   79,
+   3
+  ],
+  [
+   "what-doing",
+   "disk",
+   "S",
+   3,
+   188,
+   188,
+   3
+  ],
+  [
+   "what-doing",
+   "part:storage",
+   "S",
+   3,
+   185,
+   185,
+   3
+  ],
+  [
+   "what-doing",
+   "unit",
+   "S",
+   3,
+   53,
+   53,
+   3
+  ],
+  [
+   "what-doing",
    "user",
    "S",
    3,
-   47,
-   47,
-   4
+   31,
+   31,
+   3
+  ],
+  [
+   "what-is",
+   "cache:disk_usage",
+   "S",
+   3,
+   30,
+   30,
+   3
   ],
   [
    "be",
@@ -247,12 +356,21 @@
    3
   ],
   [
-   "what",
-   "package",
+   "what-noun",
+   "machine",
    "",
-   5,
-   72,
-   72,
+   6,
+   39,
+   39,
+   3
+  ],
+  [
+   "what-noun",
+   "part:identity",
+   "",
+   6,
+   89,
+   89,
    3
   ],
   [
@@ -371,6 +489,15 @@
    53,
    51,
    5
+  ],
+  [
+   "what-noun",
+   "part:security",
+   "S",
+   8,
+   58,
+   58,
+   3
   ],
   [
    "who",
@@ -530,47 +657,175 @@
    3
   ],
   [
-   "what",
+   "what-doing",
    "cache:cpu_info",
    "",
-   144,
-   144,
-   8
-  ],
-  [
-   "what",
-   "cache:disk_usage",
-   "",
-   71,
-   71,
-   4
-  ],
-  [
-   "what",
-   "cache:disk_usage",
-   "S",
-   158,
-   158,
-   6
-  ],
-  [
-   "what",
-   "cache:gpu_info",
-   "",
-   36,
-   36,
-   3
-  ],
-  [
-   "what",
-   "cache:memory_usage",
-   "",
-   77,
-   77,
+   91,
+   91,
    5
   ],
   [
-   "what",
+   "what-doing",
+   "cache:disk_usage",
+   "",
+   57,
+   57,
+   4
+  ],
+  [
+   "what-doing",
+   "cache:disk_usage",
+   "S",
+   104,
+   104,
+   3
+  ],
+  [
+   "what-doing",
+   "cache:memory_usage",
+   "",
+   67,
+   67,
+   4
+  ],
+  [
+   "what-doing",
+   "dir",
+   "",
+   56,
+   56,
+   3
+  ],
+  [
+   "what-doing",
+   "dir",
+   "S",
+   79,
+   79,
+   3
+  ],
+  [
+   "what-doing",
+   "disk",
+   "",
+   187,
+   187,
+   4
+  ],
+  [
+   "what-doing",
+   "disk",
+   "S",
+   188,
+   188,
+   3
+  ],
+  [
+   "what-doing",
+   "machine",
+   "",
+   84,
+   84,
+   6
+  ],
+  [
+   "what-doing",
+   "part:resource",
+   "",
+   175,
+   175,
+   5
+  ],
+  [
+   "what-doing",
+   "part:storage",
+   "",
+   175,
+   175,
+   4
+  ],
+  [
+   "what-doing",
+   "part:storage",
+   "S",
+   185,
+   185,
+   3
+  ],
+  [
+   "what-doing",
+   "reading",
+   "",
+   150,
+   150,
+   5
+  ],
+  [
+   "what-doing",
+   "unit",
+   "S",
+   53,
+   53,
+   3
+  ],
+  [
+   "what-doing",
+   "user",
+   "S",
+   31,
+   31,
+   3
+  ],
+  [
+   "what-is",
+   "cache:cpu_info",
+   "",
+   24,
+   24,
+   4
+  ],
+  [
+   "what-is",
+   "cache:disk_usage",
+   "S",
+   30,
+   30,
+   3
+  ],
+  [
+   "what-is",
+   "machine",
+   "",
+   57,
+   57,
+   5
+  ],
+  [
+   "what-is",
+   "machine",
+   "S",
+   43,
+   43,
+   5
+  ],
+  [
+   "what-is",
+   "part:run",
+   "",
+   59,
+   59,
+   3
+  ],
+  [
+   "what-noun",
+   "cache:cpu_info",
+   "",
+   28,
+   28,
+   3
+  ],
+  [
+   "what-noun",
    "cache:service_list",
    "S",
    36,
@@ -578,52 +833,36 @@
    4
   ],
   [
-   "what",
+   "what-noun",
    "machine",
    "",
-   198,
-   198,
-   10
+   39,
+   39,
+   3
   ],
   [
-   "what",
-   "machine",
-   "S",
-   69,
-   69,
-   8
+   "what-noun",
+   "part:identity",
+   "",
+   89,
+   89,
+   3
   ],
   [
-   "what",
+   "what-noun",
    "part:run",
-   "",
-   61,
-   61,
+   "S",
+   50,
+   50,
    4
   ],
   [
-   "what",
-   "part:run",
-   "S",
-   83,
-   83,
-   5
-  ],
-  [
-   "what",
+   "what-noun",
    "part:security",
    "S",
-   95,
-   95,
-   6
-  ],
-  [
-   "what",
-   "user",
-   "S",
-   47,
-   47,
-   4
+   58,
+   58,
+   3
   ],
   [
    "which",
@@ -697,7 +936,7 @@
  "read_phrasings": 12032,
  "read_templates": 86,
  "read_texts": 11867,
- "seen_on_the_read_side": 1005,
+ "seen_on_the_read_side": 1123,
  "share": "19/20",
  "side_constant": "3"
 }
