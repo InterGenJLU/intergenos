@@ -3,8 +3,13 @@
 """Lower blocking operations return through an owner-claimed result slot.
 
 The worker receives an operation and its extracted values, without a copied
-application context. Cancellation unwinds the owner and never terminates a
-Python thread. The fixed limit includes workers still running after abandonment.
+application context: its fresh context holds only the action it runs
+(http_deadline.StartedAction), which carries the turn's stop as its is_set.
+Cancellation unwinds the owner and never terminates a Python thread; before it
+unwinds, the owner closes the action (its sockets shut, every further outward
+request refused) and waits a bounded time for its worker, so the reply says
+what the action did. The fixed limit includes workers still running after
+abandonment.
 """
 
 from __future__ import annotations
@@ -17,12 +22,17 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from typing import Callable
+from typing import Callable, NamedTuple
 
-from intergen import glass, turn_work
+from intergen import glass, http_deadline, turn_work
 
 MAX_WORKERS = 4
 _POLL_S = 0.01
+#: How long a turn's owner waits, once it has closed an action the turn
+#: started, for that action's worker to end, so the reply can say whether it
+#: did. An action stopped at an outward request ends as its socket is shut; an
+#: action doing other work may not end in this time, and the reply says so.
+ACTION_SETTLE_S = 2.0
 _capacity = threading.BoundedSemaphore(MAX_WORKERS)
 _workers_lock = threading.Lock()
 _workers = set()
@@ -45,6 +55,9 @@ operation. Like task cancellation, this crosses their Exception handlers.
         self.timed_out = timed_out
         self.bound_s = bound_s
         self.tool_results = ()
+        # What an action the turn had started did, set by its owner (run)
+        # before this is raised: None for a wait that started no action.
+        self.action_report: ActionReport | None = None
         self.text = (f"{label} was not started: earlier operations are still finishing."
                      if capacity else
                      f"{label} did not finish within its own limit of {bound_s:g} seconds, so this request stopped waiting."
@@ -72,12 +85,57 @@ def reply_words(ended: WaitEnded, stop_text: str) -> str:
     person's own stop ended reads that stop's words, `stop_text`. A part past
     its own limit and a full cap keep the wait's text, and an ending that
     carries words of its own (a content check's refusal, ScanEnded in
-    intergen.scanner.policy) keeps those."""
+    intergen.scanner.policy) keeps those. A wait on an action the turn had
+    started reads what that action did (action_words)."""
     if type(ended) is not WaitEnded or ended.capacity:
         return ended.text
+    if ended.action_report is not None:
+        return action_words(ended)
     if ended.timed_out:
         return TIME_LIMIT_WORDS if ended.bound_s is None else ended.text
     return stop_text or ended.text
+
+
+class ActionReport(NamedTuple):
+    """What an action the turn had started did once the turn's ending reached it.
+
+    `state` is "stopped" when an outward request of the action was refused or
+    its socket shut and its worker then ended within ACTION_SETTLE_S;
+    "finished" when an in-process action's worker ended within that time with
+    nothing refused or shut; "running" otherwise, which includes an action
+    ended through its owner's close callback (a process killed), whose own end
+    this side cannot see."""
+
+    contacted: tuple[str, ...]  # each host a connection was made to, in order
+    state: str
+
+
+def _names(hosts: tuple[str, ...]) -> str:
+    return hosts[0] if len(hosts) == 1 else ", ".join(hosts[:-1]) + " and " + hosts[-1]
+
+
+def action_words(ended: WaitEnded) -> str:
+    """How the turn ended; whether the action was stopped, had finished, or was
+    still running when the reply was sent; and what it had already contacted.
+    Never that it stopped or finished when it did not."""
+    report = ended.action_report
+    if ended.timed_out and ended.bound_s is not None:
+        opening = (f"The action went past its own limit of {ended.bound_s:g} seconds, "
+                   "so this turn stopped.")
+    elif ended.timed_out:
+        opening = "This turn reached its time limit."
+    else:
+        opening = "Stopped at your request."
+    if report.state == "stopped":
+        state = " The action that was running was stopped, and nothing more was sent from it."
+    elif report.state == "finished":
+        state = " The action that was running finished before it could be stopped."
+    else:
+        state = (" The action that was running had not been seen to end when this "
+                 "reply was sent and may still complete; it has not been attempted again.")
+    sent = (" Before the stop it had already contacted " + _names(report.contacted) + "."
+            if report.contacted else "")
+    return opening + state + sent
 
 
 class ResultSlot:
@@ -148,7 +206,8 @@ def configured() -> bool:
     return work is not None and work.wait_remaining() is not None
 
 
-def _check(work: turn_work.TurnWork, label: str, may_complete: bool) -> None:
+def _check(work: turn_work.TurnWork, label: str, may_complete: bool,
+           settle: Callable[["WaitEnded"], None] | None = None) -> None:
     remaining = work.wait_remaining()
     if work._wait_stop.is_set() or remaining is not None and remaining <= 0:
         mark = work.current()
@@ -163,6 +222,9 @@ def _check(work: turn_work.TurnWork, label: str, may_complete: bool) -> None:
             logger.warning("%s", ended.text)
         else:
             logger.info("%s", ended.text)
+        if settle is not None:
+            # The owner ends the action it started before the words are set.
+            settle(ended)
         work.close_wait(reply_words(ended, getattr(work._wait_stop, "text", "")),
                         expired_mark=mark if bound_s is not None else None)
         raise ended
@@ -204,6 +266,9 @@ def run(operation: Callable, *args, label: str, may_complete: bool = False,
     slot = ResultSlot(label)
     with _workers_lock:
         _workers.add(slot)
+    # The action is handed the turn's stop alone, as its is_set.
+    stop = getattr(work, "_wait_stop", None)
+    action = http_deadline.StartedAction(stop.is_set if stop is not None else None)
 
     def perform():
         try:
@@ -218,7 +283,27 @@ def run(operation: Callable, *args, label: str, may_complete: bool = False,
                 _workers.remove(slot)
             _capacity.release()
 
-    worker = threading.Thread(target=perform, name="turn-lower-wait", daemon=True)
+    def settle(ended: WaitEnded) -> None:
+        # The turn has ended this wait: the action is ended before the owner
+        # unwinds (its sockets shut, every further outward request refused),
+        # then, for an action that may complete, its worker is given a bounded
+        # time to end, and what it did rides on `ended` for the reply.
+        slot.abandon()
+        try:
+            action.close()
+        finally:
+            if close is not None:
+                close()
+        if may_complete:
+            worker_ended = slot.ready.wait(ACTION_SETTLE_S)
+            refused_or_shut = bool(action.refused or action.shut)
+            state = ("stopped" if worker_ended and refused_or_shut else
+                     "finished" if worker_ended and close is None else "running")
+            ended.action_report = ActionReport(contacted=tuple(action.contacted),
+                                               state=state)
+
+    worker = threading.Thread(target=http_deadline.run_as_action, args=(action, perform),
+                              name="turn-lower-wait", daemon=True)
     work.wait_started()
     try:
         try:
@@ -228,17 +313,12 @@ def run(operation: Callable, *args, label: str, may_complete: bool = False,
                 _workers.remove(slot)
             _capacity.release()
             raise
-        try:
-            while True:
-                _check(work, label, may_complete)
-                if slot.ready.wait(_POLL_S):
-                    _check(work, label, may_complete)
-                    return slot.claim()
-        except WaitEnded:
-            slot.abandon()
-            if close is not None:
-                close()
-            raise
+        # A WaitEnded raised here was settled first (settle, above).
+        while True:
+            _check(work, label, may_complete, settle)
+            if slot.ready.wait(_POLL_S):
+                _check(work, label, may_complete, settle)
+                return slot.claim()
     finally:
         work.wait_finished()
 

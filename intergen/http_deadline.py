@@ -13,6 +13,120 @@ import socket
 import threading
 import time
 import urllib.request
+from typing import Callable
+
+
+class ActionStopped(BaseException):
+    """An outward request a started action would make after its turn stopped.
+
+    Raised before a name lookup, a connection or a send once the action's
+    turn has stopped (StartedAction). Like turn_wait.WaitEnded it crosses
+    ordinary Exception handlers, so a tool's own fallback cannot turn the
+    refused request into another one: the worker its turn left unwinds."""
+
+
+class StartedAction:
+    """The outward requests of one action a turn started.
+
+    turn_wait.run hands it to the action's worker, alone, in a fresh context:
+    the worker holds the turn's stop as its is_set and nothing else of the
+    turn. Once that stop is set, or the turn's owner closes the action, every
+    name lookup, connection and send made through this module is refused, and
+    every socket the action opened is shut. `contacted` names, in order, each
+    host a connection was made to: what the reply can say was already sent.
+    """
+
+    def __init__(self, stopped: Callable[[], bool] | None = None):
+        self._stopped = stopped
+        self._lock = threading.Lock()
+        self._sockets = []
+        self._closed = False
+        self.contacted: list[str] = []
+        self.refused = 0
+        self.shut = 0
+
+    def stopped(self) -> bool:
+        return self._closed or (self._stopped is not None and self._stopped())
+
+    def check(self) -> None:
+        if self.stopped():
+            with self._lock:
+                self.refused += 1
+            raise ActionStopped("this action's turn has stopped, so nothing more is sent")
+
+    def adopt(self, sock) -> None:
+        """Shut `sock` when the action is closed; refuse it once stopped."""
+        with self._lock:
+            stopped = self.stopped()
+            if not stopped:
+                self._sockets.append(sock)
+        if stopped:
+            _shut(sock)
+            self.check()
+
+    def contact(self, host: str) -> None:
+        with self._lock:
+            if host not in self.contacted:
+                self.contacted.append(host)
+
+    def close(self) -> None:
+        """The turn's owner ends the action: every socket it opened is shut."""
+        with self._lock:
+            self._closed = True
+            sockets, self._sockets = self._sockets, []
+        shut = sum(_shut(sock) for sock in sockets)
+        with self._lock:
+            self.shut += shut
+
+
+def _shut(sock) -> bool:
+    """Shut both directions; the socket's own holder closes it."""
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+        return True
+    except OSError:
+        return False
+
+
+_ACTION: "contextvars.ContextVar[StartedAction | None]" = contextvars.ContextVar(
+    "intergen_started_action", default=None)
+
+
+def run_as_action(action: StartedAction, operation: Callable[[], object]) -> object:
+    """Run `operation` in a fresh context that holds `action` and nothing else."""
+    def bound():
+        _ACTION.set(action)
+        return operation()
+    return contextvars.Context().run(bound)
+
+
+def check_action() -> None:
+    """Refuse an outward request of a started action whose turn has stopped."""
+    action = _ACTION.get()
+    if action is not None:
+        action.check()
+
+
+def adopt_socket(sock, host: str | None = None) -> None:
+    """A socket of a started action, shut when its turn stops (refused and
+    shut once it has); `host`, when given, is named as contacted."""
+    action = _ACTION.get()
+    if action is None:
+        return
+    try:
+        action.adopt(sock)
+    except ActionStopped:
+        sock.close()
+        raise
+    if host is not None:
+        action.contact(host)
+
+
+def contacted(host: str) -> None:
+    action = _ACTION.get()
+    if action is not None:
+        action.contact(host)
+
 
 # A host resolver cannot be interrupted by a socket timeout. Its worker holds
 # only lookup arguments and its private result; a late lookup starts no request.
@@ -21,6 +135,8 @@ _LOOKUP_SLOTS = threading.BoundedSemaphore(4)
 
 
 def _addresses(host, port, remaining):
+    # A lookup names the host to the resolver: an outward request of its own.
+    check_action()
     if not _LOOKUP_SLOTS.acquire(blocking=False):
         raise TimeoutError('HTTP name lookup capacity is occupied')
     done = threading.Event()
@@ -100,16 +216,19 @@ def open_url(request, *, timeout: float, deadline: float | None = None):
 
     def connect(address, timeout=None, source_address=None):
         host, port = address
+        check_action()
         failure = None
         for family, kind, protocol, _, target in _addresses(host, port, remaining):
             remaining()
             sock = socket.socket(family, kind, protocol)
+            adopt_socket(sock)
             try:
                 sock.settimeout(remaining())
                 if source_address:
                     sock.bind(source_address)
                 sock.connect(target)
                 sock.settimeout(remaining())
+                contacted(host)
                 return sock
             except OSError as error:
                 failure = error
@@ -131,6 +250,7 @@ def open_url(request, *, timeout: float, deadline: float | None = None):
             self.response_class = response
 
         def send(self, data):
+            check_action()
             if self.sock is None:
                 self.connect()
             self.sock.settimeout(remaining())

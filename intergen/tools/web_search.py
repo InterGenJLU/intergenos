@@ -160,7 +160,11 @@ def _fetch_page_text(url: str, *, deadline: float | None = None) -> tuple[str, s
         # for TLS and Host. A second hostname lookup cannot change the destination.
         address = addresses[0][4][0]
         connection = http.client.HTTPConnection(host, port, timeout=remaining())
+        # A started action whose turn has stopped connects to nothing more, and
+        # its connection is shut when the turn stops (http_deadline.StartedAction).
+        http_deadline.check_action()
         sock = socket.create_connection((address, port), timeout=remaining())
+        http_deadline.adopt_socket(sock, host)
         response = None
         try:
             if parsed.scheme == "https":
@@ -170,6 +174,7 @@ def _fetch_page_text(url: str, *, deadline: float | None = None) -> tuple[str, s
             connection.sock = sock
             sock.settimeout(remaining())
             path = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+            http_deadline.check_action()
             connection.request("GET", path, headers={
                 "Host": parsed.netloc, "User-Agent": USER_AGENT,
                 "Accept": "text/html,text/plain", "Accept-Encoding": "identity",
