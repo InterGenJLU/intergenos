@@ -353,7 +353,6 @@ def test_a_subject_whose_reader_raises_claims_nothing(walked, monkeypatch):
     def raises(text, *, names):  # noqa: ANN001, ANN202
         raise RuntimeError("a stand-in reader that raises")
     _stand_in_readers(monkeypatch, kinds_of=raises)
-    monkeypatch.setattr(made.router, "_subject_names_kept", None, raising=False)
     row, _ms = made.whole(PORTS[0])
     if floor == "native":
         assert row["source"] == TOOL_STAGE, row["source"]
@@ -375,7 +374,6 @@ def test_the_walk_reads_the_subject_through_the_readers_interfaces(walked, monke
         return {}
     _stand_in_readers(monkeypatch, kinds_of=lambda text, *, names: {"part:security": frozenset({"port"})},
                       names_of=names_of, asked=asked, what=what)
-    monkeypatch.setattr(made.router, "_subject_names_kept", None, raising=False)
     found, why = made.router._subject_of_the_turn(SimpleNamespace(original_input=text))
     assert why == ""
     # The form of the what question is handed in: the table holds no row of the bare frame what.
@@ -390,7 +388,7 @@ def test_the_walk_reads_the_subject_through_the_readers_interfaces(walked, monke
     assert result.text == router_module._posture_render_listeners(router_module._read_listeners())
 
 
-def test_the_machines_names_are_read_once_and_kept_once_good(walked, monkeypatch):
+def test_the_machines_names_are_read_for_each_turn_and_kept_nowhere(walked, monkeypatch):
     made, _floor = walked
     reads = []
     good = {"unit": frozenset({"sshd.service"})}
@@ -401,13 +399,31 @@ def test_the_machines_names_are_read_once_and_kept_once_good(walked, monkeypatch
             raise OSError("a source present and unreadable")
         return good
     _stand_in_readers(monkeypatch, names_of=names_of)
-    monkeypatch.setattr(made.router, "_subject_names_kept", None, raising=False)
-    # A read that raises gives no names for that turn, and is tried again on the next.
-    assert made.router._subject_names() == {}
-    assert made.router._subject_names() == good
-    # A good read is kept: the machine is not read again.
-    assert made.router._subject_names() == good
-    assert reads == ["/", "/"]
+    # A read that raises gives no names for that turn, and its fault; the next turn reads again.
+    assert made.router._subject_names() == ({}, "OSError: a source present and unreadable")
+    assert made.router._subject_names() == (good, "")
+    # Nothing is kept, since the entry that asks is a claim: a name installed meanwhile is read on the next turn.
+    assert made.router._subject_names() == (good, "")
+    assert reads == ["/", "/", "/"]
+    assert not hasattr(made.router, "_subject_names_kept")
+
+
+def test_a_subject_read_without_the_machines_names_says_so_on_its_decision_path(walked, monkeypatch):
+    made, floor = walked
+    text, _kinds, asked, what, _words, _names = PORTS
+
+    def names_of(root):  # noqa: ANN001, ANN202
+        raise OSError("a source present and unreadable")
+    _stand_in_readers(monkeypatch, kinds_of=lambda text, *, names: {"part:security": frozenset({"port"})},
+                      names_of=names_of, asked=asked, what=what)
+    row, _ms = made.whole(text)
+    if floor == "native":
+        assert row["source"] == TOOL_STAGE, row["source"]
+        return
+    assert row["source"] == SUBJECT_READING, row["source"]
+    record = _record_of(SUBJECT_READING)
+    assert record.get("outcome") == "matched", record
+    assert record.get("names_fault") == "OSError: a source present and unreadable", record
 
 
 # -- the readers under intergen/readings
@@ -520,7 +536,7 @@ def test_the_card_says_no_state_of_the_machine(walked, monkeypatch, why, install
                         lambda binary: f"/usr/bin/{binary}" if installed else None)
     turn = SimpleNamespace(original_input="is the wifi on", user_input="is the wifi on", t0=0.0)
     claim = SimpleNamespace(act=("subject_reading_answer", None, None, (), "wifi", why,
-                                 "pactl list sink-inputs", 2, ()))
+                                 "pactl list sink-inputs", 2, (), ""))
     result = made.router._act_subject_reading_answer(turn, claim)
     lines = ["I have no reading of wifi on this machine, so I won't guess at it."]
     if why:

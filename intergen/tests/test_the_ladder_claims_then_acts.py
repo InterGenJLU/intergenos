@@ -6515,8 +6515,8 @@ def test_where_the_registrys_ask_raises_the_llm_tools_claim_raises_and_nothing_o
 def test_the_llm_tools_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
     steps = router_mod.LADDER_STEPS
     at = steps.index("_claim_llm_tools")
-    assert steps[at - 1:at + 2] == (
-        "_claim_file_lifecycle", "_claim_llm_tools", "_claim_llm_freeform")
+    assert steps[at - 1:at + 2] == (               # the subject's reading stands above the model's own words
+        "_claim_file_lifecycle", "_claim_llm_tools", "_claim_subject_reading")
     assert not hasattr(ConversationRouter, "_ladder_llm_tools")
     assert [router_mod.LADDER_ACTS.count(kind) for kind in ("llm_tools_decision", "llm_tools_route")] == [1, 1]
 
@@ -6804,7 +6804,7 @@ def test_where_the_freeform_route_raises_the_llm_freeform_act_raises_and_no_note
 
 def test_the_llm_freeform_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
     steps = router_mod.LADDER_STEPS
-    assert steps[-2:] == ("_claim_llm_tools", "_claim_llm_freeform") and steps.count("_claim_llm_freeform") == 1
+    assert steps[-2:] == ("_claim_subject_reading", "_claim_llm_freeform") and steps.count("_claim_llm_freeform") == 1
     assert not hasattr(ConversationRouter, "_ladder_llm_freeform")
     assert [router_mod.LADDER_ACTS.count(kind) for kind in (
         "llm_freeform_decision", "llm_freeform_answer")] == [1, 1]
