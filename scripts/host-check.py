@@ -42,7 +42,7 @@ REQUIREMENTS = [
     Requirement(
         name="Bash",
         min_version="3.2",
-        command="bash --version | head -1",
+        command="bash --version",
         version_regex=r"version (\d+\.\d+)",
         symlink_check="/bin/sh",
         symlink_target="bash",
@@ -51,7 +51,7 @@ REQUIREMENTS = [
     Requirement(
         name="Binutils",
         min_version="2.13.1",
-        command="ld --version | head -1",
+        command="ld --version",
         version_regex=r"(\d+\.\d+(?:\.\d+)?)",
         max_version="2.46.0",
         notes="Versions > 2.46.0 not tested by LFS",
@@ -59,7 +59,7 @@ REQUIREMENTS = [
     Requirement(
         name="Bison",
         min_version="2.7",
-        command="bison --version | head -1",
+        command="bison --version",
         version_regex=r"(\d+\.\d+(?:\.\d+)?)",
         symlink_check="/usr/bin/yacc",
         symlink_target="bison",
@@ -68,25 +68,25 @@ REQUIREMENTS = [
     Requirement(
         name="Coreutils",
         min_version="8.1",
-        command="chown --version | head -1",
+        command="chown --version",
         version_regex=r"(\d+\.\d+)",
     ),
     Requirement(
         name="Diffutils",
         min_version="2.8.1",
-        command="diff --version | head -1",
+        command="diff --version",
         version_regex=r"(\d+\.\d+(?:\.\d+)?)",
     ),
     Requirement(
         name="Findutils",
         min_version="4.2.31",
-        command="find --version | head -1",
+        command="find --version",
         version_regex=r"(\d+\.\d+(?:\.\d+)?)",
     ),
     Requirement(
         name="Gawk",
         min_version="4.0.1",
-        command="gawk --version | head -1",
+        command="gawk --version",
         version_regex=r"GNU Awk (\d+\.\d+\.\d+)",
         symlink_check="/usr/bin/awk",
         symlink_target="gawk",
@@ -95,7 +95,7 @@ REQUIREMENTS = [
     Requirement(
         name="GCC",
         min_version="5.4",
-        command="gcc --version | head -1",
+        command="gcc --version",
         version_regex=r"(\d+\.\d+\.\d+)",
         max_version="15.2.0",
         notes="Versions > 15.2.0 not tested by LFS",
@@ -103,19 +103,19 @@ REQUIREMENTS = [
     Requirement(
         name="G++",
         min_version="5.4",
-        command="g++ --version | head -1",
+        command="g++ --version",
         version_regex=r"(\d+\.\d+\.\d+)",
     ),
     Requirement(
         name="Grep",
         min_version="2.5.1",
-        command="grep --version | head -1",
+        command="grep --version",
         version_regex=r"(\d+\.\d+(?:\.\d+)?)",
     ),
     Requirement(
         name="Gzip",
         min_version="1.3.12",
-        command="gzip --version | head -1",
+        command="gzip --version",
         version_regex=r"(\d+\.\d+)",
     ),
     Requirement(
@@ -128,19 +128,19 @@ REQUIREMENTS = [
     Requirement(
         name="M4",
         min_version="1.4.10",
-        command="m4 --version | head -1",
+        command="m4 --version",
         version_regex=r"(\d+\.\d+\.\d+)",
     ),
     Requirement(
         name="Make",
         min_version="4.0",
-        command="make --version | head -1",
+        command="make --version",
         version_regex=r"(\d+\.\d+(?:\.\d+)?)",
     ),
     Requirement(
         name="Patch",
         min_version="2.5.4",
-        command="patch --version | head -1",
+        command="patch --version",
         version_regex=r"(\d+\.\d+(?:\.\d+)?)",
     ),
     Requirement(
@@ -161,13 +161,13 @@ REQUIREMENTS = [
     Requirement(
         name="Sed",
         min_version="4.1.5",
-        command="sed --version | head -1",
+        command="sed --version",
         version_regex=r"(\d+\.\d+)",
     ),
     Requirement(
         name="setpriv",
         min_version="2.30",
-        command="setpriv --version | head -1",
+        command="setpriv --version",
         version_regex=r"(\d+\.\d+(?:\.\d+)?)",
         notes="build-intergenos.sh launches the toolchain build through "
               "setpriv (privilege drop with no PAM and no cgroup migration, "
@@ -178,19 +178,19 @@ REQUIREMENTS = [
     Requirement(
         name="Tar",
         min_version="1.22",
-        command="tar --version | head -1",
+        command="tar --version",
         version_regex=r"(\d+\.\d+)",
     ),
     Requirement(
         name="Texinfo",
         min_version="5.0",
-        command="makeinfo --version | head -1",
+        command="makeinfo --version",
         version_regex=r"(\d+\.\d+)",
     ),
     Requirement(
         name="Xz",
         min_version="5.0.0",
-        command="xz --version | head -1",
+        command="xz --version",
         version_regex=r"(\d+\.\d+\.\d+)",
     ),
     # Image-creation prereqs (used by scripts/create-image.sh during phase_image).
@@ -199,28 +199,28 @@ REQUIREMENTS = [
     Requirement(
         name="qemu-img",
         min_version="0",
-        command="qemu-img --version | head -1",
+        command="qemu-img --version",
         version_regex=r"version (\d+\.\d+(?:\.\d+)?)",
         notes="qemu-utils package — required to format the qcow2 image",
     ),
     Requirement(
         name="qemu-nbd",
         min_version="0",
-        command="qemu-nbd --version | head -1",
+        command="qemu-nbd --version",
         version_regex=r"qemu-nbd (\d+\.\d+(?:\.\d+)?)",
         notes="qemu-utils package — required to attach the qcow2 for partitioning",
     ),
     Requirement(
         name="parted",
         min_version="0",
-        command="parted --version | head -1",
+        command="parted --version",
         version_regex=r"(\d+\.\d+(?:\.\d+)?)",
         notes="parted package — required to write the GPT partition table",
     ),
     Requirement(
         name="mkfs.ext4",
         min_version="0",
-        command="mkfs.ext4 -V 2>&1 | head -1",
+        command="mkfs.ext4 -V 2>&1",
         version_regex=r"(\d+\.\d+(?:\.\d+)?)",
         notes="e2fsprogs package — required to format the root filesystem",
     ),
@@ -231,49 +231,49 @@ REQUIREMENTS = [
     Requirement(
         name="mksquashfs",
         min_version="0",
-        command="mksquashfs -version 2>&1 | head -1",
+        command="mksquashfs -version 2>&1",
         version_regex=r"version (\d+\.\d+(?:\.\d+)?)",
         notes="squashfs-tools — builds the live filesystem (phase_squashfs)",
     ),
     Requirement(
         name="veritysetup",
         min_version="0",
-        command="veritysetup --version 2>&1 | head -1",
+        command="veritysetup --version 2>&1",
         version_regex=r"(\d+\.\d+(?:\.\d+)?)",
         notes="cryptsetup — dm-verity hashtree over the squashfs (boot trust path)",
     ),
     Requirement(
         name="xorriso",
         min_version="0",
-        command="xorriso --version 2>&1 | head -1",
+        command="xorriso --version 2>&1",
         version_regex=r"xorriso (\d+\.\d+(?:\.\d+)?)",
         notes="xorriso — assembles the hybrid UEFI ISO (phase_iso)",
     ),
     Requirement(
         name="sbsign",
         min_version="0",
-        command="sbsign --version 2>&1 | head -1",
+        command="sbsign --version 2>&1",
         version_regex=r"(\d+\.\d+(?:\.\d+)?)",
         notes="sbsigntool — ceremony #2 signs GRUB + the 3 UKIs (PIV slot 9c)",
     ),
     Requirement(
         name="sbverify",
         min_version="0",
-        command="sbverify --version 2>&1 | head -1",
+        command="sbverify --version 2>&1",
         version_regex=r"(\d+\.\d+(?:\.\d+)?)",
         notes="sbsigntool — post-sign verification against the vendor cert",
     ),
     Requirement(
         name="gpg",
         min_version="2.0",
-        command="gpg --version | head -1",
+        command="gpg --version",
         version_regex=r"(\d+\.\d+(?:\.\d+)?)",
         notes="gnupg — ceremony #1 detached-signs the archive manifest (OpenPGP card)",
     ),
     Requirement(
         name="pcscd",
         min_version="0",
-        command="pcscd --version 2>&1 | head -1",
+        command="pcscd --version 2>&1",
         version_regex=r"(\d+\.\d+(?:\.\d+)?)",
         notes="pcsc-lite — smart-card daemon for the signing token; must also be "
               "RUNNING at ceremony time (pcscd.socket)",
@@ -340,7 +340,7 @@ def check_symlink(path: str, expected_target: str, remote: Optional[str] = None)
         return False, f"{path} not found"
     if expected_target in output:
         return True, f"{path} -> {output}"
-    vcode, voutput = run_command(f"{path} --version 2>/dev/null | head -1", remote)
+    vcode, voutput = run_command(f"{path} --version 2>/dev/null", remote)
     if vcode == 0 and expected_target.lower() in voutput.lower():
         return True, f"{path} is {voutput.strip()} (wrapper, not symlink)"
     return False, f"{path} -> {output} (expected {expected_target})"
@@ -384,7 +384,7 @@ def check_library_consistency(remote: Optional[str] = None) -> tuple[bool, str]:
     found = []
 
     for lib in libs:
-        cmd = f"find /usr/lib* -name '{lib}' 2>/dev/null | head -1"
+        cmd = f"find /usr/lib* -name '{lib}' -print -quit"
         code, output = run_command(cmd, remote)
         if code != 0 or output.startswith("(command timed out)") or output.startswith("(error:"):
             return False, (
@@ -436,10 +436,10 @@ def main():
     for req in REQUIREMENTS:
         code, output = run_command(req.command, remote)
 
-        if code != 0 and not output:
+        if code != 0:
             status = "FAIL"
-            version = "NOT FOUND"
-            detail = ""
+            version = output[:60] if output else "NOT FOUND"
+            detail = f"(version command failed; exit {code})"
             failed += 1
         else:
             # Extract version
