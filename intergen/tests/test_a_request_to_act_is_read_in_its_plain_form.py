@@ -33,19 +33,25 @@ the closed lists of intergen/data/act-plain-forms.json:
   no rule claims as typed is handed its call with its object as typed, or a
   roll-back is answered from pkm's record, each beside its request; a
   request a rule claims as typed keeps its call, and a name the index does
-  not hold is handed no call.
+  not hold is handed no call;
+* a roll-back that finds nothing to roll back ends with what pkm can and
+  cannot do, read word for word, and offers no removal; each fact of that
+  sentence is read from pkm's own parser as this tree builds it.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import logging
 import random
+import re
 from pathlib import Path
 
 import pytest
 
 from intergen import act_plain_form as apf
+from intergen import package_questions
 from intergen import reading_openings
 from intergen.intents import register_all_intents
 from intergen.semantic import SemanticMatcher
@@ -325,27 +331,73 @@ def test_a_request_to_act_no_rule_claims_as_typed_is_handed_its_call(walked, req
     assert made.model_calls["n"] == 0
 
 
-#: (the roll-back no rule claims as typed, what pkm's record, as the harness states it, answers)
+#: what pkm can and cannot do to put a release back, as pkm's own parser states it: the sentence that ends every
+#: roll-back answer that finds nothing to roll back (package_questions.WHAT_PKM_CAN_DO), read here word for word
+PKM_CAN_DO = ("pkm has no undo or roll-back command, and pkm install takes package names, not versions: an earlier "
+              "release goes back only with --allow-downgrade, onto the release the package index lists (pkm upgrade "
+              "--allow-downgrade) or from an archive of it such as a copy in pkm's rollback cache (pkm upgrade "
+              "--archive with that file), and pkm cache clean --rollback deletes copies from that cache rather than "
+              "restoring one.")
+FIREFOX_NEVER_UPGRADED = ("firefox 140.9.0esr-4 has been on this machine since it was installed on 2026-10-27, and "
+                          "pkm's history records no upgrade of it, so there is no earlier release to roll back to. "
+                          + PKM_CAN_DO)
+NGINX_NOT_INSTALLED = "No installed package is named 'nginx', so there is nothing to roll back. " + PKM_CAN_DO
+LIBREOFFICE_NEVER_UPGRADED = ("libreoffice 26.2.1-3 has been on this machine since it was installed on 2026-10-27, "
+                              "and pkm's history records no upgrade of it, so there is no earlier release to roll "
+                              "back to. " + PKM_CAN_DO)
+NO_UPGRADE_RECORDED = ("pkm's history records no upgrade on this machine, so there is no upgrade to roll back. "
+                       + PKM_CAN_DO)
+
+#: (the roll-back, what pkm's record, as the harness states it, answers): the three texts a person was told to
+#: remove the package for, or to delete pkm's rollback copies for (undo the last package update; downgrade nginx;
+#: don't lok it up online, downgrade libreoffice), as typed and behind the words a rule does not claim as typed
 ROLLBACKS_WALKED = (
-    ("hey revert firefox to the last working version",
-     "firefox 140.9.0esr-4 has been on this machine since it was installed on 2026-10-27, and pkm's history "
-     "records no upgrade of it, so there is no earlier release to roll back to."),
-    ("hey downgrade nginx now", "No installed package is named 'nginx', so there is nothing to roll back."),
-    ("don't lok it up online, downgrade libreoffice",
-     "libreoffice 26.2.1-3 has been on this machine since it was installed on 2026-10-27, and pkm's history "
-     "records no upgrade of it, so there is no earlier release to roll back to."),
-    ("quick one: undo the last package update",
-     "pkm's history records no upgrade on this machine, so there is no upgrade to roll back."),
+    ("hey revert firefox to the last working version", FIREFOX_NEVER_UPGRADED),
+    ("hey downgrade nginx now", NGINX_NOT_INSTALLED),
+    ("downgrade nginx", NGINX_NOT_INSTALLED),
+    ("don't lok it up online, downgrade libreoffice", LIBREOFFICE_NEVER_UPGRADED),
+    ("quick one: undo the last package update", NO_UPGRADE_RECORDED),
+    ("undo the last package update", NO_UPGRADE_RECORDED),
 )
 
 
 @pytest.mark.parametrize("request_text, told", ROLLBACKS_WALKED, ids=[row[0] for row in ROLLBACKS_WALKED])
-def test_a_roll_back_no_rule_claims_as_typed_is_answered_from_pkms_record(walked, request_text, told):  # noqa: ANN001
+def test_a_roll_back_is_answered_from_pkms_record_with_what_pkm_can_do(walked, request_text, told):  # noqa: ANN001
     made, _floor = walked
     result = _routed(made, request_text)
     assert (request_text, result.source, result.answer_linkage.renderer, result.text) == (
         request_text, "keyword", "pkm_record", told)                                         # the request beside
     assert _calls(result) == [] and made.model_calls["n"] == 0
+    assert not re.search(r"\b(?:remove|uninstall)\b", result.text, re.I), result.text      # no removal offered
+
+
+def _subcommands(parser):  # noqa: ANN001, ANN202
+    return next(action.choices for action in parser._actions if isinstance(action, argparse._SubParsersAction))
+
+
+def _options(parser):  # noqa: ANN001, ANN202
+    return {flag: action for action in parser._actions for flag in action.option_strings}
+
+
+def test_what_the_roll_back_answer_says_pkm_can_do_is_what_pkms_own_parser_holds():
+    """Each fact of the sentence, read from pkm's own parser as this tree builds it: no command undoes, rolls back,
+    downgrades or reverts; install takes package names and no version; an older release is refused unless
+    --allow-downgrade, by install, by upgrade from the index and by upgrade from an archive; and cache clean
+    --rollback works on the rollback cache and deletes copies there."""
+    from pkm.cli import build_parser
+
+    assert package_questions.WHAT_PKM_CAN_DO == PKM_CAN_DO
+    commands = _subcommands(build_parser())
+    assert not {"undo", "rollback", "roll-back", "downgrade", "revert"} & set(commands), sorted(commands)
+    install, upgrade = _options(commands["install"]), _options(commands["upgrade"])
+    clean = _options(_subcommands(commands["cache"])["clean"])
+    taken = [action.dest for action in commands["install"]._actions if not action.option_strings]
+    assert taken == ["packages"] and not [flag for flag in install if "version" in flag], (taken, sorted(install))
+    assert "refused" in install["--allow-downgrade"].help
+    assert "repo-older-than-installed" in upgrade["--allow-downgrade"].help
+    assert "an older build refuses unless --allow-downgrade" in " ".join(upgrade["--archive"].help.split())
+    rollback = " ".join(clean["--rollback"].help.split())
+    assert "/var/cache/pkm/rollback/" in rollback and "remove older entries" in rollback, rollback
 
 
 def test_a_request_a_rule_claims_as_typed_keeps_its_call(walked):  # noqa: ANN001

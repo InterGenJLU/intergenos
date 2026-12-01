@@ -174,7 +174,7 @@ def test_a_rollback_with_no_upgrade_recorded_says_there_is_nothing_earlier(
     assert told == ("htop 3.4.1-1 has been on this machine since it was "
                     "installed on 2026-10-26, and pkm's history records no "
                     "upgrade of it, so there is no earlier release to roll "
-                    "back to.")
+                    "back to. " + package_questions.WHAT_PKM_CAN_DO)
 
 
 COPY = ROLLBACK_DIR / "htop-3.4.0-2.igos.tar.gz"
@@ -264,7 +264,7 @@ def test_a_rollback_of_a_package_not_installed_says_so(stage):
     record = _Record(listed={"htop": _release("3.4.1")})
     told = _answered_in_code(*_asked(stage, "roll back htop", record))
     assert told == ("No installed package is named 'htop', so there is "
-                    "nothing to roll back.")
+                    "nothing to roll back. " + package_questions.WHAT_PKM_CAN_DO)
 
 
 @pytest.mark.parametrize("request_", ["roll back my changes",

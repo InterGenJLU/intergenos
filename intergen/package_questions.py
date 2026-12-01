@@ -343,19 +343,38 @@ def _upgrade_words(row: "dict[str, Any]") -> str:
             f"{str(row.get('timestamp') or '')[:10]}")
 
 
+# WHAT PKM CAN AND CANNOT DO TO PUT A RELEASE BACK, as pkm's own parser
+# states it (pkm.cli.build_parser; held in lockstep by
+# test_a_request_to_act_is_read_in_its_plain_form.py): no command undoes or
+# rolls back, install takes package names and no version, an older release
+# replaces the installed one only with --allow-downgrade, and the rollback
+# cache's clean deletes copies. It ends every answer that finds nothing to
+# roll back, so the person is not left to a guess that removes the package,
+# installs a version pkm does not take, or deletes the copies.
+WHAT_PKM_CAN_DO = (
+    "pkm has no undo or roll-back command, and pkm install takes package "
+    "names, not versions: an earlier release goes back only with "
+    "--allow-downgrade, onto the release the package index lists (pkm "
+    "upgrade --allow-downgrade) or from an archive of it such as a copy in "
+    "pkm's rollback cache (pkm upgrade --archive with that file), and pkm "
+    "cache clean --rollback deletes copies from that cache rather than "
+    "restoring one.")
+
+
 def rollback_answer(name: str, record: PackageRecord) -> "str | None":
     """What pkm's history and rollback cache hold for putting ``name`` back
     to a release before the installed one; "" asks it of the package of the
     last upgrade pkm recorded. None for a name pkm knows neither installed
     nor in its index ("roll back my changes"), left to the stages after this
-    one."""
+    one. An answer that finds nothing to roll back ends with what pkm can
+    and cannot do (WHAT_PKM_CAN_DO)."""
     lead = ""
     try:
         if not name:
             row = _last_upgrade(record.history(""))
             if row is None:
                 return ("pkm's history records no upgrade on this machine, so "
-                        "there is no upgrade to roll back.")
+                        f"there is no upgrade to roll back. {WHAT_PKM_CAN_DO}")
             name = str(row.get("package_name"))
             lead = (f"The last upgrade pkm recorded is {name}, "
                     f"{_upgrade_words(row)}.")
@@ -364,7 +383,7 @@ def rollback_answer(name: str, record: PackageRecord) -> "str | None":
             if _listed(name, record) is None:
                 return None
             return (f"No installed package is named {name!r}, so there is "
-                    f"nothing to roll back.")
+                    f"nothing to roll back. {WHAT_PKM_CAN_DO}")
         here = _release(installed)
         row = _last_upgrade(record.history(name))
     except RecordUnreadable as exc:
@@ -375,7 +394,7 @@ def rollback_answer(name: str, record: PackageRecord) -> "str | None":
         return (f"{name} {here} has been on this machine since it was "
                 f"installed{' on ' + since if since else ''}, and pkm's "
                 f"history records no upgrade of it, so there is no earlier "
-                f"release to roll back to.")
+                f"release to roll back to. {WHAT_PKM_CAN_DO}")
     lead = lead or f"{name} was upgraded {_upgrade_words(row)}."
     lead += f" {name} {here} is installed."
     try:
@@ -387,7 +406,7 @@ def rollback_answer(name: str, record: PackageRecord) -> "str | None":
     if not earlier:
         return (f"{lead} pkm's rollback cache holds no copy of an earlier "
                 f"release of {name}, so this machine has no archive to put "
-                f"it back from.")
+                f"it back from. {WHAT_PKM_CAN_DO}")
     from functools import cmp_to_key
     version, release, path = sorted(earlier, key=cmp_to_key(
         lambda a, b: _compare((a[0], a[1]), (b[0], b[1]))))[-1]

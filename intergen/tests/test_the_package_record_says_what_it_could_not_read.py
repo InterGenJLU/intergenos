@@ -180,7 +180,8 @@ def test_the_record_reads_the_database_pkm_writes(repo, tmp_path, monkeypatch):
     assert told.startswith("htop was upgraded from 3.4.0 to 3.4.1 on "), told
     assert told.endswith("htop 3.4.1-1 is installed. pkm's rollback cache "
                          "holds no copy of an earlier release of htop, so "
-                         "this machine has no archive to put it back from.")
+                         "this machine has no archive to put it back from. "
+                         + package_questions.WHAT_PKM_CAN_DO)
 
 
 def test_a_database_pkm_has_not_written_is_said_unread(repo, tmp_path,
