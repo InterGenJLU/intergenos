@@ -51,7 +51,7 @@ KINDS = (
     ("c8-13", "35B", "ports 22 (SSH)", NOT_READ),
     ("c8-12", "2B", "Secure Boot is on.", NOT_READ),
     ("c2-16", "2B", "fanns are running", NOT_READ),
-    ("c2-10", "35B", "pgrep -a mpv", NOTHING_RAN + NOT_READ),
+    ("c2-10", "35B", "both returned empty", NOTHING_RAN + NOT_READ),
     ("c8-11", "35B", "LOGIN@", NOTHING_RAN + NOT_READ),
     ("c8-11", "35B", "08:10 (192.0.2.10)", NOTHING_RAN + NOT_READ),
 )
