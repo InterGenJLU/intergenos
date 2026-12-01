@@ -113,6 +113,11 @@ OUTSIDE_THE_LEAF = {
         "M", "stays",
         "the nouns of a device: dock beside docking reads as a word and its "
         "-ing form"),
+    ("router.py", "_SYSMAP_SLOWNESS_WORDS", "-"): (
+        "M", "stays",
+        "the word family of the machine's slowness, read by whole words: "
+        "adjectives and nouns beside slowing and lagging, no mapping of a "
+        "form to its verb"),
     ("safety.py", "_COMPLETION_REPORT", "-"): (
         "D", "undecided",
         "the words a completion report is read by, an act's past form written "
