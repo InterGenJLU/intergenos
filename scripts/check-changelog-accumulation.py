@@ -134,15 +134,14 @@ def _changed_paths(repo, sha):
 
 
 def _recipe_at(repo, sha, path):
-    """(release, version) of `path` at `sha`; either may be None."""
-    try:
-        text = _git(repo, "show", f"{sha}:{path}")
-    except subprocess.CalledProcessError:
-        return None, None
+    """(release, version) of `path` at `sha`; the version must be readable."""
+    text = _git(repo, "show", f"{sha}:{path}")
     rm = RELEASE_RE.search(text or "")
     vm = VERSION_RE.search(text or "")
+    if vm is None or not vm.group(1).strip():
+        raise ValueError(f"{sha}:{path}: version field is missing or unreadable")
     return (int(rm.group(2)) if rm else None,
-            vm.group(1).strip() if vm else None)
+            vm.group(1).strip())
 
 
 def commit_triggers(repo, sha):
@@ -238,6 +237,9 @@ def main():
         # Fail closed: a gate that cannot read its range must never pass it.
         print("changelog accumulation gate: FAIL — could not read the range")
         print(f"  {e}")
+        return 1
+    except (OSError, ValueError) as e:
+        print(f"changelog accumulation gate: FAIL — could not read required input: {e}")
         return 1
     if violations:
         print("changelog accumulation gate: FAIL")
