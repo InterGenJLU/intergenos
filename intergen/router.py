@@ -2764,8 +2764,10 @@ def _request_fit_parts(question: str) -> "tuple[list[tuple[str, ...]], list[tupl
                                  "change", "help", "read")
                      if verb in _REQUEST_FIT_OPERATION_WORDS[key]), (verb,))
 
-    parts = (parts[0], [operation_names(group[0]) if len(group) == 1 else group
-                       for group in parts[1]])
+    # The verb as a word, however it was typed: "CHECK" names the operation
+    # "check" names.
+    parts = (parts[0], [operation_names(group[0].casefold()) if len(group) == 1
+                        else group for group in parts[1]])
     clauses = re.split(r"[.!?](?:\s+|$)", question or "")
     query = ". ".join(c.strip() for c in clauses
                       if c.strip() and not _REQUEST_FIT_FORMAT_RE.match(c.strip()))
