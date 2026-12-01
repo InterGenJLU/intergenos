@@ -10,7 +10,9 @@ program's state ("inside the with block the file is open"), a how-to that
 gives a span or a size from what is generally known ("a 512 MB EFI partition
 is enough for most setups"), and a restatement of what the person said
 ("sshd is running but the connection fails", after "sshd is running but I
-can't connect"). Beside each kind, the claim it must not let through.
+can't connect"), its pronouns turned to the person ("Your VPN is not
+connected", after "my vpn is not connected"). Beside each kind, the claim it
+must not let through.
 """
 from __future__ import annotations
 
@@ -68,6 +70,12 @@ SOUND = (
      "Bluetooth is turned off and won't turn on, which usually means the adapter is blocked."),
     ("own", "sshd is running but I can't connect",
      "sshd is running but the connection fails, so the firewall or the address is the next thing to check."),
+    ("own", "my vpn is not connected",
+     "Your VPN is not connected, so let's reconnect it from the network menu."),
+    ("own", "i'm logged in as root, is that bad",
+     "You're logged in as root, so every command runs with full rights."),
+    ("own", "my usb drive is mounted but empty",
+     "Your USB drive is mounted but shows nothing, so check its format."),
 )
 
 # (kind, the person's question, a claim beside the kind that is still stopped)
@@ -86,7 +94,7 @@ def _verdict(question: str, draft: str) -> "tuple[str, str | None]":
 class TheKindsMostAtRisk(unittest.TestCase):
 
     def test_each_sound_answer_passes(self):
-        self.assertEqual(len(SOUND), 24)
+        self.assertEqual(len(SOUND), 27)
         for kind, question, draft in SOUND:
             with self.subTest(kind=kind, draft=draft[:60]):
                 self.assertEqual(_verdict(question, draft), ("clean", None))
