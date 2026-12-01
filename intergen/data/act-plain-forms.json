@@ -1,0 +1,54 @@
+{
+  "_comment": [
+    "The closed lists intergen/act_plain_form.py reads a request to act by.",
+    "Every entry is lower case and is matched as whole words. A word of four",
+    "letters or more in a frame, a clause or a mapped form may be typed at one",
+    "edit from the word listed (fold_min_letters); a lead-in, a trailing entry",
+    "and an act verb are matched as written. The object is never in a list."
+  ],
+  "fold_min_letters": 4,
+  "lead_ins": [
+    "hey", "hi", "hello", "ok", "okay", "so", "um", "uh", "well", "alright",
+    "quick one", "quick question", "real quick"
+  ],
+  "clauses": [
+    "don't look it up online", "do not look it up online",
+    "don't use the internet", "do not use the internet",
+    "without going online", "without searching the web",
+    "without the internet", "offline please",
+    "from this machine", "on this machine"
+  ],
+  "frames": [
+    "would you please", "could you please", "can you please",
+    "would you", "could you", "can you", "will you",
+    "please", "kindly", "go ahead and",
+    "i need you to", "i want you to", "i'd like you to"
+  ],
+  "trailing": [
+    "quickly", "now", "right now", "please", "for me", "thanks", "thank you",
+    "asap", "real quick",
+    "from the repo", "from the repos", "from the repository",
+    "from the package index",
+    "on here", "on this machine", "on my machine", "on this system",
+    "on my system", "on this computer", "on my computer", "on this pc",
+    "on my pc",
+    "to the last working version", "to the previous version",
+    "to the last version", "to an older version"
+  ],
+  "not_objects": [
+    "system", "computer", "machine", "laptop", "pc", "os", "everything",
+    "it", "this", "that", "them"
+  ],
+  "act_verbs": [
+    "install", "uninstall", "remove", "update", "upgrade", "downgrade",
+    "roll", "rollback", "undo", "get", "grab", "fetch", "give", "bring"
+  ],
+  "mapped": [
+    {"typed": ["put", "{object}"], "reads": ["install", "{object}"]},
+    {"typed": ["revert", "{object}"], "reads": ["roll", "back", "{object}"]},
+    {"typed": ["need", "{object}", "installed"], "reads": ["install", "{object}"]},
+    {"typed": ["want", "{object}", "installed"], "reads": ["install", "{object}"]},
+    {"typed": ["i", "need", "{object}", "installed"], "reads": ["install", "{object}"]},
+    {"typed": ["i", "want", "{object}", "installed"], "reads": ["install", "{object}"]}
+  ]
+}
