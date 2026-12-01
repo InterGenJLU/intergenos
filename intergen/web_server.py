@@ -4548,9 +4548,14 @@ class WebServer:
                 # A package call the model built without its object takes the
                 # object the person named, or the turn asks the one question
                 # that names what is missing and runs nothing
-                # (ConversationRouter.ground_package_call).
+                # (ConversationRouter.ground_package_call). The grounding reads
+                # and writes the turn's notes on its conversation, so it is
+                # made inside this connection's binding, as every router call
+                # after route() is: this loop runs on the event loop's thread,
+                # where no binding is held (_bound).
                 ground = getattr(self._router, "ground_package_call", None)
-                grounded = ground(item, turn_text) if callable(ground) else item
+                grounded = (self._bound(ctx, ground, item, turn_text)
+                            if callable(ground) else item)
                 if isinstance(grounded, str):
                     # The router's own question, in code-owned words: it is
                     # the turn's answer alone, as on the route
