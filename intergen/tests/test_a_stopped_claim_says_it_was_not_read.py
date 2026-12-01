@@ -38,6 +38,8 @@ NOT_READ = "I haven't read that from this machine, so I won't state it."
 OFFER = ("I can read this machine's free space, memory, uptime, CPU and graphics "
          "card right now — ask me about any of them.")
 PLAIN = NOT_READ + " " + OFFER
+# What the router's own Secure Boot reader says, fixed for the route cells.
+READ = "Secure Boot is on: the firmware starts only a boot loader signed with a key it trusts."
 NOTHING_RAN = "Nothing has run yet. "
 # Every line ends in its next step: the question, the command or the offer.
 _LINE = re.compile(
@@ -138,13 +140,16 @@ class TheRoute(unittest.TestCase):
     """The route serves the line where the one regeneration still states a reading."""
 
     def test_the_route_serves_the_line_in_place_of_the_draft(self):
+        # The route serves what fits the request (test_a_stopped_reply_fits_its_
+        # request.py): the reading of what was asked, by the router's own reader.
         router = _router()
         router._llm.chat, _ = _model("You have 120 GB free on the root partition.")
         messages = _turn(user="without going online, is secure boot on")
-        with mock.patch("intergen.router.glass.emit") as emit:
+        with mock.patch("intergen.router.glass.emit") as emit, \
+                mock.patch("intergen.router._posture_secure_boot", return_value=READ):
             out = router._screen_and_correct_local_state(
                 "Secure Boot is on.", messages, dispatched=False, source="llm_freeform")
-        self.assertEqual(out, PLAIN)
+        self.assertEqual(out, "You asked about Secure Boot. " + READ)
         row = _rows(emit, "state_claim_screen")[0]
         self.assertEqual(row["verdict"], "violation_regen_failed_fallback")
         self.assertEqual(row["marker"], "unread claim: Secure Boot is on.")
@@ -169,10 +174,11 @@ class TheRegeneration(unittest.TestCase):
         router = _router()
         router._llm.chat, _ = _model("Secure Boot is enabled on this machine.")
         messages = _turn(user=self.CONTEXT[-1])
-        with mock.patch("intergen.router.glass.emit") as emit:
+        with mock.patch("intergen.router.glass.emit") as emit, \
+                mock.patch("intergen.router._posture_secure_boot", return_value=READ):
             out = router._screen_and_correct_local_state(
                 "Secure Boot is on.", messages, dispatched=False, source="llm_freeform")
-        self.assertEqual(out, PLAIN)
+        self.assertEqual(out, "You asked about Secure Boot. " + READ)
         self.assertEqual(_rows(emit, "state_claim_screen")[0]["verdict"],
                          "violation_regen_failed_fallback")
 
