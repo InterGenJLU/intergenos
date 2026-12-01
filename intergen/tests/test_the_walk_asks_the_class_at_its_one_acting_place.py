@@ -622,9 +622,12 @@ def test_a_claim_names_in_its_declining_every_shared_reading_its_act_sets():
             assert (name if name == "owed" else f"'{name}'") in named, (
                 stage, named_kind, name)
         checked.add(named_kind)
-    assert {"forget_declined", "follow_up_re_entry", "clause_re_entry",
-            "identity_answer", "how_to_answer", "model_explanation",
-            "assistant_template_answer", "referent_gap_resolved",
+    # The referent gap's act sets no shared reading: the turn's opening takes
+    # the pending question from the conversation, so only the very next turn
+    # answers it, and the act clears nothing.
+    assert {"forget_declined", "follow_up_re_entry", "follow_up_ask_once",
+            "clause_re_entry", "identity_answer", "how_to_answer",
+            "model_explanation", "assistant_template_answer",
             "semantic_route"} <= checked, sorted(checked)
     # The memory entry's act reaches the offer slot through the store's own
     # setter: its three claims that claim name the lapsed offer.

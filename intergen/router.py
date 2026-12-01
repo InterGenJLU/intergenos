@@ -8764,6 +8764,7 @@ class ConversationRouter(RouterInterface):
             if _is_the_staged_verb_with_a_referent(
                     turn.user_input, refused[0], refused[1], r_args):
                 return Claim("follow_up_action", "firm", answerer="code",
+                             declining=(("turn:carried_subject", carried),),
                              act=("follow_up_ask_once", _s, refused, carried))
         referent_act = bool(not carried and self._conv.history
                             and _acts_on_a_referent(turn.user_input))
