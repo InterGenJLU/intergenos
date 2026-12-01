@@ -156,22 +156,24 @@ cat > "$AUDIT_TMPDIR/package.json" << JSONEOF
   }
 }
 JSONEOF
-(cd "$AUDIT_TMPDIR" && npm install --package-lock-only --no-audit --no-fund --silent 2>/dev/null) || {
-    echo "  WARNING: the advisory check could not run. Continuing; the"
-    echo "  signature check on the install itself still applies."
-    AUDIT_SKIPPED=1
+(cd "$AUDIT_TMPDIR" && npm install --package-lock-only --no-audit --no-fund --silent) || {
+    echo "  ERROR: the advisory check could not run because npm could not" >&2
+    echo "  prepare the dependency lockfile." >&2
+    echo "  Refusing to install. Nothing was installed." >&2
+    echo "  Check npm's registry settings and network access, then retry:" >&2
+    echo "    sudo pkm install codex" >&2
+    rm -rf "$AUDIT_TMPDIR"
+    exit 1
 }
-if [ "${AUDIT_SKIPPED:-0}" != "1" ]; then
-    if ! (cd "$AUDIT_TMPDIR" && npm audit --audit-level=critical 2>&1); then
-        echo ""
-        echo "  ERROR: npm audit found CRITICAL-severity advisories in the"
-        echo "  @openai/codex@${CODEX_PINNED_VERSION} dependency tree."
-        echo "  Refusing to install. Nothing was installed."
-        echo "  The advisory is printed above; this needs a fixed upstream"
-        echo "  release before the package will install."
-        rm -rf "$AUDIT_TMPDIR"
-        exit 1
-    fi
+if ! (cd "$AUDIT_TMPDIR" && npm audit --audit-level=critical 2>&1); then
+    echo ""
+    echo "  ERROR: npm audit found CRITICAL-severity advisories in the"
+    echo "  @openai/codex@${CODEX_PINNED_VERSION} dependency tree."
+    echo "  Refusing to install. Nothing was installed."
+    echo "  The advisory is printed above; this needs a fixed upstream"
+    echo "  release before the package will install."
+    rm -rf "$AUDIT_TMPDIR"
+    exit 1
 fi
 rm -rf "$AUDIT_TMPDIR"
 echo "  No critical security advisories."
