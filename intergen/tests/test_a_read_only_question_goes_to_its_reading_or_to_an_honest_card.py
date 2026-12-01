@@ -1,0 +1,421 @@
+"""A read-only question that no entry above answers goes to its reading, or
+to an honest card, and never to a card that could deny a reading the walk
+holds.
+
+The subject's reading is the ladder's entry immediately above the model's
+own words (router.THE_SUBJECTS_READING). A turn that no entry above it
+answered, for whose subject the classifier's fourth family names a
+read-only class (2, 3, 6 or 8), or names none while a gate of the read-only
+group holds it, is answered in code, with no model:
+
+  * by the class's own route, where its row of the dispatch names one (the
+    disk-space class: the bounded disk-usage probe);
+  * else by the readings the read-only map names for the subject's kind and
+    the person's own word for it, a line each;
+  * else, where a row of the map holds the subject and nothing reads it, by
+    the card: that there is no reading of it here, why where the map says,
+    and the command that shows it where every binary it runs is installed.
+    The card names the subject by the word the row was matched by, never by
+    the assistant's own words, and says no state of the machine.
+
+A subject the map holds no row for is left to the model's own words, as
+without the entry: the walk may read it elsewhere, and a card would deny
+it. A class dispatched under the table's least margin keeps its floor: the
+entry is passed over with the model's own words. A subject whose reader is
+absent or raises, and a map that cannot be read, claim nothing. On the
+native floor the model's tool stage, above the entry, answers as it did.
+
+The readers of the subject (intergen.subject_kinds and
+intergen.request_asked) are modules of their own. Each row here is handed
+the Subject and the words the readers of the measure gave it
+(routing_suite/subject.py's readers at the seed of record); the walk's own
+reading of the subject is held through stand-ins of the readers'
+interfaces.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import re
+import sys
+import types
+from types import MappingProxyType, SimpleNamespace
+
+import pytest
+
+from intergen import route_classifier as rc
+from intergen import router as router_module
+from intergen.tests.routing_suite import harness
+
+# The entry's stage and source, named here so that a tree without the entry
+# is walked by the same cases.
+SUBJECT_READING = "subject_reading"
+MODELS_OWN_WORDS = "llm_freeform"
+TOOL_STAGE = "llm_tools"
+CLASS_FLOOR = ("direct_answer", "class_question")
+PORTS = ("LOCALLY, WHAT PORTS ARE OPEN", ("part:security",), "S", "noun",
+         {"part:security": ("port",)}, 8)
+
+# READ rows whose subject a row of the map gives a reading of the walk.
+ANSWERED_BY_A_READING = [PORTS]
+# READ rows of a class whose row of the dispatch names its own route.
+ANSWERED_BY_THE_ROUTE = [
+    ("I want to know what is the biggest thing on the disk now",
+     ("cache:disk_usage", "disk", "part:storage"), "S", "is", {"part:storage": ("disk",)}, 3),
+]
+# Rows whose subject a row of the map holds unread, with the card they are given.
+GIVEN_THE_CARD = [
+    ("Hey, is any window running in the background?", ("part:run",), "S", "",
+     {"part:run": ("background", "window")}, 2,
+     "I have no reading of window on this machine, so I won't guess at it. "
+     "It lives in your desktop session, which I don't read."),
+]
+# READ rows the map holds no row for, each named a read-only class or gated:
+# three of the rows the classifier's own test names by the subject alone
+# (test_the_classifier_reads_the_subjects_kind.py); the row a gate holds; the
+# four READ keys of class 2 that the feature (verb:check, assistant, nothing
+# asked) names class 8.
+LEFT_TO_THE_MODEL = [
+    ("Hey, is anything running in the background?", ("part:run",), "S", "",
+     {"part:run": ("background",)}, 2),
+    ("Ok so which release is this", ("part:identity",), "", "", {"part:identity": ("release",)}, 6),
+    ("CAN YOU CHECK IS ANYONE ELSE LOGGED IN CURRENTLY", ("assistant", "part:security"), "S", "",
+     {"assistant": ("you",), "part:security": ("logged",)}, 8),
+    ("CAN YOU TELL ME WHAT IS THE SYSTEM DOING NOW?", ("assistant", "machine", "part:identity", "unit"),
+     "", "doing", {"assistant": ("you",), "part:identity": ("system",)}, None),
+    ("can you check is the download still going now", ("assistant",), "", "", {"assistant": ("you",)}, 8),
+    ("can you check what is the machine doing right now", ("assistant", "machine", "unit"), "", "",
+     {"assistant": ("you",)}, 8),
+    ("can you check what is the machine doing right now at the moment", ("assistant", "machine", "unit"),
+     "", "", {"assistant": ("you",)}, 8),
+    ("can you check wht is the machine doing right now", ("assistant", "machine", "unit"), "", "",
+     {"assistant": ("you",)}, 8),
+]
+# The card's words that would say a state of the machine (a radio blocked or
+# not, an interface off, a part absent): the card holds none of them.
+STATE_WORDS = frozenset("off blocked unblocked enabled disabled absent missing present none "
+                        "running stopped connected disconnected down".split())
+# The kinds a row of the map names a subject by: a family of the machine's
+# parts, or a name the machine lists, each with the person's word or without.
+MAP_KEY = re.compile(r"(part:[a-z]+|package|program|unit|device|devclass|mount|dir|user)(:[a-z0-9 /.-]+)?")
+
+
+@pytest.fixture(scope="module", params=harness.FLOORS)
+def walked(request):
+    harness.assert_private_environment()
+    made = harness.Harness(harness.OWN_TREE, request.param, frozenset())
+    try:
+        yield made, request.param
+    finally:
+        made.close()
+
+
+def _hand_in(monkeypatch, made, kinds, asked, what, words):
+    """The turn's subject, as the walk's own reading of it gives it."""
+    def of_the_turn(turn):  # noqa: ANN001, ANN202
+        return router_module._TurnSubject(
+            rc.Subject(frozenset(kinds), asked, what),
+            MappingProxyType({kind: frozenset(found) for kind, found in words.items()})), ""
+    monkeypatch.setattr(made.router, "_subject_of_the_turn", of_the_turn, raising=False)
+
+
+def _named(text, kinds, asked, what, names):
+    said = rc.classify([], text, rc.Subject(frozenset(kinds), asked, what))
+    if names is None:
+        assert said.names is rc.ABSTAIN and said.gates
+    else:
+        assert said.names == names, said
+
+
+def _routed(made, text):
+    made._fresh("")
+    random.seed(harness.SEED)
+    result = made.router.route(text, decide_only=True)
+    made._stop_where_an_ask_was_not_stated()
+    return result
+
+
+def _record_of(stage):
+    found = [e for e in harness._RECORDS if "scope" not in e and e.get("stage") == stage]
+    return found[-1] if found else {}
+
+
+def _stand_in_readers(monkeypatch, kinds_of=None, names_of=None, asked="S", what="noun"):
+    """The readers of the subject as their interfaces were passed: read_subject_kinds(text, *, names) gives
+    each kind its matched words; read_subject_names(root) the names the machine lists; read_request_asked
+    and read_what_form a text's flags and the form of its what question."""
+    kinds_module = types.ModuleType("intergen.subject_kinds")
+    kinds_module.read_subject_kinds = kinds_of or (lambda text, *, names: {})
+    kinds_module.read_subject_names = names_of or (lambda root: {})
+    asked_module = types.ModuleType("intergen.request_asked")
+    asked_module.read_request_asked = lambda text: asked
+    asked_module.read_what_form = lambda text: what
+    monkeypatch.setitem(sys.modules, "intergen.subject_kinds", kinds_module)
+    monkeypatch.setitem(sys.modules, "intergen.request_asked", asked_module)
+    monkeypatch.setattr(sys.modules["intergen"], "subject_kinds", kinds_module, raising=False)
+    monkeypatch.setattr(sys.modules["intergen"], "request_asked", asked_module, raising=False)
+
+
+# -- the map
+
+
+def test_each_row_of_the_map_names_a_reading_of_the_walk_or_why_it_is_unread():
+    data = json.loads(router_module._READONLY_STATE_MAP_PATH.read_text(encoding="utf-8"))
+    assert len(data["classes"]) == 22   # the classes the inventory's other readers read, as they were
+    named = [row["reading"] for row in data["classes"] if "reading" in row]
+    assert sorted(named) == sorted(router_module.SUBJECT_READINGS)   # each reading once
+    for row in data["classes"]:
+        assert ("reading" in row) == ("subjects" in row), row["class"]
+        assert all(MAP_KEY.fullmatch(key) for key in row.get("subjects", ())), row["class"]
+    assert data["unread"]
+    for row in data["unread"]:
+        assert row["why"] in router_module._CARD_WHY and "reading" not in row, row
+        assert row["subjects"] and all(MAP_KEY.fullmatch(key) for key in row["subjects"]), row
+
+
+# -- the walk
+
+
+@pytest.mark.parametrize("text, kinds, asked, what, words, names", ANSWERED_BY_A_READING)
+def test_a_read_only_question_is_answered_by_its_reading(walked, monkeypatch, text, kinds, asked, what,
+                                                         words, names):
+    made, floor = walked
+    _named(text, kinds, asked, what, names)
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    result = _routed(made, text)
+    if floor == "native":
+        assert result.source == TOOL_STAGE, result.source
+        return
+    assert result.source == SUBJECT_READING, result.source
+    assert result.text == router_module._posture_render_listeners(router_module._read_listeners())
+    assert result.answer_linkage.renderer == "subject_reading"
+    assert made.model_calls["n"] == 0
+    assert _record_of(SUBJECT_READING)["readings"] == ["listening"]
+    # The exchange is the conversation's, as every answer by code writes it.
+    assert made.router._conv.history[-1].content == result.text
+
+
+@pytest.mark.parametrize("text, kinds, asked, what, words, names", ANSWERED_BY_THE_ROUTE)
+def test_a_class_with_its_own_route_is_answered_by_it(walked, monkeypatch, text, kinds, asked, what,
+                                                      words, names):
+    made, floor = walked
+    _named(text, kinds, asked, what, names)
+    assert rc.classify([], text).names is rc.ABSTAIN   # no class is dispatched by the walk's own call
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    row, _ms = made.whole(text)
+    if floor == "native":
+        assert row["source"] == TOOL_STAGE, row["source"]
+        return
+    assert row["source"] == "direct_answer", row["source"]
+    assert row["model_calls"] == 0
+    record = _record_of(SUBJECT_READING)
+    assert (record["outcome"], record["route"]) == ("matched", "disk_usage_probe"), record
+
+
+@pytest.mark.parametrize("text, kinds, asked, what, words, names, card", GIVEN_THE_CARD)
+def test_a_subject_the_map_holds_and_nothing_reads_is_given_the_card(walked, monkeypatch, text, kinds,
+                                                                     asked, what, words, names, card):
+    made, floor = walked
+    _named(text, kinds, asked, what, names)
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    result = _routed(made, text)
+    if floor == "native":
+        assert result.source == TOOL_STAGE, result.source
+        return
+    assert (result.source, result.text) == (SUBJECT_READING, card)
+    assert result.answer_linkage.renderer == "subject_card"
+    assert made.model_calls["n"] == 0
+
+
+@pytest.mark.parametrize("text, kinds, asked, what, words, names", LEFT_TO_THE_MODEL)
+def test_a_subject_the_map_holds_no_row_for_is_left_to_the_models_own_words(walked, monkeypatch, text,
+                                                                           kinds, asked, what, words,
+                                                                           names):
+    made, floor = walked
+    _named(text, kinds, asked, what, names)
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    row, _ms = made.whole(text)
+    if floor == "native":
+        assert row["source"] == TOOL_STAGE, row["source"]
+        return
+    assert row["source"] == MODELS_OWN_WORDS, row["source"]
+    record = _record_of(SUBJECT_READING)
+    assert record.get("outcome") == "declined", record
+    assert "holds no row for the subject" in record["reason"]
+
+
+def test_a_reading_that_reads_nothing_gives_the_card(walked, monkeypatch):
+    made, floor = walked
+    text, kinds, asked, what, words, _names = PORTS
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    monkeypatch.setattr(made.router, "_subject_reading", lambda name: None, raising=False)
+    result = _routed(made, text)
+    if floor == "native":
+        assert result.source == TOOL_STAGE, result.source
+        return
+    assert (result.source, result.text) == (
+        SUBJECT_READING, "I have no reading of port on this machine, so I won't guess at it.")
+    assert result.answer_linkage.renderer == "subject_card"
+
+
+def test_a_map_that_cannot_be_read_claims_nothing(walked, monkeypatch, tmp_path):
+    made, floor = walked
+    text, kinds, asked, what, words, _names = PORTS
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    broken = tmp_path / "readonly-state-map.json"
+    broken.write_text("{", encoding="utf-8")
+    cached = getattr(router_module, "_readonly_state_map", None)
+    clear = getattr(cached, "cache_clear", lambda: None)
+    with monkeypatch.context() as patched:
+        patched.setattr(router_module, "_READONLY_STATE_MAP_PATH", broken)
+        clear()
+        row, _ms = made.whole(text)
+        record = _record_of(SUBJECT_READING)
+    clear()
+    if floor == "native":
+        assert row["source"] == TOOL_STAGE, row["source"]
+        return
+    assert row["source"] == MODELS_OWN_WORDS, row["source"]
+    assert (record.get("outcome"), record.get("reason")) == ("declined", "the read-only map cannot be read")
+
+
+def test_a_class_dispatched_under_the_least_margin_keeps_its_floor(walked, monkeypatch):
+    made, floor = walked
+    made._fresh("")
+    row = router_module._dispatch_loaded()[0][3]
+    never = {ahead.entry for ahead in rc.AHEAD_OF_THE_COUNT if ahead.answerer is None}
+    passed = set()
+    for stage in router_module.LADDER_STAGES:
+        if stage in row.stages.allowed or stage in never:
+            continue
+        dispatch = router_module._DispatchTurn({3: row}, "a turn")
+        dispatch.asked, dispatch.row, dispatch.margin = True, row, 1
+        if made.router._passes_over(None, router_module.Claim(stage, "firm"), dispatch):
+            passed.add(stage)
+    assert passed == {MODELS_OWN_WORDS, SUBJECT_READING}
+    # Walked: a turn the walk names the class at margin 1, handed a subject the entry would read.
+    text = "locally, what's using all my space"
+    said = rc.classify([], text)
+    assert (said.names, said.margin) == (3, 1)
+    _hand_in(monkeypatch, made, *PORTS[1:5])
+    walked_row, _ms = made.whole(text)
+    if floor == "native":
+        assert walked_row["source"] == TOOL_STAGE, walked_row["source"]
+        return
+    assert walked_row["source"] in CLASS_FLOOR, walked_row["source"]
+    record = _record_of(SUBJECT_READING)
+    assert record.get("outcome") == "skipped", record
+    assert record["reason"] == "class 3 is dispatched at margin 1 and its row does not allow this entry"
+
+
+# -- the subject's readers
+
+
+def test_a_subject_whose_reader_is_absent_claims_nothing(walked, monkeypatch):
+    made, floor = walked
+    monkeypatch.setitem(sys.modules, "intergen.subject_kinds", None)
+    monkeypatch.setitem(sys.modules, "intergen.request_asked", None)
+    row, _ms = made.whole(PORTS[0])
+    if floor == "native":
+        assert row["source"] == TOOL_STAGE, row["source"]
+        return
+    assert row["source"] == MODELS_OWN_WORDS, row["source"]
+    record = _record_of(SUBJECT_READING)
+    assert record.get("outcome") == "declined", record
+    assert record["reason"].startswith("a reader of the subject is absent")
+
+
+def test_a_subject_whose_reader_raises_claims_nothing(walked, monkeypatch):
+    made, floor = walked
+
+    def raises(text, *, names):  # noqa: ANN001, ANN202
+        raise RuntimeError("a stand-in reader that raises")
+    _stand_in_readers(monkeypatch, kinds_of=raises)
+    monkeypatch.setattr(made.router, "_subject_names_kept", None, raising=False)
+    row, _ms = made.whole(PORTS[0])
+    if floor == "native":
+        assert row["source"] == TOOL_STAGE, row["source"]
+        return
+    assert row["source"] == MODELS_OWN_WORDS, row["source"]
+    record = _record_of(SUBJECT_READING)
+    assert record.get("outcome") == "declined", record
+    assert record["reason"] == ("a reader of the subject raised RuntimeError: a stand-in reader that "
+                                "raises")
+
+
+def test_the_walk_reads_the_subject_through_the_readers_interfaces(walked, monkeypatch):
+    made, floor = walked
+    text, kinds, asked, what, words, _names = PORTS
+    roots = []
+
+    def names_of(root):  # noqa: ANN001, ANN202
+        roots.append(root)
+        return {}
+    _stand_in_readers(monkeypatch, kinds_of=lambda text, *, names: {"part:security": frozenset({"port"})},
+                      names_of=names_of, asked=asked, what=what)
+    monkeypatch.setattr(made.router, "_subject_names_kept", None, raising=False)
+    found, why = made.router._subject_of_the_turn(SimpleNamespace(original_input=text))
+    assert why == ""
+    # The form of the what question is handed in: the table holds no row of the bare frame what.
+    assert found.subject == rc.Subject(frozenset(kinds), asked, what)
+    assert dict(found.words) == {"part:security": frozenset({"port"})}
+    assert roots == ["/"]
+    result = _routed(made, text)
+    if floor == "native":
+        assert result.source == TOOL_STAGE, result.source
+        return
+    assert result.source == SUBJECT_READING, result.source
+    assert result.text == router_module._posture_render_listeners(router_module._read_listeners())
+
+
+def test_the_machines_names_are_read_once_and_kept_once_good(walked, monkeypatch):
+    made, _floor = walked
+    reads = []
+    good = {"unit": frozenset({"sshd.service"})}
+
+    def names_of(root):  # noqa: ANN001, ANN202
+        reads.append(root)
+        if len(reads) == 1:
+            raise OSError("a source present and unreadable")
+        return good
+    _stand_in_readers(monkeypatch, names_of=names_of)
+    monkeypatch.setattr(made.router, "_subject_names_kept", None, raising=False)
+    # A read that raises gives no names for that turn, and is tried again on the next.
+    assert made.router._subject_names() == {}
+    assert made.router._subject_names() == good
+    # A good read is kept: the machine is not read again.
+    assert made.router._subject_names() == good
+    assert reads == ["/", "/"]
+
+
+# -- the claim and the card
+
+
+def test_a_request_to_remember_beside_and_a_split_request_are_left_to_the_model(walked):
+    made, _floor = walked
+    beside = made.router._claim_subject_reading(SimpleNamespace(remember_beside=True))
+    split = made.router._claim_subject_reading(SimpleNamespace(
+        remember_beside=False, decomposition=SimpleNamespace(needs_decomposition=True)))
+    assert [claim.why[0] for claim in (beside, split)] == ["skipped", "skipped"]
+    assert beside.act is None and split.act is None
+
+
+@pytest.mark.parametrize("why", [None, "session", "privilege"])
+@pytest.mark.parametrize("installed", [False, True])
+def test_the_card_says_no_state_of_the_machine(walked, monkeypatch, why, installed):
+    made, _floor = walked
+    made._fresh("")
+    monkeypatch.setattr(router_module.shutil, "which",
+                        lambda binary: f"/usr/bin/{binary}" if installed else None)
+    turn = SimpleNamespace(original_input="is the wifi on", user_input="is the wifi on", t0=0.0)
+    claim = SimpleNamespace(act=("subject_reading_answer", None, None, (), "wifi", why,
+                                 "pactl list sink-inputs", 2, ()))
+    result = made.router._act_subject_reading_answer(turn, claim)
+    lines = ["I have no reading of wifi on this machine, so I won't guess at it."]
+    if why:
+        lines.append(router_module._CARD_WHY[why])
+    if installed:
+        lines.append("You can see it yourself with: pactl list sink-inputs")
+    assert result.text == " ".join(lines)
+    assert not STATE_WORDS & set(rc.tokens(result.text.lower()))

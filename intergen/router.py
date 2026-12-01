@@ -35,7 +35,7 @@ import dataclasses
 import unicodedata
 import uuid
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 
 from intergen import glass
 from intergen import persona
@@ -4144,6 +4144,105 @@ def _readonly_gate_asked(cmd: str) -> "tuple[bool, list[tuple[str, dict]]]":
                        if not available or event == "readonly_state_map"]
 
 
+# THE SUBJECT'S READING reads the map by the kind of thing a turn's subject
+# names and the person's own word for it (ConversationRouter.
+# _claim_subject_reading).
+class _TurnSubject(NamedTuple):
+    """A turn's subject as the walk reads it: the classifier's Subject, and the
+    person's own words that gave each kind, by kind (the subject reader's)."""
+    subject: "route_classifier.Subject"
+    words: "types.MappingProxyType"
+
+
+# The kinds whose words are the person's own word for a part of the machine
+# or for a name it lists: the card names a subject by one of them, never by
+# the assistant's own words.
+_CARD_WORD_KINDS = frozenset(
+    "package program unit device devclass mount dir user".split())
+
+
+@functools.lru_cache(maxsize=1)
+def _readonly_state_map() -> "dict | None":
+    """The read-only map as the subject's entry reads it: its rows (classes)
+    and its unread list, or None where the map cannot be read, with the fault
+    logged at error level: the entry then claims no turn."""
+    try:
+        data = json.loads(_READONLY_STATE_MAP_PATH.read_text(encoding="utf-8"))
+        rows, unread = data["classes"], data.get("unread", [])
+        if not all(isinstance(row, dict) for row in list(rows) + list(unread)):
+            raise ValueError("a row of the map is no mapping")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        logger.error("readonly-state-map.json cannot be read for the subject's "
+                     "reading, and the entry claims no turn: %s", error)
+        return None
+    return {"rows": tuple(rows), "unread": tuple(unread)}
+
+
+def _subject_plan(found: "_TurnSubject",
+                  said: "route_classifier.Classification", mapped: dict
+                  ) -> "tuple[tuple[str, ...], str, str | None, str | None, bool]":
+    """What the subject's entry answers with, read from the map: the readings
+    (SUBJECT_READINGS) its rows name for the kinds that fired in the
+    classification, each with the person's words for it, in the map's order;
+    for the card, the person's word for the subject (the word a row of the map
+    was matched by, else the subject's own, else "that"), why it is not read
+    where the map says (session or privilege) and the command that shows it
+    where the map names one; and whether the map holds a row for the subject
+    at all. A row's subjects are KIND:WORD, or KIND for every word of the
+    kind."""
+    fired = sorted({feature.kind for feature in said.fired
+                    if isinstance(feature, route_classifier.SubjectFeature)}
+                   | {gate.kind for gate in said.gates})
+    keys = set(fired)
+    card_words = {}
+    for kind in fired:
+        for word in sorted(found.words.get(kind, ())):
+            keys.add(f"{kind}:{word}")
+            if kind.startswith("part:") or kind in _CARD_WORD_KINDS:
+                card_words[f"{kind}:{word}"] = word
+    rows = [row for row in mapped["rows"] if keys & set(row.get("subjects", ()))]
+    readings = tuple(dict.fromkeys(row["reading"] for row in rows
+                                   if row.get("reading") in SUBJECT_READINGS))
+    unread = [row for row in mapped["unread"]
+              if keys & set(row.get("subjects", ()))]
+    why = next((row["why"] for row in unread if row.get("why") in _CARD_WHY), None)
+    command = next((row["command"] for row in unread if row.get("command")), None)
+    matched = [card_words[key] for row in rows + unread
+               for key in row.get("subjects", ()) if key in card_words]
+    word = next(iter(matched + list(card_words.values())), "that")
+    return readings, word, why, command, bool(rows or unread)
+
+
+def _product_subject_kinds(text: str, unit_names) -> "frozenset[str]":  # noqa: ANN001
+    """The kinds the product's own readers read of a text, beside the subject
+    reader's, as the classifier's fourth family is measured on them (its
+    driver, intergen/tests/routing_suite/subject.py, asks this function): the
+    state cache's subjects (cache:KEY), the posture reading (posture), the
+    local probes (da:NAME), a place named elsewhere (elsewhere), a unit of
+    ``unit_names`` (unit), the system map's words (reading, disk, machine)
+    and the assistant's own words (assistant). It reads the text alone."""
+    from intergen import intents
+    from intergen.state_cache import _query_cache_keys
+    toks = set(route_classifier.tokens(text.lower()))
+    unit_words = ({name.lower() for name in unit_names}
+                  | {name.lower().rsplit(".", 1)[0] for name in unit_names})
+    found = {f"cache:{key}" for key in _query_cache_keys(text)}
+    if _DA_POSTURE_RE.search(text):
+        found.add("posture")
+    found.update(f"da:{probe[0]}" for probe in _DA_LOCAL_PROBES
+                 if probe[1].search(text))
+    if intents.another_place_named(text):
+        found.add("elsewhere")
+    if toks & unit_words:
+        found.add("unit")
+    found.update(name for name, words in (
+        ("reading", ConversationRouter._SYSMAP_USING_READINGS),
+        ("disk", ConversationRouter._SYSMAP_DISK_WORDS),
+        ("machine", ConversationRouter._SYSMAP_MACHINE_WORDS),
+        ("assistant", _SUBJECT_ASSISTANT_WORDS)) if toks & frozenset(words))
+    return frozenset(found)
+
+
 # ── "where are my hidden files" -> one bounded, read-only find ───────────────
 #
 # The directory the person named, when they named one they can be understood to
@@ -6037,7 +6136,7 @@ LADDER_STAGES = (
     "current_data_offer", "explicit_web_search", "explain", "ip",
     "decomposed", "state_cache", "identity", "memory", "keyword", "semantic",
     "system_map", "destructive_decline", "state_question_guard",
-    "file_lifecycle", "llm_tools", "llm_freeform",
+    "file_lifecycle", "llm_tools", "subject_reading", "llm_freeform",
 )
 
 # THE WALK'S STEPS, in the order _route_impl takes them: every stage of
@@ -6067,7 +6166,7 @@ LADDER_STEPS = (
     "_claim_system_noun_teach", "_claim_keyword", "_claim_semantic",
     "_claim_system_map", "_claim_destructive_decline",
     "_claim_state_question_guard", "_claim_file_lifecycle",
-    "_claim_llm_tools", "_claim_llm_freeform",
+    "_claim_llm_tools", "_claim_subject_reading", "_claim_llm_freeform",
 )
 
 # THE KINDS OF ACT the walk's one call site runs (ConversationRouter._act). A
@@ -6086,7 +6185,7 @@ LADDER_ACTS = (
     "semantic_route", "system_map_answer", "destructive_decline_answer",
     "state_question_run", "file_lifecycle_attempt", "llm_tools_decision",
     "llm_tools_route", "llm_freeform_decision", "llm_freeform_answer",
-    "account_place_read",
+    "account_place_read", "subject_reading_answer",
 )
 
 # THE GATES A DISPATCHING ACT PASSES, by the names a claim gives them: the
@@ -6119,10 +6218,39 @@ LADDER_READINGS: "tuple[str, ...]" = tuple(
 # method _dispatch_act_<kind>.
 DISPATCH_ACTS = ("class_floor",)
 
-# The stage of the model's own words: the one entry passed over for a class
-# that is named under the table's least margin (ConversationRouter.
-# _passes_over), which stands in for it at the walk's floor.
+# The stage of the model's own words: with the subject's reading immediately
+# above it, the entries passed over for a class that is named under the
+# table's least margin (ConversationRouter._passes_over), which stands in for
+# them at the walk's floor.
 THE_MODELS_OWN_WORDS = "llm_freeform"
+
+# THE SUBJECT'S READING: the entry immediately above the model's own words
+# (ConversationRouter._claim_subject_reading). Under the table's least margin
+# it is passed over with the model's own-words stage, so a class dispatched
+# there keeps its answer at the floor.
+THE_SUBJECTS_READING = "subject_reading"
+
+# THE READINGS the subject's entry runs, by the names a row of the read-only
+# map gives them ("reading"): each is one of the walk's own readings, run as
+# its own stage runs it (ConversationRouter._subject_reading). A row that
+# names any other reading holds none.
+SUBJECT_READINGS = ("secure_boot", "encrypted_root", "firewall", "listening",
+                    "apparmor", "pending_updates", "uptime", "hostname")
+
+# THE CARD, where the subject has no reading here: that there is none; why,
+# where the map says; and the command that shows it, where the map names one
+# whose binaries are installed. It says no state of the machine.
+_CARD_NO_READING = ("I have no reading of {word} on this machine, so I won't "
+                    "guess at it.")
+_CARD_WHY = {
+    "session": "It lives in your desktop session, which I don't read.",
+    "privilege": ("Reading it needs administrator rights, and I don't use them "
+                  "to answer a question."),
+}
+_CARD_COMMAND = "You can see it yourself with: {command}"
+# The assistant's own words: a kind of the subject as the fourth family of
+# the classifier is measured on it.
+_SUBJECT_ASSISTANT_WORDS = frozenset("you your yours yourself".split())
 
 # What a person is asked where a dispatched class has no answer its row
 # allows and its own route, where it has one, gives none: one question from
@@ -7669,10 +7797,10 @@ class ConversationRouter(RouterInterface):
         if its stage is one of the row's allowed stages.
 
         A CLASS NAMED UNDER THE TABLE'S LEAST MARGIN, by a row that states a
-        smaller one of its own, takes no entry that answers by code: the
-        one entry passed over for it is the model's own-words stage, and the
-        class stands in for that stage at the walk's floor. Every other
-        entry acts as it does today."""
+        smaller one of its own, takes no entry that answers by code above
+        the floor: the entries passed over for it are the two at the floor,
+        the subject's reading and the model's own-words stage, and the class
+        stands in for them there. Every other entry acts as it does today."""
         if any(claim.stage == ahead.entry
                and ahead.answerer in (None, claim.answerer)
                for ahead in route_classifier.AHEAD_OF_THE_COUNT):
@@ -7685,7 +7813,8 @@ class ConversationRouter(RouterInterface):
         if row is None or claim.stage in row.stages.allowed:
             return False
         if (dispatch.margin < route_dispatch.LEAST_MARGIN
-                and claim.stage != THE_MODELS_OWN_WORDS):
+                and claim.stage not in (THE_MODELS_OWN_WORDS,
+                                        THE_SUBJECTS_READING)):
             return False
         reason = (f"class {row.number} is dispatched at margin "
                   f"{dispatch.margin} and its row does not allow this entry")
@@ -10445,6 +10574,200 @@ class ConversationRouter(RouterInterface):
             return result
         self._stage("llm_tools", "declined", since, reason=reason,
                     detail="the tool route returned no answer")
+        return None
+
+    # The names the machine lists, kept for the turn's subject once a read of
+    # them is good (_subject_names).
+    _subject_names_kept: "dict | None" = None
+
+    def _subject_names(self) -> dict:
+        """The names the machine lists, for the turn's subject
+        (intergen.subject_kinds.read_subject_names under /): read once, and
+        kept once a read is good. Until one is, a read that raises gives no
+        names for that turn and is tried again on the next: the subject is
+        read without names, and the failure is in the log and on the turn's
+        decision path."""
+        if self._subject_names_kept is not None:
+            return self._subject_names_kept
+        from intergen.subject_kinds import read_subject_names
+        try:
+            names = read_subject_names("/")
+        except Exception as error:  # noqa: BLE001 - read without names
+            fault = f"{type(error).__name__}: {error}"
+            logger.error("the machine's names could not be read, and the "
+                         "turn's subject is read without them: %s", fault)
+            glass.path_entry("screens", screen="subject_names",
+                             verdict="failed", fault=fault)
+            return {}
+        self._subject_names_kept = names
+        return names
+
+    def _subject_of_the_turn(self, turn: "_LadderTurn"
+                             ) -> "tuple[_TurnSubject | None, str]":
+        """THE TURN'S SUBJECT, read as the classifier's fourth family is
+        measured on it, from the text as it was typed: the kinds the
+        product's own readers read (_product_subject_kinds, with the units
+        the machine lists) and the subject reader's kinds with the person's
+        words that gave them (intergen.subject_kinds), what is asked of it
+        and the form of a what question (intergen.request_asked). (None, why)
+        where a reader is absent or raises: the entry then claims nothing,
+        and why is in the log and on the decision path."""
+        try:
+            from intergen.request_asked import (read_request_asked,
+                                                read_what_form)
+            from intergen.subject_kinds import read_subject_kinds
+        except ImportError as error:
+            why = f"a reader of the subject is absent ({error.name or error})"
+            logger.warning("the turn's subject is not read: %s", why)
+            return None, why
+        typed = turn.original_input
+        try:
+            names = self._subject_names()
+            words = {kind: frozenset(found) for kind, found
+                     in read_subject_kinds(typed, names=names).items()}
+            kinds = set(words) | _product_subject_kinds(
+                typed, names.get("unit", ()))
+            subject = route_classifier.Subject(
+                frozenset(kinds), read_request_asked(typed), read_what_form(typed))
+        except Exception as error:  # noqa: BLE001 - the closed side
+            why = (f"a reader of the subject raised {type(error).__name__}: "
+                   f"{error}")
+            logger.error("the turn's subject is not read: %s", why)
+            return None, why
+        return _TurnSubject(subject, types.MappingProxyType(words)), ""
+
+    def _claim_subject_reading(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's subject_reading entry, immediately above the model's
+        own words. A turn no entry above answered, for whose subject the
+        classifier's fourth family names a read-only class (2, 3, 6 or 8),
+        or names no class while a gate of the read-only group holds it, is
+        answered by code: by the class's own route where its row of the
+        dispatch names one; by the readings the read-only map names for the
+        subject's kind and the person's word (SUBJECT_READINGS); else, where
+        a row of the map holds the subject and nothing reads it, by an honest
+        card that says there is no reading of it here, why where the map
+        says, and the command that shows it where one is installed. The card
+        says no state of the machine. A subject the map holds no row for is
+        left to the model's stage, as without the entry: a reading the map
+        does not name may still be held elsewhere in the walk, and a card
+        would deny it. The classifier is asked with the text as it was typed
+        and no claim, as the walk's own class call is; a turn an entry ahead
+        of the count claims does not reach here. A split request and a
+        request beside a remember are left to the model's stage. A subject
+        whose reader is absent or raises, and a map that cannot be read,
+        claim nothing. The claim reads the turn, the readers and the map,
+        and writes nothing."""
+        _s = time.monotonic()
+        if turn.remember_beside:
+            return Claim(THE_SUBJECTS_READING, why=("skipped", _s, (
+                ("reason", "a request to remember beside another request"),)))
+        if turn.decomposition.needs_decomposition:
+            return Claim(THE_SUBJECTS_READING, why=("skipped", _s, (
+                ("reason", "the request is split (needs_decomposition)"),)))
+        found, why = self._subject_of_the_turn(turn)
+        if found is None:
+            return Claim(THE_SUBJECTS_READING, why=("declined", _s, (
+                ("reason", why),)))
+        said = route_classifier.classify([], turn.original_input, found.subject)
+        if not (said.names in route_classifier.READ_ONLY_GROUP
+                or (said.names is route_classifier.ABSTAIN and said.gates)):
+            return Claim(THE_SUBJECTS_READING, why=("declined", _s, (
+                ("reason", "the subject names no read-only class, and no "
+                           "gate of the group holds a turn no class is named "
+                           "for"),
+                ("named", said.names))))
+        mapped = _readonly_state_map()
+        if mapped is None:
+            return Claim(THE_SUBJECTS_READING, why=("declined", _s, (
+                ("reason", "the read-only map cannot be read"),)))
+        readings, word, unread, command, held = _subject_plan(
+            found, said, mapped)
+        rows, _fault = _dispatch_loaded()
+        row = (None if rows is None or said.names is route_classifier.ABSTAIN
+               else rows.get(said.names))
+        route = (row.route if row is not None and row.route in LADDER_ROUTES
+                 else None)
+        if route is None and not held:
+            # No card here: the walk may hold a reading of the subject that
+            # the map does not name, and the card would deny it.
+            return Claim(THE_SUBJECTS_READING, why=("declined", _s, (
+                ("reason", "the class names no route and the read-only map "
+                           "holds no row for the subject's kind and word"),
+                ("named", said.names))))
+        return Claim(THE_SUBJECTS_READING, "firm",
+                     answerer="probe" if route or readings else "code",
+                     act=("subject_reading_answer", _s, route, readings, word,
+                          unread, command, said.names,
+                          tuple(tuple(gate[:3]) for gate in said.gates)))
+
+    def _act_subject_reading_answer(self, turn: "_LadderTurn", claim: "Claim"
+                                    ) -> "RouteResult":
+        """The subject_reading entry's act: the class's own route where the
+        claim names one; else each reading the claim names, run as its own
+        stage runs it, the readings that read being the answer, a line each;
+        else the card. It is composed in code, with no model and no tool a
+        model chose; what answered is on the decision path, the exchange is
+        written to the conversation as every code-owned answer writes it, and
+        the turn is recorded."""
+        (_kind, since, route, readings, word, unread, command, named,
+         gates) = claim.act
+        shown = {"named": named, "gates": [list(gate) for gate in gates]}
+        if route is not None:
+            result = getattr(self, f"_class_route_{route}")(
+                turn, turn.original_input)
+            if result is not None:
+                self._stage(THE_SUBJECTS_READING, "matched", since, result,
+                            route=route, **shown)
+                return result
+        read = [(name, self._subject_reading(name)) for name in readings]
+        lines = [text for _name, text in read if text]
+        if lines:
+            result = RouteResult(
+                text="\n".join(lines), source=THE_SUBJECTS_READING,
+                handled=True, answer_linkage=AnswerLinkage(
+                    kind="code", renderer="subject_reading"))
+            self._stage(THE_SUBJECTS_READING, "matched", since, result,
+                        readings=[name for name, text in read if text], **shown)
+            self._append_history(turn.user_input, result.text)
+            self._record(result, turn.t0, THE_SUBJECTS_READING)
+            return result
+        card = [_CARD_NO_READING.format(word=word)]
+        if unread in _CARD_WHY:
+            card.append(_CARD_WHY[unread])
+        if command and _readonly_gate(command)[0]:
+            card.append(_CARD_COMMAND.format(command=command))
+        result = RouteResult(
+            text=" ".join(card), source=THE_SUBJECTS_READING, handled=True,
+            answer_linkage=AnswerLinkage(kind="code", renderer="subject_card"))
+        self._stage(THE_SUBJECTS_READING, "matched", since, result, card=True,
+                    readings_tried=list(readings), **shown)
+        self._append_history(turn.user_input, result.text)
+        self._record(result, turn.t0, THE_SUBJECTS_READING)
+        return result
+
+    def _subject_reading(self, name: str) -> "str | None":
+        """One of SUBJECT_READINGS, run as its own stage runs it: a posture
+        reading by its own reader, a local probe by its fixed command and its
+        renderer. None where it reads nothing or its reader raises, with the
+        failure in the log."""
+        posture = {"secure_boot": _posture_secure_boot,
+                   "encrypted_root": self._posture_encrypted_root,
+                   "firewall": self._posture_firewall,
+                   "listening": lambda: _posture_render_listeners(
+                       _read_listeners()),
+                   "apparmor": _posture_apparmor,
+                   "pending_updates": _posture_pending_updates}
+        probes = {probe[0]: probe for probe in _DA_LOCAL_PROBES}
+        try:
+            if name in posture:
+                return posture[name]()
+            if name in probes and name in SUBJECT_READINGS:
+                _intent, _detector, command, render = probes[name]
+                out = self._run_fixed_command(command)
+                return render(out) if out else None
+        except Exception as error:  # noqa: BLE001 - a reading that raises reads nothing
+            logger.error("the subject's reading %s raised and reads nothing: "
+                         "%s: %s", name, type(error).__name__, error)
         return None
 
     def _claim_llm_freeform(self, turn: "_LadderTurn") -> "Claim":

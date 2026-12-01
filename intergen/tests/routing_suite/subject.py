@@ -207,15 +207,9 @@ def subject_reader(tree: Path, inventory: Path, inventory_sha256: str, names_pat
     """The function that reads a phrasing's Subject, and the names of the readers it asks."""
     put_tree_first(tree)
     from intergen import route_classifier as rc
-    from intergen import howto, intents, router
-    import intergen.state_cache as sc
+    from intergen import howto, router
     from intergen.tests.routing_suite import harness
     units = harness.read_service_inventory(inventory, inventory_sha256)[0]
-    unit_words = {name.lower() for name in units} | {name.lower().rsplit(".", 1)[0] for name in units}
-    conversation = router.ConversationRouter
-    sets = (("reading", frozenset(conversation._SYSMAP_USING_READINGS)),
-            ("disk", frozenset(conversation._SYSMAP_DISK_WORDS)),
-            ("machine", frozenset(conversation._SYSMAP_MACHINE_WORDS)), ("assistant", ASSISTANT))
     names = read_names(names_path)
     try:
         from intergen.subject_kinds import read_subject_kinds
@@ -242,16 +236,9 @@ def subject_reader(tree: Path, inventory: Path, inventory_sha256: str, names_pat
     what_of, what_reader = what_form_reader(rc)
 
     def subject_of(text: str):  # noqa: ANN202
-        toks = set(rc.tokens(text.lower()))
-        found = {f"cache:{key}" for key in sc._query_cache_keys(text)}
-        if router._DA_POSTURE_RE.search(text):
-            found.add("posture")
-        found.update(f"da:{probe[0]}" for probe in router._DA_LOCAL_PROBES if probe[1].search(text))
-        if intents.another_place_named(text):
-            found.add("elsewhere")
-        if toks & unit_words:
-            found.add("unit")
-        found.update(name for name, words in sets if toks & words)
+        # The product's own readers, as the walk reads them (router._product_subject_kinds), with the units of the
+        # recorded inventory; then the subject reader's kinds.
+        found = set(router._product_subject_kinds(text, units))
         found.update(subject_kinds(text))
         return rc.Subject(frozenset(found), asked_of(text), what_of(text))
 
