@@ -219,6 +219,17 @@ class ThePersonGetsTheRequestsOwnReply(unittest.TestCase):
         self.assertEqual(end["full_response"], _line("chromium-dev-tools"))
         self.assertIsNone(router._conv.pending_action_offer)
 
+    def test_a_request_for_no_act_ends_in_its_next_step(self):
+        # "hey debug the browser": the answer is left out, and the reply ends
+        # in what the person can do next. No command fits every such request,
+        # and one in brackets cannot run as typed, so the next step is plain.
+        question, draft, _word = ASKED_FOR_NO_ACT
+        _verdict, marker = safety.screen_capability_claim(draft)
+        reply = safety.honest_capability_fallback(marker, question)
+        self.assertTrue(reply.endswith(
+            " Tell me more about what you need, and I'll write a new answer."), reply)
+        self.assertNotIn("<", reply)
+
     def test_a_request_for_no_act_is_said_back_with_the_draft_left_out(self):
         question, draft, word = ASKED_FOR_NO_ACT
         _verdict, marker = safety.screen_capability_claim(draft)

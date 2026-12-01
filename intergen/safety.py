@@ -7641,7 +7641,8 @@ STOPPED_REPLY_WORDS = {
                    "date, `sudo pkm sync` refreshes it from the mirror."),
     "draft_package": ("The answer I wrote named `{word}` as a package, and the "
                       "index on this machine holds no package of that name, so I "
-                      "have left that answer out."),
+                      "have left that answer out. Tell me more about what you "
+                      "need, and I'll write a new answer."),
 }
 # The subjects of this machine's state a request names, each part of the
 # request read for every row whose words it holds (the stopped sentence only
