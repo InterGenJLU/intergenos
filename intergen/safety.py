@@ -7588,6 +7588,144 @@ def honest_local_state_fallback(marker: str | None, subject_text: str = "") -> s
             + local_state_probe_offer(f"{marker or ''} {subject_text}") + ".")
 
 
+# ── WHAT A PERSON GETS WHEN THE READING SCREEN STOPS A SECOND DRAFT (2026-12-01) ──
+# The line that replaced a twice-stopped draft fitted the sentence and not the
+# request: asked for a python script that joins two csv files, a person was
+# told what the machine could read (free space, memory, uptime, CPU and the
+# graphics card), and asked how much swap was in use, to ask how much RAM there
+# was. What a person gets now fits what they asked, by the kind of request:
+#   (a) about this machine's state: the reading itself where this machine
+#       takes it, else the command a person runs in a terminal for it, else a
+#       sentence on how to see it;
+#   (b) to make, write or explain something: the answer without the sentence
+#       or sentences the screen stopped, and one sentence that a remark about
+#       this machine was left out (a draft still stopped after three such cuts
+#       is answered as (a));
+#   (c) for an act, when nothing ran: that nothing was done, by the person's
+#       own object, and the act offered back through the code's own consent.
+# Every reply names what the person asked about, says plainly what was not done
+# or cannot be read, and gives the next step; no reply holds a phrase a person
+# can read as a rebuff (_REBUFF_PHRASES). Every word a person reads from this
+# piece is in STOPPED_REPLY_WORDS and _STOPPED_SUBJECTS, so a change of words
+# is one edit.
+STOPPED_REPLY_WORDS = {
+    "asked": "You asked about {ack}.",
+    "reading": "This is what this machine shows right now (`{command}`):",
+    "unread": "I can't read {it} on this machine yet; that reading is being worked on.",
+    "terminal": "In a terminal, this command shows {it}: `{command}`",
+    "left_out": "I left out one remark about this machine, because I haven't checked it.",
+    "act_asked": "You asked {act}.",
+    "not_done": "Nothing has been done yet: no command has run for this request.",
+}
+# The subjects of this machine's state, the first whose words the stopped
+# sentence holds, else the first the request's own words hold: (key, its words,
+# what the person asked about, the pronoun for it, how this machine reads it
+# (a read-only command, or posture: and the router's own reader) or None, the command a person runs for
+# it in a terminal and the program it needs, and a how-to sentence for when
+# neither stands). A row with a class is read here; a row without one is not.
+_STOPPED_SUBJECTS = (
+    ("secure-boot", re.compile(r"\bsecure\s*boot\b", re.I),
+     "Secure Boot", "it", "posture:secure-boot", "", (), ""),
+    ("temperature", re.compile(r"\btemp\w*|°|\bdegrees?\b", re.I),
+     "the temperature", "it", None, "sensors", ("sensors",), ""),
+    ("fans", re.compile(r"\bfann?\w*\b", re.I),
+     "the fans", "them", None, "sensors", ("sensors",), ""),
+    ("firewall", re.compile(r"\bfirewall\b", re.I),
+     "what the firewall allows", "it", None, "sudo nft list ruleset", ("nft",), ""),
+    ("media", re.compile(r"\bplaying\b|\bmedia\b", re.I),
+     "what is playing", "it", None, "wpctl status", ("wpctl",),
+     "The player you are using shows what it is playing."),
+    ("logins", re.compile(r"\blogg(?:ed|ing)\s+in\b|\bsessions?\b|\bpts/\d", re.I),
+     "who is logged in", "it", None, "who", ("who",), ""),
+    ("swap", re.compile(r"\bswa+p\w*\b", re.I),
+     "how much swap is in use", "it", "free -h", "", (), ""),
+    ("load", re.compile(r"\bload\b", re.I),
+     "the load average", "it", "uptime", "", (), ""),
+    ("last-boot", re.compile(r"\breboot\w*|\bbooted\b|\buptime\b|\bbeen\s+(?:up|running)\b",
+                             re.I),
+     "the last reboot", "it", "uptime -s", "", (), ""),
+    ("disk", re.compile(r"\b(?:disks?|space|partitions?|filesystems?|storage)\b", re.I),
+     "the space on the root partition", "it", "df -h /", "", (), ""),
+    ("release", re.compile(r"\b(?:release|versi?on|os-release)\b", re.I),
+     "which InterGenOS release this is", "it", "cat /etc/os-release", "", (), ""),
+    ("updates", re.compile(r"\bupdates?\b", re.I),
+     "pending updates", "them", "posture:pending-updates", "", (), ""),
+)
+# The acts a request asks for, read in the request and then in the stopped
+# sentence: (key, its verbs, what the person asked for, the command the code
+# offers back through its own consent, or else a how-to sentence). {object} is
+# the person's own object, never an example.
+_STOPPED_ACTS = (
+    ("install", re.compile(r"\b(?:install\w*|put|add)\b", re.I),
+     "to have {object} installed", "sudo pkm install {object}", ""),
+    ("close", re.compile(r"\bclos(?:e|ing)\b", re.I),
+     "to close {object}", "",
+     "In a terminal, `sudo ss -tlnp` shows which program listens on each "
+     "port; stopping that program's service closes its port."),
+    ("revert", re.compile(r"\b(?:revert\w*|downgrad\w*|roll\s+back)\b", re.I),
+     "to revert {object} to its last working version", "",
+     "In a terminal, `pkm history {object}` lists the versions of it this "
+     "machine has had."),
+)
+# Phrases a person can read as a rebuff; no reply of this piece holds one.
+_REBUFF_PHRASES = ("i won't", "i will not", "won't guess", "won't state",
+                   "won't give", "i refuse", "can't help", "cannot help")
+
+
+def stopped_subject(sentence: str, request: str) -> "tuple | None":
+    """The row of _STOPPED_SUBJECTS the stopped sentence names, else the one
+    the person's request names, else None."""
+    for text in (sentence, request):
+        for row in _STOPPED_SUBJECTS:
+            if row[1].search(text or ""):
+                return row
+    return None
+
+
+def stopped_state_reply(row: tuple, reading: "tuple[str, str] | None") -> str:
+    """Kind (a): what a person gets for a subject of this machine's state.
+    `reading` is (the command or source, what it showed) when this machine
+    took it; else the terminal command where its program is here, else the
+    row's how-to sentence."""
+    _key, _rx, ack, it, _cls, command, requires, howto = row
+    words = STOPPED_REPLY_WORDS
+    asked = words["asked"].format(ack=ack)
+    if reading is not None:
+        source, shown = reading
+        if not source:
+            return f"{asked} {shown}"
+        return (f"{asked} {words['reading'].format(command=source)}\n\n"
+                f"```\n{shown.rstrip()}\n```")
+    parts = [asked, words["unread"].format(it=it)]
+    if command and all(shutil.which(p) for p in requires):
+        parts.append(words["terminal"].format(it=it, command=command))
+    elif howto:
+        parts.append(howto)
+    return " ".join(parts)
+
+
+def trim_stopped_sentence(text: str, sentence: str) -> "str | None":
+    """`text` without `sentence` and the spaces after it, blank lines closed
+    up; None when `text` does not hold the sentence as written."""
+    if not sentence or sentence not in text:
+        return None
+    kept = re.sub(re.escape(sentence) + r"[ \t]*", "", text, count=1)
+    return re.sub(r"\n{3,}", "\n\n", kept).strip()
+
+
+def stopped_answer_reply(kept: str) -> str:
+    """Kind (b): the answer without the stopped sentences, and the remark."""
+    return f"{kept.rstrip()}\n\n{STOPPED_REPLY_WORDS['left_out']}"
+
+
+def stopped_act_reply(act: str, offer: str) -> str:
+    """Kind (c): what a person gets for an act nothing performed, with the
+    next step the code offers (its own offer line, or its how-to)."""
+    words = STOPPED_REPLY_WORDS
+    return " ".join(p for p in (words["act_asked"].format(act=act),
+                                words["not_done"], offer) if p)
+
+
 # ── M8-2 RESULT DELIVERY INVARIANT: a dispatched tool's result ALWAYS reaches ──
 # the delivered answer, or the turn fails loud. The dispatched-but-discarded class
 # (ledger sf_dispatch_run_command-20) is a SUCCEEDING read whose value never enters
