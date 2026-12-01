@@ -6720,6 +6720,9 @@ class ConversationRouter(RouterInterface):
         # The person's word for a web search on this turn, per thread for the
         # same reason (see the `_turn_search_ask` property).
         self._turn_search_word = threading.local()
+        # The embedding's answers to the web-search question on this turn, per
+        # thread for the same reason (see the `_turn_embedding_answers` property).
+        self._turn_web_embedding = threading.local()
         # The turn's other working notes live on the conversation it serves
         # (see _TurnNote, declared with the class).
         # THE TURN LOCK (F-D): one turn's routing at a time on this shared
@@ -6886,11 +6889,11 @@ class ConversationRouter(RouterInterface):
         """The person's word for a web search on THIS turn, or None.
 
         Written in exactly two places: by the recogniser of an explicit ask at
-        the top of the turn (on the native floor, the only one where the model
-        can emit a call), and by the resolver of an accepted offer. Cleared at
-        the top of every turn before either can run, so it never outlives the
-        turn that wrote it. The registry runs a web_search the model built only
-        with one (tool_registry, the section above CallOrigin).
+        the top of the turn, on every floor, and by the resolver of an accepted
+        offer. Cleared at the top of every turn before either can run, so it
+        never outlives the turn that wrote it. The registry runs a web_search
+        of any origin only with one (tool_registry, the section above
+        CallOrigin).
 
         THREAD-SCOPED for the reason `_turn_forbids_tools` is: a turn abandoned
         at the server deadline runs on in its worker thread, and a reading kept
@@ -6908,6 +6911,29 @@ class ConversationRouter(RouterInterface):
         if local is None:
             local = self._turn_search_word = threading.local()
         local.ask = ask if isinstance(ask, SearchAsk) else None
+
+    @property
+    def _turn_embedding_answers(self) -> dict:
+        """The embedding's answers to "web search for <target>" given on the turn
+        this thread is serving, by target (_embedding_says_web_search).
+
+        Cleared at the top of every turn, so an answer never outlives the turn
+        that asked it; THREAD-SCOPED for the reason `_turn_search_ask` is. Made in
+        __init__, and on demand for a router built without it."""
+        local = getattr(self, "_turn_web_embedding", None)
+        if local is None:
+            local = self._turn_web_embedding = threading.local()
+        answers = getattr(local, "answers", None)
+        if answers is None:
+            answers = local.answers = {}
+        return answers
+
+    @_turn_embedding_answers.setter
+    def _turn_embedding_answers(self, answers: dict) -> None:
+        local = getattr(self, "_turn_web_embedding", None)
+        if local is None:
+            local = self._turn_web_embedding = threading.local()
+        local.answers = dict(answers)
 
     def turn_search_ask(self) -> "SearchAsk | None":
         """The calling thread's reading of the turn it just routed.
@@ -7836,6 +7862,9 @@ class ConversationRouter(RouterInterface):
         # anything can write it, so a fresh turn carries none until the
         # recogniser or the offer resolver below says otherwise.
         self._turn_search_ask = None
+        # The embedding's answers on this turn, cleared with it, so the recogniser
+        # and the entries share one ask a turn and no answer reaches the next.
+        self._turn_embedding_answers = {}
         # D-008 RFC §5.1 + temporal-watermark fix (audit 2026-05-29): reset the
         # PER-TURN ingress window at each turn boundary, but PRESERVE the
         # per-conversation window across turns. reset() clears same-turn fires
@@ -8181,22 +8210,20 @@ class ConversationRouter(RouterInterface):
         return result
 
     def _ladder_search_word(self, turn: "_LadderTurn") -> "RouteResult | None":
-        """The person's word for a web search, read once on the native floor. It answers
+        """The person's word for a web search, read once on every floor. It answers
         nothing."""
         # THE PERSON'S WORD FOR A SEARCH, read once from the turn's own text by
-        # the product's recogniser of an explicit ask. Only on the native floor:
-        # there the model is offered the schemas and a search it emits runs only
-        # with this word (the registry's gate); on the locked floors the model
-        # emits nothing and the code-owned paths below ask the recogniser
-        # themselves, so the locked turn is not touched. The original sentence,
-        # as the two gates read it.
-        if not getattr(self, "_lock_dispatch", True):
-            _asked = self._recognised_web_dispatch(turn.original_input)
-            if _asked:
-                self._turn_search_ask = SearchAsk(how="explicit_ask",
-                                                  target=_asked)
-                glass.emit("decision", "search_asked", detail={
-                    "how": "explicit_ask", "target": _asked})
+        # the product's recogniser of an explicit ask, ON EVERY FLOOR: the
+        # registry runs a web_search of any origin only with this word, and the
+        # code-owned paths build searches on the locked floors as on the native
+        # one (tool_registry, the section above CallOrigin). The original
+        # sentence, as the two gates read it.
+        _asked = self._recognised_web_dispatch(turn.original_input)
+        if _asked:
+            self._turn_search_ask = SearchAsk(how="explicit_ask",
+                                              target=_asked)
+            glass.emit("decision", "search_asked", detail={
+                "how": "explicit_ask", "target": _asked})
         return None
 
     def _claim_referent_gap_answer(self, turn: "_LadderTurn") -> "Claim":
@@ -10742,13 +10769,25 @@ class ConversationRouter(RouterInterface):
     def _embedding_says_web_search(self, target: str) -> bool:
         """Whether the embedding reads "web search for <target>" as a web search: the
         one question of the web-dispatch recogniser the keyword table can leave open.
-        Asking it is an act, never part of a claim."""
+        Asking it is an act, never part of a claim.
+
+        ASKED ONCE A TURN. On the floor this tier is built for one embedding takes
+        most of a minute, and the recogniser asks this at the top of every turn
+        (_ladder_search_word) before an entry that may need the same answer, so an
+        answer is kept for the turn being served on this thread
+        (_turn_embedding_answers, cleared at the top of every turn) and read
+        again; a fault is not kept."""
+        kept = self._turn_embedding_answers
+        if target in kept:
+            return kept[target]
         try:
             match = self._semantic._match_embeddings("web search for " + target)
         except Exception:  # noqa: BLE001 — a matcher fault must never break a turn
             logger.debug("web-dispatch recognition failed", exc_info=True)
             return False
-        return match.intent_id is not None and match.tool_name == "web_search"
+        says = match.intent_id is not None and match.tool_name == "web_search"
+        kept[target] = says
+        return says
 
     def _try_capability_question(self, user_input: str, t0: float
                                  ) -> "RouteResult | None":
@@ -11042,18 +11081,63 @@ class ConversationRouter(RouterInterface):
         _resolve_pending_search_offer and "no" declines it. Returns the words
         for the person; every surface that can hold such a call renders these.
         """
+        # THE OFFER NAMES WHAT A YES WOULD SEARCH: the query the offer resolver
+        # sends on a plain yes is the staged question with no place added,
+        # distilled (_pending_search_reply), so the same reading is what the
+        # person reads, in their own words. A request that names nothing to
+        # look up ("search the web for", "google it") stages nothing: a yes
+        # would send only the words of the asking, so the person is asked what
+        # to look up.
+        question = (user_input or "").strip()
+        named = (_distilled_web_query(_merge_named_place(question, "")).strip()
+                 if question else "")
+        words = [w.strip(".,;:!?\"'") for w in named.lower().split()]
+        if not any(w and w not in _WEB_SEARCH_EMPTY_WORDS for w in words):
+            self._conv.pending_search_offer = None
+            glass.emit("decision", "held_search_names_nothing", detail={
+                "asked": question})
+            return ("I can search the web — nothing has been searched yet. "
+                    "What would you like me to look up?")
         notice = web_search_route_notice()
         if notice:
             self._conv.pending_search_offer = None
             glass.emit("decision", "held_search_unavailable", detail={
-                "reason": "no_default_route"})
-            return notice
-        question = (user_input or "").strip()
+                "reason": "no_default_route", "named": named})
+            return f'Nothing has been searched for "{named}". {notice}'
         self._conv.pending_search_offer = question
         glass.emit("decision", "held_search_offer", detail={
-            "offered_query": question})
-        return ("I can search the web for that — nothing has been searched "
-                "yet. Want me to look it up?")
+            "offered_query": question, "named": named})
+        return (f'I can search the web for "{named}" — nothing has been '
+                "searched yet. Want me to look it up?")
+
+    def _held_search_route(self, user_input: str, call: "ToolCall | None",
+                           result: "ToolResult | None", *, source: str,
+                           confidence: float = 1.0,
+                           used_llm: bool = False) -> "RouteResult | None":
+        """The answer to a web search the CODE built and the registry held for
+        want of the person's word (tool_registry, the section above
+        CallOrigin), or None when the result is no such hold.
+
+        The keyword and semantic stages and the staged dispatch build searches
+        from the turn's own text; held, the search is offered exactly as a held
+        search the model built is (_offer_a_held_search), naming the query the
+        code would have sent, and staged so one yes runs it. Never told as a
+        failure and never dropped: nothing was sent, and the person reads so."""
+        if not is_search_hold(result):
+            return None
+        query = ""
+        if call is not None:
+            query = str((call.arguments or {}).get("query") or "").strip()
+        text = self._offer_a_held_search(query or user_input)
+        get_tracer().current_span().set_attribute("search_held_offered", True)
+        self._append_history(user_input, text)
+        return RouteResult(
+            text=text, source=source, handled=True,
+            tool_calls=[call] if call else [], tool_results=[result],
+            confidence=confidence, used_llm=used_llm,
+            # Code-owned words; the dispatch neither executed nor succeeded.
+            answer_linkage=AnswerLinkage(kind="code",
+                                         renderer="held_search_offer"))
 
     # ── DIRECT-ANSWER intent class (ge9b finding #3) ─────────────────────────
     def _try_direct_answer(self, user_input: str, original_input: str, t0: float,
@@ -14044,6 +14128,12 @@ class ConversationRouter(RouterInterface):
                                # skips it) — same idiom as the P3 block path.
                                answer_linkage=AnswerLinkage(
                                    kind="code", renderer="safety_block"))
+        # A SEARCH HELD FOR WANT OF THE PERSON'S WORD is offered, never told as
+        # a refusal or a failed search: nothing was sent (_held_search_route).
+        held = self._held_search_route(display, call, tool_result,
+                                       source="explain_offer_run")
+        if held is not None:
+            return held
         # GATE REFUSAL → HONEST HANDOFF + LOOP-KILLER. The gate did not
         # run the action (not executed, not success) — the user declined the
         # consent card, or there was no surface to collect consent. NEVER
@@ -20353,6 +20443,10 @@ class ConversationRouter(RouterInterface):
                               result: ToolResult | None, *, source: str,
                               confidence: float = 1.0,
                               used_llm: bool = False) -> RouteResult | None:
+        held = self._held_search_route(user_input, call, result, source=source,
+                                       confidence=confidence, used_llm=used_llm)
+        if held is not None:
+            return held
         text = self._content_result_answer(result)
         if text is None:
             return None

@@ -1263,8 +1263,13 @@ def test_the_explicit_search_claim_leaves_the_embedding_to_its_act_and_is_made_a
     assert second_given == {"since": first.act[1], "embedding_says": says_search}, second_given
     assert [who for who, _target in asked if who] == [["act"]], asked                    # the act asks once; no claim does
     entry = _entry_window(events, "explicit_web_search", "current_data_offer")
-    assert [e for e in entry if e[0] == "embedding"] == [("embedding", "web search for " + TARGET)], entry
-    asked_at = entry.index(("embedding", "web search for " + TARGET))
+    # The embedding is asked once a turn, at its top, by the person's-word rung, which reads every floor
+    # (_ladder_search_word): the one ask stands before this entry's window, and the act reads its answer
+    # (_turn_embedding_answers) instead of asking again, so everything in the window follows the ask.
+    before = _entry_window(events, "current_data_offer", "empty_input")
+    assert [e for e in before if e[0] == "embedding"] == [("embedding", "web search for " + TARGET)], before
+    assert [e for e in entry if e[0] == "embedding"] == [], entry
+    asked_at = -1
     analysed = [i for i, e in enumerate(entry) if e[:2] == ANALYSED]
     if says_search:                                                  # a search: analysed, then run
         assert second.outcome == "firm" and len(analysed) == 1 and analysed[0] > asked_at, (second, entry)

@@ -1459,6 +1459,15 @@ def review_not_decided(answer: object) -> tuple[str, str]:
 # held for that turn and gone at the next. It is an object the router builds and
 # hands over beside the call, never a tool argument: nothing the model emits can
 # make one, and an argument that claims to be one is only an argument.
+#
+# NO ORIGIN IS EXEMPT (2026-12-01). The code builds searches too: the keyword
+# and semantic stages make one from the turn's own text, and the semantic stage
+# sends the whole question when it matches the web_search intent, so a question
+# that only mentioned something searchable left the machine with no word from
+# the person, on the locked floors as on the native one. The hold therefore
+# reads no origin: a web_search of ANY origin runs only beside the router's
+# SearchAsk, and the router reads the turn for one on every floor. ``origin``
+# is still stated by every caller and recorded with every held call.
 
 
 class CallOrigin(Enum):
@@ -1489,9 +1498,9 @@ class SearchAsk:
 #: The two ways the router can come to hold the person's word for a search.
 SEARCH_ASK_KINDS = frozenset({"explicit_ask", "accepted_offer"})
 
-#: Tools a call from the model may run only on the person's word. A search
-#: sends the model's query off the machine; with the web lane it also fetches
-#: the first result's page, which happens inside the same call.
+#: Tools a call of any origin may run only on the person's word. A search
+#: sends its query off the machine; with the web lane it also fetches the first
+#: result's page, which happens inside the same call.
 _PERSONS_WORD_TOOLS: frozenset[str] = frozenset({"web_search"})
 
 #: The outcome the audit record carries for a call held for want of the
@@ -1499,8 +1508,8 @@ _PERSONS_WORD_TOOLS: frozenset[str] = frozenset({"web_search"})
 #: a message for the person: the caller renders its own offer.
 SEARCH_NOT_ASKED = "held_search_not_asked"
 SEARCH_NOT_ASKED_SUMMARY = (
-    "Held: the model asked for a web search that the person did not ask for "
-    "on this turn, so no query was sent.")
+    "Held: a web search the person did not ask for on this turn, so no query "
+    "was sent.")
 
 
 def is_search_ask(value: object) -> bool:
@@ -2237,8 +2246,8 @@ class ToolRegistry:
             origin: who built the call (CallOrigin). The default is the
                 model, so a caller that names no origin is gated as one.
             search_ask: the router's SearchAsk when the person asked for a
-                web search on this turn; a web_search the model built runs
-                only with one (see the section above CallOrigin).
+                web search on this turn; a web_search of any origin runs only
+                with one (see the section above CallOrigin).
 
         Returns:
             ToolResult with success=True on completed dispatch + tool
@@ -2294,11 +2303,11 @@ class ToolRegistry:
         # THE PERSON'S WORD FOR A SEARCH (the section above CallOrigin). Read
         # after the gate's verdict exists, so the record carries it, and before
         # anything can run, raise a card or answer from the read cache: a held
-        # search sends nothing and asks nothing. Only an origin the caller
-        # stated as CODE is exempt, and only a SearchAsk the router made opens
-        # it; the call's own arguments are never consulted for either.
+        # search sends nothing and asks nothing. No origin is exempt: a search
+        # the code built from the turn's text sends that text off the machine
+        # as surely as one the model built. Only a SearchAsk the router made
+        # opens it; the call's own arguments are never consulted.
         if (tool_name in _PERSONS_WORD_TOOLS
-                and origin is not CallOrigin.CODE
                 and not is_search_ask(search_ask)):
             self._audit_log_decision(
                 call, decision, ingress_tracker,

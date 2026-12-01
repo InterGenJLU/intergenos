@@ -242,10 +242,17 @@ class TheRegistryHoldsASearchTheModelBuiltTests(unittest.TestCase):
         self.assertEqual([r["query"] for r in self.search.ran],
                          ["q explicit_ask", "q accepted_offer"])
 
-    def test_a_search_the_code_built_runs_as_before(self):
-        CallOrigin = _fix("CallOrigin")
-        result = self.reg.execute(_model_search(query="code"),
-                                  origin=CallOrigin.CODE)
+    def test_a_search_the_code_built_runs_only_on_the_persons_word(self):
+        """The code builds searches from the turn's own text, so its origin
+        opens nothing: held with no word, run with the router's."""
+        CallOrigin, SearchAsk = _fix("CallOrigin"), _fix("SearchAsk")
+        held = self.reg.execute(_model_search(query="code"),
+                                origin=CallOrigin.CODE)
+        self.assertTrue(_fix("is_search_hold")(held), held)
+        self.assertEqual(self.search.ran, [], "the search was sent")
+        result = self.reg.execute(
+            _model_search(query="code"), origin=CallOrigin.CODE,
+            search_ask=SearchAsk(how="explicit_ask", target="code"))
         self.assertTrue(result.executed, result.content)
         self.assertEqual(self.search.ran, [{"query": "code"}])
 
