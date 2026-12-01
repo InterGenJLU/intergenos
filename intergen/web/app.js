@@ -761,7 +761,8 @@
     dom.streamingContainer.classList.add('hidden');
     const code = msg.code || 'unknown';
     const message = msg.message || 'An error occurred';
-    showBanner(`Error [${code}]: ${message}`, 'error');
+    console.error(`InterGen error [${code}]: ${message}`);
+    addMessage('system', message, '');
   }
 
   // ── Message rendering ──────────────────────────────────────────────────

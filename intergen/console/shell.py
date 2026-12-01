@@ -892,7 +892,7 @@ class ConsoleShell:
 
         elif msg_type == "error":
             code = msg.get("code", "")
-            message = msg.get("message", "")
+            message = msg.get("message") or "An error occurred"
             # An error frame IS the end of the turn: the no-wedge backstop sends
             # it instead of a stream_end when the worker raises mid-stream, so no
             # stream_end ever arrives for that turn. Leaving the stream state set
@@ -902,7 +902,8 @@ class ConsoleShell:
             self._is_streaming = False
             self._streaming_buffer = ""
             self._thinking_text = "thinking..."
-            self._add_message("system", f"Error [{code}]: {message}", "error")
+            logger.error("InterGen error [%s]: %s", code, message)
+            self._add_message("system", message, "error")
 
         elif msg_type == "response":
             content = msg.get("content", "")

@@ -125,7 +125,7 @@ class AnErrorFrameEndsTheStreamTests(unittest.TestCase):
         sh = _shell()
         _feed(sh, [STREAM_START, STREAM_TOKEN, ERROR])
         rendered = _chat_text(sh)
-        self.assertIn("Error [llm]: engine unreachable", rendered,
+        self.assertIn("engine unreachable", rendered,
                       "the error was never rendered at all, so this case is "
                       "not measuring what it claims to measure")
         self.assertNotIn(
@@ -140,7 +140,7 @@ class AnErrorFrameEndsTheStreamTests(unittest.TestCase):
         sh = _shell()
         _feed(sh, [STREAM_START, STREAM_TOKEN, ERROR])
         self.assertTrue(
-            any("Error [llm]: engine unreachable" in m.get("content", "")
+            any("engine unreachable" in m.get("content", "")
                 for m in sh._messages),
             f"no message carried the error: {sh._messages!r}")
 
