@@ -217,6 +217,30 @@ def read_privileged_result_line(stdout: str,
     return fields, head
 
 
+#: What a person reads when the privileged action their Stop reached had not
+#: begun: its request was withdrawn unread, or the runner refused it before it
+#: spent the approval (privileged_dispatch, STOPPED_BEFORE_IT_BEGAN).
+PRIVILEGED_NOTHING_RAN = "The action had not begun, so nothing was run."
+
+
+def privileged_stop_verdict(answer, request_id: str, *, withdrawn: bool):
+    """The privileged action's own answer to a Stop: (state, detail) for the
+    turn's reply (turn_wait.ActionReport), or None when there is none yet.
+
+    `answer` is the runner's completed client (None when it had not answered
+    within the wait); `withdrawn` that the request was removed unread after the
+    Stop was written. Nothing run is said only on a withdrawal or the runner's
+    own result line saying the action was not executed."""
+    if withdrawn:
+        return ("stopped", PRIVILEGED_NOTHING_RAN)
+    if answer is None:
+        return None
+    fields, _ = read_privileged_result_line(answer.stdout or "", request_id)
+    if fields is not None and not fields["executed"]:
+        return ("stopped", PRIVILEGED_NOTHING_RAN)
+    return ("finished", "")
+
+
 def _on_the_users_own_manager(arguments: dict[str, Any]) -> bool:
     """manage_services' own answer to whether a call acts on the person's own
     service manager — the same one its builder adds --user on."""
@@ -3363,14 +3387,40 @@ class ToolRegistry:
                     outcome="not_started",
                     refusal=words,
                 )
+            # THE PERSON'S STOP REACHES THE RUNNER (2026-12-01). Killing this
+            # client never stopped the unit, and once the dialog is answered the
+            # runner is root, out of the person's manager's reach. So the Stop is
+            # handed on: written beside the request, where the runner looks
+            # before it spends the approval, and then the request is withdrawn.
+            # A request still there was never acted on, so the unit (pkexec at
+            # its dialog, still the person's own process) is stopped and nothing
+            # runs; a request already read leaves the client to carry the
+            # runner's own answer, which the reply waits for and reads.
+            stop_seen = {"handed": False, "withdrawn": False}
+
+            def hand_on_the_stop() -> bool:
+                privileged_request.write_stop(request_id)
+                stop_seen["handed"] = True
+                if not privileged_request.discard_request(request_path):
+                    return False
+                stop_seen["withdrawn"] = True
+                tool_process.stop_unit(unit_name)
+                return True
+
             try:
                 completed = turn_wait.run_process(
                     argv, label=tool_name,
                     timeout=_DISPATCH_WAIT_MAX_SECONDS,
+                    cleanup=lambda: privileged_request.discard_stop(request_id),
+                    on_stop=hand_on_the_stop,
+                    judge=lambda answer: privileged_stop_verdict(
+                        answer, request_id, withdrawn=stop_seen["withdrawn"]),
+                    settle_s=lambda: (_DISPATCH_WAIT_MAX_SECONDS if stop_seen["handed"]
+                                      else turn_wait.ACTION_SETTLE_S),
                 )
             except turn_wait.WaitEnded:
-                # The unit can still consume its request and finish. Its
-                # existing request and ledger remain the record of this act.
+                # The Stop was handed on above, or, when it could not be
+                # written, the reply says the action may still complete.
                 leave_request = True
                 raise
             except subprocess.TimeoutExpired:

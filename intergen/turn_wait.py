@@ -102,10 +102,12 @@ class ActionReport(NamedTuple):
     "finished" when an in-process action's worker ended within that time with
     nothing refused or shut; "running" otherwise, which includes an action
     ended through its owner's close callback (a process killed), whose own end
-    this side cannot see."""
+    this side cannot see. `detail`, when an action's own answer was read
+    (run's judge), is that answer's sentence in place of the state's."""
 
     contacted: tuple[str, ...]  # each host a connection was made to, in order
     state: str
+    detail: str = ""
 
 
 def _names(hosts: tuple[str, ...]) -> str:
@@ -124,7 +126,9 @@ def action_words(ended: WaitEnded) -> str:
         opening = "This turn reached its time limit."
     else:
         opening = "Stopped at your request."
-    if report.state == "stopped":
+    if report.detail:
+        state = " " + report.detail
+    elif report.state == "stopped":
         state = " The action that was running was stopped, and nothing more was sent from it."
     elif report.state == "finished":
         state = " The action that was running finished before it could be stopped."
@@ -178,6 +182,15 @@ class ResultSlot:
                 self._discard()
         if discarded:
             self._trace_discard()
+
+    def peek(self):
+        """The worker's value for the owner's settle to judge before it abandons
+        the slot; None when there is no value (none yet, or an error)."""
+        with self._lock:
+            if (self._abandoned or self._settled or not self.ready.is_set()
+                    or self._error is not None or self._result is _EMPTY):
+                return None
+            return self._result
 
     def claim(self):
         with self._lock:
@@ -250,8 +263,15 @@ def wait_event(event: threading.Event, timeout: float, *, label: str) -> bool:
 
 
 def run(operation: Callable, *args, label: str, may_complete: bool = False,
-        close: Callable[[], None] | None = None, **kwargs):
-    """Wait on a value-only operation; every consumer of its value stays here."""
+        close: Callable[[], None] | None = None,
+        judge: Callable[[object], tuple[str, str] | None] | None = None,
+        settle_s: float | Callable[[], float] = ACTION_SETTLE_S, **kwargs):
+    """Wait on a value-only operation; every consumer of its value stays here.
+
+    `judge`, for an action that answers its own Stop, reads the worker's value
+    once the turn has ended (None when the worker had not ended within
+    `settle_s` or raised) and returns the action's (state, detail), or None
+    for the state this side can see."""
     work = turn_work.current()
     if work is None or work.wait_remaining() is None:
         return operation(*args, **kwargs)
@@ -286,19 +306,32 @@ def run(operation: Callable, *args, label: str, may_complete: bool = False,
         # unwinds (its sockets shut, every further outward request refused),
         # then, for an action that may complete, its worker is given a bounded
         # time to end, and what it did rides on `ended` for the reply.
-        slot.abandon()
+        # An action that answers its own Stop (judge) keeps its slot until
+        # that answer is read, and is abandoned after it.
+        if judge is None:
+            slot.abandon()
         try:
-            action.close()
+            try:
+                action.close()
+            finally:
+                if close is not None:
+                    close()
+            if may_complete:
+                worker_ended = slot.ready.wait(settle_s() if callable(settle_s) else settle_s)
+                verdict = judge(slot.peek()) if judge is not None else None
+                if verdict is not None:
+                    ended.action_report = ActionReport(
+                        contacted=tuple(action.contacted), state=verdict[0],
+                        detail=verdict[1])
+                else:
+                    refused_or_shut = bool(action.refused or action.shut)
+                    state = ("stopped" if worker_ended and refused_or_shut else
+                             "finished" if worker_ended and close is None else "running")
+                    ended.action_report = ActionReport(contacted=tuple(action.contacted),
+                                                       state=state)
         finally:
-            if close is not None:
-                close()
-        if may_complete:
-            worker_ended = slot.ready.wait(ACTION_SETTLE_S)
-            refused_or_shut = bool(action.refused or action.shut)
-            state = ("stopped" if worker_ended and refused_or_shut else
-                     "finished" if worker_ended and close is None else "running")
-            ended.action_report = ActionReport(contacted=tuple(action.contacted),
-                                               state=state)
+            if judge is not None:
+                slot.abandon()
 
     worker = threading.Thread(target=http_deadline.run_as_action, args=(action, perform),
                               name="turn-lower-wait", daemon=True)
@@ -443,16 +476,37 @@ def open_http(request, *, timeout: float, label: str):
 class _Process:
     """The wait client's resources; the dispatched unit retains its own record."""
 
-    def __init__(self, cleanup):
+    def __init__(self, cleanup, on_stop=None):
         self._lock = threading.Lock()
         self._child = None
         self._closed = False
         self._cleanup = cleanup
+        self._on_stop = on_stop
+        self._deciding = threading.Lock()
+        self._keep = None
+
+    def _keeps_its_client(self) -> bool:
+        """Asked once, whoever closes first: True when the owner's on_stop has
+        handed the Stop to the action itself, whose answer the client carries
+        back; False (the client is killed) otherwise, and when on_stop fails."""
+        with self._deciding:
+            if self._keep is None:
+                keep = False
+                if self._on_stop is not None:
+                    try:
+                        keep = not self._on_stop()
+                    except Exception:  # noqa: BLE001 — the old close is the floor
+                        logger.exception("the action's stop could not be handed on; "
+                                         "its client is killed")
+                self._keep = keep
+            return self._keep
 
     def close(self):
         with self._lock:
             self._closed = True
             child = self._child
+        if self._keeps_its_client():
+            return
         if child is not None and child.poll() is None:
             try:
                 child.kill()
@@ -482,13 +536,20 @@ class _Process:
                 self._cleanup()
 
 
-def run_process(argv, *, input=None, timeout: float, label: str, cleanup=None):
-    """Hand over extracted argv/input after the owner's launch checks."""
+def run_process(argv, *, input=None, timeout: float, label: str, cleanup=None,
+                on_stop=None, judge=None, settle_s: float | Callable[[], float] = ACTION_SETTLE_S):
+    """Hand over extracted argv/input after the owner's launch checks.
+
+    `on_stop`, called once when the turn ends the wait, hands the Stop to the
+    action itself and returns True when the client may then be killed, False
+    when the client must stay to carry the action's own answer; `judge` and
+    `settle_s` are run's."""
     if not configured():
         options = {"capture_output": True, "text": True, "check": False, "timeout": timeout}
         if input is not None:
             options["input"] = input
         return subprocess.run(argv, **options)
-    process = _Process(cleanup)
+    process = _Process(cleanup, on_stop)
     return run(process.run, tuple(argv), input, timeout, label=label,
-               may_complete=True, close=process.close)
+               may_complete=True, close=process.close, judge=judge,
+               settle_s=settle_s)

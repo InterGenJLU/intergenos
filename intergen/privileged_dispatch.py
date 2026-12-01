@@ -121,6 +121,11 @@ STATE_TERMINAL_RAISED = "terminal-raised"
 #: block, carried as the registry carries one: blocked, with no words of its own.
 _NOT_STARTED = "not_started"
 _UNAVAILABLE = "unavailable"
+
+#: The refusal's words when the person's Stop came before the approval was
+#: spent: carried back in the result line, and read there by the waiting side.
+STOPPED_BEFORE_IT_BEGAN = ("stopped at the person's request before it began; "
+                           "nothing was run")
 _INVALID_ARGUMENTS = "invalid_arguments"
 _BLOCKED = "blocked"
 
@@ -573,6 +578,20 @@ def main(argv: list[str] | None = None) -> int:
             f"privileged_dispatch: tool {tool_name!r} classified BLOCKED "
             f"for this argument set; refusing dispatch.",
             outcome=_BLOCKED, blocked=True, refusal="",
+        )
+
+    # A STOP BEFORE THE SPEND (2026-12-01). The person's Stop crosses as a file
+    # beside the request (privileged_request.write_stop): their service
+    # manager's signal does not reach this root process once the dialog is
+    # answered, and the directory the request crossed in does. It is looked
+    # for here, the last point before the approval is spent and the tool
+    # begins, so a Stop made at any moment since the request was read, or as it
+    # was read, ends the dispatch with nothing run and the approval unspent.
+    if privileged_request.stop_requested(request_id, uid):
+        _refuse(
+            "privileged_dispatch: the person stopped this action before it "
+            "began; nothing was run.",
+            refusal=STOPPED_BEFORE_IT_BEGAN,
         )
 
     # SINGLE-USE ENFORCEMENT, HERE AND NOT EARLIER (moved 2026-08-24).

@@ -107,6 +107,12 @@ RUNTIME_SUBDIR = "intergen"
 #: Filename prefix, so a stray file in the directory is identifiable.
 REQUEST_PREFIX = "privileged-request-"
 
+#: The person's Stop for a request, beside it and named by the same identifier
+#: (write_stop, stop_requested). The runner is root, so neither the person's
+#: service manager nor a signal of theirs reaches it once the dialog is
+#: answered; this directory, which the request itself crossed, does.
+STOP_PREFIX = "privileged-stop-"
+
 #: On-disk format version. read_request refuses anything else rather than
 #: guessing at a payload written by a different version of this code — a
 #: misread request is a privileged action running on the wrong arguments.
@@ -358,7 +364,7 @@ def prune_stale_requests(*, max_age_seconds: int | None = None,
     except OSError:
         return removed
     for name in names:
-        if not name.startswith(REQUEST_PREFIX):
+        if not name.startswith((REQUEST_PREFIX, STOP_PREFIX)):
             continue
         path = os.path.join(directory, name)
         try:
@@ -378,12 +384,19 @@ def prune_stale_requests(*, max_age_seconds: int | None = None,
 
 
 def discard_request(path: str, *,
-                    identity: tuple[int, int] | None = None) -> None:
+                    identity: tuple[int, int] | None = None) -> bool:
     """Remove a request if it is still there. Never raises for an absent path.
 
     The unprivileged caller invokes this in a finally block, so it runs on the
     success path too — where the root side has usually removed the file
     already. Being silent about an absent path is what makes that safe.
+
+    Returns True when this call removed the file. After the person's Stop is
+    written beside a request (write_stop), a True here means its dispatch ends
+    with nothing run: a runner that had not opened it refuses a request that is
+    not there, and one that opened it in the moment before (read_request reads
+    and then removes) finds the Stop before it spends the approval
+    (privileged_dispatch). It does NOT mean the runner never read it.
 
     REMOVES WHAT WAS READ, NOT WHAT IS NAMED (2026-08-24). read_request
     establishes everything it needs about the file through a descriptor and
@@ -410,44 +423,104 @@ def discard_request(path: str, *,
     directory = os.path.dirname(path) or "."
     name = os.path.basename(path)
     if not name:
-        return
+        return False
     try:
         dir_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY
                          | os.O_NOFOLLOW)
     except FileNotFoundError:
-        return
+        return False
     except OSError as exc:
         if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
             # ELOOP is O_NOFOLLOW refusing a symlinked directory. Declining to
             # remove anything is the correct outcome: the path we were given is
             # not the directory we would have opened.
-            return
+            return False
         raise
     try:
         if identity is not None:
             try:
                 info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
             except FileNotFoundError:
-                return
+                return False
             except OSError as exc:
                 if exc.errno in (errno.ENOENT, errno.ENOTDIR):
-                    return
+                    return False
                 raise
             if (info.st_dev, info.st_ino) != identity:
                 # The name refers to something other than the file that was
                 # read. Removing it would delete a file nobody asked us to
                 # touch AND leave the real request behind.
-                return
+                return False
         try:
             os.unlink(name, dir_fd=dir_fd)
         except FileNotFoundError:
-            return
+            return False
         except OSError as exc:
             if exc.errno in (errno.ENOENT, errno.ENOTDIR):
-                return
+                return False
             raise
+        return True
     finally:
         os.close(dir_fd)
+
+
+def _stop_name(request_id: str) -> str:
+    if not isinstance(request_id, str) or not REQUEST_ID_RE.match(request_id):
+        raise RequestError(
+            f"privileged request identifier {request_id!r} is not the expected "
+            f"shape; no stop is named by it"
+        )
+    return STOP_PREFIX + request_id
+
+
+def write_stop(request_id: str) -> None:
+    """Leave the person's Stop beside the request `request_id`. Unprivileged side.
+
+    Created as the request is (exclusive, never through a link, owner-only),
+    empty: its presence is the whole of what it says. A Stop already there is
+    the same Stop. Raises OSError or RequestError when it cannot be written,
+    and the caller then claims nothing about the runner.
+    """
+    path = os.path.join(_ensure_request_dir(), _stop_name(request_id))
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+                     | os.O_CLOEXEC, _REQUIRED_MODE)
+    except FileExistsError:
+        return
+    os.close(fd)
+
+
+def stop_requested(request_id: str, expected_uid: int) -> bool:
+    """Whether the person stopped the request `request_id`. Runs as root.
+
+    The directory is verified as resolve_request verifies it (a real directory
+    of the calling user's, mode 0700), so only that user or root could have put
+    an entry there, and any entry under the stop's name is the Stop: it is
+    looked at, never followed or read. A directory that can no longer be
+    trusted, or a name that cannot be examined, also reads as a Stop: nothing
+    new begins on a Stop this side cannot rule out.
+    """
+    try:
+        request_path = resolve_request(request_id, expected_uid)
+    except RequestError:
+        return True
+    path = os.path.join(os.path.dirname(request_path), _stop_name(request_id))
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def discard_stop(request_id: str) -> None:
+    """Remove the Stop of a dispatch whose runner has answered. Unprivileged side."""
+    try:
+        name = _stop_name(request_id)
+    except RequestError:
+        return
+    discard_request(os.path.join(request_dir(), name))
 
 
 def request_id_for(path: str) -> str:
