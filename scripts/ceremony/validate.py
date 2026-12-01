@@ -550,17 +550,23 @@ def main():
     banner("VALIDATION SUMMARY" + (" — REVIEW MODE" if review_mode else ""))
     print(f"  Section 1 (Master keyring):   {s1_failures} failure(s)")
     if review_mode:
-        print(f"  Section 2 (Per-NK signing):   SKIPPED (review mode)")
-        print(f"  Section 3 (Drive #3):         SKIPPED (review mode)")
-        print(f"  Section 4 (Drive #2):         SKIPPED (review mode)")
+        print("  Section 2 (Per-NK signing):   NOT RUN (review mode)")
+        print("  Section 3 (Drive #3):         NOT RUN (review mode)")
+        print("  Section 4 (Drive #2):         NOT RUN (review mode)")
     else:
         print(f"  Section 2 (Per-NK signing):   {s2_failures} failure(s)")
         print(f"  Section 3 (Drive #3):         {s3_failures} failure(s)")
         print(f"  Section 4 (Drive #2):         {s4_failures} failure(s)")
     print(f"  Section 5 (Pubkey roundtrip): {s5_failures} failure(s)")
-    print(f"  TOTAL:                        {total} failure(s)")
+    scope = " (Sections 1 and 5 only)" if review_mode else ""
+    print(f"  TOTAL:                        {total} failure(s){scope}")
     print()
-    if total == 0:
+    if total == 0 and review_mode:
+        print("  *** REVIEW CHECKS PASSED — Sections 1 and 5 only. ***")
+        print("  Sections 2-4 were NOT RUN; full validation is still required.")
+        print("  Run without --review on Tails before ejecting drives, rebooting, or shipping cards.")
+        print()
+    elif total == 0:
         print("  *** ALL CHECKS PASSED — ceremony output is valid. ***")
         print()
         print("  Safe to:")
