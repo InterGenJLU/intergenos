@@ -1212,6 +1212,40 @@ def test_an_advice_question_a_gate_holds_is_left_to_the_model(walked, monkeypatc
     assert (record.get("outcome"), record.get("reason")) == ("declined", ADVICE_REASON), record
 
 
+# THE SAME WORDS WHERE A READ-ONLY CLASS'S ANSWER IS A READER'S: the classifier names class 6 and its row names no
+# route of its own, so the entry would answer with identity's reading, which says which shell and desktop are set,
+# not which one to use. The entry leaves the turn to the model's own words on the locked floor, its reason on the
+# decision path; a class question with no advice word keeps its reading (what desktop is this, in
+# REPLIES_OF_THE_READERS). Each row gives the request and its subject as the readers of the measure give it.
+ADVICE_CLASS_REASON = ("a read-only class names an advice or purchase question, which a reader's reading does not "
+                       "answer")
+IDENTITY_READS = REPLIES_OF_THE_READERS[4][7]
+ADVICE_A_CLASS_NAMES = [
+    ("which shell should i use", ("part:identity",), "", "", {"part:identity": ("shell",)}),
+    ("which desktop is best", ("machine", "part:identity"), "", "", {"part:identity": ("desktop",)}),
+    ("which desktop should i use", ("machine", "part:identity"), "", "", {"part:identity": ("desktop",)}),
+    ("what shell do you recommend", ("assistant", "part:identity"), "", "noun",
+     {"assistant": ("you",), "part:identity": ("shell",)}),
+]
+
+
+@pytest.mark.parametrize("request_text, kinds, asked, what, words", ADVICE_A_CLASS_NAMES,
+                         ids=[row[0] for row in ADVICE_A_CLASS_NAMES])
+def test_an_advice_question_a_read_only_class_names_is_left_to_the_model(walked, monkeypatch, request_text, kinds,
+                                                                         asked, what, words):
+    made, floor = walked
+    _named(request_text, kinds, asked, what, 6)
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _stand_in_reader(monkeypatch, "identity", lambda root="/": IDENTITY_READS)
+    result = _routed(made, request_text)
+    if floor == "native":
+        assert result.source == TOOL_STAGE, result.source
+        return
+    assert (request_text, result.source) == (request_text, MODELS_OWN_WORDS)     # the request beside where it went
+    record = _record_of(SUBJECT_READING)
+    assert (record.get("outcome"), record.get("reason")) == ("declined", ADVICE_CLASS_REASON), record
+
+
 # WHAT THE LIST MUST NOT TAKE, each walked with a printer's reader that would answer were it asked: a request to act
 # (set up outside a what or which question), an advice or a purchase question (the guard), a how and a why, a thing
 # beside the part (a driver, a password), a form with words after it (in the app, to the printer, with linux), a

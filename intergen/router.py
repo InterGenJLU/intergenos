@@ -4305,9 +4305,11 @@ _QUESTION_NOW = ("right now|now|currently|at the moment|at this moment|"
 # purchase, a how or a why, or of a thing beside the part, and is in no form.
 # The words "i need to know" before a question are not read by it: they ask
 # for nothing but the answer. Its advice and purchase words also keep a turn
-# that a gate of the read-only group holds from a reader's reading
+# that a gate of the read-only group holds, or that a read-only class with no
+# route of its own names, from a reader's reading
 # (ConversationRouter._claim_subject_reading): which printer is best for
-# photos asks for no state of the printer.
+# photos asks for no state of the printer, which shell should i use for no
+# setting of the shell.
 _QUESTION_ADVICE = frozenset("should best recommend buy".split())
 _QUESTION_GUARD = _QUESTION_ADVICE | frozenset(
     "need how why driver for".split())
@@ -10965,9 +10967,10 @@ class ConversationRouter(RouterInterface):
         read-only class is still the entry's where its text ends in a
         question form of the entry's closed list asked about a word of a
         reader's row (_question_form): that reader answers, or the card. A
-        turn a gate holds whose text asks for advice or a purchase
-        (_QUESTION_ADVICE) is left to the model's stage where a reader would
-        answer it: a reading answers neither. A subject the map holds no row
+        turn a gate holds, or that a read-only class with no route of its own
+        names, whose text asks for advice or a purchase (_QUESTION_ADVICE) is
+        left to the model's stage where a reader would answer it: a reading
+        answers neither. A subject the map holds no row
         for is
         left to the model's stage, as without the entry: a reading the map
         does not name may still be held elsewhere in the walk, and a card
@@ -11020,17 +11023,6 @@ class ConversationRouter(RouterInterface):
             return Claim("subject_reading", why=("declined", _s, (
                 ("reason", "the read-only map cannot be read"),) + unnamed))
         readings, word, unread, command, held = _subject_plan(found, mapped)
-        if (said.names is route_classifier.ABSTAIN and said.gates
-                and any(reading.startswith("reader:") for reading in readings)
-                and _QUESTION_ADVICE & set(_QUESTION_TOKEN_RE.findall(
-                    turn.original_input.lower()))):
-            # A gate holds the turn and a reader would answer it, but the
-            # text asks for advice or a purchase, which no reading answers.
-            return Claim("subject_reading", why=("declined", _s, (
-                ("reason", "a gate of the group holds an advice or purchase "
-                           "question, which a reader's reading does not "
-                           "answer"),
-                ("named", said.names)) + unnamed))
         rows, _fault = _dispatch_loaded()
         # A turn the list holds is answered by its reader, never by the
         # route of a class that is not read-only.
@@ -11043,6 +11035,20 @@ class ConversationRouter(RouterInterface):
         route = (row.route if row is not None and row.route in LADDER_ROUTES
                  and row.mark is None and said.margin >= row.least_margin
                  else None)
+        if (route is None
+                and any(reading.startswith("reader:") for reading in readings)
+                and _QUESTION_ADVICE & set(_QUESTION_TOKEN_RE.findall(
+                    turn.original_input.lower()))):
+            # A reader would answer the turn, which a gate of the group holds
+            # or a read-only class with no route of its own names, but the
+            # text asks for advice or a purchase, which no reading answers.
+            held_by = ("a gate of the group holds"
+                       if said.names is route_classifier.ABSTAIN
+                       else "a read-only class names")
+            return Claim("subject_reading", why=("declined", _s, (
+                ("reason", f"{held_by} an advice or purchase question, which "
+                           "a reader's reading does not answer"),
+                ("named", said.names)) + unnamed))
         if route is None and not held:
             # No card here: the walk may hold a reading of the subject that
             # the map does not name, and the card would deny it.
