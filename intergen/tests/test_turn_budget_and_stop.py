@@ -21,6 +21,7 @@ from intergen.router import ConversationRouter
 from intergen.semantic import SemanticMatcher
 from intergen.tests.fake_model_server import FakeModelServer
 from intergen.tool_registry import ToolRegistry
+from intergen.turn_wait import TIME_LIMIT_WORDS
 
 pytestmark = pytest.mark.reaches_a_server_it_starts_itself
 ASK = 'Describe a quiet river in one sentence.'
@@ -133,7 +134,9 @@ def test_the_daemon_budget_ends_the_200_second_model_turn_with_a_record(monkeypa
     assert not errors and len(replies) == 1
     reply = replies[0]
     assert reply['source'] == 'timeout'
-    assert 'time' in reply['response'].lower() and 'stopp' in reply['response'].lower()
+    # The model request was waiting when the budget ended it (_wait_for_request
+    # above): the person reads the plain sentence, never the wait's own text.
+    assert reply['response'] == TIME_LIMIT_WORDS
     assert reply['answer_linkage']['kind'] == 'code'
     assert any(stage == 'delivery' and event == 'timeout' for stage, event, _ in rows)
     finals = [detail for stage, event, detail in rows if (stage, event) == ('delivery', 'final')]
