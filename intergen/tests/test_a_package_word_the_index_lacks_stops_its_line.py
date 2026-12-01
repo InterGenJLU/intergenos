@@ -198,6 +198,27 @@ class ThePersonGetsTheRequestsOwnReply(unittest.TestCase):
                                                 _turn(user=question), marker)
         self.assertEqual(served, _line(word))
 
+    def test_a_second_object_the_person_typed_gets_the_line(self):
+        # "install nginx and chromium-dev-tools": the person typed both and
+        # the index lacks the second. It stands as an object of the act the
+        # person asked for, so it is the person's word: the line names it,
+        # with the search and the refresh, never an offer for the first alone.
+        question = "install nginx and chromium-dev-tools"
+        draft = "To get both:\n\n```bash\nsudo pkm install nginx chromium-dev-tools\n```"
+        _verdict, marker = safety.screen_capability_claim(draft)
+        self.assertEqual(safety._no_package_claim(marker)[1], "chromium-dev-tools")
+        self.assertTrue(safety.package_word_named_by_the_person("chromium-dev-tools", question))
+        with mock.patch("intergen.router.glass.emit"):
+            served = _router()._screen_fallback("capability_screen",
+                                                _turn(user=question), marker)
+        self.assertEqual(served, _line("chromium-dev-tools"))
+        with mock.patch("intergen.safety.shutil.which", side_effect=_which):
+            router = _router()
+            router._llm.chat, _seen = _model(*([draft] * 5))
+            end, _prompt = _web_turn(router, draft, user=question)
+        self.assertEqual(end["full_response"], _line("chromium-dev-tools"))
+        self.assertIsNone(router._conv.pending_action_offer)
+
     def test_a_request_for_no_act_is_said_back_with_the_draft_left_out(self):
         question, draft, word = ASKED_FOR_NO_ACT
         _verdict, marker = safety.screen_capability_claim(draft)

@@ -10404,9 +10404,10 @@ def package_word_named_by_the_person(word: str, asked: "str | None") -> bool:
     """Whether the person's own text names `word` as the package it asks
     about: the word stands in it as words of its own (_named_by_the_person),
     and where the request asks for an act (stopped_request_kind), it is that
-    act's own object. "port 22 is open, close it" holds the word port, and
-    asks to close port 22: port is not its package. With no text handed
-    (None) the word is taken as the person's."""
+    act's own object, or one of its objects after the act's verb ("install
+    nginx and chromium-dev-tools" names both). "port 22 is open, close it"
+    holds the word port, and asks to close port 22: port is not its package.
+    With no text handed (None) the word is taken as the person's."""
     if asked is None:
         return True
     if not _named_by_the_person(word, asked):
@@ -10415,7 +10416,10 @@ def package_word_named_by_the_person(word: str, asked: "str | None") -> bool:
     if kind != "c":
         return True
     obj = stopped_act_object(act, asked)
-    return obj is not None and obj.lower() == word.lower()
+    if obj is not None and obj.lower() == word.lower():
+        return True
+    verb = act[1].search(asked)
+    return verb is not None and _named_by_the_person(word, asked[verb.end():])
 
 
 def capability_claim_is_the_drafts_own(marker: "str | None",
