@@ -448,6 +448,36 @@ class TheShapeBeyondTheThirtyTwo(unittest.TestCase):
             with self.subTest(question=question):
                 self.assertEqual(safety.stopped_request_kind(question)[0], kind)
 
+    def test_an_undo_of_an_update_is_a_revert_that_names_no_package(self):
+        # (the request, its kind, the act, its object): the object is a word
+        # the index holds; "the last" names an operation, not a package.
+        for question, kind, act, obj in (
+                ("quick one: undo the last package update", "c", "revert", None),
+                ("undo the update", "c", "revert", None),
+                ("roll back the update to firefox", "c", "revert", "firefox"),
+                ("hey revert firefox to the last working version", "c", "revert", "firefox"),
+                ("undo my last change to the config", "a", None, None)):
+            with self.subTest(question=question):
+                for index in (INDEX, None):
+                    with mock.patch("intergen.safety._indexed_packages", return_value=index):
+                        got_kind, row = safety.stopped_request_kind(question)
+                        self.assertEqual((got_kind, row[0] if row else None), (kind, act))
+                        if row is not None and (index is not None or obj is None):
+                            self.assertEqual(safety.stopped_act_object(row, question), obj)
+
+    def test_a_revert_that_names_no_package_lists_the_package_changes(self):
+        router = _router()
+        question = "quick one: undo the last package update"
+        with mock.patch("intergen.safety._indexed_packages", return_value=INDEX):
+            parts = router._stopped_act(ACTS["revert"], question)
+        self.assertEqual(parts, ("to undo the last package update", WORDS["history"]))
+        self.assertEqual(safety.stopped_act_reply(*parts),
+                         "You asked to undo the last package update. " + WORDS["not_done"]
+                         + " " + WORDS["history"])
+        # Another act that names nothing is not answered as its act.
+        with mock.patch("intergen.safety._indexed_packages", return_value=INDEX):
+            self.assertIsNone(router._stopped_act(ACTS["close"], "close it now"))
+
     def test_an_install_the_index_does_not_hold_is_told_so(self):
         # c1-04's own stopped draft, asked for a package the index lacks.
         stopped = next(d for d, c in _cases() if c["case"] == "c1-04")

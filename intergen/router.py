@@ -110,7 +110,8 @@ from intergen.safety import (
     honest_memory_act_fallback, is_memory_act_marker,
     STOPPED_REPLY_WORDS, _indexed_packages, is_unread_claim_marker,
     capability_claim_is_the_drafts_own,
-    stopped_act_object, stopped_act_reply, stopped_answer_reply,
+    stopped_act_object, stopped_act_reply, stopped_act_without_object,
+    stopped_answer_reply,
     stopped_cause_asked, stopped_request_kind, stopped_state_reply,
     stopped_subjects, trim_stopped_sentence,
 )
@@ -17178,12 +17179,13 @@ class ConversationRouter(RouterInterface):
         which stopped_act_reply joins to the sentence that nothing was done:
         an install the index holds is offered back through the code's own
         consent (_stage_action_offer_or_handoff); one it does not hold is
-        told so, with how to look for it; another act gets its how-to. None
-        when the request names no object."""
+        told so, with how to look for it; another act gets its how-to. A
+        revert that names no object gets the history of package changes
+        (stopped_act_without_object); another act that names none, None."""
         _key, _rx, asked, offer, howto = act
         obj = stopped_act_object(act, question)
         if obj is None:
-            return None
+            return stopped_act_without_object(act, question)
         words = STOPPED_REPLY_WORDS
         if offer:
             command = offer.format(object=obj)

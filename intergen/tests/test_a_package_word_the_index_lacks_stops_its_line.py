@@ -335,6 +335,34 @@ class AVersionInThePackagesPlaceIsStopped(unittest.TestCase):
         self.assertEqual(end["full_response"], REPLIES["bc-locked-c7-02-r2495"])
 
 
+    def test_the_undo_is_answered_with_the_history_on_every_path(self):
+        # The request names no package: undoing the last package update is
+        # a revert of whatever it changed, said in the person's own words,
+        # with the command that lists the package changes this machine has
+        # had. pkm runs it without root.
+        case, question, draft, _word, command = VERSIONED[1]
+        words = safety.STOPPED_REPLY_WORDS
+        expected = ("You asked to undo the last package update. " + words["not_done"]
+                    + " In a terminal, `pkm history` lists the package changes this "
+                    "machine has had.")
+        self.assertEqual(words["history"], "In a terminal, `pkm history` lists the "
+                         "package changes this machine has had.")
+        for locked in (True, False):
+            with self.subTest(case=case, floor="locked" if locked else "native"), \
+                    mock.patch("intergen.safety.shutil.which", side_effect=_which):
+                result, decisions, _regens, _streamed = _route_recorded(
+                    draft, draft, question, locked=locked)
+                self.assertEqual(result.text, expected)
+                self.assertNotIn(command, result.text)
+                self.assertIn(("capability_screen", "violation_regen_failed_fallback"),
+                              [(n, v) for n, v, _m in decisions])
+        with mock.patch("intergen.safety.shutil.which", side_effect=_which):
+            router = _router()
+            router._llm.chat, _seen = _model(*([draft] * 5))
+            end, _prompt = _web_turn(router, draft, user=question)
+        self.assertEqual(end["full_response"], expected)
+
+
 class WithNoIndexNothingIsJudged(unittest.TestCase):
 
     def test_no_index_no_judgement_and_one_log_line_a_call(self):

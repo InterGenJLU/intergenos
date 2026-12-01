@@ -7634,6 +7634,8 @@ STOPPED_REPLY_WORDS = {
     "act_asked": "You asked {act}.",
     "not_done": "Nothing has been done yet: no command has run for this request.",
     "act_terminal": "In a terminal, `{command}` does it.",
+    "history": ("In a terminal, `pkm history` lists the package changes this "
+                "machine has had."),
     "no_package": ("The index on this machine holds no package named `{word}`. "
                    "To look for one: `pkm search {word}`. If the index is out of "
                    "date, `sudo pkm sync` refreshes it from the mirror."),
@@ -7698,7 +7700,9 @@ _STOPPED_SUBJECTS = (
 # The acts a request asks for, read in the request and then in the stopped
 # sentence: (key, its verbs, what the person asked for, the command the code
 # offers back through its own consent, or else a how-to sentence). {object} is
-# the person's own object, never an example.
+# the person's own object, never an example. A revert that names no package
+# ("undo the last package update") is said in the person's own words, with
+# the history of package changes as its next step (stopped_act_without_object).
 _STOPPED_ACTS = (
     ("install", re.compile(r"\b(?:install\w*|put|add)\b", re.I),
      "to have {object} installed", "sudo pkm install {object}", ""),
@@ -7706,7 +7710,9 @@ _STOPPED_ACTS = (
      "to close {object}", "",
      "In a terminal, `sudo ss -tlnp` shows which program listens on each "
      "port; stopping that program's service closes its port."),
-    ("revert", re.compile(r"\b(?:revert\w*|downgrad\w*|roll\s+back)\b", re.I),
+    ("revert", re.compile(
+        r"\b(?:revert\w*|downgrad\w*|roll\s+back"
+        r"|undo(?=[^?!.,;]*\b(?:packages?|updates?|upgrades?)\b))\b", re.I),
      "to revert {object} to its last working version", "",
      "In a terminal, `pkm history {object}` lists the versions of it this "
      "machine has had."),
@@ -7740,6 +7746,10 @@ _DONE_ASKED = re.compile(
     r"[^?]*\b\w+(?:ed|en)\b", re.I)
 # A word that can name a package, a program or a version.
 _OBJECT_WORD = re.compile(r"[a-z0-9][a-z0-9+._-]*")
+# Words after a revert's verb that name an operation, not a package ("undo
+# the last update", "undo the update"): the words that make an undo a revert.
+_NOT_A_REVERTS_OBJECT = frozenset(("last", "latest", "previous", "recent", "package",
+                                   "packages", "update", "updates", "upgrade", "upgrades"))
 
 
 def stopped_request_kind(request: str, sentence: str = ""
@@ -7804,9 +7814,11 @@ def _as_asked(request: str) -> str:
 
 def stopped_act_object(row: tuple, request: str) -> "str | None":
     """The person's own object of the act `row` names, from the request's own
-    words: for install, the word after the verb or else the first word the
-    package index holds; for close, the port; for revert, the word after the
-    verb. None when the request names none."""
+    words: for install and revert, the word after the verb where the package
+    index holds it (or none can be read), else the first word the index
+    holds, else for install the word after the verb; for close, the port. A
+    revert's word that names an operation ("undo the last update") is no
+    object. None when the request names none."""
     text = request or ""
     if row[0] == "close":
         port = re.search(r"\bport\s+(\d{1,5})\b", text, re.I)
@@ -7814,16 +7826,32 @@ def stopped_act_object(row: tuple, request: str) -> "str | None":
     verb = row[1].search(text)
     after = (re.match(r"\s+(?:the\s+|my\s+|a\s+|an\s+)?([a-z0-9][a-z0-9+._-]*)",
                       text[verb.end():], re.I) if verb else None)
-    if row[0] != "install":
-        return after.group(1).lower() if after else None
+    word = after.group(1).lower() if after else None
+    if row[0] not in ("install", "revert"):
+        return word
+    if row[0] == "revert" and word in _NOT_A_REVERTS_OBJECT:
+        word = None
     index = _indexed_packages() or frozenset()
-    if after and (not index or after.group(1).lower() in index):
-        return after.group(1).lower()
+    if word and (not index or word in index):
+        return word
     held = [w for w in _OBJECT_WORD.findall(text.lower())
             if w in index and not row[1].fullmatch(w)]
     if held:
         return held[0]
-    return after.group(1).lower() if after else None
+    return word if row[0] == "install" else None
+
+
+def stopped_act_without_object(row: tuple, request: str
+                               ) -> "tuple[str, str] | None":
+    """Kind (c) for a request that names no object of its act: for a revert,
+    (the act in the person's own words, from its verb to the end of its
+    clause; the history of package changes), else None."""
+    verb = row[1].search(request or "") if row[0] == "revert" else None
+    if verb is None:
+        return None
+    clause = " ".join(re.split(r"[?!.,;:]", request[verb.start():], maxsplit=1)[0].split())
+    return ("to " + clause[:1].lower() + clause[1:],
+            STOPPED_REPLY_WORDS["history"])
 
 
 def _subject_part(row: tuple, reading: "tuple[str, str] | None", *,
