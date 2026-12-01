@@ -10,6 +10,7 @@ Python thread. The fixed limit includes workers still running after abandonment.
 from __future__ import annotations
 
 import http.client
+import logging
 import socket
 import subprocess
 import threading
@@ -26,6 +27,7 @@ _capacity = threading.BoundedSemaphore(MAX_WORKERS)
 _workers_lock = threading.Lock()
 _workers = set()
 _EMPTY = object()
+logger = logging.getLogger(__name__)
 
 
 class WaitEnded(BaseException):
@@ -53,6 +55,29 @@ operation. Like task cancellation, this crosses their Exception handlers.
             self.text += " It may still complete; it has not been attempted again."
         self.text += " Any late result will be discarded."
         super().__init__(self.text)
+
+
+# What a person reads when the turn's time limit ends a wait: the sentence the
+# web panel says when its own routing deadline passes. The text a WaitEnded
+# carries names the operation waited on; it goes to the log, not to the person.
+TIME_LIMIT_WORDS = ("That one is taking me longer to work out than it should. "
+                    "I've stopped rather than leave you waiting with nothing — "
+                    "please try asking again.")
+
+
+def reply_words(ended: WaitEnded, stop_text: str) -> str:
+    """The words a person reads for a wait that ended their turn.
+
+    A wait the turn's time limit ended reads TIME_LIMIT_WORDS; a wait the
+    person's own stop ended reads that stop's words, `stop_text`. A part past
+    its own limit and a full cap keep the wait's text, and an ending that
+    carries words of its own (a content check's refusal, ScanEnded in
+    intergen.scanner.policy) keeps those."""
+    if type(ended) is not WaitEnded or ended.capacity:
+        return ended.text
+    if ended.timed_out:
+        return TIME_LIMIT_WORDS if ended.bound_s is None else ended.text
+    return stop_text or ended.text
 
 
 class ResultSlot:
@@ -133,7 +158,13 @@ def _check(work: turn_work.TurnWork, label: str, may_complete: bool) -> None:
                           bound_s=bound_s,
                           timed_out=(remaining is not None and remaining <= 0
                                      or getattr(work._wait_stop, "reason", "") == "timeout"))
-        work.close_wait(ended.text, expired_mark=mark if bound_s is not None else None)
+        # The wait's own text goes to the log; the turn keeps the person's.
+        if ended.timed_out:
+            logger.warning("%s", ended.text)
+        else:
+            logger.info("%s", ended.text)
+        work.close_wait(reply_words(ended, getattr(work._wait_stop, "text", "")),
+                        expired_mark=mark if bound_s is not None else None)
         raise ended
 
 

@@ -55,7 +55,7 @@ import aiohttp
 from aiohttp import WSCloseCode, WSMsgType, web
 
 from intergen import glass, image_ingress, safety, turn_work
-from intergen.turn_wait import WaitEnded
+from intergen.turn_wait import TIME_LIMIT_WORDS, WaitEnded, reply_words
 from intergen.governance import GovernanceEngine
 from intergen.private_state import config_dir_path
 from intergen.llm import (
@@ -1693,22 +1693,25 @@ class WebServer:
                 except WaitEnded as ended:
                     # The route/native owner has unwound before terminal delivery.
                     reason = _turn_stop.finish() or "timeout"
-                    self._router._append_history(data.get("content", ""), ended.text,
+                    # The person's words for this ending (the wait's own text
+                    # is in the log, turn_wait._check).
+                    words = reply_words(ended, _turn_stop.text)
+                    self._router._append_history(data.get("content", ""), words,
                                                  state=ctx.conversation)
-                    self._record_memory_turn(ctx, ended.text, ended.tool_results)
+                    self._record_memory_turn(ctx, words, ended.tool_results)
                     route_error = getattr(ended, "route_error_code", None)
                     if route_error is not None:
-                        await ctx.ws.send_json(_make_error(route_error, ended.text))
+                        await ctx.ws.send_json(_make_error(route_error, words))
                     else:
                         await ctx.ws.send_json({"type": "stream_end", "turn_id": _gturn,
-                                                "full_response": ended.text, "source": reason,
+                                                "full_response": words, "source": reason,
                                                 "used_llm": ctx.turn_used_llm,
                                                 "replaced_streamed_text": True,
                                                 "replacement_reason": "The operation did not finish."})
-                    glass.emit("delivery", reason, detail={"text": ended.text,
+                    glass.emit("delivery", reason, detail={"text": words,
                                "iface": "web", "tool_count": len(ended.tool_results)})
                     glass.emit("delivery", "final", detail={"iface": "web",
-                               "text": ended.text, "source": reason,
+                               "text": words, "source": reason,
                                "answer_linkage": AnswerLinkage(
                                    kind="code", renderer=reason).as_detail()})
                     await self._persist_and_list(ctx)
@@ -2158,12 +2161,7 @@ class WebServer:
                     "ending the turn and abandoning the routing thread.",
                     SERVER_ROUTE_DEADLINE_S, ctx.client_id,
                 )
-                await ctx.ws.send_json(_make_error(
-                    "route_timeout",
-                    "That one is taking me longer to work out than it should. "
-                    "I've stopped rather than leave you waiting with nothing — "
-                    "please try asking again.",
-                ))
+                await ctx.ws.send_json(_make_error("route_timeout", TIME_LIMIT_WORDS))
                 return
         finally:
             if _route_future is not None and not _route_future.done():
