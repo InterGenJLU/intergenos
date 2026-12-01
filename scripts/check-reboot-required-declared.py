@@ -30,7 +30,7 @@ amdgpu, whose amdgpu.ko is in-tree and whose build.sh only *mentions*
 Exit codes:
   0  every detected module/boot-path package declares reboot_required: true.
   1  one or more detected packages do NOT declare it (offenders on stderr).
-  2  arguments invalid / packages tree not found.
+  2  arguments invalid / packages tree not found / relevant recipe unreadable.
 
 Usage:
   python3 scripts/check-reboot-required-declared.py [--packages <dir>]
@@ -125,10 +125,11 @@ def main(argv=None):
                 pkg = parser.parse_template(yml)
                 declared = bool(getattr(pkg, "reboot_required", False))
                 name = pkg.name
-            except Exception as e:  # a malformed recipe is not this gate's job
-                print(f"warning: could not parse {rel}/package.yml: {e}",
+            except Exception as e:
+                detail = " ".join(str(e).split())
+                print(f"error: cannot check reboot_required for {rel}/package.yml: {detail}",
                       file=sys.stderr)
-                continue
+                return 2
             detected.append((name, str(rel), reason))
             if not declared:
                 offenders.append((name, str(rel), reason))
