@@ -43,7 +43,7 @@ Usage: check-setuid-inventory.py --chroot /mnt/igos \
        check-setuid-inventory.py --recipes <repo>/packages \
            [--inventory <repo>/config/setuid-inventory.txt]
 Exit 0 = PASS; exit 1 = violations (each named); exit 2 = usage/inventory
-error; exit 3 = empty audit (nothing found to audit — a gate that cannot see
+or unreadable-input error; exit 3 = empty audit (nothing found to audit — a gate that cannot see
 must halt, not wave through: on --chroot, zero suid/sgid files AND zero
 inventory entries present; on --recipes, zero privileged-mode lines found in
 the whole recipe tree, which means the scanner stopped matching reality).
@@ -277,17 +277,20 @@ def main(argv=None):
     violations = []
     matched_entries = set()
     privileged_found = 0
+    scan_errors = []
 
-    for dirpath, dirnames, filenames in os.walk(chroot):
+    for dirpath, dirnames, filenames in os.walk(chroot, onerror=scan_errors.append):
         rel_dir = os.path.relpath(dirpath, chroot)
-        if rel_dir != "." and rel_dir.split(os.sep, 1)[0] in SKIP_PREFIXES:
-            dirnames[:] = []
-            continue
+        if rel_dir == ".":
+            # Excluded trees are removed before scandir, so errors in them
+            # do not turn an intentional exclusion into a failed audit.
+            dirnames[:] = [name for name in dirnames if name not in SKIP_PREFIXES]
         for name in filenames:
             full = os.path.join(dirpath, name)
             try:
                 st = os.lstat(full)
-            except FileNotFoundError:
+            except OSError as error:
+                scan_errors.append(error)
                 continue
             if not stat.S_ISREG(st.st_mode):
                 continue
@@ -314,6 +317,12 @@ def main(argv=None):
                 violations.append(
                     f"{rel}: UNEXPECTED suid/sgid ({mode:o} {owner}:{group}) "
                     f"— not in {inv_path.name}; triage before sealing")
+
+    if scan_errors:
+        for error in scan_errors:
+            print(f"[setuid-gate] cannot audit privileged files: {error}",
+                  file=sys.stderr)
+        sys.exit(2)
 
     print(f"[setuid-gate] audited chroot: {len(matched_entries)} inventory "
           f"entries present, {privileged_found} privileged file(s) seen, "
