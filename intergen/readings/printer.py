@@ -43,7 +43,9 @@ def parse(stdout: str, stderr: str = "", returncode: int = 0) -> dict:
     elif returncode and not empty_notice:
         errors.append({"path": "lpstat", "error": "command exited with status " + str(returncode)})
     status = "unavailable" if errors else "ok" if readings or default else "not present"
-    return {"status": status, "readings": readings, "default": default, "errors": errors}
+    if default_seen:
+        readings.append({"kind": "default destination", "name": default})
+    return {"status": status, "readings": readings, "errors": errors}
 
 
 def read(root: str | Path = "/") -> dict:
@@ -53,7 +55,7 @@ def read(root: str | Path = "/") -> dict:
     server = root / "run/cups/cups.sock"
 
     def unavailable(error):
-        return {"status": "unavailable", "readings": [], "default": None,
+        return {"status": "unavailable", "readings": [],
                 "errors": [{"path": "usr/bin/lpstat", "error": str(error)}]}
 
     try:
@@ -61,7 +63,7 @@ def read(root: str | Path = "/") -> dict:
             raise ValueError("path is outside the supplied root")
         executable.stat()
     except FileNotFoundError:
-        return {"status": "not present", "readings": [], "default": None, "errors": []}
+        return {"status": "not present", "readings": [], "errors": []}
     except (OSError, ValueError) as error:
         return unavailable(error)
     environment = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "CUPS_SERVER": str(server),

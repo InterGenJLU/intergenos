@@ -31,30 +31,31 @@ def test_queue_rows_default_and_continuation_details():
     assert reader().parse(text) == {"status": "ok", "readings": [
         {"name": "queue0", "state": "is idle.  enabled since Monday", "details": []},
         {"name": "queue1", "state": "disabled since Tuesday -", "details": ["Paused"]},
-    ], "default": "queue0", "errors": []}
+        {"kind": "default destination", "name": "queue0"},
+    ], "errors": []}
 
 
 def test_printing_and_instance_names_are_preserved():
     result = reader().parse("printer queue0/photo now printing job-3.  enabled since Monday\nsystem default destination: queue0/photo\n")
     assert result["status"] == "ok"
     assert result["readings"][0]["name"] == "queue0/photo"
-    assert result["default"] == "queue0/photo"
+    assert result["readings"][-1] == {"kind": "default destination", "name": "queue0/photo"}
 
 
 @pytest.mark.parametrize("text", ["", "no system default destination\n"])
 def test_no_queues_is_not_present(text):
-    assert reader().parse(text) == {"status": "not present", "readings": [], "default": None, "errors": []}
+    readings = [{"kind": "default destination", "name": None}] if text else []
+    assert reader().parse(text) == {"status": "not present", "readings": readings, "errors": []}
 
 
 def test_explicit_no_destinations_notice_is_absence():
-    assert reader().parse("no system default destination\n", "lpstat: No destinations added.\n", 1) == {"status": "not present", "readings": [], "default": None, "errors": []}
+    assert reader().parse("no system default destination\n", "lpstat: No destinations added.\n", 1) == {"status": "not present", "readings": [{"kind": "default destination", "name": None}], "errors": []}
 
 
 def test_default_can_name_a_class_without_a_printer_row():
     result = reader().parse("system default destination: group0\n")
     assert result["status"] == "ok"
-    assert result["default"] == "group0"
-    assert result["readings"] == []
+    assert result["readings"] == [{"kind": "default destination", "name": "group0"}]
 
 
 def test_scheduler_failure_is_unavailable_with_its_reason():
@@ -96,7 +97,7 @@ def test_absent_command_is_not_present_and_starts_nothing(tmp_path, monkeypatch)
     with monkeypatch.context() as patch:
         patch.setattr(module.subprocess, "run", forbidden)
         result = module.read(tmp_path)
-    assert result == {"status": "not present", "readings": [], "default": None, "errors": []}
+    assert result == {"status": "not present", "readings": [], "errors": []}
 
 
 def test_command_is_fixed_local_bounded_and_has_no_input_or_terminal(tmp_path, monkeypatch):
@@ -192,3 +193,14 @@ def test_child_environment_has_no_usable_bus_or_display(tmp_path, monkeypatch):
         "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/dev/null/intergen-printer-system-bus",
         "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null/intergen-printer-session-bus",
     }
+
+
+@pytest.mark.parametrize("output,expected", [
+    ("printer queue0 is idle.\nsystem default destination: queue0\n", "queue0"),
+    ("system default destination: group0\n", "group0"),
+    ("printer queue0 is idle.\nno system default destination\n", None),
+])
+def test_readings_alone_identify_the_default_destination(output, expected):
+    result = reader().parse(output)
+    assert {"kind": "default destination", "name": expected} in result["readings"]
+    assert "default" not in result
