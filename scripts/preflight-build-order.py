@@ -265,14 +265,13 @@ def scan(repo: Path) -> tuple[dict, list[dict], dict]:
     missing_scripts: list[str] = []
     for phase in PHASE_ORDER:
         script = scripts_dir / f"chroot-build-{phase}.sh"
-        if not script.is_file():
-            # A phase script may legitimately not exist (e.g., bootloader is
-            # assembled by build-intergenos.sh directly) — but the skip is
-            # NAMED in the summary, never silent: a scan that quietly covered
-            # fewer scripts than the phase order reads as full coverage.
+        try:
+            pkgs = parse_script(script)
+        except FileNotFoundError:
+            # Preserve the nonblocking absence policy, without certifying
+            # the phase whose driver was not read.
             missing_scripts.append(script.name)
             continue
-        pkgs = parse_script(script)
         script_pkgs[phase] = pkgs
         for pos, (name, line_no) in enumerate(pkgs):
             pkg_index.setdefault(name, []).append((phase, line_no, pos))
@@ -394,7 +393,12 @@ def emit_summary(script_pkgs: dict, findings: list[dict], duplicates: dict, verb
     print(f"TOTAL FINDINGS: {len(findings)}")
     if not findings:
         print()
-        print("PASS — no build-order violations against current package.yml deps.")
+        missing = [phase for phase in PHASE_ORDER if phase not in script_pkgs]
+        if missing:
+            print(f"NOT RUN for absent phase drivers: {', '.join(missing)}; "
+                  "no build-order violations found within the scanned drivers.")
+        else:
+            print("PASS — no build-order violations against current package.yml deps.")
         return
 
     for t in ("EMPTY-SCAN", "DUPLICATE-PACKAGE-NAME", "SAME-SCRIPT-VIOLATION",
@@ -450,6 +454,7 @@ def write_artifacts(repo: Path, findings: list[dict], script_pkgs: dict,
         "timestamp": ts,
         "phase_order": PHASE_ORDER,
         "scripts_scanned": list(script_pkgs.keys()),
+        "scripts_not_run": [phase for phase in PHASE_ORDER if phase not in script_pkgs],
         "package_count_per_script": {p: len(v) for p, v in script_pkgs.items()},
         "duplicates": duplicates,
         "findings": findings,
@@ -495,7 +500,11 @@ def main() -> int:
               f"is this an InterGenOS checkout?", file=sys.stderr)
         return 2
 
-    script_pkgs, findings, duplicates = scan(repo)
+    try:
+        script_pkgs, findings, duplicates = scan(repo)
+    except (OSError, UnicodeError) as error:
+        print(f"ERROR: cannot read build-order inputs: {error}", file=sys.stderr)
+        return 2
     emit_summary(script_pkgs, findings, duplicates, args.verbose)
 
     if args.report:
