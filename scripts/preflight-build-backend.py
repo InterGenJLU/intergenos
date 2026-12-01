@@ -87,6 +87,7 @@ read instead of quietly reporting a clean sweep over half the population.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 import tarfile
@@ -144,8 +145,8 @@ def builds_with_no_build_isolation(build_sh: Path) -> bool:
     attributed to the command that owns it.
     """
     try:
-        text = build_sh.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+        text = build_sh.read_text(encoding="utf-8")
+    except FileNotFoundError:
         return False
     if _NBI not in text:
         return False
@@ -193,16 +194,25 @@ def read_build_system(path: Path):
 def load_recipes(packages_dir: Path):
     """name -> (yml_path, parsed data). Unparseable YAML is an undetermined verdict."""
     recipes, broken = {}, []
-    for yml in sorted(packages_dir.rglob("package.yml")):
+    def walk_error(error):
+        broken.append(f"cannot read package directory {error.filename}: {error}")
+
+    paths = []
+    for directory, _, files in os.walk(packages_dir, onerror=walk_error):
+        if "package.yml" in files:
+            paths.append(Path(directory) / "package.yml")
+    for yml in sorted(paths):
         try:
             data = yaml.safe_load(yml.read_text(encoding="utf-8")) or {}
-        except (yaml.YAMLError, OSError) as exc:
+        except (yaml.YAMLError, OSError, UnicodeError) as exc:
             broken.append(f"{yml}: {exc}")
             continue
         if not isinstance(data, dict):
             broken.append(f"{yml}: top-level YAML is not a mapping")
             continue
         recipes[normalize(str(data.get("name", yml.parent.name)))] = (yml, data)
+    if not recipes:
+        broken.append(f"cannot read a nonempty recipe inventory under {packages_dir}")
     return recipes, broken
 
 
@@ -341,7 +351,12 @@ def main() -> int:
     for name in sorted(recipes):
         yml, data = recipes[name]
         build_sh = yml.parent / "build.sh"
-        if not build_sh.exists() or not builds_with_no_build_isolation(build_sh):
+        try:
+            in_class = builds_with_no_build_isolation(build_sh)
+        except (OSError, UnicodeError) as error:
+            undetermined.append((name, f"cannot read build script {build_sh}: {error}"))
+            continue
+        if not in_class:
             continue
 
         filename = resolve_source_filename(data)
