@@ -2006,10 +2006,9 @@ def emit_summary(result: dict) -> None:
         print(f"silent-loss: {message}")
 
     if result["skipped"]:
-        print(f"SKIP — {result['skip_reason']}")
-        print()
-        print("PASS — chroot data absent; nothing to audit. "
-              "Gate intentionally does not block first-build scenarios.")
+        print(f"NOT RUN — {result['skip_reason']}")
+        print("Gate does not block first-build scenarios unless "
+              "--require-audit is set.")
         return
 
     print(f"BLFS db: present ({result['blfs_db_present']})")
@@ -2038,6 +2037,18 @@ def emit_summary(result: dict) -> None:
 
     if not findings and not summary_per_pkg and not meson_per_pkg and not cmake_per_pkg:
         print()
+        gaps = []
+        if result["installed_count"] == 0:
+            gaps.append("installed inventory is EMPTY; nothing was audited")
+        for label, field in (("build log missing", "log_missing"),
+                             ("build log unreadable", "log_unreadable"),
+                             ("package.yml missing", "yml_missing")):
+            names = result.get(field, [])
+            if names:
+                gaps.append(f"{label}: {', '.join(sorted(names))}")
+        if gaps:
+            print("NOT RUN — full audit unavailable: " + "; ".join(gaps))
+            return
         print("PASS — no silent feature losses detected in prior-build chroot.")
         return
 
