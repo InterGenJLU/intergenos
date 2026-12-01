@@ -1241,7 +1241,7 @@ _READING_STAGE_SUBJECT_RE = re.compile(
     "|".join(re.escape(word) for word in sorted(
         set(_BARE_SYSTEM_COMMANDS) | set(_BARE_SYSTEM_COMMANDS.values()),
         key=len, reverse=True))
-    + r"|system\s+(?:health|info|status)|" + _STATE_CACHE_SUBJECT_RE.pattern,
+    + r"|top\s+processes|system\s+(?:health|info|status)|" + _STATE_CACHE_SUBJECT_RE.pattern,
     re.IGNORECASE)
 _READING_REQUEST_PREFIX_RE = re.compile(
     r"^(?:find(?:ing)?\s+out|shows)\s+", re.IGNORECASE)
@@ -22466,6 +22466,9 @@ class ConversationRouter(RouterInterface):
     _STATE_QUESTION_MARKERS = (
         "how much", "how many", "how full", "how long",
         "what's my", "what is my", "whats my", "do i have",
+        # "what are the top processes?" names the process table's reading
+        # with no lead-in above; the reading stage's subject list holds it too.
+        "top processes",
     )
     # A yes-or-no question about whether something on this machine is on: "is
     # bluetooth on?", "is my firewall enabled?", "are my speakers off?". It
