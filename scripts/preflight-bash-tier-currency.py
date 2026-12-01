@@ -63,9 +63,7 @@ def load_driver_map(scripts_dir: Path) -> "dict[str, str]":
     mapping: "dict[str, str]" = {}
     for script, phase in DRIVER_PHASES:
         path = scripts_dir / script
-        if not path.is_file():
-            continue
-        for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        for raw in path.read_text(encoding="utf-8").splitlines():
             m = RUN_PACKAGE_RE.match(raw)
             if m:
                 mapping.setdefault(m.group(1), phase)
@@ -96,12 +94,23 @@ def main() -> int:
     if not packages_dir.is_dir():
         log(f"SETUP ERROR: packages dir absent: {packages_dir}")
         return 2
-    if not archives_dir.is_dir() or not any(archives_dir.glob("*.igos.tar.gz")):
+    try:
+        archives = [p for p in archives_dir.iterdir() if p.name.endswith(".igos.tar.gz")]
+    except FileNotFoundError:
+        archives = []
+    except OSError as error:
+        log(f"SETUP ERROR: cannot read archive directory {archives_dir}: {error}")
+        return 2
+    if not archives:
         log("SKIP (clean): no banked archives — empty chroot / from-scratch "
             "build rebuilds everything by construction")
         return 0
 
-    driver_map = load_driver_map(Path(args.scripts_dir))
+    try:
+        driver_map = load_driver_map(Path(args.scripts_dir))
+    except (OSError, UnicodeError) as error:
+        log(f"SETUP ERROR: cannot read bash driver inputs: {error}")
+        return 2
     if not driver_map:
         log("SETUP ERROR: no run_package lines found in any bash driver — "
             f"wrong --scripts-dir ({args.scripts_dir})?")
@@ -116,6 +125,7 @@ def main() -> int:
     start_idx = PHASE_ORDER.index(args.start_at) if args.start_at else 0
 
     checked = 0
+    unmapped = 0
     covered_rebuilds, refusals = [], []
     for ship, recipe in sorted(recipes.items()):
         rel_path = Path(recipe["path"]).parent
@@ -127,6 +137,7 @@ def main() -> int:
         if phase is None:
             # Not wired into any bash driver — the tier-coverage gate owns
             # that class; skip here rather than double-report.
+            unmapped += 1
             continue
         checked += 1
         banked = newest.get(ship)
@@ -155,6 +166,12 @@ def main() -> int:
             f"Cover them (--start-at {PHASE_ORDER[earliest]} or earlier, or "
             f"per-package IGOS_START_AT/IGOS_STOP_AFTER driver rebuilds) and re-run.")
         return 1
+
+    if unmapped or not checked:
+        log(f"NOT RUN for {unmapped} unmapped bash-tier recipe(s); "
+            f"{checked} mapped recipe(s) checked, {len(covered_rebuilds)} covered rebuild(s), "
+            "0 uncovered; mapping coverage belongs to the tier-coverage gate")
+        return 0
 
     log(f"PASS: no stale bash-tier build escapes this resume "
         f"({len(covered_rebuilds)} covered rebuild(s), 0 uncovered)")
