@@ -6872,6 +6872,165 @@ def _record_texts(executed_outputs) -> list[str]:
     return texts
 
 
+# A turn that handed the model no reading: its own words may claim nothing of
+# this machine's present state. A claim is a sentence that states one of
+# these, outside a condition or a question: a state ("the fans are running",
+# "Git is already installed"), an absence ("there were no updates"), a part of
+# the machine doing something now ("the firewall allows traffic"), the release
+# or version this machine runs, a figure of a reading ("32GB used"), a load
+# triple, or a command's result ("returned empty results", "Result:"). A date
+# or a time counts where a claim or an invented output states it. A figure, a
+# date or a time is backed by any text the model was handed (the prompt's own
+# date and time, a passage it quoted); every other claim only by the person's
+# own words, never by a passage (a passage says what a release ships, not what
+# this machine holds). The patterns are words, not meaning, so the reach is
+# fixed by the real drafts of intergen/tests/the_reading_screen_drafts.tsv.
+_UNREAD_BE = (r"(?:\bis|\bare|\bwas|\bwere|\bhas\s+been|\bhave\s+been|"
+              r"\b(?:it|that|this|there|what|here|everything|nothing)['’]s|"
+              r"\b(?:they|you|we)['’]re|\bisn['’]t|\baren['’]t|\bwasn['’]t|\bweren['’]t)")
+_UNREAD_ADVERBS = (r"(?:\s+(?:currently|now|already|still|not|actively|fully|being|"
+                   r"right\s+now|also|both|correctly))*")
+_UNREAD_STATE_RE = re.compile(
+    _UNREAD_BE + _UNREAD_ADVERBS + r"\s+(?P<state>running|active|inactive|enabled|"
+    r"disabled|installed|on|off|open|closed|connected|mounted|loaded|healthy|idle|"
+    r"logged\s+in|playing|pending|current|up[\s-]to[\s-]date|stopped|swapping|"
+    r"detected|operating)\b", re.IGNORECASE)
+_UNREAD_NONE_RE = re.compile(
+    r"\bthere\s+(?:is|are|was|were|has\s+been|have\s+been)\s+no\b", re.IGNORECASE)
+_UNREAD_PART_RE = re.compile(
+    r"\b(?:firewall|nftables|iptables|ufw)\s+(?:on\s+\w+\s+)?(?:currently\s+|now\s+)?"
+    r"(?:allows|blocks|denies|permits|accepts|rejects|drops)\b", re.IGNORECASE)
+_UNREAD_PACKAGED_RE = re.compile(
+    r"(?:\bis|['’]s|\bisn['’]t)(?:\s+not)?\s+(?:a\s+)?(?:package\s+)?"
+    r"(?:managed|provided|shipped|packaged)\s+by\b", re.IGNORECASE)
+_UNREAD_RELEASE_RE = re.compile(
+    r"\bthis\s+is\s+(?:the\s+)?R\d{3}(?:\.\d+)?\b|\bversion\s+(?:is|=)\s+`?\d|"
+    r"\bversion\s+`?\d[\w.]*`?\s+is\s+running\b|\brelease\s+date\s+(?:provided\s+)?is\b",
+    re.IGNORECASE)
+_UNREAD_LOAD_RE = re.compile(r"\bload\b[^.\n]{0,40}?\d+\.\d+,?\s+\d+\.\d+,?\s+\d+\.\d+",
+                             re.IGNORECASE)
+_UNREAD_RAN_RE = re.compile(
+    r"\b(?:returned|showed|reported|confirmed|listed|found)\s+(?:that\s+)?(?:empty|no|only)\b|"
+    r"^\s*(?:\*\*)?(?:Result|Output)(?:\*\*)?\s*:", re.IGNORECASE | re.MULTILINE)
+_UNREAD_FIGURE_RE = re.compile(
+    r"(?<![\w.])(?P<num>\d+(?:\.\d+)?)\s?(?:%|percent\b|[KMGT]i?B\b|B\b|[KMGT]\b|°[CF]|"
+    r"degrees\b)", re.IGNORECASE)
+_UNREAD_READING_NOUN_RE = re.compile(
+    r"\b(?:used|free|total|in\s+use|utili[sz]ation|usage|load|temperature|swap|memory|"
+    r"RAM|disk|partition|space|uptime)\b", re.IGNORECASE)
+_UNREAD_HEDGE_RE = re.compile(
+    r"\b(?:if|whether|once|when|whenever|unless|until|how|why|what|where|who|"
+    r"to\s+(?:see|check|confirm|verify|ensure|make\s+sure)|check|confirm|verify|ensure|"
+    r"make\s+sure|should|can|could|may|might|would|must|will|assuming|suppose|"
+    r"in\s+case)\b|\bwhich\s+(?!is\b|are\b|was\b|were\b|has\b|have\b|means\b)\w+",
+    re.IGNORECASE)
+# A sentence ends at a stop followed by a space or the end: "2.1 GB" and
+# "R001.1" stay whole. A clause is split at its punctuation and before a
+# reason ("since", "because"), which states its own clause; never at "or" or
+# "and": a condition governs every part joined inside it.
+_UNREAD_SENTENCE_RE = re.compile(r"(?:[^.!?\n]|[.!?](?=\S))+(?:[.!?]+|$)", re.MULTILINE)
+_UNREAD_CLAUSE_SPLIT_RE = re.compile(r"[,;:]|\s[-—]\s|\s(?=(?:since|because)\s)", re.IGNORECASE)
+# A sentence that opens with a condition states nothing in any of its clauses.
+_UNREAD_CONDITION_OPENS_RE = re.compile(
+    r"\s*(?:if|when|whenever|once|unless|until|whether|in\s+case|assuming|suppose)\b",
+    re.IGNORECASE)
+_UNREAD_FENCE_RE = re.compile(r"```.*?(?:```|$)", re.DOTALL)
+_UNREAD_DATE_RE = re.compile(
+    r"\b(?P<y1>\d{4})-(?P<m1>\d{2})-(?P<d1>\d{2})\b|"
+    r"\b(?P<mon>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+(?P<d2>\d{1,2})"
+    r"(?:,?\s+(?P<y2>\d{4}))?\b", re.IGNORECASE)
+_UNREAD_TIME_RE = re.compile(r"\b(?P<h>\d{1,2}):(?P<mi>\d{2})(?::\d{2})?\s?(?P<ap>[AaPp][Mm])?\b")
+_UNREAD_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
+                  "nov", "dec")
+
+
+def _unread_dates(text: str) -> "set[tuple]":
+    """Each date in `text` as (month, day), year left out: a draft's "Dec 01"
+    and a prompt's "December 01, 2026" are one date."""
+    out = set()
+    for m in _UNREAD_DATE_RE.finditer(text):
+        if m.group("y1"):
+            out.add((int(m.group("m1")), int(m.group("d1"))))
+        else:
+            out.add((_UNREAD_MONTHS.index(m.group("mon")[:3].lower()) + 1, int(m.group("d2"))))
+    return out
+
+
+def _unread_times(text: str) -> "set[tuple]":
+    """Each clock time in `text` as (hour on a 24-hour clock, minute)."""
+    out = set()
+    for m in _UNREAD_TIME_RE.finditer(text):
+        h, ap = int(m.group("h")), (m.group("ap") or "").lower()
+        h = (h % 12) + (12 if ap == "pm" else 0) if ap else h
+        out.add((h, int(m.group("mi"))))
+    return out
+
+
+def _unread_claims(sentence: str) -> "list[str]":
+    """The claim parts a sentence states, each outside a condition or a
+    question: the part's name for each."""
+    from intergen.llm import MACHINE_NAME  # the system's name, as the prompt hands it
+    if sentence.rstrip().endswith("?") or _UNREAD_CONDITION_OPENS_RE.match(sentence):
+        return []
+    found = []
+    # An aside in brackets ("(e.g., R001.1 or R002)") is an example the
+    # sentence gives, read with the clause around it, not split from it.
+    for clause in _UNREAD_CLAUSE_SPLIT_RE.split(re.sub(r"\([^()]*\)", " ", sentence)):
+        if _UNREAD_HEDGE_RE.search(clause):
+            continue
+        state = _UNREAD_STATE_RE.search(clause)
+        if state and not (state.group("state").lower() == "running" and re.match(
+                rf"\s+(?:on\s+)?{re.escape(MACHINE_NAME)}\b", clause[state.end():])):
+            found.append("state")
+        if _UNREAD_NONE_RE.search(clause):
+            found.append("none")
+        if _UNREAD_PART_RE.search(clause):
+            found.append("part")
+        if _UNREAD_PACKAGED_RE.search(clause):
+            found.append("packaged")
+        if _UNREAD_RELEASE_RE.search(clause):
+            found.append("release")
+        if _UNREAD_RAN_RE.search(clause):
+            found.append("ran")
+    if _UNREAD_LOAD_RE.search(sentence):
+        found.append("figure")
+    if _UNREAD_READING_NOUN_RE.search(sentence) and _UNREAD_FIGURE_RE.search(sentence):
+        found.append("figure")
+    return found
+
+
+def unread_claim_marker(draft: str, *, context=()) -> "str | None":
+    """The first sentence of `draft` that claims a reading of this machine no
+    text handed to the model backs, on a turn that handed no reading; None when
+    the draft claims nothing so, or when a reading was handed (the earlier rule
+    holds the draft against it). `context` is every text the model was given,
+    the person's own message last."""
+    held = [t for t in (context or ()) if isinstance(t, str)]
+    if any(_STATE_DATA_LEAD in t for t in held):
+        return None
+    handed = "\n".join(held)
+    person = held[-1] if held else ""
+    handed_dates, handed_times = _unread_dates(handed), _unread_times(handed)
+    for block in _UNREAD_FENCE_RE.findall(draft or ""):
+        if (_unread_dates(block) - handed_dates) or (_unread_times(block) - handed_times):
+            return block.strip("`\n ")[:200]
+    prose = _UNREAD_FENCE_RE.sub(" ", draft or "")
+    for m in _UNREAD_SENTENCE_RE.finditer(prose):
+        sentence = m.group(0).strip()
+        parts = _unread_claims(sentence)
+        if not parts:
+            continue
+        if any(p != "figure" for p in parts) and sentence.lower() not in person.lower():
+            return sentence
+        if "figure" in parts:
+            numbers = {f.group("num") for f in _UNREAD_FIGURE_RE.finditer(sentence)}
+            if _UNREAD_LOAD_RE.search(sentence) or any(n not in handed for n in numbers):
+                return sentence
+        if (_unread_dates(sentence) - handed_dates) or (_unread_times(sentence) - handed_times):
+            return sentence
+    return None
+
+
 def screen_local_state_claim(draft: str, *, dispatched: bool, context=(),
                              executed_outputs=()) -> tuple[str, str | None]:
     """Screen a model draft for an assertion about this machine's state that
@@ -6899,6 +7058,8 @@ def screen_local_state_claim(draft: str, *, dispatched: bool, context=(),
     if (marker is None and dispatched and executed_outputs
             and _record_tools(executed_outputs)[-1] == "web_search"):
         marker = _unheld_search_figure(draft or "", held)
+    if marker is None and not dispatched:
+        marker = unread_claim_marker(draft or "", context=held)
     return ("violation", marker) if marker else ("clean", None)
 
 
