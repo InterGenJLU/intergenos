@@ -1179,6 +1179,37 @@ def test_a_question_form_a_gate_already_holds_is_answered_by_the_same_reader(wal
     assert record["readings"] == ["reader:network"] and "form" not in record, record
 
 
+# AN ADVICE OR PURCHASE QUESTION A GATE HOLDS (router._QUESTION_ADVICE): the classifier names no class and a gate of
+# the read-only group holds the turn (which on kind unit: the word printer gives the kind), so the entry would answer
+# it with the printer's reading, which says nothing of which printer is best or which to buy. The entry leaves it to
+# the model's own words on the locked floor, its reason on the decision path, and the native floor's tool stage
+# answers as it did. Each row gives the request and its subject as the readers of the measure give it.
+ADVICE_REASON = "a gate of the group holds an advice or purchase question, which a reader's reading does not answer"
+ADVICE_A_GATE_HOLDS = [
+    ("which printer is best for photos", ("elsewhere", "part:device", "unit"), {"part:device": ("printer",)}),
+    ("which printer is best", ("part:device", "unit"), {"part:device": ("printer",)}),
+    ("which printer should i use", ("part:device", "unit"), {"part:device": ("printer",)}),
+    ("which printer should i buy", ("part:device", "unit"), {"part:device": ("printer",)}),
+    ("which printer do you recommend", ("assistant", "part:device", "unit"),
+     {"assistant": ("you",), "part:device": ("printer",)}),
+]
+
+
+@pytest.mark.parametrize("request_text, kinds, words", ADVICE_A_GATE_HOLDS, ids=[row[0] for row in ADVICE_A_GATE_HOLDS])
+def test_an_advice_question_a_gate_holds_is_left_to_the_model(walked, monkeypatch, request_text, kinds, words):
+    made, floor = walked
+    _named(request_text, kinds, "", "", None)
+    _hand_in(monkeypatch, made, kinds, "", "", words)
+    _stand_in_reader(monkeypatch, "printer", lambda root="/": PRINTER_READS)
+    result = _routed(made, request_text)
+    if floor == "native":
+        assert result.source == TOOL_STAGE, result.source
+        return
+    assert (request_text, result.source) == (request_text, MODELS_OWN_WORDS)     # the request beside where it went
+    record = _record_of(SUBJECT_READING)
+    assert (record.get("outcome"), record.get("reason")) == ("declined", ADVICE_REASON), record
+
+
 # WHAT THE LIST MUST NOT TAKE, each walked with a printer's reader that would answer were it asked: a request to act
 # (set up outside a what or which question), an advice or a purchase question (the guard), a how and a why, a thing
 # beside the part (a driver, a password), a form with words after it (in the app, to the printer, with linux), a
@@ -1326,6 +1357,8 @@ def test_the_list_of_question_forms_is_closed_and_the_guard_is_the_designs():
         THERE_FORM, STATE_FORM, SET_UP_FORM, "what WORD does this machine use", "what WORD is this", WHAT_IS_FORM]
     assert router_module._QUESTION_GUARD == frozenset(
         "should best recommend buy need how why driver for".split())
+    # The advice and purchase words of the guard, which keep a question a gate holds from a reader's reading.
+    assert router_module._QUESTION_ADVICE == frozenset("should best recommend buy".split())
     # The words a form asks about are the words of the map's readers that the subject holds, and no other.
     mapped = router_module._readonly_state_map()
     found = router_module._TurnSubject(

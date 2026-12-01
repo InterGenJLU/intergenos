@@ -3247,6 +3247,7 @@ READINGS_THROUGH_ANOTHER_OBJECT = frozenset({
     ("self", "_read_service_unit"),         # the service tool's reader, bound to the class: it asks the machine's
                                             # service manager with two read-only commands and stores nothing
     ("turn.user_input", "lower"),                                           # a string
+    ("turn.original_input", "lower"),           # a string: the subject's entry reads the advice words in it
     ("self._COMPOUND_ACTION_RE", "search"), ("self._COMPOUND_MEMORY_RE", "search"),     # met inside a question
     ("self._COMPOUND_TEMPORAL_RE", "search"),                               # asked as a reading: three patterns,
     ("self._semantic", "_expand_fragment"), ("self._semantic", "base_form"),            # two more of the matcher's
