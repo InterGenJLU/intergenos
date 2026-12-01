@@ -116,3 +116,24 @@ def test_fixture_links_outside_the_root_are_reported(tmp_path):
     result = reader()(root)
     assert result["status"] == "unavailable" and not present(result)
     assert "outside the supplied root" in result["errors"][0]["error"]
+
+
+def test_numbered_routing_table_headers_are_read_and_reset_the_previous_leaf(tmp_path):
+    source = put(tmp_path, "proc/net/fib_trie", "Main:\n |-- 127.0.0.1\n /32 host LOCAL\n"
+                 "Id 52:\n |-- 127.0.0.2\n /32 host LOCAL\n"
+                 "Id -1:\n |-- 127.0.0.3\n /32 host LOCAL\n")
+    result = reader()(tmp_path)
+    assert result["status"] == "ok" and not result["errors"]
+    assert [row["address"] for row in present(result)] == ["127.0.0.1", "127.0.0.2", "127.0.0.3"]
+    source.write_text("Main:\n |-- 127.0.0.1\nId 52:\n /32 host LOCAL\n")
+    assert reader()(tmp_path)["status"] == "unavailable"
+
+
+def test_alias_with_optional_type_of_service_keeps_local_addresses(tmp_path):
+    source = put(tmp_path, "proc/net/fib_trie", "Local:\n |-- 127.0.0.1\n /32 host LOCAL tos=16\n"
+                 " |-- 127.0.0.0\n /8 link UNICAST tos=32\n")
+    result = reader()(tmp_path)
+    assert result["status"] == "ok" and not result["errors"]
+    assert [row["address"] for row in present(result)] == ["127.0.0.1"]
+    source.write_text("Local:\n |-- 127.0.0.1\n /32 host LOCAL other=16\n")
+    assert reader()(tmp_path)["status"] == "unavailable"

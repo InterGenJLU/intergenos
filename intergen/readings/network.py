@@ -14,16 +14,22 @@ def _ipv4_addresses(text):
             continue
         if words in (["Main:"], ["Local:"]):
             leaf = None
+        elif len(words) == 2 and words[0] == "Id" and words[1].endswith(":"):
+            int(words[1][:-1])
+            leaf = None
         elif words[0] == "+--" and len(words) >= 2:
             IPv4Network(words[1], strict=False)
             leaf = None
         elif words[0] == "|--" and len(words) == 2:
             leaf = IPv4Address(words[1])
-        elif words[0].startswith("/") and len(words) == 3 and leaf is not None:
+        elif words[0].startswith("/") and len(words) in (3, 4) and leaf is not None:
             prefix = int(words[0][1:])
             if not 0 <= prefix <= 32:
                 raise ValueError("invalid IPv4 prefix")
-            if words == ["/32", "host", "LOCAL"]:
+            if len(words) == 4:
+                if not words[3].startswith("tos=") or not 0 <= int(words[3][4:]) <= 255:
+                    raise ValueError("invalid IPv4 alias type of service")
+            if words[:3] == ["/32", "host", "LOCAL"]:
                 found.add(leaf)
         else:
             raise ValueError("unrecognized IPv4 address record")
