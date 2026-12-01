@@ -221,6 +221,8 @@ def read_privileged_result_line(stdout: str,
 #: begun: its request was withdrawn unread, or the runner refused it before it
 #: spent the approval (privileged_dispatch, STOPPED_BEFORE_IT_BEGAN).
 PRIVILEGED_NOTHING_RAN = "The action had not begun, so nothing was run."
+#: The words when a stopped tool's result line carries no words of its own.
+PRIVILEGED_STOPPED = "The action was stopped while it ran."
 
 
 def privileged_stop_verdict(answer, request_id: str, *, withdrawn: bool):
@@ -236,6 +238,10 @@ def privileged_stop_verdict(answer, request_id: str, *, withdrawn: bool):
     if answer is None:
         return None
     fields, _ = read_privileged_result_line(answer.stdout or "", request_id)
+    # The running tool stopped at a point of its own: its words say what it
+    # did and what it did not do (manage_packages, from pkm's own account).
+    if fields is not None and fields["outcome"] == "stopped":
+        return ("stopped", fields["refusal"] or PRIVILEGED_STOPPED)
     if fields is not None and not fields["executed"]:
         return ("stopped", PRIVILEGED_NOTHING_RAN)
     return ("finished", "")

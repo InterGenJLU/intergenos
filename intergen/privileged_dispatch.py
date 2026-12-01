@@ -75,6 +75,7 @@ import sys
 import time
 
 from intergen import dispatch_token
+from intergen import http_deadline
 from intergen import privileged_request
 from intergen.tool_registry import (ToolRegistry, _PRIVILEGED_TOOLS,
                                     _classify_risk_tier,
@@ -113,6 +114,9 @@ STATE_TERMINAL_OK = "terminal-ok"
 STATE_TERMINAL_FAILED = "terminal-failed"
 STATE_TERMINAL_REFUSED = "terminal-refused"   # refused; nothing was spent
 STATE_TERMINAL_RAISED = "terminal-raised"
+#: The person's Stop reached the running tool, which stopped at a point of its
+#: own; the detail is its account of what it did and did not do.
+STATE_TERMINAL_STOPPED = "terminal-stopped"
 
 #: The outcome a refusal made here carries back, in the registry's words: the
 #: boundary refused before the tool was started, something the dispatch needs
@@ -126,6 +130,10 @@ _UNAVAILABLE = "unavailable"
 #: spent: carried back in the result line, and read there by the waiting side.
 STOPPED_BEFORE_IT_BEGAN = ("stopped at the person's request before it began; "
                            "nothing was run")
+#: The refusal's words when the Stop came while the tool ran and one of its
+#: outward requests was refused for it.
+STOPPED_WHILE_IT_RAN = ("The action was stopped while it ran, and nothing more "
+                        "was sent from it.")
 _INVALID_ARGUMENTS = "invalid_arguments"
 _BLOCKED = "blocked"
 
@@ -648,8 +656,26 @@ def main(argv: list[str] | None = None) -> int:
     # unknown. Nothing here retries on that; a retry is the person's decision
     # and this record is what they decide with.
     _record_state(payload.nonce, payload.exp, STATE_EXECUTING)
+    # THE STOP, FORWARDED TO THE RUNNING TOOL (2026-12-01). The tool runs as a
+    # started action whose stopped() is the person's Stop beside the request
+    # (privileged_request.stop_requested), so a tool that runs a process of its
+    # own looks at it between that process's steps and stops it at a point of
+    # its own (manage_packages hands it to pkm, which never stops inside a
+    # package's write); a tool's outward request made through http_deadline is
+    # refused once it is set.
+    started = http_deadline.StartedAction(
+        stopped=lambda: privileged_request.stop_requested(request_id, uid))
     try:
-        result = tool.execute(arguments)
+        result = http_deadline.run_as_action(started, lambda: tool.execute(arguments))
+    except http_deadline.ActionStopped:
+        _record_state(payload.nonce, payload.exp, STATE_TERMINAL_STOPPED,
+                      detail="an outward request refused after the stop")
+        _fail(
+            f"privileged_dispatch: the person stopped {tool_name!r} while it "
+            f"ran; nothing more was sent from it.",
+            request_id=request_id, executed=True, outcome="stopped",
+            refusal=STOPPED_WHILE_IT_RAN,
+        )
     except Exception as exc:  # noqa: BLE001 — wrap into ToolResult
         _record_state(payload.nonce, payload.exp, STATE_TERMINAL_RAISED,
                       detail=type(exc).__name__)
@@ -659,10 +685,14 @@ def main(argv: list[str] | None = None) -> int:
             request_id=request_id, executed=True, outcome="", refusal="",
         )
 
-    _record_state(
-        payload.nonce, payload.exp,
-        STATE_TERMINAL_OK if result.success else STATE_TERMINAL_FAILED,
-    )
+    if result.outcome == "stopped":
+        _record_state(payload.nonce, payload.exp, STATE_TERMINAL_STOPPED,
+                      detail=result.refusal)
+    else:
+        _record_state(
+            payload.nonce, payload.exp,
+            STATE_TERMINAL_OK if result.success else STATE_TERMINAL_FAILED,
+        )
     if result.success:
         _emit(result.content)
         return 0

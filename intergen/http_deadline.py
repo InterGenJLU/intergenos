@@ -179,6 +179,13 @@ def run_as_action(action: StartedAction, operation: Callable[[], object]) -> obj
     return contextvars.Context().run(bound)
 
 
+def current_action() -> StartedAction | None:
+    """The started action this context runs for, or None outside one: an
+    action that runs a process of its own looks at its stopped() between
+    that process's steps."""
+    return _ACTION.get()
+
+
 def check_action() -> None:
     """Refuse an outward request of a started action whose turn has stopped."""
     action = _ACTION.get()

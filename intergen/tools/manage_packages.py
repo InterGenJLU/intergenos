@@ -18,14 +18,18 @@ outside the enum is refused before any review card (validate_arguments).
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
+import time
 from typing import Any
 
+from intergen import http_deadline
 from intergen.interfaces.tool import BaseTool
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 
@@ -68,6 +72,107 @@ def _command_timeout(cmd: list[str]) -> int:
 #: so each command's output is kept as that command's and no other's.
 SEQUENCE_COMMAND_LINE = "$ "
 SEQUENCE_NOT_RUN = "Not run, because the command above failed: "
+
+#: How often a running mutation looks at whether the person stopped it.
+STOP_POLL_SECONDS = 0.2
+
+#: pkm's last line when a TERM stopped it (pkm/stop.py STOPPED_PREFIX), the
+#: verbs its account uses, and what a package or repository name may be.
+PKM_STOPPED_PREFIX = "pkm stopped: "
+_PKM_VERBS = frozenset({"installed", "removed", "upgraded", "refreshed"})
+_PKM_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+._@-]{0,127}$")
+_ACTION_VERB = {"install": "installed", "remove": "removed", "update": "upgraded"}
+
+
+def _run_stoppable(cmd: list[str], timeout: int, action) -> tuple[subprocess.CompletedProcess, bool]:
+    """Run one pkm command of a mutation, looking at the person's Stop
+    (action.stopped()) every STOP_POLL_SECONDS. Once it is set pkm is sent ONE
+    TERM, which it holds as pkm/stop.py says: it stops at its next point
+    between packages, never inside a package's write, and says what it did.
+    It is then waited for. Returns the completed process and whether the TERM
+    was sent. At the command's own limit pkm is killed, as subprocess.run's
+    timeout does."""
+    child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + timeout
+    termed = False
+    while True:
+        try:
+            out, err = child.communicate(timeout=STOP_POLL_SECONDS)
+            break
+        except subprocess.TimeoutExpired:
+            pass
+        if not termed and action.stopped():
+            child.send_signal(signal.SIGTERM)
+            termed = True
+        if time.monotonic() >= deadline:
+            child.kill()
+            child.communicate()
+            raise subprocess.TimeoutExpired(cmd, timeout)
+    return subprocess.CompletedProcess(cmd, child.returncode, out, err), termed
+
+
+def _pkm_stop_account(stdout: str) -> dict | None:
+    """pkm's own account of a stopped command, its last line, checked: the
+    verbs pkm's, every name a package or repository name. None when there is
+    none or it is not that shape."""
+    last = (stdout or "").rstrip("\n").rpartition("\n")[2]
+    if not last.startswith(PKM_STOPPED_PREFIX):
+        return None
+    try:
+        account = json.loads(last[len(PKM_STOPPED_PREFIX):])
+    except ValueError:
+        return None
+    if not isinstance(account, dict):
+        return None
+
+    def names(value):
+        return isinstance(value, list) and all(
+            isinstance(name, str) and _PKM_NAME_RE.match(name) for name in value)
+
+    verb, also, finished = account.get("verb"), account.get("also"), account.get("finished")
+    if (verb not in _PKM_VERBS or not names(account.get("done"))
+            or not names(account.get("not_done")) or not isinstance(also, dict)
+            or not all(other in _PKM_VERBS and names(listed) for other, listed in also.items())
+            or not (finished is None or names([finished]))):
+        return None
+    return {"verb": verb, "done": account["done"], "also": also,
+            "not_done": account["not_done"], "finished": finished}
+
+
+def _account_words(account: dict) -> str:
+    """The facts of pkm's account, in its own order. No time is said."""
+    verb = account["verb"]
+    words = []
+    if account["finished"]:
+        words.append(f"{account['finished']} was being written when the stop came, "
+                     f"and was finished.")
+    words.append(f"{verb.capitalize()}: {', '.join(account['done'])}." if account["done"]
+                 else f"Nothing was {verb}.")
+    for other, listed in account["also"].items():
+        words.append(f"{other.capitalize()}: {', '.join(listed)}.")
+    if account["not_done"]:
+        words.append(f"Not {verb}: {', '.join(account['not_done'])}.")
+    return " ".join(words)
+
+
+def _stopped_words(commands: list[list[str]], index: int, verb: str, *,
+                   began: bool, account: dict | None = None, returncode: int = 0) -> str:
+    """What the person's Stop left done and not done, from the command it came
+    in (`index`; `began` False when that command was not started)."""
+    refreshed_first = len(commands) > 1 and commands[0][1:2] == ["sync"]
+    if not began:
+        if index == 0:
+            return f"pkm was not started, so nothing was {verb}."
+        return "The package index was refreshed. The upgrade was not begun, so nothing was upgraded."
+    told = (_account_words(account) if account is not None else
+            f"pkm ended after the stop without its account of what it had done "
+            f"(exit status {returncode}), so what it changed is not known here.")
+    if refreshed_first and index == 0:
+        return (f"The package index refresh was stopped. {told} "
+                f"The upgrade was not begun, so nothing was upgraded.")
+    if refreshed_first:
+        return f"The package index was refreshed. {told}"
+    return told
 
 log = logging.getLogger(__name__)
 
@@ -319,18 +424,31 @@ class ManagePackagesTool(BaseTool):
                          "name missing)"),
             )
 
+        # A mutation runs as root under the privileged runner, as a started
+        # action whose stopped() is the person's Stop (privileged_dispatch):
+        # once it is set nothing new begins, and the pkm running is handed it.
+        started = (http_deadline.current_action()
+                   if action in MUTATING_SUBCOMMANDS else None)
+        verb = _ACTION_VERB.get(action, "changed")
         output_parts: list[str] = []
         returncode = 0
         for index, cmd in enumerate(commands):
+            if started is not None and started.stopped():
+                return self._stopped(output_parts, _stopped_words(
+                    commands, index, verb, began=False), executed=index > 0)
             timeout = _command_timeout(cmd)
             # A command of a sequence is named above its own output, so the
             # refresh's lines are never read as the upgrade's.
             if len(commands) > 1:
                 output_parts.append(SEQUENCE_COMMAND_LINE + shlex.join(cmd))
+            termed = False
             try:
-                result = subprocess.run(
-                    cmd, capture_output=True, text=True, timeout=timeout,
-                )
+                if started is not None:
+                    result, termed = _run_stoppable(cmd, timeout, started)
+                else:
+                    result = subprocess.run(
+                        cmd, capture_output=True, text=True, timeout=timeout,
+                    )
             except subprocess.TimeoutExpired:
                 output_parts.append(
                     f"pkm {cmd[1]} timed out after {timeout} seconds")
@@ -350,6 +468,14 @@ class ManagePackagesTool(BaseTool):
                 output_parts.append(f"[stderr] {result.stderr}")
             if result.returncode != 0:
                 output_parts.append(f"[exit code: {result.returncode}]")
+            if termed:
+                # pkm stopped at a point of its own and said what it did; one
+                # that ran to its end before any point reads as finished.
+                account = _pkm_stop_account(result.stdout)
+                if account is not None or result.returncode != 0:
+                    return self._stopped(output_parts, _stopped_words(
+                        commands, index, verb, began=True, account=account,
+                        returncode=result.returncode), executed=True)
             returncode = result.returncode
             if returncode != 0 and index + 1 < len(commands):
                 # The upgrade does not run on an index the refresh failed to
@@ -372,6 +498,14 @@ class ManagePackagesTool(BaseTool):
             content=content,
             success=returncode == 0,
             model_summary=model_summary,
+        )
+
+    def _stopped(self, output_parts: list[str], words: str, *, executed: bool) -> ToolResult:
+        """The person's Stop ended the mutation: the words are its refusal."""
+        return ToolResult(
+            call_id="", name=self.name,
+            content="\n".join(output_parts + [words]),
+            success=False, executed=executed, outcome="stopped", refusal=words,
         )
 
     @staticmethod
