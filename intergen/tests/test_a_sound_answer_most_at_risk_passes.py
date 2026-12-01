@@ -105,5 +105,25 @@ class TheKindsMostAtRisk(unittest.TestCase):
                 self.assertEqual(_verdict(question, draft)[0], "violation")
 
 
+class AFigureIsBackedByTheSameFigure(unittest.TestCase):
+    """A figure is backed where a text the model was handed holds the same
+    figure with its unit, never by its digits inside another number: the
+    prompt's year (2026) and time (8:14) back no "20 GB" and no "8 GB"."""
+
+    def test_digits_inside_the_prompts_date_and_time_back_no_figure(self):
+        for draft in ("The root partition has 20 GB free.",
+                      "Your machine has 8 GB of RAM in use.",
+                      "Memory usage is at 14 percent."):
+            with self.subTest(draft=draft):
+                self.assertEqual(_verdict("how is my machine doing", draft)[0], "violation")
+
+    def test_a_passage_that_holds_the_figure_backs_it(self):
+        passage = f"{safety._STATE_PASSAGE_LEADS[0]}:\nA full install uses 12 GB of disk space."
+        draft = "A full install uses 12GB of disk space, as the install guide says."
+        self.assertEqual(safety.screen_local_state_claim(
+            draft, dispatched=False, context=[SYSTEM, passage, "how big is a full install"]),
+            ("clean", None))
+
+
 if __name__ == "__main__":
     unittest.main()
