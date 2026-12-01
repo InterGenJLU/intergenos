@@ -23,6 +23,7 @@ from . import __version__
 from . import preflight as preflight_module
 from . import progress
 from . import rootpaths
+from . import stop
 from . import txn
 from .archive_names import candidate_filenames
 from .configprotect import summary_lines as configprotect_summary_lines
@@ -1822,6 +1823,9 @@ def _main():
             db = _open_database()
             try:
                 rc = handler(db, args)
+            except stop.Stopped as stopped:
+                # A TERM stopped a transaction between packages (pkm/stop.py).
+                rc = stop.report(stopped)
             finally:
                 try:
                     _fold_the_log(db)
@@ -2655,13 +2659,19 @@ def cmd_install(db, args):
         # loose, where it is named and the header's build is installed. The
         # refusal offers the loose-trust command only to a person who named
         # the archive here with --archive, never for a cached archive.
-        ok, msg = installer.install(
-            pkg_name, archive_path=(str(held.path) if held else archive),
-            expected_sha256=(archive_sha if archive else None),
-            reporter=reporter,
-            name_header_mismatch=_name_header_mode(args),
-            named_on_command_line=bool(getattr(args, "archive", None)),
-        )
+        # A cached or named archive is one package's write: a TERM during it is
+        # held until it is whole (pkm/stop.py).
+        for _ in stop.packages([pkg_name], verb="installed"):
+            with stop.writing(pkg_name):
+                ok, msg = installer.install(
+                    pkg_name, archive_path=(str(held.path) if held else archive),
+                    expected_sha256=(archive_sha if archive else None),
+                    reporter=reporter,
+                    name_header_mismatch=_name_header_mode(args),
+                    named_on_command_line=bool(getattr(args, "archive", None)),
+                )
+                if ok:
+                    stop.done(pkg_name)
         if ok:
             # reporter already emitted the deploy file-list + completion line.
             installed_this_txn.append(pkg_name)
@@ -2757,7 +2767,7 @@ def cmd_install(db, args):
                     )
                     sys.exit(1)
 
-            for dep_name in deps:
+            for dep_name in stop.packages(deps, verb="installed"):
                 dl_ok, dl_result = repo.download_package(
                     dep_name, reporter=reporter
                 )
@@ -2775,12 +2785,15 @@ def cmd_install(db, args):
                 # distinguish "remove the package I asked for" from
                 # "remove an orphan I never explicitly wanted".
                 dep_reason = "manual" if dep_name == pkg_name else "dependency"
-                inst_ok, inst_msg = installer.install(
-                    dep_name, archive_path=dl_result,
-                    expected_sha256=dep_sha,
-                    install_reason=dep_reason,
-                    reporter=reporter,
-                )
+                with stop.writing(dep_name):
+                    inst_ok, inst_msg = installer.install(
+                        dep_name, archive_path=dl_result,
+                        expected_sha256=dep_sha,
+                        install_reason=dep_reason,
+                        reporter=reporter,
+                    )
+                    if inst_ok:
+                        stop.done(dep_name)
                 if not inst_ok:
                     reporter.error(f"installing {dep_name}: {inst_msg}")
                     # The person asked for pkg_name; running that again
@@ -3303,14 +3316,19 @@ def cmd_remove(db, args):
         op.tick(note=f"{index:,} of {total:,}")
 
     plans = []
-    for name in ordered:
+    # Each removal is one package's write: a TERM during it is held until the
+    # package is gone, and stops the set before the next (pkm/stop.py).
+    for name in (ordered if dry_run else stop.packages(ordered, verb="removed")):
         try:
-            ok, msg = remover.remove(
-                name, force=args.force,
-                reporter=None if dry_run else reporter,
-                on_file=_on_file, dry_run=dry_run,
-                also_removing=ordered,
-            )
+            with stop.writing(name):
+                ok, msg = remover.remove(
+                    name, force=args.force,
+                    reporter=None if dry_run else reporter,
+                    on_file=_on_file, dry_run=dry_run,
+                    also_removing=ordered,
+                )
+                if ok and not dry_run:
+                    stop.done(name)
         except Exception:
             op.failed()
             raise
@@ -3484,6 +3502,9 @@ def _reexec_upgrade_all_under_new_pkm(args, installed_pkg, remote_pkg, db,
     )
     env = dict(os.environ)
     env[_SELF_UPGRADE_CONTINUATION_ENV] = move
+    # A TERM held during pkm's own upgrade is carried into the new pkm, which
+    # stops at its first point between packages (pkm/stop.py).
+    stop.hand_on(env)
     try:
         sys.stdout.flush()
         sys.stderr.flush()
@@ -3837,7 +3858,8 @@ def cmd_upgrade(db, args):
     # the end. Per-package reporting during a 44-package upgrade scrolls away
     # before the run is over.
     sidecars_this_txn = []
-    for installed_pkg, remote_pkg in upgradable:
+    for installed_pkg, remote_pkg in stop.packages(
+            upgradable, verb="upgraded", name=lambda pair: pair[0]["name"]):
         # O-005: install any new dependencies the upgrade introduces
         # BEFORE touching the upgrade target. resolve_dependencies
         # short-circuits on already-installed, so call it once per
@@ -3883,11 +3905,14 @@ def cmd_upgrade(db, args):
                 break
             new_dep_pkg = repo.get_package(new_dep)
             new_dep_sha = new_dep_pkg.get("sha256") if new_dep_pkg else None
-            dep_ok, dep_msg = installer.install(
-                new_dep, archive_path=dl_result,
-                expected_sha256=new_dep_sha,
-                install_reason="dependency",
-            )
+            with stop.writing(new_dep):
+                dep_ok, dep_msg = installer.install(
+                    new_dep, archive_path=dl_result,
+                    expected_sha256=new_dep_sha,
+                    install_reason="dependency",
+                )
+                if dep_ok:
+                    stop.done(new_dep, verb="installed")
             if not dep_ok:
                 emit_error(f"installing new dep {new_dep}: {dep_msg}")
                 next_step = _failed_install_next_step(
@@ -4011,6 +4036,10 @@ def cmd_upgrade(db, args):
             _row.get("install_method") == "helper"
             and helper_payload_present(installed_pkg["name"])
         )
+        # The package's write begins with the old version's removal and runs
+        # to the new version's install and its rollback: a TERM from here is
+        # held until the next package (pkm/stop.py).
+        stop.begin_write(installed_pkg["name"])
         remove_ok, remove_msg = remover.remove(
             installed_pkg["name"], force=True, run_pre_remove_hook=False,
             keep_helper_payload=payload_kept)
@@ -4169,6 +4198,7 @@ def cmd_upgrade(db, args):
             emit_info(f"Upgraded {remote_pkg['name']} to "
                       f"{txn.format_vr(_installed_row)}")
             upgraded_this_txn.append(remote_pkg["name"])
+            stop.done(remote_pkg["name"])
             if self_first and remote_pkg["name"] == "pkm":
                 _reexec_upgrade_all_under_new_pkm(
                     args, installed_pkg, remote_pkg, db,
