@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Read configured printer queues through one fixed local lpstat invocation."""
+"""Read printer queues from local CUPS with D-Bus discovery disabled."""
 
 import os
 from pathlib import Path
@@ -47,7 +47,7 @@ def parse(stdout: str, stderr: str = "", returncode: int = 0) -> dict:
 
 
 def read(root: str | Path = "/") -> dict:
-    """Run lpstat -p -d once against the local socket, with no input or terminal."""
+    """Query the local CUPS socket without usable bus or display addresses."""
     root = Path(root).resolve()
     executable = root / "usr/bin/lpstat"
     server = root / "run/cups/cups.sock"
@@ -65,11 +65,10 @@ def read(root: str | Path = "/") -> dict:
     except (OSError, ValueError) as error:
         return unavailable(error)
     environment = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "CUPS_SERVER": str(server),
-                   "HOME": os.environ.get("HOME", str(root / "no-printer-home"))}
-    for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME",
-                 "XDG_RUNTIME_DIR", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
-                 "DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS", "GDK_BACKEND",
-                 "BROADWAY_DISPLAY", "LPDEST", "PRINTER"):
+                   "HOME": os.environ.get("HOME", str(root / "no-printer-home")),
+                   "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/dev/null/intergen-printer-system-bus",
+                   "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null/intergen-printer-session-bus"}
+    for name in ("LPDEST", "PRINTER"):
         if name in os.environ:
             environment[name] = os.environ[name]
     try:

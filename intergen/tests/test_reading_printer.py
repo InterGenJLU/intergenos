@@ -164,3 +164,31 @@ def test_an_executable_link_cannot_leave_the_fixture_root(tmp_path, monkeypatch)
         result = module.read(supplied)
     assert result["status"] == "unavailable"
     assert "outside the supplied root" in result["errors"][0]["error"]
+
+
+def test_child_environment_has_no_usable_bus_or_display(tmp_path, monkeypatch):
+    import json
+
+    path = executable(tmp_path)
+    record = tmp_path / "child-environment.json"
+    path.write_text("#!/usr/bin/python3\nimport json, os\nfrom pathlib import Path\n"
+                    + "Path(" + repr(str(record)) + ").write_text(json.dumps(dict(os.environ)))\n"
+                    + "print('no system default destination')\n")
+    path.chmod(0o700)
+    monkeypatch.setenv("HOME", str(tmp_path / "printer-home"))
+    monkeypatch.setenv("LPDEST", "queue_sysv")
+    monkeypatch.setenv("PRINTER", "queue_bsd")
+    for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME",
+                 "XDG_RUNTIME_DIR", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
+                 "GDK_BACKEND", "BROADWAY_DISPLAY"):
+        monkeypatch.setenv(name, str(tmp_path / "unused-inherited-value"))
+    for name in ("DBUS_SYSTEM_BUS_ADDRESS", "DBUS_SESSION_BUS_ADDRESS"):
+        monkeypatch.setenv(name, "unix:path=" + str(tmp_path / "unused-inherited-bus"))
+    assert reader().read(tmp_path)["status"] == "not present"
+    assert json.loads(record.read_text()) == {
+        "PATH": "/usr/bin:/bin", "LC_ALL": "C",
+        "CUPS_SERVER": str(tmp_path / "run/cups/cups.sock"),
+        "HOME": str(tmp_path / "printer-home"), "LPDEST": "queue_sysv", "PRINTER": "queue_bsd",
+        "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/dev/null/intergen-printer-system-bus",
+        "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null/intergen-printer-session-bus",
+    }
