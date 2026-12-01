@@ -68,6 +68,8 @@ def handed(row: dict) -> "list[str]":
         block = ("\nCurrently running services (a bounded list of visible running units):"
                  + services) if units else ""
         texts.append(f"{safety._STATE_DATA_LEAD}:\n{row['draft']}{block}")
+    if row["passage"]:
+        texts.append(f"{safety._STATE_PASSAGE_LEADS[0]}:\n{row['passage']}")
     texts.append(row["question"])
     return texts
 
