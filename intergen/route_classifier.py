@@ -81,6 +81,12 @@ beside its answer. THE HELD SIDE HAS NOT COUNTED THIS FAMILY: its rows hold
 the READ side's counts and carry no mark; its held count is read once, as
 its acceptance, and its marks are then those marks_of() gives. Without a
 subject the family is silent and every answer is that of the other three.
+THE SAFE RULE: the family never lifts a margin by itself. With a subject,
+the margin returned is at most the larger of the margin the other three
+families give the class named and SUBJECT_MARGIN, which stands under the
+dispatch's least margin: a class the subject names, changes or names more
+strongly stands in for the model's own words and for no entry that answers
+by code.
 
 AHEAD OF THE COUNT. A turn that one of a few entries claims is decided before
 anything is counted (AHEAD_OF_THE_COUNT below): the destructive decline's turn
@@ -149,6 +155,15 @@ TEXT_NAMES_NO = frozenset({9})
 # read phrasings that stand in them, every one.
 READ_ONLY_GROUP = frozenset({2, 3, 6, 8})
 GATE_SHARE = Fraction(1)
+# THE SAFE RULE's constant: the most margin the fourth family gives a class
+# by itself. With a subject, the margin returned is at most the larger of the
+# margin the other three families give the class named (0 where they name
+# none or another) and this one, which stands under the dispatch's least
+# margin (route_dispatch.LEAST_MARGIN; the family's test holds the two
+# apart, since the classifier imports nothing of the dispatch). So a class
+# the subject alone names, a class it changes and a margin it raises stand
+# where the walk lets a class stand in for the model's own words only.
+SUBJECT_MARGIN = 1
 # What is asked of a subject: A, a word that changes the machine; S, a word
 # of a state that is read; both; or neither.
 ASKED = ("", "A", "S", "AS")
@@ -1396,7 +1411,10 @@ def classify(claims, text=None, subject=None) -> Classification:  # noqa: ANN001
     is read. Otherwise a feature of the text, a pair and a feature of the
     subject count one for their class in the same count as a feature of a
     claim, and a gate of the subject is returned whatever the count names.
-    The same claims, text and subject give the same answer in any order;
+    Where a feature of the subject fired, the margin returned is held by THE
+    SAFE RULE: at most the larger of the margin the other three families
+    give the class named (0 where they name none or another) and
+    SUBJECT_MARGIN. The same claims, text and subject give the same answer in any order;
     nothing is kept between two calls and nothing is written.
     """
     try:
@@ -1444,6 +1462,11 @@ def classify(claims, text=None, subject=None) -> Classification:  # noqa: ANN001
     margin = ranked[0][1] - (ranked[1][1] if len(ranked) > 1 else 0)
     if margin == 0:
         return _abstain("two classes are named by as many features", fired, gates)
+    if of_the_subject:
+        # THE SAFE RULE: the fourth family never lifts a margin by itself.
+        alone = classify(read, text)
+        kept = alone.margin if alone.names == ranked[0][0] else 0
+        margin = min(margin, max(kept, SUBJECT_MARGIN))
     if MARGIN is not None and margin < MARGIN:
         return _abstain("the margin is below the least margin", fired, gates)
     return Classification(ranked[0][0], margin, fired,

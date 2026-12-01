@@ -271,6 +271,55 @@ def test_a_read_row_only_the_form_names_is_named_with_it_and_not_without(text, k
     assert {f.frame for f in said.fired if isinstance(f, rc.SubjectFeature)} == {f"what-{what}"}
 
 
+def test_the_safe_rules_constant_stands_under_the_dispatchs_least_margin():
+    from intergen import route_dispatch
+    assert 1 <= rc.SUBJECT_MARGIN < route_dispatch.LEAST_MARGIN
+
+
+# READ rows the explain stage answers by code on the locked floor, which the
+# subject alone names their own class: without THE SAFE RULE each was named
+# at the dispatch's least margin or above, where the walk passes over what
+# a row does not allow (the measure's safe line).
+HELD_UNDER_THE_LEAST_MARGIN = [
+    ("can you tell me which services are running now?",
+     ("assistant", "cache:service_list", "part:run"), "S", "", 2),
+    ("hey, is full disk encryption on",
+     ("cache:disk_usage", "disk", "part:security", "part:storage"), "S", "", 8),
+    ("please what is using the memory right now",
+     ("cache:memory_usage", "part:resource", "reading"), "", "doing", 2),
+]
+
+
+@pytest.mark.parametrize("text, kinds, asked, what, names", HELD_UNDER_THE_LEAST_MARGIN)
+def test_a_class_the_subject_alone_names_stands_under_the_least_margin(text, kinds, asked,
+                                                                      what, names):
+    assert rc.classify([], text).names is rc.ABSTAIN
+    said = rc.classify([], text, rc.Subject(frozenset(kinds), asked, what))
+    assert (said.names, said.margin) == (names, rc.SUBJECT_MARGIN)
+
+
+# READ rows another family names, whose margin the subject's own features
+# for the same class would raise: the margin stays the other families'.
+LIFTED_BY_THE_SUBJECT = [
+    ("CAN YOU TELL ME IS ANYTHING RUNNING IN THE BACKGROUND AT THE MOMENT?",
+     ("assistant", "part:run"), "S", "", (2, 1)),
+    ("Can you please go ahead and install cmake for me",
+     ("assistant", "package", "program"), "A", "", (1, 1)),
+    ("CAN YOU TELL ME WHAT IS THE CPU DOING AT THE MOMENT",
+     ("assistant", "cache:cpu_info", "part:resource", "reading"), "", "doing", (2, 2)),
+]
+
+
+@pytest.mark.parametrize("text, kinds, asked, what, without", LIFTED_BY_THE_SUBJECT)
+def test_the_subject_never_lifts_the_margin_the_other_families_give(text, kinds, asked, what,
+                                                                    without):
+    alone = rc.classify([], text)
+    assert (alone.names, alone.margin) == without
+    said = rc.classify([], text, rc.Subject(frozenset(kinds), asked, what))
+    assert any(isinstance(f, rc.SubjectFeature) and f.names == without[0] for f in said.fired)
+    assert (said.names, said.margin) == without
+
+
 def test_a_gate_is_returned_whatever_is_named():
     # A READ row of class 2 that no feature names: a gate of the read-only
     # group holds it.
@@ -335,7 +384,7 @@ def test_the_answer_is_the_same_in_any_order_of_the_tables(monkeypatch):
     subject = rc.Subject(frozenset({"assistant", "cache:disk_usage", "disk", "part:security",
                                     "part:storage"}), "S")
     first = rc.classify([], text, subject)
-    assert (first.names, first.margin) == (8, 2)
+    assert (first.names, first.margin) == (8, rc.SUBJECT_MARGIN)
     monkeypatch.setattr(rc, "SUBJECT_FEATURES", tuple(reversed(rc.SUBJECT_FEATURES)))
     monkeypatch.setattr(rc, "SUBJECT_GATES", tuple(reversed(rc.SUBJECT_GATES)))
     again = rc.classify([], text, subject)
