@@ -760,13 +760,14 @@ def load_allowlist(path):
 
 
 def compile_patterns(specs):
-    """Compile (category, regex) tuples into (category, compiled_regex) list."""
+    """Compile every pattern, refusing the scan if any pattern is invalid."""
     result = []
     for cat, pat in specs:
         try:
             result.append((cat, re.compile(pat)))
         except re.error as e:
-            print(f"WARNING: invalid regex '{pat}': {e}", file=sys.stderr)
+            refuse(f"content audit could not run because the {cat} pattern "
+                   f"is invalid ({e}).")
     return result
 
 
