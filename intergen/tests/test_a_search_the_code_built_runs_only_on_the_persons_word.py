@@ -292,3 +292,30 @@ def test_a_request_that_names_nothing_sends_nothing_and_stages_nothing(
                                     turns.search.ran)
     assert not turns.offered, ("a yes would search the framing words",
                                turns.offered, result.text)
+
+
+# ── the recogniser's closed list ────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("text,target", (
+    ("find memroy online", "memory"),
+    ("search for a sewing pattern on the web", "a sewing pattern"),
+    ("look for the rust 1.80 release notes on the internet",
+     "the rust 1.80 release notes"),
+    ("can you find the InterGenOS release notes online and summarize them",
+     "the InterGenOS release notes"),
+))
+def test_the_recogniser_reads_a_request_that_names_the_web(
+        text, target, state, endpoint):
+    turns = _Turns(state / "console", endpoint, lane=HardwareTierLevel.TIER_1,
+                   locked=True)
+    assert turns.router._recognised_web_dispatch(text) == target
+
+
+@pytest.mark.parametrize("text", DOES_NOT_NAME_THE_WEB + (
+    "find a pdf editor", "look for my keys", "search for online",
+    "find it online"))
+def test_the_recogniser_never_reads_the_verb_alone(text, state, endpoint):
+    turns = _Turns(state / "console", endpoint, lane=HardwareTierLevel.TIER_1,
+                   locked=True)
+    assert turns.router._recognised_web_dispatch(text) is None
