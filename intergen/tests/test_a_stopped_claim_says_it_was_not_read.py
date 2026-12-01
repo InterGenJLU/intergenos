@@ -137,5 +137,32 @@ class TheRoute(unittest.TestCase):
         self.assertEqual(row["marker"], "unread claim: Secure Boot is on.")
 
 
+class TheRegeneration(unittest.TestCase):
+    """The one regeneration is held by the rule that stopped its draft: a
+    regeneration that states the unread reading again is not served."""
+
+    CONTEXT = ["You are InterGen.", "without going online, is secure boot on"]
+
+    def test_a_regeneration_that_states_an_unread_reading_is_not_accepted(self):
+        self.assertFalse(safety.local_state_regeneration_ok(
+            "Secure Boot is enabled on this machine.", context=self.CONTEXT))
+
+    def test_a_regeneration_that_states_nothing_unread_is_accepted(self):
+        self.assertTrue(safety.local_state_regeneration_ok(
+            "I haven't read whether Secure Boot is on, so I can't say.",
+            context=self.CONTEXT))
+
+    def test_the_route_serves_the_line_where_the_regeneration_states_it_again(self):
+        router = _router()
+        router._llm.chat, _ = _model("Secure Boot is enabled on this machine.")
+        messages = _turn(user=self.CONTEXT[-1])
+        with mock.patch("intergen.router.glass.emit") as emit:
+            out = router._screen_and_correct_local_state(
+                "Secure Boot is on.", messages, dispatched=False, source="llm_freeform")
+        self.assertEqual(out, NOT_READ)
+        self.assertEqual(_rows(emit, "state_claim_screen")[0]["verdict"],
+                         "violation_regen_failed_fallback")
+
+
 if __name__ == "__main__":
     unittest.main()
