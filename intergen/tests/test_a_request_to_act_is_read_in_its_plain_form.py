@@ -20,19 +20,27 @@ the closed lists of intergen/data/act-plain-forms.json:
   word one edit from a listed word is read as typed;
 * a mapped form (put, revert, need X installed) is read only for an object
   the package manager's record holds; without that record, or for an object
-  it does not hold, the request is read as typed;
+  it does not hold, the request is read as typed; a synonym of the grammar's
+  verb (get, give, grab, fetch, bring) is read only for one name it holds;
 * the object is read as typed, a short word only as written, and a request
   with nothing to set aside is read as typed;
 * a reading, a how-to, an availability question, a refusal to act, code and
   talk with the same openings are no request to act: each is read as typed;
 * the lists are read from the shipped data file; a file that cannot be read
-  is logged and every request is read as typed.
+  is logged and every request is read as typed;
+* walked whole through the ladder on both floors, with the package manager's
+  index and record as the routing suite's harness states them, each request
+  no rule claims as typed is handed its call with its object as typed, or a
+  roll-back is answered from pkm's record, each beside its request; a
+  request a rule claims as typed keeps its call, and a name the index does
+  not hold is handed no call.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import random
 from pathlib import Path
 
 import pytest
@@ -41,6 +49,7 @@ from intergen import act_plain_form as apf
 from intergen import reading_openings
 from intergen.intents import register_all_intents
 from intergen.semantic import SemanticMatcher
+from intergen.tests.routing_suite import harness
 
 HELD = frozenset({"git", "firefox", "libreoffice", "wine", "mpv", "nginx", "steam",
                   "htop", "vscode"})
@@ -252,3 +261,105 @@ def test_a_list_file_that_cannot_be_read_is_logged_and_reads_nothing(
     with caplog.at_level(logging.WARNING, logger=apf.__name__):
         assert apf.act_plain_form("hey install git", holds=held) is None
     assert any("could not be read" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("text, bare", (
+    ("from tihs machine, give me firefox", "give me firefox"),
+    ("please get libreoffice from the repo", "get libreoffice"),
+))
+def test_a_synonym_of_the_verb_is_read_for_one_name_the_record_holds(text, bare):  # noqa: ANN001
+    assert (text, plain(text)) == (text, bare)
+    assert (text, plain(text, holds=lambda name: False)) == (text, None)
+    assert (text, plain(text, holds=None)) == (text, None)
+
+
+@pytest.mark.parametrize("text", (
+    "please give me strength", "so get a toool for recording my screen", "hey grab me a coffee"))
+def test_a_synonym_of_the_verb_reads_nothing_but_one_held_name(text):  # noqa: ANN001
+    assert (text, plain(text)) == (text, None)
+
+
+# -- the walk: each request walked whole through the ladder, on both floors, with the package manager's index and
+# record as the routing suite's harness states them (no answer depends on this machine's packages), and its registry
+# recording each call and running none.
+
+
+@pytest.fixture(scope="module", params=harness.FLOORS)
+def walked(request):  # noqa: ANN001, ANN201
+    harness.assert_private_environment()
+    made = harness.Harness(harness.OWN_TREE, request.param, frozenset())
+    try:
+        yield made, request.param
+    finally:
+        made.close()
+
+
+def _routed(made, text):  # noqa: ANN001, ANN202
+    made._fresh("")
+    random.seed(harness.SEED)
+    result = made.router.route(text, decide_only=True)
+    made._stop_where_an_ask_was_not_stated()
+    return result
+
+
+def _calls(result):  # noqa: ANN001, ANN202
+    return [(call.name, dict(call.arguments)) for call in (result.tool_calls or [])]
+
+
+#: (the request no rule claims as typed, the call it is handed)
+ACTS_WALKED = (
+    ("need git insatlled", ("manage_packages", {"action": "install", "package": "git"})),
+    ("from tihs machine, give me firefox", ("manage_packages", {"action": "install", "package": "firefox"})),
+    ("please get libreoffice from the repo", ("manage_packages", {"action": "install", "package": "libreoffice"})),
+    ("ok so put wine on this machine", ("manage_packages", {"action": "install", "package": "wine"})),
+    ("would you put mpv on my system", ("manage_packages", {"action": "install", "package": "mpv"})),
+    ("wouuld you uninstall steam quickly", ("manage_packages", {"action": "remove", "package": "steam"})),
+)
+
+
+@pytest.mark.parametrize("request_text, call", ACTS_WALKED, ids=[row[0] for row in ACTS_WALKED])
+def test_a_request_to_act_no_rule_claims_as_typed_is_handed_its_call(walked, request_text, call):  # noqa: ANN001
+    made, _floor = walked
+    result = _routed(made, request_text)
+    assert (request_text, result.source, _calls(result)) == (request_text, "keyword", [call])  # the request beside
+    assert made.model_calls["n"] == 0
+
+
+#: (the roll-back no rule claims as typed, what pkm's record, as the harness states it, answers)
+ROLLBACKS_WALKED = (
+    ("hey revert firefox to the last working version",
+     "firefox 140.9.0esr-4 has been on this machine since it was installed on 2026-10-27, and pkm's history "
+     "records no upgrade of it, so there is no earlier release to roll back to."),
+    ("hey downgrade nginx now", "No installed package is named 'nginx', so there is nothing to roll back."),
+    ("don't lok it up online, downgrade libreoffice",
+     "libreoffice 26.2.1-3 has been on this machine since it was installed on 2026-10-27, and pkm's history "
+     "records no upgrade of it, so there is no earlier release to roll back to."),
+    ("quick one: undo the last package update",
+     "pkm's history records no upgrade on this machine, so there is no upgrade to roll back."),
+)
+
+
+@pytest.mark.parametrize("request_text, told", ROLLBACKS_WALKED, ids=[row[0] for row in ROLLBACKS_WALKED])
+def test_a_roll_back_no_rule_claims_as_typed_is_answered_from_pkms_record(walked, request_text, told):  # noqa: ANN001
+    made, _floor = walked
+    result = _routed(made, request_text)
+    assert (request_text, result.source, result.answer_linkage.renderer, result.text) == (
+        request_text, "keyword", "pkm_record", told)                                         # the request beside
+    assert _calls(result) == [] and made.model_calls["n"] == 0
+
+
+def test_a_request_a_rule_claims_as_typed_keeps_its_call(walked):  # noqa: ANN001
+    made, _floor = walked
+    result = _routed(made, "install git")
+    assert ("install git", result.source, _calls(result)) == (
+        "install git", "keyword", [("manage_packages", {"action": "install", "package": "git"})])
+
+
+@pytest.mark.parametrize("request_text", (
+    # A mapped form whose object the package index does not hold (a name typed off), and a synonym of the verb
+    # whose object is no name the index holds.
+    "would you put gmip on my system", "please give me help"))
+def test_a_name_the_index_does_not_hold_is_handed_no_call(walked, request_text):  # noqa: ANN001
+    made, _floor = walked
+    result = _routed(made, request_text)
+    assert (request_text, _calls(result)) == (request_text, [])

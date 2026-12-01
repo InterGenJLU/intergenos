@@ -33,9 +33,10 @@ frame that opens the request and each trailing entry that closes it:
   lists; a lead-in, a trailing entry and the act's verb as written.
 
 A mapped form (put X -> install X, revert X -> roll back X, need X installed
--> install X) is read only where ``holds`` accepts its object: a name the
-package manager's read-only record holds. The object is never read as
-anything but what was typed.
+-> install X) and a synonym of the grammar's verb (held_object_verbs: get,
+give, grab, fetch, bring) are read only where ``holds`` accepts their one
+object: a name the package manager's read-only record holds. The object is
+never read as anything but what was typed.
 
 The result is a plain form only where something was set aside or mapped and
 what remains opens with a verb of the package rules (act_verbs); anything
@@ -88,6 +89,7 @@ class _Lists:
     typed_off: "dict[str, str]"
     not_objects: frozenset
     act_verbs: frozenset
+    held_object_verbs: frozenset
     mapped: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]
 
 
@@ -112,6 +114,7 @@ def _lists() -> "_Lists | None":
             typed_off=typed_off,
             not_objects=frozenset(data["not_objects"]),
             act_verbs=frozenset(data["act_verbs"]),
+            held_object_verbs=frozenset(data["held_object_verbs"]),
             mapped=tuple((tuple(entry["typed"]), tuple(entry["reads"]))
                          for entry in data["mapped"]),
         )
@@ -235,5 +238,14 @@ def act_plain_form(text: str, *, holds: "Callable[[str], bool] | None" = None
         return None
     if not set_aside and mapped is None:
         return None
+    if mapped is None and low[0] in lists.held_object_verbs:
+        # A synonym of the grammar's verb ("give me firefox") is read, as a
+        # mapped form is, only for one name the package manager's record
+        # holds: "give me strength" names no package.
+        rest = typed[2:] if len(low) > 2 and low[1] in ("me", "us") else typed[1:]
+        if (len(rest) != 1 or not _NAME_RE.match(rest[0])
+                or rest[0].lower() in lists.not_objects
+                or holds is None or not holds(rest[0])):
+            return None
     return ActPlainForm(text=_joined(typed), set_aside=tuple(set_aside),
                         mapped=mapped)

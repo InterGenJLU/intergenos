@@ -71,6 +71,7 @@ from intergen.reference import ReferenceIndex
 from intergen import disk_usage as _disk_usage
 from intergen import tool_process
 from intergen import package_questions as _package_questions
+from intergen.act_plain_form import act_plain_form as _act_plain_form
 from intergen import net_diagnostics
 from intergen.interfaces.types import (
     AnswerLinkage, HandedOn,
@@ -9972,10 +9973,17 @@ class ConversationRouter(RouterInterface):
                     else "a teaching question about a system noun "
                          "(system_noun_teach)")),)))
         # The rule is read for the request's plain form, as the route reads
-        # it (_try_keyword_match).
+        # it (_try_keyword_match): a status ask's, else, for a request to act
+        # that no rule claims as typed, the package rules' own words
+        # (_act_request_plain_form).
         plain = self._status_ask_plain_form(turn.user_input)
         read = turn.user_input if plain is None else plain
         match, owed, notes = self._asked_as_a_reading(self._keyword_claim, read)
+        if match.intent_id is None and plain is None:
+            act = self._act_request_plain_form(turn.user_input, typed_claim=match)
+            if act is not None:
+                read = act
+                match, owed, notes = self._asked_as_a_reading(self._keyword_claim, read)
         if match.intent_id is None:
             # No rule claims the request, so the route is not run: what it
             # would have written for the plain form, what the rule's reading
@@ -15881,15 +15889,26 @@ class ConversationRouter(RouterInterface):
         # read by it where the dispatch is made (_execute_tool_for_intent).
         barrier_read = match is not None
         plain = self._status_ask_plain_form(user_input)
+        # A request to act that no rule claims as typed is read in the package
+        # rules' own words (_act_request_plain_form), as the ladder's keyword
+        # entry read it when it claimed the turn.
+        act = (self._act_request_plain_form(user_input)
+               if plain is None and match is None else None)
         # Noted for the typed re-read (_typed_arguments): the plain form is cut
         # from the typed text with the same words set aside.
         self._typed_storage().plain_form = plain
-        read = user_input if plain is None else plain
+        self._typed_storage().act_plain_form = act
+        read = plain or act or user_input
         if plain is not None:
             glass.emit("decision", "urgency_and_tone_set_aside", detail={
                 "asked": user_input, "plain": plain})
             self._trail_note("keyword", "info", set_aside="urgency_and_tone",
                              plain=plain)
+        if act is not None:
+            glass.emit("decision", "act_plain_form_read", detail={
+                "asked": user_input, "plain": act})
+            self._trail_note("keyword", "info", set_aside="act_plain_form",
+                             plain=act)
         if match is None:
             match = self._keyword_claim(read)
         if match.intent_id is None:
@@ -16002,11 +16021,14 @@ class ConversationRouter(RouterInterface):
             # nothing read. The extractor builds no call for any of them; the
             # installed record against the package index, pkm's history with
             # its rollback cache, and the two reads pkm info makes answer them
-            # here, read-only, in code.
+            # here, read-only, in code. The request is asked as the route read
+            # it: a request to act read in its plain form ("hey downgrade nginx
+            # now" as "downgrade nginx") is that form's roll-back, never a
+            # decline because the typed words open with "hey".
             if (match.tool_name == "manage_packages" and call is None
                     and tool_result is None
                     and getattr(self, "_last_dispatch_decline_reason", None) is None):
-                told = self._package_question_answer(user_input)
+                told = self._package_question_answer(read)
                 if told is not None:
                     self._append_history(user_input, told)
                     return RouteResult(
@@ -19409,6 +19431,7 @@ class ConversationRouter(RouterInterface):
         local.moved = None
         local.ambiguous = None
         local.plain_form = None
+        local.act_plain_form = None
 
     def _typed_storage(self):
         local = getattr(self, "_turn_typed", None)
@@ -19621,6 +19644,16 @@ class ConversationRouter(RouterInterface):
             # set aside, every other word as the person typed it.
             spans = typed_command_spans(
                 clause, SemanticMatcher.set_aside_urgency_and_tone(typed))
+        act = getattr(self._typed_storage(), "act_plain_form", None)
+        if not spans and typed is not None and act is not None and clause == act:
+            # The keyword stage read a request to act in the package rules'
+            # own words (_act_request_plain_form: "need git insatlled" read
+            # as "install git"): no run of the typed words is that form, so
+            # it is read from the typed text with the same words set aside and
+            # the same verb mapped, its object exactly as the person typed it.
+            typed_form = _act_plain_form(typed, holds=self._package_in_index)
+            if typed_form is not None:
+                spans = typed_command_spans(clause, typed_form.text)
         for span in spans:
             again = build(span)
             reading = None if again is None else tuple(again.get(key) for key in keys)
@@ -20816,6 +20849,43 @@ class ConversationRouter(RouterInterface):
             return None
         status = self._status_question_unit(plain)
         if status is None or not status[0]:
+            return None
+        return plain
+
+    def _act_request_plain_form(self, text: str, *,
+                                typed_claim: "MatchResult | None" = None
+                                ) -> "str | None":
+        """THE PLAIN FORM OF A REQUEST TO ACT THAT NO RULE CLAIMS AS TYPED.
+
+        "hey downgrade nginx now" asks what "downgrade nginx" asks, and "need
+        git insatlled" what "install git" asks; no keyword rule claims either
+        as typed, so the turn ended in the model's own words where the act's
+        card was owed. The request is read in the package rules' own words
+        (act_plain_form: its closed lists and the shared opening clauses) and
+        the rules are asked once more: the plain form is returned only when
+        no rule claims the request as typed (``typed_claim``, the keyword
+        claim already read for it, else read here as a reading) and the
+        package tool claims the plain form. A mapped form (put X, revert X,
+        need X installed) and a synonym of the grammar's verb (give me X) are
+        read only for a name pkm's own resolver holds (_package_in_index, the
+        read-only lookup pkm install makes itself; an index that cannot be read
+        holds no name). Anything else gets None and is routed exactly as
+        the person wrote it. Nothing here runs anything: the claim takes the
+        package route and its card, where nothing runs before the person's
+        yes. Reads only; writes nothing."""
+        asked = (text or "").strip()
+        if not asked:
+            return None
+        if typed_claim is None:
+            typed_claim, _, _ = self._asked_as_a_reading(self._keyword_claim, asked)
+        if typed_claim.intent_id is not None:
+            return None
+        form = _act_plain_form(asked, holds=self._package_in_index)
+        if form is None:
+            return None
+        plain = self._semantic._normalize_input(form.text)
+        claim, _, _ = self._asked_as_a_reading(self._keyword_claim, plain)
+        if claim.tool_name != "manage_packages":
             return None
         return plain
 

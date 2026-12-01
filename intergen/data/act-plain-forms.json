@@ -6,8 +6,10 @@
     "file's. typed_off: a word typed off, read as the word it stands for in a",
     "frame, a clause or a mapped form, beside the shared list's own entries;",
     "no entry is an English word, and no edit rule reads a word. A lead-in, a",
-    "trailing entry and an act verb are matched as written. The object is never",
-    "in a list."
+    "trailing entry and an act verb are matched as written. A mapped form and a",
+    "verb of held_object_verbs (a synonym of the grammar's verb) are read only",
+    "for one name the package manager's record holds. The object is never in",
+    "a list."
   ],
   "typed_off": {
     "wouuld": "would",
@@ -43,6 +45,7 @@
     "install", "uninstall", "remove", "update", "upgrade", "downgrade",
     "roll", "rollback", "undo", "get", "grab", "fetch", "give", "bring"
   ],
+  "held_object_verbs": ["get", "grab", "fetch", "give", "bring"],
   "mapped": [
     {"typed": ["put", "{object}"], "reads": ["install", "{object}"]},
     {"typed": ["revert", "{object}"], "reads": ["roll", "back", "{object}"]},
