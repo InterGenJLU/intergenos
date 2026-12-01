@@ -7580,7 +7580,18 @@ class ConversationRouter(RouterInterface):
         failed its check. A failed table is marked on the turn's decision
         path here, on every turn, and the walk asks no class. ``typed`` is
         the turn's text as the walk was handed it, before its opening
-        rewrites the text the entries read."""
+        rewrites the text the entries read.
+
+        A QUESTION ABOUT WHAT THE ASSISTANT DOES IS ANSWERED, NEVER ACTED ON:
+        no class is dispatched on a turn that asks it, read as the explain
+        entry's guard reads it, so no row passes over the entry where the
+        guard stands and no class's tool or offer runs for it ("what do you
+        run when I ask you how much disk space I have" was dispatched as the
+        disk-space class, whose row allows neither the explain entry nor the
+        model's own words, and its tools ran)."""
+        if (getattr(self, "_turn_asks_what_the_assistant_does", False)
+                or _asks_what_the_assistant_does(typed)):
+            return None
         rows, fault = _dispatch_loaded()
         if rows is None:
             glass.path_entry("screens", screen="dispatch_table",
