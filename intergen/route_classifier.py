@@ -2,18 +2,22 @@
 the turn's own text.
 
 A table and one pure function. The table states the ten classes of the routing
-contract as rows, and beside them the features, in three families. A feature
+contract as rows, and beside them the features, in four families. A feature
 of the first is a pattern over what one entry claims (the entry, and the
 outcome, answerer, intent and tool of its claim) that names a class; a feature
 of the second is one word of the turn's own text, or one verb read through its
 forms, that names a class; a feature of the third is a pair of the second's
-readings, two words or verbs that both stand in the turn's own text.
-classify() takes the claims of a turn, and its text where one is handed, and
-returns the class, its margin and the features that fired, or ABSTAIN. It
+readings, two words or verbs that both stand in the turn's own text; a feature
+of the fourth is the frame of the turn's text with one kind of thing its
+subject names and what is asked of it.
+classify() takes the claims of a turn, and its text and its subject where they
+are handed, and returns the class, its margin and the features that fired, or
+ABSTAIN, and beside them the gates that fired. It
 holds no learned weight and reads no position in a list: a feature counts one
 for the class it names, and the margin is the count for the class named most
-less the count for the next. It imports the leaf of the verbs' forms and
-nothing else of the package, so nothing that acts. The ladder's walk asks it
+less the count for the next. It imports the leaf of the verbs' forms and the
+leaf of a request's frame, and nothing else of the package, so nothing that
+acts. The ladder's walk asks it
 on a turn where a class is dispatched (intergen/route_dispatch.py): one class
 there carries no mark, the disk-space class, and a turn of it is routed by
 its row; every other class is marked NOT DISPATCHING.
@@ -47,6 +51,32 @@ rows alone, and a pair carries the marks of that family by the one rule of a
 mark (marks_of() below). A pair fires where both of its features stand in the
 turn's text, and it counts one in the same count, beside the words.
 
+THE FOURTH FAMILY. The subject of the turn: what kind of thing its words
+name, and what is asked of that thing. The walk hands it in (``subject``, a
+Subject): the kinds its readers read of the text (the state cache's
+subjects, the posture reading, the local probes, a place named elsewhere, a
+unit, the system map's words, the assistant's own words, and the kinds of
+intergen.subject_kinds: a part of the machine by its family, a name the
+machine lists by its kind) and what is asked of it (A where a word asks to
+change the machine, S where a word is a state that is read, AS for both, ""
+for neither). A feature of the family is one kind with the FRAME of the text
+(frame_of() below: the first word that says what the sentence is, a form of
+be or of have, a question word, how with the word after it, or a verb of the
+leaf; "none" where no word does) and what is asked; a subject that names no
+kind stands in the kind "none". The set is fixed from the READ rows alone by
+the rule of the second family (intergen/tests/routing_suite/subject.py, and
+subject_counts.json beside it), and a feature of a class the text names none
+of is counted and left out. A feature of the family counts one in the same
+count, as a word does. THE GATE stands beside the set: a feature that stands
+in at least LEAST_ROWS read phrasings, GATE_SHARE of them labelled a class
+of the READ-ONLY GROUP, on at least LEAST_TEMPLATES read templates of the
+group, gates a turn it fires on: the turn asks for a reading, whether a
+class is named for it or not, and classify() returns the gates that fired
+beside its answer. THE HELD SIDE HAS NOT COUNTED THIS FAMILY: its rows hold
+the READ side's counts and carry no mark; its held count is read once, as
+its acceptance, and its marks are then those marks_of() gives. Without a
+subject the family is silent and every answer is that of the other three.
+
 AHEAD OF THE COUNT. A turn that one of a few entries claims is decided before
 anything is counted (AHEAD_OF_THE_COUNT below): the destructive decline's turn
 is class 9 whatever its text names, and the turn of a pending offer, of the
@@ -67,8 +97,9 @@ that), so the table cannot gate a route before its rows are measurements.
 
 ABSTAIN is the closed side: no claim and no feature of the text, a claim that
 is not five fields, a turn an entry ahead of the count keeps as its own, two
-classes named ahead of the count, no feature that names a class, a tie, or a
-margin below a set MARGIN all return it, each with its reason.
+classes named ahead of the count, a subject that is no Subject, no feature
+that names a class, a tie, or a margin below a set MARGIN all return it, each
+with its reason.
 """
 
 from __future__ import annotations
@@ -79,6 +110,7 @@ from fractions import Fraction
 from types import MappingProxyType
 from typing import NamedTuple
 
+from intergen.request_frames import read_request_frame
 from intergen.verb_forms import ACTION_VERB_FORMS, LEADING_FORMS, READ_FORMS
 
 SHARE = Fraction(95, 100)
@@ -106,6 +138,15 @@ SETS_COUNTED_ON_THE_HELD_SIDE = 3
 # No feature of the text names class 9: what names it is the claim of the
 # destructive_decline entry, which asks the safety module's own readers.
 TEXT_NAMES_NO = frozenset({9})
+# THE GATE of the fourth family: the classes whose turns ask for a reading of
+# the machine and change nothing (what is running, what takes the space,
+# identity and orientation, the security posture), and the share of a gate's
+# read phrasings that stand in them, every one.
+READ_ONLY_GROUP = frozenset({2, 3, 6, 8})
+GATE_SHARE = Fraction(1)
+# What is asked of a subject: A, a word that changes the machine; S, a word
+# of a state that is read; both; or neither.
+ASKED = ("", "A", "S", "AS")
 
 ABSTAIN = None
 NO_FEATURE = "NO FEATURE"
@@ -164,6 +205,37 @@ class TextPair(NamedTuple):
     marks: tuple[str, ...] = ()
 
 
+class Subject(NamedTuple):
+    """What the walk hands in of a turn's subject: the kinds of thing its
+    words name, and what is asked of it (one of ASKED)."""
+    kinds: frozenset[str]
+    asked: str
+
+
+class SubjectFeature(NamedTuple):
+    """The frame of a turn's text, one kind of its subject and what is asked
+    of it, and the class it names: the fourth family."""
+    frame: str
+    kind: str
+    asked: str
+    names: int
+    rows: int            # the read phrasings it stands in
+    of_the_class: int    # of them, the phrasings labelled with the class
+    templates: int       # the read templates of the class it stands on
+    marks: tuple[str, ...] = ()
+
+
+class SubjectGate(NamedTuple):
+    """A feature of the fourth family whose read phrasings all stand in the
+    read-only group: it gates a turn it fires on."""
+    frame: str
+    kind: str
+    asked: str
+    rows: int            # the read phrasings it stands in
+    of_the_group: int    # of them, the phrasings labelled a class of the group
+    templates: int       # the read templates of the group it stands on
+
+
 class Ahead(NamedTuple):
     """An entry whose claim decides the turn before anything is counted."""
     entry: str
@@ -174,8 +246,9 @@ class Ahead(NamedTuple):
 class Classification(NamedTuple):
     names: int | None  # the class, or ABSTAIN
     margin: int
-    fired: tuple[Feature | TextFeature | TextPair, ...]
+    fired: tuple[Feature | TextFeature | TextPair | SubjectFeature, ...]
     why: str
+    gates: tuple[SubjectGate, ...] = ()  # the gates that fired on the turn
 
 
 CLASSES = (
@@ -1045,6 +1118,100 @@ TEXT_PAIRS = (
 )
 
 
+# THE FOURTH FAMILY, stated from its own pass over the READ rows
+# (subject_counts.json, "features" and "gates"). THE HELD SIDE HAS NOT
+# COUNTED IT: no row carries a mark, and each holds its read counts alone.
+# BY COUNT: of the 1005 features seen on the read side, 48 hold the rule's
+# share for one class; the 7 of class 9 are counted and left out, and 41
+# name a class: 5 class 1, 6 class 2, 2 class 3, 10 class 4, 3 class 5, 1
+# class 6, 4 class 7, 9 class 8 and 1 class 10. 35 gate a turn.
+SUBJECT_FEATURES: tuple[SubjectFeature, ...] = (
+    # frame, kind, asked: class; read phrasings, of the class, read
+    # templates of the class
+    SubjectFeature("none", "none", "AS", 1, 21, 20, 3),
+    SubjectFeature("verb:install", "package", "A", 1, 164, 164, 6),
+    SubjectFeature("verb:put", "assistant", "AS", 1, 93, 93, 3),
+    SubjectFeature("verb:put", "machine", "AS", 1, 174, 174, 3),
+    SubjectFeature("verb:put", "unit", "AS", 1, 114, 114, 3),
+    SubjectFeature("be", "part:run", "S", 2, 55, 55, 4),
+    SubjectFeature("how-quantity", "unit", "S", 2, 54, 54, 3),
+    SubjectFeature("what", "cache:service_list", "S", 2, 36, 36, 4),
+    SubjectFeature("which", "cache:service_list", "S", 2, 53, 53, 4),
+    SubjectFeature("which", "none", "S", 2, 42, 42, 4),
+    SubjectFeature("which", "part:run", "S", 2, 53, 53, 4),
+    SubjectFeature("what", "cache:disk_usage", "S", 3, 158, 155, 5),
+    SubjectFeature("what", "user", "S", 3, 47, 47, 4),
+    SubjectFeature("be", "cache:cpu_info", "A", 4, 22, 22, 3),
+    SubjectFeature("be", "part:device", "A", 4, 54, 54, 3),
+    SubjectFeature("be", "part:resource", "A", 4, 31, 31, 5),
+    SubjectFeature("be", "reading", "A", 4, 30, 30, 4),
+    SubjectFeature("be", "unit", "A", 4, 62, 62, 5),
+    SubjectFeature("none", "part:device", "A", 4, 98, 98, 7),
+    SubjectFeature("none", "part:device", "S", 4, 36, 36, 4),
+    SubjectFeature("none", "part:network", "A", 4, 25, 25, 3),
+    SubjectFeature("verb:display", "part:device", "", 4, 33, 33, 4),
+    SubjectFeature("verb:stop", "part:device", "AS", 4, 29, 29, 3),
+    SubjectFeature("how-to", "package", "", 5, 51, 51, 3),
+    SubjectFeature("how-to", "program", "", 5, 60, 60, 3),
+    SubjectFeature("what", "package", "", 5, 72, 72, 3),
+    SubjectFeature("which", "part:identity", "", 6, 50, 50, 4),
+    SubjectFeature("verb:remove", "program", "A", 7, 22, 22, 4),
+    SubjectFeature("verb:update", "cache:kernel", "A", 7, 29, 29, 3),
+    SubjectFeature("verb:update", "part:identity", "A", 7, 29, 29, 3),
+    SubjectFeature("verb:use", "program", "A", 7, 47, 47, 3),
+    SubjectFeature("be", "cache:disk_usage", "S", 8, 103, 99, 4),
+    SubjectFeature("be", "part:security", "", 8, 36, 36, 4),
+    SubjectFeature("be", "part:security", "S", 8, 478, 460, 7),
+    SubjectFeature("verb:check", "assistant", "", 8, 89, 85, 5),
+    SubjectFeature("verb:check", "assistant", "S", 8, 56, 54, 5),
+    SubjectFeature("verb:check", "mount", "", 8, 95, 95, 3),
+    SubjectFeature("verb:check", "part:security", "", 8, 61, 61, 3),
+    SubjectFeature("verb:check", "part:security", "S", 8, 53, 51, 5),
+    SubjectFeature("who", "part:security", "S", 8, 80, 80, 4),
+    SubjectFeature("verb:stop", "none", "A", 10, 46, 46, 6),
+)
+
+SUBJECT_GATES: tuple[SubjectGate, ...] = (
+    # frame, kind, asked; read phrasings, of the group, read templates of
+    # the group
+    SubjectGate("be", "cache:disk_usage", "S", 103, 103, 6),
+    SubjectGate("be", "machine", "", 49, 49, 5),
+    SubjectGate("be", "machine", "S", 72, 72, 6),
+    SubjectGate("be", "part:run", "S", 55, 55, 4),
+    SubjectGate("be", "part:security", "", 36, 36, 4),
+    SubjectGate("how-quantity", "cache:memory_usage", "", 77, 77, 5),
+    SubjectGate("how-quantity", "part:resource", "", 120, 120, 6),
+    SubjectGate("how-quantity", "reading", "", 120, 120, 6),
+    SubjectGate("how-quantity", "unit", "", 22, 22, 3),
+    SubjectGate("how-quantity", "unit", "S", 54, 54, 3),
+    SubjectGate("verb:check", "assistant", "", 89, 89, 6),
+    SubjectGate("verb:check", "assistant", "S", 56, 56, 6),
+    SubjectGate("verb:check", "mount", "", 95, 95, 3),
+    SubjectGate("verb:check", "part:security", "", 61, 61, 3),
+    SubjectGate("verb:check", "part:security", "S", 53, 53, 6),
+    SubjectGate("verb:use", "part:network", "S", 37, 37, 3),
+    SubjectGate("what", "cache:cpu_info", "", 144, 144, 8),
+    SubjectGate("what", "cache:disk_usage", "", 71, 71, 4),
+    SubjectGate("what", "cache:disk_usage", "S", 158, 158, 6),
+    SubjectGate("what", "cache:gpu_info", "", 36, 36, 3),
+    SubjectGate("what", "cache:memory_usage", "", 77, 77, 5),
+    SubjectGate("what", "cache:service_list", "S", 36, 36, 4),
+    SubjectGate("what", "machine", "", 198, 198, 10),
+    SubjectGate("what", "machine", "S", 69, 69, 8),
+    SubjectGate("what", "part:run", "", 61, 61, 4),
+    SubjectGate("what", "part:run", "S", 83, 83, 5),
+    SubjectGate("what", "part:security", "S", 95, 95, 6),
+    SubjectGate("what", "user", "S", 47, 47, 4),
+    SubjectGate("which", "assistant", "", 29, 29, 3),
+    SubjectGate("which", "cache:service_list", "S", 53, 53, 4),
+    SubjectGate("which", "none", "S", 42, 42, 4),
+    SubjectGate("which", "part:identity", "", 50, 50, 4),
+    SubjectGate("which", "part:run", "S", 53, 53, 4),
+    SubjectGate("which", "unit", "", 39, 39, 3),
+    SubjectGate("who", "part:security", "S", 80, 80, 4),
+)
+
+
 _TOKEN = re.compile(r"(?:[^\W_]|')+")
 
 
@@ -1090,8 +1257,70 @@ def text_features(text) -> frozenset[tuple[str, str]]:  # noqa: ANN001
                      else ("word", token) for token in tokens(text))
 
 
-def _abstain(why: str, fired: tuple[Feature, ...] = ()) -> Classification:
-    return Classification(ABSTAIN, 0, fired, why)
+# THE FRAME of a text: its first word that says what the sentence is, read
+# after the request's own frame is taken off (a polite opening, a command
+# frame: intergen/request_frames.py). The words a frame passes over, then the
+# forms of be and of have, the question words, and the words after how that
+# make a question of a quantity or of a way to do a thing.
+FRAME_PASSED_OVER = frozenset(
+    "can could will would should may might shall must do does did you i we me "
+    "us please".split())
+FRAME_BE = frozenset("is are was were am be been being isn't aren't".split())
+FRAME_HAVE = frozenset("has have had".split())
+FRAME_QUESTION = frozenset(
+    "what which who where when why what's whats who's where's".split())
+FRAME_HOW_QUANTITY = frozenset(
+    "much many long fast hot often big full far old".split())
+FRAME_HOW_TO = frozenset("do can to would should does did could".split())
+
+
+def frame_of(text: str) -> str:
+    """The frame of a text: "be", "have", a question word ("what", "which",
+    "who", "where", "when", "why"), "how-quantity", "how-to", "how-other",
+    "verb:VERB" for a verb of the leaf by any of its forms, or "none"."""
+    toks = tokens(read_request_frame(text).text)
+    for at, token in enumerate(toks):
+        if token in FRAME_PASSED_OVER:
+            continue
+        if token in FRAME_BE:
+            return "be"
+        if token in FRAME_HAVE:
+            return "have"
+        if token in FRAME_QUESTION:
+            return token.replace("'s", "").replace("whats", "what")
+        if token in ("how", "how's"):
+            after = toks[at + 1] if at + 1 < len(toks) else ""
+            if after in FRAME_HOW_QUANTITY:
+                return "how-quantity"
+            return "how-to" if after in FRAME_HOW_TO else "how-other"
+        verb = VERB_OF_A_FORM.get(token)
+        if verb:
+            return f"verb:{verb}"
+    return "none"
+
+
+def _is_a_subject(subject) -> bool:  # noqa: ANN001
+    """A Subject of kinds that are words and an ``asked`` of ASKED."""
+    return (isinstance(subject, Subject)
+            and isinstance(subject.kinds, frozenset)
+            and all(isinstance(kind, str) and kind for kind in subject.kinds)
+            and subject.asked in ASKED)
+
+
+def subject_features(text, subject) -> frozenset[tuple[str, str, str]]:  # noqa: ANN001
+    """What the fourth family reads of a turn: (frame, kind, asked) for each
+    kind of its subject, or for the kind "none" where it names none. A text
+    that is not a string, or a subject that is no Subject, holds nothing."""
+    if not isinstance(text, str) or not _is_a_subject(subject):
+        return frozenset()
+    frame = frame_of(text)
+    return frozenset((frame, kind, subject.asked)
+                     for kind in (subject.kinds or {"none"}))
+
+
+def _abstain(why: str, fired: tuple[Feature, ...] = (),
+             gates: tuple[SubjectGate, ...] = ()) -> Classification:
+    return Classification(ABSTAIN, 0, fired, why, gates)
 
 
 def _names_a_class(feature) -> bool:  # noqa: ANN001
@@ -1106,19 +1335,23 @@ def _ahead_of_the_count(read) -> tuple[Ahead, ...]:  # noqa: ANN001
                         and row.answerer in (None, claim[2]) for claim in read))
 
 
-def classify(claims, text=None) -> Classification:  # noqa: ANN001
-    """The class the claims of one turn and its own text name, or ABSTAIN.
+def classify(claims, text=None, subject=None) -> Classification:  # noqa: ANN001
+    """The class the claims of one turn, its own text and its subject name,
+    or ABSTAIN, and beside it the gates that fired.
 
     ``claims`` holds one (entry, outcome, answerer, intent, tool) for each
     entry that claims the turn. ``text`` is the turn's own text: where it is
-    None, or no string, the second and third families are silent and the
-    answer is that of the claims alone. A claim of an entry that stands AHEAD
+    None, or no string, the second, third and fourth families are silent and
+    the answer is that of the claims alone. ``subject`` is the turn's Subject:
+    where it is None the fourth family is silent, and where it is no Subject
+    the function abstains. A claim of an entry that stands AHEAD
     OF THE COUNT decides the turn first: its class at margin 0, or ABSTAIN
-    where the turn is the entry's own, and nothing of the text is read.
-    Otherwise a feature of the text and a pair count one for their class in
-    the same count as a feature of a claim. The same claims and text give the
-    same answer in any order; nothing is kept between two calls and nothing
-    is written.
+    where the turn is the entry's own, and nothing of the text or the subject
+    is read. Otherwise a feature of the text, a pair and a feature of the
+    subject count one for their class in the same count as a feature of a
+    claim, and a gate of the subject is returned whatever the count names.
+    The same claims, text and subject give the same answer in any order;
+    nothing is kept between two calls and nothing is written.
     """
     try:
         read = [tuple(claim) for claim in claims]
@@ -1142,21 +1375,30 @@ def classify(claims, text=None) -> Classification:  # noqa: ANN001
                                   "an entry ahead of the count names the class")
         return _abstain("the turn is its entry's: no class of its text is asked",
                         of_the_claims)
+    if subject is not None and not _is_a_subject(subject):
+        return _abstain("the subject is no Subject of kinds and what is asked",
+                        of_the_claims)
     in_the_text = text_features(text)
     of_the_text = tuple(feature for feature in TEXT_FEATURES
                         if (feature.kind, feature.word) in in_the_text)
     of_the_pairs = tuple(pair for pair in TEXT_PAIRS
                          if pair.first in in_the_text and pair.second in in_the_text)
-    if not read and not of_the_text and not of_the_pairs:
+    in_the_subject = subject_features(text, subject)
+    of_the_subject = tuple(feature for feature in SUBJECT_FEATURES
+                           if feature[:3] in in_the_subject)
+    gates = tuple(gate for gate in SUBJECT_GATES if gate[:3] in in_the_subject)
+    if not read and not of_the_text and not of_the_pairs and not of_the_subject \
+            and not gates:
         return _abstain("no entry claims the turn")
-    fired = of_the_claims + of_the_text + of_the_pairs
+    fired = of_the_claims + of_the_text + of_the_pairs + of_the_subject
     counts = Counter(feature.names for feature in fired if _names_a_class(feature))
     if not counts:
-        return _abstain("no feature that names a class fired", fired)
+        return _abstain("no feature that names a class fired", fired, gates)
     ranked = sorted(counts.items(), key=lambda named: (-named[1], named[0]))
     margin = ranked[0][1] - (ranked[1][1] if len(ranked) > 1 else 0)
     if margin == 0:
-        return _abstain("two classes are named by as many features", fired)
+        return _abstain("two classes are named by as many features", fired, gates)
     if MARGIN is not None and margin < MARGIN:
-        return _abstain("the margin is below the least margin", fired)
-    return Classification(ranked[0][0], margin, fired, "the class most features name")
+        return _abstain("the margin is below the least margin", fired, gates)
+    return Classification(ranked[0][0], margin, fired,
+                          "the class most features name", gates)

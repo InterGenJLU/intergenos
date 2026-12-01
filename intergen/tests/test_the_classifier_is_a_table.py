@@ -148,9 +148,12 @@ def _of_the_package(path):
 
 
 def test_the_classifier_imports_nothing_that_acts():
-    """It reads the leaf of the verbs' forms, and the leaf reads nothing."""
-    assert _of_the_package(rc.__file__) == {"intergen.verb_forms"}
+    """It reads the leaf of the verbs' forms and the leaf of a request's
+    frame, and neither leaf reads anything of the package."""
+    assert _of_the_package(rc.__file__) == {"intergen.verb_forms",
+                                            "intergen.request_frames"}
     assert _of_the_package(Path(rc.__file__).with_name("verb_forms.py")) == set()
+    assert _of_the_package(Path(rc.__file__).with_name("request_frames.py")) == set()
 
 
 DYNAMIC_FORMS = {
