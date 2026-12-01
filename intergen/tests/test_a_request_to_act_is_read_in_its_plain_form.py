@@ -363,3 +363,63 @@ def test_a_name_the_index_does_not_hold_is_handed_no_call(walked, request_text):
     made, _floor = walked
     result = _routed(made, request_text)
     assert (request_text, _calls(result)) == (request_text, [])
+
+
+# -- the honest act card: a change asked of the machine that no entry above claims, with the subject's readers
+# (intergen.subject_kinds and intergen.request_asked, modules of their own) stood in by their interface.
+
+ACT_CARD = ("I can't make that change here: no step of mine carries it out, so nothing on this machine was "
+            "changed, and I won't guess at how to do it.")
+CHANGE_NO_RULE_CLAIMS = "quick one: port 22 is open, close it"
+
+
+def _stand_in_the_subjects_readers(monkeypatch, kinds, asked, what=""):  # noqa: ANN001, ANN202
+    """The readers of the subject as their interface was passed: read_subject_kinds(text, *, names) gives each kind
+    its matched words, read_subject_names(root) the names the machine lists, read_request_asked and read_what_form a
+    text's flags (A where a word asks to change the machine) and the form of its what question."""
+    import sys
+    import types
+    kinds_module = types.ModuleType("intergen.subject_kinds")
+    kinds_module.read_subject_kinds = lambda text, *, names: dict(kinds)
+    kinds_module.read_subject_names = lambda root: {}
+    asked_module = types.ModuleType("intergen.request_asked")
+    asked_module.read_request_asked = lambda text: asked
+    asked_module.read_what_form = lambda text: what
+    monkeypatch.setitem(sys.modules, "intergen.subject_kinds", kinds_module)
+    monkeypatch.setitem(sys.modules, "intergen.request_asked", asked_module)
+    monkeypatch.setattr(sys.modules["intergen"], "subject_kinds", kinds_module, raising=False)
+    monkeypatch.setattr(sys.modules["intergen"], "request_asked", asked_module, raising=False)
+
+
+def test_a_change_no_rule_claims_is_given_the_honest_act_card(walked, monkeypatch):  # noqa: ANN001
+    made, floor = walked
+    _stand_in_the_subjects_readers(monkeypatch, {"part:security": ("port",)}, "A")
+    result = _routed(made, CHANGE_NO_RULE_CLAIMS)
+    if floor == "native":
+        assert result.source == "llm_tools", result.source     # the model's tool stage stands above the entry
+        return
+    assert (CHANGE_NO_RULE_CLAIMS, result.source, result.text) == (CHANGE_NO_RULE_CLAIMS, "act_card", ACT_CARD)
+    assert result.answer_linkage.renderer == "act_card"
+    assert _calls(result) == [] and made.model_calls["n"] == 0
+
+
+@pytest.mark.parametrize("request_text, kinds, asked", (
+    # Nothing asked to change, and a change asked of the assistant alone, are the model's own words, as before.
+    (CHANGE_NO_RULE_CLAIMS, {"part:security": ("port",)}, ""),
+    ("can you change your name", {"assistant": ("you",)}, "A"),
+))
+def test_no_change_asked_of_the_machine_is_given_the_act_card(walked, monkeypatch, request_text, kinds, asked):  # noqa: ANN001
+    made, _floor = walked
+    _stand_in_the_subjects_readers(monkeypatch, kinds, asked)
+    result = _routed(made, request_text)
+    assert (request_text, result.source) != (request_text, "act_card")
+    assert result.text != ACT_CARD
+
+
+def test_a_change_a_rule_claims_keeps_its_route_and_without_the_readers_no_card(walked, monkeypatch):  # noqa: ANN001
+    made, _floor = walked
+    assert (_routed(made, CHANGE_NO_RULE_CLAIMS).source != "act_card")      # the subject's readers absent here
+    _stand_in_the_subjects_readers(monkeypatch, {"package": ("git",)}, "A")
+    result = _routed(made, "install git")
+    assert ("install git", result.source, _calls(result)) == (
+        "install git", "keyword", [("manage_packages", {"action": "install", "package": "git"})])

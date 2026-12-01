@@ -6224,7 +6224,7 @@ LADDER_STAGES = (
     "current_data_offer", "explicit_web_search", "explain", "ip",
     "decomposed", "state_cache", "identity", "memory", "keyword", "semantic",
     "system_map", "destructive_decline", "state_question_guard",
-    "file_lifecycle", "llm_tools", "subject_reading", "llm_freeform",
+    "file_lifecycle", "llm_tools", "subject_reading", "act_card", "llm_freeform",
 )
 
 # THE WALK'S STEPS, in the order _route_impl takes them: every stage of
@@ -6254,7 +6254,8 @@ LADDER_STEPS = (
     "_claim_system_noun_teach", "_claim_keyword", "_claim_semantic",
     "_claim_system_map", "_claim_destructive_decline",
     "_claim_state_question_guard", "_claim_file_lifecycle",
-    "_claim_llm_tools", "_claim_subject_reading", "_claim_llm_freeform",
+    "_claim_llm_tools", "_claim_subject_reading", "_claim_act_card",
+    "_claim_llm_freeform",
 )
 
 # THE KINDS OF ACT the walk's one call site runs (ConversationRouter._act). A
@@ -6272,7 +6273,8 @@ LADDER_ACTS = (
     "assistant_template_answer", "clause_re_entry", "keyword_route",
     "semantic_route", "system_map_answer", "destructive_decline_answer",
     "state_question_run", "file_lifecycle_attempt", "llm_tools_decision",
-    "llm_tools_route", "subject_reading_answer", "llm_freeform_decision",
+    "llm_tools_route", "subject_reading_answer", "act_card_answer",
+    "llm_freeform_decision",
     "llm_freeform_answer", "account_place_read",
 )
 
@@ -6317,6 +6319,15 @@ THE_MODELS_OWN_WORDS = "llm_freeform"
 # it is passed over with the model's own-words stage, so a class dispatched
 # there keeps its answer at the floor.
 THE_SUBJECTS_READING = "subject_reading"
+
+# THE HONEST ACT CARD: the entry between the subject's reading and the model's
+# own words (ConversationRouter._claim_act_card). A request to change the
+# machine that no entry above claims is told that nothing was changed, never
+# handed to the model's own words, which could describe the change as made.
+THE_ACT_CARD = "act_card"
+_ACT_CARD_TEXT = ("I can't make that change here: no step of mine carries it "
+                  "out, so nothing on this machine was changed, and I won't "
+                  "guess at how to do it.")
 
 # THE KINDS THAT NAME THIS MACHINE TO THE EXTERNAL ENTRIES: a turn whose
 # subject holds a part of the machine's resources, its running work, its
@@ -10963,6 +10974,52 @@ class ConversationRouter(RouterInterface):
             logger.error("the subject's reading %s raised and reads nothing: "
                          "%s: %s", name, type(error).__name__, error)
         return None
+
+    def _claim_act_card(self, turn: "_LadderTurn") -> "Claim":
+        """The ladder's act_card entry, between the subject's reading and the
+        model's own words. A turn no entry above answered, of whose subject
+        the subject's reader (intergen.request_asked) names a change asked of
+        the machine (A in what is asked) and names a thing of the machine (a
+        kind beside the assistant's own words), is told by the honest act
+        card that nothing on the machine was changed: the model's own words
+        could describe the change as made. A subject whose reader is absent
+        or raises claims nothing, as without the entry; a split request and a
+        request beside a remember are left to the model's stage. The claim
+        reads the turn and the readers, and writes nothing."""
+        _s = time.monotonic()
+        if turn.remember_beside:
+            return Claim("act_card", why=("skipped", _s, (
+                ("reason", "a request to remember beside another request"),)))
+        if turn.decomposition.needs_decomposition:
+            return Claim("act_card", why=("skipped", _s, (
+                ("reason", "the request is split (needs_decomposition)"),)))
+        found, why = self._subject_of_the_turn(turn)
+        if found is None:
+            return Claim("act_card", why=("declined", _s, (("reason", why),)))
+        asked = found.subject.asked
+        things = tuple(sorted(set(found.subject.kinds) - {"assistant", "none"}))
+        if "A" not in asked or not things:
+            return Claim("act_card", why=("declined", _s, (
+                ("reason", "the subject's reader names no change asked of a "
+                           "thing of the machine"),
+                ("asked", asked), ("kinds", list(things)))))
+        return Claim("act_card", "firm", answerer="code",
+                     act=("act_card_answer", _s, asked, things))
+
+    def _act_act_card_answer(self, turn: "_LadderTurn", claim: "Claim"
+                             ) -> "RouteResult":
+        """The act_card entry's act: the honest act card, composed in code with
+        no model and no tool, written to the conversation as every code-owned
+        answer is, and recorded. Nothing runs."""
+        _kind, since, asked, things = claim.act
+        result = RouteResult(
+            text=_ACT_CARD_TEXT, source=THE_ACT_CARD, handled=True,
+            answer_linkage=AnswerLinkage(kind="code", renderer="act_card"))
+        self._stage("act_card", "matched", since, result, asked=asked,
+                    kinds=list(things))
+        self._append_history(turn.user_input, result.text)
+        self._record(result, turn.t0, THE_ACT_CARD)
+        return result
 
     def _claim_llm_freeform(self, turn: "_LadderTurn") -> "Claim":
         """The ladder's llm_freeform entry, the last one: the model's free

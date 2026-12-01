@@ -6804,7 +6804,8 @@ def test_where_the_freeform_route_raises_the_llm_freeform_act_raises_and_no_note
 
 def test_the_llm_freeform_entry_stands_where_its_step_stood_and_the_old_step_is_gone():
     steps = router_mod.LADDER_STEPS
-    assert steps[-2:] == ("_claim_subject_reading", "_claim_llm_freeform") and steps.count("_claim_llm_freeform") == 1
+    assert steps[-3:] == ("_claim_subject_reading", "_claim_act_card", "_claim_llm_freeform") \
+        and steps.count("_claim_llm_freeform") == 1
     assert not hasattr(ConversationRouter, "_ladder_llm_freeform")
     assert [router_mod.LADDER_ACTS.count(kind) for kind in (
         "llm_freeform_decision", "llm_freeform_answer")] == [1, 1]
