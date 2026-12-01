@@ -26,6 +26,14 @@ reaches only by chance: once a request's socket is the action's and before
 its connection begins (the search request's, made through
 http_deadline.open_url, and the page's). Their far side accepts every
 connection at once and records the bytes each one receives.
+
+Two cases stop the turn during a TLS handshake, the search request's and the
+page's: their far side hears the TLS opening and never answers, so the
+handshake waits; the connection must still be open when the stop comes (the
+control) and end at once after it. One case stops the turn once the search
+request's connection is made and before its first bytes are sent, with the
+turn's owner held from closing the action until the far side hears something
+or a second passes, which the owner's own poll of the stop allows.
 """
 
 import ipaddress
@@ -58,6 +66,7 @@ class _StandIn:
     answers only once released (the page stand-in answers at once)."""
 
     def __init__(self, body, *, code=200, hold=True):
+        self.body = body
         self.requests = []
         self.received = threading.Event()
         self.release = threading.Event()
@@ -76,7 +85,7 @@ class _StandIn:
                     (time.monotonic(), self.command, self.path, payload))
                 stand_in.received.set()
                 stand_in.release.wait(15)
-                data = body.encode("utf-8")
+                data = stand_in.body.encode("utf-8")
                 try:
                     self.send_response(code)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -138,15 +147,20 @@ class _SlowToAccept:
 
 
 class _Recording:
-    """A loopback far side that accepts every connection at once and records
-    each with the time it was accepted and the bytes it then received."""
+    """A loopback far side that accepts every connection at once, answers
+    nothing, and records each with the time it was accepted, the bytes it then
+    received, and the time its caller ended it (None while it is open, or when
+    this side gave up after `read_timeout` of silence); `heard` is set by the
+    first bytes."""
 
-    def __init__(self):
+    def __init__(self, read_timeout=1.0):
         self.sock = socket.socket()
         self.sock.bind(("127.0.0.1", 0))
         self.sock.listen(8)
         self.port = self.sock.getsockname()[1]
+        self.read_timeout = read_timeout
         self.accepted = []
+        self.heard = threading.Event()
         threading.Thread(target=self._accept, daemon=True).start()
 
     def _accept(self):
@@ -158,19 +172,24 @@ class _Recording:
                 continue
             except OSError:
                 return
-            row = [time.monotonic(), b""]
+            row = [time.monotonic(), b"", None]
             self.accepted.append(row)
             threading.Thread(target=self._read, args=(conn, row), daemon=True).start()
 
     def _read(self, conn, row):
-        conn.settimeout(1.0)
+        conn.settimeout(self.read_timeout)
         try:
             while True:
                 data = conn.recv(4096)
                 if not data:
+                    row[2] = time.monotonic()
                     return
                 row[1] += data
+                self.heard.set()
+        except socket.timeout:
+            return
         except OSError:
+            row[2] = time.monotonic()
             return
         finally:
             conn.close()
@@ -202,10 +221,10 @@ def services(monkeypatch):
         return original_addresses(host, port, remaining)
 
     # Every connection a socket makes, whoever made the socket: the page's
-    # public stand-in address goes to loopback, anything else not loopback is
-    # refused.
+    # public stand-in address (at either page port) goes to loopback, anything
+    # else not loopback is refused.
     def connect(sock, address):
-        if tuple(address[:2]) == PUBLIC_STAND_IN:
+        if address[0] == PUBLIC_STAND_IN[0]:
             _PAGE_TARGET["connecting"].set()
             return original_connect(sock, ("127.0.0.1", _PAGE_TARGET["port"]))
         if address[0] != "127.0.0.1":
@@ -227,19 +246,25 @@ def services(monkeypatch):
         stand_in.close()
 
 
-def _stop_inside(monkeypatch, point, stop_now):
+def _stop_inside(monkeypatch, point, stop_now, hold_close_until=None):
     """Stop the turn from inside its action, once, at `point`: "search" is
     the first socket the action adopts (the search request's, made through
     http_deadline.open_url), "page" the page's socket, each once it is the
-    action's and before its connection begins. The worker is held there until
+    action's and before its connection begins; the worker is held there until
     the turn's owner has closed the action, so the stop falls between the
-    socket's adoption and its first packet."""
+    socket's adoption and its first packet. "first-send" is the search
+    request's connection once it is made (http_deadline.contacted) and before
+    its first bytes are sent; there the turn's owner is held from closing the
+    action until `hold_close_until` is set or a second has passed."""
     fired = threading.Event()
     closed = threading.Event()
     original_close = http_deadline.StartedAction.close
     original_adopt = http_deadline.StartedAction.adopt
+    original_contacted = http_deadline.contacted
 
     def close(action):
+        if hold_close_until is not None:
+            hold_close_until.wait(1.0)
         original_close(action)
         closed.set()
 
@@ -251,12 +276,21 @@ def _stop_inside(monkeypatch, point, stop_now):
         stop_now()
         closed.wait(10)
 
+    def contacted(host):
+        original_contacted(host)
+        if not fired.is_set():
+            fired.set()
+            stop_now()
+
     monkeypatch.setattr(http_deadline.StartedAction, "close", close)
-    monkeypatch.setattr(http_deadline.StartedAction, "adopt", adopt)
+    if point == "first-send":
+        monkeypatch.setattr(http_deadline, "contacted", contacted)
+    else:
+        monkeypatch.setattr(http_deadline.StartedAction, "adopt", adopt)
 
 
 def _exchange(services, monkeypatch, *, ending, serper, stop_when=None, far=None,
-              stop_inside=None):
+              stop_inside=None, hold_close_until=None, page_wait=12):
     """Serve the call under a bound turn; end it with `ending` once the first
     search request has arrived, or, with `stop_when`, once that event is set
     and the connection it marks has had time to send its first packet (the
@@ -275,7 +309,7 @@ def _exchange(services, monkeypatch, *, ending, serper, stop_when=None, far=None
     stopped_at = []
     if stop_inside is not None:
         _stop_inside(monkeypatch, stop_inside, lambda: (
-            stopped_at.append(time.monotonic()), stop.cancel(ending)))
+            stopped_at.append(time.monotonic()), stop.cancel(ending)), hold_close_until)
 
     def owner():
         turn_work.bind(work)
@@ -321,7 +355,7 @@ def _exchange(services, monkeypatch, *, ending, serper, stop_when=None, far=None
     if far is not None:
         far.open()
     if stop_inside is None:
-        services["page"].received.wait(12)
+        services["page"].received.wait(page_wait)
     time.sleep(0.5)
     sent = [(name, t, method, path) for name, stand_in in services.items()
             for (t, method, path, _payload) in stand_in.requests]
@@ -412,7 +446,7 @@ def test_a_stop_between_a_sockets_adoption_and_its_connection_connects_nothing(
                 "words": seen.get("words"), "panel_words": seen.get("panel_words"),
                 "sent": [(name, round(t - stop_at, 3), method, path)
                          for name, t, method, path in sent],
-                "far_side": [(round(t - stop_at, 3), data[:240]) for t, data in far.accepted]}
+                "far_side": [(round(t - stop_at, 3), data[:240]) for t, data, _end in far.accepted]}
     # What the machine sent after the stop: nothing, not even a connection.
     assert not far.accepted, exchange
     assert not [row for row in sent if row[1] > stop_at], exchange
@@ -431,3 +465,73 @@ def test_a_stop_between_a_sockets_adoption_and_its_connection_connects_nothing(
             assert "Before the stop it had already contacted 127.0.0.1." in words, exchange
             assert PAGE_HOST not in words, exchange
         assert "finished" not in words and "may still complete" not in words, exchange
+
+
+def _far_side(far, stop_at):
+    return [(round(t - stop_at, 3), data[:240], None if end is None else round(end - stop_at, 3))
+            for t, data, end in far.accepted]
+
+
+def _stopped_words(seen, exchange, contacted):
+    deadline = time.monotonic() + 1.0
+    while turn_wait.worker_counts()["active"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert turn_wait.worker_counts()["active"] == 0, exchange
+    for words in (seen.get("words"), seen.get("panel_words")):
+        assert words.startswith("Stopped at your request."), exchange
+        assert "The action that was running was stopped, and nothing more was sent from it." in words, exchange
+        assert "Before the stop it had already contacted %s." % contacted in words, exchange
+        assert "finished" not in words and "may still complete" not in words, exchange
+
+
+@pytest.mark.parametrize("point", ["search", "page"], ids=[
+    "the-search-request-through-open_url", "the-page-fetch"])
+def test_a_stop_during_a_tls_handshake_ends_the_connection_at_once(services, monkeypatch, point):
+    far = _Recording(read_timeout=6.0)
+    if point == "search":
+        monkeypatch.setattr(web_search, "DDG_URL", "https://127.0.0.1:%d/html/" % far.port)
+    else:
+        monkeypatch.setitem(_PAGE_TARGET, "port", far.port)
+        monkeypatch.setattr(services["ddg"], "body", RESULTS_PAGE.replace("http://", "https://"))
+    try:
+        seen, stop_at, sent = _exchange(services, monkeypatch, ending="stopped-by-user",
+                                        serper=False, stop_when=far.heard, page_wait=0)
+    finally:
+        far.close()
+    exchange = {"request": REQUEST, "call": CALL, "ending": "stopped-by-user", "stop": point,
+                "words": seen.get("words"), "panel_words": seen.get("panel_words"),
+                "sent": [(name, round(t - stop_at, 3), method, path)
+                         for name, t, method, path in sent],
+                "far_side": _far_side(far, stop_at)}
+    # The far side heard the TLS opening (a handshake record) on the one
+    # connection before the stop, and that connection was still open when the
+    # stop came: the control, the handshake waiting on an answer that never
+    # comes. The stop then ended it at once.
+    assert len(far.accepted) == 1, exchange
+    _accepted_at, data, ended_at = far.accepted[0]
+    assert data[:1] == b"\x16", exchange
+    assert ended_at is not None and ended_at > stop_at, exchange
+    assert ended_at - stop_at <= 0.5, exchange
+    assert not [row for row in sent if row[1] > stop_at], exchange
+    _stopped_words(seen, exchange, "127.0.0.1" if point == "search" else "127.0.0.1 and page.test")
+
+
+def test_a_stop_once_a_connection_is_made_sends_none_of_the_request(services, monkeypatch):
+    far = _Recording()
+    monkeypatch.setattr(web_search, "DDG_URL", "http://127.0.0.1:%d/html/" % far.port)
+    try:
+        seen, stop_at, sent = _exchange(services, monkeypatch, ending="stopped-by-user",
+                                        serper=False, stop_inside="first-send",
+                                        hold_close_until=far.heard)
+    finally:
+        far.close()
+    exchange = {"request": REQUEST, "call": CALL, "ending": "stopped-by-user", "stop": "first-send",
+                "words": seen.get("words"), "panel_words": seen.get("panel_words"),
+                "sent": [(name, round(t - stop_at, 3), method, path)
+                         for name, t, method, path in sent],
+                "far_side": _far_side(far, stop_at)}
+    # The connection was made before the stop; none of the request is sent on it.
+    assert len(far.accepted) == 1, exchange
+    assert far.accepted[0][1] == b"", exchange
+    assert not [row for row in sent if row[1] > stop_at], exchange
+    _stopped_words(seen, exchange, "127.0.0.1")

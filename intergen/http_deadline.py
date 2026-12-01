@@ -12,6 +12,7 @@ import math
 import os
 import selectors
 import socket
+import ssl
 import threading
 import time
 import urllib.request
@@ -99,9 +100,14 @@ class StartedAction:
 
 
 def _shut(sock) -> bool:
-    """Shut both directions; the socket's own holder closes it."""
+    """Shut both directions; the socket's own holder closes it. A TLS socket
+    is shut beneath its TLS layer, which its holder may be using in another
+    thread: that holder's TLS call then ends on the shut connection."""
     try:
-        sock.shutdown(socket.SHUT_RDWR)
+        if isinstance(sock, ssl.SSLSocket):
+            socket.socket.shutdown(sock, socket.SHUT_RDWR)
+        else:
+            sock.shutdown(socket.SHUT_RDWR)
         return True
     except OSError:
         return False
@@ -311,6 +317,9 @@ def open_url(request, *, timeout: float, deadline: float | None = None):
             check_action()
             if self.sock is None:
                 self.connect()
+                # Making the connection takes time: the stop is looked at
+                # again before its first bytes are sent.
+                check_action()
             self.sock.settimeout(remaining())
             return super().send(data)
 
@@ -323,6 +332,10 @@ def open_url(request, *, timeout: float, deadline: float | None = None):
             host = self._tunnel_host or self.host
             self.sock = self._context.wrap_socket(
                 self.sock, server_hostname=host, do_handshake_on_connect=False)
+            # The wrap detaches the socket the action adopted: the TLS socket
+            # is adopted in its place before its handshake sends anything, so
+            # a Stop shuts it during the handshake and after.
+            adopt_socket(self.sock)
             self.sock.settimeout(remaining())
             self.sock.do_handshake()
 

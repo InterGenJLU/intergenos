@@ -181,7 +181,13 @@ def _fetch_page_text(url: str, *, deadline: float | None = None) -> tuple[str, s
             if parsed.scheme == "https":
                 context = ssl.create_default_context()
                 sock.settimeout(remaining())
-                sock = context.wrap_socket(sock, server_hostname=host)
+                # The wrap detaches the socket the action adopted: the TLS
+                # socket is adopted in its place before its handshake sends
+                # anything, so a Stop shuts it during the handshake and after.
+                sock = context.wrap_socket(sock, server_hostname=host,
+                                           do_handshake_on_connect=False)
+                http_deadline.adopt_socket(sock)
+                sock.do_handshake()
             connection.sock = sock
             sock.settimeout(remaining())
             path = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
