@@ -142,6 +142,16 @@ class SearchPageEvidenceTests(unittest.TestCase):
         sock = mock.Mock()
         context = mock.Mock()
         context.wrap_socket.return_value = sock
+        # The page connection, as the page fetch makes it: the socket it
+        # creates is given its timeout, then connects. `connect` records each
+        # connection's address with that timeout and returns the socket.
+        connect = mock.Mock(return_value=sock)
+
+        def connect_page(address):
+            last = sock.settimeout.call_args
+            return connect(address, timeout=last.args[0] if last else None)
+
+        sock.connect.side_effect = connect_page
         # The network is entirely simulated. TEST-NET represents the public peer;
         # the classifier stand-in admits only that documentation address.
         with mock.patch.dict("os.environ", {}, clear=True), \
@@ -151,7 +161,7 @@ class SearchPageEvidenceTests(unittest.TestCase):
                 ]) as lookup, \
                 mock.patch("ipaddress.ip_address", side_effect=lambda value:
                            SimpleNamespace(is_global=value == "192.0.2.10")), \
-                mock.patch("socket.create_connection", return_value=sock) as connect, \
+                mock.patch("socket.socket", return_value=sock), \
                 mock.patch("ssl.create_default_context", return_value=context), \
                 mock.patch("http.client.HTTPConnection", return_value=connection):
             yield search_call, lookup, connect, connection, response
@@ -352,11 +362,14 @@ class LocalPageBoundaryTests(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever,
                                   kwargs={"poll_interval": 0.01})
         thread.start()
-        real_connect = socket.create_connection
+        real_connect = socket.socket.connect
 
-        def connect(address, *args, **kwargs):
-            self.assertEqual(address, ("192.0.2.10", 80))
-            return real_connect(server.server_address, *args, **kwargs)
+        # Every socket's connect: the page's documentation address goes to the
+        # local server; a connection to anything else is made as asked.
+        def connect(sock, address):
+            if tuple(address[:2]) == ("192.0.2.10", 80):
+                return real_connect(sock, server.server_address)
+            return real_connect(sock, address)
 
         real_lookup = socket.getaddrinfo
 
@@ -369,7 +382,7 @@ class LocalPageBoundaryTests(unittest.TestCase):
 
         try:
             with mock.patch("socket.getaddrinfo", side_effect=lookup), \
-                    mock.patch("socket.create_connection", side_effect=connect), \
+                    mock.patch.object(socket.socket, "connect", connect), \
                     mock.patch("ipaddress.ip_address", side_effect=lambda value:
                                SimpleNamespace(is_global=value == "192.0.2.10")):
                 yield "http://fixture.invalid/opening"
@@ -424,18 +437,20 @@ class LocalPageBoundaryTests(unittest.TestCase):
                     self.assertEqual(host, "127.0.0.1")
                     return real_lookup(host, port, *args, **kwargs)
 
-                def connect(destination, *args, **kwargs):
-                    self.assertEqual(destination, ("192.0.2.10", 443))
+                real_socket_connect = socket.socket.connect
+
+                # The page socket's connect, to the full queue's listener.
+                def connect(sock, destination):
+                    self.assertEqual(tuple(destination[:2]), ("192.0.2.10", 443))
                     started = time.monotonic()
-                    conn = real_connect(address, *args, **kwargs)
+                    real_socket_connect(sock, address)
                     connect_times.append(time.monotonic() - started)
-                    return conn
 
                 thread = threading.Thread(target=serve)
                 thread.start()
                 try:
                     with mock.patch("socket.getaddrinfo", side_effect=lookup), \
-                            mock.patch("socket.create_connection", side_effect=connect), \
+                            mock.patch.object(socket.socket, "connect", connect), \
                             mock.patch("ipaddress.ip_address", side_effect=lambda value:
                                        SimpleNamespace(is_global=value == "192.0.2.10")), \
                             mock.patch.object(web_search, "_PAGE_TIMEOUT", 2.0):
