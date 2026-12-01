@@ -17,6 +17,7 @@ from collections.abc import Collection, Mapping
 from contextlib import closing
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import quote_from_bytes
 
 from intergen.howto import _subject_words
 
@@ -140,7 +141,8 @@ def read_subject_names(root: str | Path) -> dict[str, frozenset[str]]:
     except FileNotFoundError:
         pass
     else:
-        with closing(sqlite3.connect(database.as_uri() + "?mode=ro&immutable=1", uri=True)) as connection:
+        uri = "file:" + quote_from_bytes(os.fsencode(database)) + "?mode=ro&immutable=1"
+        with closing(sqlite3.connect(uri, uri=True)) as connection:
             for (name,) in connection.execute("SELECT name FROM installed"):
                 add("package", name)
 

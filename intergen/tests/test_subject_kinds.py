@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Subject kinds are read from a supplied name inventory and a fixed table."""
 import importlib
+import json
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -205,3 +208,26 @@ def test_logged_in_control_keeps_the_security_kind():
     kinds = reader().read_subject_kinds("is anyone else logged in", names={})
     assert set(kinds) == {"part:security"}
     assert "logged" in kinds["part:security"]
+
+
+def test_package_inventory_path_with_uri_characters(fixture_root):
+    root = fixture_root / "quoted ?#% ü"
+    database = root / "var/lib/igos/pkm.db"
+    database.parent.mkdir(parents=True)
+    database.write_bytes((fixture_root / "var/lib/igos/pkm.db").read_bytes())
+    assert reader().read_subject_names(root)["package"] == frozenset({"axpackage"})
+
+
+def test_package_inventory_does_not_load_network_clients(fixture_root):
+    tree = Path(reader().__file__).parent.parent
+    code = (
+        "import json,sys;sys.path.insert(0,sys.argv[1]);"
+        "from intergen.subject_kinds import read_subject_names;"
+        "read_subject_names(sys.argv[2]);"
+        "print(json.dumps(sorted({'urllib.request','http.client','email'} & set(sys.modules))))"
+    )
+    result = subprocess.check_output(
+        [sys.executable, "-I", "-B", "-c", code, str(tree), str(fixture_root)],
+        text=True,
+    )
+    assert json.loads(result) == []
