@@ -179,7 +179,29 @@ def test_the_supplied_table_is_closed():
     path = Path(reader().__file__).with_name("data") / "subject-kinds.tsv"
     rows = [line.split("\t") for line in path.read_text().splitlines()
             if line and not line.startswith("#")]
-    assert len(rows) == len({tuple(row) for row in rows}) == 119
+    assert len(rows) == len({tuple(row) for row in rows}) == 150
     assert {row[0] for row in rows} == {
-        "run", "sensor", "device", "resource", "storage", "network", "security", "identity"
+        "run", "sensor", "device", "resource", "storage", "network", "security", "identity", "whole"
     }
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("how is the machine doing", {"part:whole": frozenset({"machine"})}),
+    ("who else is on this box", {
+        "part:security": frozenset({"who else"}), "part:whole": frozenset({"box"}),
+    }),
+    ("how long has it been up", {"part:resource": frozenset({"been up"})}),
+    ("when was the last reboot", {
+        "part:resource": frozenset({"last reboot"}),
+        "program": frozenset({"reboot"}), "unit": frozenset({"reboot"}),
+    }),
+])
+def test_machine_people_and_uptime_idioms(text, expected):
+    names = {"program": {"reboot"}, "unit": {"reboot"}}
+    assert reader().read_subject_kinds(text, names=names) == expected
+
+
+def test_logged_in_control_keeps_the_security_kind():
+    kinds = reader().read_subject_kinds("is anyone else logged in", names={})
+    assert set(kinds) == {"part:security"}
+    assert "logged" in kinds["part:security"]

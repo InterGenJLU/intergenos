@@ -21,7 +21,7 @@ from pathlib import Path
 from intergen.howto import _subject_words
 
 _FAMILIES = frozenset((
-    "run", "sensor", "device", "resource", "storage", "network", "security", "identity",
+    "run", "sensor", "device", "resource", "storage", "network", "security", "identity", "whole",
 ))
 _NAME_KINDS = ("package", "program", "unit", "device", "devclass", "mount", "dir", "user")
 _PROGRAM_DIRS = ("usr/local/sbin", "usr/local/bin", "usr/sbin", "usr/bin", "sbin", "bin")

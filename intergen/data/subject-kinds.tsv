@@ -121,3 +121,34 @@ identity	date
 identity	clock
 identity	language
 identity	locale
+whole	machine
+whole	computer
+whole	pc
+whole	laptop
+whole	box
+whole	rig
+whole	workstation
+security	anyone
+security	anybody
+security	someone
+security	somebody
+security	nobody
+security	everyone
+security	everybody
+security	remote
+security	remotely
+security	who else
+security	other people
+security	other users
+resource	been up
+resource	been on
+resource	been running
+resource	since boot
+resource	since reboot
+resource	since restart
+resource	last boot
+resource	last reboot
+resource	last restart
+resource	booted
+resource	rebooted
+resource	powered on
