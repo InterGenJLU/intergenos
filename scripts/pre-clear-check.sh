@@ -18,19 +18,28 @@
 
 set -uo pipefail
 
-REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "")
-if [ -z "$REPO_ROOT" ]; then
-    echo "[pre-clear] ERROR: not in a git repo." >&2
+if ! REPO_ROOT=$(git rev-parse --show-toplevel) || [ -z "$REPO_ROOT" ]; then
+    echo "[pre-clear] ERROR: cannot check repository root; git rev-parse failed." >&2
     exit 2
 fi
-cd "$REPO_ROOT"
+cd "$REPO_ROOT" || exit 2
 
 problems=0
 
 echo "=== [pre-clear] working tree clean? ==="
-STATUS=$(git status --porcelain)
-TRACKED_DIRT=$(git status --porcelain | grep -v '^??' | wc -l)
-UNTRACKED=$(git status --porcelain | grep '^??' | wc -l)
+if ! STATUS=$(git status --porcelain); then
+    echo "[pre-clear] ERROR: cannot check working tree; git status failed." >&2
+    exit 2
+fi
+TRACKED_DIRT=0
+UNTRACKED=0
+while IFS= read -r row; do
+    case "$row" in
+        '') ;;
+        '??'*) UNTRACKED=$((UNTRACKED + 1)) ;;
+        *) TRACKED_DIRT=$((TRACKED_DIRT + 1)) ;;
+    esac
+done <<< "$STATUS"
 if [ "$TRACKED_DIRT" -gt 0 ]; then
     echo "  FAIL: $TRACKED_DIRT tracked file(s) have uncommitted changes."
     echo "$STATUS" | grep -v '^??' | head -10 | sed 's/^/    /'
@@ -49,16 +58,24 @@ fi
 if [ "$UNTRACKED" -gt 0 ]; then
     echo ""
     echo "  INFO: $UNTRACKED untracked file(s) present:"
-    git status --porcelain | grep '^??' | head -10 | sed 's/^/    /'
+    echo "$STATUS" | grep '^??' | head -10 | sed 's/^/    /'
     echo "  These are non-blocking but consider: should they be committed, .gitignored, or moved?"
 fi
 
 echo ""
 echo "=== [pre-clear] stash list (anonymous WIP forbidden) ==="
-STASHES=$(git stash list)
+if ! STASHES=$(git stash list); then
+    echo "[pre-clear] ERROR: cannot check stashes; git stash list failed." >&2
+    exit 2
+fi
 if [ -n "$STASHES" ]; then
     echo "$STASHES" | sed 's/^/  /'
-    ANON_COUNT=$(echo "$STASHES" | grep -cE '^stash@\{[0-9]+\}: WIP on' || true)
+    ANON_COUNT=0
+    while IFS= read -r row; do
+        if [[ "$row" =~ ^stash@\{[0-9]+\}:\ WIP\ on ]]; then
+            ANON_COUNT=$((ANON_COUNT + 1))
+        fi
+    done <<< "$STASHES"
     if [ "$ANON_COUNT" -gt 0 ]; then
         echo ""
         echo "  FAIL: $ANON_COUNT anonymous WIP stash(es)."
@@ -73,12 +90,24 @@ fi
 
 echo ""
 echo "=== [pre-clear] master sync vs origin ==="
-LOCAL=$(git rev-parse master 2>/dev/null || echo "")
-REMOTE=$(git rev-parse origin/master 2>/dev/null || echo "")
-if [ -n "$LOCAL" ] && [ -n "$REMOTE" ] && [ "$LOCAL" != "$REMOTE" ]; then
-    BASE=$(git merge-base master origin/master 2>/dev/null || echo "")
+if ! LOCAL=$(git rev-parse --verify master) || [ -z "$LOCAL" ]; then
+    echo "[pre-clear] ERROR: cannot check sync; local master is unavailable." >&2
+    exit 2
+fi
+if ! REMOTE=$(git rev-parse --verify origin/master) || [ -z "$REMOTE" ]; then
+    echo "[pre-clear] ERROR: cannot check sync; origin/master is unavailable." >&2
+    exit 2
+fi
+if [ "$LOCAL" != "$REMOTE" ]; then
+    if ! BASE=$(git merge-base master origin/master) || [ -z "$BASE" ]; then
+        echo "[pre-clear] ERROR: cannot check sync; git merge-base failed." >&2
+        exit 2
+    fi
     if [ "$BASE" = "$REMOTE" ]; then
-        AHEAD=$(git rev-list --count origin/master..master)
+        if ! AHEAD=$(git rev-list --count origin/master..master); then
+            echo "[pre-clear] ERROR: cannot check commit count; git rev-list failed." >&2
+            exit 2
+        fi
         echo "  WARN: local master is AHEAD of origin by $AHEAD commit(s) — push before clear."
         problems=$((problems + 1))
     elif [ "$BASE" = "$LOCAL" ]; then
