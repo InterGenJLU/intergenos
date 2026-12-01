@@ -6979,6 +6979,19 @@ def _unread_dates(text: str) -> "set[tuple]":
     return out
 
 
+def _unread_figures(text: str) -> "set[tuple[str, str]]":
+    """Each figure of a reading in `text` as (number, unit): "2.1 GB",
+    "2.1GB" and "2.1 G" are one figure, "14 percent" and "14%" one, and a
+    number inside another ("20" in 2026) none."""
+    out = set()
+    for m in _UNREAD_FIGURE_RE.finditer(text):
+        unit = m.group(0)[len(m.group("num")):].strip().lower()
+        unit = ("%" if unit in ("%", "percent") else
+                "°" if unit.startswith(("°", "degree")) else unit[:1])
+        out.add((m.group("num"), unit))
+    return out
+
+
 def _unread_times(text: str) -> "set[tuple]":
     """Each clock time in `text` as (hour on a 24-hour clock, minute)."""
     out = set()
@@ -7064,6 +7077,7 @@ def unread_claim_marker(draft: str, *, context=()) -> "str | None":
     handed = "\n".join(held)
     person = held[-1] if held else ""
     handed_dates, handed_times = _unread_dates(handed), _unread_times(handed)
+    handed_figures = _unread_figures(handed)
     for block in _UNREAD_FENCE_RE.findall(draft or ""):
         if (_unread_dates(block) - handed_dates) or (_unread_times(block) - handed_times):
             return _UNREAD_RESULT_MARKER + block.strip("`\n ")[:200]
@@ -7077,8 +7091,7 @@ def unread_claim_marker(draft: str, *, context=()) -> "str | None":
                 else _UNREAD_CLAIM_MARKER)
         for part, words in claims:
             if part == "figure":
-                numbers = {f.group("num") for f in _UNREAD_FIGURE_RE.finditer(words)}
-                if _UNREAD_LOAD_RE.search(words) or any(n not in handed for n in numbers):
+                if _UNREAD_LOAD_RE.search(words) or (_unread_figures(words) - handed_figures):
                     return lead + sentence
             elif not (_unread_said(words, person) or _unread_said(sentence, person)):
                 return lead + sentence
