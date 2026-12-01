@@ -2596,9 +2596,15 @@ def _request_fit_commands(text: str) -> "list[tuple[str, list[str]]]":
                 continue
             if tool not in known:
                 continue
-            if standalone and (tool in _tool_surface()
-                               or not all(safety._COMMAND_TOKEN_RE.match(a) for a in args)):
+            # A line of its own: the capability reader reads the first-party
+            # tools' lines (_iter_invocations above); any other program's is
+            # read by the same rule, which takes its first word as an operand.
+            if standalone and tool in _tool_surface():
                 continue
+            if standalone and args:
+                args = safety._line_command_args(args, operand_first=True)
+                if args is None:
+                    continue
             if prose:
                 args = safety._lead_command_args(tool, " ".join(args))
             if (args and args[0].casefold() in safety._PROSE_OPENERS

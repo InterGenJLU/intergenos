@@ -8209,6 +8209,61 @@ _PROSE_OPENERS = frozenset({
 })
 _PROSE_AFTER_A_COMMAND = _PROSE_OPENERS | _PRONOUNS_AFTER_A_TOOL
 
+# An option as a parser reads it: its name, before any "=value".
+_OPTION_NAME_RE = re.compile(r"^--?\w[\w.\-]*$")
+
+
+def _line_command_args(args: "list[str]", *, operand_first: bool = False
+                       ) -> "list[str] | None":
+    """The arguments of a command line, read as one, or None when its words
+    are prose.
+
+    Every argument is one opaque word. A quoted name, a ~ path, a variable, a
+    glob, a trailing comma or a parenthesis is the shell's to read, and
+    refusing the whole line for one of them left the subcommand and options in
+    front of it unread: a fenced `pkm open -t text "menu.txt"`, where pkm has no
+    open, was screened clean. Only the positions a parser judges are read for
+    prose: the first word, where a subcommand stands (command-shaped, never a
+    word a sentence goes on with, never capitalised, which is how a title
+    reads), and the name of each option; and the line's last word, which ends
+    a sentence with a full stop, a colon, a question or an exclamation mark
+    (`intergen package install.`, `pkm cache can archive everything here.`).
+    `operand_first`: the program takes no subcommand, so its first word is an
+    operand like any other, and only a sentence's opener, a capital or
+    punctuation alone makes it prose. A line longer than _MAX_COMMAND_TOKENS is
+    read for its first words."""
+    if not args:
+        return None
+    head = args[0]
+    if head.lower() in _PROSE_OPENERS or head[:1].isupper():
+        return None
+    if args[-1][-1:] in (".", ":", "?", "!") and not _is_placeholder(args[-1]):
+        return None
+    # The words as a shell reads them (a quoted phrase is one word): a word
+    # before the last that ends a clause is a sentence's ("pkm pauses for
+    # consent, runs ..."); and a line longer than _MAX_COMMAND_TOKENS, refused
+    # whole before, is prose when a word of it is one a sentence goes on with
+    # ("pkm pulls in dependencies automatically and verifies each ...", a
+    # curated answer's line). A single letter is as often an operand as the
+    # article.
+    words = _command_line_words(" ".join(args))
+    if any(w[-1:] in (",", ";", ".", ":", "?", "!") and not _is_placeholder(w)
+           for w in words[1:-1]):
+        return None
+    if len(args) > _MAX_COMMAND_TOKENS and any(
+            len(w) > 1 and w.lower() in _PROSE_AFTER_A_COMMAND for w in words[1:]):
+        return None
+    if operand_first:
+        if not re.search(r"[\w~/$*]", head):
+            return None
+    elif not _COMMAND_TOKEN_RE.match(head):
+        return None
+    read = args[:_MAX_COMMAND_TOKENS]
+    if not all(_OPTION_NAME_RE.match(token.partition("=")[0]) for token in read
+               if token.startswith("-") and token not in ("-", "--")):
+        return None
+    return read
+
 
 def _standalone_line_invocation(line: str) -> "tuple[str, list[str]] | None":
     """(tool, args) if this whole LINE is a command line, else None."""
@@ -8218,21 +8273,15 @@ def _standalone_line_invocation(line: str) -> "tuple[str, list[str]] | None":
     tool = m.group(1).lower()
     # A shell comment after the command is no part of it: its words are not
     # command-shaped, and read with them the line was no command line.
-    args = _without_trailing_comment(
-        _before_closing_delimiter(line[m.end():])).split()
-    if not args or len(args) > _MAX_COMMAND_TOKENS:
-        return None
-    if not all(_COMMAND_TOKEN_RE.match(a) for a in args):
-        return None
-    if args[0].lower() in _PROSE_OPENERS:
-        return None
     # Every subcommand and flag of every shipped first-party tool is lower case
     # — asserted against the real surface by
     # test_every_real_subcommand_is_lower_case, so a tool that ever ships a
     # capitalised one fails that test instead of being silently unreadable here.
     # A capitalised word after the tool name is therefore English, and it is how
-    # a document TITLE reads: "InterGen Tool Author Guide".
-    if args[0][:1].isupper():
+    # a document TITLE reads: "InterGen Tool Author Guide" (_line_command_args).
+    args = _line_command_args(_without_trailing_comment(
+        _before_closing_delimiter(line[m.end():])).split())
+    if args is None:
         return None
     return tool, args
 
@@ -8457,7 +8506,8 @@ def _iter_invocations(text: str, *, read_denials: bool = False
             if (not first or first[0][:1].isupper()
                     or first[0].lower() in _PROSE_OPENERS
                     or not re.fullmatch(r"[\w./-]+", first[0])
-                    or not all(_COMMAND_TOKEN_RE.match(a) for a in first[1:])):
+                    or (first[1:] and _line_command_args(
+                        first[1:], operand_first=True) is None)):
                 continue
         hits = [hit for part in parts
                 if (hit := _standalone_line_invocation(part)) is not None]
