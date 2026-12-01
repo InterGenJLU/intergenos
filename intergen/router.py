@@ -4234,6 +4234,87 @@ def _subject_plan(found: "_TurnSubject", mapped: dict
     return readings, word, why, command, bool(rows or readers or unread)
 
 
+# THE QUESTION FORMS the subject's entry answers for itself, A CLOSED LIST
+# (ConversationRouter._claim_subject_reading): a turn that reaches the entry
+# and for whose subject the classifier names no read-only class is still the
+# entry's where its text ENDS in one of these forms and the form's WORD is a
+# word of a reader's row that the subject holds (_reader_words). The reader
+# then answers, or the card where it reads nothing. Words may stand before a
+# form (hey, can you tell me); after it, at most one of _QUESTION_NOW. WORD is
+# the row's word, alone or with s, with at most one word of _QUESTION_BEFORE
+# before it and one of _QUESTION_AFTER after it: the words that say which of
+# a reader's readings is meant (the cpu temperature, the fan speed, the dns
+# servers), so that a thing beside the part (a driver, a password) stands in
+# no form. A form with words after it (is my printer paused in the app) is
+# none: it asks of more than the part. "set up" stands only inside a what or
+# which question, where it is a state; a request to set a thing up is in no
+# form. The list is read on the text alone and is no feature of the
+# classifier: the fourth family's counted set is as it was.
+_QUESTION_BEFORE = "cpu|gpu|login|default|current"
+_QUESTION_AFTER = ("speed|rpm|level|capacity|status|state|percentage|queue|"
+                   "queues|address|addresses|server|servers|session|doing")
+# The states a form asks after: how a part is, as its reader reads it.
+_QUESTION_STATES = ("paused|ready|idle|online|offline|working|busy|stuck|"
+                    "connected|up|down|on|off|running|spinning|printing|"
+                    "charging")
+_QUESTION_FORMS = (
+    ("is there a WORD",
+     "is there (?:a|an|any) WORD"
+     "(?: (?:here|on this machine|connected|set up|installed))?"),
+    ("is the WORD in a state",
+     "(?:is|are) (?:(?:my|the) )?WORD (?:still )?(?:STATES)"),
+    ("what WORD is set up",
+     "(?:what|which) WORD (?:is|are) "
+     "(?:set up|configured|installed|connected|in use)"
+     "(?: (?:here|on this machine))?"),
+    ("what WORD does this machine use",
+     "(?:what|which) WORD does "
+     "(?:this machine|this computer|my computer) use"),
+    ("what WORD is this", "(?:what|which) WORD is this"),
+    ("what is the WORD",
+     "(?:what is|what are|what's|whats) (?:my|the) WORD"),
+)
+_QUESTION_NOW = ("right now|now|currently|at the moment|at this moment|"
+                 "these days|today")
+# THE GUARD, closed: a text that holds one of these words asks for advice, a
+# purchase, a how or a why, or of a thing beside the part, and is in no form.
+# The words "i need to know" before a question are not read by it: they ask
+# for nothing but the answer.
+_QUESTION_GUARD = frozenset(
+    "should best recommend buy need how why driver for".split())
+_QUESTION_NEED_TO_KNOW_RE = re.compile(r"(?:^| )i need to know(?= |$)")
+_QUESTION_TOKEN_RE = re.compile(r"[a-z0-9]+(?:['-][a-z0-9]+)*")
+
+
+def _reader_words(found: "_TurnSubject", mapped: dict) -> "frozenset[str]":
+    """The person's words for the subject that a row of the map's readers
+    holds (KIND:WORD): the words a question form may ask about."""
+    held = {f"{kind}:{word}": word
+            for kind, words in found.words.items() for word in words}
+    return frozenset(held[key] for row in mapped["readers"]
+                     for key in row.get("subjects", ()) if key in held)
+
+
+def _question_form(text: str, words: "frozenset[str]") -> str:
+    """The form of _QUESTION_FORMS that ``text`` ends in, asked about one of
+    ``words``, by its name; "" where it ends in none, where no word is given,
+    and where the guard holds a word of the text. It reads the text alone."""
+    said = " ".join(_QUESTION_TOKEN_RE.findall(text.lower()))
+    if not words or (_QUESTION_GUARD
+                     & set(_QUESTION_NEED_TO_KNOW_RE.sub(" ", said).split())):
+        return ""
+    word = "(?:(?:%s) )?(?:%s)s?(?: (?:%s))?" % (
+        _QUESTION_BEFORE,
+        "|".join(re.escape(held) for held in
+                 sorted(words, key=lambda held: (-len(held), held))),
+        _QUESTION_AFTER)
+    for name, body in _QUESTION_FORMS:
+        asks = body.replace("STATES", _QUESTION_STATES).replace("WORD", word)
+        if re.search(f"(?:^| ){asks}(?: (?:{_QUESTION_NOW}))?$", said):
+            return name
+    return ""
+
+
 def _reader_reading(name: str) -> "str | None":
     """A reader under intergen/readings, read under / as its interface states
     (_READER_STATUSES): each reading a line (_reader_line), and a line more
@@ -10827,7 +10908,11 @@ class ConversationRouter(RouterInterface):
         a row of the map holds the subject and nothing reads it, by an honest
         card that says there is no reading of it here, why where the map
         says, and the command that shows it where one is installed. The card
-        says no state of the machine. A subject the map holds no row for is
+        says no state of the machine. A turn whose subject names no
+        read-only class is still the entry's where its text ends in a
+        question form of the entry's closed list asked about a word of a
+        reader's row (_question_form): that reader answers, or the card. A
+        subject the map holds no row for is
         left to the model's stage, as without the entry: a reading the map
         does not name may still be held elsewhere in the walk, and a card
         would deny it. The classifier is asked with the text as it was typed
@@ -10859,20 +10944,31 @@ class ConversationRouter(RouterInterface):
         unnamed = ((("names_fault", found.names_fault),) if found.names_fault
                    else ())
         said = route_classifier.classify([], turn.original_input, found.subject)
+        form = ""
         if not (said.names in route_classifier.READ_ONLY_GROUP
                 or (said.names is route_classifier.ABSTAIN and said.gates)):
-            return Claim("subject_reading", why=("declined", _s, (
-                ("reason", "the subject names no read-only class, and no "
-                           "gate of the group holds a turn no class is named "
-                           "for"),
-                ("named", said.names)) + unnamed))
+            # No read-only class: the entry's own closed list of question
+            # forms, asked about a word of a reader's row.
+            listed = _readonly_state_map()
+            if listed is not None:
+                form = _question_form(turn.original_input,
+                                      _reader_words(found, listed))
+            if not form:
+                return Claim("subject_reading", why=("declined", _s, (
+                    ("reason", "the subject names no read-only class, and no "
+                               "gate of the group holds a turn no class is "
+                               "named for"),
+                    ("named", said.names)) + unnamed))
         mapped = _readonly_state_map()
         if mapped is None:
             return Claim("subject_reading", why=("declined", _s, (
                 ("reason", "the read-only map cannot be read"),) + unnamed))
         readings, word, unread, command, held = _subject_plan(found, mapped)
         rows, _fault = _dispatch_loaded()
-        row = (None if rows is None or said.names is route_classifier.ABSTAIN
+        # A turn the list holds is answered by its reader, never by the
+        # route of a class that is not read-only.
+        row = (None if rows is None or form
+               or said.names is route_classifier.ABSTAIN
                else rows.get(said.names))
         # The class's own route only where the dispatch would dispatch the
         # class (_class_of_the_turn): its row carries no mark, and the class
@@ -10892,7 +10988,7 @@ class ConversationRouter(RouterInterface):
                      act=("subject_reading_answer", _s, route, readings, word,
                           unread, command, said.names,
                           tuple(tuple(gate[:3]) for gate in said.gates),
-                          found.names_fault))
+                          found.names_fault, form))
 
     def _act_subject_reading_answer(self, turn: "_LadderTurn", claim: "Claim"
                                     ) -> "RouteResult":
@@ -10903,10 +10999,13 @@ class ConversationRouter(RouterInterface):
         model chose; what answered is on the decision path, the exchange is
         written to the conversation as every code-owned answer writes it, and
         the turn is recorded. A subject read without the machine's names has
-        the fault of that read beside what answered."""
+        the fault of that read beside what answered, and a turn the entry
+        took by a question form of its list has the form's name."""
         (_kind, since, route, readings, word, unread, command, named,
-         gates, names_fault) = claim.act
+         gates, names_fault, form) = claim.act
         shown = {"named": named, "gates": [list(gate) for gate in gates]}
+        if form:
+            shown["form"] = form
         if names_fault:
             shown["names_fault"] = names_fault
         if route is not None:

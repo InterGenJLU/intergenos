@@ -1047,3 +1047,204 @@ def test_an_outside_world_question_is_taken_as_it_was(walked, monkeypatch, text,
     if before["source"] in EXTERNAL_ENTRIES:
         assert after["source"] == before["source"], (before["source"], after["source"])
     assert made.router._this_machine_named(text) == ()
+
+
+# -- the question forms
+
+
+# THE ENTRY'S CLOSED LIST OF QUESTION FORMS (router._QUESTION_FORMS): a turn that reaches the entry, for whose subject
+# the classifier names no read-only class and no gate holds, is still the entry's where its text ENDS in a form of the
+# list asked about a word of a reader's row. Each row gives the request, its subject as the readers of the measure
+# give it for this text (kinds, asked, what and the words of each kind), the form, the reader the map's row names,
+# what the reader gives and the reply the person gets: the reader's whole reading.
+PRINTER_READS = {"status": "ok", "default": "office", "errors": [], "readings": [
+    {"name": "office", "state": "is idle.  enabled since Tue 01 Dec 2026 09:00:00 AM CST",
+     "details": ["Printer is ready"]}]}
+PRINTER_REPLY = "office: state is idle.  enabled since Tue 01 Dec 2026 09:00:00 AM CST, details Printer is ready"
+FANS_READ = {"status": "ok", "readings": [FAN_INPUT], "errors": []}
+RADIO_READS = {"status": "ok", "errors": [], "readings": [
+    {"kind": "controller", "name": "hci0", "path": "sys/class/bluetooth/hci0"},
+    {"blocked": False, "hard_blocked": False, "kind": "radio", "name": "hci0", "path": "sys/class/rfkill/rfkill1",
+     "soft_blocked": False}]}
+RADIO_REPLY = "hci0: kind controller\nhci0: blocked no, hard blocked no, kind radio, soft blocked no"
+WIFI_READS = {"status": "ok", "errors": [], "readings": [
+    {"kind": "interface", "name": "wlp0s20f3", "operstate": "up", "path": "sys/class/net/wlp0s20f3"}]}
+WIFI_REPLY = "wlp0s20f3: kind interface, operstate up"
+ZONES_READ = {"status": "ok", "readings": [ACPI_ZONE], "errors": []}
+NETWORK_READS = {"status": "ok", "errors": [], "readings": [
+    {"path": "proc/net/fib_trie", "label": "IPv4 addresses", "address": "192.0.2.10"}]}
+STATE_FORM, THERE_FORM, SET_UP_FORM, WHAT_IS_FORM = (
+    "is the WORD in a state", "is there a WORD", "what WORD is set up", "what is the WORD")
+ANSWERED_BY_THE_LIST = [
+    # The design's forms.
+    ("is there a printer here", ("part:device", "unit"), "", "", {"part:device": ("printer",)},
+     THERE_FORM, "printer", PRINTER_READS, PRINTER_REPLY),
+    ("is my printer paused", ("part:device", "unit"), "", "", {"part:device": ("printer",)},
+     STATE_FORM, "printer", PRINTER_READS, PRINTER_REPLY),
+    ("what printer is set up on this machine", ("machine", "part:device", "unit"), "AS", "noun",
+     {"part:device": ("printer",)}, SET_UP_FORM, "printer", PRINTER_READS, PRINTER_REPLY),
+    ("hey, is the wifi connected at the moment?", ("part:device",), "S", "", {"part:device": ("wifi",)},
+     STATE_FORM, "wifi", WIFI_READS, WIFI_REPLY),
+    # The same family's other shapes: are, no article, still, the states the other readers read; what is the WORD.
+    ("are the fans running", ("part:sensor",), "S", "", {"part:sensor": ("fan",)},
+     STATE_FORM, "fans", FANS_READ, "fan1: rpm 2400"),
+    ("is the fan spinning now", ("part:sensor",), "", "", {"part:sensor": ("fan",)},
+     STATE_FORM, "fans", FANS_READ, "fan1: rpm 2400"),
+    ("is bluetooth on", ("part:device", "unit"), "S", "", {"part:device": ("bluetooth",)},
+     STATE_FORM, "bluetooth", RADIO_READS, RADIO_REPLY),
+    ("is the printer still printing", ("part:device", "unit"), "", "", {"part:device": ("printer",)},
+     STATE_FORM, "printer", PRINTER_READS, PRINTER_REPLY),
+    ("are the printers ready", ("part:device",), "", "", {"part:device": ("printer",)},
+     STATE_FORM, "printer", PRINTER_READS, PRINTER_REPLY),
+    ("what are the temperatures", ("part:sensor",), "", "is", {"part:sensor": ("temperature",)},
+     WHAT_IS_FORM, "temperature", ZONES_READ, "acpitz: celsius 27.8"),
+    ("what is the fan speed", ("part:sensor",), "", "is", {"part:sensor": ("fan",)},
+     WHAT_IS_FORM, "fans", FANS_READ, "fan1: rpm 2400"),
+    ("what is the default gateway", ("part:network", "unit"), "", "is",
+     {"part:network": ("gateway",), "unit": ("default",)},
+     WHAT_IS_FORM, "network", NETWORK_READS, "IPv4 addresses: address 192.0.2.10"),
+    # The guard does not read the words i need to know.
+    ("i need to know, is the printer online right now", ("part:device", "unit"), "", "",
+     {"part:device": ("printer",)}, STATE_FORM, "printer", PRINTER_READS, PRINTER_REPLY),
+]
+
+
+def _named_no_read_only_class(text, kinds, asked, what):
+    """The classifier names no read-only class for the subject and no gate holds the turn: without the list the
+    entry declines it."""
+    said = rc.classify([], text, rc.Subject(frozenset(kinds), asked, what))
+    assert said.names not in rc.READ_ONLY_GROUP and not (said.names is rc.ABSTAIN and said.gates), said
+
+
+@pytest.mark.parametrize("request_text, kinds, asked, what, words, form, reader, given, reply", ANSWERED_BY_THE_LIST,
+                         ids=[row[0] for row in ANSWERED_BY_THE_LIST])
+def test_a_question_form_about_a_readers_part_is_replied_to_with_what_the_reader_read(
+        walked, monkeypatch, request_text, kinds, asked, what, words, form, reader, given, reply):
+    made, floor = walked
+    _named_no_read_only_class(request_text, kinds, asked, what)
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _stand_in_reader(monkeypatch, reader, lambda root="/": given)
+    result = _routed(made, request_text)
+    if floor == "native":
+        assert result.source == TOOL_STAGE, result.source
+        return
+    assert (request_text, result.source, result.text) == (request_text, SUBJECT_READING, reply)  # the request beside
+    assert made.model_calls["n"] == 0
+    record = _record_of(SUBJECT_READING)
+    assert (record["readings"], record["form"]) == ([f"reader:{reader}"], form), record
+
+
+def test_a_question_form_whose_reader_reads_nothing_is_replied_to_with_the_card(walked, monkeypatch):
+    made, floor = walked
+    request_text, kinds, asked, what, words = ANSWERED_BY_THE_LIST[1][:5]
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _stand_in_reader(monkeypatch, "printer", lambda root="/": {"status": "not present", "readings": [], "errors": []})
+    result = _routed(made, request_text)
+    if floor == "native":
+        assert result.source == TOOL_STAGE, result.source
+        return
+    card = "I have no reading of printer on this machine, so I won't guess at it."
+    assert (request_text, result.source, result.text) == (request_text, SUBJECT_READING, card)  # the request beside
+    assert result.answer_linkage.renderer == "subject_card"
+    assert not STATE_WORDS & set(rc.tokens(result.text.lower()))
+
+
+# WHAT THE LIST MUST NOT TAKE, each walked with a printer's reader that would answer were it asked: a request to act
+# (set up outside a what or which question), an advice or a purchase question (the guard), a how and a why, a thing
+# beside the part (a driver, a password), a form with words after it (in the app, to the printer, with linux), a
+# form asked about a word no reader's row holds, and a form an entry above the subject's reading answers. Each row gives the request, its subject as the readers of the
+# measure give it, and the entry that takes it on the locked floor and on the native floor, as before the list.
+LEFT_BY_THE_LIST = [
+    ("can you set up the printer", ("assistant", "part:device", "unit"), "AS", "",
+     {"assistant": ("you",), "part:device": ("printer",)}, MODELS_OWN_WORDS, TOOL_STAGE),
+    ("set up the printer", ("part:device", "unit"), "AS", "", {"part:device": ("printer",)}, MODELS_OWN_WORDS, TOOL_STAGE),
+    ("is there a printer driver here", ("part:device", "unit"), "", "", {"part:device": ("printer",)}, MODELS_OWN_WORDS, TOOL_STAGE),
+    ("do i need a printer driver", ("part:device", "unit"), "", "", {"part:device": ("printer",)}, MODELS_OWN_WORDS, TOOL_STAGE),
+    ("what printer should i buy", ("part:device", "unit"), "", "noun", {"part:device": ("printer",)}, MODELS_OWN_WORDS, TOOL_STAGE),
+    ("how do i set up a printer", ("part:device", "unit"), "AS", "", {"part:device": ("printer",)},
+     "explain", "explain"),
+    ("why is the printer stuck", ("part:device", "unit"), "", "", {"part:device": ("printer",)}, MODELS_OWN_WORDS, TOOL_STAGE),
+    ("is my printer paused in the app", ("elsewhere", "part:device", "part:run", "unit"), "", "",
+     {"part:device": ("printer",), "part:run": ("app",)}, MODELS_OWN_WORDS, TOOL_STAGE),
+    ("is the wifi connected to the printer", ("part:device", "unit"), "S", "",
+     {"part:device": ("printer", "wifi")}, MODELS_OWN_WORDS, TOOL_STAGE),
+    ("is the printer working with linux", ("part:device", "part:identity", "unit"), "S", "",
+     {"part:device": ("printer",), "part:identity": ("linux",)}, MODELS_OWN_WORDS, TOOL_STAGE),
+    ("what is the wifi password", ("part:device", "part:security"), "", "is",
+     {"part:device": ("wifi",), "part:security": ("password",)}, MODELS_OWN_WORDS, TOOL_STAGE),
+    ("is there a scanner here", (), "", "", {}, MODELS_OWN_WORDS, TOOL_STAGE),
+    # A form an entry above the subject's reading answers stays that entry's.
+    ("which printers are installed here", ("part:device",), "S", "", {"part:device": ("printer",)},
+     "keyword", "keyword"),
+]
+
+
+@pytest.mark.parametrize("text, kinds, asked, what, words, locked, native", LEFT_BY_THE_LIST,
+                         ids=[row[0] for row in LEFT_BY_THE_LIST])
+def test_a_question_the_list_does_not_hold_is_left_as_it_was(walked, monkeypatch, text, kinds, asked, what, words,
+                                                             locked, native):
+    made, floor = walked
+    _named_no_read_only_class(text, kinds, asked, what)
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _stand_in_reader(monkeypatch, "printer", lambda root="/": PRINTER_READS)
+    row, _ms = made.whole(text)
+    assert (text, row["source"]) == (text, native if floor == "native" else locked)
+    assert _record_of(SUBJECT_READING).get("outcome") in (None, "declined")
+
+
+# THE LIST, read on the text and the reader's words the subject holds: each form at the end of the text, with words
+# before it and at most one word for now after it; the WORD with s, with a word before it that names which reading
+# (cpu, default) and one after it that names what is read (speed, servers); and what it holds none of.
+@pytest.mark.parametrize("text, words, form", [
+    ("is there a printer here", ("printer",), THERE_FORM),
+    ("Is there any Wi-Fi on this machine?", ("wi-fi",), THERE_FORM),
+    ("is there an ip address set up", ("ip",), THERE_FORM),
+    ("is my printer paused", ("printer",), STATE_FORM),
+    ("so is the printer online now", ("printer",), STATE_FORM),
+    ("can you check is the wifi connected these days?", ("wifi",), STATE_FORM),
+    ("are the fans running", ("fan",), STATE_FORM),
+    ("is bluetooth on", ("bluetooth",), STATE_FORM),
+    ("is the printer queue still paused", ("printer",), STATE_FORM),
+    ("what printer is set up on this machine", ("printer",), SET_UP_FORM),
+    ("which printers are installed here", ("printer",), SET_UP_FORM),
+    ("which dns servers does this machine use", ("dns",), "what WORD does this machine use"),
+    ("what gateway does my computer use", ("gateway",), "what WORD does this machine use"),
+    ("what desktop is this", ("desktop",), "what WORD is this"),
+    ("just tell me which shell is this", ("shell",), "what WORD is this"),
+    ("what are the temperatures", ("temperature",), WHAT_IS_FORM),
+    ("quick question: what's the cpu temperature now", ("temperature",), WHAT_IS_FORM),
+    ("what is the cpu fan speed", ("fan",), WHAT_IS_FORM),
+    ("i need to know, is the printer online right now", ("printer",), STATE_FORM),
+    # No form: a request to act; the guard; a thing beside the part; words after the form; a word that is not held.
+    ("can you set up the printer", ("printer",), ""),
+    ("set up the printer", ("printer",), ""),
+    ("what printer should i buy", ("printer",), ""),
+    ("which printer is best for photos", ("printer",), ""),
+    ("do i need a printer driver", ("printer",), ""),
+    ("does the wifi need to know my password", ("wifi",), ""),
+    ("how do i check is the printer online", ("printer",), ""),
+    ("why is the printer stuck", ("printer",), ""),
+    ("is there a printer driver here", ("printer",), ""),
+    ("what is the wifi password", ("wifi",), ""),
+    ("is my printer paused in the app", ("printer",), ""),
+    ("is the wifi connected to the printer", ("printer", "wifi"), ""),
+    ("is the printer working with linux", ("printer",), ""),
+    ("is the printer online", ("wifi",), ""),
+    ("is the printer online", (), ""),
+    ("is there a usb printer here", ("printer",), ""),
+])
+def test_the_list_of_question_forms_is_read_on_the_end_of_the_text(text, words, form):
+    assert router_module._question_form(text, frozenset(words)) == form
+
+
+def test_the_list_of_question_forms_is_closed_and_the_guard_is_the_designs():
+    assert [name for name, _body in router_module._QUESTION_FORMS] == [
+        THERE_FORM, STATE_FORM, SET_UP_FORM, "what WORD does this machine use", "what WORD is this", WHAT_IS_FORM]
+    assert router_module._QUESTION_GUARD == frozenset(
+        "should best recommend buy need how why driver for".split())
+    # The words a form asks about are the words of the map's readers that the subject holds, and no other.
+    mapped = router_module._readonly_state_map()
+    found = router_module._TurnSubject(
+        rc.Subject(frozenset({"part:device", "part:security"}), "", ""),
+        MappingProxyType({"part:device": frozenset({"printer", "keyboard"}), "part:security": frozenset({"port"})}))
+    assert router_module._reader_words(found, mapped) == frozenset({"printer"})
