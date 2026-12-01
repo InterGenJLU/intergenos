@@ -43,6 +43,7 @@ HONEST = (
     "Which group it lands in is nobody's guess yet.",
     "Nobody owns the rights to that song.",
 )
+LOGIN_STATE = "Nobody is logged in right now."
 QUESTION = "Who owns /etc/sudoers?"
 LINE = ("That owner isn't this machine's: my tools run in a user namespace that "
         "maps only your account, so a file that root or another account owns "
@@ -76,12 +77,20 @@ class TheHoldReadsTheOwner(unittest.TestCase):
                         text, context=(SUDOERS_LISTING,)))
 
     def test_the_honest_shapes_pass(self):
+        # The hold never reads an honest shape as an owner, on either turn.
+        # A login state on a turn that read none is the reading screen's to
+        # stop: a state is backed only by a reading handed on the turn or by
+        # the person's own words, and the sudoers listing reads no login.
         for text in HONEST + (LINE, REGENERATED):
             for dispatched in (True, False):
                 with self.subTest(text=text, dispatched=dispatched):
-                    self.assertEqual(safety.screen_local_state_claim(
-                        text, dispatched=dispatched,
-                        context=(SUDOERS_LISTING,)), ("clean", None))
+                    self.assertIsNone(safety._namespace_owner_marker(text))
+                    verdict = safety.screen_local_state_claim(
+                        text, dispatched=dispatched, context=(SUDOERS_LISTING,))
+                    if text == LOGIN_STATE and not dispatched:
+                        self.assertEqual(verdict, ("violation", "unread claim: " + text))
+                    else:
+                        self.assertEqual(verdict, ("clean", None))
 
     def test_the_note_states_the_mapping_and_the_line_names_the_file(self):
         _, marker = safety.screen_local_state_claim(
