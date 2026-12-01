@@ -1111,8 +1111,6 @@ ANSWERED_BY_THE_LIST = [
     ("what is the default gateway", ("part:network", "unit"), "", "is",
      {"part:network": ("gateway",), "unit": ("default",)},
      WHAT_IS_FORM, "network", NETWORK_READS, NETWORK_REPLY),
-    ("which wifi is this", ("part:device",), "", "", {"part:device": ("wifi",)},
-     "what WORD is this", "wifi", WIFI_READS, WIFI_REPLY),
     # The guard does not read the words i need to know.
     ("i need to know, is the printer online right now", ("part:device", "unit"), "", "",
      {"part:device": ("printer",)}, STATE_FORM, "printer", PRINTER_READS, PRINTER_REPLY),
@@ -1167,7 +1165,8 @@ def test_a_question_form_a_gate_already_holds_is_answered_by_the_same_reader(wal
     request_text, kinds, words = "which dns servers does this machine use", ("machine", "part:network", "unit"), {
         "part:network": ("dns",)}
     _named(request_text, kinds, "", "", None)
-    assert router_module._question_form(request_text, frozenset({"dns"})) == "what WORD does this machine use"
+    assert router_module._question_form(
+        request_text, {"network": frozenset({"dns"})}) == "what WORD does this machine use"
     _hand_in(monkeypatch, made, kinds, "", "", words)
     _stand_in_reader(monkeypatch, "network", lambda root="/": NETWORK_READS)
     result = _routed(made, request_text)
@@ -1223,6 +1222,37 @@ def test_a_question_the_list_does_not_hold_is_left_as_it_was(walked, monkeypatch
     assert _record_of(SUBJECT_READING).get("outcome") in (None, "declined")
 
 
+# A FORM IS ASKED ONLY OF A READER WHOSE READING HOLDS WHAT THE FORM ASKS (router._QUESTION_STATES and
+# router._QUESTION_FORM_READERS): no state of a reader that reads none or not that one (the network's reader reads
+# addresses, routes and name servers from files and no reachability; the printer's reads its queues and no
+# connection; the fans' read their speeds), and "what WORD is this" of no reader but identity's (the wifi's reads its
+# interfaces and no network's name). Each row gives the request, its subject as the readers of the measure give it,
+# and the reader the map's row names with what it would give were it asked: the turn is left as it was before the
+# list, to the model's own words on the locked floor and to the model's tool stage on the native floor.
+ASKED_OF_A_READER_THAT_DOES_NOT_READ_IT = [
+    ("which wifi is this", ("part:device",), "", "", {"part:device": ("wifi",)}, "wifi", WIFI_READS),
+    ("is the dns down", ("part:network",), "S", "", {"part:network": ("dns",)}, "network", NETWORK_READS),
+    ("is the gateway up", ("part:network",), "S", "", {"part:network": ("gateway",)}, "network", NETWORK_READS),
+    ("is the dns working", ("part:network",), "S", "", {"part:network": ("dns",)}, "network", NETWORK_READS),
+    ("is the printer connected", ("part:device", "unit"), "S", "", {"part:device": ("printer",)}, "printer",
+     PRINTER_READS),
+    ("is the fan paused", ("part:sensor",), "", "", {"part:sensor": ("fan",)}, "fans", FANS_READ),
+]
+
+
+@pytest.mark.parametrize("text, kinds, asked, what, words, reader, given", ASKED_OF_A_READER_THAT_DOES_NOT_READ_IT,
+                         ids=[row[0] for row in ASKED_OF_A_READER_THAT_DOES_NOT_READ_IT])
+def test_a_form_its_reader_does_not_read_is_left_as_it_was(walked, monkeypatch, text, kinds, asked, what, words,
+                                                           reader, given):
+    made, floor = walked
+    _named_no_read_only_class(text, kinds, asked, what)
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    _stand_in_reader(monkeypatch, reader, lambda root="/": given)
+    result = _routed(made, text)
+    assert (text, result.source) == (text, TOOL_STAGE if floor == "native" else MODELS_OWN_WORDS)
+    assert _record_of(SUBJECT_READING).get("outcome") in (None, "declined")
+
+
 # THE LIST, read on the text and the reader's words the subject holds: each form at the end of the text, with words
 # before it and at most one word for now after it; the WORD with s, with a word before it that names which reading
 # (cpu, default) and one after it that names what is read (speed, servers); and what it holds none of.
@@ -1246,6 +1276,18 @@ def test_a_question_the_list_does_not_hold_is_left_as_it_was(walked, monkeypatch
     ("quick question: what's the cpu temperature now", ("temperature",), WHAT_IS_FORM),
     ("what is the cpu fan speed", ("fan",), WHAT_IS_FORM),
     ("i need to know, is the printer online right now", ("printer",), STATE_FORM),
+    # A state of the reader whose reading holds it.
+    ("is the battery charging", ("battery",), STATE_FORM),
+    ("is the wifi off", ("wifi",), STATE_FORM),
+    ("are the fans on", ("fan",), STATE_FORM),
+    # No form: a state its reader does not read; "what WORD is this" of a reader that is not identity's.
+    ("is the dns down", ("dns",), ""),
+    ("is the gateway up", ("gateway",), ""),
+    ("is the printer connected", ("printer",), ""),
+    ("is the fan paused", ("fan",), ""),
+    ("is the temperature up", ("temperature",), ""),
+    ("which wifi is this", ("wifi",), ""),
+    ("what printer is this", ("printer",), ""),
     # No form: a request to act; the guard; a thing beside the part; words after the form; a word that is not held.
     ("can you set up the printer", ("printer",), ""),
     ("set up the printer", ("printer",), ""),
@@ -1265,7 +1307,18 @@ def test_a_question_the_list_does_not_hold_is_left_as_it_was(walked, monkeypatch
     ("is there a usb printer here", ("printer",), ""),
 ])
 def test_the_list_of_question_forms_is_read_on_the_end_of_the_text(text, words, form):
-    assert router_module._question_form(text, frozenset(words)) == form
+    assert router_module._question_form(text, _by_reader(words)) == form
+
+
+def _by_reader(words):
+    """The words given, each beside the reader whose row of the map holds it (the WORD of KIND:WORD), as the entry
+    gives them to the list (router._reader_words)."""
+    by_reader = {}
+    for row in router_module._readonly_state_map()["readers"]:
+        held = frozenset(word for word in words for key in row["subjects"] if key.rsplit(":", 1)[-1] == word)
+        if held:
+            by_reader[row["reader"]] = held
+    return by_reader
 
 
 def test_the_list_of_question_forms_is_closed_and_the_guard_is_the_designs():
@@ -1278,4 +1331,12 @@ def test_the_list_of_question_forms_is_closed_and_the_guard_is_the_designs():
     found = router_module._TurnSubject(
         rc.Subject(frozenset({"part:device", "part:security"}), "", ""),
         MappingProxyType({"part:device": frozenset({"printer", "keyboard"}), "part:security": frozenset({"port"})}))
-    assert router_module._reader_words(found, mapped) == frozenset({"printer"})
+    assert router_module._reader_words(found, mapped) == {"printer": frozenset({"printer"})}
+    # A state is asked only of the readers whose reading holds it, and "what WORD is this" only of identity's, each
+    # a reader of the map.
+    assert router_module._QUESTION_STATES == {
+        "printer": "paused|ready|idle|online|offline|working|busy|stuck|printing",
+        "wifi": "connected|up|down|on|off", "bluetooth": "on|off", "fans": "running|spinning|on|off",
+        "battery": "charging"}
+    assert router_module._QUESTION_FORM_READERS == {"what WORD is this": frozenset({"identity"})}
+    assert set(router_module._QUESTION_STATES) | {"identity"} <= {row["reader"] for row in mapped["readers"]}

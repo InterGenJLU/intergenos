@@ -4238,8 +4238,10 @@ def _subject_plan(found: "_TurnSubject", mapped: dict
 # (ConversationRouter._claim_subject_reading): a turn that reaches the entry
 # and for whose subject the classifier names no read-only class is still the
 # entry's where its text ENDS in one of these forms and the form's WORD is a
-# word of a reader's row that the subject holds (_reader_words). The reader
-# then answers, or the card where it reads nothing. Words may stand before a
+# word of a reader's row that the subject holds (_reader_words), asked of a
+# reader whose reading holds what the form asks (_QUESTION_STATES,
+# _QUESTION_FORM_READERS). The reader then answers, or the card where it
+# reads nothing. Words may stand before a
 # form (hey, can you tell me); after it, at most one of _QUESTION_NOW. WORD is
 # the row's word, alone or with s, with at most one word of _QUESTION_BEFORE
 # before it and one of _QUESTION_AFTER after it: the words that say which of
@@ -4253,10 +4255,29 @@ def _subject_plan(found: "_TurnSubject", mapped: dict
 _QUESTION_BEFORE = "cpu|gpu|login|default|current"
 _QUESTION_AFTER = ("speed|rpm|level|capacity|status|state|percentage|queue|"
                    "queues|address|addresses|server|servers|session|doing")
-# The states a form asks after: how a part is, as its reader reads it.
-_QUESTION_STATES = ("paused|ready|idle|online|offline|working|busy|stuck|"
-                    "connected|up|down|on|off|running|spinning|printing|"
-                    "charging")
+# The states a form asks after, A CLOSED TABLE BY READER: how a part is, as
+# its reader reads it, so that a state is asked only of a reader whose
+# reading holds it. The printer's reader reads each queue's state as the
+# local print service gives it (idle, now printing, disabled) with its
+# details; the wifi's, each wireless interface's operating state and its
+# radio's blocks; bluetooth's, its radio's blocks (the desktop's own switch,
+# no power state); the fans', their speeds; the battery's, its charge status.
+# The network's reader reads addresses, routes and name servers from files
+# and no reachability, and the other readers read no state: a state asked of
+# them, or a state its reader does not read, is in no form (is the dns down,
+# is the printer connected).
+_QUESTION_STATES = {
+    "printer": "paused|ready|idle|online|offline|working|busy|stuck|printing",
+    "wifi": "connected|up|down|on|off",
+    "bluetooth": "on|off",
+    "fans": "running|spinning|on|off",
+    "battery": "charging",
+}
+# A form asked only of the readers named beside it: "what WORD is this" asks
+# which one of the part this session runs, and only identity's reader reads
+# that (the login shell, the desktop session); the wifi's reads its
+# interfaces and no network's name (which wifi is this).
+_QUESTION_FORM_READERS = {"what WORD is this": frozenset({"identity"})}
 _QUESTION_FORMS = (
     ("is there a WORD",
      "is there (?:a|an|any) WORD"
@@ -4286,32 +4307,51 @@ _QUESTION_NEED_TO_KNOW_RE = re.compile(r"(?:^| )i need to know(?= |$)")
 _QUESTION_TOKEN_RE = re.compile(r"[a-z0-9]+(?:['-][a-z0-9]+)*")
 
 
-def _reader_words(found: "_TurnSubject", mapped: dict) -> "frozenset[str]":
-    """The person's words for the subject that a row of the map's readers
-    holds (KIND:WORD): the words a question form may ask about."""
+def _reader_words(found: "_TurnSubject", mapped: dict
+                  ) -> "dict[str, frozenset[str]]":
+    """The person's words for the subject that each row of the map's readers
+    holds (KIND:WORD), by the row's reader: the words a question form may ask
+    about, each beside the reader the form would ask."""
     held = {f"{kind}:{word}": word
             for kind, words in found.words.items() for word in words}
-    return frozenset(held[key] for row in mapped["readers"]
-                     for key in row.get("subjects", ()) if key in held)
+    by_reader: "dict[str, frozenset[str]]" = {}
+    for row in mapped["readers"]:
+        got = frozenset(held[key] for key in row.get("subjects", ())
+                        if key in held)
+        if got:
+            by_reader[row["reader"]] = by_reader.get(row["reader"],
+                                                     frozenset()) | got
+    return by_reader
 
 
-def _question_form(text: str, words: "frozenset[str]") -> str:
-    """The form of _QUESTION_FORMS that ``text`` ends in, asked about one of
-    ``words``, by its name; "" where it ends in none, where no word is given,
-    and where the guard holds a word of the text. It reads the text alone."""
+def _question_form(text: str, words: "dict[str, frozenset[str]]") -> str:
+    """The form of _QUESTION_FORMS that ``text`` ends in, asked about a word
+    of ``words`` (each reader's words, by the reader) that the form may ask
+    of its reader, by its name; "" where it ends in none, where no word is
+    given, and where the guard holds a word of the text. A state is asked
+    only of a reader whose reading holds it (_QUESTION_STATES), and a form of
+    _QUESTION_FORM_READERS only of the readers named beside it. It reads the
+    text alone."""
     said = " ".join(_QUESTION_TOKEN_RE.findall(text.lower()))
-    if not words or (_QUESTION_GUARD
-                     & set(_QUESTION_NEED_TO_KNOW_RE.sub(" ", said).split())):
+    if not any(words.values()) or (
+            _QUESTION_GUARD
+            & set(_QUESTION_NEED_TO_KNOW_RE.sub(" ", said).split())):
         return ""
-    word = "(?:(?:%s) )?(?:%s)s?(?: (?:%s))?" % (
-        _QUESTION_BEFORE,
-        "|".join(re.escape(held) for held in
-                 sorted(words, key=lambda held: (-len(held), held))),
-        _QUESTION_AFTER)
     for name, body in _QUESTION_FORMS:
-        asks = body.replace("STATES", _QUESTION_STATES).replace("WORD", word)
-        if re.search(f"(?:^| ){asks}(?: (?:{_QUESTION_NOW}))?$", said):
-            return name
+        only = _QUESTION_FORM_READERS.get(name)
+        for reader, held in sorted(words.items()):
+            states = _QUESTION_STATES.get(reader, "")
+            if (not held or (only is not None and reader not in only)
+                    or ("STATES" in body and not states)):
+                continue
+            word = "(?:(?:%s) )?(?:%s)s?(?: (?:%s))?" % (
+                _QUESTION_BEFORE,
+                "|".join(re.escape(one) for one in
+                         sorted(held, key=lambda one: (-len(one), one))),
+                _QUESTION_AFTER)
+            asks = body.replace("STATES", states).replace("WORD", word)
+            if re.search(f"(?:^| ){asks}(?: (?:{_QUESTION_NOW}))?$", said):
+                return name
     return ""
 
 
