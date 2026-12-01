@@ -1071,8 +1071,16 @@ WIFI_READS = {"status": "ok", "errors": [], "readings": [
     {"kind": "interface", "name": "wlp0s20f3", "operstate": "up", "path": "sys/class/net/wlp0s20f3"}]}
 WIFI_REPLY = "wlp0s20f3: kind interface, operstate up"
 ZONES_READ = {"status": "ok", "readings": [ACPI_ZONE], "errors": []}
+# the accepted network reader's three readings, each as its read() gives it: the address, the usable IPv4 route with
+# its gateway, and the resolver's name server
 NETWORK_READS = {"status": "ok", "errors": [], "readings": [
-    {"path": "proc/net/fib_trie", "label": "IPv4 addresses", "address": "192.0.2.10"}]}
+    {"path": "proc/net/fib_trie", "label": "IPv4 addresses", "address": "192.0.2.10"},
+    {"path": "proc/net/route", "label": "Usable IPv4 routes", "destination": "0.0.0.0/0", "gateway": "192.0.2.1",
+     "interface": "wlp0s20f3", "metric": 600},
+    {"path": "etc/resolv.conf", "label": "Resolver name servers", "address": "192.0.2.53"}]}
+NETWORK_REPLY = ("IPv4 addresses: address 192.0.2.10\n"
+                 "Usable IPv4 routes: destination 0.0.0.0/0, gateway 192.0.2.1, interface wlp0s20f3, metric 600\n"
+                 "Resolver name servers: address 192.0.2.53")
 STATE_FORM, THERE_FORM, SET_UP_FORM, WHAT_IS_FORM = (
     "is the WORD in a state", "is there a WORD", "what WORD is set up", "what is the WORD")
 ANSWERED_BY_THE_LIST = [
@@ -1102,7 +1110,7 @@ ANSWERED_BY_THE_LIST = [
      WHAT_IS_FORM, "fans", FANS_READ, "fan1: rpm 2400"),
     ("what is the default gateway", ("part:network", "unit"), "", "is",
      {"part:network": ("gateway",), "unit": ("default",)},
-     WHAT_IS_FORM, "network", NETWORK_READS, "IPv4 addresses: address 192.0.2.10"),
+     WHAT_IS_FORM, "network", NETWORK_READS, NETWORK_REPLY),
     ("which wifi is this", ("part:device",), "", "", {"part:device": ("wifi",)},
      "what WORD is this", "wifi", WIFI_READS, WIFI_REPLY),
     # The guard does not read the words i need to know.
@@ -1167,7 +1175,7 @@ def test_a_question_form_a_gate_already_holds_is_answered_by_the_same_reader(wal
         assert result.source == TOOL_STAGE, result.source
         return
     assert (request_text, result.source, result.text) == (
-        request_text, SUBJECT_READING, "IPv4 addresses: address 192.0.2.10")     # the request beside the reply
+        request_text, SUBJECT_READING, NETWORK_REPLY)     # the request beside the reply
     record = _record_of(SUBJECT_READING)
     assert record["readings"] == ["reader:network"] and "form" not in record, record
 
