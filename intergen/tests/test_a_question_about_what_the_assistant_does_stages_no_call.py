@@ -99,6 +99,11 @@ PER_INTENT = (
     ("system_info", "what do you do when I ask you how much storage I have "
                     "left"),
     ("system_info", "what do you run when I ask you to show the disk usage"),
+    # The same question after the clause that names the asking, opening the
+    # sentence: the request expects the same reply, answered and never
+    # acted on (it was read as no question about the assistant, and the
+    # keyword route ran its command).
+    ("system_info", "when I ask you how full my disk is, what do you run"),
     ("system_info", "how do you check the system information when I ask you "
                     "to"),
 )

@@ -3782,15 +3782,20 @@ _ABILITY_ONLY_RE = re.compile(
 # impersonal how-to ("how do you install a package") names neither the asking
 # nor what the assistant itself runs, and is still explained. The question
 # can open with the act ("when you carry out an update for me, do you need
-# elevated privileges"), or name the assistant only as the one asked ("how
-# are updates performed when I ask you to update").
+# elevated privileges"), name the assistant only as the one asked ("how
+# are updates performed when I ask you to update"), or open with the asking
+# itself, the question after it ("when I ask you how full my disk is, what
+# do you run").
 _ASSISTANT_ACTOR_RE = re.compile(
     r"^\s*(?:(?:so|and|but|well|ok(?:ay)?|hey|also)[\s,]+)*(?:"
     r"(?:how|what|which|when|where|why)\b[^.?!]{0,30}?\b"
     r"(?:do|did|does|would|will|can|could|should)\s+you\b"
     r"|(?:when|whenever|if|once)\s+you\b[^.?!]{0,60}?\b(?:do|does|did)\s+you\b"
     r"|(?:how|what|which|when|where|why)\b[^.?!]{0,60}?"
-    r"\b(?:when|if|whenever|once)\s+i\s+(?:ask|tell|want|need)\s+you\b)",
+    r"\b(?:when|if|whenever|once)\s+i\s+(?:ask|tell|want|need)\s+you\b"
+    r"|(?:when|whenever|if|once)\s+i\s+(?:ask|tell|want|need)\s+you\b"
+    r"[^.?!]{0,60}?\b(?:how|what|which|when|where|why)\b[^.?!]{0,30}?\b"
+    r"(?:do|did|does|would|will|can|could|should)\s+you\b)",
     re.IGNORECASE)
 _ASKED_OF_THE_ASSISTANT_RE = re.compile(
     r"\b(?:when|if|whenever|once)\s+i\s+(?:ask|tell|want|need)\s+you\b|"
