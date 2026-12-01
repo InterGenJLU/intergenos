@@ -15,8 +15,11 @@ A  THE CENSUS. The functions that touch the store, each with the notes it reads 
 B  ONE CHECK, ONE CALLER. Outside its own definition the check is named once: the call in
    _execute_tool_for_intent.
 C  THE ACT WRITES BEFORE ITS CHECK READS. In that function's own statements `read` is set to None, then the
-   arguments are built, then a build that built nothing returns, then the check is asked: nothing else stands
-   between, so the check reads None or what this act's build wrote.
+   arguments are built, then a build that built nothing returns, then the one screen of the built arguments is
+   asked by its name (_the_object_the_person_named), a screen that named nothing returns and the arguments are
+   what it gave, then the check is asked: nothing else stands between. The screen reads and writes no note, names
+   the store in no form and reaches no function of the census, so the check reads None or what this act's build
+   wrote.
 D  THE TWO OTHER NOTES ARE USED ONLY BESIDE A TYPED COMMAND'S OWN NOTE. The check uses `moved` and `ambiguous`
    only past its guard that `read` holds a tuple; a tuple is written by _typed_command alone, which writes the
    three notes together, in its own statements, before it returns.
@@ -63,13 +66,19 @@ THE_MAKER = """
         local = self._turn_typed = threading.local()
     return local
 """
-THE_ACT_THEN_ITS_CHECK = """
+THE_ACT = """
     self._typed_storage().read = None
     arguments = self._extract_arguments(tool_name, user_input)
     if arguments is None:
         return None, None
-    refused = self._not_as_typed(tool_name, arguments)
 """
+# The one screen of the built arguments that clause C admits between the act and its check, by its name: its
+# call, its return where it named nothing, the arguments it gave; then the check.
+THE_SCREEN = "_the_object_the_person_named"
+THE_SCREENS_CALL = f"named = {THE_SCREEN}(tool_name, arguments)"
+THE_SCREENS_DECLINE = "named is None"
+THE_SCREENS_GIVING = "arguments = named"
+THE_CHECK = "refused = self._not_as_typed(tool_name, arguments)"
 THE_CHECK_TAKES_THE_NOTES = """
     mark, local.read = getattr(local, "read", None), None
     moved, local.moved = getattr(local, "moved", None), None
@@ -274,11 +283,30 @@ def _violations(source: str) -> list[str]:
     if named != [("_execute_tool_for_intent", "called on self")] or everywhere != len(named):
         found.append(f"B the check is named {everywhere} times: {named}")
 
-    # C: the act writes before its check reads
+    # C: the act writes before its check reads, with the one screen of the built arguments between
+    known = set(CENSUS) | {"_typed_storage", "_ladder_opening", "_keyword_stage_carries"}
     hand_over = _one(scopes, "_execute_tool_for_intent")
-    if hand_over is None or _stands_at(_own(hand_over), _as_written(THE_ACT_THEN_ITS_CHECK)) is None:
-        found.append("C the hand-over does not set `read` to None, build, return where nothing was built and ask "
-                     "its check, in four statements of its own with nothing between")
+    act = _stands_at(_own(hand_over), _as_written(THE_ACT)) if hand_over is not None else None
+    between = hand_over.body[act + 3:act + 7] if act is not None else []
+    declines = len(between) == 4 and isinstance(between[1], ast.If) and not between[1].orelse \
+        and ast.unparse(between[1].test) == THE_SCREENS_DECLINE \
+        and ast.unparse(between[1].body[-1]) == _as_written("return None, None")[0] \
+        and not any(_names_the_store(node) for node in ast.walk(between[1]))
+    if not declines or [ast.unparse(between[i]) for i in (0, 2, 3)] != [
+            THE_SCREENS_CALL, THE_SCREENS_GIVING, THE_CHECK]:
+        found.append("C the hand-over does not set `read` to None, build, return where nothing was built, ask the "
+                     "one screen by its name, return where it named nothing, take what it gave and ask its check, "
+                     "in statements of its own with nothing between")
+    screen = _one(scopes, THE_SCREEN)
+    if screen is None:
+        found.append(f"C the screen {THE_SCREEN} is not one function of the module")
+    else:
+        reads, writes, _, unread = _store_uses(screen, parent)
+        named_store = sum(_names_the_store(node) for node in ast.walk(screen))
+        reached = sorted(_reached(scopes, THE_SCREEN) & known)
+        if reads or writes or unread or named_store or reached:
+            found.append(f"C the screen {THE_SCREEN} touches the store: it reads {sorted(reads)}, writes "
+                         f"{sorted(writes)}, names it {named_store} times and reaches {reached}")
 
     # D: the two other notes are used only beside a typed command's own note
     check = _one(scopes, "_not_as_typed")
@@ -303,9 +331,8 @@ def _violations(source: str) -> list[str]:
         found.append("D a typed command does not write the three notes together, in its own statements, before "
                      "it returns")
 
-    # E: the build reaches no other function of the census
-    known = set(CENSUS) | {"_typed_storage", "_ladder_opening", "_keyword_stage_carries"}
-    reached = (_reached(scopes, "_extract_arguments") & known) if "_extract_arguments" in scopes else set()
+    # E: the build reaches no other function of the census (the census and its neighbours, `known`, as in C)
+    reached =(_reached(scopes, "_extract_arguments") & known) if "_extract_arguments" in scopes else set()
     if reached != THE_BUILD_REACHES:
         found.append(f"E the build reaches {sorted(reached)}")
 
@@ -353,14 +380,56 @@ def test_an_act_that_does_not_write_its_note_is_seen():
     assert found == [
         "A the census of _execute_tool_for_intent is None, the table says ((), ('read',))",
         "A the note `read` is given otherwise: [('_execute_tool_for_intent', 'None')]",
-        "C the hand-over does not set `read` to None, build, return where nothing was built and ask "
-        "its check, in four statements of its own with nothing between",
+        "C the hand-over does not set `read` to None, build, return where nothing was built, ask the one screen by "
+        "its name, return where it named nothing, take what it gave and ask its check, in statements of its own "
+        "with nothing between",
     ], found
 
 
 def test_a_statement_between_the_acts_write_and_its_check_is_seen():
     found = _violations(_changed(THE_RESET + THE_BUILD, THE_RESET + THE_BUILD + "        self._note_the_build()\n"))
     assert [line[:1] for line in found] == ["C"], found
+
+
+THE_SCREENS_CALL_AS_WRITTEN = "        named = _the_object_the_person_named(tool_name, arguments)\n"
+THE_SCREENS_GIVING_AS_WRITTEN = "        arguments = named\n"
+THE_SCREENS_OPENING = '    keys = [k for k in (_OBJECT_ARGUMENT.get(tool), "query") if k and k in out]\n'
+
+
+def test_a_statement_between_the_screen_and_the_check_is_seen():
+    found = _violations(_changed(THE_SCREENS_GIVING_AS_WRITTEN,
+                                 THE_SCREENS_GIVING_AS_WRITTEN + "        self._note_the_build()\n"))
+    assert [line[:1] for line in found] == ["C"], found
+
+
+def test_a_screen_by_another_name_is_seen():
+    found = _violations(_changed(THE_SCREENS_CALL_AS_WRITTEN,
+                                 THE_SCREENS_CALL_AS_WRITTEN.replace(THE_SCREEN, "_the_arguments_as_read")))
+    assert [line[:1] for line in found] == ["C"], found
+
+
+def test_a_screen_that_reads_a_note_is_seen():
+    found = _violations(_changed(THE_SCREENS_OPENING, THE_SCREENS_OPENING
+                                 + '    seen = getattr(arguments.get("router"), "_turn_typed", None)\n'))
+    assert [line[:1] for line in found] == ["A", "C"] and found[1] == (
+        "C the screen _the_object_the_person_named touches the store: it reads [], writes [], names it 1 times "
+        "and reaches []"), found
+
+
+def test_a_screen_that_writes_a_note_is_seen():
+    found = _violations(_changed(THE_SCREENS_OPENING, THE_SCREENS_OPENING
+                                 + '    arguments["router"]._typed_storage().read = None\n'))
+    assert [line[:1] for line in found] == ["A", "C"] and found[1] == (
+        "C the screen _the_object_the_person_named touches the store: it reads [], writes [], names it 1 times "
+        "and reaches ['_typed_storage']"), found
+
+
+def test_a_screen_that_reaches_a_function_of_the_census_is_seen():
+    found = _violations(_changed(THE_SCREENS_OPENING, THE_SCREENS_OPENING
+                                 + "    reader = ConversationRouter._typed_command\n"))
+    assert found == [
+        "C the screen _the_object_the_person_named touches the store: it reads [], writes [], names it 0 times "
+        "and reaches ['_turn_typed_text', '_typed_command', '_typed_storage']"], found
 
 
 def test_a_second_reader_of_a_note_is_seen():
