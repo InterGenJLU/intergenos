@@ -20,6 +20,12 @@ the page connection is still being made: its far side holds a full listen
 queue, so the connection's first packet goes unanswered until the queue is
 emptied after the reply, and a connection still being made would then
 complete; the far side records every connection it accepts.
+
+Two cases stop the turn from inside the action, at a point a person's Stop
+reaches only by chance: once a request's socket is the action's and before
+its connection begins (the search request's, made through
+http_deadline.open_url, and the page's). Their far side accepts every
+connection at once and records the bytes each one receives.
 """
 
 import ipaddress
@@ -131,7 +137,49 @@ class _SlowToAccept:
         self._filler.close()
 
 
-RESULTS_PAGE = ('<div><a class="result__a" href="http://%s/article">Probe result</a>'
+class _Recording:
+    """A loopback far side that accepts every connection at once and records
+    each with the time it was accepted and the bytes it then received."""
+
+    def __init__(self):
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(8)
+        self.port = self.sock.getsockname()[1]
+        self.accepted = []
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        self.sock.settimeout(0.2)
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            row = [time.monotonic(), b""]
+            self.accepted.append(row)
+            threading.Thread(target=self._read, args=(conn, row), daemon=True).start()
+
+    def _read(self, conn, row):
+        conn.settimeout(1.0)
+        try:
+            while True:
+                data = conn.recv(4096)
+                if not data:
+                    return
+                row[1] += data
+        except OSError:
+            return
+        finally:
+            conn.close()
+
+    def close(self):
+        self.sock.close()
+
+
+RESULTS_PAGE =('<div><a class="result__a" href="http://%s/article">Probe result</a>'
                 '<a class="result__snippet">A probe snippet.</a></div>' % PAGE_HOST)
 ARTICLE = "<html><body><p>The probe page's body text.</p></body></html>"
 
@@ -147,6 +195,7 @@ def services(monkeypatch):
 
     def addresses(host, port, remaining):
         if host == PAGE_HOST:
+            _PAGE_TARGET["looked_up"].set()
             return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", PUBLIC_STAND_IN)]
         if host != "127.0.0.1":
             raise OSError("this test refuses a real lookup of %r" % host)
@@ -165,6 +214,7 @@ def services(monkeypatch):
 
     monkeypatch.setitem(_PAGE_TARGET, "port", made["page"].port)
     monkeypatch.setitem(_PAGE_TARGET, "connecting", threading.Event())
+    monkeypatch.setitem(_PAGE_TARGET, "looked_up", threading.Event())
     monkeypatch.setattr(http_deadline, "_addresses", addresses)
     monkeypatch.setattr(socket.socket, "connect", connect)
     monkeypatch.setattr(ipaddress, "ip_address", lambda value: SimpleNamespace(
@@ -177,12 +227,42 @@ def services(monkeypatch):
         stand_in.close()
 
 
-def _exchange(services, monkeypatch, *, ending, serper, stop_when=None, far=None):
+def _stop_inside(monkeypatch, point, stop_now):
+    """Stop the turn from inside its action, once, at `point`: "search" is
+    the first socket the action adopts (the search request's, made through
+    http_deadline.open_url), "page" the page's socket, each once it is the
+    action's and before its connection begins. The worker is held there until
+    the turn's owner has closed the action, so the stop falls between the
+    socket's adoption and its first packet."""
+    fired = threading.Event()
+    closed = threading.Event()
+    original_close = http_deadline.StartedAction.close
+    original_adopt = http_deadline.StartedAction.adopt
+
+    def close(action):
+        original_close(action)
+        closed.set()
+
+    def adopt(action, sock):
+        original_adopt(action, sock)
+        if fired.is_set() or (point == "page" and not _PAGE_TARGET["looked_up"].is_set()):
+            return
+        fired.set()
+        stop_now()
+        closed.wait(10)
+
+    monkeypatch.setattr(http_deadline.StartedAction, "close", close)
+    monkeypatch.setattr(http_deadline.StartedAction, "adopt", adopt)
+
+
+def _exchange(services, monkeypatch, *, ending, serper, stop_when=None, far=None,
+              stop_inside=None):
     """Serve the call under a bound turn; end it with `ending` once the first
     search request has arrived, or, with `stop_when`, once that event is set
     and the connection it marks has had time to send its first packet (the
-    search then answers at once); release the services after the reply, and
-    then empty `far`'s listen queue."""
+    search then answers at once), or, with `stop_inside`, from inside the
+    action at the point it names (see _stop_inside); release the services
+    after the reply, and then empty `far`'s listen queue."""
     if serper:
         monkeypatch.setenv("SERPER_API_KEY", "stand-in-key")
     else:
@@ -192,6 +272,10 @@ def _exchange(services, monkeypatch, *, ending, serper, stop_when=None, far=None
     work = turn_work.TurnWork()
     work.configure_waits(stop, turn_work.TurnBudget(work, 300))
     seen = {}
+    stopped_at = []
+    if stop_inside is not None:
+        _stop_inside(monkeypatch, stop_inside, lambda: (
+            stopped_at.append(time.monotonic()), stop.cancel(ending)))
 
     def owner():
         turn_work.bind(work)
@@ -211,18 +295,23 @@ def _exchange(services, monkeypatch, *, ending, serper, stop_when=None, far=None
 
     first = services["serper"] if serper else services["ddg"]
     serving = threading.Thread(target=owner, daemon=True)
-    if ending is None or stop_when is not None:
+    if ending is None or stop_when is not None or stop_inside is not None:
         services["ddg"].release.set()
     serving.start()
-    if stop_when is not None:
-        assert stop_when.wait(10), "the page connection never began"
-        time.sleep(0.2)
-    else:
-        assert first.received.wait(10), "the first search request never arrived"
     stop_at = None
-    if ending is not None:
-        stop_at = time.monotonic()
-        stop.cancel(ending)
+    if stop_inside is not None:
+        serving.join(30)
+        assert stopped_at, "the action never reached the point named for the stop"
+        stop_at = stopped_at[0]
+    else:
+        if stop_when is not None:
+            assert stop_when.wait(10), "the page connection never began"
+            time.sleep(0.2)
+        else:
+            assert first.received.wait(10), "the first search request never arrived"
+        if ending is not None:
+            stop_at = time.monotonic()
+            stop.cancel(ending)
     serving.join(30)
     assert not serving.is_alive(), "no reply was given"
     if ending is not None:
@@ -231,7 +320,8 @@ def _exchange(services, monkeypatch, *, ending, serper, stop_when=None, far=None
             stand_in.release.set()
     if far is not None:
         far.open()
-    services["page"].received.wait(12)
+    if stop_inside is None:
+        services["page"].received.wait(12)
     time.sleep(0.5)
     sent = [(name, t, method, path) for name, stand_in in services.items()
             for (t, method, path, _payload) in stand_in.requests]
@@ -301,3 +391,43 @@ def test_a_page_connection_still_being_made_at_the_stop_never_completes(services
         assert "The action that was running was stopped, and nothing more was sent from it." in words, exchange
         assert "Before the stop it had already contacted 127.0.0.1." in words, exchange
         assert "finished" not in words, exchange
+
+
+@pytest.mark.parametrize("point", ["search", "page"], ids=[
+    "the-search-request-between-its-sockets-adoption-and-its-connection",
+    "the-page-between-its-sockets-adoption-and-its-connection"])
+def test_a_stop_between_a_sockets_adoption_and_its_connection_connects_nothing(
+        services, monkeypatch, point):
+    far = _Recording()
+    if point == "search":
+        monkeypatch.setattr(web_search, "DDG_URL", "http://127.0.0.1:%d/html/" % far.port)
+    else:
+        monkeypatch.setitem(_PAGE_TARGET, "port", far.port)
+    try:
+        seen, stop_at, sent = _exchange(services, monkeypatch, ending="stopped-by-user",
+                                        serper=False, stop_inside=point)
+    finally:
+        far.close()
+    exchange = {"request": REQUEST, "call": CALL, "ending": "stopped-by-user", "stop": point,
+                "words": seen.get("words"), "panel_words": seen.get("panel_words"),
+                "sent": [(name, round(t - stop_at, 3), method, path)
+                         for name, t, method, path in sent],
+                "far_side": [(round(t - stop_at, 3), data[:240]) for t, data in far.accepted]}
+    # What the machine sent after the stop: nothing, not even a connection.
+    assert not far.accepted, exchange
+    assert not [row for row in sent if row[1] > stop_at], exchange
+    deadline = time.monotonic() + 1.0
+    while turn_wait.worker_counts()["active"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert turn_wait.worker_counts()["active"] == 0, exchange
+    # The words: the stop, the action stopped with nothing more sent, and the
+    # hosts it had contacted before the stop, only those.
+    for words in (seen.get("words"), seen.get("panel_words")):
+        assert words.startswith("Stopped at your request."), exchange
+        assert "The action that was running was stopped, and nothing more was sent from it." in words, exchange
+        if point == "search":
+            assert "contacted" not in words, exchange
+        else:
+            assert "Before the stop it had already contacted 127.0.0.1." in words, exchange
+            assert PAGE_HOST not in words, exchange
+        assert "finished" not in words and "may still complete" not in words, exchange

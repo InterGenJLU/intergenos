@@ -9,6 +9,8 @@ import contextvars
 import http.client
 import io
 import math
+import os
+import selectors
 import socket
 import threading
 import time
@@ -62,6 +64,23 @@ class StartedAction:
                 self._sockets.append(sock)
         if stopped:
             _shut(sock)
+            self.check()
+
+    def begin_connect(self, sock, target) -> None:
+        """Begin the adopted `sock`'s connection to `target` without waiting
+        for it, under the lock close() takes: a stop that comes first refuses
+        the connection before its first packet leaves, and one that comes once
+        it has begun finds it among the sockets close() shuts. The caller
+        waits on it (connect_socket)."""
+        with self._lock:
+            stopped = self.stopped()
+            if not stopped:
+                sock.setblocking(False)
+                try:
+                    sock.connect(target)
+                except BlockingIOError:
+                    pass  # the connection is being made; connect_socket waits on it
+        if stopped:
             self.check()
 
     def contact(self, host: str) -> None:
@@ -126,6 +145,45 @@ def contacted(host: str) -> None:
     action = _ACTION.get()
     if action is not None:
         action.contact(host)
+
+
+#: How often a started action's connection that is still being made looks at
+#: the action's stop while connect_socket waits on it.
+CONNECT_STOP_CHECK_S = 0.05
+
+
+def connect_socket(sock, target, remaining: Callable[[], float]) -> None:
+    """Connect `sock` to `target` within `remaining()`.
+
+    Outside a started action this is the socket's own connect, given the time
+    remaining. The socket of a started action, adopted first, has its
+    connection begun without waiting, under the action's lock
+    (StartedAction.begin_connect), then waited on with the action's stop
+    looked at every CONNECT_STOP_CHECK_S and once more when the connection is
+    made: a stop that comes before the connection begins refuses it before its
+    first packet, one that comes while it is being made ends it there, and one
+    that comes as it is made refuses the socket before anything is sent on it.
+    A refused socket is closed here; a connected one is left with the time
+    remaining as its timeout."""
+    action = _ACTION.get()
+    if action is None:
+        sock.settimeout(remaining())
+        sock.connect(target)
+        return
+    try:
+        action.begin_connect(sock, target)
+        with selectors.DefaultSelector() as selector:
+            selector.register(sock, selectors.EVENT_WRITE)
+            while not selector.select(min(CONNECT_STOP_CHECK_S, remaining())):
+                action.check()
+        action.check()
+    except ActionStopped:
+        sock.close()
+        raise
+    error = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+    if error:
+        raise OSError(error, os.strerror(error))
+    sock.settimeout(remaining())
 
 
 # A host resolver cannot be interrupted by a socket timeout. Its worker holds
@@ -226,7 +284,7 @@ def open_url(request, *, timeout: float, deadline: float | None = None):
                 sock.settimeout(remaining())
                 if source_address:
                     sock.bind(source_address)
-                sock.connect(target)
+                connect_socket(sock, target, remaining)
                 sock.settimeout(remaining())
                 contacted(host)
                 return sock

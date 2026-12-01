@@ -162,15 +162,16 @@ def _fetch_page_text(url: str, *, deadline: float | None = None) -> tuple[str, s
         connection = http.client.HTTPConnection(host, port, timeout=remaining())
         # A started action whose turn has stopped connects to nothing more, and
         # its connection is shut when the turn stops (http_deadline.StartedAction).
-        # The socket is the action's BEFORE it connects, as open_url's is: a
-        # Stop that lands while the connection is still being made shuts it
-        # there, so it never completes. The host is named once connected.
+        # The socket is the action's BEFORE it connects, and its connection is
+        # begun and waited on as open_url's is (http_deadline.connect_socket):
+        # a Stop that lands before the connection begins refuses it before its
+        # first packet, and one that lands while it is still being made ends
+        # it there, so it never completes. The host is named once connected.
         http_deadline.check_action()
         sock = socket.socket(addresses[0][0], socket.SOCK_STREAM)
         http_deadline.adopt_socket(sock)
         try:
-            sock.settimeout(remaining())
-            sock.connect((address, port))
+            http_deadline.connect_socket(sock, (address, port), remaining)
         except BaseException:
             sock.close()
             raise
