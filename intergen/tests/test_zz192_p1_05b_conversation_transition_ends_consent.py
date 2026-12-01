@@ -250,10 +250,13 @@ class ACardRaisedByAUserInvokedToolTests(unittest.TestCase):
                                    wraps=registry.execute) as execute:
                 await server._handle_slash_command(
                     ctx, {"command": "/file", "path": "/etc/hostname"})
-                for _ in range(100):
-                    if ctx.open_gates:
-                        break
-                    await asyncio.sleep(0)
+                # The card is raised after the registry's refusal check, which
+                # runs on an executor thread, so it is waited for by the clock:
+                # a count of the loop's turns is no measure of that thread.
+                loop = asyncio.get_running_loop()
+                deadline = loop.time() + 10
+                while not ctx.open_gates and loop.time() < deadline:
+                    await asyncio.sleep(0.01)
                 self.assertEqual(len(ctx.open_gates), 1,
                                  "the /file card never registered its waiter")
                 card_id = next(iter(ctx.open_gates))
