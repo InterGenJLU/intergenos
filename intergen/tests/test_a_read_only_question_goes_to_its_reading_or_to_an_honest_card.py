@@ -247,6 +247,7 @@ def test_a_subject_the_map_holds_and_nothing_reads_is_given_the_card(walked, mon
     assert (text, result.source, result.text) == (text, SUBJECT_READING, card)     # the request beside the card
     assert result.answer_linkage.renderer == "subject_card"
     assert made.model_calls["n"] == 0
+    assert not STATE_WORDS & set(rc.tokens(result.text.lower()))
 
 
 @pytest.mark.parametrize("text, kinds, asked, what, words, names", LEFT_TO_THE_MODEL)
@@ -558,23 +559,32 @@ def test_a_request_the_printer_the_network_or_identity_reads_is_replied_to_with_
     assert not {"absent", "missing", "off"} & set(rc.tokens(reply.lower()))     # no state the reader did not read
 
 
-@pytest.mark.parametrize("request_text, words, reader", [
-    ("is there a printer here", {"part:device": ("printer",)}, "printer"),
-    ("what is my ip", {"part:network": ("ip",)}, "network"),
-    ("what is my login shell", {"part:identity": ("shell",)}, "identity"),
+# Each reader of the printer, the network and identity, reading nothing here, walked from a request that reaches its
+# row (named class 8 by the assistant's own words, as GIVEN_THE_CARD's second row is): the request, its subject, the
+# reader, and the card the person gets.
+@pytest.mark.parametrize("request_text, words, reader, card", [
+    ("can you check is there a printer here", {"assistant": ("you",), "part:device": ("printer",)}, "printer",
+     "I have no reading of printer on this machine, so I won't guess at it."),
+    # (A question of the address is answered by the ip stage above the entry, on both floors.)
+    ("can you check which dns servers are set", {"assistant": ("you",), "part:network": ("dns",)}, "network",
+     "I have no reading of dns on this machine, so I won't guess at it."),
+    ("can you check what is my login shell", {"assistant": ("you",), "part:identity": ("shell",)}, "identity",
+     "I have no reading of shell on this machine, so I won't guess at it."),
 ])
 def test_a_request_whose_reader_reads_nothing_is_replied_to_with_the_card(
-        walked, monkeypatch, request_text, words, reader):
-    made, _floor = walked
-    made._fresh("")
+        walked, monkeypatch, request_text, words, reader, card):
+    made, floor = walked
+    kinds = tuple(sorted(words))
+    _named(request_text, kinds, "S", "", 8)
+    _hand_in(monkeypatch, made, kinds, "S", "", words)
     _stand_in_reader(monkeypatch, reader, lambda root="/": {"status": "not present", "readings": [], "errors": []})
-    word = words[next(iter(words))][0]
-    turn = SimpleNamespace(original_input=request_text, user_input=request_text, t0=0.0)
-    claim = SimpleNamespace(act=("subject_reading_answer", None, None, (f"reader:{reader}",), word, None, None, 2,
-                                 (), ""))
-    result = made.router._act_subject_reading_answer(turn, claim)
-    assert (request_text, result.text) == (
-        request_text, f"I have no reading of {word} on this machine, so I won't guess at it.")
+    result = _routed(made, request_text)
+    if floor == "native":
+        assert result.source == TOOL_STAGE, result.source
+        return
+    assert (request_text, result.source, result.text) == (request_text, SUBJECT_READING, card)  # the request beside
+    assert result.answer_linkage.renderer == "subject_card"
+    assert not STATE_WORDS & set(rc.tokens(result.text.lower()))
 
 
 def test_a_reader_named_by_no_module_name_absent_or_raising_reads_nothing(walked, monkeypatch):
@@ -602,23 +612,40 @@ def test_a_request_to_remember_beside_and_a_split_request_are_left_to_the_model(
     assert beside.act is None and split.act is None
 
 
-@pytest.mark.parametrize("why", [None, "session", "privilege"])
-@pytest.mark.parametrize("installed", [False, True])
-def test_the_card_says_no_state_of_the_machine(walked, monkeypatch, why, installed):
-    made, _floor = walked
-    made._fresh("")
+# Each card a row of the map gives where nothing reads its subject, walked from a request that reaches it, as
+# GIVEN_THE_CARD walks the windows' card: the request, its subject as the walk's own reading gives it (the readers of
+# the subject beside the tip read these kinds and words for these texts), the class named, whether the row's command
+# is on this machine, and the card the person gets. The volume's row says why (the session) and has a command; the
+# wifi's reader reads nothing here, so its card says neither. No row of the map gives the privilege why: no case of it.
+CARDS_WALKED = [
+    ("can you check is the volume up", ("assistant", "part:device"), "S", "",
+     {"assistant": ("you",), "part:device": ("volume",)}, 8, True,
+     "I have no reading of volume on this machine, so I won't guess at it. It lives in your desktop session, which "
+     "I don't read. You can see it yourself with: pactl list sink-inputs"),
+    ("can you check is the volume up", ("assistant", "part:device"), "S", "",
+     {"assistant": ("you",), "part:device": ("volume",)}, 8, False,
+     "I have no reading of volume on this machine, so I won't guess at it. It lives in your desktop session, which "
+     "I don't read."),
+    ("can you check is the wifi on", ("assistant", "part:device"), "S", "",
+     {"assistant": ("you",), "part:device": ("wifi",)}, 8, True,
+     "I have no reading of wifi on this machine, so I won't guess at it."),
+]
+
+
+@pytest.mark.parametrize("text, kinds, asked, what, words, names, installed, card", CARDS_WALKED)
+def test_the_card_says_no_state_of_the_machine(walked, monkeypatch, text, kinds, asked, what, words, names,
+                                               installed, card):
+    made, floor = walked
+    _named(text, kinds, asked, what, names)
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
     monkeypatch.setattr(router_module.shutil, "which",
                         lambda binary: f"/usr/bin/{binary}" if installed else None)
-    turn = SimpleNamespace(original_input="is the wifi on", user_input="is the wifi on", t0=0.0)
-    claim = SimpleNamespace(act=("subject_reading_answer", None, None, (), "wifi", why,
-                                 "pactl list sink-inputs", 2, (), ""))
-    result = made.router._act_subject_reading_answer(turn, claim)
-    lines = ["I have no reading of wifi on this machine, so I won't guess at it."]
-    if why:
-        lines.append(router_module._CARD_WHY[why])
-    if installed:
-        lines.append("You can see it yourself with: pactl list sink-inputs")
-    assert (turn.original_input, result.text) == ("is the wifi on", " ".join(lines))     # the request beside it
+    result = _routed(made, text)
+    if floor == "native":
+        assert result.source == TOOL_STAGE, result.source
+        return
+    assert (text, result.source, result.text) == (text, SUBJECT_READING, card)     # the request beside the card
+    assert result.answer_linkage.renderer == "subject_card"
     assert not STATE_WORDS & set(rc.tokens(result.text.lower()))
 
 
