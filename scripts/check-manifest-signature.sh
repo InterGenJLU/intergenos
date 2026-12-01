@@ -36,7 +36,9 @@
 #        <manifest.txt> <manifest.txt.sig> <release-key.asc>
 #
 # Exit codes:
-#   0  — all checks pass
+#   0  — every check that ran passed; a check that did not run (the master
+#        cosignature check without INTERGENOS_GPG_MASTER_KEY_ID) is named
+#        NOT RUN in the summary, with its reason
 #   1  — at least one check failed (specific failure printed to stderr)
 #   2  — usage error / file not found
 
@@ -60,6 +62,9 @@ KEY="$3"
 [ -f "$KEY" ]      || { echo "ERROR: release-key not found: $KEY" >&2; exit 2; }
 
 FAIL_COUNT=0
+# Each check that did not run, with its reason: the summary names it, so it
+# never reads as a check that passed.
+NOT_RUN=()
 
 echo "=== check-manifest-signature: $MANIFEST ==="
 
@@ -127,14 +132,22 @@ if [ -n "${INTERGENOS_GPG_MASTER_KEY_ID:-}" ]; then
         FAIL_COUNT=$((FAIL_COUNT + 1))
     fi
 else
-    echo "      SKIP — INTERGENOS_GPG_MASTER_KEY_ID unset; routine S1-only signature"
+    echo "      NOT RUN — INTERGENOS_GPG_MASTER_KEY_ID unset; routine S1-only signature"
     echo "        (set the env var to require master cosignature for release-grade builds)"
+    NOT_RUN+=("[3/3] master cosignature presence — INTERGENOS_GPG_MASTER_KEY_ID unset; routine S1-only signature, its cosignature not checked")
 fi
 
 echo ""
 echo "=== summary ==="
+for check in "${NOT_RUN[@]}"; do
+    echo "  NOT RUN: $check"
+done
 if [ "$FAIL_COUNT" -eq 0 ]; then
-    echo "  ALL CHECKS PASS — manifest bundle is safe to embed in ISO."
+    if [ "${#NOT_RUN[@]}" -eq 0 ]; then
+        echo "  ALL CHECKS PASS — manifest bundle is safe to embed in ISO."
+    else
+        echo "  $((3 - ${#NOT_RUN[@]})) OF 3 CHECKS RUN AND PASS; ${#NOT_RUN[@]} NOT RUN (named above) — the bundle passes the checks that ran."
+    fi
     exit 0
 else
     echo "  $FAIL_COUNT CHECK(S) FAILED — do NOT embed this manifest bundle."

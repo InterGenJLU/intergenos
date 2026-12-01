@@ -19,16 +19,26 @@
 #      sanity gate before any signature is emitted.
 #
 #   4. check-manifest-signature.sh PASS path — accepts a well-formed
-#      signed bundle; exit 0.
+#      single-signature bundle with INTERGENOS_GPG_MASTER_KEY_ID unset;
+#      exit 0, and the summary names the master cosignature check NOT RUN
+#      with its reason instead of saying ALL CHECKS PASS.
 #
 #   5. check-manifest-signature.sh FAIL path — rejects a tampered manifest
 #      (where the file content differs from what was signed); exit 1.
+#
+#   6. check-manifest-signature.sh with INTERGENOS_GPG_MASTER_KEY_ID set
+#      over a single-signature bundle — fails the master cosignature
+#      check; exit 1.
+#
+#   7. check-manifest-signature.sh with INTERGENOS_GPG_MASTER_KEY_ID set
+#      over a bundle signed by two keys — every check runs and passes;
+#      exit 0, ALL CHECKS PASS.
 #
 # All cases run in tmpdir; no real archives or chroot needed. Build VM
 # integration test for the full phase_manifest path lives separately.
 #
 # Run: bash tests/manifest/test_manifest_phase.sh
-# Exit 0 = all 5 cases behaved as expected; exit 1 = at least one regression.
+# Exit 0 = all 7 cases behaved as expected; exit 1 = at least one regression.
 
 set -euo pipefail
 
@@ -330,15 +340,21 @@ gpg --batch --yes --detach-sign --armor \
 gpg --batch --yes --armor --export "$TEST_KEY_ID" \
     > "$BUNDLE/intergenos-release-key.asc"
 
-if bash "$CHECK_SIG" \
+if env -u INTERGENOS_GPG_MASTER_KEY_ID bash "$CHECK_SIG" \
        "$BUNDLE/intergenos-archive-manifest.txt" \
        "$BUNDLE/intergenos-archive-manifest.txt.sig" \
        "$BUNDLE/intergenos-release-key.asc" \
        > "$WORK/case4.log" 2>&1; then
-    if grep -q "ALL CHECKS PASS" "$WORK/case4.log"; then
-        echo "  PASS: well-formed signed bundle accepted"
+    # The summary speaks only of the checks that ran: the master cosignature
+    # check is skipped without the variable, so it is named NOT RUN with its
+    # reason, and nothing says every check passed.
+    summary4=$(sed -n '/^=== summary ===$/,$p' "$WORK/case4.log")
+    if grep -q "NOT RUN.*master cosignature.*INTERGENOS_GPG_MASTER_KEY_ID unset" <<<"$summary4" \
+            && ! grep -q "ALL CHECKS PASS" <<<"$summary4"; then
+        echo "  PASS: well-formed signed bundle accepted; the skipped master cosignature check is named NOT RUN"
     else
-        echo "  FAIL: exit 0 but did not emit expected ALL CHECKS PASS" >&2
+        echo "  FAIL: exit 0 but the summary does not name the master cosignature check NOT RUN, or says ALL CHECKS PASS:" >&2
+        sed 's/^/        /' <<<"$summary4" >&2
         FAIL_COUNT=$((FAIL_COUNT + 1))
     fi
 else
@@ -370,6 +386,72 @@ if [ "$case5_rc" -ne 0 ] && grep -q "signature verification failed" "$WORK/case5
 else
     echo "  FAIL: tampered manifest passed verification (rc=$case5_rc)" >&2
     sed 's/^/        /' "$WORK/case5.log" >&2
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+
+# ---- Cases 6 + 7: the master cosignature check, run ----
+# A second throwaway key stands for the master key. It lives in the same
+# ephemeral keyring and is destroyed with it.
+cat > "$WORK/gpg-master-batch" <<'EOF'
+%no-protection
+Key-Type: rsa
+Key-Length: 2048
+Key-Usage: sign
+Name-Real: InterGenOS Test Master Signer
+Name-Email: test-mfst-master@example.invalid
+Expire-Date: 0
+%commit
+EOF
+gpg --batch --quiet --gen-key "$WORK/gpg-master-batch" 2>&1 | head -1 || true
+TEST_MASTER_ID=$(gpg --batch --list-secret-keys --with-colons \
+                 | awk -F: -v s1="$TEST_KEY_ID" '/^sec/ && $5 != s1 {print $5; exit}')
+[ -n "$TEST_MASTER_ID" ] || { echo "FAIL: could not generate test master GPG key" >&2; exit 1; }
+
+echo ""
+echo "=== test 6: check-manifest-signature.sh FAIL a single signature when the master cosignature is required ==="
+set +e
+INTERGENOS_GPG_MASTER_KEY_ID="$TEST_MASTER_ID" bash "$CHECK_SIG" \
+     "$BUNDLE/intergenos-archive-manifest.txt" \
+     "$BUNDLE/intergenos-archive-manifest.txt.sig" \
+     "$BUNDLE/intergenos-release-key.asc" \
+     > "$WORK/case6.log" 2>&1
+case6_rc=$?
+set -e
+if [ "$case6_rc" -eq 1 ] && grep -q "is set but only 1 signature(s) found" "$WORK/case6.log" \
+        && ! grep -q "ALL CHECKS PASS" "$WORK/case6.log"; then
+    echo "  PASS: a single-signature bundle fails the required master cosignature"
+else
+    echo "  FAIL: a single-signature bundle was not failed when the master cosignature is required (rc=$case6_rc)" >&2
+    sed 's/^/        /' "$WORK/case6.log" >&2
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+fi
+
+echo ""
+echo "=== test 7: check-manifest-signature.sh PASS a bundle signed by two keys when the master cosignature is required ==="
+BUNDLE7="$WORK/case7-bundle"
+mkdir -p "$BUNDLE7"
+cp "$MFST" "$BUNDLE7/intergenos-archive-manifest.txt"
+gpg --batch --yes --detach-sign --armor \
+    --local-user "$TEST_KEY_ID" --local-user "$TEST_MASTER_ID" \
+    --output "$BUNDLE7/intergenos-archive-manifest.txt.sig" \
+    "$BUNDLE7/intergenos-archive-manifest.txt"
+gpg --batch --yes --armor --export "$TEST_KEY_ID" "$TEST_MASTER_ID" \
+    > "$BUNDLE7/intergenos-release-key.asc"
+set +e
+INTERGENOS_GPG_MASTER_KEY_ID="$TEST_MASTER_ID" bash "$CHECK_SIG" \
+     "$BUNDLE7/intergenos-archive-manifest.txt" \
+     "$BUNDLE7/intergenos-archive-manifest.txt.sig" \
+     "$BUNDLE7/intergenos-release-key.asc" \
+     > "$WORK/case7.log" 2>&1
+case7_rc=$?
+set -e
+summary7=$(sed -n '/^=== summary ===$/,$p' "$WORK/case7.log")
+if [ "$case7_rc" -eq 0 ] && grep -q "2 signatures present" "$WORK/case7.log" \
+        && grep -q "ALL CHECKS PASS" <<<"$summary7" && ! grep -q "NOT RUN" <<<"$summary7"; then
+    echo "  PASS: a bundle signed by two keys passes every check"
+else
+    echo "  FAIL: a bundle signed by two keys did not pass every check (rc=$case7_rc)" >&2
+    sed 's/^/        /' "$WORK/case7.log" >&2
     FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
 
