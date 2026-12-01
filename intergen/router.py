@@ -4278,15 +4278,19 @@ _QUESTION_STATES = {
 # that (the login shell, the desktop session); the wifi's reads its
 # interfaces and no network's name (which wifi is this).
 _QUESTION_FORM_READERS = {"what WORD is this": frozenset({"identity"})}
+# "connected" is a state too: it stands in "is there a WORD connected" only
+# for a reader whose states hold it (CONNECTED), and in no what or which
+# question, which asks which network or device is connected and no reader
+# names either (which wifi is connected, which bluetooth is connected).
 _QUESTION_FORMS = (
     ("is there a WORD",
      "is there (?:a|an|any) WORD"
-     "(?: (?:here|on this machine|connected|set up|installed))?"),
+     "(?: (?:here|on this machine|CONNECTED|set up|installed))?"),
     ("is the WORD in a state",
      "(?:is|are) (?:(?:my|the) )?WORD (?:still )?(?:STATES)"),
     ("what WORD is set up",
      "(?:what|which) WORD (?:is|are) "
-     "(?:set up|configured|installed|connected|in use)"
+     "(?:set up|configured|installed|in use)"
      "(?: (?:here|on this machine))?"),
     ("what WORD does this machine use",
      "(?:what|which) WORD does "
@@ -4353,7 +4357,12 @@ def _question_form(text: str, words: "dict[str, frozenset[str]]") -> str:
                 "|".join(re.escape(one) for one in
                          sorted(held, key=lambda one: (-len(one), one))),
                 _QUESTION_AFTER)
-            asks = body.replace("STATES", states).replace("WORD", word)
+            # CONNECTED is the state where the reader's states hold it, else
+            # an alternative that never matches.
+            connected = ("connected" if "connected" in states.split("|")
+                         else "(?!)")
+            asks = (body.replace("STATES", states)
+                    .replace("CONNECTED", connected).replace("WORD", word))
             if re.search(f"(?:^| ){asks}(?: (?:{_QUESTION_NOW}))?$", said):
                 return name
     return ""

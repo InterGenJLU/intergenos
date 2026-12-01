@@ -1093,6 +1093,8 @@ ANSWERED_BY_THE_LIST = [
      {"part:device": ("printer",)}, SET_UP_FORM, "printer", PRINTER_READS, PRINTER_REPLY),
     ("hey, is the wifi connected at the moment?", ("part:device",), "S", "", {"part:device": ("wifi",)},
      STATE_FORM, "wifi", WIFI_READS, WIFI_REPLY),
+    ("is there a wifi connected", ("part:device",), "S", "", {"part:device": ("wifi",)},
+     THERE_FORM, "wifi", WIFI_READS, WIFI_REPLY),
     # The same family's other shapes: are, no article, still, the states the other readers read; what is the WORD.
     ("are the fans running", ("part:sensor",), "S", "", {"part:sensor": ("fan",)},
      STATE_FORM, "fans", FANS_READ, "fan1: rpm 2400"),
@@ -1256,8 +1258,10 @@ def test_a_question_the_list_does_not_hold_is_left_as_it_was(walked, monkeypatch
 # A FORM IS ASKED ONLY OF A READER WHOSE READING HOLDS WHAT THE FORM ASKS (router._QUESTION_STATES and
 # router._QUESTION_FORM_READERS): no state of a reader that reads none or not that one (the network's reader reads
 # addresses, routes and name servers from files and no reachability; the printer's reads its queues and no
-# connection; the fans' read their speeds), and "what WORD is this" of no reader but identity's (the wifi's reads its
-# interfaces and no network's name). Each row gives the request, its subject as the readers of the measure give it,
+# connection; the fans' read their speeds), "is there a WORD connected" of no reader whose reading holds no
+# connection, no which question of what is connected (a network, a device: no reader names either), and "what WORD
+# is this" of no reader but identity's (the wifi's reads its interfaces and no network's name). Each row gives the
+# request, its subject as the readers of the measure give it,
 # and the reader the map's row names with what it would give were it asked: the turn is left as it was before the
 # list, to the model's own words on the locked floor and to the model's tool stage on the native floor.
 ASKED_OF_A_READER_THAT_DOES_NOT_READ_IT = [
@@ -1268,6 +1272,15 @@ ASKED_OF_A_READER_THAT_DOES_NOT_READ_IT = [
     ("is the printer connected", ("part:device", "unit"), "S", "", {"part:device": ("printer",)}, "printer",
      PRINTER_READS),
     ("is the fan paused", ("part:sensor",), "", "", {"part:sensor": ("fan",)}, "fans", FANS_READ),
+    ("is there a printer connected", ("part:device", "unit"), "S", "", {"part:device": ("printer",)}, "printer",
+     PRINTER_READS),
+    ("is there a bluetooth connected", ("part:device", "unit"), "S", "", {"part:device": ("bluetooth",)},
+     "bluetooth", RADIO_READS),
+    ("which wifi is connected", ("part:device",), "S", "", {"part:device": ("wifi",)}, "wifi", WIFI_READS),
+    ("which bluetooth is connected", ("part:device", "unit"), "S", "", {"part:device": ("bluetooth",)},
+     "bluetooth", RADIO_READS),
+    ("what printer is connected", ("part:device", "unit"), "S", "noun", {"part:device": ("printer",)}, "printer",
+     PRINTER_READS),
 ]
 
 
@@ -1311,6 +1324,7 @@ def test_a_form_its_reader_does_not_read_is_left_as_it_was(walked, monkeypatch, 
     ("is the battery charging", ("battery",), STATE_FORM),
     ("is the wifi off", ("wifi",), STATE_FORM),
     ("are the fans on", ("fan",), STATE_FORM),
+    ("is there a wifi connected", ("wifi",), THERE_FORM),
     # No form: a state its reader does not read; "what WORD is this" of a reader that is not identity's.
     ("is the dns down", ("dns",), ""),
     ("is the gateway up", ("gateway",), ""),
@@ -1319,6 +1333,12 @@ def test_a_form_its_reader_does_not_read_is_left_as_it_was(walked, monkeypatch, 
     ("is the temperature up", ("temperature",), ""),
     ("which wifi is this", ("wifi",), ""),
     ("what printer is this", ("printer",), ""),
+    # No form: connected of a reader that reads no connection; a which question of what is connected.
+    ("is there a printer connected", ("printer",), ""),
+    ("is there a bluetooth connected", ("bluetooth",), ""),
+    ("which wifi is connected", ("wifi",), ""),
+    ("which bluetooth is connected", ("bluetooth",), ""),
+    ("what printer is connected", ("printer",), ""),
     # No form: a request to act; the guard; a thing beside the part; words after the form; a word that is not held.
     ("can you set up the printer", ("printer",), ""),
     ("set up the printer", ("printer",), ""),
