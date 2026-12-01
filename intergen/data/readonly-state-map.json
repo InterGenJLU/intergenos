@@ -512,6 +512,30 @@
         "part:device:wi-fi",
         "part:device:wireless"
       ]
+    },
+    {
+      "reader": "printer",
+      "what": "the local print service's queues, each with its state and details",
+      "subjects": [
+        "part:device:printer"
+      ]
+    },
+    {
+      "reader": "network",
+      "what": "the IPv4 and IPv6 addresses, the usable routes and the resolver's name servers, read from local files",
+      "subjects": [
+        "part:network:ip",
+        "part:network:dns",
+        "part:network:gateway"
+      ]
+    },
+    {
+      "reader": "identity",
+      "what": "the configured login shell and the desktop session named in the assistant's own environment",
+      "subjects": [
+        "part:identity:shell",
+        "part:identity:desktop"
+      ]
     }
   ]
 }

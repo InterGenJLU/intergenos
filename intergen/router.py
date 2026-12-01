@@ -4263,7 +4263,12 @@ def _reader_reading(name: str) -> "str | None":
 def _reader_line(reading: dict) -> str:
     """One reading as its reader gives it: its name (the label, else the
     name, else the path) and its fields by their own names, yes or no for a
-    flag and "not reported" for a field the reader gives no value."""
+    flag, "not reported" for a field the reader gives no value, a list's
+    items in turn and an empty list not at all. The paths of its sources are
+    not shown (path, and a field named for one: NAME_path). A reading that
+    carries its reader's own message says that message in place of its
+    status: a desktop variable missing from the process's environment is
+    "not reported in this process's environment", never "not present"."""
     title = str(reading.get("label") or reading.get("name")
                 or reading.get("path") or "")
 
@@ -4272,10 +4277,17 @@ def _reader_line(reading: dict) -> str:
             return "not reported"
         if isinstance(value, bool):
             return "yes" if value else "no"
+        if isinstance(value, (list, tuple)):
+            return "; ".join(map(shown, value))
         return str(value)
-    fields = ", ".join(f"{key.replace('_', ' ')} {shown(value)}"
-                       for key, value in reading.items()
-                       if key not in ("label", "name", "path"))
+    told = "message" in reading
+    fields = ", ".join(
+        [f"{key.replace('_', ' ')} {shown(value)}"
+         for key, value in reading.items()
+         if key not in ("label", "name", "path", "message")
+         and not key.endswith("_path") and not (told and key == "status")
+         and not (isinstance(value, (list, tuple)) and not value)]
+        + ([shown(reading["message"])] if told else []))
     return f"{title}: {fields}" if title and fields else title or fields
 
 
