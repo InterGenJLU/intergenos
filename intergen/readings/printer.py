@@ -44,7 +44,12 @@ def parse(stdout: str, stderr: str = "", returncode: int = 0) -> dict:
         errors.append({"path": "lpstat", "error": "command exited with status " + str(returncode)})
     status = "unavailable" if errors else "ok" if readings or default else "not present"
     if default_seen:
-        readings.append({"kind": "default destination", "name": default})
+        reading = {"label": "Default destination"}
+        if default is None:
+            reading["message"] = "No system default destination is set."
+        else:
+            reading["destination"] = default
+        readings.append(reading)
     return {"status": status, "readings": readings, "errors": errors}
 
 

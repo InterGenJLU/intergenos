@@ -31,7 +31,7 @@ def test_queue_rows_default_and_continuation_details():
     assert reader().parse(text) == {"status": "ok", "readings": [
         {"name": "queue0", "state": "is idle.  enabled since Monday", "details": []},
         {"name": "queue1", "state": "disabled since Tuesday -", "details": ["Paused"]},
-        {"kind": "default destination", "name": "queue0"},
+        {"label": "Default destination", "destination": "queue0"},
     ], "errors": []}
 
 
@@ -39,23 +39,23 @@ def test_printing_and_instance_names_are_preserved():
     result = reader().parse("printer queue0/photo now printing job-3.  enabled since Monday\nsystem default destination: queue0/photo\n")
     assert result["status"] == "ok"
     assert result["readings"][0]["name"] == "queue0/photo"
-    assert result["readings"][-1] == {"kind": "default destination", "name": "queue0/photo"}
+    assert result["readings"][-1] == {"label": "Default destination", "destination": "queue0/photo"}
 
 
 @pytest.mark.parametrize("text", ["", "no system default destination\n"])
 def test_no_queues_is_not_present(text):
-    readings = [{"kind": "default destination", "name": None}] if text else []
+    readings = [{"label": "Default destination", "message": "No system default destination is set."}] if text else []
     assert reader().parse(text) == {"status": "not present", "readings": readings, "errors": []}
 
 
 def test_explicit_no_destinations_notice_is_absence():
-    assert reader().parse("no system default destination\n", "lpstat: No destinations added.\n", 1) == {"status": "not present", "readings": [{"kind": "default destination", "name": None}], "errors": []}
+    assert reader().parse("no system default destination\n", "lpstat: No destinations added.\n", 1) == {"status": "not present", "readings": [{"label": "Default destination", "message": "No system default destination is set."}], "errors": []}
 
 
 def test_default_can_name_a_class_without_a_printer_row():
     result = reader().parse("system default destination: group0\n")
     assert result["status"] == "ok"
-    assert result["readings"] == [{"kind": "default destination", "name": "group0"}]
+    assert result["readings"] == [{"label": "Default destination", "destination": "group0"}]
 
 
 def test_scheduler_failure_is_unavailable_with_its_reason():
@@ -202,5 +202,7 @@ def test_child_environment_has_no_usable_bus_or_display(tmp_path, monkeypatch):
 ])
 def test_readings_alone_identify_the_default_destination(output, expected):
     result = reader().parse(output)
-    assert {"kind": "default destination", "name": expected} in result["readings"]
+    reading = ({"label": "Default destination", "message": "No system default destination is set."}
+               if expected is None else {"label": "Default destination", "destination": expected})
+    assert reading in result["readings"]
     assert "default" not in result
