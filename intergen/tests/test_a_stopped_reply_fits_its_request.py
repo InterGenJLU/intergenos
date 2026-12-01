@@ -394,6 +394,39 @@ class TheShapeBeyondTheThirtyTwo(unittest.TestCase):
         self.assertIn(_shown(still[0]), reply)
         self.assertNotIn("All in all", reply)
 
+    def test_a_question_for_a_cause_ends_in_its_next_step(self):
+        # n2 (c4-05, the 2B): asked why the update does not open, the reply
+        # says the cause is not read and gives the reading of pending
+        # updates, and it ends in the command a person runs in a terminal to
+        # see what the update would do; pkm runs it without sudo.
+        d, c = next((d, c) for d, c in _cases() if c["asks"] == "cause")
+        self.assertEqual((c["n"], c["case"], c["subject"]), ("2", "c4-05", "updates"))
+        reply, ran = _reply(_router(), d, d["draft"])
+        updates = SUBJECTS["updates"]
+        self.assertEqual(reply, "\n\n".join((
+            WORDS["asked_as"].format(request=c["question"]) + " " + WORDS["cause"],
+            UPDATES,
+            WORDS["terminal"].format(it=updates[2], command="pkm upgrade --all --dry-run"))))
+        self.assertEqual(ran, [])
+
+    def test_a_cause_reply_names_no_command_twice_and_none_that_is_not_here(self):
+        # A reading taken by its own command names that command already; a
+        # command whose program is not on this machine is not named.
+        swap, updates = SUBJECTS["swap"], SUBJECTS["updates"]
+        shown = ("free -h", PRINTS["free -h"])
+        with mock.patch("intergen.safety.shutil.which", side_effect=lambda n: f"/usr/bin/{n}"):
+            reply = safety.stopped_state_reply(
+                [(swap, shown), (updates, ("", UPDATES))],
+                request="why is the swap so full and why does the update not open", cause=True)
+        self.assertEqual(reply.count("`free -h`"), 1, reply)
+        self.assertTrue(reply.endswith(WORDS["terminal"].format(
+            it=updates[2], command=updates[5])), reply)
+        with mock.patch("intergen.safety.shutil.which", return_value=None):
+            reply = safety.stopped_state_reply(
+                [(updates, ("", UPDATES))], request="why does the update not open", cause=True)
+        self.assertNotIn("In a terminal", reply)
+        self.assertTrue(reply.endswith(UPDATES), reply)
+
     def test_a_part_the_table_does_not_hold_is_named(self):
         question = "is secure boot on and what's the weather like"
         row = {"case": "synthetic", "question": question, "draft": "Secure Boot is on.",

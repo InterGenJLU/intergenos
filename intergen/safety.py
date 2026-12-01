@@ -7604,7 +7604,9 @@ def honest_local_state_fallback(marker: str | None, subject_text: str = "") -> s
 #       reading itself where this machine takes it, else the command a person
 #       runs in a terminal for it, else a sentence on how to see it; a part of
 #       the request that no subject holds is named as one not answered, and a
-#       question for a cause opens on the question as the person asked it;
+#       question for a cause opens on the question as the person asked it
+#       and ends in the command a person runs in a terminal for each subject
+#       read here (one its reading does not already name, its programs here);
 #   (b) to make, write or explain something: the answer without the sentence
 #       or sentences the screen stopped, and one sentence that a remark about
 #       this machine was left out (a draft still stopped after three such cuts
@@ -7648,7 +7650,8 @@ STOPPED_REPLY_WORDS = {
 # probe:disk-usage, the router's bounded probe of what takes the space, over
 # the person's own request) or None, the command a person runs for it in a
 # terminal and the programs it needs, shown when nothing here took the
-# reading, and a how-to sentence for when neither stands). A row with a class
+# reading (and after the reading, as the next step of a question for a
+# cause), and a how-to sentence for when neither stands). A row with a class
 # is read here; a row without one is not.
 _STOPPED_SUBJECTS = (
     ("secure-boot", re.compile(r"\bsecure\s*boot\b", re.I),
@@ -7689,7 +7692,8 @@ _STOPPED_SUBJECTS = (
      "which InterGenOS release this is", "it", "cat /etc/os-release",
      "cat /etc/os-release", ("cat",), ""),
     ("updates", re.compile(r"\bupdates?\b", re.I),
-     "pending updates", "them", "posture:pending-updates", "", (), ""),
+     "pending updates", "them", "posture:pending-updates",
+     "pkm upgrade --all --dry-run", ("pkm",), ""),
 )
 # The acts a request asks for, read in the request and then in the stopped
 # sentence: (key, its verbs, what the person asked for, the command the code
@@ -7856,6 +7860,9 @@ def stopped_state_reply(pairs: "list[tuple]", *, request: str = "",
     paragraph; several, a part no row holds (`unanswered`), a question for a
     cause (`cause`), or a subject read from the stopped sentence alone open on
     the subjects or the question as asked, each subject in its own paragraph.
+    A question for a cause ends in its next step: for each subject read here,
+    the command a person runs for it in a terminal, where its programs are on
+    this machine and its reading does not already name that command.
     `left_out` says that the answer written for a request to make something
     was left out (a kind (b) draft still stopped after its cuts)."""
     words = STOPPED_REPLY_WORDS
@@ -7880,6 +7887,13 @@ def stopped_state_reply(pairs: "list[tuple]", *, request: str = "",
     if unanswered:
         paragraphs.append(" ".join(words["unanswered"].format(part=_as_asked(p))
                                    for p in unanswered))
+    if cause:
+        steps = [words["terminal"].format(it=row[2], command=row[5])
+                 for row, reading in pairs
+                 if reading is not None and row[5] and reading[0] != row[5]
+                 and all(shutil.which(p) for p in row[6])]
+        if steps:
+            paragraphs.append(" ".join(steps))
     return "\n\n".join(paragraphs)
 
 
