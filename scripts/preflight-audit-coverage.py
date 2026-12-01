@@ -27,6 +27,7 @@ Exit codes:
     1  — one or more packages need audit refresh / reconciliation
 """
 import json
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -65,7 +66,14 @@ def collect_packages(malformed: list | None = None):
     if malformed is None:
         malformed = []
     out = {}
-    for yml_path in PACKAGES.rglob("package.yml"):
+    def walk_error(error):
+        malformed.append((error.filename, str(error)))
+
+    paths = []
+    for directory, _, files in os.walk(PACKAGES, onerror=walk_error):
+        if "package.yml" in files:
+            paths.append(Path(directory) / "package.yml")
+    for yml_path in sorted(paths):
         try:
             d = yaml.safe_load(yml_path.read_text())
         except Exception as e:
@@ -115,6 +123,17 @@ def _norm_list(value) -> list:
     return sorted(json.dumps(e, sort_keys=True) for e in (value or []))
 
 
+def _audit_list(row, column):
+    """Decode a recorded list without substituting empty data for bad input."""
+    try:
+        value = json.loads(row[column] or "[]")
+    except (ValueError, TypeError) as error:
+        raise ValueError(f"cannot read {column}: {error}") from error
+    if not isinstance(value, list):
+        raise ValueError(f"cannot read {column}: expected a JSON list")
+    return value
+
+
 def audit_currency_mismatches(row, info, audit_mod) -> list[str]:
     """Compare EVERY audit-recorded input against the package's current
     state; return the mismatched field names. The old check compared only
@@ -127,30 +146,18 @@ def audit_currency_mismatches(row, info, audit_mod) -> list[str]:
         fields.append("source_sha256")
     for col, key in (("our_deps_host_json", "deps_host"),
                      ("our_deps_runtime_json", "deps_runtime")):
-        try:
-            audit_val = json.loads(row[col] or "[]")
-        except json.JSONDecodeError:
-            audit_val = []
+        audit_val = _audit_list(row, col)
         if _norm_list(audit_val) != _norm_list(info[key]):
             fields.append(key)
-    try:
-        audit_patches = json.loads(row["our_patches_json"] or "[]")
-    except json.JSONDecodeError:
-        audit_patches = []
+    audit_patches = _audit_list(row, "our_patches_json")
     if _norm_list(audit_patches) != _norm_list(info["patches"]):
         fields.append("patches")
     # Flags: re-derive from the CURRENT build.sh with the audit writer's
     # own parser and compare against what the audit recorded.
     body = audit_mod.parse_build_sh_configure(info["build_sh"])
     flags = audit_mod.parse_flags_from_configure_body(body)
-    try:
-        audit_auto = json.loads(row["our_autotools_flags_json"] or "[]")
-    except json.JSONDecodeError:
-        audit_auto = []
-    try:
-        audit_meson = json.loads(row["our_meson_options_json"] or "[]")
-    except json.JSONDecodeError:
-        audit_meson = []
+    audit_auto = _audit_list(row, "our_autotools_flags_json")
+    audit_meson = _audit_list(row, "our_meson_options_json")
     if _norm_list(audit_auto) != _norm_list(flags["autotools_flags"]):
         fields.append("configure flags (autotools)")
     if _norm_list(audit_meson) != _norm_list(flags["meson_options"]):
@@ -236,6 +243,7 @@ def main():
     )}
     audit_mod = _load_audit_package_mod()
 
+    pending = []
     missing = []        # no audit record
     stale = []          # version drift
     drift = []          # deps drift
@@ -245,6 +253,7 @@ def main():
 
     for name, info in sorted(audit_required.items()):
         if info["pending_acquisition"]:
+            pending.append(name)
             continue  # pending packages don't audit (no source)
 
         # Override file? Enforced, not existence-checked: the documented
@@ -271,9 +280,10 @@ def main():
             continue
         # Deps drift
         try:
-            audit_deps = sorted(json.loads(row["our_deps_build_json"] or "[]"))
-        except json.JSONDecodeError:
-            audit_deps = []
+            audit_deps = sorted(_audit_list(row, "our_deps_build_json"))
+        except (ValueError, TypeError) as error:
+            stale_inputs.append((name, [f"cannot read audit inputs: {error}"]))
+            continue
         yml_deps = sorted(info["deps_build"])
         if audit_deps != yml_deps:
             drift.append((name, audit_deps, yml_deps))
@@ -281,7 +291,11 @@ def main():
         # Full-input currency: same version, but a recorded audit input
         # (tier / source pin / host+runtime deps / patches / flags) changed
         # since the audit ran.
-        mismatched = audit_currency_mismatches(row, info, audit_mod)
+        try:
+            mismatched = audit_currency_mismatches(row, info, audit_mod)
+        except (ValueError, TypeError, OSError) as error:
+            stale_inputs.append((name, [f"cannot read audit inputs: {error}"]))
+            continue
         if mismatched:
             stale_inputs.append((name, mismatched))
 
@@ -360,8 +374,14 @@ def main():
 
     if not has_failures:
         print()
-        print("[audit-preflight] PASS: every in-scope package has a current, "
-              "reconciled audit record")
+        if pending or overridden:
+            skipped = pending + [name for name, _, _ in overridden]
+            checked = len(audit_required) - len(skipped)
+            print(f"[audit-preflight] {checked} package audit(s) reconciled; "
+                  f"NOT RUN for pending acquisition or valid override: {', '.join(skipped)}")
+        else:
+            print("[audit-preflight] PASS: every in-scope package has a current, "
+                  "reconciled audit record")
         return 0
 
     print()
