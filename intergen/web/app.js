@@ -1149,6 +1149,9 @@
         dom.btnStop.textContent = 'Stop';
         dom.btnStop.disabled = false;
         dom.btnStop.classList.remove('hidden');
+        if (state.typeTimer) { clearInterval(state.typeTimer); state.typeTimer = null; }
+        clearWorkCount();
+        if (dom.thinkingText) dom.thinkingText.textContent = THINKING_DEFAULT;
         // Enter the THINKING state immediately: glow the mark + show the indicator.
         // The local 2B on this CPU can take many seconds before the first token, so
         // this feedback is what tells the user InterGen is working (not stuck).
