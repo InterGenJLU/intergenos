@@ -92,6 +92,12 @@ def _make_private_bases() -> Path:
     gnupg = root / "gnupg"
     gnupg.mkdir(mode=0o700)
     os.environ["GNUPGHOME"] = str(gnupg)
+    # The package manager's synced index is the machine's own record, and the
+    # screens read it by IGOS_PKM_INDEX_DIR (intergen/safety.py, at import): a
+    # case that read the machine's would take its verdict from the box it runs
+    # on. It is named at a path that does not exist, so a case sees no index
+    # unless it builds one of its own and patches safety.PKM_INDEX_DIR to it.
+    os.environ["IGOS_PKM_INDEX_DIR"] = str(root / "no-package-index")
     # Registered after the tree's removal, so it runs first, while the home is there.
     atexit.register(_end_gnupg_home, gnupg)
     assert_private_state("state preamble")
