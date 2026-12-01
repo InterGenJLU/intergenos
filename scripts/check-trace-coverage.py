@@ -39,6 +39,7 @@ Exit codes:
 """
 
 import re
+import os
 import sys
 from pathlib import Path
 
@@ -93,8 +94,8 @@ def scan_file(path, repo_root):
                     continue
                 if _SUBPROC_RE.search(line) and not _ALLOW_RE.search(line):
                     findings.append((line_no, line.rstrip()))
-    except OSError as e:
-        print(f"check-trace-coverage: cannot read {path}: {e}", file=sys.stderr)
+    except (OSError, UnicodeError) as e:
+        raise OSError(f"cannot read {path}: {e}") from e
     return findings
 
 
@@ -105,19 +106,38 @@ def main(argv):
         return 2
 
     total_findings = 0
+    not_run = []
     for scope_rel in _SCOPE_DIRS:
         scope = repo_root / scope_rel
-        if not scope.is_dir():
+        try:
+            scope.stat()
+        except FileNotFoundError:
+            not_run.append(scope_rel)
             continue
-        for py_path in sorted(scope.rglob("*.py")):
-            findings = scan_file(py_path, repo_root)
-            for line_no, line in findings:
-                print(
-                    f"{py_path.relative_to(repo_root)}:{line_no}: "
-                    f"unwrapped subprocess invocation: {line.strip()}",
-                    file=sys.stderr,
-                )
-                total_findings += 1
+        except OSError as e:
+            print(f"check-trace-coverage: cannot read {scope}: {e}", file=sys.stderr)
+            return 2
+        try:
+            def walk_error(error):
+                raise error
+
+            for directory, dirs, files in os.walk(scope, onerror=walk_error):
+                dirs.sort()
+                for name in sorted(files):
+                    if not name.endswith('.py'):
+                        continue
+                    py_path = Path(directory) / name
+                    findings = scan_file(py_path, repo_root)
+                    for line_no, line in findings:
+                        print(
+                            f"{py_path.relative_to(repo_root)}:{line_no}: "
+                            f"unwrapped subprocess invocation: {line.strip()}",
+                            file=sys.stderr,
+                        )
+                        total_findings += 1
+        except OSError as e:
+            print(f"check-trace-coverage: cannot read scope {scope}: {e}", file=sys.stderr)
+            return 2
 
     if total_findings:
         print(
@@ -128,6 +148,11 @@ def main(argv):
             file=sys.stderr,
         )
         return 1
+
+    if not_run:
+        print("check-trace-coverage: NOT RUN for absent scope: " + ", ".join(not_run)
+              + "; no unwrapped sites found in the readable scopes.")
+        return 0
 
     print(
         "check-trace-coverage: OK — every subprocess site in scope is wrapped "
