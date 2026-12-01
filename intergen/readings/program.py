@@ -59,7 +59,7 @@ def read(root: str | Path = "/", name: str = "") -> dict:
                     raise ValueError("first process argument exceeds the reading limit")
             if first.decode("utf-8").rsplit("/", 1)[-1] == name:
                 matches.append(int(process.name))
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
             continue
         except (OSError, ValueError) as error:
             errors.append({"path": path.relative_to(root).as_posix(), "error": str(error)})

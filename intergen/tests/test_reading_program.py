@@ -64,6 +64,20 @@ def test_a_process_that_disappeared_does_not_make_the_scan_fail(tmp_path):
     }
 
 
+def test_a_process_reaped_during_read_is_gone(tmp_path, monkeypatch):
+    reaped = put(tmp_path, "proc/8/comm", b"axworker\n")
+    original = Path.read_text
+    def read_text(path, *args, **kwargs):
+        if path == reaped:
+            raise ProcessLookupError("process was reaped after open")
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert reader()(tmp_path, "axworker") == {
+        "status": "ok", "readings": [{"name": "axworker", "running": False, "pids": []}],
+        "errors": [],
+    }
+
+
 @pytest.mark.parametrize("name", ["", "../axworker", "-axworker", "a b", "a;true", "x" * 256])
 def test_invalid_names_are_reported_before_reading_procfs(tmp_path, name, monkeypatch):
     def unexpected(*args, **kwargs):
