@@ -1,0 +1,212 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""A turn the person stops, or its time limit ends, sends nothing more.
+
+Each case is one whole exchange: the person's request ("Search the web for
+..."), the call it makes, the Stop (or the time limit) while the search
+request is in flight, the words the person reads, and what the machine sent.
+The call is dispatched as the registry dispatches a tool
+(turn_wait.run(tool.execute, ..., may_complete=True) inside
+turn_work.under_way), under a turn bound as the desktop bus binds one. The
+search services are loopback stand-ins that answer only after the reply; the
+result page's name resolves, by a patched lookup, to a documentation address
+the test classes as public, whose connection is redirected to a loopback
+stand-in, so a page request is seen on the far side and nothing leaves the
+machine.
+
+The control case has no Stop: the page request is seen, which is what shows
+an absence in the other cases is a measurement.
+"""
+
+import ipaddress
+import socket
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
+
+import pytest
+
+from intergen import http_deadline, llm, turn_wait, turn_work
+from intergen.tools import web_search
+
+PAGE_HOST = "page.test"
+# A documentation address (RFC 5737), classed as public for this test only, as
+# test_m8_web_search_ux.py does: the page fetch accepts only public addresses.
+PUBLIC_STAND_IN = ("192.0.2.10", 80)
+REQUEST = "Search the web for stopped turn probe words"
+CALL = {"query": "stopped turn probe words", "num_results": 1}
+
+
+class _StandIn:
+    """A loopback HTTP service that records each request with its time and
+    answers only once released (the page stand-in answers at once)."""
+
+    def __init__(self, body, *, code=200, hold=True):
+        self.requests = []
+        self.received = threading.Event()
+        self.release = threading.Event()
+        if not hold:
+            self.release.set()
+        stand_in = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _serve(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                payload = self.rfile.read(length) if length else b""
+                stand_in.requests.append(
+                    (time.monotonic(), self.command, self.path, payload))
+                stand_in.received.set()
+                stand_in.release.wait(15)
+                data = body.encode("utf-8")
+                try:
+                    self.send_response(code)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                except OSError:
+                    pass  # the caller shut its connection: nothing to answer
+
+            do_GET = _serve
+            do_POST = _serve
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.release.set()
+        self.server.shutdown()
+        self.server.server_close()
+
+
+RESULTS_PAGE = ('<div><a class="result__a" href="http://%s/article">Probe result</a>'
+                '<a class="result__snippet">A probe snippet.</a></div>' % PAGE_HOST)
+ARTICLE = "<html><body><p>The probe page's body text.</p></body></html>"
+
+
+@pytest.fixture
+def services(monkeypatch):
+    """The search stand-ins, the page stand-in and the redirected lookup."""
+    made = {"ddg": _StandIn(RESULTS_PAGE),
+            "serper": _StandIn('{"error": "stand-in failure"}', code=500),
+            "page": _StandIn(ARTICLE, hold=False)}
+    original_addresses = http_deadline._addresses
+    original_connect = socket.create_connection
+
+    def addresses(host, port, remaining):
+        if host == PAGE_HOST:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", PUBLIC_STAND_IN)]
+        if host != "127.0.0.1":
+            raise OSError("this test refuses a real lookup of %r" % host)
+        return original_addresses(host, port, remaining)
+
+    def create_connection(address, *args, **kwargs):
+        if tuple(address) == PUBLIC_STAND_IN:
+            return original_connect(("127.0.0.1", made["page"].port), *args, **kwargs)
+        if address[0] != "127.0.0.1":
+            raise OSError("this test refuses a real connection to %r" % (address,))
+        return original_connect(address, *args, **kwargs)
+
+    monkeypatch.setattr(http_deadline, "_addresses", addresses)
+    monkeypatch.setattr(socket, "create_connection", create_connection)
+    monkeypatch.setattr(ipaddress, "ip_address", lambda value: SimpleNamespace(
+        is_global=value == PUBLIC_STAND_IN[0]))
+    monkeypatch.setattr(web_search, "DDG_URL", "http://127.0.0.1:%d/html/" % made["ddg"].port)
+    monkeypatch.setattr(web_search, "SERPER_URL",
+                        "http://127.0.0.1:%d/search" % made["serper"].port)
+    yield made
+    for stand_in in made.values():
+        stand_in.close()
+
+
+def _exchange(services, monkeypatch, *, ending, serper):
+    """Serve the call under a bound turn; end it with `ending` once the first
+    search request has arrived; release the services after the reply."""
+    if serper:
+        monkeypatch.setenv("SERPER_API_KEY", "stand-in-key")
+    else:
+        monkeypatch.delenv("SERPER_API_KEY", raising=False)
+    tool = web_search.WebSearchTool()
+    stop = llm.TurnStop()
+    work = turn_work.TurnWork()
+    work.configure_waits(stop, turn_work.TurnBudget(work, 300))
+    seen = {}
+
+    def owner():
+        turn_work.bind(work)
+        llm.bind_turn_stop(stop)
+        try:
+            with turn_work.under_way("web_search", tool.run_bound_s(CALL)):
+                result = turn_wait.run(tool.execute, dict(CALL),
+                                       label="web_search", may_complete=True)
+            seen["words"] = result.content
+            seen["success"] = result.success
+        except turn_wait.WaitEnded as ended:
+            # As the route and the desktop bus deliver it, and as the panel
+            # delivers it (the turn's wait text, else the stop's own words).
+            seen["words"] = turn_wait.reply_words(ended, stop.text)
+            seen["panel_words"] = work.wait_text or stop.text
+        seen["reply_at"] = time.monotonic()
+
+    first = services["serper"] if serper else services["ddg"]
+    serving = threading.Thread(target=owner, daemon=True)
+    if ending is None:
+        services["ddg"].release.set()
+    serving.start()
+    assert first.received.wait(10), "the first search request never arrived"
+    stop_at = None
+    if ending is not None:
+        stop_at = time.monotonic()
+        stop.cancel(ending)
+    serving.join(30)
+    assert not serving.is_alive(), "no reply was given"
+    if ending is not None:
+        time.sleep(0.3)
+        for stand_in in services.values():
+            stand_in.release.set()
+    services["page"].received.wait(12)
+    time.sleep(0.5)
+    sent = [(name, t, method, path) for name, stand_in in services.items()
+            for (t, method, path, _payload) in stand_in.requests]
+    return seen, stop_at, sorted(sent, key=lambda row: row[1])
+
+
+def test_the_control_sees_the_page_request_when_no_stop_comes(services, monkeypatch):
+    seen, _stop_at, sent = _exchange(services, monkeypatch, ending=None, serper=False)
+    assert seen.get("success") is True, (REQUEST, seen)
+    assert [name for name, *_ in sent] == ["ddg", "page"], (REQUEST, sent)
+
+
+@pytest.mark.parametrize("ending,serper,opening", [
+    ("stopped-by-user", False, "Stopped at your request."),
+    ("timeout", False, "This turn reached its time limit."),
+    ("stopped-by-user", True, "Stopped at your request."),
+], ids=["stop-during-the-search", "time-limit-during-the-search",
+        "stop-during-the-first-service-that-then-fails"])
+def test_a_stopped_search_sends_nothing_more_and_says_so(services, monkeypatch,
+                                                        ending, serper, opening):
+    seen, stop_at, sent = _exchange(services, monkeypatch, ending=ending, serper=serper)
+    exchange = {"request": REQUEST, "call": CALL, "ending": ending,
+                "words": seen.get("words"), "panel_words": seen.get("panel_words"),
+                "sent": [(name, round(t - stop_at, 3), method, path)
+                         for name, t, method, path in sent]}
+    # What the machine sent: the one request already in flight, nothing after the stop.
+    after = [row for row in sent if row[1] > stop_at]
+    assert not after, exchange
+    # The worker it started is not left running.
+    deadline = time.monotonic() + 1.0
+    while turn_wait.worker_counts()["active"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert turn_wait.worker_counts()["active"] == 0, exchange
+    # The words: how the turn ended, that the action was stopped with nothing
+    # more sent, and what had already been sent; never that it finished.
+    for words in (seen.get("words"), seen.get("panel_words")):
+        assert words.startswith(opening), exchange
+        assert "The action that was running was stopped, and nothing more was sent from it." in words, exchange
+        assert "Before the stop it had already contacted 127.0.0.1." in words, exchange
+        assert "finished" not in words, exchange
