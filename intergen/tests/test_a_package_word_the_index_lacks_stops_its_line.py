@@ -314,6 +314,26 @@ class AVersionInThePackagesPlaceIsStopped(unittest.TestCase):
             with self.subTest(draft=draft):
                 self.assertEqual(safety.screen_capability_claim(draft)[0], "violation")
 
+    def test_the_downgrade_is_answered_as_its_act_on_every_path(self):
+        # The draft is stopped first at `pkm downgrade`, a command it
+        # invented and the person never typed: the request for an act is
+        # answered as its act, as for a package word the draft wrote.
+        case, question, draft, _word, command = VERSIONED[0]
+        for locked in (True, False):
+            with self.subTest(case=case, floor="locked" if locked else "native"), \
+                    mock.patch("intergen.safety.shutil.which", side_effect=_which):
+                result, decisions, _regens, _streamed = _route_recorded(
+                    draft, draft, question, locked=locked)
+                self.assertEqual(result.text, REPLIES["bc-locked-c7-02-r2495"])
+                self.assertNotIn(command, result.text)
+                self.assertIn(("capability_screen", "violation_regen_failed_fallback"),
+                              [(n, v) for n, v, _m in decisions])
+        with mock.patch("intergen.safety.shutil.which", side_effect=_which):
+            router = _router()
+            router._llm.chat, _seen = _model(*([draft] * 5))
+            end, _prompt = _web_turn(router, draft, user=question)
+        self.assertEqual(end["full_response"], REPLIES["bc-locked-c7-02-r2495"])
+
 
 class WithNoIndexNothingIsJudged(unittest.TestCase):
 

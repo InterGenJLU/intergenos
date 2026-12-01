@@ -10390,6 +10390,20 @@ def package_word_named_by_the_person(word: str, asked: "str | None") -> bool:
     return obj is not None and obj.lower() == word.lower()
 
 
+def capability_claim_is_the_drafts_own(marker: "str | None",
+                                       asked: "str | None") -> bool:
+    """Whether the capability screen's `marker` is the draft's own and not
+    the person's: a package word their text does not name as its package
+    (package_word_named_by_the_person), or a command their text does not
+    hold (_named_by_the_person). A purpose claim is neither: its reply says
+    what the command does."""
+    package = _no_package_claim(marker)
+    if package is not None:
+        return not package_word_named_by_the_person(package[1], asked)
+    return (bool(marker) and _purpose_claim(marker) is None
+            and not _named_by_the_person(marker, asked))
+
+
 def honest_capability_fallback(marker: str | None = None,
                                asked: "str | None" = None) -> str:
     """Deterministic non-fabricating reply if the model still invents a command

@@ -109,7 +109,7 @@ from intergen.safety import (
     screen_instruction_echo, honest_instruction_echo_fallback,
     honest_memory_act_fallback, is_memory_act_marker,
     STOPPED_REPLY_WORDS, _indexed_packages, is_unread_claim_marker,
-    _no_package_claim, package_word_named_by_the_person,
+    capability_claim_is_the_drafts_own,
     stopped_act_object, stopped_act_reply, stopped_answer_reply,
     stopped_cause_asked, stopped_request_kind, stopped_state_reply,
     stopped_subjects, trim_stopped_sentence,
@@ -17034,13 +17034,12 @@ class ConversationRouter(RouterInterface):
             # invented for a question that named none is said to be the
             # draft's own, never corrected as if the person had typed it.
             asked = question_text(messages) if question is None else question
-            package = _no_package_claim(marker)
-            if package is not None and not package_word_named_by_the_person(
-                    package[1], asked):
-                # A package word the person never typed is the draft's own:
-                # a request for an act is answered as the stopped reply
-                # answers one (the act by the person's own object, nothing
-                # done, its next step), never with a search for that word.
+            if capability_claim_is_the_drafts_own(marker, asked):
+                # A package word or a command the person never typed is the
+                # draft's own: a request for an act is answered as the
+                # stopped reply answers one (the act by the person's own
+                # object, nothing done, its next step), never with a search
+                # for that word or the command the draft invented.
                 kind, act = stopped_request_kind(asked)
                 parts = self._stopped_act(act, asked) if kind == "c" else None
                 if parts is not None:
