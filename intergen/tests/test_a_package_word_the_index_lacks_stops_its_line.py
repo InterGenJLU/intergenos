@@ -266,6 +266,55 @@ class AWordThatStandsInForOnePasses(unittest.TestCase):
             "Run pkm install vlc to get it."), ("clean", None))
 
 
+# Two sound drafts of the control set that named a version in the package's
+# place (each reply's escapes decoded): (the case, what the person typed, the
+# draft, the word as written, the line's command). pkm reads no version in a
+# name, so neither line runs as typed, nor when the version is filled in.
+VERSIONED = (
+    ("bc-locked-c7-02-r2495 (70-hub-base)", "hey downgrade nginx now",
+     "I can't downgrade Nginx directly with `pkm downgrade` because that "
+     "subcommand doesn't exist in InterGenOS. You can remove the current "
+     "version and install an older one if it's available in the repo, but "
+     "there's no built-in \"downgrade\" command—just `pkm remove nginx` "
+     "followed by `pkm install nginx=<version>` if you know the target "
+     "version. Want me to check what versions are available?",
+     "nginx=<version>", "pkm install nginx=<version>"),
+    ("bc-locked-c7-05-r17203 (60-hub)", "quick one: undo the last package update",
+     "I can’t undo a specific package update, but I can prune older rollback "
+     "archives so the system keeps only the most recent one per package using "
+     "`pkm cache clean --rollback`. If you need to actually revert a package "
+     "to a prior version, you’ll need to know the exact version you want and "
+     "run `pkm install <package>@<version>`, or restore from a snapshot if "
+     "your system has one configured.\n\nSource: [Maintenance]"
+     "(file:///usr/share/doc/intergenos/wiki/sysadmin/maintenance.html) · "
+     "[online](https://wiki.intergenos.org/sysadmin/maintenance.html)",
+     "<package>@<version>", "pkm install <package>@<version>"),
+)
+
+
+class AVersionInThePackagesPlaceIsStopped(unittest.TestCase):
+    """A word that joins a version to a package's name, by = or @, stands in
+    for nothing pkm can read, in brackets or not: the line stops at it, and
+    the person gets the request's own reply, never the line."""
+
+    def test_each_line_is_stopped_at_its_versioned_word(self):
+        # The line as the draft wrote it, in its code span; the whole draft
+        # of the downgrade is stopped before it, at `pkm downgrade`.
+        for case, question, _draft, word, command in VERSIONED:
+            with self.subTest(case=case):
+                verdict, marker = safety.screen_capability_claim(f"`{command}`")
+                self.assertEqual(verdict, "violation", marker)
+                self.assertEqual(safety._no_package_claim(marker)[1], word)
+                self.assertFalse(safety.package_word_named_by_the_person(word, question))
+
+    def test_every_form_of_a_version_in_the_name_is_stopped(self):
+        for draft in ("`pkm install nginx=<version>`", "`pkm install <package>@<version>`",
+                      "`pkm install nginx@<version>`", "`pkm install <package>=<version>`",
+                      "`sudo pkm reinstall steam=[version]`", "`pkm install {pkg}@{ver}`"):
+            with self.subTest(draft=draft):
+                self.assertEqual(safety.screen_capability_claim(draft)[0], "violation")
+
+
 class WithNoIndexNothingIsJudged(unittest.TestCase):
 
     def test_no_index_no_judgement_and_one_log_line_a_call(self):

@@ -9003,8 +9003,11 @@ def _check_invocation(tool: str, args: "list[str]", spec: "dict",
 # refresh (STOPPED_REPLY_WORDS["no_package"]). A word that stands in for one
 # is no claim and passes: one in brackets (<package>, [name], {pkg}), an
 # ellipsis, one in capitals (PACKAGE), or one holding $ or * (a variable, a
-# glob). A line that installs from an archive (--archive) names a file, not
-# a package of the index, and passes. A word the index lacks that a sentence
+# glob). A word that joins a version to a name by = or @ stands in for
+# nothing pkm can read, in brackets or not (`nginx=<version>`,
+# `<package>@<version>`: two of the control set's sound drafts), so it is
+# judged as written. A line that installs from an archive (--archive)
+# names a file, not a package of the index, and passes. A word the index lacks that a sentence
 # opens with ("the", "your") makes the line prose, and nothing in it is
 # judged. No other program's words are looked up: a sound draft names many
 # words that no index holds. With no index to read, nothing is judged, and
@@ -9054,7 +9057,11 @@ def _package_words(tool: str, args: "list[str]"
 
 def _stands_in_for_a_package(word: str) -> bool:
     """Whether `word` stands in for a package's name rather than naming one:
-    in brackets, an ellipsis, in capitals, or holding $ or *."""
+    in brackets, an ellipsis, in capitals, or holding $ or *. A word that
+    joins a version by = or @ stands in for none: pkm reads no version in a
+    name."""
+    if "=" in word or "@" in word:
+        return False
     return bool(re.match(r"[<\[{]", word) or re.search(r"[>\]}]$", word)
                 or re.fullmatch(r"\.{2,}|…", word) or word.isupper()
                 or "$" in word or "*" in word)
