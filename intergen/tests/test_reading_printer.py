@@ -1,0 +1,166 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Printer fixtures exercise output parsing and the fixed local command."""
+
+import importlib
+import os
+from pathlib import Path
+import subprocess
+
+import pytest
+
+
+def reader():
+    try:
+        return importlib.import_module("intergen.readings.printer")
+    except ModuleNotFoundError as error:
+        assert error.name not in {"intergen.readings", "intergen.readings.printer"}, "printer reader is absent"
+        raise
+
+
+def executable(root):
+    path = root / "usr/bin/lpstat"
+    path.parent.mkdir(parents=True)
+    path.write_text("fixture executable is never run")
+    return path
+
+
+def test_queue_rows_default_and_continuation_details():
+    text = ("printer queue0 is idle.  enabled since Monday\n"
+            "printer queue1 disabled since Tuesday -\n\tPaused\n"
+            "system default destination: queue0\n")
+    assert reader().parse(text) == {"status": "ok", "readings": [
+        {"name": "queue0", "state": "is idle.  enabled since Monday", "details": []},
+        {"name": "queue1", "state": "disabled since Tuesday -", "details": ["Paused"]},
+    ], "default": "queue0", "errors": []}
+
+
+def test_printing_and_instance_names_are_preserved():
+    result = reader().parse("printer queue0/photo now printing job-3.  enabled since Monday\nsystem default destination: queue0/photo\n")
+    assert result["status"] == "ok"
+    assert result["readings"][0]["name"] == "queue0/photo"
+    assert result["default"] == "queue0/photo"
+
+
+@pytest.mark.parametrize("text", ["", "no system default destination\n"])
+def test_no_queues_is_not_present(text):
+    assert reader().parse(text) == {"status": "not present", "readings": [], "default": None, "errors": []}
+
+
+def test_explicit_no_destinations_notice_is_absence():
+    assert reader().parse("no system default destination\n", "lpstat: No destinations added.\n", 1) == {"status": "not present", "readings": [], "default": None, "errors": []}
+
+
+def test_default_can_name_a_class_without_a_printer_row():
+    result = reader().parse("system default destination: group0\n")
+    assert result["status"] == "ok"
+    assert result["default"] == "group0"
+    assert result["readings"] == []
+
+
+def test_scheduler_failure_is_unavailable_with_its_reason():
+    result = reader().parse("no system default destination\n", "lpstat: Scheduler is not running.\n", 1)
+    assert result["status"] == "unavailable"
+    assert result["errors"] == [{"path": "lpstat", "error": "lpstat: Scheduler is not running."}]
+
+
+def test_partial_rows_are_kept_when_the_command_fails():
+    result = reader().parse("printer queue0 is idle.\n", "query failed", 1)
+    assert result["status"] == "unavailable"
+    assert result["readings"][0]["name"] == "queue0"
+    assert result["errors"][0]["error"] == "query failed"
+
+
+@pytest.mark.parametrize("text", ["unexpected output", "\torphan detail", "system default destination:", "no system default destination\nsystem default destination: queue0"])
+def test_unrecognized_or_inconsistent_output_is_unavailable(text):
+    result = reader().parse(text)
+    assert result["status"] == "unavailable"
+    assert result["errors"]
+
+
+def test_failure_without_stderr_is_explicit():
+    assert reader().parse("", "", 2)["errors"] == [{"path": "lpstat", "error": "command exited with status 2"}]
+
+
+def test_stderr_is_not_hidden_when_the_exit_status_is_zero():
+    result = reader().parse("printer queue0 is idle.\n", "diagnostic", 0)
+    assert result["status"] == "unavailable"
+    assert result["errors"][0]["error"] == "diagnostic"
+
+
+def test_absent_command_is_not_present_and_starts_nothing(tmp_path, monkeypatch):
+    module = reader()
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("an absent command must not be started")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module.subprocess, "run", forbidden)
+        result = module.read(tmp_path)
+    assert result == {"status": "not present", "readings": [], "default": None, "errors": []}
+
+
+def test_command_is_fixed_local_bounded_and_has_no_input_or_terminal(tmp_path, monkeypatch):
+    path = executable(tmp_path)
+    module = reader()
+    calls = []
+    monkeypatch.setenv("CUPS_SERVER", "outside.invalid")
+    monkeypatch.setenv("LPDEST", "queue_sysv")
+    monkeypatch.setenv("PRINTER", "queue_bsd")
+    monkeypatch.setenv("CUPS_SERVERROOT", str(tmp_path / "other-config"))
+
+    def run(argv, **kwargs):
+        calls.append((argv, kwargs))
+        return subprocess.CompletedProcess(argv, 0, "printer queue0 is idle.\nsystem default destination: queue0\n", "")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module.subprocess, "run", run)
+        result = module.read(tmp_path)
+    assert result["status"] == "ok"
+    assert len(calls) == 1
+    argv, kwargs = calls[0]
+    assert argv == [str(path), "-p", "-d"]
+    assert kwargs["env"]["CUPS_SERVER"] == str(tmp_path / "run/cups/cups.sock")
+    assert "CUPS_SERVERROOT" not in kwargs["env"]
+    assert kwargs["env"]["HOME"] == os.environ["HOME"]
+    assert kwargs["env"]["LC_ALL"] == "C"
+    assert kwargs["env"].get("LPDEST") == "queue_sysv"
+    assert kwargs["env"].get("PRINTER") == "queue_bsd"
+    assert kwargs["timeout"] == 3
+    assert kwargs["stdin"] == subprocess.DEVNULL
+    assert kwargs["start_new_session"] is True
+    assert kwargs.get("shell", False) is False
+
+
+@pytest.mark.parametrize("failure", [PermissionError("command start denied"), subprocess.TimeoutExpired(["lpstat", "-p", "-d"], 3), UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid output")])
+def test_execution_and_decoding_failures_are_unavailable(tmp_path, monkeypatch, failure):
+    executable(tmp_path)
+    module = reader()
+
+    def fail(*args, **kwargs):
+        raise failure
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module.subprocess, "run", fail)
+        result = module.read(tmp_path)
+    assert result["status"] == "unavailable"
+    assert result["readings"] == []
+    assert len(result["errors"]) == 1
+    assert result["errors"][0]["path"] == "usr/bin/lpstat"
+
+
+def test_an_executable_link_cannot_leave_the_fixture_root(tmp_path, monkeypatch):
+    outside = executable(tmp_path)
+    supplied = tmp_path / "supplied"
+    directory = supplied / "usr/bin"
+    directory.mkdir(parents=True)
+    (directory / "lpstat").symlink_to(outside)
+    module = reader()
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("a command outside the root must not be started")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(module.subprocess, "run", forbidden)
+        result = module.read(supplied)
+    assert result["status"] == "unavailable"
+    assert "outside the supplied root" in result["errors"][0]["error"]
