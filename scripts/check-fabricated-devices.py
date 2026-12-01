@@ -77,7 +77,9 @@ Usage:
 
 import argparse
 import ast
+import os
 import re
+import stat
 import sys
 from pathlib import Path
 
@@ -198,12 +200,23 @@ def read_enabled_config_symbols(config: Path) -> set:
     return enabled
 
 
+def _kernel_tree_paths(kernel_source: Path):
+    """Enumerate the complete tree, refusing an unreadable subtree."""
+    def refuse(error):
+        raise Unmeasurable(f"cannot enumerate the kernel source tree: {error}")
+
+    for directory, dirs, files in os.walk(kernel_source, onerror=refuse):
+        for name in dirs + files:
+            yield Path(directory) / name
+
+
 def collect_module_list(kernel_source: Path) -> list:
     """Every built module in the kernel tree, as tree-relative paths."""
     if not kernel_source.is_dir():
         raise Unmeasurable(f"the kernel source tree is not a directory: {kernel_source}")
     modules = sorted(
-        str(p.relative_to(kernel_source)) for p in kernel_source.rglob("*.ko")
+        str(p.relative_to(kernel_source)) for p in _kernel_tree_paths(kernel_source)
+        if p.name.endswith(".ko")
     )
     if not modules:
         raise Unmeasurable(
@@ -245,15 +258,15 @@ def build_symbol_object_map(kernel_source: Path) -> dict:
 
     mapping = {}
     seen_files = 0
-    for path in kernel_source.rglob("*"):
-        if not path.is_file():
-            continue
+    for path in _kernel_tree_paths(kernel_source):
         if path.name not in MAKEFILE_NAMES and path.suffix not in MAKEFILE_SUFFIXES:
             continue
         try:
+            if not stat.S_ISREG(path.stat().st_mode):
+                continue
             text = path.read_text(errors="replace")
-        except OSError:
-            continue
+        except OSError as error:
+            raise Unmeasurable(f"cannot read kernel build file {path}: {error}") from error
         seen_files += 1
         # Join continuation lines before matching: a rule written as
         #   obj-$(CONFIG_X) += \
