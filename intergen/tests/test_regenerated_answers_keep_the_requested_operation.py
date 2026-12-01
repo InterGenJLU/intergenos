@@ -51,6 +51,7 @@ def regenerate(router, function, marker, question, text, *, code_owned=""):
 # machine they were written on held.
 _INDEXED = ('firefox', 'forge', 'htop', 'just', 'make', 'nginx', 'pkm', 'r', 'steam')
 _INDEX_PATCHES: list = []
+_INDEX_ROOTS: list = []
 
 
 def setUpModule():
@@ -61,7 +62,9 @@ def setUpModule():
     from unittest import mock
 
     from intergen import safety
-    root = pathlib.Path(tempfile.mkdtemp())
+    holder = tempfile.TemporaryDirectory()
+    _INDEX_ROOTS.append(holder)
+    root = pathlib.Path(holder.name)
     with gzip.open(root / "intergenos-current.db", "wt", encoding="utf-8") as f:
         json.dump({"version": 1, "packages": {n: {} for n in _INDEXED}}, f)
     _INDEX_PATCHES.append(mock.patch.object(safety, "PKM_INDEX_DIR", root))
@@ -73,6 +76,8 @@ def setUpModule():
 def tearDownModule():
     while _INDEX_PATCHES:
         _INDEX_PATCHES.pop().stop()
+    while _INDEX_ROOTS:
+        _INDEX_ROOTS.pop().cleanup()
 
 
 class RegeneratedAnswerFitTests(unittest.TestCase):
