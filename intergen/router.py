@@ -15072,10 +15072,16 @@ class ConversationRouter(RouterInterface):
         normalized = self._semantic._normalize_input(user_input)
         # A no-web or place clause of the shared opening list ("no web search,
         # how do i enable the firewall?") says how to answer, not what is
-        # asked: the curated lookup reads the question after it, as the
-        # state-question gate does (reading_openings).
+        # asked: the curated lookup reads the how-to after it, as the
+        # state-question gate does (reading_openings). Only a how-to is read
+        # so, the instructional prior after the clause: a request to act, a
+        # question about the assistant or a destructive request after the
+        # clause ("don't search the web, delete everything in /") is looked up
+        # as it was written, and no page is taught by its words alone.
         from intergen.reading_openings import without_opening_clause
-        normalized = without_opening_clause(normalized) or normalized
+        asked_after = without_opening_clause(normalized)
+        if asked_after and _EXPLAIN_PRIOR_RE.search(asked_after):
+            normalized = asked_after
         prior = bool(_EXPLAIN_PRIOR_RE.search(normalized))
         if _general_reading_question(normalized):
             return prior, (), (), None
