@@ -65,6 +65,9 @@ verify_paths:
   # The state-question gate's closed opening lists (intergen/reading_openings.py):
   # missing = every opening read as typed, logged at WARN.
   - /usr/lib/python3.14/site-packages/intergen/data/reading-openings.json
+  # The closed lists a request to act is read through (intergen/act_plain_form.py):
+  # missing = every request to act read as typed, logged at WARN.
+  - /usr/lib/python3.14/site-packages/intergen/data/act-plain-forms.json
   # Secondary-AMD-GPU runtime-PM pin (desktop monitor-layout integrity on
   # multi-GPU systems; the rule file documents the measured mechanism).
   - /usr/lib/udev/rules.d/70-intergen-compute-gpu-pm.rules
