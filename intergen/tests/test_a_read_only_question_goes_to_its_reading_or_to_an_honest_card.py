@@ -503,31 +503,40 @@ def test_a_reader_says_only_what_it_read(monkeypatch):
     assert not {"on", "off", "enabled", "disabled", "absent"} & set(rc.tokens(shown.lower()))
 
 
-# THE PRINTER'S, THE NETWORK'S AND IDENTITY'S ROWS: each request beside the subject its words give, the reader the
-# map's row names for it, what the reader gives (its interface: status, readings, errors) and the reply. The paths of
-# the sources are not shown; identity's desktop variable missing from the process's environment is said in the
-# reader's own words, never as no desktop session (the assistant's process may be started without it).
+# THE PRINTER'S, THE NETWORK'S AND IDENTITY'S ROWS, each walked from a request that reaches its reader: the printer's
+# by can you check the printer and the network's by can you check my gateway (class 8, by the assistant's own words),
+# identity's by what desktop is this (class 6, a what question of the machine's identity). Each row gives the request,
+# its subject as the readers of the measure give it for this text (kinds, asked, what and the words of each kind), the
+# class the classifier names with it, the reader the map's row names, what the reader gives (its interface: status,
+# readings, errors) and the reply the person gets: the reader's whole reading, whichever word of its row reached it.
+# The paths of the sources are not shown; identity's desktop variable missing from the process's environment is said
+# in the reader's own words, never as no desktop session (the assistant's process may be started without it).
+# (A question of the address is answered by the ip stage above the entry, on both floors.)
 REPLIES_OF_THE_READERS = [
-    ("what printer is set up on this machine", {"part:device": ("printer",)}, "printer",
+    ("can you check the printer", ("assistant", "part:device", "unit"), "", "",
+     {"assistant": ("you",), "part:device": ("printer",)}, 8, "printer",
      {"status": "ok", "default": "office", "errors": [], "readings": [
          {"name": "office", "state": "is idle.  enabled since Tue 01 Dec 2026 09:00:00 AM CST",
           "details": ["Printer is ready"]}]},
      "office: state is idle.  enabled since Tue 01 Dec 2026 09:00:00 AM CST, details Printer is ready"),
-    ("is my printer paused", {"part:device": ("printer",)}, "printer",
+    ("can you check the printer", ("assistant", "part:device", "unit"), "", "",
+     {"assistant": ("you",), "part:device": ("printer",)}, 8, "printer",
      {"status": "ok", "default": None, "errors": [], "readings": [
          {"name": "office", "state": "disabled since Tue 01 Dec 2026 09:00:00 AM CST -", "details": []}]},
      "office: state disabled since Tue 01 Dec 2026 09:00:00 AM CST -"),
-    ("what is my ip address", {"part:network": ("ip",)}, "network",
+    ("can you check my gateway", ("assistant", "part:network"), "", "",
+     {"assistant": ("you",), "part:network": ("gateway",)}, 8, "network",
      {"status": "ok", "errors": [], "readings": [
          {"path": "proc/net/fib_trie", "label": "IPv4 addresses", "address": "192.0.2.10"},
          {"path": "proc/net/if_inet6", "label": "IPv6 addresses", "status": "not present"}]},
      "IPv4 addresses: address 192.0.2.10\nIPv6 addresses: status not present"),
-    ("which dns servers does this machine use", {"part:network": ("dns",)}, "network",
+    ("can you check my gateway", ("assistant", "part:network"), "", "",
+     {"assistant": ("you",), "part:network": ("gateway",)}, 8, "network",
      {"status": "unavailable", "readings": [
          {"path": "etc/resolv.conf", "label": "Resolver name servers", "address": "192.0.2.53"}],
       "errors": [{"path": "proc/net/route", "error": "a stand-in source that cannot be read"}]},
      "Resolver name servers: address 192.0.2.53\nSome of it could not be read."),
-    ("what shell am i using", {"part:identity": ("shell",)}, "identity",
+    ("what desktop is this", ("machine", "part:identity"), "", "noun", {"part:identity": ("desktop",)}, 6, "identity",
      {"status": "ok", "errors": [], "readings": [
          {"path": "etc/passwd", "uid_path": "proc/self/status", "label": "Configured login shell",
           "shell": "/bin/bash"},
@@ -535,7 +544,7 @@ REPLIES_OF_THE_READERS = [
           "message": "not reported in this process's environment"}]},
      "Configured login shell: shell /bin/bash\n"
      "Desktop session (environment): not reported in this process's environment"),
-    ("what desktop is this", {"part:identity": ("desktop",)}, "identity",
+    ("what desktop is this", ("machine", "part:identity"), "", "noun", {"part:identity": ("desktop",)}, 6, "identity",
      {"status": "ok", "errors": [], "readings": [
          {"path": "etc/passwd", "uid_path": "proc/self/status", "label": "Configured login shell",
           "status": "not present"},
@@ -546,37 +555,44 @@ REPLIES_OF_THE_READERS = [
 ]
 
 
-@pytest.mark.parametrize("request_text, words, reader, given, reply", REPLIES_OF_THE_READERS,
-                         ids=[row[0] for row in REPLIES_OF_THE_READERS])
+@pytest.mark.parametrize("request_text, kinds, asked, what, words, names, reader, given, reply",
+                         REPLIES_OF_THE_READERS,
+                         ids=[f"{row[0]}-{n}" for n, row in enumerate(REPLIES_OF_THE_READERS)])
 def test_a_request_the_printer_the_network_or_identity_reads_is_replied_to_with_what_it_read(
-        monkeypatch, request_text, words, reader, given, reply):
-    found = router_module._TurnSubject(rc.Subject(frozenset(words), "S", ""), MappingProxyType(
-        {kind: frozenset(found) for kind, found in words.items()}))
-    readings, _word, _why, _command, held = router_module._subject_plan(found, router_module._readonly_state_map())
-    assert (request_text, readings, held) == (request_text, (f"reader:{reader}",), True)
+        walked, monkeypatch, request_text, kinds, asked, what, words, names, reader, given, reply):
+    made, floor = walked
+    _named(request_text, kinds, asked, what, names)
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
     _stand_in_reader(monkeypatch, reader, lambda root="/": given)
-    assert (request_text, router_module._reader_reading(reader)) == (request_text, reply)
+    result = _routed(made, request_text)
+    if floor == "native":
+        assert result.source == TOOL_STAGE, result.source
+        return
+    assert (request_text, result.source, result.text) == (request_text, SUBJECT_READING, reply)  # the request beside
+    assert made.model_calls["n"] == 0
+    assert _record_of(SUBJECT_READING)["readings"] == [f"reader:{reader}"]
     assert not {"absent", "missing", "off"} & set(rc.tokens(reply.lower()))     # no state the reader did not read
 
 
 # Each reader of the printer, the network and identity, reading nothing here, walked from a request that reaches its
-# row (named class 8 by the assistant's own words, as GIVEN_THE_CARD's second row is): the request, its subject, the
-# reader, and the card the person gets.
-@pytest.mark.parametrize("request_text, words, reader, card", [
-    ("can you check is there a printer here", {"assistant": ("you",), "part:device": ("printer",)}, "printer",
+# reader (named class 8 by the assistant's own words, as GIVEN_THE_CARD's second row is, or class 6 by a what question
+# of the machine's identity): the request, its subject as the readers of the measure give it for this text, the class
+# named, the reader, and the card the person gets, which names the word its row was matched by.
+@pytest.mark.parametrize("request_text, kinds, asked, what, words, names, reader, card", [
+    ("can you check the printer", ("assistant", "part:device", "unit"), "", "",
+     {"assistant": ("you",), "part:device": ("printer",)}, 8, "printer",
      "I have no reading of printer on this machine, so I won't guess at it."),
-    # (A question of the address is answered by the ip stage above the entry, on both floors.)
-    ("can you check which dns servers are set", {"assistant": ("you",), "part:network": ("dns",)}, "network",
-     "I have no reading of dns on this machine, so I won't guess at it."),
-    ("can you check what is my login shell", {"assistant": ("you",), "part:identity": ("shell",)}, "identity",
-     "I have no reading of shell on this machine, so I won't guess at it."),
+    ("can you check my gateway", ("assistant", "part:network"), "", "",
+     {"assistant": ("you",), "part:network": ("gateway",)}, 8, "network",
+     "I have no reading of gateway on this machine, so I won't guess at it."),
+    ("what desktop is this", ("machine", "part:identity"), "", "noun", {"part:identity": ("desktop",)}, 6, "identity",
+     "I have no reading of desktop on this machine, so I won't guess at it."),
 ])
 def test_a_request_whose_reader_reads_nothing_is_replied_to_with_the_card(
-        walked, monkeypatch, request_text, words, reader, card):
+        walked, monkeypatch, request_text, kinds, asked, what, words, names, reader, card):
     made, floor = walked
-    kinds = tuple(sorted(words))
-    _named(request_text, kinds, "S", "", 8)
-    _hand_in(monkeypatch, made, kinds, "S", "", words)
+    _named(request_text, kinds, asked, what, names)
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
     _stand_in_reader(monkeypatch, reader, lambda root="/": {"status": "not present", "readings": [], "errors": []})
     result = _routed(made, request_text)
     if floor == "native":
