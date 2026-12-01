@@ -108,7 +108,7 @@ from intergen.safety import (
     _iter_invocations, _tool_surface, _statement_question,
     screen_instruction_echo, honest_instruction_echo_fallback,
     honest_memory_act_fallback, is_memory_act_marker,
-    STOPPED_REPLY_WORDS, _indexed_packages, _unread_claim_line,
+    STOPPED_REPLY_WORDS, _indexed_packages, is_unread_claim_marker,
     stopped_act_object, stopped_act_reply, stopped_answer_reply,
     stopped_cause_asked, stopped_request_kind, stopped_state_reply,
     stopped_subjects, trim_stopped_sentence,
@@ -17015,7 +17015,7 @@ class ConversationRouter(RouterInterface):
         if screen == "state_claim_screen":
             # A draft and its regeneration both stopped for an unread reading:
             # what the person gets fits what they asked, by the request's kind.
-            if draft and _unread_claim_line(marker or "") is not None:
+            if draft and is_unread_claim_marker(marker):
                 return self._stopped_reply(messages, marker, draft)
             # The probe is offered for the person's question, never for a
             # guard the route appended after it.
@@ -17067,7 +17067,7 @@ class ConversationRouter(RouterInterface):
         question = question_text(messages)
         sentence = (marker or "").split(": ", 1)[-1]
         kind, act = stopped_request_kind(question, sentence)
-        reply = self._stopped_act(act, question) if kind == "c" else None
+        parts = self._stopped_act(act, question) if kind == "c" else None
         left_out = False
         if kind == "b":
             kept = self._stopped_trim(draft, messages)
@@ -17076,10 +17076,10 @@ class ConversationRouter(RouterInterface):
                     "kind": "b", "subjects": [], "readings": []})
                 return stopped_answer_reply(kept)
             left_out = True
-        if reply is not None:
+        if parts is not None:
             glass.emit("decision", "stopped_reply", detail={
                 "kind": "c", "act": act[0], "subjects": [], "readings": []})
-            return reply
+            return stopped_act_reply(*parts)
         rows, unanswered, own = stopped_subjects(question, sentence)
         pairs = [(row, self._stopped_reading(row)) for row in rows]
         glass.emit("decision", "stopped_reply", detail={
@@ -17138,12 +17138,13 @@ class ConversationRouter(RouterInterface):
             return None
         return text
 
-    def _stopped_act(self, act: tuple, question: str) -> "str | None":
-        """Kind (c): the act named by the person's own object, that nothing was
-        done, and the next step: an install the index holds is offered back
-        through the code's own consent (_stage_action_offer_or_handoff); one it
-        does not hold is told so, with how to look for it; another act gets its
-        how-to. None when the request names no object."""
+    def _stopped_act(self, act: tuple, question: str) -> "tuple[str, str] | None":
+        """Kind (c): (the act named by the person's own object, the next step),
+        which stopped_act_reply joins to the sentence that nothing was done:
+        an install the index holds is offered back through the code's own
+        consent (_stage_action_offer_or_handoff); one it does not hold is
+        told so, with how to look for it; another act gets its how-to. None
+        when the request names no object."""
         _key, _rx, asked, offer, howto = act
         obj = stopped_act_object(act, question)
         if obj is None:
@@ -17160,7 +17161,7 @@ class ConversationRouter(RouterInterface):
                     or words["act_terminal"].format(command=command))
         else:
             line = howto.format(object=obj)
-        return stopped_act_reply(asked.format(object=obj), line)
+        return asked.format(object=obj), line
 
     @staticmethod
     def _dispatch_output_served(screen: str, tool_results=()):

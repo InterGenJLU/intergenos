@@ -7545,6 +7545,12 @@ def _unread_claim_line(marker: str) -> "str | None":
     return plain
 
 
+def is_unread_claim_marker(marker: str | None) -> bool:
+    """Whether `marker` is one the rule for a turn that handed no reading set
+    (_unread_claim_line serves it one of its plain lines)."""
+    return _unread_claim_line(marker or "") is not None
+
+
 def honest_local_state_fallback(marker: str | None, subject_text: str = "") -> str:
     """Deterministic reply when the regeneration still asserts an unread state:
     the honest line, then the probe offer. Never a figure.
@@ -7619,7 +7625,7 @@ STOPPED_REPLY_WORDS = {
     "reading": "This is what this machine shows right now (`{command}`):",
     "reading_of": "For {ack}, this is what this machine shows right now (`{command}`):",
     "unread": "I can't read {it} on this machine yet; that reading is being worked on.",
-    "unread_of": "I can't read {ack} on this machine yet; that reading is being worked on.",
+    "unread_of": "{Ack}: I can't read {it} on this machine yet; that reading is being worked on.",
     "terminal": "In a terminal, this command shows {it}: `{command}`",
     "unanswered": "The part “{part}” is not one I can answer from this machine yet.",
     "left_out": "I left out one remark about this machine, because I haven't checked it.",
@@ -7825,7 +7831,7 @@ def _subject_part(row: tuple, reading: "tuple[str, str] | None", *,
         lead = (words["reading_of"].format(ack=ack, command=source) if named
                 else words["reading"].format(command=source))
         return f"{lead}\n\n```\n{shown.rstrip()}\n```"
-    parts = [words["unread_of"].format(ack=ack) if named
+    parts = [words["unread_of"].format(Ack=ack[:1].upper() + ack[1:], it=it) if named
              else words["unread"].format(it=it)]
     if command and all(shutil.which(p) for p in requires):
         parts.append(words["terminal"].format(it=it, command=command))
@@ -7851,7 +7857,7 @@ def stopped_state_reply(pairs: "list[tuple]", *, request: str = "",
     if not pairs:
         # Nothing the request or the sentence names is a subject of the table:
         # the question as asked, that it cannot be read, and what can be.
-        return " ".join((asked_as, words["unread_of"].format(ack="that"),
+        return " ".join((asked_as, words["unread"].format(it="that"),
                          local_state_probe_offer(request) + "."))
     acks = [row[2] for row, _reading in pairs]
     if len(pairs) == 1 and from_request and not (unanswered or cause or left_out):

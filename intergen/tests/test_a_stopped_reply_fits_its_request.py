@@ -42,7 +42,7 @@ from unittest import mock
 
 from intergen import safety
 from intergen.tests.test_a_reading_nothing_handed_is_not_stated import drafts, handed
-from intergen.tests.test_truth_screens import _model, _router, _rows, _turn
+from intergen.tests.test_truth_screens import _model, _route_recorded, _router, _rows, _turn
 
 EXCHANGES = Path(__file__).with_name("the_reading_screen_exchanges.tsv")
 WORDS = safety.STOPPED_REPLY_WORDS
@@ -342,6 +342,31 @@ class TheRoute(unittest.TestCase):
                 self.assertIn(f"`{staged[0]}`", out)
                 self.assertIn(WORDS["not_done"], out)
 
+
+
+class TheWholeRoute(unittest.TestCase):
+    """The reply the state screen serves is the one the person gets: every
+    screen after it in the route's chain reads it and lets it on, on both
+    floors."""
+
+    def test_the_fitting_reply_is_delivered_by_the_whole_route(self):
+        # Case 1 (c2-16, the 2B): its recorded draft, drafted again on the rewrite.
+        stopped, case = _cases()[0]
+        question, draft = case["question"], stopped["draft"]
+        self.assertEqual(case["subject"], "fans")
+        expected = safety.stopped_state_reply([(SUBJECTS["fans"], None)], request=question)
+        for locked in (True, False):
+            with self.subTest(floor="locked" if locked else "native"), \
+                    mock.patch("intergen.safety.shutil.which",
+                               side_effect=lambda n: f"/usr/bin/{n}"):
+                result, decisions, _regens, _streamed = _route_recorded(
+                    draft, draft, question, locked=locked)
+                self.assertEqual(result.text, expected)
+                names = [name for name, _verdict, _marker in decisions]
+                self.assertIn("state_claim_screen", names)
+                after = names[names.index("state_claim_screen") + 1:]
+                self.assertEqual([v for n, v, _m in decisions
+                                  if n in after and v not in (None, "clean")], [], decisions)
 
 if __name__ == "__main__":
     unittest.main()

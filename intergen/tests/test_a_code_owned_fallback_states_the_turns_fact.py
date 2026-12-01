@@ -37,6 +37,7 @@ from intergen.tests.test_truth_screens import _model, _router, _turn, _web_turn
 
 # Every code-owned text the chain serves, in each of its forms:
 # (the text's name, the form, the text).
+_SUBJECT = {row[0]: row for row in safety._STOPPED_SUBJECTS}
 FORMS = (
     ("safety.honest_action_fallback", "the one form",
      lambda: safety.honest_action_fallback()),
@@ -138,6 +139,47 @@ FORMS = (
     ("tool_registry.honest_handoff_message", "an administrator's command",
      lambda: tool_registry.honest_handoff_message("check the disk", "df -h",
                                                   True)),
+    # What a person gets when the state screen stopped a draft and its one
+    # regeneration (router._stopped_reply), by the kind of the request.
+    ("safety.stopped_state_reply", "one subject, read here",
+     lambda: safety.stopped_state_reply(
+         [(_SUBJECT["swap"], ("free -h", "Swap:  8.0Gi  1.2Gi  6.8Gi"))],
+         request="how much swap is in use")),
+    ("safety.stopped_state_reply", "one subject nothing here reads",
+     lambda: safety.stopped_state_reply([(_SUBJECT["logins"], None)],
+                                        request="who is logged in?")),
+    ("safety.stopped_state_reply", "two subjects, one read here",
+     lambda: safety.stopped_state_reply(
+         [(_SUBJECT["ports"], ("", "TCP 22 (ssh) accepts connections from other machines.")),
+          (_SUBJECT["logins"], None)],
+         request="what ports are open and who is logged in?")),
+    ("safety.stopped_state_reply", "a question for a cause",
+     lambda: safety.stopped_state_reply(
+         [(_SUBJECT["updates"], ("", "No updates were pending at the last update check."))],
+         request="why does the update not open", cause=True)),
+    ("safety.stopped_state_reply", "a part the table does not hold",
+     lambda: safety.stopped_state_reply(
+         [(_SUBJECT["secure-boot"], ("", "Secure Boot is on."))],
+         request="is secure boot on and what's the weather like",
+         unanswered=["what's the weather like"])),
+    ("safety.stopped_state_reply", "a request to make something that was left out",
+     lambda: safety.stopped_state_reply(
+         [(_SUBJECT["temperature"], None)], request="write me a note about my computer",
+         from_request=False, left_out=True)),
+    ("safety.stopped_state_reply", "nothing the table names",
+     lambda: safety.stopped_state_reply([], request="what is it doing")),
+    ("safety.stopped_answer_reply", "the answer kept",
+     lambda: safety.stopped_answer_reply("Here is a script that joins the two files.")),
+    ("safety.stopped_act_reply", "an install offered back",
+     lambda: safety.stopped_act_reply(
+         "to have git installed", "Want me to run `sudo pkm install git` for you? "
+         "Say yes and I'll do it — you'll get the usual confirmation first.")),
+    ("safety.stopped_act_reply", "a package the index does not hold",
+     lambda: safety.stopped_act_reply(
+         "to have frobtool installed",
+         safety.STOPPED_REPLY_WORDS["no_package"].format(word="frobtool"))),
+    ("safety.stopped_act_reply", "an act with its how-to",
+     lambda: safety.stopped_act_reply("to close port 22", safety._STOPPED_ACTS[1][4])),
 )
 NOT_SERVED_BY_A_SCREEN = frozenset({"tool_registry.honest_handoff_message"})
 # The modules whose functions write the chain's code-owned texts.
@@ -149,7 +191,7 @@ CHAIN = (
     (router_module.__file__,
      lambda name: (name.startswith("_screen_and_correct_")
                    or name in ("_screen_model_answer", "_screen_fallback",
-                               "_semantic_flag_fallback"))),
+                               "_semantic_flag_fallback", "_stopped_reply"))),
     (web_server.__file__, lambda name: name == "_stream_llm_response"),
 )
 INABILITY_WORDS = ("can't", "cannot", "can not", "unable", "not able")
