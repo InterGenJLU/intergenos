@@ -5614,7 +5614,7 @@ def honest_no_selfoffer_fallback() -> str:
     opened "I can't run, install, or save anything on my own this turn" and was
     served twice on tool-offering turns of the 9B (2026-11-03), where asking
     for a reading by name runs it."""
-    return ("Nothing has run on this turn. " + local_state_probe_offer(None)
+    return ("Nothing has run yet. " + local_state_probe_offer(None)
             + ". A change, such as installing a package or saving a file, asks "
             "for your approval before anything happens.")
 
@@ -7414,7 +7414,7 @@ def _verdict_reading(question: str) -> "tuple[str, str]":
         return (f"I haven't read whether this machine is up to date. {reading}.",
                 reading)
     reading = local_state_probe_offer(sentence if kind == "room" else None)
-    return (f"I haven't read that from this machine on this turn. {reading}.",
+    return (f"I haven't read that from this machine. {reading}.",
             reading)
 
 
@@ -7427,15 +7427,15 @@ def _statement_reading(question: str) -> "tuple[str, str]":
     kind, _, name = asked if asked is not None else ("other", "", None)
     if kind == "update" and _verdict_question(question) is None:
         reading = "`pkm history` lists every install, removal and update"
-        return (f"I haven't read this machine's update record on this turn. "
+        return (f"I haven't read this machine's update record. "
                 f"{reading}.", reading)
     if kind == "setting":
         reading = "`hostnamectl`, run on the machine itself, shows its hostname"
-        return f"I haven't read a hostname on this turn. {reading}.", reading
+        return f"I haven't read a hostname from this machine. {reading}.", reading
     if kind == "clock":
         reading = ("`date` shows this machine's time, and `TZ=<zone> date` the "
                    "time in another zone")
-        return f"I haven't read the time on this turn. {reading}.", reading
+        return f"I haven't read the time from this machine. {reading}.", reading
     if kind == "file":
         reading = f"`ls -l {name}` shows it"
         return (f"I haven't read whether {name} exists on this machine. "
@@ -7518,17 +7518,20 @@ _UNREAD_READINGS = (
 def _unread_claim_line(marker: str) -> "str | None":
     """The line a person reads in place of a draft the rule for a turn that
     handed no reading stopped, from its marker; None for any other marker.
-    That it was not read, then the question that reads it or the read-only
-    command that shows it (its programs on this machine), where one does;
-    "Nothing has run on this turn." first for a command's result or an
-    output no command printed."""
+    That it was not read, in a person's own words, then its next step: the
+    question that reads it or the read-only command that shows it (its
+    programs on this machine), where one does, and else the readings this
+    machine takes when asked, which are named as what can be read, never as
+    an answer to the sentence. "Nothing has run yet." first for a command's
+    result or an output no command printed."""
     if marker.startswith(_UNREAD_RESULT_MARKER):
-        lead, claim = "Nothing has run on this turn. ", marker[len(_UNREAD_RESULT_MARKER):]
+        lead, claim = "Nothing has run yet. ", marker[len(_UNREAD_RESULT_MARKER):]
     elif marker.startswith(_UNREAD_CLAIM_MARKER):
         lead, claim = "", marker[len(_UNREAD_CLAIM_MARKER):]
     else:
         return None
-    line = lead + "I did not read that on this turn, so I will not state it."
+    line = lead + "I haven't read that from this machine, so I won't state it."
+    plain = f"{line} {local_state_probe_offer(None)}."
     for rx, question, reading_class in _UNREAD_READINGS:
         if not rx.search(claim):
             continue
@@ -7538,8 +7541,8 @@ def _unread_claim_line(marker: str) -> "str | None":
                              if reading_class else ("", ()))
         if command and all(shutil.which(program) for program in requires):
             return f"{line} This command shows it: `{command}`."
-        return line
-    return line
+        return plain
+    return plain
 
 
 def honest_local_state_fallback(marker: str | None, subject_text: str = "") -> str:
@@ -9431,14 +9434,14 @@ def _claimed_reach_fact(marker: str | None, reach: TurnReach) -> str:
             return ("This machine has no network route right now, so nothing "
                     "here reaches the internet until the connection is back.")
         if "web_search" in reach.registered:
-            return ("Nothing has been looked up online on this turn: a web "
+            return ("Nothing has been looked up online yet: a web "
                     "search runs when you ask for one, as in \"search the web "
                     "for …\".")
         return ("Web search isn't set up on this system, so nothing here is "
                 "looked up online.")
     if "run_command" not in reach.offered | reach.registered:
         return "Nothing runs a command here: no command tool is set up."
-    return ("Nothing has run on this turn. A command runs as one plain command "
+    return ("Nothing has run yet. A command runs as one plain command "
             "with no shell, so a pipe or a redirection such as `>` is not run.")
 
 

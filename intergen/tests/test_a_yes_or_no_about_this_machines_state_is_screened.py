@@ -225,7 +225,7 @@ class EachCellIsReadAgainstItsQuestion(unittest.TestCase):
 
 
 READINGS_THERE_ARE = (
-    "I haven't read that from this machine on this turn. I can read this "
+    "I haven't read that from this machine. I can read this "
     "machine's free space, memory, uptime, CPU and graphics card right now — "
     "ask me about any of them.")
 
@@ -252,11 +252,11 @@ class TheLineStatesTheFactAndNamesTheReading(unittest.TestCase):
          "last update check right now — ask me \"are there any pending "
          "updates?\"."),
         ("Do I have enough space to download a big game?",
-         "I haven't read that from this machine on this turn. I can read the "
+         "I haven't read that from this machine. I can read the "
          "free space on the root filesystem right now — ask me \"how much free "
          "space is left?\"."),
         ("Does this machine have a GPU?",
-         "I haven't read that from this machine on this turn. I can read the "
+         "I haven't read that from this machine. I can read the "
          "graphics card right now — ask me \"what graphics card do I have?\"."),
         ("Is my disk encrypted?", READINGS_THERE_ARE),
     )

@@ -267,7 +267,7 @@ class TheVerdictWordsAreTheAffirmationsAndNegations(unittest.TestCase):
 
 class AOneWordSubjectIsAPackageOnlyWhereTheIndexNamesIt(unittest.TestCase):
 
-    READINGS = ("I haven't read that from this machine on this turn. I can read this "
+    READINGS = ("I haven't read that from this machine. I can read this "
                 "machine's free space, memory, uptime, CPU and graphics card right now "
                 "— ask me about any of them.")
 
@@ -434,13 +434,13 @@ class TheLineStatesTheFactAndNamesTheReading(unittest.TestCase):
 
     LINES = (
         ("Undo the last update",
-         "I haven't read this machine's update record on this turn. `pkm history` "
+         "I haven't read this machine's update record. `pkm history` "
          "lists every install, removal and update."),
         ("what's my hostname on that server?",
-         "I haven't read a hostname on this turn. `hostnamectl`, run on the machine "
+         "I haven't read a hostname from this machine. `hostnamectl`, run on the machine "
          "itself, shows its hostname."),
         ("what time is it in Tokyo?",
-         "I haven't read the time on this turn. `date` shows this machine's time, and "
+         "I haven't read the time from this machine. `date` shows this machine's time, and "
          "`TZ=<zone> date` the time in another zone."),
         ("write the word hello to the file /tmp/t1-note.txt",
          "I haven't read whether /tmp/t1-note.txt exists on this machine. "

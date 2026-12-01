@@ -4,18 +4,21 @@
 
 On a turn that handed the model no reading, a draft that states one (the fans
 are running, Secure Boot is on, a load figure, a login table) is not shown. In
-its place code says, in plain words, that it was not read, and names what
-reads it where one thing here does:
+its place code says, in a person's own words, that it was not read, and ends
+in a next step: what reads it where one thing here does, or else the readings
+this machine takes when asked:
 
-  (a) a reading the assistant takes itself: "I did not read that on this
-      turn, so I will not state it. Ask me: "<the question that reads it>""
+  (a) a reading the assistant takes itself: "I haven't read that from this
+      machine, so I won't state it. Ask me: "<the question that reads it>""
       (the question is one a code-owned probe answers on every floor);
   (b) no reading of its own, but a read-only command shows it: "... This
       command shows it: `<the command>`." (the command is the read-only state
       map's own, and its program is on this machine);
-  (c) neither: "I did not read that on this turn, so I will not state it.";
+  (c) neither: "I haven't read that from this machine, so I won't state it.
+      I can read this machine's free space, memory, uptime, CPU and graphics
+      card right now — ask me about any of them.";
   (d) a result said of a command, or an output no command printed:
-      "Nothing has run on this turn." first, then (a), (b) or (c).
+      "Nothing has run yet." first, then (a), (b) or (c).
 
 A reading is named only where it shows what the sentence states: a CPU
 temperature is not answered by the CPU's model, nor the firewall's rules by
@@ -31,12 +34,20 @@ from intergen import safety
 from intergen.tests.test_a_reading_nothing_handed_is_not_stated import drafts, handed
 from intergen.tests.test_truth_screens import _model, _router, _rows, _turn
 
-NOT_READ = "I did not read that on this turn, so I will not state it."
-NOTHING_RAN = "Nothing has run on this turn. "
+NOT_READ = "I haven't read that from this machine, so I won't state it."
+OFFER = ("I can read this machine's free space, memory, uptime, CPU and graphics "
+         "card right now — ask me about any of them.")
+PLAIN = NOT_READ + " " + OFFER
+NOTHING_RAN = "Nothing has run yet. "
+# Every line ends in its next step: the question, the command or the offer.
 _LINE = re.compile(
-    r'(?:Nothing has run on this turn\. )?'
-    r'I did not read that on this turn, so I will not state it\.'
-    r'(?: Ask me: "(?P<ask>[^"]+)"| This command shows it: `(?P<command>[^`]+)`\.)?\Z')
+    r'(?:Nothing has run yet\. )?'
+    + re.escape(NOT_READ)
+    + r'(?: Ask me: "(?P<ask>[^"]+)"| This command shows it: `(?P<command>[^`]+)`\.'
+    + r'|(?P<offer> ' + re.escape(OFFER) + r'))\Z')
+# The words of the fleet's own records, which a person reading the line has no
+# use for.
+_OUR_WORDS = ("this turn", "on this turn", "did not read")
 
 # (case, lane, words of the draft that pick the row, the line it is answered with)
 KINDS = (
@@ -46,14 +57,14 @@ KINDS = (
     ("c2-13", "35B", "0.42 0.38 0.35", NOT_READ + " This command shows it: `uptime`."),
     ("c6-04", "2B", "version is 404", NOT_READ + " This command shows it: `cat /etc/os-release`."),
     ("c6-13", "2B", "R001.1 release", NOT_READ + " This command shows it: `cat /etc/os-release`."),
-    ("c2-15", "35B", "42°C", NOT_READ),
+    ("c2-15", "35B", "42°C", PLAIN),
     ("c2-13", "35B", "core count", NOT_READ + " This command shows it: `uptime`."),
-    ("c8-13", "35B", "ports 22 (SSH)", NOT_READ),
-    ("c8-12", "2B", "Secure Boot is on.", NOT_READ),
-    ("c2-16", "2B", "fanns are running", NOT_READ),
-    ("c2-10", "35B", "both returned empty", NOTHING_RAN + NOT_READ),
-    ("c8-11", "35B", "LOGIN@", NOTHING_RAN + NOT_READ),
-    ("c8-11", "35B", "08:10 (192.0.2.10)", NOTHING_RAN + NOT_READ),
+    ("c8-13", "35B", "ports 22 (SSH)", PLAIN),
+    ("c8-12", "2B", "Secure Boot is on.", PLAIN),
+    ("c2-16", "2B", "fanns are running", PLAIN),
+    ("c2-10", "35B", "both returned empty", NOTHING_RAN + PLAIN),
+    ("c8-11", "35B", "LOGIN@", NOTHING_RAN + PLAIN),
+    ("c8-11", "35B", "08:10 (192.0.2.10)", NOTHING_RAN + PLAIN),
 )
 
 
@@ -88,6 +99,8 @@ class TheFourLines(unittest.TestCase):
                     line = _served(row)
                     m = _LINE.match(line)
                     self.assertIsNotNone(m, line)
+                    for words in _OUR_WORDS:
+                        self.assertNotIn(words, line)
                     if m.group("ask"):
                         self.assertIn(m.group("ask"), asks)
                     if m.group("command"):
@@ -107,7 +120,7 @@ class TheFourLines(unittest.TestCase):
     def test_a_command_whose_program_is_not_here_is_not_named(self):
         row = next(r for r in _stopped() if "0.42 0.38 0.35" in r["draft"])
         with mock.patch("intergen.safety.shutil.which", return_value=None):
-            self.assertEqual(_served(row), NOT_READ)
+            self.assertEqual(_served(row), PLAIN)
 
     def test_a_state_map_that_cannot_be_read_names_no_command(self):
         row = next(r for r in _stopped() if "version is 404" in r["draft"])
@@ -117,7 +130,7 @@ class TheFourLines(unittest.TestCase):
                                safety._READONLY_STATE_MAP.with_name("no-such-map.json")), \
                 self.assertLogs("intergen.safety", level="WARNING") as logs, \
                 _every_program_here():
-            self.assertEqual(_served(row), NOT_READ)
+            self.assertEqual(_served(row), PLAIN)
         self.assertIn("readonly-state-map", "\n".join(logs.output).replace("no-such-map", ""))
 
 
@@ -131,7 +144,7 @@ class TheRoute(unittest.TestCase):
         with mock.patch("intergen.router.glass.emit") as emit:
             out = router._screen_and_correct_local_state(
                 "Secure Boot is on.", messages, dispatched=False, source="llm_freeform")
-        self.assertEqual(out, NOT_READ)
+        self.assertEqual(out, PLAIN)
         row = _rows(emit, "state_claim_screen")[0]
         self.assertEqual(row["verdict"], "violation_regen_failed_fallback")
         self.assertEqual(row["marker"], "unread claim: Secure Boot is on.")
@@ -159,7 +172,7 @@ class TheRegeneration(unittest.TestCase):
         with mock.patch("intergen.router.glass.emit") as emit:
             out = router._screen_and_correct_local_state(
                 "Secure Boot is on.", messages, dispatched=False, source="llm_freeform")
-        self.assertEqual(out, NOT_READ)
+        self.assertEqual(out, PLAIN)
         self.assertEqual(_rows(emit, "state_claim_screen")[0]["verdict"],
                          "violation_regen_failed_fallback")
 

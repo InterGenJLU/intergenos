@@ -292,7 +292,7 @@ class TheThreeLinesStateTheirFacts(unittest.TestCase):
             "Want me to restart nginx for you?", dispatched=True,
             code_offer_staged=False), ("clean", None))
         text = safety.honest_no_selfoffer_fallback()
-        self.assertTrue(text.startswith("Nothing has run on this turn."))
+        self.assertTrue(text.startswith("Nothing has run yet."))
         self.assertIn(safety.local_state_probe_offer(None), text)
         self.assertIn("asks for your approval before anything happens", text)
         self._states_no_inability(text)
