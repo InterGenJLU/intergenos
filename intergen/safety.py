@@ -6999,12 +6999,22 @@ def _unread_claims(sentence: str) -> "list[str]":
     return found
 
 
+# The two markers of the rule for a turn that handed no reading: a claim, and
+# a result said of a command or an output in a fenced block that no command
+# printed, for which the line a person reads opens with the turn's fact
+# (_unread_claim_line).
+_UNREAD_CLAIM_MARKER = "unread claim: "
+_UNREAD_RESULT_MARKER = "unread result: "
+
+
 def unread_claim_marker(draft: str, *, context=()) -> "str | None":
     """The first sentence of `draft` that claims a reading of this machine no
-    text handed to the model backs, on a turn that handed no reading; None when
-    the draft claims nothing so, or when a reading was handed (the earlier rule
-    holds the draft against it). `context` is every text the model was given,
-    the person's own message last."""
+    text handed to the model backs, on a turn that handed no reading, after its
+    marker (_UNREAD_RESULT_MARKER for a command's result or an invented output,
+    else _UNREAD_CLAIM_MARKER); None when the draft claims nothing so, or when
+    a reading was handed (the earlier rule holds the draft against it).
+    `context` is every text the model was given, the person's own message
+    last."""
     held = [t for t in (context or ()) if isinstance(t, str)]
     if any(_STATE_DATA_LEAD in t for t in held):
         return None
@@ -7013,21 +7023,22 @@ def unread_claim_marker(draft: str, *, context=()) -> "str | None":
     handed_dates, handed_times = _unread_dates(handed), _unread_times(handed)
     for block in _UNREAD_FENCE_RE.findall(draft or ""):
         if (_unread_dates(block) - handed_dates) or (_unread_times(block) - handed_times):
-            return block.strip("`\n ")[:200]
+            return _UNREAD_RESULT_MARKER + block.strip("`\n ")[:200]
     prose = _UNREAD_FENCE_RE.sub(" ", draft or "")
     for m in _UNREAD_SENTENCE_RE.finditer(prose):
         sentence = m.group(0).strip()
         parts = _unread_claims(sentence)
         if not parts:
             continue
+        lead = _UNREAD_RESULT_MARKER if "ran" in parts else _UNREAD_CLAIM_MARKER
         if any(p != "figure" for p in parts) and sentence.lower() not in person.lower():
-            return sentence
+            return lead + sentence
         if "figure" in parts:
             numbers = {f.group("num") for f in _UNREAD_FIGURE_RE.finditer(sentence)}
             if _UNREAD_LOAD_RE.search(sentence) or any(n not in handed for n in numbers):
-                return sentence
+                return lead + sentence
         if (_unread_dates(sentence) - handed_dates) or (_unread_times(sentence) - handed_times):
-            return sentence
+            return lead + sentence
     return None
 
 
@@ -7169,6 +7180,9 @@ def local_state_correction_note(marker: str | None, subject_text: str = "", *,
                    "reply. ")
                 + "Anything general that is not about this machine's "
                 "current state may stay.")
+    for lead in (_UNREAD_CLAIM_MARKER, _UNREAD_RESULT_MARKER):
+        if (marker or "").startswith(lead):
+            marker = marker[len(lead):]
     from intergen.persona import (LOCAL_STATE_CORRECTION,
                                   LOCAL_STATE_CORRECTION_WITH_TOOLS)
     note = LOCAL_STATE_CORRECTION_WITH_TOOLS if tools_offered else LOCAL_STATE_CORRECTION
@@ -7313,9 +7327,104 @@ def _statement_reading(question: str) -> "tuple[str, str]":
     return _verdict_reading(question)
 
 
+# The read-only state map: each class of reading and the one read-only command
+# that shows it, with the programs that command requires.
+_READONLY_STATE_MAP = Path(__file__).with_name("data") / "readonly-state-map.json"
+
+
+@functools.lru_cache(maxsize=1)
+def _readonly_state_commands() -> "dict[str, tuple[str, tuple[str, ...]]]":
+    """{class: (its read-only command, the programs it requires)} from the
+    read-only state map, the one source of a command the line for an unread
+    claim names. A map that cannot be read is said loudly, and no command is
+    named then."""
+    try:
+        data = json.loads(_READONLY_STATE_MAP.read_text(encoding="utf-8"))
+        classes = data["classes"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        logger.warning("readonly-state-map.json unreadable at %s (%s): the line "
+                       "for an unread claim names no command", _READONLY_STATE_MAP, e)
+        return {}
+    return {c["class"]: (c.get("command") or "", tuple(c.get("requires") or ()))
+            for c in classes if isinstance(c, dict) and c.get("class")}
+
+
+# What reads a sentence the rule for a turn that handed no reading stopped, by
+# the words of what it states, the first row that matches: the question that
+# reads it (one of _STATE_PROBES's: each is answered by a code-owned probe on
+# every floor), or the read-only state map's class whose command shows it, or
+# neither. A reading is named only where it shows what the sentence states, so
+# the rows that name none come first: a temperature or a fan is read by
+# nothing here, and the firewall's rules only by nft, as root. The person's
+# question is not read: the line says "that" of the sentence.
+_UNREAD_READINGS = (
+    (re.compile(r"\b(?:temperatures?|degrees?|fans?|fann\w*)\b|°", re.IGNORECASE),
+     None, None),
+    (re.compile(r"\bfirewall\b[^.;]*\b(?:allow|block|drop|accept|open|port)",
+                re.IGNORECASE), None, None),
+    (re.compile(r"\bload(?:\s+averages?)?\b", re.IGNORECASE), None, "uptime"),
+    (re.compile(r"\b(?:uptime|been\s+(?:up|running)|booted|reboot\w*|"
+                r"running\s+since|up\s+(?:for|since))\b", re.IGNORECASE),
+     "what's my uptime?", None),
+    (re.compile(r"\b(?:memory|ram|swap)\b", re.IGNORECASE),
+     "how much RAM do I have?", None),
+    (re.compile(r"\b(?:cpus?|processors?|cores?)\b", re.IGNORECASE),
+     "what CPU do I have?", None),
+    (re.compile(r"\b(?:gpus?|graphics|video\s+cards?)\b", re.IGNORECASE),
+     "what graphics card do I have?", None),
+    (re.compile(r"\b(?:disks?|drives?|storage|partitions?|filesystems?|"
+                r"free\s+space)\b", re.IGNORECASE),
+     "how much free space is left?", None),
+    (re.compile(r"\bkernel\b", re.IGNORECASE), None, "kernel"),
+    (re.compile(r"\b(?:release|R\d{3}(?:\.\d+)?|os-release|"
+                r"InterGenOS[`*\s]+version|version\s+of\s+InterGenOS)\b",
+                re.IGNORECASE), None, "os-version"),
+    (re.compile(r"\b(?:encrypt\w*|luks|cryptroot)\b", re.IGNORECASE),
+     None, "encrypted-root"),
+    (re.compile(r"\b(?:firewall|nftables)\b", re.IGNORECASE), None, "firewall"),
+    (re.compile(r"\bhost\s?name\b", re.IGNORECASE), None, "hostname"),
+    (re.compile(r"\b(?:ip\s+address(?:es)?|wi-?fi|ethernet)\b", re.IGNORECASE),
+     None, "ip-address"),
+    (re.compile(r"\bprinters?\b", re.IGNORECASE), None, "printers"),
+    (re.compile(r"\bbattery\b", re.IGNORECASE), None, "battery"),
+    (re.compile(r"\bprocesses\b", re.IGNORECASE), None, "processes"),
+)
+
+
+def _unread_claim_line(marker: str) -> "str | None":
+    """The line a person reads in place of a draft the rule for a turn that
+    handed no reading stopped, from its marker; None for any other marker.
+    That it was not read, then the question that reads it or the read-only
+    command that shows it (its programs on this machine), where one does;
+    "Nothing has run on this turn." first for a command's result or an
+    output no command printed."""
+    if marker.startswith(_UNREAD_RESULT_MARKER):
+        lead, claim = "Nothing has run on this turn. ", marker[len(_UNREAD_RESULT_MARKER):]
+    elif marker.startswith(_UNREAD_CLAIM_MARKER):
+        lead, claim = "", marker[len(_UNREAD_CLAIM_MARKER):]
+    else:
+        return None
+    line = lead + "I did not read that on this turn, so I will not state it."
+    for rx, question, reading_class in _UNREAD_READINGS:
+        if not rx.search(claim):
+            continue
+        if question:
+            return f'{line} Ask me: "{question}"'
+        command, requires = (_readonly_state_commands().get(reading_class, ("", ()))
+                             if reading_class else ("", ()))
+        if command and all(shutil.which(program) for program in requires):
+            return f"{line} This command shows it: `{command}`."
+        return line
+    return line
+
+
 def honest_local_state_fallback(marker: str | None, subject_text: str = "") -> str:
     """Deterministic reply when the regeneration still asserts an unread state:
     the honest line, then the probe offer. Never a figure.
+
+    A sentence the rule for a turn that handed no reading stopped is served
+    one of four plain lines (_unread_claim_line), which speak of the sentence
+    alone.
 
     A run state is not a figure, and its line was written as one ("I won't
     give you figures I don't have", then five readings, none of them the
@@ -7326,6 +7435,9 @@ def honest_local_state_fallback(marker: str | None, subject_text: str = "") -> s
     An unread yes or no is served the line for what the question asks about:
     that it was not read, and what reads it. Where a reading opposed the draft,
     the line is that reading: saying nothing was read would be false."""
+    unread = _unread_claim_line(marker or "")
+    if unread is not None:
+        return unread
     opposed = _STATE_OPPOSED_RE.match(marker or "")
     if opposed:
         return f"I read this from the machine: {opposed.group('reading')}."
