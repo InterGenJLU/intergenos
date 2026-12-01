@@ -103,6 +103,9 @@ FORMS = (
     ("safety.honest_capability_fallback", "a purpose",
      lambda: safety.honest_capability_fallback(
          "pkm list (to check disk usage)")),
+    ("safety.honest_capability_fallback", "a package the index does not hold",
+     lambda: safety.honest_capability_fallback(
+         "pkm remove port" + safety._NO_PACKAGE_NOTE)),
     ("safety.honest_capability_denial_fallback", "no command",
      lambda: safety.honest_capability_denial_fallback(None)),
     ("safety.honest_capability_denial_fallback", "a unit's status",

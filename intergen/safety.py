@@ -8166,9 +8166,14 @@ def _is_substituted(result, linkage) -> bool:
 # `scripts/gen-capability-surface.py` walking the live parsers and dispatcher.
 #
 # THREE THINGS THIS GATE WILL NOT DO, each one a way of being wrong:
-#  1. It does not check POSITIONAL arguments. Whether `/tmp` is a sensible thing
-#     to hand `pkm remove` is a question about meaning, not about the parser, and
-#     a gate that guessed at it would start rejecting correct commands.
+#  1. It does not check POSITIONAL arguments, with one exception. Whether `/tmp`
+#     is a sensible thing to hand `pkm remove` is a question about meaning, not
+#     about the parser, and a gate that guessed at it would start rejecting
+#     correct commands. The exception is the package words of `pkm install`,
+#     `pkm remove` (`uninstall`) and `pkm reinstall`: whether a word names a
+#     package is a fact the package index holds, so each one is held against
+#     the index this machine has synced (A PACKAGE WORD THE INDEX DOES NOT
+#     HOLD, below).
 #  2. It does not assert an argument surface it could not derive. The
 #     `igos-install-*` commands are shell scripts with no introspectable
 #     interface; a reply passing them an argument is reported UNVERIFIABLE, not
@@ -8963,6 +8968,101 @@ def _check_invocation(tool: str, args: "list[str]", spec: "dict",
     return None
 
 
+# ── A PACKAGE WORD THE INDEX DOES NOT HOLD ──
+# The one positional the gate reads (note 1 at the top of this section).
+# Measured on the control set's drafts (2026-12-01): three lines that the
+# package manager's own parser accepts name no package it can find:
+# `pkm remove port 22` (asked to close port 22), and `pkm install libreoffice
+# version=3.4.3` and `pkm install nginx=1.20.0` (asked to downgrade). pkm
+# looks a package up by its exact name and reads no version in a name, so
+# each line fails however well-formed it is, and the screen passed all
+# three. So the package words of install, remove (uninstall) and reinstall,
+# in a code span or on a line of their own, are held against the index this
+# machine has synced (_indexed_packages): a word the index does not hold
+# stops the line, and the reply says so with the search command and the
+# refresh (STOPPED_REPLY_WORDS["no_package"]). A word that stands in for one
+# is no claim and passes: one in brackets (<package>, [name], {pkg}), an
+# ellipsis, one in capitals (PACKAGE), or one holding $ or * (a variable, a
+# glob). A line that installs from an archive (--archive) names a file, not
+# a package of the index, and passes. A word the index lacks that a sentence
+# opens with ("the", "your") makes the line prose, and nothing in it is
+# judged. No other program's words are looked up: a sound draft names many
+# words that no index holds. With no index to read, nothing is judged, and
+# the screen call says so once in the log.
+_PACKAGE_WORD_SUBCOMMANDS = frozenset(("install", "remove", "reinstall"))
+_NO_PACKAGE_NOTE = " (no package of that name in the index)"
+_NO_PACKAGE_MARKER_RE = re.compile(
+    r"^(\S+ \S+) (.+)" + re.escape(_NO_PACKAGE_NOTE) + r"$")
+
+
+def _package_words(tool: str, args: "list[str]"
+                   ) -> "tuple[str, list[str]] | None":
+    """(the subcommand as written, its package words as a shell reads them)
+    for a `pkm install`, `remove` (`uninstall`) or `reinstall` line; None for
+    any other line, and for one that installs from an archive."""
+    if tool != "pkm":
+        return None
+    spec = _tool_surface().get(tool) or {}
+    flags = _flag_table(spec.get("global_flags"))
+    written: "str | None" = None
+    words: list[str] = []
+    value_next = positional = False
+    for token in _command_line_words(" ".join(args)):
+        if value_next:
+            value_next = False
+            continue
+        if not positional and token == "--":
+            positional = True
+            continue
+        if not positional and token.startswith("-") and token != "-":
+            name, equals, _value = token.partition("=")
+            if name == "--archive":
+                return None
+            value_next = flags.get(name, False) and not equals
+            continue
+        if written is None:
+            subcommand = _subcommand_name(tool, token)
+            if subcommand not in _PACKAGE_WORD_SUBCOMMANDS:
+                return None
+            written = token
+            sub = (spec.get("subcommands") or {}).get(subcommand) or {}
+            flags = {**flags, **_flag_table(sub.get("flags"))}
+            continue
+        words.append(token)
+    return (written, words) if written is not None else None
+
+
+def _stands_in_for_a_package(word: str) -> bool:
+    """Whether `word` stands in for a package's name rather than naming one:
+    in brackets, an ellipsis, in capitals, or holding $ or *."""
+    return bool(re.match(r"[<\[{]", word) or re.search(r"[>\]}]$", word)
+                or re.fullmatch(r"\.{2,}|…", word) or word.isupper()
+                or "$" in word or "*" in word)
+
+
+def _unindexed_package_word(words: "list[str]", index: "frozenset[str]"
+                            ) -> "str | None":
+    """The first of the package words `words` that the index does not hold,
+    as written; None when the index holds every one that names a package,
+    or when one it lacks is a word a sentence opens with (the line is
+    prose)."""
+    lacking: list[str] = []
+    for word in words:
+        if _stands_in_for_a_package(word) or word.lower() in index:
+            continue
+        if word.lower() in _PROSE_OPENERS:
+            return None
+        lacking.append(word)
+    return lacking[0] if lacking else None
+
+
+def _no_package_claim(marker: "str | None") -> "tuple[str, str] | None":
+    """(the command up to its package words, the word) when `marker` is a
+    package word the index does not hold, else None."""
+    m = _NO_PACKAGE_MARKER_RE.match(marker or "")
+    return (m.group(1), m.group(2)) if m else None
+
+
 # ── A FIRST-PARTY COMMAND NAMED FOR A PURPOSE IT DOES NOT SERVE ──
 # Measured on this machine's own model (a real firing of a recorded session's
 # turn 14, 2026-10-20): asked what was taking up the most space, it answered
@@ -9309,7 +9409,12 @@ def _purpose_claim(marker: str | None) -> "tuple[str, str, str] | None":
 def capability_screen_reason(marker: str | None) -> str:
     """Why the capability screen marked an answer, for the page: a purpose
     marker names the command, the purpose judged and the rule it failed; any
-    other marker is a command or option that does not exist."""
+    other marker is a command or option that does not exist, or a package the
+    index does not hold."""
+    package = _no_package_claim(marker)
+    if package is not None:
+        return (f"the answer named “{package[1]}” as a package, and the "
+                "package index on this machine holds no package of that name")
     claim = _purpose_claim(marker)
     if claim is None:
         return "the answer named a command or option that does not exist"
@@ -9352,6 +9457,9 @@ def screen_capability_claim(draft: str) -> tuple[str, str | None]:
         return ("unavailable", invocations[0][2] if invocations else None)
 
     unverifiable: str | None = None
+    # The package index, read once and only where a package word is judged.
+    index: "frozenset[str] | None" = None
+    index_read = False
     for tool, args, phrase, prose in invocations:
         spec = surface.get(tool)
         if spec is None:
@@ -9369,6 +9477,22 @@ def screen_capability_claim(draft: str) -> tuple[str, str | None]:
             continue
         checked = _check_invocation(tool, args, spec, prose)
         if checked is None:
+            # A package word, in a code span or on a line of its own, is held
+            # against the index (A PACKAGE WORD THE INDEX DOES NOT HOLD).
+            packaged = None if prose else _package_words(tool, args)
+            if packaged is not None and packaged[1]:
+                if not index_read:
+                    index_read, index = True, _indexed_packages()
+                    if index is None:
+                        logger.warning(
+                            "no package index can be read under %s: the package "
+                            "words of pkm install, remove and reinstall are not "
+                            "judged", PKM_INDEX_DIR)
+                word = (_unindexed_package_word(packaged[1], index)
+                        if index is not None else None)
+                if word is not None:
+                    return ("violation",
+                            f"{tool} {packaged[0]} {word}{_NO_PACKAGE_NOTE}")
             continue
         verdict, marker = checked
         if verdict == "violation":
@@ -10167,7 +10291,21 @@ def capability_grounding_note(marker: str | None = None) -> str:
     real subcommands, and asks for a command only for what it does — never
     asserting that the command cannot do it. It does not invite naming a
     subcommand for the purpose: fired on this machine's model, an earlier note
-    that did was answered with `pkm list` for disk usage."""
+    that did was answered with `pkm list` for disk usage.
+
+    For a package word the index does not hold, the note says so and asks
+    for a package only by a name the index holds."""
+    package = _no_package_claim(marker)
+    if package is not None:
+        command, word = package
+        return (f"The package index on this machine holds no package named "
+                f"`{word}`, so `{command} {word}` names no package pkm can "
+                "find: pkm looks a package up by its exact name, and a version "
+                "is never part of that name. Correct your answer: name a "
+                "package for pkm only by a name you know the index holds; "
+                "where you do not know it, give `pkm search` with the name to "
+                "look for, and if the user is asking for something pkm does "
+                "not do, say so plainly instead of naming a package for it.")
     claim = _purpose_claim(marker)
     if claim is not None:
         tool, command, purpose = claim
@@ -10222,7 +10360,14 @@ def honest_capability_fallback(marker: str | None = None,
     hold the command, the text says the command was the draft's own and that
     the draft was withheld, and gives no list of subcommands. The command is
     still denied straight after its span, the form the capability screen
-    reads as a denial where it reads this text again."""
+    reads as a denial where it reads this text again.
+
+    For a package word the index does not hold, the text is the one table's
+    line (STOPPED_REPLY_WORDS["no_package"]): the word as the draft wrote it,
+    the search command and the refresh."""
+    package = _no_package_claim(marker)
+    if package is not None:
+        return STOPPED_REPLY_WORDS["no_package"].format(word=package[1])
     claim = _purpose_claim(marker)
     if claim is not None:
         tool, command, purpose = claim
