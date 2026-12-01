@@ -30,12 +30,11 @@
 
 set -uo pipefail
 
-REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || echo "")
-if [ -z "$REPO_ROOT" ]; then
-    echo "ERROR: not in a git repo." >&2
+if ! REPO_ROOT=$(git rev-parse --show-toplevel) || [ -z "$REPO_ROOT" ]; then
+    echo "ERROR: cannot read repository root; git rev-parse failed." >&2
     exit 2
 fi
-cd "$REPO_ROOT"
+cd "$REPO_ROOT" || exit 2
 
 DRY_RUN=false
 if [ "${1:-}" = "--dry-run" ]; then
@@ -45,10 +44,19 @@ fi
 # Find files that are staged-deleted ('D ' in porcelain output, first column D
 # + second column space = staged deletion + working tree clean for the file).
 # These are the candidates for phantom deletion.
-mapfile -t PHANTOM_PATHS < <(git status --porcelain | awk '/^D  / {print substr($0, 4)}')
+if ! STATUS=$(git status --porcelain); then
+    echo "ERROR: cannot check staged deletions; git status failed." >&2
+    exit 2
+fi
+PHANTOM_PATHS=()
+while IFS= read -r row; do
+    if [[ "$row" == 'D  '* ]]; then
+        PHANTOM_PATHS+=("${row:3}")
+    fi
+done <<< "$STATUS"
 
 if [ ${#PHANTOM_PATHS[@]} -eq 0 ]; then
-    echo "[refresh-worktree] No phantom staged deletions detected. Working tree consistent with HEAD."
+    echo "[refresh-worktree] No staged-deletion candidates found in the successful status read."
     exit 0
 fi
 
@@ -64,7 +72,11 @@ echo ""
 GENUINE_PHANTOM=()
 REAL_DELETES=()
 for p in "${PHANTOM_PATHS[@]}"; do
-    if git show "HEAD:$p" >/dev/null 2>&1; then
+    if ! HEAD_PATH=$(git ls-tree --name-only HEAD -- "$p"); then
+        echo "ERROR: cannot check candidate in HEAD; git ls-tree failed: $p" >&2
+        exit 2
+    fi
+    if [ -n "$HEAD_PATH" ]; then
         GENUINE_PHANTOM+=("$p")
     else
         REAL_DELETES+=("$p")
@@ -76,7 +88,7 @@ if [ ${#REAL_DELETES[@]} -gt 0 ]; then
     for p in "${REAL_DELETES[@]}"; do
         echo "  $p"
     done
-    echo "  These are NOT phantom deletions; they're intentional. NOT touching them."
+    echo "  No matching path was listed in HEAD. Not restoring these paths."
     echo ""
 fi
 
@@ -97,10 +109,22 @@ if $DRY_RUN; then
 fi
 
 # Restore the working tree + index for the affected paths
-git checkout HEAD -- "${GENUINE_PHANTOM[@]}"
+if ! git checkout HEAD -- "${GENUINE_PHANTOM[@]}"; then
+    echo "ERROR: cannot confirm restoration; git checkout failed." >&2
+    exit 2
+fi
 
 echo "[refresh-worktree] Restored. Verifying clean state..."
-REMAINING=$(git status --porcelain | awk '/^D  / {print substr($0, 4)}' | wc -l)
+if ! STATUS=$(git status --porcelain); then
+    echo "ERROR: cannot verify restoration; git status failed." >&2
+    exit 2
+fi
+REMAINING=0
+while IFS= read -r row; do
+    if [[ "$row" == 'D  '* ]]; then
+        REMAINING=$((REMAINING + 1))
+    fi
+done <<< "$STATUS"
 if [ "$REMAINING" -eq 0 ]; then
     echo "[refresh-worktree] PASS — no phantom staged deletions remain."
     exit 0
