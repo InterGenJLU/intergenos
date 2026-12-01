@@ -7117,8 +7117,11 @@ _STATE_YES_NO_OFFER_RE = re.compile(
 
 def local_state_regeneration_ok(text: str, *, context=()) -> bool:
     """True when a state-guard regeneration may be served: it asserts no reading
-    nothing took, and it poses no yes-or-no offer that nothing backs."""
-    return (local_state_claim_marker(text or "", context=context) is None
+    nothing took, and it poses no yes-or-no offer that nothing backs. It is
+    asked only on a turn that dispatched nothing, so it is read as that turn's
+    draft is, by both rules (screen_local_state_claim)."""
+    return (screen_local_state_claim(text or "", dispatched=False,
+                                     context=context)[0] == "clean"
             and _STATE_YES_NO_OFFER_RE.search(text or "") is None)
 
 
