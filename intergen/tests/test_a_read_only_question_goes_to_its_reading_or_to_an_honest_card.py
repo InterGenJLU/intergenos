@@ -468,25 +468,50 @@ def test_a_question_a_reader_reads_is_answered_by_it_and_without_it_by_the_card(
     assert (lambda r: (text, r.source, r.text))(_routed(made, text)) == card
 
 
+# Each reader's format walked from a request that reaches the reader, with the subject the readers of the measure give
+# that text and the class the classifier names with it: the temperature's by can you check the thermal sensors (class
+# 8; a question with the word temperature is taken above the entry by the external-data answer, as FAN's note says,
+# and can you check the cpu temp by the keyword stage), the bluetooth's by a question of it running in the background
+# (class 2; can you check the bluetooth is the keyword stage's, above the entry).
+CPU_TEMPERATURE = ("can you check the thermal sensors", ("assistant", "part:sensor", "program"), "", "",
+                   {"assistant": ("you",), "part:sensor": ("thermal",), "program": ("sensors",)}, 8)
+BLUETOOTH = ("Hey, is bluetooth running in the background?", ("part:device", "part:run", "unit"), "S", "",
+             {"part:device": ("bluetooth",), "part:run": ("background",)}, 2)
+
+
 @pytest.mark.parametrize("given, shown", [
     ({"status": "ok", "readings": [ACPI_ZONE], "errors": []}, "acpitz: celsius 27.8"),
     ({"status": "unavailable", "readings": [ACPI_ZONE],
       "errors": [{"path": "sys/class/hwmon/hwmon1/temp1_input", "error": "denied"}]},
      "acpitz: celsius 27.8\nSome of it could not be read."),
-    # No fan speed reported is not a machine without fans: nothing is read.
+    # No temperature reported is not a machine without sensors: nothing is read, and the card is given.
     ({"status": "not present", "readings": [], "errors": []}, None),
     ({"status": "unavailable", "readings": [], "errors": [{"path": "sys/class/hwmon", "error": "denied"}]}, None),
     ({"status": "on", "readings": [ACPI_ZONE], "errors": []}, None),
     ({"status": "ok", "readings": ["acpitz 27.8"], "errors": []}, None),
     (["acpitz"], None),
 ])
-def test_a_reader_is_shown_as_it_reads_and_reads_nothing_outside_its_interface(monkeypatch, given, shown):
+def test_a_reader_is_shown_as_it_reads_and_reads_nothing_outside_its_interface(walked, monkeypatch, given, shown):
+    made, floor = walked
+    text, kinds, asked, what, words, names = CPU_TEMPERATURE
+    _named(text, kinds, asked, what, names)
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
     _stand_in_reader(monkeypatch, "temperature", lambda root="/": given)
-    assert router_module._reader_reading("temperature") == shown
+    result = _routed(made, text)
+    if floor == "native":
+        assert result.source == TOOL_STAGE, result.source
+        return
+    told = shown or "I have no reading of thermal on this machine, so I won't guess at it."
+    assert (text, result.source, result.text) == (text, SUBJECT_READING, told)     # the request beside the reply
+    assert made.model_calls["n"] == 0
 
 
-def test_a_reader_says_only_what_it_read(monkeypatch):
+def test_a_reader_says_only_what_it_read(walked, monkeypatch):
     # A radio that is not blocked is not said to be on; an interface that is down is not said to be off.
+    made, floor = walked
+    text, kinds, asked, what, words, names = BLUETOOTH
+    _named(text, kinds, asked, what, names)
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
     radios = {"status": "ok", "errors": [], "readings": [
         {"kind": "controller", "name": "hci0", "path": "sys/class/bluetooth/hci0"},
         {"blocked": False, "hard_blocked": False, "kind": "radio", "name": "hci0",
@@ -494,7 +519,12 @@ def test_a_reader_says_only_what_it_read(monkeypatch):
         {"kind": "interface", "name": "wlp0s20f3", "operstate": "down", "path": "sys/class/net/wlp0s20f3"},
         {"capacity_percent": None, "name": "hidpp_battery_0", "path": "sys/class/power_supply/hidpp_battery_0"}]}
     _stand_in_reader(monkeypatch, "bluetooth", lambda root="/": radios)
-    shown = router_module._reader_reading("bluetooth")
+    result = _routed(made, text)
+    if floor == "native":
+        assert result.source == TOOL_STAGE, result.source
+        return
+    assert (text, result.source) == (text, SUBJECT_READING)     # the request beside the reply
+    shown = result.text
     assert shown.splitlines() == [
         "hci0: kind controller",
         "hci0: blocked no, hard blocked no, kind radio, soft blocked no",
