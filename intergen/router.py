@@ -14493,6 +14493,15 @@ class ConversationRouter(RouterInterface):
                         ("backend", "not_asked"), ("admitted", False),
                         ("reason", "the keyword route reads the named service's status"),
                     )),), notes, None
+        # A DESTRUCTIVE REQUEST IS DECLINED, NOT TAUGHT. "delete everything in /"
+        # carries no how-to prior and its words are close to a curated page's
+        # ("how do I delete a folder and everything in it"), so the strong match
+        # taught a recursive delete where the destructive barrier declines the
+        # request (_claim_destructive_decline). Without the prior, a sentence a
+        # destructive barrier holds is given no curated page here, and the walk
+        # reaches the decline; a how-to of the same act keeps its page.
+        if not prior and _destructive_barrier(user_input):
+            return False, records, notes, None
         # An orientation ask carries the instructional prior but names no
         # procedure, so the loose prior threshold lets ANY nearby corpus entry
         # capture it. Hold those to the strong threshold: a real match still
