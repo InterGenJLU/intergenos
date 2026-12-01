@@ -4190,7 +4190,7 @@ class WebServer:
                     _code_owned.append("capability_denial_screen")
                     _den_outcome = "violation_regen_failed_fallback"
                 kept_answer_reasons.append(
-                    "the answer claimed something this turn cannot do, so it was "
+                    "the answer claimed something that can't be done for this request, so it was "
                     "written again" if _den_verdict == "claim" else
                     "the answer said the assistant cannot do something it does, "
                     "so it was written again")

@@ -295,7 +295,7 @@ def test_the_turns_working_time_alone_ends_the_checks_wait(kind, tmp_path):
         assert wait.entered.is_set(), "the bound ended before the check began waiting"
         assert elapsed < ANSWERED_BY_S, f"the owner answered only after {elapsed:.2f} s"
         assert wait.closed_by_its_owner()
-    assert "this turn's time limit" in ended.value.text and "withheld" in ended.value.text
+    assert "this request's time limit" in ended.value.text and "withheld" in ended.value.text
 
 
 def test_one_start_serves_every_scan_that_asks_for_it(tmp_path):

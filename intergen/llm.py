@@ -109,7 +109,7 @@ class TurnStop(threading.Event):
     @property
     def text(self) -> str:
         if self.reason == "timeout":
-            return "This turn reached its time limit and has stopped. Please try a shorter request."
+            return "This request reached its time limit and has stopped. Please try a shorter one."
         return "Stopped at your request. Any action already running finished at its next safe boundary."
 
 
@@ -925,7 +925,7 @@ class LLMRouter(LLMInterface):
         "not looked at it. Please send it again."
     )
     _IMAGE_NOT_ATTACHED_MSG = (
-        "I could not attach your picture to this turn, so I have answered "
+        "I could not attach your picture to this request, so I have answered "
         "without looking at it. Please send it again on its own."
     )
 

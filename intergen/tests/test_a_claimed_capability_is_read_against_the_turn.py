@@ -382,7 +382,7 @@ class EveryCellThroughTheChain(unittest.TestCase):
                     self.assertEqual([r["verdict"] for r in rows],
                                      ["violation_regenerated"])
                     self.assertTrue(end["replaced_streamed_text"])
-                    self.assertIn("claimed something this turn cannot do",
+                    self.assertIn("claimed something that can't be done for this request",
                                   end["replacement_reason"])
 
     def test_a_browser_regeneration_that_still_claims_gets_the_turn_s_line(self):

@@ -50,21 +50,21 @@ def refused_on_expiry(ended: turn_wait.WaitEnded, ctx: ScanContext) -> str:
     elif ended.timed_out and ended.bound_s is not None:
         why = f"did not finish within its own limit of {ended.bound_s:g} seconds"
     elif ended.timed_out:
-        why = "did not finish within this turn's time limit"
+        why = "did not finish within this request's time limit"
     else:
-        why = "did not finish before this turn was stopped"
+        why = "did not finish before this request was stopped"
     tool = ctx.tool_name or "the tool"
     if ctx.direction is ScanDirection.INGRESS and ctx.surface.startswith("image:"):
         return (f"The safety check of the picture {why}, so the picture was refused: "
-                "it was not shown to the model, and this turn stopped waiting.")
+                "it was not shown to the model, and this request stopped waiting.")
     if ctx.direction is ScanDirection.INGRESS:
         return (f"The safety check of what {tool} returned {why}, so that result was "
-                "withheld and not used, and this turn stopped waiting.")
+                "withheld and not used, and this request stopped waiting.")
     if ctx.surface.startswith("escalation:"):
         return (f"The safety check of the message for your frontier model {why}, "
-                "so nothing was sent, and this turn stopped waiting.")
+                "so nothing was sent, and this request stopped waiting.")
     return (f"The safety check of what {tool} would send {why}, so the call was not "
-            "made and nothing was sent, and this turn stopped waiting.")
+            "made and nothing was sent, and this request stopped waiting.")
 
 
 class ScanEnded(turn_wait.WaitEnded):

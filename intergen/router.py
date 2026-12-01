@@ -7107,7 +7107,7 @@ class ConversationRouter(RouterInterface):
                     "no turn was recorded",
                     conversation.memory_session_id, reason or "stopped")
             return RouteResult(
-                text=stop.text if isinstance(stop, TurnStop) else "This turn has stopped.",
+                text=stop.text if isinstance(stop, TurnStop) else "This request has stopped.",
                 source=reason or "stopped", handled=True,
                 answer_linkage=AnswerLinkage(kind="code", renderer="stopped"))
         # Fail closed on an unnamed conversation. A router shared by several

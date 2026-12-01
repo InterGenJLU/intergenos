@@ -401,7 +401,7 @@ def capability_facts_for_the_person() -> str:
     a bare "nothing was dispatched" would remove a false claim and leave the
     question unanswered."""
     return (
-        "I have not run anything this turn. What is true about what I can do "
+        "I have not run anything for this request. What is true about what I can do "
         "here: I can carry out privileged, system-changing actions (updates, "
         "service changes, installs), each one only after you approve it "
         "through the system's own authorization prompt; I never use sudo. "

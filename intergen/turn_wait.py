@@ -45,10 +45,10 @@ operation. Like task cancellation, this crosses their Exception handlers.
         self.tool_results = ()
         self.text = (f"{label} was not started: earlier operations are still finishing."
                      if capacity else
-                     f"{label} did not finish within its own limit of {bound_s:g} seconds, so this turn stopped waiting."
+                     f"{label} did not finish within its own limit of {bound_s:g} seconds, so this request stopped waiting."
                      if timed_out and bound_s is not None else
-                     f"{label} did not finish within this turn's time limit, so this turn stopped waiting."
-                     if timed_out else f"{label} did not finish before this turn was stopped.")
+                     f"{label} did not finish within this request's time limit, so this request stopped waiting."
+                     if timed_out else f"{label} did not finish before this request was stopped.")
         if may_complete and not capacity:
             self.text += " It may still complete; it has not been attempted again."
         self.text += " Any late result will be discarded."

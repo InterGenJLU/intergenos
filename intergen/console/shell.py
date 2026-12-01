@@ -311,7 +311,7 @@ class ConsoleShell:
                     # says it did not answer is not titled as an answer.
                     unanswered = msg.get("handled") is False
                     if unanswered:
-                        title += "  — not an answer to this turn"
+                        title += "  — not an answer to this request"
                     # Route by the message's KNOWN source, never by sniffing the
                     # model's own bytes (a model that emits an ESC could route
                     # ITSELF to the more-permissive from_ansi path and spoof a

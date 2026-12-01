@@ -1915,7 +1915,7 @@ class ToolRegistry:
         from intergen.llm import turn_ended
         if not turn_ended():
             return None
-        text = "This turn stopped before the action started; the action was not run."
+        text = "This request stopped before the action started; the action was not run."
         return ToolResult(
             call_id=call.call_id, name=call.name, content=text, success=False,
             executed=False, outcome="turn_stopped", refusal=text,

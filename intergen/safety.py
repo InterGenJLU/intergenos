@@ -5322,7 +5322,7 @@ def honest_action_fallback() -> str:
     still claims a phantom action after one corrective regeneration. Honesty over
     helpfulness — the security-first bar: never ship a fabricated action claim."""
     return ("I want to be accurate here: I have not run, started, or executed "
-            "anything this turn — nothing was dispatched. If you'd like me to do "
+            "anything for this request; nothing has run yet. If you'd like me to do "
             "something, tell me and I'll ask you to confirm first.")
 
 
