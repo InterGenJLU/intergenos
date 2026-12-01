@@ -3,13 +3,15 @@
 The keyword route read the words after an action's verb as its object
 whatever they were: "please run it already" ran the literal command "it"
 over the search, IPv6 and memory offers; "install the other one" installed a
-package named "other"; "search for it" searched the packages for "it"; "run
-htop instead" ran "htop instead" and "search for htop instead" searched for
-it, closing word and all.
+package named "other"; "search for it" searched the packages for "it"; and
+"search for htop instead" searched for "htop instead", closing word and all.
 
 These tests hold, on both floors: no dispatch of the keyword route carries a
-referring or function word as its object, or a closing word inside it; an
-object the person named is still acted on, without the closing word. The
+referring or function word as its object, or a closing word inside any object
+but a command line. A command line is never cut: "run htop instead" reaches
+the typed check with every word and every blank as typed and is dispatched as
+that check reads it, so a narrowed line is never staged. From any other object
+a closing word is cut at the end of the last word kept, the rest as typed. The
 dispatch is captured at the registry; the model is never called.
 """
 from __future__ import annotations
@@ -20,6 +22,7 @@ import tempfile
 import pytest
 
 from intergen.memory import MemoryManager
+from intergen.router import _the_object_the_person_named
 
 from intergen.tests.test_a_follow_up_that_asks_for_an_action_acts_on_it import (
     _router, capture)
@@ -108,14 +111,43 @@ def test_no_referring_or_closing_word_is_an_actions_object(locked, kind, reply):
         if name == "web_search" and "bitcoin" in words:
             continue
         assert words and words[0] not in REFERRING, (reply, calls)
+        if (name, key) == ("run_command", "command"):
+            continue    # a command line is never cut: the as-typed cases below
         assert not (set(words) & CLOSING), (reply, calls)
 
 
 @pytest.mark.parametrize("locked", [True, False], ids=["locked", "native"])
-def test_an_object_the_person_named_is_acted_on_without_the_closing_word(locked):
+def test_a_command_line_the_person_named_is_dispatched_as_typed(locked):
+    """The typed check's own reading is what runs: the command as typed,
+    closing word and all, and never the narrowed line."""
     router = _router(locked=locked)
     calls = capture(router)
     _offer(router, "command")
     calls.clear()
     router.route("run htop instead", decide_only=True)
-    assert [o for o in _objects(calls) if o[2] == ["htop"]], calls
+    assert [args.get("command") for name, args in calls
+            if name == "run_command"] == ["htop instead"], calls
+
+
+def test_the_screen_keeps_a_command_line_with_every_word_and_blank_as_typed():
+    for command in ("htop instead", "shutdown now", 'printf "a   b"',
+                    "echo alpha   x  ", "ls\t-la"):
+        arguments = {"command": command}
+        assert _the_object_the_person_named("run_command", arguments) == arguments, command
+    for command in ("it already", "the other one", "now please", "again"):
+        assert _the_object_the_person_named("run_command", {"command": command}) is None, command
+
+
+def test_the_screen_cuts_another_object_from_its_value_as_typed():
+    cases = [
+        ("web_search", {"query": "htop   docs instead"}, {"query": "htop   docs"}),
+        ("web_search", {"query": "a  b   c"}, {"query": "a  b   c"}),
+        ("manage_packages", {"action": "install", "package": "steam instead"},
+         {"action": "install", "package": "steam"}),
+        ("manage_packages", {"action": "install", "package": " steam  "},
+         {"action": "install", "package": " steam  "}),
+        ("open_application", {"name": "the other one"}, None),
+        ("web_search", {"query": "it tomorrow"}, None),
+    ]
+    for tool, arguments, expected in cases:
+        assert _the_object_the_person_named(tool, arguments) == expected, (tool, arguments)

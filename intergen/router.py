@@ -2016,9 +2016,9 @@ def _is_the_staged_act_with_words_unread(text: str, command: str, tool: str,
             and not _reply_names_the_staged_object(text, command, tool, args))
 
 
-# The words that close a request without being part of its object ("run
-# htop instead", "search for it tomorrow"), and the words that are never the
-# object a person named ("run it", "install the other one").
+# The words that close a request without being part of its object ("search
+# for htop instead", "search for it tomorrow"), and the words that are never
+# the object a person named ("run it", "install the other one").
 _TRAILING_NOT_THE_OBJECT = frozenset({
     "instead", "please", "pls", "now", "again", "already", "too", "also",
     "tomorrow", "later", "today", "tonight", "asap", "then", "anyway",
@@ -2036,28 +2036,36 @@ _OBJECT_ARGUMENT = {"run_command": "command", "manage_packages": "package",
 
 def _the_object_the_person_named(tool: str, arguments: dict) -> "dict | None":
     """The keyword route's arguments with the object as the person named it,
-    or None when the object it read is no name at all. Closing words that are
-    not the object are dropped from it ("htop instead" is htop; for a command
-    only when every word after the program is one of them, so a command line
-    keeps its own words); an object that is then empty, or opens with a
-    referring or function word ("it", "other one"), names nothing. A search's
-    free text names nothing only when every word of it is such a word."""
+    or None when the object it read is no name at all. A command line is never
+    cut: it reaches the typed check with every word and every blank as typed,
+    so a narrowed line is never staged, and it names nothing when every word
+    of it is a closing word ("run again") or its first is a referring or
+    function word ("run it already"). From any other object
+    the closing words that are not the object are cut ("htop instead" is
+    htop) at the end of the last word kept, so what stands before them stays
+    as typed, and a value no word is cut from is kept byte for byte. An object
+    that is then empty, or opens with a referring or function word ("it",
+    "other one"), names nothing. A search's free text names nothing only when
+    every word of it is such a word."""
     if not isinstance(arguments, dict):
         return arguments
     out = dict(arguments)
     keys = [k for k in (_OBJECT_ARGUMENT.get(tool), "query") if k and k in out]
     for key in keys:
         value = str(out.get(key) or "")
-        words = value.split()
+        # Each word with where it ends in the value as typed.
+        words = [(m.group().lower().strip(".,!?"), m.end())
+                 for m in re.finditer(r"\S+", value)]
         if not words:
             continue
-        lowered = [w.lower().strip(".,!?") for w in words]
-        if tool == "run_command" and len(words) > 1:
-            if all(w in _TRAILING_NOT_THE_OBJECT for w in lowered[1:]):
-                words, lowered = words[:1], lowered[:1]
+        kept = len(words)
+        if tool == "run_command":
+            if all(w in _TRAILING_NOT_THE_OBJECT for w, _ in words):
+                return None
         else:
-            while lowered and lowered[-1] in _TRAILING_NOT_THE_OBJECT:
-                words, lowered = words[:-1], lowered[:-1]
+            while kept and words[kept - 1][0] in _TRAILING_NOT_THE_OBJECT:
+                kept -= 1
+        lowered = [w for w, _ in words[:kept]]
         if not lowered:
             return None
         if tool == "web_search":
@@ -2066,7 +2074,8 @@ def _the_object_the_person_named(tool: str, arguments: dict) -> "dict | None":
                 return None
         elif lowered[0] in _NEVER_A_NAMED_OBJECT:
             return None
-        out[key] = " ".join(words)
+        if kept < len(words):
+            out[key] = value[:words[kept - 1][1]]
     return out
 
 
