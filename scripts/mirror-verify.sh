@@ -85,15 +85,27 @@ log "[2/3] Walking signed index packages..."
 # Emit "<filename>\t<sha256>" lines from the index using stdlib only so we
 # don't need PyYAML / requests / jq on the VPS.
 PKG_LIST=$(python3 - "$INDEX_PATH" <<'PY'
-import gzip, json, sys
+import gzip, json, re, sys
 path = sys.argv[1]
-with gzip.open(path, "rb") as f:
-    data = json.loads(f.read().decode("utf-8"))
-for name, info in data.get("packages", {}).items():
-    fn = info.get("filename")
-    sha = info.get("sha256")
-    if fn and sha:
-        print(f"{fn}\t{sha}")
+try:
+    with gzip.open(path, "rb") as f:
+        data = json.loads(f.read().decode("utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("packages"), dict):
+        raise ValueError("packages must be an object")
+    rows = []
+    for name, info in data["packages"].items():
+        if not isinstance(info, dict):
+            raise ValueError(f"package {name!r} must be an object")
+        fn, sha = info.get("filename"), info.get("sha256")
+        if not isinstance(fn, str) or not fn or any(c in fn for c in "\t\r\n\0"):
+            raise ValueError(f"package {name!r} has a missing or invalid filename")
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", sha):
+            raise ValueError(f"package {name!r} has a missing or invalid sha256")
+        rows.append(f"{fn}\t{sha}")
+except (OSError, ValueError, TypeError, EOFError) as error:
+    print(f"error: cannot check signed package index {path}: {error}", file=sys.stderr)
+    sys.exit(2)
+print("\n".join(rows))
 PY
 )
 
@@ -124,9 +136,17 @@ done <<< "$PKG_LIST"
 log "[3/3] Checking for unexpected files in current/..."
 TRACKED_BASENAMES=$(echo "$PKG_LIST" | awk -F'\t' '{print $1}'; echo "InterGenOS.db"; echo "InterGenOS.db.sig")
 STRAY_COUNT=0
+if ! CURRENT_PATHS=$(find "$CURRENT" -maxdepth 1 -mindepth 1 ! -type d -o -type d -mindepth 1); then
+    fail "cannot check unexpected files: enumerating $CURRENT failed"
+fi
 while IFS= read -r fpath; do
+    [ -n "$fpath" ] || continue
     bn=$(basename "$fpath")
-    if ! grep -qFx -- "$bn" <(echo "$TRACKED_BASENAMES"); then
+    if grep -Fx -- "$bn" <<< "$TRACKED_BASENAMES" >/dev/null; then
+        continue
+    else
+        stray_match_rc=$?
+        [ "$stray_match_rc" -eq 1 ] || fail "cannot check unexpected files: filename lookup failed (grep exit $stray_match_rc)"
         case "$bn" in
             sources)            continue ;;  # subdirectory, expected
             *)
@@ -135,7 +155,7 @@ while IFS= read -r fpath; do
                 ;;
         esac
     fi
-done < <(find "$CURRENT" -maxdepth 1 -mindepth 1 ! -type d -o -type d -mindepth 1)
+done <<< "$CURRENT_PATHS"
 
 # Summary -----------------------------------------------------------------
 TOTAL=$((OK_COUNT + MISSING_COUNT + SHA_FAIL_COUNT))
