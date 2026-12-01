@@ -6296,6 +6296,18 @@ THE_MODELS_OWN_WORDS = "llm_freeform"
 # there keeps its answer at the floor.
 THE_SUBJECTS_READING = "subject_reading"
 
+# THE KINDS THAT NAME THIS MACHINE TO THE EXTERNAL ENTRIES: a turn whose
+# subject holds a part of the machine's resources, its running work, its
+# security, its storage, its devices or its network, or a package, asks about
+# this machine, so neither the external-data answer (_try_direct_external) nor
+# the current-data offer (_claim_current_data_offer) takes it
+# (ConversationRouter._this_machine_named). The other kinds stay out: a
+# program, a unit, a mount, a sensor or the clock is also a word of the
+# outside world (weather, find, store, temperature, time).
+THIS_MACHINES_PARTS = frozenset({
+    "part:resource", "part:run", "part:security", "part:storage",
+    "part:device", "part:network", "package"})
+
 # THE READINGS the subject's entry runs, by the names a row of the read-only
 # map gives them ("reading"): each is one of the walk's own readings, run as
 # its own stage runs it (ConversationRouter._subject_reading). A row that
@@ -9253,12 +9265,19 @@ class ConversationRouter(RouterInterface):
         reading = self._current_data_reading(turn.original_input, embedding_says)
         if reading is None:
             return Claim("current_data_offer", why=("declined", _s, ()))
-        if reading[0] == "unsettled":
-            return Claim("current_data_offer", "conditional", answerer="offer",
-                         act=("current_data_offer_made", _s, reading))
         if reading[0] == "declines":
             return Claim("current_data_offer", notes=reading[2],
                          why=("declined", _s, reading[1]))
+        # A subject that names a part of this machine or a package is a
+        # question about this machine, not the outside world's (THIS_MACHINES_PARTS).
+        named = self._this_machine_named(turn.original_input)
+        if named:
+            return Claim("current_data_offer", why=("declined", _s, (
+                ("reason", "the subject names this machine"),
+                ("kinds", list(named)))))
+        if reading[0] == "unsettled":
+            return Claim("current_data_offer", "conditional", answerer="offer",
+                         act=("current_data_offer_made", _s, reading))
         return Claim("current_data_offer", "firm", answerer="offer",
                      act=("current_data_offer_made", _s, reading))
 
@@ -10683,6 +10702,12 @@ class ConversationRouter(RouterInterface):
         fault of a read of the machine's names that raised. (None, why)
         where a reader is absent or raises: the entry then claims nothing,
         and why is in the log and on the decision path. It writes nothing."""
+        return self._subject_of(turn.original_input)
+
+    def _subject_of(self, typed: str) -> "tuple[_TurnSubject | None, str]":
+        """The subject of ``typed``, the text as the person typed it, as
+        _subject_of_the_turn reads a turn's; (None, why) where a reader is
+        absent or raises. It writes nothing."""
         try:
             from intergen.request_asked import (read_request_asked,
                                                 read_what_form)
@@ -10691,7 +10716,6 @@ class ConversationRouter(RouterInterface):
             why = f"a reader of the subject is absent ({error.name or error})"
             logger.warning("the turn's subject is not read: %s", why)
             return None, why
-        typed = turn.original_input
         try:
             names, names_fault = self._subject_names()
             words = {kind: frozenset(found) for kind, found
@@ -10707,6 +10731,19 @@ class ConversationRouter(RouterInterface):
             return None, why
         return _TurnSubject(subject, types.MappingProxyType(words),
                             names_fault), ""
+
+    def _this_machine_named(self, typed: str) -> "tuple[str, ...]":
+        """The kinds of THIS_MACHINES_PARTS that the subject of ``typed``
+        holds, in order: the external entries (the external-data answer and
+        the current-data offer) decline a turn where one stands, since it
+        asks about this machine and not the outside world. Empty where the
+        subject holds none, and where a reader of the subject is absent or
+        raises: the entries then act as they do without the reading (why is
+        in the log). It writes nothing."""
+        found, _why = self._subject_of(typed)
+        if found is None:
+            return ()
+        return tuple(sorted(found.subject.kinds & THIS_MACHINES_PARTS))
 
     def _claim_subject_reading(self, turn: "_LadderTurn") -> "Claim":
         """The ladder's subject_reading entry, immediately above the model's
@@ -12121,7 +12158,10 @@ class ConversationRouter(RouterInterface):
         remedy, never a bare "I can't". No fake fetch is stubbed (Rule 21); when a
         real location provider lands, _location_available() flips True and this
         yields to the search-offer path (the ack-fetch-report seam). Scoped to the
-        location-IMPLICIT forms — an explicit-place ask falls through unchanged."""
+        location-IMPLICIT forms — an explicit-place ask falls through unchanged. A
+        turn whose subject names a part of this machine or a package
+        (THIS_MACHINES_PARTS) is declined with its kinds on the attempt's record:
+        it asks about this machine, and a later stage reads it."""
         text = _external_question(user_input)
         if not (_DA_EXTERNAL_RE.search(text) or _DA_STORE_OPEN_RE.search(text)):
             return None
@@ -12130,6 +12170,13 @@ class ConversationRouter(RouterInterface):
         # three to their existing carriers, unchanged (D3).
         if (_WEB_DISPATCH_RE.search(text) or _LIVE_ACTION_RE.search(text)
                 or _DA_EXTERNAL_PLACE_RE.search(original_input or "")):
+            return None
+        # A subject that names a part of this machine or a package is a
+        # question about this machine, not the outside world's (THIS_MACHINES_PARTS).
+        named = self._this_machine_named(original_input or user_input)
+        if named:
+            self._direct_declined({"class": "external", "kinds": list(named),
+                                   "verdict": "declined_this_machine"})
             return None
         web = self._web_search_available()
         loc = self._location_available()

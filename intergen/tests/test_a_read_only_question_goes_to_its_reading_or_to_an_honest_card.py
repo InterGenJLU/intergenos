@@ -545,3 +545,264 @@ def test_the_card_says_no_state_of_the_machine(walked, monkeypatch, why, install
         lines.append("You can see it yourself with: pactl list sink-inputs")
     assert result.text == " ".join(lines)
     assert not STATE_WORDS & set(rc.tokens(result.text.lower()))
+
+
+# -- the external entries and a question about this machine
+
+EXTERNAL_ENTRIES = frozenset({"direct_answer_external", "current_data_offer"})
+
+# THE CLASS: each question of the routing measure's corpus that one of the two external entries took (the external-
+# data answer or the current-data offer, as the measure recorded it) though its subject names a part of this machine
+# or a package, with the kinds the measure's subject reader read in it. Neither entry takes one now.
+THIS_MACHINES_QUESTIONS = [
+    ("Don't search the web, what apps are open right now", "current_data_offer", ("part:run",)),
+    ("HEY WHAT TEMPERATURE IS THE CPU AT NOW?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("Hey what temperature is the cpu at at this moment?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("I WANT TO KNOW WHAT'S THE CPU TEMPERATURE", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("IS FIREFOX STILL OPEN THESE DAYS", "direct_answer_external", ("package", "program")),
+    ("Just tell me what temperature is the cpu at at this moment?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("Please what's the cpu temperature", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("QUICK QUESTION: WHAT TEMPERATURE IS THE CPU AT CURRENTLY", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("QUICK QUESTION: WHAT'S THE CPU TEMPERATURE CURRENTLY", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("are there other sessions open right now", "current_data_offer", ("part:security",)),
+    ("can you tell me how hot is the cpu at the moment", "direct_answer_external",
+     ("assistant", "cache:cpu_info", "part:resource", "reading")),
+    ("can you tell me how hot is the cpu at this moment", "direct_answer_external",
+     ("assistant", "cache:cpu_info", "part:resource", "reading")),
+    ("can you tell me whaat temperature is the cpu at at this moment?", "direct_answer_external",
+     ("assistant", "cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("can you tell me what temperature is the cpu at at this moment?", "direct_answer_external",
+     ("assistant", "cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("could you tell me is firefox still open at this moment?", "direct_answer_external",
+     ("assistant", "package", "program")),
+    ("do you know are there other sessions open right now", "current_data_offer", ("assistant", "part:security")),
+    ("don't search the web, what apps are open right now", "current_data_offer", ("part:run",)),
+    ("hey how hot is the cpu rgiht now", "direct_answer_external", ("cache:cpu_info", "part:resource", "reading")),
+    ("hey how hot is the cpu right now", "direct_answer_external", ("cache:cpu_info", "part:resource", "reading")),
+    ("hey what temperature is the cpu at at this moment?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("hey what temperature is the cpu at currently", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("hey what temperature is the cpu at now?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("hey what's the cpu temperature these days?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("hey, how hot is the cpu at this moment", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "reading")),
+    ("hey, how hot is the cpu now", "direct_answer_external", ("cache:cpu_info", "part:resource", "reading")),
+    ("hey, is firefox still open these days", "direct_answer_external", ("package", "program")),
+    ("hey, what's the cpu temperature now?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("i need to know what temperature is the cpu at at the moment?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("i want to know what temperature is the cpu at now?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("i want to know what temperature is the cpu at right now", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("i want to know what's the cpu temperature", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("i want to know what's the cpu temperature at the moment?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("is firefox still open these days", "direct_answer_external", ("package", "program")),
+    ("just tell me what temperature is the cpu at at this moment?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("just tell me what's the cpu temperature these days", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("ok so what temperature is the cpu at at the moment", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("ok so what temperature is the cpu at at this moment", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("ok so what's the cpu temperature?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("please are theere other sessions open right now?", "current_data_offer", ("part:security",)),
+    ("please are there other sessions open right now", "current_data_offer", ("part:security",)),
+    ("please are there other sessions open right now?", "current_data_offer", ("part:security",)),
+    ("please how hot is the cpu at the moment?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "reading")),
+    ("please what temperature is the cpu at now", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("please what's the cpu temperature", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("quck question: what's the cpu temperature now", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("quick question: are there other sessions open right now?", "direct_answer_external", ("part:security",)),
+    ("quick question: is firefox still open right now?", "direct_answer_external", ("package", "program")),
+    ("quick question: what temperature is the cpu at currently", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("quick question: what temperature is the cpu at right now", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("quick question: what's the cpu temperature currently", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("quick question: what's the cpu temperature now", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("so are there other sessions open now?", "direct_answer_external", ("part:security",)),
+    ("so how hot is the cpu these days", "direct_answer_external", ("cache:cpu_info", "part:resource", "reading")),
+    ("so how hot is the cpu?", "direct_answer_external", ("cache:cpu_info", "part:resource", "reading")),
+    ("so is firefox still open right now", "direct_answer_external", ("package", "program")),
+    ("so what temperature is the cpu at currently?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("so what's the cpu temperature currently", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("tell me how hot is the cpu these days?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "reading")),
+    ("tell me what temperature is the cpu at at the moment?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("tell me what's the cpu temperature at this moemnt", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("tell me what's the cpu temperature at this moment", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("tell me what's the cpu temperature?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("tell me, are there other sessions open right now?", "direct_answer_external", ("part:security",)),
+    ("what temperature is the cpu at at the moment", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+    ("what's the cpu temperature right now?", "direct_answer_external",
+     ("cache:cpu_info", "part:resource", "part:sensor", "reading")),
+]
+
+# Two of them follow the person's own "don't search the web".
+DONT_SEARCH_THE_WEB = ("Don't search the web, what apps are open right now",
+                       "don't search the web, what apps are open right now")
+
+# THE CONTROL: each outside-world text of the tree's own material that the two external patterns match (the external
+# entries' tests, the demand corpus, the grammar of class 10 and two named examples), with the part and name kinds
+# the measure's subject reader read in it. None of them is a kind of router.THIS_MACHINES_PARTS: each is taken as it
+# was.
+OUTSIDE_WORLD_QUESTIONS = [
+    ("How cold is it outside?", {}),
+    ("I really want to go out tonight, what movies are playing near me?", {}),
+    ("I'm going to miss it, when's the next bus near me?", {}),
+    ("IS IT GONNA BE HOT TODAY", {}),
+    ("Is the store open?", {"mount": ("store",)}),
+    ("So you can't check the Walmart store hours near me? Are you sure?", {"mount": ("store",)}),
+    ("What time does Walmart open near me?", {"part:identity": ("time",)}),
+    ("What time is sunset?", {"part:identity": ("time",)}),
+    ("What's the weather like?", {"program": ("weather",)}),
+    ("Will it rain today?", {}),
+    ("any weather warnings for my area", {"program": ("weather",)}),
+    ("cheapest gas near me", {}),
+    ("could you please find the next bus time near me?", {"part:identity": ("time",), "program": ("find",)}),
+    ("could you please find what movies are playing near me tonight?", {"program": ("find",)}),
+    ("current temperature", {"part:sensor": ("temperature",)}),
+    ("do i need an umbrella today", {}),
+    ("find the next bus time near me", {"part:identity": ("time",), "program": ("find",)}),
+    ("find walmart's hours near me", {"program": ("find",)}),
+    ("find what movies are playing near me tonight", {"program": ("find",)}),
+    ("gas is killing my budget, what are current prices near me right now?", {}),
+    ("how hot is it outside", {}),
+    ("how much daylight is left", {}),
+    ("how's the weather in denver", {"program": ("weather",)}),
+    ("i really need to know what time walmart opens near me", {"part:identity": ("time",)}),
+    ("im flying to chicago friday whats the weather look like", {"program": ("look", "weather")}),
+    ("is it hot outside", {}),
+    ("is it supposed to be nice tomorrow", {"program": ("nice",)}),
+    ("is store open holiday", {"mount": ("store",)}),
+    ("is target open on christmas", {}),
+    ("is taylor swift touring near me this year", {}),
+    ("is the Walmart open", {}),
+    ("is the apple store open", {"mount": ("store",)}),
+    ("is the grocery store still open", {"mount": ("store",)}),
+    ("is the walmart open", {}),
+    ("movie showtimes near me tonight", {}),
+    ("restaurants near me", {}),
+    ("somewhere good to eat around here", {}),
+    ("the weather in paris", {"program": ("weather",)}),
+    ("tomorrows weather", {"program": ("weather",)}),
+    ("top rated sushi place near me", {"program": ("top",)}),
+    ("urgent care near me open late", {}),
+    ("weather in Chicago", {"program": ("weather",)}),
+    ("weather in miami", {"program": ("weather",)}),
+    ("weather?", {"program": ("weather",)}),
+    ("wen is da nex bus near me", {}),
+    ("what is the weather like on mars", {"program": ("weather",)}),
+    ("what is the weather outside?", {"program": ("weather",)}),
+    ("what's the weather", {"program": ("weather",)}),
+    ("what's the weather in Chicago", {"program": ("weather",)}),
+    ("what's the weather right now", {"program": ("weather",)}),
+    ("whats a good pizza place near me", {}),
+    ("whats the average temperature in phoenix in july", {"part:sensor": ("temperature",)}),
+    ("whats the chance of rain today", {}),
+    ("whats the forecast for this weekend", {}),
+    ("whats the weather at the beach this weekend", {"program": ("weather",)}),
+    ("whats the week looking like weather wise", {"program": ("weather",)}),
+    ("will it rain tomorrow", {}),
+    ("will it rain tomorrow in seattle", {}),
+]
+
+
+def _the_reader_reads(monkeypatch, kinds):
+    """The subject reader hands in ``kinds`` (kind to the person's words) for every text."""
+    _stand_in_readers(monkeypatch, kinds_of=lambda text, *, names: {
+        kind: frozenset(words) for kind, words in kinds.items()})
+
+
+def test_the_class_and_the_control_are_whole():
+    assert len(THIS_MACHINES_QUESTIONS) == 65 and len(OUTSIDE_WORLD_QUESTIONS) == 58     # 71 matches, 58 texts
+    assert [took for _text, took, _kinds in THIS_MACHINES_QUESTIONS].count("current_data_offer") == 7
+    assert all(set(kinds) & router_module.THIS_MACHINES_PARTS for _text, _took, kinds in THIS_MACHINES_QUESTIONS)
+    assert not any(set(kinds) & router_module.THIS_MACHINES_PARTS for _text, kinds in OUTSIDE_WORLD_QUESTIONS)
+    assert set(DONT_SEARCH_THE_WEB) <= {text for text, _took, _kinds in THIS_MACHINES_QUESTIONS}
+
+
+@pytest.mark.parametrize("text, took, kinds", THIS_MACHINES_QUESTIONS, ids=[row[0] for row in THIS_MACHINES_QUESTIONS])
+def test_a_question_about_this_machine_is_not_taken_as_the_outside_worlds(walked, monkeypatch, text, took, kinds):
+    made, _floor = walked
+    _the_reader_reads(monkeypatch, {kind: () for kind in kinds})
+    row, _ms = made.whole(text)
+    assert row["source"] not in EXTERNAL_ENTRIES, row["source"]
+    assert made.router._this_machine_named(text) == tuple(sorted(set(kinds) & router_module.THIS_MACHINES_PARTS))
+
+
+@pytest.mark.parametrize("text", DONT_SEARCH_THE_WEB)
+def test_a_question_about_this_machine_after_dont_search_the_web_says_why_the_outside_world_is_not_asked(
+        walked, monkeypatch, text):
+    made, _floor = walked
+    kinds = next(kinds for typed, _took, kinds in THIS_MACHINES_QUESTIONS if typed == text)
+    _the_reader_reads(monkeypatch, {kind: () for kind in kinds})
+    row, _ms = made.whole(text)
+    assert row["source"] not in EXTERNAL_ENTRIES, row["source"]
+    record = _record_of("current_data_offer")
+    assert (record.get("outcome"), record.get("reason")) == ("declined", "the subject names this machine"), record
+    assert record.get("kinds") == sorted(set(kinds) & router_module.THIS_MACHINES_PARTS), record
+
+
+def test_the_external_answer_says_why_a_question_about_this_machine_is_not_the_outside_worlds(walked, monkeypatch):
+    made, _floor = walked
+    text = "what's the cpu temperature right now?"
+    kinds = next(kinds for typed, took, kinds in THIS_MACHINES_QUESTIONS if typed == text)
+    _the_reader_reads(monkeypatch, {kind: () for kind in kinds})
+    row, _ms = made.whole(text)
+    assert row["source"] not in EXTERNAL_ENTRIES, row["source"]
+    verdicts = _record_of("direct_answer").get("verdicts", [])
+    assert {"class": "external", "kinds": ["part:resource"], "verdict": "declined_this_machine"} in verdicts, verdicts
+
+
+def test_the_offer_says_why_a_question_about_this_machine_is_not_offered(walked, monkeypatch):
+    made, _floor = walked
+    text, _took, kinds = next(row for row in THIS_MACHINES_QUESTIONS if row[1] == "current_data_offer")
+    _the_reader_reads(monkeypatch, {kind: () for kind in kinds})
+    made._fresh("")
+    claim = made.router._claim_current_data_offer(SimpleNamespace(
+        forget_in_compound=False, web_clauses=(), original_input=text), embedding_says=True)
+    assert claim.act is None and claim.why[0] == "declined", claim
+    assert dict(claim.why[2]) == {"reason": "the subject names this machine",
+                                  "kinds": sorted(set(kinds) & router_module.THIS_MACHINES_PARTS)}
+
+
+@pytest.mark.parametrize("text, kinds", OUTSIDE_WORLD_QUESTIONS, ids=[row[0] for row in OUTSIDE_WORLD_QUESTIONS])
+def test_an_outside_world_question_is_taken_as_it_was(walked, monkeypatch, text, kinds):
+    made, _floor = walked
+    monkeypatch.setitem(sys.modules, "intergen.subject_kinds", None)      # no subject reader: the entries as they were
+    before, _ms = made.whole(text)
+    _the_reader_reads(monkeypatch, kinds)
+    after, _ms = made.whole(text)
+    if before["source"] in EXTERNAL_ENTRIES:
+        assert after["source"] == before["source"], (before["source"], after["source"])
+    assert made.router._this_machine_named(text) == ()
