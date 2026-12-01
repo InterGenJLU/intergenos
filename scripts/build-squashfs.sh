@@ -432,8 +432,21 @@ for u in tester; do
         userdel -r "$u" 2>/dev/null || userdel "$u" 2>/dev/null || true
     fi
 done
-if id tester >/dev/null 2>&1 || grep -q '^tester:' /etc/passwd 2>/dev/null; then
+tester_id_rc=0
+id tester >/dev/null 2>&1 || tester_id_rc=$?
+tester_passwd_rc=0
+# Read the whole file: grep -q can hide a read error after an early match.
+grep '^tester:' /etc/passwd >/dev/null 2>&1 || tester_passwd_rc=$?
+if [ "$tester_id_rc" -eq 0 ] || [ "$tester_passwd_rc" -eq 0 ]; then
     echo "error: 'tester' account present in the live ISO root after scrub" >&2
+    exit 1
+fi
+if [ "$tester_passwd_rc" -ne 1 ]; then
+    echo "error: cannot check test-account absence: reading /etc/passwd failed (grep exit $tester_passwd_rc)." >&2
+    exit 1
+fi
+if [ "$tester_id_rc" -ne 1 ]; then
+    echo "error: cannot check test-account absence: the account lookup failed (id exit $tester_id_rc)." >&2
     exit 1
 fi
 log "test-account scrub OK (no tester in live ISO root)"
