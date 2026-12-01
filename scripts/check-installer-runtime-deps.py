@@ -23,11 +23,12 @@ it" gaps (the verify_paths defect class).
 Exit codes:
   0 — all required binaries present in chroot (UNOWNED warnings are non-fatal)
   1 — one or more required binaries missing from chroot (BUILD BLOCKER)
-  2 — environment error (chroot path doesn't exist)
+  2 — environment error (chroot absent or required source inventory unreadable)
 """
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -135,6 +136,19 @@ NON_BINARY_TOKENS: set[str] = {
 }
 
 
+def _source_files(root: Path, pattern: str, *, exclude_tests=False):
+    """Enumerate required source input without suppressing directory errors."""
+    def refuse(error):
+        raise error
+
+    for directory, dirs, files in os.walk(root, onerror=refuse):
+        if exclude_tests:
+            dirs[:] = [name for name in dirs if name != "tests"]
+        for name in files:
+            if Path(name).match(pattern):
+                yield Path(directory) / name
+
+
 def scan_python(installer_dir: Path) -> set[str]:
     """Return set of binaries invoked by installer Python.
 
@@ -145,16 +159,8 @@ def scan_python(installer_dir: Path) -> set[str]:
     even meant to ship in the live ISO.
     """
     found: set[str] = set()
-    if not installer_dir.exists():
-        return found
-    for py in installer_dir.rglob("*.py"):
-        # Skip test harnesses — not runtime installer code.
-        if "tests" in py.relative_to(installer_dir).parts:
-            continue
-        try:
-            text = py.read_text(errors="replace")
-        except OSError:
-            continue
+    for py in _source_files(installer_dir, "*.py", exclude_tests=True):
+        text = py.read_text(errors="replace")
         for match in PY_CALL_PATTERN.finditer(text):
             binary = match.group(1)
             if binary.startswith("/"):
@@ -187,13 +193,8 @@ def collect_verify_paths(project_root: Path) -> dict[str, str]:
     """
     owners: dict[str, str] = {}
     pkg_root = project_root / "packages"
-    if not pkg_root.exists():
-        return owners
-    for yml in pkg_root.rglob("package.yml"):
-        try:
-            text = yml.read_text(errors="replace")
-        except OSError:
-            continue
+    for yml in _source_files(pkg_root, "package.yml"):
+        text = yml.read_text(errors="replace")
         pkg_name = yml.parent.name
         in_block = False
         for raw in text.splitlines():
@@ -247,9 +248,13 @@ def main() -> int:
         print(f"[M-002] FATAL: chroot {chroot} does not exist", file=sys.stderr)
         return 2
 
-    py_binaries = scan_python(project / "installer")
+    try:
+        py_binaries = scan_python(project / "installer")
+        owners = collect_verify_paths(project)
+    except OSError as error:
+        print(f"[M-002] FATAL: cannot inventory required binaries: {error}", file=sys.stderr)
+        return 2
     required: set[str] = py_binaries | SHELL_REQUIRED_BINARIES
-    owners = collect_verify_paths(project)
 
     missing: list[str] = []
     unowned: list[tuple[str, str]] = []
