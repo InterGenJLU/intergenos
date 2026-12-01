@@ -206,3 +206,33 @@ def test_the_grounding_reads_the_keyword_routes_own_extraction(stage):
                                     "whatever the person said")
     assert grounded.arguments == {"action": "install", "package": "nano"}
     assert grounded.source_of_request is Provenance.USER_DIRECT
+
+
+def _panel_delivered(stage_, text, arguments):
+    """The panel's delivered answer for the turn (the stream_end frame's text,
+    after every delivery screen), with the calls the registry recorded."""
+    router, registry, calls = stage_
+    model = _Model(_call(arguments))
+    router._llm = model
+    server = WebServer(router=router, llm=model, tools=registry,
+                       governance=None)
+    ctx = ConnectionContext(client_id="c1", source_interface="web", ws=_WS(),
+                            conversation=router.new_conversation())
+    asyncio.run(server._stream_llm_response(
+        ctx, "t1", text, RouteResult(text="", source="llm_tools",
+                                     handled=False)))
+    ends = [m for m in ctx.ws.sent if m.get("type") == "stream_end"]
+    assert len(ends) == 1, [m.get("type") for m in ctx.ws.sent]
+    return ends[0]["full_response"], calls
+
+
+@pytest.mark.parametrize("text, built, verb", ASKED)
+def test_the_panel_delivers_the_question_the_router_asks(stage, text, built, verb):
+    """The question is the router's own, in code-owned words, and the panel
+    delivers it as the route does: alone, read by no screen. The panel's offer
+    screen read "Which package would you like me to install?" as an offer the
+    model made, and served its regeneration in its place."""
+    delivered, calls = _panel_delivered(stage, text, built)
+    assert calls == []
+    assert delivered.startswith(f"Which package would you like me to {verb}?"), delivered
+    assert REFUSAL not in delivered

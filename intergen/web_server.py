@@ -4552,7 +4552,13 @@ class WebServer:
                 ground = getattr(self._router, "ground_package_call", None)
                 grounded = ground(item, turn_text) if callable(ground) else item
                 if isinstance(grounded, str):
+                    # The router's own question, in code-owned words: it is
+                    # the turn's answer alone, as on the route
+                    # (_package_call_ask), and no delivery screen reads it.
+                    collected_tokens.clear()
                     collected_tokens.append(grounded)
+                    if code_owned is not None:
+                        code_owned.append("package_call_ask")
                     await ctx.ws.send_json({
                         "type": "stream_token",
                         "turn_id": turn_id,
