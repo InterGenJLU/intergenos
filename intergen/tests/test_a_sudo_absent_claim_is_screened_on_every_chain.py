@@ -205,10 +205,13 @@ class EveryChainServesTheLine(unittest.TestCase):
         router = _router()
         messages = _turn(user="compose a poem about autumn")
         with _installed(), mock.patch("intergen.router.glass.emit"):
+            # The regeneration states that sudo is absent, a state nothing on
+            # the turn read: the reading screen, which runs before the sudo
+            # screen in the chain, is the first of the two that flag it.
             self.assertEqual(router._regeneration_fails_the_chain(
                 "Sure. Note that sudo isn't installed on this system.",
                 messages, dispatched=False, screen="refusal_screen"),
-                "sudo_absence_screen")
+                "state_claim_screen")
             self.assertIsNone(router._regeneration_fails_the_chain(
                 "Leaves fall in amber light.", messages, dispatched=False,
                 screen="refusal_screen"))
