@@ -32,9 +32,8 @@ def test_a_send_replaces_the_previous_requests_label_and_timers(previous):
                   {"wait": 20}]
     else:
         steps += [{"server": {"type": "work_under_way", "text": "Earlier work", "elapsed_s": 5}}]
-        if previous == "completed-work":
-            steps += [{"server": {"type": "response", "content": "done"}}]
-    steps += [{"type": "next request"},
+    steps += [{"server": {"type": "response", "content": "done"}},
+              {"type": "next request"},
               {"server": {"type": "turn_ack", "turn_id": "next"}},
               {"wait": 1100 if previous == "counting-work" else 80},
               {"inspect": "#thinking-indicator .thinking-text"}]

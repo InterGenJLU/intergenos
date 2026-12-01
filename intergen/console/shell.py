@@ -743,7 +743,8 @@ class ConsoleShell:
 
     async def _process_server_message(self, msg: dict[str, Any]) -> None:
         msg_type = msg.get("type", "")
-        if msg_type in {"response", "stream_end", "error", "disconnected", "buffer_cleared"}:
+        terminal_error = msg_type == "error" and msg.get("code") != "busy"
+        if terminal_error or msg_type in {"response", "stream_end", "disconnected", "buffer_cleared"}:
             self._request_pending = False
             self._is_streaming = False
 
@@ -894,15 +895,11 @@ class ConsoleShell:
         elif msg_type == "error":
             code = msg.get("code", "")
             message = msg.get("message") or "An error occurred"
-            # An error frame IS the end of the turn: the no-wedge backstop sends
-            # it instead of a stream_end when the worker raises mid-stream, so no
-            # stream_end ever arrives for that turn. Leaving the stream state set
-            # kept the thinking indicator running and kept drawing the partial
-            # text with a live cursor, so a failed turn went on looking like an
-            # answer still arriving.
-            self._is_streaming = False
-            self._streaming_buffer = ""
-            self._thinking_text = "thinking..."
+            # Busy refuses another send while the original turn keeps running.
+            # Other errors end the turn even when no stream_end follows.
+            if code != "busy":
+                self._streaming_buffer = ""
+                self._thinking_text = "thinking..."
             logger.error("InterGen error [%s]: %s", code, message)
             self._add_message("system", message, "error")
 

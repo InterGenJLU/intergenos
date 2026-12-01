@@ -284,6 +284,11 @@
 
     state.ws.onclose = () => {
       state.connected = false;
+      if (state.turnInFlight || state.streaming) {
+        if (state.streamingContent) addMessage('assistant', state.streamingContent, '');
+        addMessage('system', 'Connection to InterGen was lost before the reply finished.', '');
+      }
+      stopThinking();
       updateConnectionStatus('disconnected');
       scheduleReconnect();
     };
@@ -756,10 +761,9 @@
   }
 
   function handleError(msg) {
-    // Clear the thinking state on any error so the mark doesn't glow forever.
-    stopThinking();
-    dom.streamingContainer.classList.add('hidden');
     const code = msg.code || 'unknown';
+    // Busy refuses another send; the original request still owns its activity.
+    if (code !== 'busy') stopThinking();
     const message = msg.message || 'An error occurred';
     console.error(`InterGen error [${code}]: ${message}`);
     addMessage('system', message, '');
@@ -1040,6 +1044,10 @@
   // ends a turn.
   function stopThinking() {
     state.turnInFlight = false;
+    state.streaming = false;
+    state.streamingContent = '';
+    dom.streamingContainer.classList.add('hidden');
+    dom.streamingContent.textContent = '';
     dom.btnStop.disabled = true;
     dom.btnStop.classList.add('hidden');
     clearResponseTimeout();
@@ -1146,19 +1154,20 @@
           dom.imageIndicator.classList.add('hidden');
         }
         send(msg);
-        state.turnInFlight = true;
-        dom.btnStop.textContent = 'Stop';
-        dom.btnStop.disabled = false;
-        dom.btnStop.classList.remove('hidden');
-        if (state.typeTimer) { clearInterval(state.typeTimer); state.typeTimer = null; }
-        clearWorkCount();
-        if (dom.thinkingText) dom.thinkingText.textContent = THINKING_DEFAULT;
-        // Enter the THINKING state immediately: glow the mark + show the indicator.
-        // The local 2B on this CPU can take many seconds before the first token, so
-        // this feedback is what tells the user InterGen is working (not stuck).
-        dom.headerMark.style.animation = MARK_THINKING_ANIM;
-        dom.thinking.classList.remove('hidden');
-        armResponseTimeout();
+        // A second send can be refused as busy. Keep the original request's
+        // indicator, partial text, Stop state and timeout until it ends.
+        if (!state.turnInFlight) {
+          state.turnInFlight = true;
+          dom.btnStop.textContent = 'Stop';
+          dom.btnStop.disabled = false;
+          dom.btnStop.classList.remove('hidden');
+          if (state.typeTimer) { clearInterval(state.typeTimer); state.typeTimer = null; }
+          clearWorkCount();
+          if (dom.thinkingText) dom.thinkingText.textContent = THINKING_DEFAULT;
+          dom.headerMark.style.animation = MARK_THINKING_ANIM;
+          dom.thinking.classList.remove('hidden');
+          armResponseTimeout();
+        }
         scrollToBottom();
       } else {
         showBanner('Not connected to InterGen. Check if the daemon is running.', 'error');
