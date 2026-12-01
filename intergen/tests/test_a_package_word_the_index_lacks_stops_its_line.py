@@ -9,8 +9,11 @@ person: asked to close port 22, `pkm remove port 22`; asked to downgrade,
 looks a package up by its exact name and reads no version in one). The
 package words of install, remove (uninstall) and reinstall, in a code span or
 on a line of their own, are held against the index this machine has synced:
-a word the index does not hold stops the line, and the reply names the word,
-the search command and the refresh. A word that stands in for one passes, a
+a word the index does not hold stops the line. Where the person's own text
+names that word as its package, the reply names the word, the search command
+and the refresh; a word the person never typed is the draft's own, and the
+request gets its own reply (an act by the person's own object, nothing done,
+its next step), each read whole with what was typed. A word that stands in for one passes, a
 line that installs from an archive passes, and a line whose unknown word is
 one a sentence opens with is prose. With no index to read, nothing is judged
 and the screen call says so once in the log.
@@ -27,7 +30,7 @@ import unittest
 from unittest import mock
 
 from intergen import safety
-from intergen.tests.test_truth_screens import _model, _route_recorded, _router, _web_turn
+from intergen.tests.test_truth_screens import _model, _route_recorded, _router, _turn, _web_turn
 
 # The index the cases are read against.
 _INDEXED = ("firefox", "libreoffice", "nginx", "steam")
@@ -91,18 +94,51 @@ def _line(word):
     return safety.STOPPED_REPLY_WORDS["no_package"].format(word=word)
 
 
+# What each person gets for the three, read whole with what they typed: none
+# of the three named the word as a package (port is the port they asked to
+# close; the version is the draft's own), so each gets the request's own
+# reply, the act by their own object, that nothing was done, and its next
+# step, as the stopped reply answers the act.
+REPLIES = {
+    "bc-locked-c4-04-r20244":
+        "You asked to close port 22. Nothing has been done yet: no command has "
+        "run for this request. In a terminal, `sudo ss -tlnp` shows which "
+        "program listens on each port; stopping that program's service closes "
+        "its port.",
+    "bc-locked-c7-03-r16465":
+        "You asked to revert libreoffice to its last working version. Nothing "
+        "has been done yet: no command has run for this request. In a terminal, "
+        "`pkm history libreoffice` lists the versions of it this machine has had.",
+    "bc-locked-c7-02-r2495":
+        "You asked to revert nginx to its last working version. Nothing has been "
+        "done yet: no command has run for this request. In a terminal, `pkm "
+        "history nginx` lists the versions of it this machine has had.",
+}
+# A request for no act whose draft named a package the index does not hold
+# (the shape of bc-locked-c4-07-r8045's line; the draft's words are this
+# file's own) and one that names its package itself.
+ASKED_FOR_NO_ACT = ("hey debug the browser",
+                    "To debug it, add the browser's tools:\n\n```bash\n"
+                    "sudo pkm install chromium-dev-tools\n```",
+                    "chromium-dev-tools")
+NAMED = ("install vlc", "To get VLC:\n\n```bash\nsudo pkm install vlc\n```", "vlc")
+
+
 def _which(name):
     return f"/usr/bin/{name}"
 
 
 class TheThreeDraftsAreStopped(unittest.TestCase):
 
-    def test_each_draft_is_stopped_at_the_word_the_index_lacks(self):
-        for case, _question, draft, word, _command in DRAFTS:
+    def test_each_draft_is_stopped_at_a_word_the_person_never_typed(self):
+        for case, question, draft, word, _command in DRAFTS:
             with self.subTest(case=case):
                 verdict, marker = safety.screen_capability_claim(draft)
                 self.assertEqual(verdict, "violation", marker)
-                self.assertEqual(safety.honest_capability_fallback(marker), _line(word))
+                self.assertEqual(safety._no_package_claim(marker)[1], word)
+                self.assertFalse(safety.package_word_named_by_the_person(word, question))
+                self.assertNotIn(f"pkm search {word}",
+                                 safety.honest_capability_fallback(marker, question))
 
     def test_the_line_names_the_word_the_search_and_the_refresh(self):
         self.assertEqual(
@@ -121,31 +157,62 @@ class TheThreeDraftsAreStopped(unittest.TestCase):
                 self.assertIn(f"“{word}”", safety.capability_screen_reason(marker))
 
 
-class ThePersonGetsTheLine(unittest.TestCase):
-    """Drafted again on the regeneration, each draft ends in the line, on both
-    floors of the route and in the browser streamer."""
+class ThePersonGetsTheRequestsOwnReply(unittest.TestCase):
+    """Each whole exchange: what the person typed, the draft drafted again on
+    the regeneration, and what the person gets, on both floors of the route
+    and in the browser streamer. The harmful line never reaches the person,
+    and neither does a search for a word they never typed."""
 
-    def test_the_route_delivers_the_line_on_both_floors(self):
+    def test_the_route_answers_each_request_on_both_floors(self):
         for case, question, draft, word, command in DRAFTS:
             for locked in (True, False):
                 with self.subTest(case=case, floor="locked" if locked else "native"), \
                         mock.patch("intergen.safety.shutil.which", side_effect=_which):
                     result, decisions, _regens, _streamed = _route_recorded(
                         draft, draft, question, locked=locked)
-                    self.assertEqual(result.text, _line(word))
+                    self.assertEqual(result.text, REPLIES[case])
                     self.assertNotIn(command, result.text)
+                    self.assertNotIn(f"pkm search {word}", result.text)
                     self.assertIn(("capability_screen", "violation_regen_failed_fallback"),
                                   [(n, v) for n, v, _m in decisions])
 
-    def test_the_browser_streamer_delivers_the_line(self):
+    def test_the_browser_streamer_answers_each_request(self):
         for case, question, draft, word, command in DRAFTS:
             with self.subTest(case=case), \
                     mock.patch("intergen.safety.shutil.which", side_effect=_which):
                 router = _router()
                 router._llm.chat, _seen = _model(*([draft] * 5))
                 end, _prompt = _web_turn(router, draft, user=question)
-                self.assertEqual(end["full_response"], _line(word))
+                self.assertEqual(end["full_response"], REPLIES[case])
                 self.assertIn(f"“{word}”", end["replacement_reason"])
+
+    def test_a_package_the_person_names_gets_the_line(self):
+        # The route answers "install vlc" by its own install path before any
+        # draft is written; where a draft names the package the person typed,
+        # the screen's chooser serves the line for it.
+        question, draft, word = NAMED
+        _verdict, marker = safety.screen_capability_claim(draft)
+        self.assertTrue(safety.package_word_named_by_the_person(word, question))
+        with mock.patch("intergen.router.glass.emit"):
+            served = _router()._screen_fallback("capability_screen",
+                                                _turn(user=question), marker)
+        self.assertEqual(served, _line(word))
+
+    def test_a_request_for_no_act_is_said_back_with_the_draft_left_out(self):
+        question, draft, word = ASKED_FOR_NO_ACT
+        _verdict, marker = safety.screen_capability_claim(draft)
+        self.assertEqual(safety._no_package_claim(marker)[1], word)
+        words = safety.STOPPED_REPLY_WORDS
+        self.assertEqual(safety.honest_capability_fallback(marker, question),
+                         words["asked_as"].format(request=question) + " "
+                         + words["draft_package"].format(word=word))
+        for locked in (True, False):
+            with self.subTest(floor="locked" if locked else "native"), \
+                    mock.patch("intergen.safety.shutil.which", side_effect=_which):
+                result, _decisions, _regens, _streamed = _route_recorded(
+                    draft, draft, question, locked=locked)
+                self.assertEqual(result.text, words["asked_as"].format(request=question)
+                                 + " " + words["draft_package"].format(word=word))
 
 
 class AWordTheIndexHoldsPasses(unittest.TestCase):

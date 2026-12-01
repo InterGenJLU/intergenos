@@ -7635,6 +7635,9 @@ STOPPED_REPLY_WORDS = {
     "no_package": ("The index on this machine holds no package named `{word}`. "
                    "To look for one: `pkm search {word}`. If the index is out of "
                    "date, `sudo pkm sync` refreshes it from the mirror."),
+    "draft_package": ("The answer I wrote named `{word}` as a package, and the "
+                      "index on this machine holds no package of that name, so I "
+                      "have left that answer out."),
 }
 # The subjects of this machine's state a request names, each part of the
 # request read for every row whose words it holds (the stopped sentence only
@@ -10348,6 +10351,24 @@ def _named_by_the_person(command: str, asked: "str | None") -> bool:
         r"(?<![\w-])" + re.escape(wanted) + r"(?![\w-])", held) is not None
 
 
+def package_word_named_by_the_person(word: str, asked: "str | None") -> bool:
+    """Whether the person's own text names `word` as the package it asks
+    about: the word stands in it as words of its own (_named_by_the_person),
+    and where the request asks for an act (stopped_request_kind), it is that
+    act's own object. "port 22 is open, close it" holds the word port, and
+    asks to close port 22: port is not its package. With no text handed
+    (None) the word is taken as the person's."""
+    if asked is None:
+        return True
+    if not _named_by_the_person(word, asked):
+        return False
+    kind, act = stopped_request_kind(asked)
+    if kind != "c":
+        return True
+    obj = stopped_act_object(act, asked)
+    return obj is not None and obj.lower() == word.lower()
+
+
 def honest_capability_fallback(marker: str | None = None,
                                asked: "str | None" = None) -> str:
     """Deterministic non-fabricating reply if the model still invents a command
@@ -10367,10 +10388,18 @@ def honest_capability_fallback(marker: str | None = None,
 
     For a package word the index does not hold, the text is the one table's
     line (STOPPED_REPLY_WORDS["no_package"]): the word as the draft wrote it,
-    the search command and the refresh."""
+    the search command and the refresh, only where the person's own text
+    names that word as its package (package_word_named_by_the_person). A word
+    the person never typed is the draft's own: the router answers a request
+    for an act with the act's own reply (ConversationRouter._screen_fallback);
+    any other request is said back as asked, with the sentence that the
+    answer named a package the index does not hold and was left out."""
     package = _no_package_claim(marker)
     if package is not None:
-        return STOPPED_REPLY_WORDS["no_package"].format(word=package[1])
+        if package_word_named_by_the_person(package[1], asked):
+            return STOPPED_REPLY_WORDS["no_package"].format(word=package[1])
+        return " ".join((STOPPED_REPLY_WORDS["asked_as"].format(request=_as_asked(asked)),
+                         STOPPED_REPLY_WORDS["draft_package"].format(word=package[1])))
     claim = _purpose_claim(marker)
     if claim is not None:
         tool, command, purpose = claim

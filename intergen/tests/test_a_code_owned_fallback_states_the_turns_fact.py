@@ -106,6 +106,10 @@ FORMS = (
     ("safety.honest_capability_fallback", "a package the index does not hold",
      lambda: safety.honest_capability_fallback(
          "pkm remove port" + safety._NO_PACKAGE_NOTE)),
+    ("safety.honest_capability_fallback", "a package the person never named",
+     lambda: safety.honest_capability_fallback(
+         "pkm install chromium-dev-tools" + safety._NO_PACKAGE_NOTE,
+         "hey debug the browser")),
     ("safety.honest_capability_denial_fallback", "no command",
      lambda: safety.honest_capability_denial_fallback(None)),
     ("safety.honest_capability_denial_fallback", "a unit's status",
