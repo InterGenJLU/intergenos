@@ -15070,6 +15070,12 @@ class ConversationRouter(RouterInterface):
         if getattr(self, "_howto", None) is None:
             return False, (), (), None
         normalized = self._semantic._normalize_input(user_input)
+        # A no-web or place clause of the shared opening list ("no web search,
+        # how do i enable the firewall?") says how to answer, not what is
+        # asked: the curated lookup reads the question after it, as the
+        # state-question gate does (reading_openings).
+        from intergen.reading_openings import without_opening_clause
+        normalized = without_opening_clause(normalized) or normalized
         prior = bool(_EXPLAIN_PRIOR_RE.search(normalized))
         if _general_reading_question(normalized):
             return prior, (), (), None
