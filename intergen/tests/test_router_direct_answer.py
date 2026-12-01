@@ -26,7 +26,9 @@ hermetic (no dependency on the host's `date`/`df`/`uptime`).
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
+from intergen import net_diagnostics
 from intergen.router import (
     ConversationRouter,
     _DA_TEACH_GUARD_RE,
@@ -154,12 +156,18 @@ class DirectLocalTests(unittest.TestCase):
 class DirectExternalTests(unittest.TestCase):
     def test_weather_declines_no_location_names_remedy(self):
         # web_search ships but NO location source → honest location-absent answer.
-        for q in ("is it hot outside", "what's the weather", "will it rain tomorrow"):
-            res = _answer(_da_router(), q)
-            self.assertIsNotNone(res, q)
-            self.assertEqual(res.source, "direct_answer_external", q)
-            self.assertIn("location", res.text.lower(), q)
-            self.assertIn("city or place", res.text.lower(), q)  # names the remedy
+        # That answer is the one given when the machine has a default route, so
+        # the test states that reading rather than taking the host's; the answer
+        # with no route is test_web_offers_read_the_network_route's.
+        with mock.patch.object(net_diagnostics, "has_default_route",
+                               return_value=True):
+            for q in ("is it hot outside", "what's the weather",
+                      "will it rain tomorrow"):
+                res = _answer(_da_router(), q)
+                self.assertIsNotNone(res, q)
+                self.assertEqual(res.source, "direct_answer_external", q)
+                self.assertIn("location", res.text.lower(), q)
+                self.assertIn("city or place", res.text.lower(), q)  # names the remedy
 
     def test_daylight_and_store_open_are_external(self):
         for q in ("how much daylight is left", "is the Walmart open"):
