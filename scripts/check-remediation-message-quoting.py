@@ -37,7 +37,7 @@ never a pass.
 EXIT CODES
   0  no finding (or nothing in range)
   1  at least one message names wording the same change removed
-  2  refused: bad range, or the term list could not be read
+  2  refused: the range, a commit input, or the term list could not be read
 """
 from __future__ import annotations
 
@@ -63,17 +63,31 @@ def _language_gate():
     return mod
 
 
-def commits_in_range(rng: str, repo: Path):
-    out = subprocess.run(["git", "-C", str(repo), "rev-list", "--reverse", rng],
-                         capture_output=True, text=True)
+class GitReadError(RuntimeError):
+    """The complete commit input was unavailable."""
+
+
+def _git_text(repo: Path, *args: str) -> str:
+    try:
+        out = subprocess.run(["git", "-C", str(repo), *args],
+                             capture_output=True, text=True)
+    except OSError as error:
+        raise GitReadError(f"git {args[0]} could not run: {error}") from error
     if out.returncode != 0:
-        return None, out.stderr.strip()
-    return [c for c in out.stdout.split() if c], None
+        raise GitReadError(f"git {args[0]} failed with exit {out.returncode}")
+    return out.stdout
+
+
+def commits_in_range(rng: str, repo: Path):
+    try:
+        output = _git_text(repo, "rev-list", "--reverse", rng)
+    except GitReadError as error:
+        return None, str(error)
+    return [c for c in output.split() if c], None
 
 
 def _message(repo: Path, sha: str) -> str:
-    return subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%B", sha],
-                          capture_output=True, text=True).stdout
+    return _git_text(repo, "log", "-1", "--format=%B", sha)
 
 
 def removed_and_added(repo: Path, sha: str, term: str) -> tuple[int, int]:
@@ -83,9 +97,7 @@ def removed_and_added(repo: Path, sha: str, term: str) -> tuple[int, int]:
     now carries it once is still a removal, and a line-level test would call
     that no change at all.
     """
-    diff = subprocess.run(
-        ["git", "-C", str(repo), "show", "--format=", "--unified=0", sha],
-        capture_output=True, text=True).stdout
+    diff = _git_text(repo, "show", "--format=", "--unified=0", sha)
     low = term.lower()
     removed = added = 0
     for line in diff.split("\n"):
@@ -146,13 +158,17 @@ def main() -> int:
             print(f"[remediation-quoting] nothing in range {args.rng}")
             return 0
         for sha in shas:
-            msg = _message(repo, sha).lower()
-            for term in terms:
-                if term.lower() not in msg:
-                    continue
-                removed, added = removed_and_added(repo, sha, term)
-                if removed > added:
-                    findings.append((sha[:12], term))
+            try:
+                msg = _message(repo, sha).lower()
+                for term in terms:
+                    if term.lower() not in msg:
+                        continue
+                    removed, added = removed_and_added(repo, sha, term)
+                    if removed > added:
+                        findings.append((sha[:12], term))
+            except GitReadError as error:
+                print(f"REFUSED: cannot read commit {sha}: {error}", file=sys.stderr)
+                return 2
         print(f"[remediation-quoting] {len(shas)} commit(s) in {args.rng}; "
               f"{len(terms)} term(s) from the private list")
 
