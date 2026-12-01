@@ -556,6 +556,10 @@ def main(argv: list[str] | None = None) -> int:
         [sys.executable, "-P", "-m", "pytest", "--collect-only", "-q",
          "-p", "no:cacheprovider", "--import-mode=importlib", *_tier_targets(tier)],
         capture_output=True, text=True, cwd=str(cwd), env=env, timeout=1800)
+    if collect.returncode != 0:
+        refuse(f"gate collection failed with exit {collect.returncode}; "
+               "the collected set is unverified.\n"
+               f"collect-only said:\n{collect.stdout}\n{collect.stderr}")
     collected = sum(1 for line in collect.stdout.splitlines() if "::" in line)
     if collected == 0:
         refuse("the tier collected no gates. Every later stage would read "
@@ -656,8 +660,14 @@ def main(argv: list[str] | None = None) -> int:
     else:
         out.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(staging), str(out))
-    verdict = "GREEN" if outcome["failed"] == 0 and outcome["errors"] == 0 \
-        else "RED"
+    if outcome["failed"] or outcome["errors"] or outcome["pytest_returncode"]:
+        verdict = "RED"
+    elif not outcome["passed"]:
+        verdict = "NOT RUN"
+    elif outcome["skipped"]:
+        verdict = "PARTIAL"
+    else:
+        verdict = "GREEN"
     print(f"[run-installed-gates] record written: {out}")
     if root_launch:
         print(f"[run-installed-gates] the user tier ran as {account.pw_name} "
@@ -672,6 +682,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[run-installed-gates] {verdict} — {outcome['collected']} gates: "
           f"{outcome['passed']} passed, {outcome['failed']} failed, "
           f"{outcome['errors']} error, {outcome['skipped']} skipped")
+    if outcome["pytest_returncode"]:
+        print(f"[run-installed-gates] pytest exited {outcome['pytest_returncode']}; "
+              "the run did not complete successfully")
     print(f"[run-installed-gates] release {identity['intergen_release']} on "
           f"{socket.gethostname()}; seal {SEAL_NAME} sha256 {seal_digest}")
     print("[run-installed-gates] This is a report, not a verdict on the "
