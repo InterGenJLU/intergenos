@@ -4,7 +4,7 @@
     "invariant": "Every command here is read-only (no state change) and routes through run_command; each requires[] binary is the ground-truth on-PATH filter (same contract as the howto corpus). ships_via names the package that provides it (verified in-tree).",
     "note": "Data only. The M4 gate code (landing with M4) decides auto-approval + wires the direct-execution path; this file is the class->command map it grounds against.",
     "coverage": "13 classes carry a shipped corpus how-to; battery is teach-only (upower ships if a command form is wanted). The gpu-utilization + gpu-memory classes are Tier-3/dGPU self-knowledge — requires[nvidia-smi] gates them OFF non-NVIDIA boxes (same on-PATH ground-truth filter as the howto corpus), so a card teaching nvidia-smi never surfaces where the tool is absent. The six security-posture classes (secure-boot, encrypted-root, firewall, listening-sockets, apparmor, pending-updates) are answered by the router's direct-answer route from unprivileged readings; four read their source in code (their files under reads[], their command empty), and anything that needs root is named in probe as unread, never run.",
-    "subject_reading": "The subject's reading (router.THE_SUBJECTS_READING), the entry immediately above the model's own words, reads this map by the kind of thing a turn's subject names and the person's own word for it (subjects[]: KIND:WORD, or KIND for every word of the kind). A row's reading names one of the walk's own readings (router.SUBJECT_READINGS), run by code as its own stage runs it. unread[] names what no reading here reads and why (session: it lives in the person's desktop session; privilege: it needs administrator rights); its command is shown only where every binary it runs is installed. A subject a row holds and nothing reads is told so plainly by the entry's card, which says no state of the machine; a subject no row holds is left to the model's own words, since the walk may read it elsewhere."
+    "subject_reading": "The subject's reading (router.THE_SUBJECTS_READING), the entry immediately above the model's own words, reads this map by the kind of thing a turn's subject names and the person's own word for it (subjects[]: KIND:WORD, or KIND for every word of the kind). A row's reading names one of the walk's own readings (router.SUBJECT_READINGS), run by code as its own stage runs it. unread[] names what no reading here reads and why (session: it lives in the person's desktop session; privilege: it needs administrator rights); its command is shown only where every binary it runs is installed. readers[] names a reader under intergen/readings (read(root) gives status, readings and errors), each row from its reader's own commit message; its readings are shown as the reader gives them. A subject a row holds and nothing reads is told so plainly by the entry's card, which says no state of the machine; a subject no row holds is left to the model's own words, since the walk may read it elsewhere."
   },
   "classes": [
     {
@@ -460,6 +460,58 @@
         "part:run:window"
       ],
       "why": "session"
+    }
+  ],
+  "readers": [
+    {
+      "reader": "temperature",
+      "what": "the thermal-zone and hardware-monitor temperatures, in Celsius",
+      "subjects": [
+        "part:sensor:temperature",
+        "part:sensor:temp",
+        "part:sensor:thermal",
+        "part:sensor:heat"
+      ]
+    },
+    {
+      "reader": "fans",
+      "what": "the hardware-monitor fan inputs, in RPM",
+      "subjects": [
+        "part:sensor:fan"
+      ]
+    },
+    {
+      "reader": "battery",
+      "what": "each battery's capacity, charge status and kernel scope",
+      "subjects": [
+        "part:sensor:battery",
+        "part:sensor:charge",
+        "part:sensor:charging"
+      ]
+    },
+    {
+      "reader": "brightness",
+      "what": "the backlight's requested, maximum and actual counters and its percentage",
+      "subjects": [
+        "part:sensor:brightness",
+        "part:sensor:backlight"
+      ]
+    },
+    {
+      "reader": "bluetooth",
+      "what": "the Bluetooth controllers and their radios' software and hardware blocks",
+      "subjects": [
+        "part:device:bluetooth"
+      ]
+    },
+    {
+      "reader": "wifi",
+      "what": "the wireless interfaces' operating state and their radios' software and hardware blocks",
+      "subjects": [
+        "part:device:wifi",
+        "part:device:wi-fi",
+        "part:device:wireless"
+      ]
     }
   ]
 }

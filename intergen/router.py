@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import functools
+import importlib
 import ipaddress
 import json
 import logging
@@ -4169,48 +4170,110 @@ def _readonly_state_map() -> "dict | None":
     try:
         data = json.loads(_READONLY_STATE_MAP_PATH.read_text(encoding="utf-8"))
         rows, unread = data["classes"], data.get("unread", [])
-        if not all(isinstance(row, dict) for row in list(rows) + list(unread)):
+        readers = data.get("readers", [])
+        if not all(isinstance(row, dict)
+                   for row in list(rows) + list(unread) + list(readers)):
             raise ValueError("a row of the map is no mapping")
+        if not all(isinstance(row.get("reader"), str)
+                   and _READER_NAME_RE.fullmatch(row["reader"])
+                   for row in readers):
+            raise ValueError("a reader of the map is named by no module name")
     except (OSError, ValueError, KeyError, TypeError) as error:
         logger.error("readonly-state-map.json cannot be read for the subject's "
                      "reading, and the entry claims no turn: %s", error)
         return None
-    return {"rows": tuple(rows), "unread": tuple(unread)}
+    return {"rows": tuple(rows), "unread": tuple(unread),
+            "readers": tuple(readers)}
 
 
-def _subject_plan(found: "_TurnSubject",
-                  said: "route_classifier.Classification", mapped: dict
+def _subject_plan(found: "_TurnSubject", mapped: dict
                   ) -> "tuple[tuple[str, ...], str, str | None, str | None, bool]":
-    """What the subject's entry answers with, read from the map: the readings
-    (SUBJECT_READINGS) its rows name for the kinds that fired in the
-    classification, each with the person's words for it, in the map's order;
-    for the card, the person's word for the subject (the word a row of the map
-    was matched by, else the subject's own, else "that"), why it is not read
-    where the map says (session or privilege) and the command that shows it
-    where the map names one; and whether the map holds a row for the subject
-    at all. A row's subjects are KIND:WORD, or KIND for every word of the
-    kind."""
-    fired = sorted({feature.kind for feature in said.fired
-                    if isinstance(feature, route_classifier.SubjectFeature)}
-                   | {gate.kind for gate in said.gates})
-    keys = set(fired)
+    """What the subject's entry answers with, read from the map by the
+    subject's kinds and the person's words for each: the readings its rows
+    name, in the map's order, the walk's own (SUBJECT_READINGS) and then the
+    readers under intergen/readings (reader:NAME); for the card, the person's
+    word for the subject (the word a row of the map was matched by, else the
+    subject's own, else "that"), why it is not read where the map says
+    (session or privilege) and the command that shows it where the map names
+    one; and whether the map holds a row for the subject at all. A row's
+    subjects are KIND:WORD, or KIND for every word of the kind."""
+    kinds = sorted(found.subject.kinds)
+    keys = set(kinds)
     card_words = {}
-    for kind in fired:
+    for kind in kinds:
         for word in sorted(found.words.get(kind, ())):
             keys.add(f"{kind}:{word}")
             if kind.startswith("part:") or kind in _CARD_WORD_KINDS:
                 card_words[f"{kind}:{word}"] = word
-    rows = [row for row in mapped["rows"] if keys & set(row.get("subjects", ()))]
-    readings = tuple(dict.fromkeys(row["reading"] for row in rows
-                                   if row.get("reading") in SUBJECT_READINGS))
-    unread = [row for row in mapped["unread"]
-              if keys & set(row.get("subjects", ()))]
+
+    def holding(rows):  # noqa: ANN001, ANN202
+        return [row for row in rows if keys & set(row.get("subjects", ()))]
+    rows, readers, unread = (holding(mapped["rows"]), holding(mapped["readers"]),
+                             holding(mapped["unread"]))
+    readings = tuple(dict.fromkeys(
+        [row["reading"] for row in rows if row.get("reading") in SUBJECT_READINGS]
+        + [f"reader:{row['reader']}" for row in readers]))
     why = next((row["why"] for row in unread if row.get("why") in _CARD_WHY), None)
     command = next((row["command"] for row in unread if row.get("command")), None)
-    matched = [card_words[key] for row in rows + unread
+    matched = [card_words[key] for row in rows + readers + unread
                for key in row.get("subjects", ()) if key in card_words]
     word = next(iter(matched + list(card_words.values())), "that")
-    return readings, word, why, command, bool(rows or unread)
+    return readings, word, why, command, bool(rows or readers or unread)
+
+
+def _reader_reading(name: str) -> "str | None":
+    """A reader under intergen/readings, read under / as its interface states
+    (_READER_STATUSES): each reading a line (_reader_line), and a line more
+    where some of its sources could not be read. None where the reader is
+    named by no module name, is not in this tree, gives no reading, or gives
+    what its interface does not, with the reason in the log; what it raises
+    is its caller's to hold."""
+    if not _READER_NAME_RE.fullmatch(name):
+        logger.error("the reader %r is named by no module name and reads "
+                     "nothing", name)
+        return None
+    try:
+        module = importlib.import_module(f"intergen.readings.{name}")
+    except ImportError as error:
+        logger.warning("the reader %s is not in this tree and reads nothing: "
+                       "%s", name, error)
+        return None
+    result = module.read("/")
+    if (not isinstance(result, dict)
+            or result.get("status") not in _READER_STATUSES
+            or not isinstance(result.get("readings"), list)
+            or not all(isinstance(reading, dict)
+                       for reading in result["readings"])):
+        logger.error("the reader %s gave what its interface does not, and "
+                     "reads nothing: %r", name, result)
+        return None
+    errors = result.get("errors") or []
+    if errors:
+        logger.warning("the reader %s could not read %d of its sources: %s",
+                       name, len(errors), errors)
+    lines = [line for line in map(_reader_line, result["readings"]) if line]
+    if not lines:
+        return None
+    return "\n".join(lines + ([_READER_SOME_UNREAD] if errors else []))
+
+
+def _reader_line(reading: dict) -> str:
+    """One reading as its reader gives it: its name (the label, else the
+    name, else the path) and its fields by their own names, yes or no for a
+    flag and "not reported" for a field the reader gives no value."""
+    title = str(reading.get("label") or reading.get("name")
+                or reading.get("path") or "")
+
+    def shown(value):  # noqa: ANN001, ANN202
+        if value is None:
+            return "not reported"
+        if isinstance(value, bool):
+            return "yes" if value else "no"
+        return str(value)
+    fields = ", ".join(f"{key.replace('_', ' ')} {shown(value)}"
+                       for key, value in reading.items()
+                       if key not in ("label", "name", "path"))
+    return f"{title}: {fields}" if title and fields else title or fields
 
 
 def _product_subject_kinds(text: str, unit_names) -> "frozenset[str]":  # noqa: ANN001
@@ -6248,6 +6311,18 @@ _CARD_WHY = {
                   "to answer a question."),
 }
 _CARD_COMMAND = "You can see it yourself with: {command}"
+# THE READERS under intergen/readings: each a module of one function,
+# read(root="/") -> {"status": "ok", "not present" or "unavailable",
+# "readings": [...], "errors": [...]}, named by a row of the map's readers
+# list (reader:NAME among a claim's readings). A reading is shown as its
+# reader gives it, its name and its fields by their own names, so the answer
+# says only what the reader read: a radio that is not blocked is not said to
+# be on, an interface that is down is not said to be off, and a fan whose
+# speed is not reported is not said to be absent. A reader that is not in
+# the tree, raises, or gives no reading reads nothing.
+_READER_NAME_RE = re.compile(r"[a-z][a-z0-9_]*")
+_READER_STATUSES = frozenset({"ok", "not present", "unavailable"})
+_READER_SOME_UNREAD = "Some of it could not be read."
 # The assistant's own words: a kind of the subject as the fourth family of
 # the classifier is measured on it.
 _SUBJECT_ASSISTANT_WORDS = frozenset("you your yours yourself".split())
@@ -10680,8 +10755,7 @@ class ConversationRouter(RouterInterface):
         if mapped is None:
             return Claim(THE_SUBJECTS_READING, why=("declined", _s, (
                 ("reason", "the read-only map cannot be read"),)))
-        readings, word, unread, command, held = _subject_plan(
-            found, said, mapped)
+        readings, word, unread, command, held = _subject_plan(found, mapped)
         rows, _fault = _dispatch_loaded()
         row = (None if rows is None or said.names is route_classifier.ABSTAIN
                else rows.get(said.names))
@@ -10748,8 +10822,16 @@ class ConversationRouter(RouterInterface):
     def _subject_reading(self, name: str) -> "str | None":
         """One of SUBJECT_READINGS, run as its own stage runs it: a posture
         reading by its own reader, a local probe by its fixed command and its
-        renderer. None where it reads nothing or its reader raises, with the
-        failure in the log."""
+        renderer; or a reader under intergen/readings (reader:NAME,
+        _reader_reading). None where it reads nothing or its reader raises,
+        with the failure in the log."""
+        if name.startswith("reader:"):
+            try:
+                return _reader_reading(name.removeprefix("reader:"))
+            except Exception as error:  # noqa: BLE001 - a reader that raises reads nothing
+                logger.error("the reader %s raised and reads nothing: %s: %s",
+                             name, type(error).__name__, error)
+                return None
         posture = {"secure_boot": _posture_secure_boot,
                    "encrypted_root": self._posture_encrypted_root,
                    "firewall": self._posture_firewall,

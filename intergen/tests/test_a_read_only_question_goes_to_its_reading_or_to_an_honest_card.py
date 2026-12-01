@@ -10,8 +10,10 @@ group holds it, is answered in code, with no model:
 
   * by the class's own route, where its row of the dispatch names one (the
     disk-space class: the bounded disk-usage probe);
-  * else by the readings the read-only map names for the subject's kind and
-    the person's own word for it, a line each;
+  * else by the readings the read-only map names for every kind of the
+    subject and the person's own word for it, a line each: the walk's own,
+    and the readers under intergen/readings, each reading shown as its
+    reader gives it, so that the answer says only what a reader read;
   * else, where a row of the map holds the subject and nothing reads it, by
     the card: that there is no reading of it here, why where the map says,
     and the command that shows it where every binary it runs is installed.
@@ -65,12 +67,22 @@ ANSWERED_BY_THE_ROUTE = [
      ("cache:disk_usage", "disk", "part:storage"), "S", "is", {"part:storage": ("disk",)}, 3),
 ]
 # Rows whose subject a row of the map holds unread, with the card they are given.
+WINDOWS_CARD = ("I have no reading of window on this machine, so I won't guess at it. "
+                "It lives in your desktop session, which I don't read.")
 GIVEN_THE_CARD = [
     ("Hey, is any window running in the background?", ("part:run",), "S", "",
-     {"part:run": ("background", "window")}, 2,
-     "I have no reading of window on this machine, so I won't guess at it. "
-     "It lives in your desktop session, which I don't read."),
+     {"part:run": ("background", "window")}, 2, WINDOWS_CARD),
+    # Named class 8 by the assistant's own words alone: the map is read by every kind of the subject.
+    ("can you check is any window open in the background", ("assistant", "part:run"), "S", "",
+     {"assistant": ("you",), "part:run": ("background", "window")}, 8, WINDOWS_CARD),
 ]
+# A turn named class 2 by another kind of its subject, whose subject a reader under intergen/readings reads
+# (the fourth family names no class by a sensor's kind). A question with the word temperature is taken
+# above the entry by the external-data answer, which reads it as the weather.
+FAN = ("Hey, is the fan running in the background?", ("part:run", "part:sensor"), "S", "",
+       {"part:run": ("background",), "part:sensor": ("fan",)}, 2)
+FAN_INPUT = {"path": "sys/class/hwmon/hwmon4/fan1_input", "label": "fan1", "rpm": 2400}
+ACPI_ZONE = {"path": "sys/class/thermal/thermal_zone0/temp", "label": "acpitz", "celsius": 27.8}
 # READ rows the map holds no row for, each named a read-only class or gated:
 # three of the rows the classifier's own test names by the subject alone
 # (test_the_classifier_reads_the_subjects_kind.py); the row a gate holds; the
@@ -172,6 +184,15 @@ def test_each_row_of_the_map_names_a_reading_of_the_walk_or_why_it_is_unread():
     for row in data["unread"]:
         assert row["why"] in router_module._CARD_WHY and "reading" not in row, row
         assert row["subjects"] and all(MAP_KEY.fullmatch(key) for key in row["subjects"]), row
+    # The readers under intergen/readings, each row from its reader's commit message.
+    assert sorted(row["reader"] for row in data["readers"]) == [
+        "battery", "bluetooth", "brightness", "fans", "temperature", "wifi"]
+    for row in data["readers"]:
+        assert router_module._READER_NAME_RE.fullmatch(row["reader"]) and row["what"], row
+        assert row["subjects"] and all(MAP_KEY.fullmatch(key) for key in row["subjects"]), row
+    keys = [key for part in ("classes", "unread", "readers") for row in data[part]
+            for key in row.get("subjects", ())]
+    assert len(keys) == len(set(keys))   # a key is held by one row
 
 
 # -- the walk
@@ -387,6 +408,95 @@ def test_the_machines_names_are_read_once_and_kept_once_good(walked, monkeypatch
     # A good read is kept: the machine is not read again.
     assert made.router._subject_names() == good
     assert reads == ["/", "/"]
+
+
+# -- the readers under intergen/readings
+
+
+def _stand_in_reader(monkeypatch, name, read):
+    """A reader of the interface the readers state: read(root="/") gives status, readings and errors."""
+    monkeypatch.setitem(sys.modules, "intergen.readings", types.ModuleType("intergen.readings"))
+    module = types.ModuleType(f"intergen.readings.{name}")
+    module.read = read
+    monkeypatch.setitem(sys.modules, f"intergen.readings.{name}", module)
+
+
+def test_a_question_a_reader_reads_is_answered_by_it_and_without_it_by_the_card(walked, monkeypatch):
+    made, floor = walked
+    text, kinds, asked, what, words, names = FAN
+    _named(text, kinds, asked, what, names)
+    _hand_in(monkeypatch, made, kinds, asked, what, words)
+    roots = []
+
+    def read(root="/"):  # noqa: ANN001, ANN202
+        roots.append(root)
+        return {"status": "ok", "readings": [FAN_INPUT], "errors": []}
+    with monkeypatch.context() as patched:
+        _stand_in_reader(patched, "fans", read)
+        result = _routed(made, text)
+    if floor == "native":
+        assert result.source == TOOL_STAGE, result.source
+        return
+    assert (result.source, result.text) == (SUBJECT_READING, "fan1: rpm 2400")
+    assert roots == ["/"] and made.model_calls["n"] == 0
+    assert _record_of(SUBJECT_READING)["readings"] == ["reader:fans"]
+    # No fan speed reported is not a machine without fans, and a tree without the reader reads nothing:
+    # each is the card, which says no state of the machine.
+    card = (SUBJECT_READING, "I have no reading of fan on this machine, so I won't guess at it.")
+    with monkeypatch.context() as patched:
+        _stand_in_reader(patched, "fans", lambda root="/": {"status": "not present", "readings": [],
+                                                            "errors": []})
+        assert (lambda r: (r.source, r.text))(_routed(made, text)) == card
+    monkeypatch.setitem(sys.modules, "intergen.readings.fans", None)
+    assert (lambda r: (r.source, r.text))(_routed(made, text)) == card
+
+
+@pytest.mark.parametrize("given, shown", [
+    ({"status": "ok", "readings": [ACPI_ZONE], "errors": []}, "acpitz: celsius 27.8"),
+    ({"status": "unavailable", "readings": [ACPI_ZONE],
+      "errors": [{"path": "sys/class/hwmon/hwmon1/temp1_input", "error": "denied"}]},
+     "acpitz: celsius 27.8\nSome of it could not be read."),
+    # No fan speed reported is not a machine without fans: nothing is read.
+    ({"status": "not present", "readings": [], "errors": []}, None),
+    ({"status": "unavailable", "readings": [], "errors": [{"path": "sys/class/hwmon", "error": "denied"}]}, None),
+    ({"status": "on", "readings": [ACPI_ZONE], "errors": []}, None),
+    ({"status": "ok", "readings": ["acpitz 27.8"], "errors": []}, None),
+    (["acpitz"], None),
+])
+def test_a_reader_is_shown_as_it_reads_and_reads_nothing_outside_its_interface(monkeypatch, given, shown):
+    _stand_in_reader(monkeypatch, "temperature", lambda root="/": given)
+    assert router_module._reader_reading("temperature") == shown
+
+
+def test_a_reader_says_only_what_it_read(monkeypatch):
+    # A radio that is not blocked is not said to be on; an interface that is down is not said to be off.
+    radios = {"status": "ok", "errors": [], "readings": [
+        {"kind": "controller", "name": "hci0", "path": "sys/class/bluetooth/hci0"},
+        {"blocked": False, "hard_blocked": False, "kind": "radio", "name": "hci0",
+         "path": "sys/class/rfkill/rfkill1", "soft_blocked": False},
+        {"kind": "interface", "name": "wlp0s20f3", "operstate": "down", "path": "sys/class/net/wlp0s20f3"},
+        {"capacity_percent": None, "name": "hidpp_battery_0", "path": "sys/class/power_supply/hidpp_battery_0"}]}
+    _stand_in_reader(monkeypatch, "bluetooth", lambda root="/": radios)
+    shown = router_module._reader_reading("bluetooth")
+    assert shown.splitlines() == [
+        "hci0: kind controller",
+        "hci0: blocked no, hard blocked no, kind radio, soft blocked no",
+        "wlp0s20f3: kind interface, operstate down",
+        "hidpp_battery_0: capacity percent not reported"]
+    assert not {"on", "off", "enabled", "disabled", "absent"} & set(rc.tokens(shown.lower()))
+
+
+def test_a_reader_named_by_no_module_name_absent_or_raising_reads_nothing(walked, monkeypatch):
+    made, _floor = walked
+    assert router_module._reader_reading("os.path") is None
+    assert router_module._reader_reading("../temperature") is None
+    monkeypatch.setitem(sys.modules, "intergen.readings.fans", None)
+    assert router_module._reader_reading("fans") is None
+
+    def raises(root="/"):  # noqa: ANN001, ANN202
+        raise PermissionError("a stand-in reader that raises")
+    _stand_in_reader(monkeypatch, "battery", raises)
+    assert made.router._subject_reading("reader:battery") is None
 
 
 # -- the claim and the card
