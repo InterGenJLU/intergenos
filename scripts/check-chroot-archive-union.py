@@ -142,8 +142,14 @@ def main() -> int:
         return 2
     archives_dir = args.archives or (args.chroot / "var/lib/igos/archives")
 
-    archives = sorted(str(p) for p in archives_dir.glob("*.igos.tar.gz")) \
-        if archives_dir.is_dir() else []
+    try:
+        archives = sorted(str(p) for p in archives_dir.iterdir()
+                          if p.match("*.igos.tar.gz"))
+    except FileNotFoundError:
+        archives = []
+    except OSError as error:
+        print(f"FATAL: cannot enumerate sealed archives: {error}", file=sys.stderr)
+        return 2
     if not archives:
         # Pre-toolchain / from-scratch: nothing to compare against. Loud,
         # never silent — a populated-substrate caller must treat this line
@@ -198,7 +204,8 @@ def main() -> int:
         violations["unreadable sealed archive"].append(entry)
 
     scanned = 0
-    for root, dirs, files in os.walk(args.chroot):
+    scan_errors = []
+    for root, dirs, files in os.walk(args.chroot, onerror=scan_errors.append):
         rel_root = os.path.relpath(root, args.chroot)
         if rel_root == ".":
             dirs[:] = [d for d in dirs if d not in SKIP_TOP]
@@ -210,6 +217,12 @@ def main() -> int:
                     or rel_root_posix in SKIP_DIRS):
                 dirs[:] = []
                 continue
+        # Prune excluded children before scandir can try to open them.
+        for dirname in dirs[:]:
+            child = f"{rel_root_posix}/{dirname}" if rel_root_posix else dirname
+            if (child in SKIP_DIRS or any((child + "/").startswith(prefix)
+                                         for prefix in SKIP_PREFIX)):
+                dirs.remove(dirname)
         for f in files:
             rel = f"{rel_root_posix}/{f}" if rel_root_posix else f
             if rel in SKIP_EXACT:
@@ -227,6 +240,11 @@ def main() -> int:
                 violations["unowned symlink (no archive, no DB row)"].append(rel)
             else:
                 violations["unowned file (no archive, no DB row)"].append(rel)
+
+    if scan_errors:
+        for error in scan_errors:
+            print(f"FATAL: cannot enumerate chroot files: {error}", file=sys.stderr)
+        return 2
 
     total = sum(len(v) for v in violations.values())
     print(f"[chroot-archive-union] {len(archives)} archives listed in "
