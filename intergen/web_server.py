@@ -3986,13 +3986,16 @@ class WebServer:
                     "dispatched": _dispatched, "source": route_result.source})
             else:
                 _state_ctx = glass.bind_context()
+                # The regeneration it does not accept is the turn's last draft,
+                # which a request to make something is answered from.
+                _st_stopped: "list[str]" = []
                 _st_corrected = await loop.run_in_executor(
                     None,
                     lambda: _state_ctx.run(
                         self._bound, ctx,
                         self._router._regenerate_without_state_claim,
                         messages, _st_marker, fallbacks=_code_owned,
-                        dispatched=_dispatched))
+                        dispatched=_dispatched, stopped=_st_stopped))
                 if _st_corrected is not None:
                     full_response = _st_corrected
                     _st_outcome = "violation_regenerated"
@@ -4002,7 +4005,8 @@ class WebServer:
                 else:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "state_claim_screen",
-                        messages, _st_marker)
+                        messages, _st_marker,
+                        draft=_st_stopped[-1] if _st_stopped else _before)
                     _code_owned.append("state_claim_screen")
                     _st_outcome = "violation_regen_failed_fallback"
                     kept_answer_reasons.append(

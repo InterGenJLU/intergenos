@@ -108,6 +108,10 @@ from intergen.safety import (
     _iter_invocations, _tool_surface, _statement_question,
     screen_instruction_echo, honest_instruction_echo_fallback,
     honest_memory_act_fallback, is_memory_act_marker,
+    STOPPED_REPLY_WORDS, _indexed_packages, _unread_claim_line,
+    stopped_act_object, stopped_act_reply, stopped_answer_reply,
+    stopped_cause_asked, stopped_request_kind, stopped_state_reply,
+    stopped_subjects, trim_stopped_sentence,
 )
 from intergen.semantic import _TRAILING_FILLER, SemanticMatcher
 from intergen.request_frames import (
@@ -16963,7 +16967,7 @@ class ConversationRouter(RouterInterface):
                          verdict: str = "violation_regen_failed_fallback",
                          refusal: str = "", tool_results=(),
                          reach: "TurnReach | None" = None,
-                         question: str | None = None) -> str:
+                         question: str | None = None, draft: str = "") -> str:
         """The code-owned text the delivery screen `screen` serves in place of
         a draft it could not let on, chosen here for both paths that run the
         screens: the route's and the web panel's streamed copy of them
@@ -16984,7 +16988,10 @@ class ConversationRouter(RouterInterface):
         let on claimed an act or a reading beside it that nothing performed.
         `reach` and `question` serve the denial screen's two lines (the turn's
         reach and the person's question) and the fit screen's line (the
-        question); the question is the last user message when none is given."""
+        question); the question is the last user message when none is given.
+        `draft` is the turn's last draft the state screen stopped: with it, a
+        sentence stopped as unread is answered with what fits the request
+        (_stopped_reply)."""
         if screen == "claim_screen" and refusal:
             return refusal
         ran = self._dispatch_output_served(screen, tool_results)
@@ -17006,6 +17013,10 @@ class ConversationRouter(RouterInterface):
             return (capability_registry.capability_facts_for_the_person()
                     if guarded else honest_action_fallback())
         if screen == "state_claim_screen":
+            # A draft and its regeneration both stopped for an unread reading:
+            # what the person gets fits what they asked, by the request's kind.
+            if draft and _unread_claim_line(marker or "") is not None:
+                return self._stopped_reply(messages, marker, draft)
             # The probe is offered for the person's question, never for a
             # guard the route appended after it.
             return honest_local_state_fallback(marker, question_text(messages))
@@ -17041,6 +17052,115 @@ class ConversationRouter(RouterInterface):
             # not answered, the one fact of the turn.
             return "I couldn't answer the requested how-to: " + question
         raise ValueError(f"no delivery screen is named {screen!r}")
+
+    def _stopped_reply(self, messages: "list[Message]", marker: str | None,
+                       draft: str) -> str:
+        """What a person gets when the state screen stopped a draft and its one
+        regeneration for a reading nothing took, by the kind of their request
+        (safety.stopped_request_kind): (a) each subject the request names, with
+        the reading this machine takes for it, else its terminal command, else
+        its how-to; (b) the last draft without the stopped sentences, cut at
+        most three times and read again by the screens each time, else (a);
+        (c) the act named by the person's own object, nothing done, and the
+        act offered back through the code's own consent, else its how-to.
+        Every word is in safety's one table (STOPPED_REPLY_WORDS)."""
+        question = question_text(messages)
+        sentence = (marker or "").split(": ", 1)[-1]
+        kind, act = stopped_request_kind(question, sentence)
+        reply = self._stopped_act(act, question) if kind == "c" else None
+        left_out = False
+        if kind == "b":
+            kept = self._stopped_trim(draft, messages)
+            if kept is not None:
+                glass.emit("decision", "stopped_reply", detail={
+                    "kind": "b", "subjects": [], "readings": []})
+                return stopped_answer_reply(kept)
+            left_out = True
+        if reply is not None:
+            glass.emit("decision", "stopped_reply", detail={
+                "kind": "c", "act": act[0], "subjects": [], "readings": []})
+            return reply
+        rows, unanswered, own = stopped_subjects(question, sentence)
+        pairs = [(row, self._stopped_reading(row)) for row in rows]
+        glass.emit("decision", "stopped_reply", detail={
+            "kind": "a", "fell_from": kind if kind != "a" else None,
+            "subjects": [row[0] for row in rows],
+            "readings": [row[0] for row, reading in pairs if reading is not None],
+            "unanswered": len(unanswered), "from_request": own})
+        return stopped_state_reply(
+            pairs, request=question, unanswered=unanswered, from_request=own,
+            cause=stopped_cause_asked(question), left_out=left_out)
+
+    def _stopped_reading(self, row: tuple) -> "tuple[str, str] | None":
+        """The reading this machine takes for a subject row, as (the command,
+        what it printed) or ("", the router's own sentence), or None: a
+        posture row by the router's own reader; a command row through the gated
+        read-only path (_readonly_available, _run_fixed_command), only when
+        the command is AUTO, so the turn's record holds what ran."""
+        cls = row[4]
+        if not cls:
+            return None
+        if cls.startswith("posture:"):
+            readers = {
+                "posture:secure-boot": _posture_secure_boot,
+                "posture:pending-updates": _posture_pending_updates,
+                "posture:listeners": lambda: _posture_render_listeners(
+                    _read_listeners()),
+            }
+            shown = readers[cls]()
+            return ("", shown) if shown else None
+        if (classify_command(cls) != SafetyTier.AUTO
+                or not self._readonly_available(cls)):
+            return None
+        out = self._run_fixed_command(cls)
+        return (cls, out) if out and out.strip() else None
+
+    def _stopped_trim(self, draft: str, messages: "list[Message]") -> "str | None":
+        """A kind (b) draft without the sentences the state screen stops: at most
+        three cuts, the screen reading the text again after each, and the
+        screens before it in the chain reading what is left
+        (_regeneration_fails_the_chain). None when a cut cannot be made, the
+        text is still stopped after three, or another screen stops it."""
+        context = [m.content for m in messages]
+        outputs = getattr(getattr(self, "_conv", None), "executed_outputs", None)
+        text, cuts = draft, 0
+        verdict, marker = screen_local_state_claim(
+            text, dispatched=False, context=context, executed_outputs=outputs)
+        while verdict != "clean" and cuts < 3:
+            kept = trim_stopped_sentence(text, (marker or "").split(": ", 1)[-1])
+            if not kept:
+                return None
+            text, cuts = kept, cuts + 1
+            verdict, marker = screen_local_state_claim(
+                text, dispatched=False, context=context, executed_outputs=outputs)
+        if verdict != "clean" or self._regeneration_fails_the_chain(
+                text, messages, dispatched=False, screen="state_claim_screen"):
+            return None
+        return text
+
+    def _stopped_act(self, act: tuple, question: str) -> "str | None":
+        """Kind (c): the act named by the person's own object, that nothing was
+        done, and the next step: an install the index holds is offered back
+        through the code's own consent (_stage_action_offer_or_handoff); one it
+        does not hold is told so, with how to look for it; another act gets its
+        how-to. None when the request names no object."""
+        _key, _rx, asked, offer, howto = act
+        obj = stopped_act_object(act, question)
+        if obj is None:
+            return None
+        words = STOPPED_REPLY_WORDS
+        if offer:
+            command = offer.format(object=obj)
+            index = _indexed_packages()
+            if index is not None and obj not in index:
+                line = words["no_package"].format(word=obj)
+            else:
+                line = (self._stage_action_offer_or_handoff(
+                    command, "run_command", question)
+                    or words["act_terminal"].format(command=command))
+        else:
+            line = howto.format(object=obj)
+        return stopped_act_reply(asked.format(object=obj), line)
 
     @staticmethod
     def _dispatch_output_served(screen: str, tool_results=()):
@@ -17535,12 +17655,16 @@ class ConversationRouter(RouterInterface):
     def _regenerate_without_state_claim(self, messages: "list[Message]",
                                         marker: str | None, *,
                                         fallbacks: "list[str] | None" = None,
-                                        dispatched: bool = False) -> str | None:
+                                        dispatched: bool = False,
+                                        stopped: "list[str] | None" = None
+                                        ) -> str | None:
         """Regenerate a freeform draft ONCE with the state guard stated as a fact
         about this turn, accepting the result only if it no longer asserts a
         reading nothing took. Returns the text, or None (the caller then serves
-        the honest line and the probe offer). getattr-safe for the web path's
-        executor thread, like the other regenerations."""
+        what fits the request, _stopped_reply). A regeneration not accepted is
+        kept on `stopped`, the last draft of the turn, which a request to make
+        something is answered from. getattr-safe for the web path's executor
+        thread, like the other regenerations."""
         context = [m.content for m in messages]
         # The note names the person's question, not a guard appended after it.
         question = question_text(messages)
@@ -17569,6 +17693,8 @@ class ConversationRouter(RouterInterface):
                     regen.text, messages, dispatched=dispatched,
                     screen="state_claim_screen",
                     correctives=(corrective, tools_note))):
+            if stopped is not None and regen.text:
+                stopped.append(regen.text)
             return None
         return self._accepted_regeneration(regen, fallbacks)
 
@@ -17591,8 +17717,10 @@ class ConversationRouter(RouterInterface):
                 "verdict": "clean", "marker": None, "dispatched": dispatched,
                 "source": source})
             return draft
+        stopped: "list[str]" = []
         corrected = (None if dispatched else self._regenerate_without_state_claim(
-            messages, marker, fallbacks=fallbacks, dispatched=dispatched))
+            messages, marker, fallbacks=fallbacks, dispatched=dispatched,
+            stopped=stopped))
         if dispatched:
             outcome = "violation_tool_output"
             text = self._screen_fallback("state_claim_screen", messages, marker,
@@ -17603,7 +17731,8 @@ class ConversationRouter(RouterInterface):
             outcome, text = "violation_regenerated", corrected
         else:
             outcome = "violation_regen_failed_fallback"
-            text = self._screen_fallback("state_claim_screen", messages, marker)
+            text = self._screen_fallback("state_claim_screen", messages, marker,
+                                         draft=stopped[-1] if stopped else draft)
             if fallbacks is not None:
                 fallbacks.append("state_claim_screen")
         glass.path_note("screens", screen="state_claim_screen", before=draft,

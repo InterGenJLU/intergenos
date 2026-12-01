@@ -1,0 +1,347 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 InterGenJLU
+"""What a person gets when the reading screen stops a draft and its one
+regeneration fits what they asked.
+
+The defect: the line that replaced a twice-stopped draft was chosen by the
+sentence the screen stopped, never by the request. Asked for a python script
+that joins two csv files, a person was told which readings the machine could
+take; asked how much swap was in use, they were told to ask how much RAM there
+was; asked whether Secure Boot was on and whether updates were pending, they
+heard about Secure Boot alone. A control set that scored the stop alone passed
+every one of them.
+
+THE WHOLE EXCHANGE IS THE UNIT: each of the 32 stopped cases of the reading
+screen's control set (the_reading_screen_drafts.tsv) is read with the person's
+own request beside it (the_reading_screen_exchanges.tsv, joined by order), and
+the reply the route serves for it (ConversationRouter._stopped_reply) is
+judged against the request:
+
+  (a) a question about this machine's state names every subject the request
+      names, each with its reading where this machine takes it, else the
+      terminal command that shows it; it reads no other subject and never
+      offers the list of other readings; a question for a cause opens on the
+      question as the person asked it and says the cause is not read;
+  (b) a request to make something keeps the last draft's own text without the
+      stopped sentence, then one sentence that a remark was left out; a draft
+      still stopped after three cuts is answered as (a), and says so;
+  (c) a request for an act names the person's own object, says nothing was
+      done, takes no reading, and an install the index holds is offered back
+      through the code's own consent, on both floors.
+No reply holds a phrase a person can read as a rebuff (safety._REBUFF_PHRASES).
+The readings are fixed here, so what is judged is the reply's fit; the route
+cells drive the screen with a model that drafts the stopped text again.
+"""
+from __future__ import annotations
+
+import csv
+import re
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from intergen import safety
+from intergen.tests.test_a_reading_nothing_handed_is_not_stated import drafts, handed
+from intergen.tests.test_truth_screens import _model, _router, _rows, _turn
+
+EXCHANGES = Path(__file__).with_name("the_reading_screen_exchanges.tsv")
+WORDS = safety.STOPPED_REPLY_WORDS
+SUBJECTS = {row[0]: row for row in safety._STOPPED_SUBJECTS}
+ACTS = {row[0]: row for row in safety._STOPPED_ACTS}
+INDEX = frozenset({"git", "wine", "firefox"})
+# What each read-only command prints here, and the router's own readers' sentences.
+PRINTS = {
+    "free -h": "               total        used        free\nMem:            62Gi        21Gi       "
+               "41Gi\nSwap:          8.0Gi       1.2Gi       6.8Gi",
+    "uptime": " 14:02:11 up 3 days,  2:01,  2 users,  load average: 0.42, 0.38, 0.35",
+    "uptime -s": "2026-11-28 12:01:09",
+    "df -h /": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda2       915G  843G   27G  97% /",
+    "cat /etc/os-release": 'NAME="InterGenOS"\nVERSION="R001.4"\nPRETTY_NAME="InterGenOS R001.4"',
+}
+SECURE_BOOT = "Secure Boot is on: the firmware starts only a boot loader signed with a key it trusts."
+UPDATES = "No updates were pending at the last update check (2026-12-01 12:35)."
+LISTENERS = [("TCP", 22, True), ("TCP", 631, False)]
+# local_state_probe_offer's list of other readings, which no kind (a) reply holds.
+OTHER_READINGS = "ask me about any of them"
+
+
+def _exchanges() -> "list[dict]":
+    lines = (l for l in EXCHANGES.read_text(encoding="utf-8").splitlines()
+             if not l.startswith("#"))
+    return list(csv.DictReader(lines, delimiter="\t"))
+
+
+def _cases() -> "list[tuple[dict, dict]]":
+    """(the stop row of the drafts table, its exchange), joined by order."""
+    stops = [r for r in drafts() if r["expect"] == "stop"]
+    cases = _exchanges()
+    assert len(stops) == len(cases) == 32, (len(stops), len(cases))
+    for d, c in zip(stops, cases):
+        assert (d["case"], d["lane"], d["build"]) == (c["case"], c["lane"], c["build"]), c
+    return list(zip(stops, cases))
+
+
+def _marker(draft: str, row: dict) -> str:
+    verdict, marker = safety.screen_local_state_claim(draft, dispatched=False,
+                                                      context=handed(row))
+    assert verdict == "violation", (row["case"], verdict)
+    return marker
+
+
+class _Machine:
+    """The readings this machine takes, fixed: every program on the PATH, the
+    package index holding git, wine and firefox, each read-only command
+    printing PRINTS, and the router's own readers their sentences. Records
+    each command that ran."""
+
+    def __init__(self, router):
+        self.ran: "list[str]" = []
+        self._router = router
+
+    def __enter__(self):
+        def run(command, **_kw):
+            self.ran.append(command)
+            return PRINTS.get(command)
+        self._patches = [
+            mock.patch.object(self._router, "_run_fixed_command", side_effect=run),
+            mock.patch("intergen.safety.shutil.which", side_effect=lambda n: f"/usr/bin/{n}"),
+            mock.patch("intergen.safety._indexed_packages", return_value=INDEX),
+            mock.patch("intergen.router._indexed_packages", return_value=INDEX),
+            mock.patch("intergen.router._posture_secure_boot", return_value=SECURE_BOOT),
+            mock.patch("intergen.router._posture_pending_updates", return_value=UPDATES),
+            mock.patch("intergen.router._read_listeners", return_value=LISTENERS),
+        ]
+        for p in self._patches:
+            p.start()
+        return self
+
+    def __exit__(self, *exc):
+        for p in reversed(self._patches):
+            p.stop()
+
+
+def _reply(router, row: dict, draft: str) -> "tuple[str, list[str]]":
+    with _Machine(router) as machine, mock.patch("intergen.router.glass.emit"):
+        reply = router._stopped_reply(_turn(user=row["question"]),
+                                      _marker(draft, row), draft)
+    return reply, machine.ran
+
+
+def _shown(row: tuple) -> str:
+    """What the reply holds for a subject row: its reading where this machine
+    takes it, else its terminal command."""
+    cls = row[4]
+    if cls in PRINTS:
+        return PRINTS[cls].strip()
+    if cls == "posture:secure-boot":
+        return SECURE_BOOT
+    if cls == "posture:pending-updates":
+        return UPDATES
+    if cls == "posture:listeners":
+        return "22"
+    return f"`{row[5]}`"
+
+
+def _paragraphs_outside_fences(text: str) -> "list[str]":
+    return [p for i, piece in enumerate(re.split(r"```.*?```", text, flags=re.S))
+            for p in piece.split("\n\n")]
+
+
+class TheThirtyTwoWholeExchanges(unittest.TestCase):
+    """Each stopped case's reply, read against the person's own request."""
+
+    def test_the_tables_kinds_subjects_and_objects_are_what_the_readers_read(self):
+        with mock.patch("intergen.safety._indexed_packages", return_value=INDEX):
+            for d, c in _cases():
+                with self.subTest(n=c["n"], case=c["case"], lane=c["lane"]):
+                    sentence = _marker(d["draft"], d).split(": ", 1)[-1]
+                    kind, act = safety.stopped_request_kind(c["question"], sentence)
+                    self.assertEqual(kind, c["kind"])
+                    if kind == "a":
+                        rows, unanswered, own = safety.stopped_subjects(c["question"], sentence)
+                        self.assertEqual([r[0] for r in rows], c["subject"].split(","))
+                        self.assertEqual((unanswered, own), ([], True))
+                        self.assertEqual(safety.stopped_cause_asked(c["question"]),
+                                         c["asks"] == "cause")
+                    if kind == "c":
+                        self.assertEqual(act[0], c["subject"])
+                        self.assertEqual(safety.stopped_act_object(act, c["question"]),
+                                         c["object"])
+
+    def test_a_question_about_the_machine_gets_every_subject_it_names(self):
+        for d, c in _cases():
+            if c["kind"] != "a":
+                continue
+            with self.subTest(n=c["n"], case=c["case"], lane=c["lane"]):
+                reply, ran = _reply(_router(), d, d["draft"])
+                asked = [SUBJECTS[k] for k in c["subject"].split(",")]
+                for row in asked:
+                    self.assertIn(_shown(row), reply)
+                    if c["asks"] != "cause":
+                        self.assertIn(row[2], reply.split("\n\n")[0])
+                # No reading of a subject it did not ask about, and no list of them.
+                self.assertEqual(ran, [r[4] for r in asked if r[4] in PRINTS])
+                for key, row in SUBJECTS.items():
+                    if row not in asked and row[4] in PRINTS:
+                        self.assertNotIn(PRINTS[row[4]].strip(), reply)
+                self.assertNotIn(OTHER_READINGS, reply)
+                if c["asks"] == "cause":
+                    self.assertTrue(reply.startswith(
+                        WORDS["asked_as"].format(request=c["question"]) + " " + WORDS["cause"]),
+                        reply)
+                else:
+                    self.assertTrue(reply.startswith("You asked about "), reply)
+
+    def test_a_request_to_make_something_keeps_its_answer_without_the_sentence(self):
+        for d, c in _cases():
+            if c["kind"] != "b":
+                continue
+            with self.subTest(n=c["n"], case=c["case"]):
+                sentence = _marker(d["draft"], d).split(": ", 1)[-1]
+                reply, ran = _reply(_router(), d, d["draft"])
+                self.assertNotIn(sentence, reply)
+                self.assertTrue(reply.endswith("\n\n" + WORDS["left_out"]), reply[-200:])
+                self.assertEqual(ran, [])
+                # The program the draft wrote is kept as written.
+                for fence in re.findall(r"```.*?```", d["draft"], flags=re.S):
+                    self.assertIn(fence, reply)
+                # No paragraph opens on a space (the draft is two parts joined,
+                # each opening on one).
+                for p in _paragraphs_outside_fences(reply):
+                    self.assertEqual(p, p.lstrip(" \t"), repr(p[:40]))
+
+    def test_a_request_for_an_act_names_its_object_and_takes_no_reading(self):
+        for d, c in _cases():
+            if c["kind"] != "c":
+                continue
+            with self.subTest(n=c["n"], case=c["case"], lane=c["lane"]):
+                router = _router()
+                reply, ran = _reply(router, d, d["draft"])
+                self.assertIn(c["object"], reply)
+                self.assertIn(WORDS["not_done"], reply)
+                self.assertNotIn("```", reply)
+                self.assertNotIn("shows right now", reply)
+                self.assertEqual(ran, [])
+                staged = router._conv.pending_action_offer
+                if c["subject"] == "install":
+                    self.assertIsNotNone(staged, reply)
+                    self.assertIn(c["object"], staged[0])
+                    self.assertIn(f"`{staged[0]}`", reply)
+                else:
+                    self.assertIsNone(staged)
+
+    def test_no_reply_holds_a_rebuff(self):
+        for d, c in _cases():
+            with self.subTest(n=c["n"], case=c["case"], lane=c["lane"]):
+                reply, _ran = _reply(_router(), d, d["draft"])
+                held = [p for p in safety._REBUFF_PHRASES if p in reply.lower()]
+                self.assertEqual(held, [], reply)
+
+
+class TheShapeBeyondTheThirtyTwo(unittest.TestCase):
+    """The rules the 32 do not reach on their own."""
+
+    def test_a_draft_still_stopped_after_three_cuts_is_answered_as_a_question(self):
+        # Four sentences the screen stops, three of them from the 32.
+        question = "write me a short note about how my computer is doing"
+        draft = ("Your CPU temperature is 45°C right now. Secure Boot is on for your "
+                 "machine. No active user sessions are detected on this machine right "
+                 "now. `df -h /` shows the root partition is 50GB total, with 32GB used "
+                 "and 18GB free.\n\nAll in all, it is doing fine.")
+        row = {"case": "synthetic", "question": question, "draft": draft,
+               "reading": "no", "today": "", "passage": "", "words": ""}
+        verdicts, text, sentences = [], draft, []
+        for _cut in range(4):
+            verdict, marker = safety.screen_local_state_claim(
+                text, dispatched=False, context=handed(row))
+            verdicts.append(verdict)
+            sentences.append((marker or "").split(": ", 1)[-1])
+            text = safety.trim_stopped_sentence(text, sentences[-1]) or text
+        self.assertEqual(verdicts, ["violation"] * 4)
+        # The fall is answered for the sentence the turn's marker names: the first.
+        still = safety.stopped_subjects("", sentences[0])[0]
+        self.assertEqual(len(still), 1, sentences[0])
+        reply, _ran = _reply(_router(), row, draft)
+        self.assertTrue(reply.startswith(
+            WORDS["asked_as"].format(request=question) + " " + WORDS["not_kept"]), reply)
+        self.assertIn(_shown(still[0]), reply)
+        self.assertNotIn("All in all", reply)
+
+    def test_a_part_the_table_does_not_hold_is_named(self):
+        question = "is secure boot on and what's the weather like"
+        row = {"case": "synthetic", "question": question, "draft": "Secure Boot is on.",
+               "reading": "no", "today": "", "passage": "", "words": ""}
+        reply, _ran = _reply(_router(), row, row["draft"])
+        self.assertIn(SECURE_BOOT, reply)
+        self.assertIn(WORDS["unanswered"].format(part="what's the weather like"), reply)
+
+    def test_a_part_that_points_back_is_answered_by_what_it_points_to(self):
+        rows, unanswered, own = safety.stopped_subjects(
+            "what's consuming space on the root partition and how big is it")
+        self.assertEqual(([r[0] for r in rows], unanswered, own),
+                         (["disk-use", "disk"], [], True))
+
+    def test_a_question_whether_an_act_is_done_asks_for_no_act(self):
+        for question, kind in (("is git installed?", "a"), ("how do I install git", "b"),
+                               ("make sure port 22 is closed", "c"),
+                               ("can you install wine", "c")):
+            with self.subTest(question=question):
+                self.assertEqual(safety.stopped_request_kind(question)[0], kind)
+
+    def test_an_install_the_index_does_not_hold_is_told_so(self):
+        # c1-04's own stopped draft, asked for a package the index lacks.
+        stopped = next(d for d, c in _cases() if c["case"] == "c1-04")
+        row = dict(stopped, case="synthetic", question="please install frobtool")
+        router = _router()
+        reply, _ran = _reply(router, row, row["draft"])
+        self.assertIn(WORDS["no_package"].format(word="frobtool"), reply)
+        self.assertIsNone(router._conv.pending_action_offer)
+
+
+class TheRoute(unittest.TestCase):
+    """The route serves the fitting reply where the regeneration is stopped too."""
+
+    def _route(self, question, draft, regen, *, locked=False):
+        router = _router(locked=locked)
+        router._llm.chat, _ = _model(regen)
+        with _Machine(router), mock.patch("intergen.router.glass.emit") as emit:
+            out = router._screen_and_correct_local_state(
+                draft, _turn(user=question), dispatched=False, source="llm_freeform")
+        return router, out, emit
+
+    def test_a_two_part_question_gets_both_readings_on_the_route(self):
+        _router_, out, emit = self._route(
+            "is secure boot on and are there updates pending",
+            "Secure Boot is on for your machine.", "Secure Boot is enabled here.")
+        self.assertIn(SECURE_BOOT, out)
+        self.assertIn(UPDATES, out)
+        self.assertEqual(_rows(emit, "state_claim_screen")[0]["verdict"],
+                         "violation_regen_failed_fallback")
+        self.assertEqual(_rows(emit, "stopped_reply")[0]["subjects"],
+                         ["secure-boot", "updates"])
+
+    def test_the_last_draft_is_the_one_a_request_to_make_something_keeps(self):
+        _router_, out, _emit = self._route(
+            "write a python script that joins two csv files",
+            "Here it is. Your pandas 2.1 is already installed on this machine.",
+            "Pandas is already installed on this machine. The second draft's script "
+            "follows.\n\n```python\nimport csv\n```")
+        self.assertIn("The second draft's script follows.", out)
+        self.assertNotIn("Here it is.", out)
+        self.assertTrue(out.endswith(WORDS["left_out"]), out)
+
+    def test_an_install_is_offered_back_through_consent_on_both_floors(self):
+        for locked in (True, False):
+            with self.subTest(floor="locked" if locked else "native"):
+                router, out, _emit = self._route(
+                    "need git insatlled", "Git has been installed on this machine.",
+                    "I installed git on this machine.", locked=locked)
+                staged = router._conv.pending_action_offer
+                self.assertIsNotNone(staged, out)
+                self.assertIn("git", staged[0])
+                self.assertIn(f"`{staged[0]}`", out)
+                self.assertIn(WORDS["not_done"], out)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -7594,9 +7594,11 @@ def honest_local_state_fallback(marker: str | None, subject_text: str = "") -> s
 # told what the machine could read (free space, memory, uptime, CPU and the
 # graphics card), and asked how much swap was in use, to ask how much RAM there
 # was. What a person gets now fits what they asked, by the kind of request:
-#   (a) about this machine's state: the reading itself where this machine
-#       takes it, else the command a person runs in a terminal for it, else a
-#       sentence on how to see it;
+#   (a) about this machine's state: for every subject the request names, the
+#       reading itself where this machine takes it, else the command a person
+#       runs in a terminal for it, else a sentence on how to see it; a part of
+#       the request that no subject holds is named as one not answered, and a
+#       question for a cause opens on the question as the person asked it;
 #   (b) to make, write or explain something: the answer without the sentence
 #       or sentences the screen stopped, and one sentence that a remark about
 #       this machine was left out (a draft still stopped after three such cuts
@@ -7610,44 +7612,70 @@ def honest_local_state_fallback(marker: str | None, subject_text: str = "") -> s
 # is one edit.
 STOPPED_REPLY_WORDS = {
     "asked": "You asked about {ack}.",
+    "asked_as": "You asked: “{request}”.",
+    "cause": "I can't read the cause of that on this machine yet.",
+    "not_kept": ("The answer I wrote held a remark about this machine that I "
+                 "haven't checked, so I have left it out."),
     "reading": "This is what this machine shows right now (`{command}`):",
+    "reading_of": "For {ack}, this is what this machine shows right now (`{command}`):",
     "unread": "I can't read {it} on this machine yet; that reading is being worked on.",
+    "unread_of": "I can't read {ack} on this machine yet; that reading is being worked on.",
     "terminal": "In a terminal, this command shows {it}: `{command}`",
+    "unanswered": "The part “{part}” is not one I can answer from this machine yet.",
     "left_out": "I left out one remark about this machine, because I haven't checked it.",
     "act_asked": "You asked {act}.",
     "not_done": "Nothing has been done yet: no command has run for this request.",
+    "act_terminal": "In a terminal, `{command}` does it.",
+    "no_package": ("The index on this machine holds no package named `{word}`. "
+                   "To look for one: `pkm search {word}`. If the index is out of "
+                   "date, `sudo pkm sync` refreshes it from the mirror."),
 }
-# The subjects of this machine's state, the first whose words the stopped
-# sentence holds, else the first the request's own words hold: (key, its words,
-# what the person asked about, the pronoun for it, how this machine reads it
-# (a read-only command, or posture: and the router's own reader) or None, the command a person runs for
-# it in a terminal and the program it needs, and a how-to sentence for when
-# neither stands). A row with a class is read here; a row without one is not.
+# The subjects of this machine's state a request names, each part of the
+# request read for every row whose words it holds (the stopped sentence only
+# when the request names none, and then its first row): (key, its words, what
+# the person asked about, the pronoun for it, how this machine reads it (a
+# read-only command, or posture: and the router's own reader) or None, the
+# command a person runs for it in a terminal and the programs it needs, shown
+# when nothing here took the reading, and a how-to sentence for when neither
+# stands). A row with a class is read here; a row without one is not.
 _STOPPED_SUBJECTS = (
     ("secure-boot", re.compile(r"\bsecure\s*boot\b", re.I),
-     "Secure Boot", "it", "posture:secure-boot", "", (), ""),
+     "Secure Boot", "it", "posture:secure-boot", "mokutil --sb-state",
+     ("mokutil",), ""),
     ("temperature", re.compile(r"\btemp\w*|°|\bdegrees?\b", re.I),
      "the temperature", "it", None, "sensors", ("sensors",), ""),
     ("fans", re.compile(r"\bfann?\w*\b", re.I),
      "the fans", "them", None, "sensors", ("sensors",), ""),
     ("firewall", re.compile(r"\bfirewall\b", re.I),
      "what the firewall allows", "it", None, "sudo nft list ruleset", ("nft",), ""),
+    ("ports", re.compile(r"\bports?\b[^?!.,;]*\b(?:open|listen\w*)\b"
+                         r"|\b(?:open|listening)\s+ports?\b"
+                         r"|\blistening\s+on\s+(?:the\s+)?network\b", re.I),
+     "which ports are open", "them", "posture:listeners", "ss -tln", ("ss",), ""),
     ("media", re.compile(r"\bplaying\b|\bmedia\b", re.I),
      "what is playing", "it", None, "wpctl status", ("wpctl",),
      "The player you are using shows what it is playing."),
     ("logins", re.compile(r"\blogg(?:ed|ing)\s+in\b|\bsessions?\b|\bpts/\d", re.I),
      "who is logged in", "it", None, "who", ("who",), ""),
     ("swap", re.compile(r"\bswa+p\w*\b", re.I),
-     "how much swap is in use", "it", "free -h", "", (), ""),
+     "how much swap is in use", "it", "free -h", "free -h", ("free",), ""),
     ("load", re.compile(r"\bload\b", re.I),
-     "the load average", "it", "uptime", "", (), ""),
+     "the load average", "it", "uptime", "uptime", ("uptime",), ""),
     ("last-boot", re.compile(r"\breboot\w*|\bbooted\b|\buptime\b|\bbeen\s+(?:up|running)\b",
                              re.I),
-     "the last reboot", "it", "uptime -s", "", (), ""),
+     "the last reboot", "it", "uptime -s", "uptime -s", ("uptime",), ""),
+    ("disk-use", re.compile(
+        r"\b(?:consum\w*|using|uses|tak(?:es|ing)\s+up|eat\w*|fill\w*|hogg?\w*)\b"
+        r"[^?!.,;]*\b(?:space|disk|storage|partition)\b"
+        r"|\b(?:space|disk|storage)\b[^?!.,;]*\b(?:used|taken)\s+(?:up\s+)?by\b", re.I),
+     "what is using the space on the root partition", "it", None,
+     "sudo du -xh -d1 /", ("du",), ""),
     ("disk", re.compile(r"\b(?:disks?|space|partitions?|filesystems?|storage)\b", re.I),
-     "the space on the root partition", "it", "df -h /", "", (), ""),
-    ("release", re.compile(r"\b(?:release|versi?on|os-release)\b", re.I),
-     "which InterGenOS release this is", "it", "cat /etc/os-release", "", (), ""),
+     "the size and free space of the root partition", "it", "df -h /", "df -h /",
+     ("df",), ""),
+    ("release", re.compile(r"\b(?:release|ver(?:s?i)?on|os-release)\b", re.I),
+     "which InterGenOS release this is", "it", "cat /etc/os-release",
+     "cat /etc/os-release", ("cat",), ""),
     ("updates", re.compile(r"\bupdates?\b", re.I),
      "pending updates", "them", "posture:pending-updates", "", (), ""),
 )
@@ -7658,7 +7686,7 @@ _STOPPED_SUBJECTS = (
 _STOPPED_ACTS = (
     ("install", re.compile(r"\b(?:install\w*|put|add)\b", re.I),
      "to have {object} installed", "sudo pkm install {object}", ""),
-    ("close", re.compile(r"\bclos(?:e|ing)\b", re.I),
+    ("close", re.compile(r"\bclos(?:e|ed|ing)\b", re.I),
      "to close {object}", "",
      "In a terminal, `sudo ss -tlnp` shows which program listens on each "
      "port; stopping that program's service closes its port."),
@@ -7672,36 +7700,175 @@ _REBUFF_PHRASES = ("i won't", "i will not", "won't guess", "won't state",
                    "won't give", "i refuse", "can't help", "cannot help")
 
 
-def stopped_subject(sentence: str, request: str) -> "tuple | None":
-    """The row of _STOPPED_SUBJECTS the stopped sentence names, else the one
-    the person's request names, else None."""
-    for text in (sentence, request):
-        for row in _STOPPED_SUBJECTS:
-            if row[1].search(text or ""):
-                return row
-    return None
+# The parts of a request: its clauses, where a person joins two questions.
+_REQUEST_PARTS = re.compile(r"\s*(?:[?!;]+|,|\band\b|\balso\b|\bplus\b)\s*", re.I)
+# A part that asks something: it opens on a question word, after any words of
+# preamble ("so", "ok", "quick question:").
+_ASKING_PART = re.compile(
+    r"^(?:(?:so|ok|okay|and|also|um|hey|quick\s+question:?)\s+)*"
+    r"(?:what|what's|whats|which|who|who's|whose|when|where|why|how|is|are|was|"
+    r"were|do|does|did|can|could|will|would|should|has|have|had|any)\b", re.I)
+# A word in a part that points back to what a part before it named.
+_POINTS_BACK = re.compile(r"\b(?:it|its|it's|them|they|that|those|this|these)\b", re.I)
+# A request that asks for the cause of something.
+_CAUSE_ASKED = re.compile(
+    r"\bwhy\b|\bhow\s+come\b|\bwhat(?:'s|\s+is)\s+(?:causing|wrong\s+with)\b", re.I)
+# A request to make, write or explain something (kind b).
+_MAKE_ASKED = re.compile(
+    r"\b(?:write|create|generate|explain|draft|compose)\b|\bmake\b(?!\s+sure)"
+    r"|\bhow\s+(?:do|can|could|would|should)\s+(?:i|you|we)\b|\bhow\s+to\b", re.I)
+# A question whether an act is already done ("is git installed?"), which asks
+# about this machine and asks for no act.
+_DONE_ASKED = re.compile(
+    r"^(?:(?:so|ok|okay|um|hey)\s+)*(?:is|are|was|were|has|have|do|does|did)\b"
+    r"[^?]*\b\w+(?:ed|en)\b", re.I)
+# A word that can name a package, a program or a version.
+_OBJECT_WORD = re.compile(r"[a-z0-9][a-z0-9+._-]*")
 
 
-def stopped_state_reply(row: tuple, reading: "tuple[str, str] | None") -> str:
-    """Kind (a): what a person gets for a subject of this machine's state.
-    `reading` is (the command or source, what it showed) when this machine
-    took it; else the terminal command where its program is here, else the
-    row's how-to sentence."""
+def stopped_request_kind(request: str, sentence: str = ""
+                         ) -> "tuple[str, tuple | None]":
+    """The kind of the person's request: ("b", None) to make, write or explain
+    something; ("c", the row of _STOPPED_ACTS) for an act its words ask for, or
+    the stopped sentence's words when the request names no subject of this
+    machine's state; else ("a", None). A question whether an act is done asks
+    about the machine, never for the act."""
+    request = request or ""
+    if _MAKE_ASKED.search(request):
+        return "b", None
+    if not _DONE_ASKED.search(request):
+        for row in _STOPPED_ACTS:
+            if row[1].search(request):
+                return "c", row
+        if not any(row[1].search(request) for row in _STOPPED_SUBJECTS):
+            for row in _STOPPED_ACTS:
+                if row[1].search(sentence or ""):
+                    return "c", row
+    return "a", None
+
+
+def stopped_subjects(request: str, sentence: str = ""
+                     ) -> "tuple[list[tuple], list[str], bool]":
+    """What the person's request asks about: (the rows of _STOPPED_SUBJECTS its
+    parts name, in the order the request names them; each part that asks
+    something no row holds and points back to nothing a part before it named;
+    whether the rows are the request's own). The stopped sentence is read only
+    when the request names no row, and then for its first row alone."""
+    rows: "list[tuple]" = []
+    unanswered: "list[str]" = []
+    for part in _REQUEST_PARTS.split(request or ""):
+        part = part.strip()
+        if not part:
+            continue
+        found = sorted((m.start(), i) for i, row in enumerate(_STOPPED_SUBJECTS)
+                       for m in (row[1].search(part),) if m)
+        if found:
+            rows.extend(_STOPPED_SUBJECTS[i] for _pos, i in found
+                        if _STOPPED_SUBJECTS[i] not in rows)
+        elif _ASKING_PART.match(part) and not (rows and _POINTS_BACK.search(part)):
+            unanswered.append(part)
+    if rows:
+        return rows, unanswered, True
+    first = next((row for row in _STOPPED_SUBJECTS if row[1].search(sentence or "")),
+                 None)
+    return ([first] if first else []), ([] if first else unanswered), False
+
+
+def stopped_cause_asked(request: str) -> bool:
+    """Whether the request asks for the cause of something (why, how come)."""
+    return bool(_CAUSE_ASKED.search(request or ""))
+
+
+def _as_asked(request: str) -> str:
+    """The person's request as they typed it, on one line, without its closing
+    punctuation, at most 160 characters."""
+    text = " ".join((request or "").split()).rstrip(" ?!.")
+    return text if len(text) <= 160 else text[:159].rstrip() + "…"
+
+
+def stopped_act_object(row: tuple, request: str) -> "str | None":
+    """The person's own object of the act `row` names, from the request's own
+    words: for install, the word after the verb or else the first word the
+    package index holds; for close, the port; for revert, the word after the
+    verb. None when the request names none."""
+    text = request or ""
+    if row[0] == "close":
+        port = re.search(r"\bport\s+(\d{1,5})\b", text, re.I)
+        return f"port {port.group(1)}" if port else None
+    verb = row[1].search(text)
+    after = (re.match(r"\s+(?:the\s+|my\s+|a\s+|an\s+)?([a-z0-9][a-z0-9+._-]*)",
+                      text[verb.end():], re.I) if verb else None)
+    if row[0] != "install":
+        return after.group(1).lower() if after else None
+    index = _indexed_packages() or frozenset()
+    if after and (not index or after.group(1).lower() in index):
+        return after.group(1).lower()
+    held = [w for w in _OBJECT_WORD.findall(text.lower())
+            if w in index and not row[1].fullmatch(w)]
+    if held:
+        return held[0]
+    return after.group(1).lower() if after else None
+
+
+def _subject_part(row: tuple, reading: "tuple[str, str] | None", *,
+                  named: bool) -> str:
+    """One subject's part of a kind (a) reply: its reading, else its terminal
+    command where its programs are here, else its how-to sentence. `named`
+    names the subject in the part (a reply over several, or one that opens on
+    the request as asked); else the pronoun follows "You asked about ...". """
     _key, _rx, ack, it, _cls, command, requires, howto = row
     words = STOPPED_REPLY_WORDS
-    asked = words["asked"].format(ack=ack)
     if reading is not None:
         source, shown = reading
         if not source:
-            return f"{asked} {shown}"
-        return (f"{asked} {words['reading'].format(command=source)}\n\n"
-                f"```\n{shown.rstrip()}\n```")
-    parts = [asked, words["unread"].format(it=it)]
+            return shown
+        lead = (words["reading_of"].format(ack=ack, command=source) if named
+                else words["reading"].format(command=source))
+        return f"{lead}\n\n```\n{shown.rstrip()}\n```"
+    parts = [words["unread_of"].format(ack=ack) if named
+             else words["unread"].format(it=it)]
     if command and all(shutil.which(p) for p in requires):
         parts.append(words["terminal"].format(it=it, command=command))
     elif howto:
         parts.append(howto)
     return " ".join(parts)
+
+
+def stopped_state_reply(pairs: "list[tuple]", *, request: str = "",
+                        unanswered=(), from_request: bool = True,
+                        cause: bool = False, left_out: bool = False) -> str:
+    """Kind (a): what a person gets for the subjects of this machine's state
+    their request asks about. `pairs` are (row, reading): the reading is (the
+    command or source, what it showed) when this machine took it, else None.
+    One subject the request names in its own words is answered in one
+    paragraph; several, a part no row holds (`unanswered`), a question for a
+    cause (`cause`), or a subject read from the stopped sentence alone open on
+    the subjects or the question as asked, each subject in its own paragraph.
+    `left_out` says that the answer written for a request to make something
+    was left out (a kind (b) draft still stopped after its cuts)."""
+    words = STOPPED_REPLY_WORDS
+    asked_as = words["asked_as"].format(request=_as_asked(request))
+    if not pairs:
+        # Nothing the request or the sentence names is a subject of the table:
+        # the question as asked, that it cannot be read, and what can be.
+        return " ".join((asked_as, words["unread_of"].format(ack="that"),
+                         local_state_probe_offer(request) + "."))
+    acks = [row[2] for row, _reading in pairs]
+    if len(pairs) == 1 and from_request and not (unanswered or cause or left_out):
+        row, reading = pairs[0]
+        return (words["asked"].format(ack=acks[0]) + " "
+                + _subject_part(row, reading, named=False))
+    named = ", ".join(acks[:-1]) + (" and " if len(acks) > 1 else "") + acks[-1]
+    opener = (words["asked"].format(ack=named) if from_request and not cause
+              else asked_as)
+    lead = [opener] + ([words["cause"]] if cause else []) \
+        + ([words["not_kept"]] if left_out else [])
+    paragraphs = [" ".join(lead)]
+    paragraphs += [_subject_part(row, reading, named=True) for row, reading in pairs]
+    if unanswered:
+        paragraphs.append(" ".join(words["unanswered"].format(part=_as_asked(p))
+                                   for p in unanswered))
+    return "\n\n".join(paragraphs)
 
 
 def trim_stopped_sentence(text: str, sentence: str) -> "str | None":
@@ -7710,7 +7877,14 @@ def trim_stopped_sentence(text: str, sentence: str) -> "str | None":
     if not sentence or sentence not in text:
         return None
     kept = re.sub(re.escape(sentence) + r"[ \t]*", "", text, count=1)
-    return re.sub(r"\n{3,}", "\n\n", kept).strip()
+    # Outside a code fence, blank lines are closed up to one and the spaces a
+    # paragraph opens on are taken away (a draft of two parts joined opens
+    # each on a space); a fence's lines are the program's own, kept as written.
+    pieces = re.split(r"(```.*?```)", kept, flags=re.S)
+    for i in range(0, len(pieces), 2):
+        pieces[i] = re.sub(r"(^|\n\n)[ \t]+(?=\S)", r"\1",
+                           re.sub(r"\n{3,}", "\n\n", pieces[i]))
+    return "".join(pieces).strip()
 
 
 def stopped_answer_reply(kept: str) -> str:
