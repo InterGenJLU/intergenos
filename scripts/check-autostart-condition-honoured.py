@@ -39,10 +39,10 @@ THE RULE. An entry with `AutostartCondition=` and no `X-GNOME-Autostart-Phase=`
 runs with its condition silently ignored. That is a switch the user believes
 they control and do not, so it fails the build.
 
-THE PREMISE IS RECHECKED, NOT ASSUMED. If `gnome-systemd-autostart-condition`
-is present under the scanned root, the conditions ARE honoured and this class
-does not exist; the gate reports that and passes rather than going on failing
-entries for a reason that stopped being true.
+HELPER AVAILABILITY. Execute permission on `gnome-systemd-autostart-condition` changes
+the premise of this absent-helper gate. Its presence does not prove runtime
+condition handling. The gate reports NOT RUN in that case and keeps the
+existing nonblocking exit; it never executes a helper from the scanned root.
 
 Exit 0 clean, 1 on violations, 2 on usage/setup errors.
 """
@@ -50,6 +50,7 @@ Exit 0 clean, 1 on violations, 2 on usage/setup errors.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
@@ -107,7 +108,7 @@ def read_keys(path: Path) -> dict[str, str]:
 def find_helper(root: Path) -> Path | None:
     for d in HELPER_DIRS:
         p = root / d / HELPER_NAME
-        if p.is_file():
+        if p.is_file() and os.access(p, os.X_OK):
             return p
     return None
 
@@ -144,12 +145,11 @@ def main() -> int:
 
     helper = find_helper(args.root)
     if helper is not None:
-        print(f"[autostart-condition] {HELPER_NAME} IS present under this root "
-              f"({helper.relative_to(args.root)}), so AutostartCondition keys "
-              f"are honoured and this class does not exist here.")
-        print(f"[autostart-condition] PASS — {len(entries)} entry(ies) "
-              f"scanned; the premise this gate rests on no longer holds and "
-              f"the gate should be re-read before it is trusted again.")
+        print(f"[autostart-condition] NOT RUN — {HELPER_NAME} with execute "
+              f"permission found at {helper.relative_to(args.root)}; this absent-helper "
+              f"check does not verify its runtime condition handling.")
+        print(f"[autostart-condition] {len(entries)} entry(ies) found; "
+              f"condition handling remains unverified.")
         return 0
 
     violations: list[tuple[str, str]] = []
@@ -174,7 +174,7 @@ def main() -> int:
 
     print(f"[autostart-condition] root {args.root}; {len(entries)} entry(ies) "
           f"scanned; {with_condition} carry {CONDITION_KEY}; "
-          f"{HELPER_NAME} absent")
+          f"{HELPER_NAME} absent or not executable")
 
     if phase_guarded:
         # Said out loud on purpose: these are safe by an unrelated key, not by
