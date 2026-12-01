@@ -17083,7 +17083,7 @@ class ConversationRouter(RouterInterface):
                 "kind": "c", "act": act[0], "subjects": [], "readings": []})
             return stopped_act_reply(*parts)
         rows, unanswered, own = stopped_subjects(question, sentence)
-        pairs = [(row, self._stopped_reading(row)) for row in rows]
+        pairs = [(row, self._stopped_reading(row, question)) for row in rows]
         glass.emit("decision", "stopped_reply", detail={
             "kind": "a", "fell_from": kind if kind != "a" else None,
             "subjects": [row[0] for row in rows],
@@ -17093,12 +17093,19 @@ class ConversationRouter(RouterInterface):
             pairs, request=question, unanswered=unanswered, from_request=own,
             cause=stopped_cause_asked(question), left_out=left_out)
 
-    def _stopped_reading(self, row: tuple) -> "tuple[str, str] | None":
+    def _stopped_reading(self, row: tuple, question: str = ""
+                         ) -> "tuple[str, str] | None":
         """The reading this machine takes for a subject row, as (the command,
         what it printed) or ("", the router's own sentence), or None: a
-        posture row by the router's own reader; a command row through the gated
-        read-only path (_readonly_available, _run_fixed_command), only when
-        the command is AUTO, so the turn's record holds what ran."""
+        posture row by the router's own reader; a reading: row by the
+        router's own reading of that noun (_SYSTEM_READING_COMMANDS), its
+        command run as a command row's is and its output in the sentence
+        _system_reading_sentence makes of it, as for the noun asked outright;
+        what takes the space by the router's bounded probe over the person's
+        own `question` (_da_disk_usage), never in a turn that forbids tools;
+        a command row through the gated read-only path (_readonly_available,
+        _run_fixed_command), only when the command is AUTO, so the turn's
+        record holds what ran."""
         cls = row[4]
         if not cls:
             return None
@@ -17111,11 +17118,23 @@ class ConversationRouter(RouterInterface):
             }
             shown = readers[cls]()
             return ("", shown) if shown else None
-        if (classify_command(cls) != SafetyTier.AUTO
-                or not self._readonly_available(cls)):
+        if cls == "probe:disk-usage":
+            if getattr(self, "_turn_forbids_tools", False):
+                return None
+            shown = self._da_disk_usage(question)
+            return ("", shown) if shown else None
+        noun = cls.split(":", 1)[1] if cls.startswith("reading:") else None
+        command = _SYSTEM_READING_COMMANDS[noun] if noun else cls
+        if (classify_command(command) != SafetyTier.AUTO
+                or not self._readonly_available(command)):
             return None
-        out = self._run_fixed_command(cls)
-        return (cls, out) if out and out.strip() else None
+        out = self._run_fixed_command(command)
+        if not out or not out.strip():
+            return None
+        if noun:
+            shown = _system_reading_sentence(noun, out)
+            return ("", shown) if shown else None
+        return (command, out)
 
     def _stopped_trim(self, draft: str, messages: "list[Message]") -> "str | None":
         """A kind (b) draft without the sentences the state screen stops: at most

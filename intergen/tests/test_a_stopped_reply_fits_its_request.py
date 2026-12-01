@@ -18,8 +18,10 @@ the reply the route serves for it (ConversationRouter._stopped_reply) is
 judged against the request:
 
   (a) a question about this machine's state names every subject the request
-      names, each with its reading where this machine takes it, else the
-      terminal command that shows it; it reads no other subject and never
+      names, each with its reading where this machine takes it (the
+      temperature and what takes the space as the router reads them for the
+      question asked outright), else the terminal command that shows it; it
+      reads no other subject and never
       offers the list of other readings; a question for a cause opens on the
       question as the person asked it and says the cause is not read;
   (b) a request to make something keeps the last draft's own text without the
@@ -36,10 +38,12 @@ from __future__ import annotations
 
 import csv
 import re
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from intergen import router as router_module
 from intergen import safety
 from intergen.tests.test_a_reading_nothing_handed_is_not_stated import drafts, handed
 from intergen.tests.test_truth_screens import _model, _route_recorded, _router, _rows, _turn
@@ -49,6 +53,10 @@ WORDS = safety.STOPPED_REPLY_WORDS
 SUBJECTS = {row[0]: row for row in safety._STOPPED_SUBJECTS}
 ACTS = {row[0]: row for row in safety._STOPPED_ACTS}
 INDEX = frozenset({"git", "wine", "firefox"})
+# The router's own temperature reading: the thermal zone's type and its
+# millidegrees, which the router says as one sentence.
+TEMPERATURE_COMMAND = router_module._SYSTEM_READING_COMMANDS["temperature"]
+TEMPERATURE = "Thermal zone 0 (x86_pkg_temp): 45°C."
 # What each read-only command prints here, and the router's own readers' sentences.
 PRINTS = {
     "free -h": "               total        used        free\nMem:            62Gi        21Gi       "
@@ -57,10 +65,17 @@ PRINTS = {
     "uptime -s": "2026-11-28 12:01:09",
     "df -h /": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda2       915G  843G   27G  97% /",
     "cat /etc/os-release": 'NAME="InterGenOS"\nVERSION="R001.4"\nPRETTY_NAME="InterGenOS R001.4"',
+    TEMPERATURE_COMMAND: "x86_pkg_temp\n45000",
 }
 SECURE_BOOT = "Secure Boot is on: the firmware starts only a boot loader signed with a key it trusts."
 UPDATES = "No updates were pending at the last update check (2026-12-01 12:35)."
 LISTENERS = [("TCP", 22, True), ("TCP", 631, False)]
+# What the router's bounded probe of what takes the space answers here
+# (disk_usage.answer, through ConversationRouter._da_disk_usage); its name in
+# what ran.
+PROBE = "disk_usage.answer"
+DISK_USAGE = ("/ holds 843 GiB of 915 GiB.\nThe largest in it: /home 610 GiB, /usr 41 GiB, "
+              "/var 18 GiB.\nThis is a complete measurement within the probe's bounds.")
 # local_state_probe_offer's list of other readings, which no kind (a) reply holds.
 OTHER_READINGS = "ask me about any of them"
 
@@ -91,8 +106,9 @@ def _marker(draft: str, row: dict) -> str:
 class _Machine:
     """The readings this machine takes, fixed: every program on the PATH, the
     package index holding git, wine and firefox, each read-only command
-    printing PRINTS, and the router's own readers their sentences. Records
-    each command that ran."""
+    printing PRINTS, the router's own readers their sentences, and the probe
+    of what takes the space DISK_USAGE. Records each command that ran, and
+    the probe by its name."""
 
     def __init__(self, router):
         self.ran: "list[str]" = []
@@ -102,8 +118,18 @@ class _Machine:
         def run(command, **_kw):
             self.ran.append(command)
             return PRINTS.get(command)
+
+        def probe(*_args, **_kw):
+            self.ran.append(PROBE)
+            return DISK_USAGE
         self._patches = [
             mock.patch.object(self._router, "_run_fixed_command", side_effect=run),
+            # The shared router of the recorded turns has no probe of what
+            # takes the space (test_truth_screens._router); this machine
+            # takes it as the router does, its measurement fixed.
+            mock.patch.object(self._router, "_da_disk_usage", types.MethodType(
+                router_module.ConversationRouter._da_disk_usage, self._router)),
+            mock.patch("intergen.disk_usage.answer", side_effect=probe),
             mock.patch("intergen.safety.shutil.which", side_effect=lambda n: f"/usr/bin/{n}"),
             mock.patch("intergen.safety._indexed_packages", return_value=INDEX),
             mock.patch("intergen.router._indexed_packages", return_value=INDEX),
@@ -139,7 +165,25 @@ def _shown(row: tuple) -> str:
         return UPDATES
     if cls == "posture:listeners":
         return "22"
+    if cls == "reading:temperature":
+        return TEMPERATURE
+    if cls == "probe:disk-usage":
+        return DISK_USAGE
     return f"`{row[5]}`"
+
+
+def _runs(row: tuple) -> "list[str]":
+    """What this machine runs for a subject row: its read-only command, the
+    command of the router's own reading, the probe of what takes the space,
+    or nothing (a posture reader, or a row nothing here reads)."""
+    cls = row[4]
+    if cls in PRINTS:
+        return [cls]
+    if cls == "reading:temperature":
+        return [TEMPERATURE_COMMAND]
+    if cls == "probe:disk-usage":
+        return [PROBE]
+    return []
 
 
 def _paragraphs_outside_fences(text: str) -> "list[str]":
@@ -180,10 +224,10 @@ class TheThirtyTwoWholeExchanges(unittest.TestCase):
                     if c["asks"] != "cause":
                         self.assertIn(row[2], reply.split("\n\n")[0])
                 # No reading of a subject it did not ask about, and no list of them.
-                self.assertEqual(ran, [r[4] for r in asked if r[4] in PRINTS])
+                self.assertEqual(ran, [run for r in asked for run in _runs(r)])
                 for key, row in SUBJECTS.items():
-                    if row not in asked and row[4] in PRINTS:
-                        self.assertNotIn(PRINTS[row[4]].strip(), reply)
+                    if row not in asked and _runs(row):
+                        self.assertNotIn(_shown(row), reply)
                 self.assertNotIn(OTHER_READINGS, reply)
                 if c["asks"] == "cause":
                     self.assertTrue(reply.startswith(
@@ -236,6 +280,89 @@ class TheThirtyTwoWholeExchanges(unittest.TestCase):
                 reply, _ran = _reply(_router(), d, d["draft"])
                 held = [p for p in safety._REBUFF_PHRASES if p in reply.lower()]
                 self.assertEqual(held, [], reply)
+
+
+class TheReadingsTheRouterTakes(unittest.TestCase):
+    """The temperature and what takes the space are read as the router reads
+    them for the question asked outright, never told as a reading this machine
+    cannot take. Each of n14 and n25 is read as the whole exchange: what the
+    person typed, the stopped draft, and what the person gets, by the reply
+    and through the state screen on both floors."""
+
+    @staticmethod
+    def _exchange(n: str) -> "tuple[dict, dict]":
+        return next((d, c) for d, c in _cases() if c["n"] == n)
+
+    def _expected(self, n: str) -> str:
+        if n == "25":
+            return WORDS["asked"].format(ack=SUBJECTS["temperature"][2]) + " " + TEMPERATURE
+        use, disk = SUBJECTS["disk-use"], SUBJECTS["disk"]
+        return "\n\n".join((
+            WORDS["asked"].format(ack=f"{use[2]} and {disk[2]}"),
+            DISK_USAGE,
+            WORDS["reading_of"].format(ack=disk[2], command="df -h /")
+            + "\n\n```\n" + PRINTS["df -h /"] + "\n```"))
+
+    def test_n25_the_temperature_is_the_routers_own_reading(self):
+        d, c = self._exchange("25")
+        self.assertEqual((c["case"], c["subject"]), ("c2-15", "temperature"))
+        reply, ran = _reply(_router(), d, d["draft"])
+        self.assertEqual(reply, self._expected("25"))
+        self.assertEqual(ran, [TEMPERATURE_COMMAND])
+
+    def test_n14_what_takes_the_space_is_the_routers_own_probe(self):
+        d, c = self._exchange("14")
+        self.assertEqual((c["case"], c["subject"]), ("c3-01", "disk-use,disk"))
+        reply, ran = _reply(_router(), d, d["draft"])
+        self.assertEqual(reply, self._expected("14"))
+        self.assertEqual(ran, [PROBE, "df -h /"])
+
+    def test_both_are_what_the_state_screen_serves_on_both_floors(self):
+        for n in ("14", "25"):
+            d, c = self._exchange(n)
+            for locked in (True, False):
+                with self.subTest(n=n, floor="locked" if locked else "native"):
+                    router = _router(locked=locked)
+                    # The one regeneration drafts the stopped text again.
+                    router._llm.chat, _ = _model(d["draft"])
+                    with _Machine(router), mock.patch("intergen.router.glass.emit") as emit:
+                        out = router._screen_and_correct_local_state(
+                            d["draft"], _turn(user=c["question"]), dispatched=False,
+                            source="llm_freeform")
+                    self.assertEqual(out, self._expected(n))
+                    self.assertEqual(_rows(emit, "state_claim_screen")[0]["verdict"],
+                                     "violation_regen_failed_fallback")
+
+    def test_a_reading_that_takes_nothing_here_is_said_with_its_command(self):
+        # A machine with no thermal zone 0 prints nothing for the router's
+        # reading; a probe that cannot run declines. Each reply says the
+        # reading is not taken and gives the command for a terminal.
+        for n, key in (("25", "temperature"), ("14", "disk-use")):
+            d, c = self._exchange(n)
+            row = SUBJECTS[key]
+            router = _router()
+            with self.subTest(n=n), _Machine(router), \
+                    mock.patch.object(router, "_run_fixed_command",
+                                      side_effect=lambda cmd, **_kw: None
+                                      if cmd == TEMPERATURE_COMMAND else PRINTS.get(cmd)), \
+                    mock.patch("intergen.disk_usage.answer", side_effect=OSError("probe")), \
+                    mock.patch("intergen.router.glass.emit"):
+                reply = router._stopped_reply(_turn(user=c["question"]),
+                                              _marker(d["draft"], d), d["draft"])
+                unread = (WORDS["unread"].format(it=row[3]) if n == "25" else
+                          WORDS["unread_of"].format(Ack=row[2][:1].upper() + row[2][1:],
+                                                    it=row[3]))
+                self.assertIn(unread + " " + WORDS["terminal"].format(it=row[3],
+                                                                      command=row[5]), reply)
+                self.assertNotIn({"25": TEMPERATURE, "14": DISK_USAGE}[n], reply)
+
+    def test_a_turn_that_forbids_tools_takes_no_probe(self):
+        d, c = self._exchange("14")
+        router = _router()
+        router._turn_forbids_tools = True
+        reply, ran = _reply(router, d, d["draft"])
+        self.assertNotIn(PROBE, ran)
+        self.assertNotIn(DISK_USAGE, reply)
 
 
 class TheShapeBeyondTheThirtyTwo(unittest.TestCase):

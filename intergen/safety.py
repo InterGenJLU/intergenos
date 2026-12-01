@@ -7640,16 +7640,19 @@ STOPPED_REPLY_WORDS = {
 # request read for every row whose words it holds (the stopped sentence only
 # when the request names none, and then its first row): (key, its words, what
 # the person asked about, the pronoun for it, how this machine reads it (a
-# read-only command, or posture: and the router's own reader) or None, the
-# command a person runs for it in a terminal and the programs it needs, shown
-# when nothing here took the reading, and a how-to sentence for when neither
-# stands). A row with a class is read here; a row without one is not.
+# read-only command; posture: and the router's own reader; reading: and the
+# router's own reading of that noun, as it answers the noun asked outright; or
+# probe:disk-usage, the router's bounded probe of what takes the space, over
+# the person's own request) or None, the command a person runs for it in a
+# terminal and the programs it needs, shown when nothing here took the
+# reading, and a how-to sentence for when neither stands). A row with a class
+# is read here; a row without one is not.
 _STOPPED_SUBJECTS = (
     ("secure-boot", re.compile(r"\bsecure\s*boot\b", re.I),
      "Secure Boot", "it", "posture:secure-boot", "mokutil --sb-state",
      ("mokutil",), ""),
     ("temperature", re.compile(r"\btemp\w*|°|\bdegrees?\b", re.I),
-     "the temperature", "it", None, "sensors", ("sensors",), ""),
+     "the temperature", "it", "reading:temperature", "sensors", ("sensors",), ""),
     ("fans", re.compile(r"\bfann?\w*\b", re.I),
      "the fans", "them", None, "sensors", ("sensors",), ""),
     ("firewall", re.compile(r"\bfirewall\b", re.I),
@@ -7674,7 +7677,7 @@ _STOPPED_SUBJECTS = (
         r"\b(?:consum\w*|using|uses|tak(?:es|ing)\s+up|eat\w*|fill\w*|hogg?\w*)\b"
         r"[^?!.,;]*\b(?:space|disk|storage|partition)\b"
         r"|\b(?:space|disk|storage)\b[^?!.,;]*\b(?:used|taken)\s+(?:up\s+)?by\b", re.I),
-     "what is using the space on the root partition", "it", None,
+     "what is using the space on the root partition", "it", "probe:disk-usage",
      "sudo du -xh -d1 /", ("du",), ""),
     ("disk", re.compile(r"\b(?:disks?|space|partitions?|filesystems?|storage)\b", re.I),
      "the size and free space of the root partition", "it", "df -h /", "df -h /",
