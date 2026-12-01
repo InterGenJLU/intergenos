@@ -45,6 +45,36 @@ def regenerate(router, function, marker, question, text, *, code_owned=""):
     return getattr(router, function)(*args, fallbacks=[])
 
 
+# The package index the cases are read against: the suite names the
+# machine's own at a path that does not exist (state_isolation), so the cases
+# carry their own, holding the words of this file that the index of the
+# machine they were written on held.
+_INDEXED = ('firefox', 'forge', 'htop', 'just', 'make', 'nginx', 'pkm', 'r', 'steam')
+_INDEX_PATCHES: list = []
+
+
+def setUpModule():
+    import gzip
+    import json
+    import pathlib
+    import tempfile
+    from unittest import mock
+
+    from intergen import safety
+    root = pathlib.Path(tempfile.mkdtemp())
+    with gzip.open(root / "intergenos-current.db", "wt", encoding="utf-8") as f:
+        json.dump({"version": 1, "packages": {n: {} for n in _INDEXED}}, f)
+    _INDEX_PATCHES.append(mock.patch.object(safety, "PKM_INDEX_DIR", root))
+    _INDEX_PATCHES.append(mock.patch.object(safety, "_PKM_INDEX_CACHE", {}))
+    for patch in _INDEX_PATCHES:
+        patch.start()
+
+
+def tearDownModule():
+    while _INDEX_PATCHES:
+        _INDEX_PATCHES.pop().stop()
+
+
 class RegeneratedAnswerFitTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
