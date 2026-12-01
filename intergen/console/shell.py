@@ -139,6 +139,7 @@ class ConsoleShell:
         self._hud_text = "InterGen — connecting..."
         self._streaming_buffer: str = ""
         self._is_streaming = False
+        self._request_pending = False
         self._session = {"turns": 0, "llm_hits": 0, "tool_hits": 0}
         # Perceived-latency: the thinking indicator speaks the hop-1/hop-2
         # filler (tool_ack / tool_progress) instead of a static "thinking...".
@@ -213,7 +214,7 @@ class ConsoleShell:
 
         @kb.add("c-c")
         def _(event: Any) -> None:
-            if self._is_streaming:
+            if self._request_pending or self._is_streaming:
                 asyncio.create_task(self._send_or_say(
                     "Stop was not sent; the turn may still be running",
                     lambda client: client.send({"type": "stop"})))
@@ -269,8 +270,9 @@ class ConsoleShell:
         parts.append(("class:hud-label", "│ connections: "))
         parts.append(("class:hud-value", f"{total} "))
 
-        if self._is_streaming:
-            parts.append(("class:stream-cursor", f" █ {self._thinking_text}"))
+        if self._request_pending or self._is_streaming:
+            text = self._thinking_text if self._is_streaming else "thinking..."
+            parts.append(("class:stream-cursor", f" █ {text}"))
 
         return parts
 
@@ -522,8 +524,13 @@ class ConsoleShell:
         msg = text
         if self._doc_buffer:
             msg = f"[Document buffer ({len(self._doc_buffer)} chars)]\n{self._doc_buffer}\n\n[User message]\n{text}"
-        await self._send_or_say("your message was not sent",
-                                lambda client: client.send_message(msg))
+        self._request_pending = True
+        self._thinking_text = "thinking..."
+        self._app.invalidate()
+        if not await self._send_or_say("your message was not sent",
+                                       lambda client: client.send_message(msg)):
+            self._request_pending = False
+            self._app.invalidate()
 
     async def _send_or_say(
             self, unsent: str,
@@ -735,6 +742,9 @@ class ConsoleShell:
 
     async def _process_server_message(self, msg: dict[str, Any]) -> None:
         msg_type = msg.get("type", "")
+        if msg_type in {"response", "stream_end", "error", "disconnected", "buffer_cleared"}:
+            self._request_pending = False
+            self._is_streaming = False
 
         if msg_type == "connected":
             self._system_status = msg.get("system_status", {})
@@ -746,7 +756,12 @@ class ConsoleShell:
             self._system_status = msg
             self._governance_snapshot = msg.get("governance", {})
 
+        elif msg_type == "turn_ack":
+            self._request_pending = True
+            self._app.invalidate()
+
         elif msg_type == "stream_start":
+            self._request_pending = True
             self._is_streaming = True
             self._streaming_buffer = ""
             self._thinking_text = "thinking..."
