@@ -84,17 +84,25 @@ def test_the_fixed_command_is_held_for_a_staged_ipv6_offer():
     assert calls == []
 
 
+def _typed(router, text):
+    """The turn's text as typed, set as the turn's opening sets it: the
+    keyword route's typed check reads its operand against this text, and a
+    call made outside a routed turn would read the staged offer's turn."""
+    router._turn_typed_text = text
+    return text
+
+
 def test_the_keyword_route_is_held_for_the_staged_object_without_a_yes():
     router, calls = _staged_steam()
     with pytest.raises(HeldByTheDispatchGate) as held:
-        router._execute_tool_for_intent("manage_packages", "install steam?")
+        router._execute_tool_for_intent("manage_packages", _typed(router, "install steam?"))
     _asks_once(held)
     assert calls == []
 
 
 def test_the_keyword_route_goes_on_for_an_object_the_conversation_does_not_hold():
     router, calls = _staged_steam()
-    router._execute_tool_for_intent("manage_packages", "install htop")
+    router._execute_tool_for_intent("manage_packages", _typed(router, "install htop"))
     assert calls == [("manage_packages", {"action": "install", "package": "htop"})]
 
 
