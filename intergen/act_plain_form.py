@@ -10,22 +10,32 @@ model's own words where the act's card was owed:
 
 * a lead-in or a clause before the verb ("hey", "quick one:", "don't look it
   up online,", "from this machine,");
-* a frame or a word typed one letter off ("wouuld you", "need git insatlled");
+* a frame or a word typed off ("wouuld you", "need git insatlled");
 * a clause after the object ("from the repo", "quickly");
 * a verb the rules do not list ("put wine on this machine", "revert firefox");
 * the object before the verb ("need git installed").
 
-act_plain_form() reads such a request in the package rules' own words, from
-the closed lists of data/act-plain-forms.json, so that the rules can be asked
-once more. It sets aside each lead-in, clause and frame that opens the
-request and each trailing entry that closes it. A word of four letters or more
-in a frame, a clause or a mapped form may be typed one edit from the word
-listed (a letter added, dropped or changed, or two neighbours swapped); a
-lead-in, a trailing entry and the act's verb are read as written. A mapped
-form (put X -> install X, revert X -> roll back X, need X installed ->
-install X) is read only where ``holds`` accepts its object: a name the package
-manager's read-only record holds. The object is never read as anything but
-what was typed.
+act_plain_form() reads such a request in the package rules' own words, so
+that the rules can be asked once more. It sets aside each lead-in, clause and
+frame that opens the request and each trailing entry that closes it:
+
+* a clause is one of the shared opening clauses (reading_openings, read from
+  data/reading-openings.json), set aside only where a comma or a colon closes
+  it, exactly as the state-question gate sets it aside: the act side and the
+  state side read one list;
+* a lead-in, a frame, a trailing entry and the mapped forms are the closed
+  lists of data/act-plain-forms.json;
+* a word typed off is read as the word it stands for only where a closed list
+  names it: this module's own (typed_off) or the shared openings' list
+  (reading_openings.typed_off). No edit rule reads a word: an ordinary word
+  one edit from a listed word ("won't" and "don't", "go" and "do") would be
+  read as that word. A frame, a clause and a mapped form are read through the
+  lists; a lead-in, a trailing entry and the act's verb as written.
+
+A mapped form (put X -> install X, revert X -> roll back X, need X installed
+-> install X) is read only where ``holds`` accepts its object: a name the
+package manager's read-only record holds. The object is never read as
+anything but what was typed.
 
 The result is a plain form only where something was set aside or mapped and
 what remains opens with a verb of the package rules (act_verbs); anything
@@ -43,6 +53,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
+from intergen import reading_openings as _openings
+
 logger = logging.getLogger(__name__)
 
 LISTS_PATH = Path(__file__).with_name("data") / "act-plain-forms.json"
@@ -52,6 +64,8 @@ _OBJECT = "{object}"
 _NAME_RE = re.compile(r"[a-z][\w.+-]*\Z", re.IGNORECASE)
 _TOKEN_RE = re.compile(r"[^\s,:;!?]+|[,:;!?]")
 _PAUSES = frozenset({",", ":", ";"})
+# What closes an opening clause (reading_openings.without_opening_clause).
+_CLAUSE_CLOSES = frozenset({",", ":"})
 _ENDS = frozenset({"!", "?"})
 
 
@@ -68,11 +82,10 @@ class ActPlainForm:
 
 @dataclass(frozen=True)
 class _Lists:
-    fold_min: int
     lead_ins: tuple[tuple[str, ...], ...]
-    clauses: tuple[tuple[str, ...], ...]
     frames: tuple[tuple[str, ...], ...]
     trailing: tuple[tuple[str, ...], ...]
+    typed_off: "dict[str, str]"
     not_objects: frozenset
     act_verbs: frozenset
     mapped: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]
@@ -91,49 +104,44 @@ def _lists() -> "_Lists | None":
     logged as a warning, and every request is then read as typed."""
     try:
         data = json.loads(LISTS_PATH.read_text(encoding="utf-8"))
+        typed_off = {str(k): str(v) for k, v in data["typed_off"].items()}
         return _Lists(
-            fold_min=int(data["fold_min_letters"]),
             lead_ins=_phrases(data["lead_ins"]),
-            clauses=_phrases(data["clauses"]),
             frames=_phrases(data["frames"]),
             trailing=_phrases(data["trailing"]),
+            typed_off=typed_off,
             not_objects=frozenset(data["not_objects"]),
             act_verbs=frozenset(data["act_verbs"]),
             mapped=tuple((tuple(entry["typed"]), tuple(entry["reads"]))
                          for entry in data["mapped"]),
         )
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         logger.warning("the act plain forms at %s could not be read (%s): "
                        "every request to act is read as typed", LISTS_PATH, exc)
         return None
 
 
-def one_edit(typed: str, listed: str) -> bool:
-    """True when ``typed`` is ``listed``, or ``listed`` with one letter added,
-    dropped or changed, or two neighbouring letters swapped."""
-    if typed == listed:
-        return True
-    if abs(len(typed) - len(listed)) > 1:
-        return False
-    if len(typed) == len(listed):
-        diff = [i for i, (a, b) in enumerate(zip(typed, listed)) if a != b]
-        return len(diff) == 1 or (
-            len(diff) == 2 and diff[1] == diff[0] + 1
-            and typed[diff[0]] == listed[diff[1]]
-            and typed[diff[1]] == listed[diff[0]])
-    longer, shorter = (typed, listed) if len(typed) > len(listed) else (listed, typed)
-    return any(longer[:i] + longer[i + 1:] == shorter for i in range(len(longer)))
+def _as_listed(word: str, lists: _Lists) -> str:
+    """The word a typed-off word stands for where a closed list names it (this
+    module's, then the shared openings'), else the word as typed."""
+    return lists.typed_off.get(word) or _openings.typed_off(word)
 
 
-def _word_is(typed: str, listed: str, fold_min: int, fold: bool) -> bool:
-    return typed == listed or (fold and len(listed) >= fold_min
-                               and one_edit(typed, listed))
-
-
-def _opens_with(low: list, phrase: tuple, fold_min: int, fold: bool) -> bool:
-    """The words open with ``phrase`` and something follows it."""
+def _opens_with(low: list, phrase: tuple, lists: _Lists, listed: bool) -> bool:
+    """The words open with ``phrase`` and something follows it; with
+    ``listed``, each word as the closed lists read it, else as written."""
     return len(low) > len(phrase) and all(
-        _word_is(word, entry, fold_min, fold) for word, entry in zip(low, phrase))
+        (_as_listed(word, lists) if listed else word) == entry
+        for word, entry in zip(low, phrase))
+
+
+def _opens_with_clause(low: list, clause: tuple, lists: _Lists) -> bool:
+    """The words open with a shared opening clause, its words as the closed
+    lists read them, closed by a comma or a colon, and something follows."""
+    n = len(clause)
+    return (len(low) > n + 1 and low[n] in _CLAUSE_CLOSES
+            and all(_as_listed(word, lists) == entry
+                    for word, entry in zip(low, clause)))
 
 
 def _closes_with(low: list, phrase: tuple) -> bool:
@@ -161,15 +169,22 @@ def act_plain_form(text: str, *, holds: "Callable[[str], bool] | None" = None
     low = [t.lower() for t in typed]
     set_aside: list = []
 
-    # What opens the request: a clause, a frame or a lead-in, as often as one
-    # opens what is left, each with the pause mark after it.
+    # What opens the request: a shared clause closed by its comma or colon, a
+    # frame or a lead-in, as often as one opens what is left; a frame and a
+    # lead-in with the pause mark after it.
     opened = True
     while opened:
         opened = False
-        for phrases, fold in ((lists.clauses, True), (lists.frames, True),
-                              (lists.lead_ins, False)):
+        clause = next((c for c in _openings.clauses()
+                       if _opens_with_clause(low, c, lists)), None)
+        if clause is not None:
+            set_aside.append(" ".join(typed[:len(clause)]))
+            typed, low = typed[len(clause) + 1:], low[len(clause) + 1:]
+            opened = True
+            continue
+        for phrases, listed in ((lists.frames, True), (lists.lead_ins, False)):
             phrase = next((p for p in phrases
-                           if _opens_with(low, p, lists.fold_min, fold)), None)
+                           if _opens_with(low, p, lists, listed)), None)
             if phrase is None:
                 continue
             set_aside.append(" ".join(typed[:len(phrase)]))
@@ -204,7 +219,7 @@ def act_plain_form(text: str, *, holds: "Callable[[str], bool] | None" = None
                 if not _NAME_RE.match(token) or word in lists.not_objects:
                     break
                 name = token
-            elif not _word_is(word, entry, lists.fold_min, True):
+            elif _as_listed(word, lists) != entry:
                 break
         else:
             if name is None:

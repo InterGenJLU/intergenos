@@ -11,8 +11,13 @@ the closed lists of intergen/data/act-plain-forms.json:
 * each phrasing below reads to the bare form, and the package rules claim
   that plain form as they claim the bare one;
 * the lists' entries are read generally: each opening entry before, and each
-  trailing entry after, each bare act form reads back to the bare form, and
-  a frame or clause word typed one letter off is read as the word listed;
+  trailing entry after, each bare act form reads back to the bare form; the
+  opening clauses are the shared list of intergen/reading_openings.py, set
+  aside only where a comma or a colon closes them, as the state side sets
+  them aside;
+* a word typed off is read as the word it stands for only where a closed list
+  names it (this file's typed_off or the shared openings' list); an ordinary
+  word one edit from a listed word is read as typed;
 * a mapped form (put, revert, need X installed) is read only for an object
   the package manager's record holds; without that record, or for an object
   it does not hold, the request is read as typed;
@@ -26,11 +31,14 @@ the closed lists of intergen/data/act-plain-forms.json:
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 
 import pytest
 
 from intergen import act_plain_form as apf
+from intergen import reading_openings
 from intergen.intents import register_all_intents
 from intergen.semantic import SemanticMatcher
 
@@ -99,12 +107,26 @@ BARE = ("install git", "uninstall steam", "remove htop", "update firefox",
 
 def test_every_opening_entry_before_every_bare_form_reads_back_to_it():
     lists = apf._lists()
-    openings = [" ".join(p) for p in lists.clauses + lists.frames + lists.lead_ins]
+    openings = [" ".join(p) for p in lists.frames + lists.lead_ins]
     assert openings
     for opening in openings:
         for bare in BARE:
             for text in (f"{opening} {bare}", f"{opening}, {bare}", f"{opening}: {bare}"):
                 assert plain(text) == bare, text
+
+
+def test_every_shared_clause_closed_by_its_comma_or_colon_reads_back():
+    assert "clauses" not in json.loads(apf.LISTS_PATH.read_text(encoding="utf-8"))
+    clauses = [" ".join(c) for c in reading_openings.clauses()]
+    assert "don't look it up online" in clauses and "from this machine" in clauses
+    for clause in clauses:
+        for bare in BARE:
+            for text in (f"{clause}, {bare}", f"{clause}: {bare}"):
+                assert plain(text) == bare, text
+            # Not closed by its comma or colon, the clause is the sentence's
+            # own words ("locally installed packages"), as the state side
+            # reads it: nothing is set aside.
+            assert plain(f"{clause} {bare}") is None, clause
 
 
 def test_every_trailing_entry_after_every_bare_form_reads_back_to_it():
@@ -115,24 +137,40 @@ def test_every_trailing_entry_after_every_bare_form_reads_back_to_it():
                 assert plain(text) == bare, text
 
 
-def _one_off(word: str):
-    """The word with a letter dropped, doubled, changed and two swapped."""
-    mid = len(word) // 2
-    yield word[:mid] + word[mid + 1:]
-    yield word[:mid] + word[mid] + word[mid:]
-    yield word[:mid] + ("x" if word[mid] != "x" else "z") + word[mid + 1:]
-    yield word[:mid - 1] + word[mid] + word[mid - 1] + word[mid + 1:]
+def _typed_off_entries():
+    """Every entry of the two closed lists of words typed off: this file's and
+    the shared openings'."""
+    shared = json.loads((Path(reading_openings.__file__).with_name("data")
+                         / "reading-openings.json").read_text(encoding="utf-8"))
+    return sorted(apf._lists().typed_off.items()) + sorted(shared["typed_off"].items())
 
 
-def test_a_frame_or_clause_word_one_letter_off_is_read_as_listed():
+def test_each_word_a_closed_list_names_is_read_as_its_word_in_a_frame_or_clause():
     lists = apf._lists()
-    for phrase in lists.clauses + lists.frames:
-        for i, word in enumerate(phrase):
-            if len(word) < lists.fold_min:
-                continue
-            for typo in _one_off(word):
+    phrases = list(reading_openings.clauses()) + list(lists.frames)
+    read = 0
+    for typo, word in _typed_off_entries():
+        for phrase in phrases:
+            for i, listed in enumerate(phrase):
+                if listed != word:
+                    continue
                 typed = " ".join(phrase[:i] + (typo,) + phrase[i + 1:])
                 assert plain(f"{typed}, install git") == "install git", typed
+                read += 1
+    # wouuld (would you), tihs (from this machine), lok (don't look it up
+    # online) and the shared list's own entries each reach a phrase.
+    assert read >= 3
+    assert plain("need git insatlled") == "install git"
+
+
+@pytest.mark.parametrize("text", (
+    # One edit from a listed word, and no list names it: read as typed (the
+    # one-edit rule read "won't" as "don't" and "go" as "do").
+    "won't look it up online, install git", "go not use the internet, install git",
+    "from thsi machine, install git", "woudl you install git", "could yuo install git",
+    "need git instaled", "plz, install git"))
+def test_an_ordinary_word_one_edit_from_a_listed_word_is_read_as_typed(text):  # noqa: ANN001
+    assert plain(text) is None, text
 
 
 @pytest.mark.parametrize("text", (

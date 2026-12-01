@@ -1,22 +1,22 @@
 {
   "_comment": [
     "The closed lists intergen/act_plain_form.py reads a request to act by.",
-    "Every entry is lower case and is matched as whole words. A word of four",
-    "letters or more in a frame, a clause or a mapped form may be typed at one",
-    "edit from the word listed (fold_min_letters); a lead-in, a trailing entry",
-    "and an act verb are matched as written. The object is never in a list."
+    "Every entry is lower case and is matched as whole words. The opening",
+    "clauses are the shared list of data/reading-openings.json, never this",
+    "file's. typed_off: a word typed off, read as the word it stands for in a",
+    "frame, a clause or a mapped form, beside the shared list's own entries;",
+    "no entry is an English word, and no edit rule reads a word. A lead-in, a",
+    "trailing entry and an act verb are matched as written. The object is never",
+    "in a list."
   ],
-  "fold_min_letters": 4,
+  "typed_off": {
+    "wouuld": "would",
+    "insatlled": "installed",
+    "tihs": "this"
+  },
   "lead_ins": [
     "hey", "hi", "hello", "ok", "okay", "so", "um", "uh", "well", "alright",
     "quick one", "quick question", "real quick"
-  ],
-  "clauses": [
-    "don't look it up online", "do not look it up online",
-    "don't use the internet", "do not use the internet",
-    "without going online", "without searching the web",
-    "without the internet", "offline please",
-    "from this machine", "on this machine"
   ],
   "frames": [
     "would you please", "could you please", "can you please",
