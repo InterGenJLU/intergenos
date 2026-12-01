@@ -227,6 +227,22 @@ def test_the_counts_read_the_form_of_a_what_question_as_the_forms_page_does(driv
     assert (form != "") == (rc.frame_of(text) == "what")
 
 
+def test_a_form_is_read_exactly_where_the_frame_is_what_over_the_corpus(driver):
+    """Over every phrasing the routing suite's grammars expand to (its default seed, cap and budget), the reader of
+    a what question's form gives a form exactly where the frame is what: a what question read without one keeps the
+    bare frame, which no row of the table holds, and a form given elsewhere would change nothing it should."""
+    from intergen.tests.routing_suite import grammar
+    what_of, _ = driver.what_form_reader(rc)
+    corpus = grammar.expand_all(grammar.load_grammars(), seed=grammar.DEFAULT_SEED, cap=grammar.DEFAULT_CAP,
+                                budget=grammar.PER_TEMPLATE_BUDGET)
+    texts = sorted({phrasing.text for phrasing in corpus})
+    forms = [text for text in texts if what_of(text)]
+    apart = [(text, what_of(text), rc.frame_of(text)) for text in texts
+             if (what_of(text) != "") != (rc.frame_of(text) == "what")]
+    assert not apart, apart[:10]
+    assert forms and len(forms) < len(texts)            # both sides are met: what questions and other questions
+
+
 # READ rows of the corpus that no other family names, each with the Subject
 # the readers of the measure gave it (subject.py at the seed of record).
 NAMED_BY_THE_SUBJECT = [
