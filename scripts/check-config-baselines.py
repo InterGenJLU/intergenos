@@ -175,7 +175,19 @@ def main() -> int:
         if len(entries) > args.max_report:
             print(f"     ... and {len(entries) - args.max_report} more")
     if not total_red:
-        print(f"[{PROG}] PASS — every baseline is the stock its owner registered")
+        unjudged = sum(len(info[group]) for group in
+                       (OWNERS_DISAGREE, NO_CHECKSUM_UNREADABLE, NULL_BASELINE))
+        residue = len(info[RESIDUE])
+        compared = len(rows) - unjudged - residue
+        if compared:
+            print(f"[{PROG}] PASS — {compared} judged baseline(s) match the "
+                  "checksum used for comparison.")
+        if unjudged:
+            print(f"[{PROG}] NOT RUN — {unjudged} baseline(s) could not be "
+                  "judged; the reasons are listed above.")
+        if not compared and not unjudged:
+            print(f"[{PROG}] NOT RUN — no baseline requires a comparison "
+                  f"({residue} residue row(s)).")
         return 0
     print(f"[{PROG}] FAIL — {total_red} baseline(s) are not the registered stock:")
     for group in sorted(red):
