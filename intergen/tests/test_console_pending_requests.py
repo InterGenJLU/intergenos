@@ -114,3 +114,23 @@ def test_a_consent_wait_keeps_the_request_pending():
         app.exit.assert_not_called()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("terminal", [
+    {"type": "response", "content": "done"},
+    {"type": "disconnected"},
+])
+def test_partial_text_has_no_live_cursor_after_the_request_ends(terminal):
+    from intergen.tests.test_zz192_p2_21 import _chat_text
+
+    shell = _shell(_RecordingClient())
+
+    async def run():
+        await shell._process_server_message({"type": "stream_start"})
+        await shell._process_server_message({"type": "stream_token", "token": "partial "})
+        assert "partial █" in _chat_text(shell)
+        await shell._process_server_message(terminal)
+        assert "partial" in _chat_text(shell)
+        assert "partial █" not in _chat_text(shell)
+
+    asyncio.run(run())

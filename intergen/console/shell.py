@@ -352,7 +352,8 @@ class ConsoleShell:
                 # The buffer itself is kept as it came, for the answer.
                 r.print(Panel(
                     Text.from_ansi(sanitize_for_display(self._streaming_buffer))
-                    + Text("█", style=f"bold {ACCENT} blink"),
+                    + (Text("█", style=f"bold {ACCENT} blink")
+                       if self._is_streaming else Text("")),
                     title="InterGen",
                     border_style=ACCENT_BRIGHT,
                     padding=(0, 1),
