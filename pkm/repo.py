@@ -74,6 +74,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import rootpaths
+from . import stop
 
 # Forensic-trace shim — defensive import.
 try:
@@ -619,7 +620,11 @@ class RepoManager:
         results = []
         targets = {repo_name: self.repos[repo_name]} if repo_name else self.repos
 
-        for name, config in targets.items():
+        # The repositories are a loop of their own (pkm/stop.py): a TERM in an
+        # index download stops the refresh at once, and one in the replacement
+        # of the cached index below is held until it is whole.
+        for name, config in stop.packages(list(targets.items()), verb="refreshed",
+                                          name=lambda item: item[0]):
             if not config.get("enabled", True):
                 results.append((name, True, "skipped (disabled)"))
                 continue
@@ -691,6 +696,9 @@ class RepoManager:
                 state_path = _state_dir(self._root_or_none()) / f"{name}.json"
                 backups = {}
                 stage = "saving prior cache and generation state"
+                # From here until the cached index, its signature and its
+                # generation state are all in place (or all restored), one write.
+                stop.begin_write(name)
                 for path in (db_path, sig_path, state_path):
                     backup = staging / f"previous-{path.name}"
                     if path.exists():
@@ -737,6 +745,7 @@ class RepoManager:
                     f"synced — {index.package_count} packages, "
                     f"generated {index.generated}"
                 ))
+                stop.done(name)
 
             except IndexFormatError as e:
                 keep_staging = True

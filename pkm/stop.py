@@ -15,7 +15,14 @@ and never installed.
 Stopped is a BaseException, so no handler of an ordinary error inside the
 loop turns it into a failure; pkm's main says what was done and what was not
 (report): a sentence for the person and, last, one line for a caller.
-Outside a transaction's loop a TERM keeps its default.
+
+For the whole of a command that changes the system (command()), a TERM is
+never its default, which would end the command where it landed and say
+nothing: outside a transaction's loop it is held, the loop's first point then
+stops the transaction before its first package, and a command that reaches
+no further point runs to its end. An index refresh is such a loop over the
+repositories it reads: a TERM in an index download stops it at once, and one
+in the replacement of the cached index is held until that is whole.
 """
 
 from __future__ import annotations
@@ -49,6 +56,7 @@ class Stopped(BaseException):
 
 
 class _State:
+    in_command = False
     active = False
     requested = False
     writing: str | None = None
@@ -63,9 +71,25 @@ _state = _State()
 
 def _on_term(signum, frame):
     _state.requested = True
-    if _state.writing is None:
+    if _state.writing is not None:
+        _state.finished = _state.writing
+    elif _state.active:
         raise Stopped(_state.finished)
-    _state.finished = _state.writing
+
+
+@contextlib.contextmanager
+def command():
+    """The run of a command that changes the system: a TERM is held as above
+    from its start to its end, never its default."""
+    previous = signal.signal(signal.SIGTERM, _on_term)
+    _state.in_command = True
+    _state.requested = False
+    _state.writing = _state.finished = None
+    try:
+        yield
+    finally:
+        _state.in_command = False
+        signal.signal(signal.SIGTERM, previous)
 
 
 def check() -> None:
@@ -115,7 +139,10 @@ def packages(items, *, verb: str, name=lambda item: item):
     items = list(items)
     previous = signal.signal(signal.SIGTERM, _on_term)
     _state.active = True
-    _state.requested = os.environ.pop(_HANDED_ON_ENV, "") == "1"
+    # A TERM held since the command began (command()) stops the loop at its
+    # first point, as one carried across pkm's own re-exec does.
+    handed_on = os.environ.pop(_HANDED_ON_ENV, "") == "1"
+    _state.requested = (_state.requested and _state.in_command) or handed_on
     _state.writing = _state.finished = None
     _state.verb, _state.planned, _state.done = verb, [name(i) for i in items], []
     try:

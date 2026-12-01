@@ -1822,7 +1822,10 @@ def _main():
         else:
             db = _open_database()
             try:
-                rc = handler(db, args)
+                # A TERM is held for the command's whole run, never its
+                # default (pkm/stop.py command()).
+                with stop.command():
+                    rc = handler(db, args)
             except stop.Stopped as stopped:
                 # A TERM stopped a transaction between packages (pkm/stop.py).
                 rc = stop.report(stopped)
