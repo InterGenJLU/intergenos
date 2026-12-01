@@ -341,8 +341,8 @@ if [ -x "${M002_GATE}" ]; then
         FAILURES="${FAILURES}\n  FAIL: M-002 — installer runtime binaries missing (T0-3 sub-cluster 2)"
     fi
 else
-    echo "  WARN: M-002 gate script not found at ${M002_GATE} — skipping check"
-    WARN=$((WARN + 1))
+    echo "error: cannot check installer runtime dependencies: ${M002_GATE} is missing or not executable." >&2
+    exit 1
 fi
 
 # ============================================================================
