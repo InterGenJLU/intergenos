@@ -251,6 +251,31 @@ def test_the_printed_finish_completes_the_stopped_install(tmp_path, names, order
     recovery.installed(expected, manual=names)
 
 
+@pytest.mark.parametrize('names,stopped', [
+    pytest.param(['app'], 'app', id='P6-one-name'),
+    pytest.param(['a', 'b'], 'b', id='P7-later-name'),
+])
+def test_the_other_line_puts_a_stopped_removal_back_under_root(tmp_path, names, stopped):
+    recovery = Recovery(tmp_path)
+    installed = recovery.run(['--root', '/work/root', 'install', '--yes', *names])
+    assert installed.returncode == 0, installed.stdout + installed.stderr
+    recovery.stop(['remove', '--yes', *names], stopped, 'remove')
+    command = recovery.printed(recovery.statement(), f'Or put {stopped} back with:')
+    done = recovery.run_printed(command)
+    assert done.returncode == 0, done.stdout + done.stderr
+    recovery.installed([stopped])
+    for name in names:
+        if name != stopped:
+            assert not (recovery.root / 'usr/share' / name).exists()
+
+
+def test_a_removal_on_the_running_system_still_offers_reinstall():
+    from pkm import journal
+
+    assert journal.other_command({'operation': journal.REMOVE, 'package': 'app'}, '/') == (
+        'sudo pkm reinstall app')
+
+
 def test_the_same_command_cannot_overwrite_another_packages_record(tmp_path):
     from pkm import journal
 

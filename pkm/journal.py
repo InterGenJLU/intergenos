@@ -295,7 +295,10 @@ def other_command(record, root):
     removal put back."""
     name = record["package"]
     if record["operation"] == REMOVE:
-        return f"{_pkm(root)} reinstall {name}"
+        command = _pkm(root)
+        if command != "sudo pkm":
+            return f"{command} remove {name} && {command} install {name}"
+        return f"{command} reinstall {name}"
     return f"{_pkm(root)} remove {name}"
 
 

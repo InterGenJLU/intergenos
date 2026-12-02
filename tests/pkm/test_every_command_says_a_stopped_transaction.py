@@ -211,7 +211,7 @@ class EveryCommandSaysIt(_Case):
              f"     Finish the removal with:  sudo pkm --root {self.root} "
              f"remove {NAME}",
              f"     Or put {NAME} back with:  sudo pkm --root {self.root} "
-             f"reinstall {NAME}"])
+             f"remove {NAME} && sudo pkm --root {self.root} install {NAME}"])
         self.assertIn(NAME, done.stdout)
 
     def test_the_command_is_named_where_it_was_not_the_operation_itself(self):
