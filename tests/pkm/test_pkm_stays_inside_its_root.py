@@ -31,6 +31,9 @@ it stands; a stopped install taken back out proves every name its record
 holds; the prune proves the way to each sweep root; the bytecode pass passes
 over a cache that a link leads out of the root. A record can also name a path
 that climbs above the root with '..': the proof walks it, and refuses it.
+
+THE IMPORT. pkm --root ROOT import reads ROOT's own text manifests into ROOT's
+database, never the manifests of the system pkm runs on.
 """
 from __future__ import annotations
 
@@ -521,6 +524,33 @@ class AStoppedInstallIsTakenOutInsideTheRoot(_Commands):
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertFalse((root / "usr/share/big/payload").exists())
         self.assertFalse((root / "var/lib/igos/pkm.transaction").exists())
+
+
+class AnImportUnderARootReadsTheRootsOwnManifests(_Commands):
+    """pkm --root ROOT import brings ROOT's own text manifests into ROOT's
+    database. It read the manifest directory of the system pkm runs on
+    instead, so the root's database was filled with that system's packages
+    and the root's own were left out."""
+
+    def test_the_roots_own_manifests_and_nothing_else_are_imported(self):
+        root, _outside = self._fresh("import")
+        done = self._pkm(root, *self._install_words())
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertTrue(_manifest(root).is_file())
+        # The database is made again from the root's text manifests alone.
+        db = Path(rootpaths.db_path(root))
+        for made in (db, Path(f"{db}-wal"), Path(f"{db}-shm"), Path(f"{db}-journal")):
+            with contextlib.suppress(FileNotFoundError):
+                made.unlink()
+        done = self._pkm(root, "import")
+        self.assertEqual(done.returncode, 0, done.stdout[-1500:])
+        conn = sqlite3.connect(str(db))
+        try:
+            names = sorted(row[0] for row in conn.execute("SELECT name FROM installed"))
+        finally:
+            conn.close()
+        self.assertEqual(names, ["big"],
+                         f"{len(names)} package(s) in the root's database:\n{done.stdout[-1500:]}")
 
 
 class ThePruneAndTheBytecodePassStayInsideTheRoot(_Root):

@@ -5533,7 +5533,12 @@ def cmd_import(db, args):
         op.tick(note=f"{index:,} of {total:,} — {name}")
 
     try:
-        count = db.import_manifests(on_manifest=_on_manifest)
+        # The manifests of the install root this command was given: under
+        # --root ROOT they are ROOT's own, never those of the system pkm
+        # runs on. Under / this is the same directory as before.
+        count = db.import_manifests(
+            manifest_dir=rootpaths.manifest_dir(install_root()),
+            on_manifest=_on_manifest)
     except Exception:
         op.failed()
         raise
