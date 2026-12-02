@@ -91,7 +91,7 @@ def test_the_table_is_the_set_of_the_counts(counts):
                                          "read templates of the class"]
     stated = [list(f[:7]) for f in rc.SUBJECT_FEATURES]
     assert stated == counts["features"]
-    assert len(stated) == 55
+    assert len(stated) == 58
     order = [(f.names, f.frame, f.kind, f.asked) for f in rc.SUBJECT_FEATURES]
     assert order == sorted(order) and len(set(order)) == len(order)
 
@@ -102,7 +102,7 @@ def test_the_gates_are_the_gates_of_the_counts(counts):
                                       "read templates of the group"]
     stated = [list(g) for g in rc.SUBJECT_GATES]
     assert stated == counts["gates"]
-    assert len(stated) == 49
+    assert len(stated) == 55
     order = [g[:3] for g in rc.SUBJECT_GATES]
     assert order == sorted(order) and len(set(order)) == len(order)
 
@@ -128,26 +128,26 @@ def test_what_the_head_states_by_count_is_counted(counts):
     by = {}
     for f in rc.SUBJECT_FEATURES:
         by[f.names] = by.get(f.names, 0) + 1
-    assert by == {1: 5, 2: 12, 3: 8, 4: 10, 5: 2, 6: 3, 7: 4, 8: 10, 10: 1}
+    assert by == {1: 6, 2: 13, 3: 8, 4: 10, 5: 2, 6: 4, 7: 4, 8: 10, 10: 1}
     assert counts["read_features_left_out_for_a_class_the_text_names_none_of"] == 7
-    assert counts["seen_on_the_read_side"] == 1123
+    assert counts["seen_on_the_read_side"] == 1168
     assert (counts["read_phrasings"], counts["read_templates"]) == (12032, 86)
     assert counts["counted_from"]["rows"] == 25380
 
 
 def test_the_counts_name_the_readers_they_were_counted_with(counts, driver):
-    """Where the tree holds the subject reader, the reader of what is asked or
-    the reader of a what question's form, the counts were counted with it;
-    where it holds none, they name the readers that stood in."""
+    """The counts were counted with the tree's own readers, the subject
+    reader, the reader of what is asked and the reader of a what question's
+    form, and they name them; no table of another reader is in them."""
     readers = counts["counted_from"]["readers"]
-    assert set(readers) == {"kinds", "asked", "what"}
-    for name, reader, function in (("kinds", "intergen.subject_kinds", "read_subject_kinds"),
-                                   ("asked", "intergen.request_asked", "read_request_asked"),
-                                   ("what", "intergen.request_asked", "read_what_form")):
-        held = (importlib.util.find_spec(reader) is not None
-                and hasattr(importlib.import_module(reader), function))
-        assert readers[name] == (f"{reader}.{function}" if held else driver.STAND_IN), name
-    assert (counts["counted_from"]["table_sha256"] is None) == (readers["kinds"] != driver.STAND_IN)
+    assert readers == {"kinds": "intergen.subject_kinds.read_subject_kinds",
+                       "asked": "intergen.request_asked.read_request_asked",
+                       "what": "intergen.request_asked.read_what_form"}
+    assert driver.READERS == readers
+    for name, path in readers.items():
+        module, function = path.rsplit(".", 1)
+        assert callable(getattr(importlib.import_module(module), function)), name
+    assert "table_sha256" not in counts["counted_from"]
 
 
 @pytest.mark.parametrize("text, frame", [
@@ -202,7 +202,7 @@ def test_the_form_of_a_what_question_is_the_frames_value_where_the_frame_is_what
 
 
 # The forms page's lines, as the counts' reader of a what question's form
-# reads them (the reader the tree holds, or the page's standing in for it).
+# reads them (the reader the tree holds).
 WHAT_FORM_OF = [
     ("what does swap mean", "means"),
     ("what is swap short for", "means"),
@@ -222,7 +222,7 @@ WHAT_FORM_OF = [
 
 @pytest.mark.parametrize("text, form", WHAT_FORM_OF)
 def test_the_counts_read_the_form_of_a_what_question_as_the_forms_page_does(driver, text, form):
-    what_of, _ = driver.what_form_reader(rc)
+    what_of, _ = driver.what_form_reader()
     assert what_of(text) == form
     assert (form != "") == (rc.frame_of(text) == "what")
 
@@ -232,7 +232,7 @@ def test_a_form_is_read_exactly_where_the_frame_is_what_over_the_corpus(driver):
     a what question's form gives a form exactly where the frame is what: a what question read without one keeps the
     bare frame, which no row of the table holds, and a form given elsewhere would change nothing it should."""
     from intergen.tests.routing_suite import grammar
-    what_of, _ = driver.what_form_reader(rc)
+    what_of, _ = driver.what_form_reader()
     corpus = grammar.expand_all(grammar.load_grammars(), seed=grammar.DEFAULT_SEED, cap=grammar.DEFAULT_CAP,
                                 budget=grammar.PER_TEMPLATE_BUDGET)
     texts = sorted({phrasing.text for phrasing in corpus})

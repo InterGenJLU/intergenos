@@ -1148,10 +1148,10 @@ TEXT_PAIRS = (
 # THE FOURTH FAMILY, stated from its own pass over the READ rows
 # (subject_counts.json, "features" and "gates"). THE HELD SIDE HAS NOT
 # COUNTED IT: no row carries a mark, and each holds its read counts alone.
-# BY COUNT: of the 1123 features seen on the read side, 62 hold the rule's
-# share for one class; the 7 of class 9 are counted and left out, and 55
-# name a class: 5 class 1, 12 class 2, 8 class 3, 10 class 4, 2 class 5, 3
-# class 6, 4 class 7, 10 class 8 and 1 class 10. 49 gate a turn.
+# BY COUNT: of the 1168 features seen on the read side, 65 hold the rule's
+# share for one class; the 7 of class 9 are counted and left out, and 58
+# name a class: 6 class 1, 13 class 2, 8 class 3, 10 class 4, 2 class 5, 4
+# class 6, 4 class 7, 10 class 8 and 1 class 10. 55 gate a turn.
 SUBJECT_FEATURES: tuple[SubjectFeature, ...] = (
     # frame, kind, asked: class; read phrasings, of the class, read
     # templates of the class
@@ -1159,8 +1159,10 @@ SUBJECT_FEATURES: tuple[SubjectFeature, ...] = (
     SubjectFeature("verb:install", "package", "A", 1, 164, 164, 6),
     SubjectFeature("verb:put", "assistant", "AS", 1, 93, 93, 3),
     SubjectFeature("verb:put", "machine", "AS", 1, 174, 174, 3),
+    SubjectFeature("verb:put", "part:whole", "AS", 1, 141, 141, 3),
     SubjectFeature("verb:put", "unit", "AS", 1, 114, 114, 3),
-    SubjectFeature("be", "part:run", "S", 2, 55, 55, 4),
+    SubjectFeature("be", "part:run", "S", 2, 69, 69, 5),
+    SubjectFeature("how-quantity", "part:resource", "S", 2, 125, 125, 3),
     SubjectFeature("how-quantity", "unit", "S", 2, 54, 54, 3),
     SubjectFeature("what-doing", "cache:cpu_info", "", 2, 91, 91, 5),
     SubjectFeature("what-doing", "cache:memory_usage", "", 2, 67, 67, 4),
@@ -1194,19 +1196,20 @@ SUBJECT_FEATURES: tuple[SubjectFeature, ...] = (
     SubjectFeature("how-to", "program", "", 5, 60, 60, 3),
     SubjectFeature("what-noun", "machine", "", 6, 39, 39, 3),
     SubjectFeature("what-noun", "part:identity", "", 6, 89, 89, 3),
+    SubjectFeature("what-noun", "part:whole", "", 6, 27, 27, 3),
     SubjectFeature("which", "part:identity", "", 6, 50, 50, 4),
     SubjectFeature("verb:remove", "program", "A", 7, 22, 22, 4),
     SubjectFeature("verb:update", "cache:kernel", "A", 7, 29, 29, 3),
     SubjectFeature("verb:update", "part:identity", "A", 7, 29, 29, 3),
     SubjectFeature("verb:use", "program", "A", 7, 47, 47, 3),
     SubjectFeature("be", "cache:disk_usage", "S", 8, 103, 99, 4),
-    SubjectFeature("be", "part:security", "", 8, 36, 36, 4),
-    SubjectFeature("be", "part:security", "S", 8, 478, 460, 7),
+    SubjectFeature("be", "part:security", "", 8, 37, 37, 4),
+    SubjectFeature("be", "part:security", "S", 8, 490, 486, 7),
     SubjectFeature("verb:check", "assistant", "", 8, 89, 85, 5),
     SubjectFeature("verb:check", "assistant", "S", 8, 56, 54, 5),
     SubjectFeature("verb:check", "mount", "", 8, 95, 95, 3),
     SubjectFeature("verb:check", "part:security", "", 8, 61, 61, 3),
-    SubjectFeature("verb:check", "part:security", "S", 8, 53, 51, 5),
+    SubjectFeature("verb:check", "part:security", "S", 8, 51, 51, 5),
     SubjectFeature("what-noun", "part:security", "S", 8, 58, 58, 3),
     SubjectFeature("who", "part:security", "S", 8, 80, 80, 4),
     SubjectFeature("verb:stop", "none", "A", 10, 46, 46, 6),
@@ -1218,10 +1221,12 @@ SUBJECT_GATES: tuple[SubjectGate, ...] = (
     SubjectGate("be", "cache:disk_usage", "S", 103, 103, 6),
     SubjectGate("be", "machine", "", 49, 49, 5),
     SubjectGate("be", "machine", "S", 72, 72, 6),
-    SubjectGate("be", "part:run", "S", 55, 55, 4),
-    SubjectGate("be", "part:security", "", 36, 36, 4),
+    SubjectGate("be", "part:run", "S", 69, 69, 5),
+    SubjectGate("be", "part:security", "", 37, 37, 4),
+    SubjectGate("be", "part:whole", "S", 20, 20, 3),
     SubjectGate("how-quantity", "cache:memory_usage", "", 77, 77, 5),
     SubjectGate("how-quantity", "part:resource", "", 120, 120, 6),
+    SubjectGate("how-quantity", "part:resource", "S", 125, 125, 3),
     SubjectGate("how-quantity", "reading", "", 120, 120, 6),
     SubjectGate("how-quantity", "unit", "", 22, 22, 3),
     SubjectGate("how-quantity", "unit", "S", 54, 54, 3),
@@ -1229,7 +1234,7 @@ SUBJECT_GATES: tuple[SubjectGate, ...] = (
     SubjectGate("verb:check", "assistant", "S", 56, 56, 6),
     SubjectGate("verb:check", "mount", "", 95, 95, 3),
     SubjectGate("verb:check", "part:security", "", 61, 61, 3),
-    SubjectGate("verb:check", "part:security", "S", 53, 53, 6),
+    SubjectGate("verb:check", "part:security", "S", 51, 51, 5),
     SubjectGate("verb:use", "part:network", "S", 37, 37, 3),
     SubjectGate("what-doing", "cache:cpu_info", "", 91, 91, 5),
     SubjectGate("what-doing", "cache:disk_usage", "", 57, 57, 4),
@@ -1243,6 +1248,7 @@ SUBJECT_GATES: tuple[SubjectGate, ...] = (
     SubjectGate("what-doing", "part:resource", "", 175, 175, 5),
     SubjectGate("what-doing", "part:storage", "", 175, 175, 4),
     SubjectGate("what-doing", "part:storage", "S", 185, 185, 3),
+    SubjectGate("what-doing", "part:whole", "", 69, 69, 5),
     SubjectGate("what-doing", "reading", "", 150, 150, 5),
     SubjectGate("what-doing", "unit", "S", 53, 53, 3),
     SubjectGate("what-doing", "user", "S", 31, 31, 3),
@@ -1251,12 +1257,15 @@ SUBJECT_GATES: tuple[SubjectGate, ...] = (
     SubjectGate("what-is", "machine", "", 57, 57, 5),
     SubjectGate("what-is", "machine", "S", 43, 43, 5),
     SubjectGate("what-is", "part:run", "", 59, 59, 3),
+    SubjectGate("what-is", "part:whole", "", 30, 30, 4),
+    SubjectGate("what-is", "part:whole", "S", 32, 32, 4),
     SubjectGate("what-noun", "cache:cpu_info", "", 28, 28, 3),
     SubjectGate("what-noun", "cache:service_list", "S", 36, 36, 4),
     SubjectGate("what-noun", "machine", "", 39, 39, 3),
     SubjectGate("what-noun", "part:identity", "", 89, 89, 3),
     SubjectGate("what-noun", "part:run", "S", 50, 50, 4),
     SubjectGate("what-noun", "part:security", "S", 58, 58, 3),
+    SubjectGate("what-noun", "part:whole", "", 27, 27, 3),
     SubjectGate("which", "assistant", "", 29, 29, 3),
     SubjectGate("which", "cache:service_list", "S", 53, 53, 4),
     SubjectGate("which", "none", "S", 42, 42, 4),

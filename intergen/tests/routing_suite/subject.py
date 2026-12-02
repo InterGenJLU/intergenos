@@ -1,7 +1,7 @@
 """The fourth family's driver: the measure the subject family of intergen/route_classifier.py is stated from.
 
     python3 -I <tree>/intergen/tests/routing_suite/subject.py --tree <tree> --corpus <corpus.tsv> \
-        --service-inventory <file> --service-inventory-sha256 <sha256> --names <names.tsv> --table <table.tsv> \
+        --service-inventory <file> --service-inventory-sha256 <sha256> --names <names.tsv> \
         (--counts <file> | --check-counts <file>)
 
 THE SIDE. A template of the corpus is on the READ side or the HELD side by the classifier's SIDE_CONSTANT and the
@@ -14,20 +14,17 @@ THE SUBJECT of a phrasing, as the readers of the package read it:
 * THE KINDS. The product's own readers of the turn's subject: the state cache's subjects (cache:KEY), the posture
   reading (posture), the local probes (da:NAME), a place named elsewhere (elsewhere), a unit of the recorded service
   inventory (unit), the system map's words (reading, disk, machine) and the assistant's own words (assistant); and
-  the kinds of the subject reader: a part of the machine by its family (part:FAMILY, from the table of everyday words
-  for a machine's parts) and a name the machine lists by its kind (package, program, unit, device, devclass, mount,
-  dir, user, from --names).
-* WHAT IS ASKED: A where a word of the text changes a machine, S where a word is a state that is read; a word of
-  both lists is S where a form of be stands within three words before it, and A otherwise.
-* THE FORM OF A WHAT QUESTION: "" where the frame of the text is not what; else, read on the words after that what,
-  the first that holds of means (a word of MEANS or a pair of MEANS_PAIRS anywhere after it), doing (a word of DOING
-  or DOING_S in the five words after it), is (the word is what's or whats, or a form of be stands next), do (a word
-  of WHAT_DO stands next) and noun (the rest).
+  the kinds of the subject reader, intergen.subject_kinds.read_subject_kinds: a part of the machine by its family
+  (part:FAMILY, from the tree's table of everyday words for a machine's parts, intergen/data/subject-kinds.tsv) and a
+  name the machine lists by its kind (package, program, unit, device, devclass, mount, dir, user, from --names).
+* WHAT IS ASKED, as intergen.request_asked.read_request_asked reads it: A where a word of the text changes a machine,
+  S where a word is a state that is read, AS for both and "" for neither.
+* THE FORM OF A WHAT QUESTION, as intergen.request_asked.read_what_form reads it: "" where the frame of the text is
+  not what; else means, doing, is, do or noun, read on the words after that what.
 
-The subject reader (intergen.subject_kinds), the reader of what is asked and the reader of a what question's form
-(intergen.request_asked) are read from the tree where it holds them. Where it holds none, the readers of the first
-measure of the family and the forms page's reader of a what question stand in, copied below and named as such in the
-counts: the counts always name the readers they were counted with.
+THE READERS are the tree's own, the three READERS names, and the counts name them. A tree that lacks one of them is
+not measured: its import fails and nothing is counted, for a count made with any other reader would state the family
+from readings the product never makes.
 
 THE SET. The features of each phrasing are the classifier's own subject_features(). The set is fixed by the rule of
 the second family: every feature that stands in at least LEAST_ROWS read phrasings, at least SHARE of them labelled
@@ -47,7 +44,6 @@ import collections
 import csv
 import hashlib
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -57,34 +53,10 @@ FEATURE_COLUMNS = ("frame", "kind", "asked", "class", "read phrasings", "read ph
 GATE_COLUMNS = ("frame", "kind", "asked", "read phrasings", "read phrasings of the group",
                 "read templates of the group")
 
-# THE READERS OF THE FIRST MEASURE, standing in where the tree holds no subject reader or no reader of what is asked:
-# the words a subject word is not, the assistant's own words, and the two typed lists of what is asked.
-STAND_IN = "the first measure's readers, copied in subject.py"
-_SKIP = frozenset("can could will would should may might shall must do does did you i we me us please".split())
-_BE = frozenset("is are was were am be been being isn't aren't".split())
-_HAVE = frozenset("has have had".split())
-_WH = frozenset("what which who where when why what's whats who's where's".split())
-_HOW_TO = frozenset("do can to would should does did could".split())
-ASSISTANT = frozenset("you your yours yourself".split())
-_FUNCTION = (_SKIP | _BE | _HAVE | _WH | _HOW_TO | ASSISTANT | frozenset(
-    "how how's the a an of in on to it its this that these those my mine and or for with not no at by from as if "
-    "there here now then so just any some all very too also".split()))
-ACT = frozenset("stop start restart kill close open enable disable turn switch install uninstall remove delete "
-                "update upgrade downgrade set change make create add block allow unblock mount unmount connect "
-                "disconnect reboot shutdown suspend lock unlock clear clean fix repair run launch quit mute unmute "
-                "pair reset format wipe rename move copy save write edit put give grant revoke".split())
-STATE = frozenset("running active inactive enabled disabled on off up down open closed installed connected "
-                  "mounted listening pending available logged free used full left exposed encrypted working "
-                  "charging playing locked blocked allowed healthy current latest outdated update lock".split())
-# THE FORMS PAGE's READER OF A WHAT QUESTION (form a, with its verbs' forms in s), standing in where the tree holds no
-# intergen.request_asked.read_what_form: its four closed lists and its one rule.
-MEANS = frozenset("mean meaning means meant".split())
-MEANS_PAIRS = frozenset((("short", "for"), ("stand", "for"), ("stands", "for")))
-DOING = frozenset("blocking causing consuming doing draining eating filling happening hogging holding keeping making "
-                  "slowing taking using".split())
-DOING_S = frozenset("blocks causes consumes drains eats fills happens hogs holds keeps makes slows takes uses".split())
-WHAT_DO = frozenset("can could did do does should will would".split())
-WHAT_WORDS = frozenset(("what", "what's", "whats"))
+# THE READERS the counts are counted with, the tree's own, by the name the counts give each.
+READERS = {"kinds": "intergen.subject_kinds.read_subject_kinds",
+           "asked": "intergen.request_asked.read_request_asked",
+           "what": "intergen.request_asked.read_what_form"}
 
 
 class DriverError(Exception):
@@ -111,138 +83,32 @@ def read_names(path: Path) -> dict[str, frozenset[str]]:
     return {kind: frozenset(found) for kind, found in names.items()}
 
 
-def read_table(path: Path) -> tuple[dict[str, frozenset[str]], list[tuple[re.Pattern, str, str]]]:
-    """family TAB entry, a line an entry, # a comment: the table's words, each with its families, and its
-    phrases (an entry that holds a space or a hyphen), each with its family."""
-    words: dict[str, set[str]] = collections.defaultdict(set)
-    phrases = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if line.startswith("#") or not line.strip():
-            continue
-        family, entry = line.split("\t")
-        if " " in entry or "-" in entry:
-            phrases.append((re.compile(r"\b" + re.escape(entry) + r"\b"), family, entry))
-        else:
-            words[entry].add(family)
-    return {word: frozenset(found) for word, found in words.items()}, phrases
+def what_form_reader():  # noqa: ANN201
+    """The reader of a what question's form the tree holds, and its name."""
+    from intergen.request_asked import read_what_form
+    return read_what_form, READERS["what"]
 
 
-def stand_in_kinds(text: str, rc, howto, names, table) -> dict[str, set[str]]:  # noqa: ANN001
-    """The first measure's subject reader: kind to the subject words that gave it."""
-    table_words, table_phrases = table
-    low = text.lower()
-    toks = set(rc.tokens(low))
-    words = (set(toks) | howto._subject_words(text)) - _FUNCTION
-    found: dict[str, set[str]] = collections.defaultdict(set)
-    for word in words:
-        for family in table_words.get(word, ()):
-            found[f"part:{family}"].add(word)
-    for pattern, family, entry in table_phrases:
-        if pattern.search(low):
-            found[f"part:{family}"].add(entry)
-    tabled = {word for got in found.values() for word in got} | set(table_words)
-    for kind, known in names.items():
-        for word in words:
-            if len(word) >= 3 and word in known and word not in tabled:
-                found[kind].add(word)
-    if toks & ASSISTANT:
-        found["assistant"].add("you")
-    return found
-
-
-def stand_in_asked(text: str, rc) -> str:  # noqa: ANN001
-    """The first measure's reader of what is asked of a subject: A, S, AS or ""."""
-    toks = rc.tokens(text.lower())
-    acts = states = False
-    for at, token in enumerate(toks):
-        if token in ACT and token in STATE:
-            if any(before in _BE for before in toks[max(0, at - 3):at]):
-                states = True
-            else:
-                acts = True
-        elif token in ACT:
-            acts = True
-        elif token in STATE:
-            states = True
-    return ("A" if acts else "") + ("S" if states else "")
-
-
-def stand_in_what_form(text: str, rc, read_request_frame) -> str:  # noqa: ANN001
-    """The forms page's reader of a what question's form: "" where the frame of the text is not what; else means,
-    doing, is, do or noun, by the first rule that holds, read on the words after that what."""
-    if rc.frame_of(text) != "what":
-        return ""
-    toks = rc.tokens(read_request_frame(text).text)
-    # The frame's what is the first word of the three: no word of a frame stands before it.
-    at = next(at for at, token in enumerate(toks) if token in WHAT_WORDS)
-    word, rest = toks[at], toks[at + 1:]
-    if MEANS & set(rest) or MEANS_PAIRS & set(zip(rest, rest[1:])):
-        return "means"
-    if (DOING | DOING_S) & set(rest[:5]):
-        return "doing"
-    if word != "what" or (rest and rest[0] in rc.FRAME_BE):
-        return "is"
-    if rest and rest[0] in WHAT_DO:
-        return "do"
-    return "noun"
-
-
-def what_form_reader(rc):  # noqa: ANN001, ANN201
-    """The reader of a what question's form the tree holds (intergen.request_asked.read_what_form), or the forms
-    page's standing in for it, and its name."""
-    try:
-        from intergen.request_asked import read_what_form
-    except ImportError as error:
-        if error.name != "intergen.request_asked":
-            raise
-        from intergen.request_frames import read_request_frame
-
-        def what_of(text):  # noqa: ANN001, ANN202
-            return stand_in_what_form(text, rc, read_request_frame)
-        return what_of, STAND_IN
-    return read_what_form, "intergen.request_asked.read_what_form"
-
-
-def subject_reader(tree: Path, inventory: Path, inventory_sha256: str, names_path: Path, table_path: Path):  # noqa: ANN201
+def subject_reader(tree: Path, inventory: Path, inventory_sha256: str, names_path: Path):  # noqa: ANN201
     """The function that reads a phrasing's Subject, and the names of the readers it asks."""
     put_tree_first(tree)
     from intergen import route_classifier as rc
-    from intergen import howto, router
+    from intergen import router
+    from intergen.request_asked import read_request_asked
+    from intergen.subject_kinds import read_subject_kinds
     from intergen.tests.routing_suite import harness
     units = harness.read_service_inventory(inventory, inventory_sha256)[0]
     names = read_names(names_path)
-    try:
-        from intergen.subject_kinds import read_subject_kinds
-        kinds_reader = "intergen.subject_kinds.read_subject_kinds"
-        def subject_kinds(text):  # noqa: ANN001, ANN202
-            return read_subject_kinds(text, names=names)
-    except ModuleNotFoundError as error:
-        if error.name != "intergen.subject_kinds":
-            raise
-        table = read_table(table_path)
-        kinds_reader = STAND_IN
-        def subject_kinds(text):  # noqa: ANN001, ANN202
-            return stand_in_kinds(text, rc, howto, names, table)
-    try:
-        from intergen.request_asked import read_request_asked
-        asked_reader = "intergen.request_asked.read_request_asked"
-        asked_of = read_request_asked
-    except ModuleNotFoundError as error:
-        if error.name != "intergen.request_asked":
-            raise
-        asked_reader = STAND_IN
-        def asked_of(text):  # noqa: ANN001, ANN202
-            return stand_in_asked(text, rc)
-    what_of, what_reader = what_form_reader(rc)
+    what_of, _ = what_form_reader()
 
     def subject_of(text: str):  # noqa: ANN202
         # The product's own readers, as the walk reads them (router._product_subject_kinds), with the units of the
         # recorded inventory; then the subject reader's kinds.
         found = set(router._product_subject_kinds(text, units))
-        found.update(subject_kinds(text))
-        return rc.Subject(frozenset(found), asked_of(text), what_of(text))
+        found.update(read_subject_kinds(text, names=names))
+        return rc.Subject(frozenset(found), read_request_asked(text), what_of(text))
 
-    return rc, subject_of, {"kinds": kinds_reader, "asked": asked_reader, "what": what_reader}
+    return rc, subject_of, dict(READERS)
 
 
 def side_of(template_id: str, constant: str) -> str:
@@ -296,7 +162,7 @@ def subject_counts(read_rows: list[dict], rc, subject_of) -> dict:  # noqa: ANN0
 
 def counts_text(args) -> str:  # noqa: ANN001
     rc, subject_of, readers = subject_reader(Path(args.tree), Path(args.service_inventory),
-                                             args.service_inventory_sha256, Path(args.names), Path(args.table))
+                                             args.service_inventory_sha256, Path(args.names))
     corpus = Path(args.corpus)
     rows = corpus_rows(corpus)
     counted = subject_counts(the_read_rows(rows, rc.SIDE_CONSTANT), rc, subject_of)
@@ -309,7 +175,6 @@ def counts_text(args) -> str:  # noqa: ANN001
 
     counted_from = {"corpus_sha256": sha256(args.corpus), "rows": len(rows),
                     "service_inventory_sha256": sha256(args.service_inventory), "names_sha256": sha256(args.names),
-                    "table_sha256": sha256(args.table) if readers["kinds"] == STAND_IN else None,
                     "readers": readers, "held_side": "not counted"}
     return json.dumps(dict(counted, counted_from=counted_from, side_constant=rc.SIDE_CONSTANT,
                            least_rows=rc.LEAST_ROWS, least_templates=rc.LEAST_TEMPLATES, share=str(rc.SHARE),
@@ -325,7 +190,6 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--service-inventory", required=True, help="the recorded unit names")
     ap.add_argument("--service-inventory-sha256", required=True, help="the inventory's sha256, asserted")
     ap.add_argument("--names", required=True, help="kind TAB name: the names a machine lists")
-    ap.add_argument("--table", required=True, help="family TAB entry: read only where the tree holds no subject reader")
     ap.add_argument("--counts", help="write the counts to this file")
     ap.add_argument("--check-counts", help="hold this kept file to a fresh count, byte for byte")
     return ap
