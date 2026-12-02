@@ -2401,7 +2401,7 @@ class PackageInstaller:
     def install(self, name, archive_path=None, queue=None, expected_sha256=None,
                 install_reason="manual", reporter=None, sidecars_out=None,
                 name_header_mismatch="refuse", named_on_command_line=False,
-                replacing=False):
+                replacing=False, room_measured=False):
         """Install a package from its .igos.tar.gz archive.
 
         Args:
@@ -2560,8 +2560,12 @@ class PackageInstaller:
             named_on_command_line=named_on_command_line, root=self.root)
         if refusal:
             return False, refusal
-        # The room, before a license is asked for or anything is unpacked.
-        refusal = staging_space_refusal(name, archive_path, root=self.root)
+        # The room, before a license is asked for or anything is unpacked;
+        # not again where the caller measured it while the build this install
+        # replaces still stood (room_measured): after that removal a refusal
+        # can only leave the package removed.
+        refusal = None if room_measured else staging_space_refusal(
+            name, archive_path, root=self.root)
         if refusal:
             return False, f"{refusal} Nothing of {name} was installed."
         disagreement = _name_header_disagreement(archive_path.name, early_pkginfo)

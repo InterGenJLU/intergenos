@@ -3202,7 +3202,8 @@ def _failed_install_next_step(db, name, ok, message, retry):
 
 def _replace_installed(db, installer, remover, installed_pkg, archive_path, *,
                        expected_sha256=None, install_reason=None, reporter=None,
-                       keep_helper_payload=False, sidecars_out=None):
+                       keep_helper_payload=False, sidecars_out=None,
+                       room_measured=False):
     """The one step by which pkm upgrade and pkm reinstall replace an
     installed package.
 
@@ -3232,7 +3233,8 @@ def _replace_installed(db, installer, remover, installed_pkg, archive_path, *,
         extra["sidecars_out"] = sidecars_out
     ok, msg = installer.install(
         name, archive_path=str(archive_path), expected_sha256=expected_sha256,
-        reporter=reporter, replacing=True, **extra)
+        reporter=reporter, replacing=True, room_measured=room_measured,
+        **extra)
     if not ok and is_replacement_mark(
             (db.get_installed(name) or {}).get("degraded")):
         # install() refused or failed before it wrote the new build's row:
@@ -3402,7 +3404,8 @@ def cmd_reinstall(db, args):
         with journal.making_room_for(pkg_name):
             ok, imsg, removed = _replace_installed(
                 db, installer, remover, db.get_installed(pkg_name),
-                archive_path, expected_sha256=expected_sha, reporter=reporter)
+                archive_path, expected_sha256=expected_sha, reporter=reporter,
+                room_measured=True)
         journal.room_no_longer_needed(install_root(), pkg_name)
         if not removed:
             reporter.error(f"remove step failed for {pkg_name}: {imsg}")
@@ -4309,6 +4312,9 @@ def cmd_upgrade(db, args):
                 install_reason=installed_pkg.get("install_reason", "manual"),
                 keep_helper_payload=payload_kept,
                 sidecars_out=pkg_sidecars,
+                # The room was measured before the removal, while the
+                # installed release still stood (refusal_before_replacing).
+                room_measured=True,
             )
         journal.room_no_longer_needed(install_root(), remote_pkg["name"])
         if not removed:

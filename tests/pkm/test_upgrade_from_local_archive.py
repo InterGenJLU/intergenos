@@ -110,7 +110,7 @@ class FakeInstaller:
 
     def install(self, name, archive_path=None, expected_sha256=None,
                 install_reason="manual", reporter=None, sidecars_out=None,
-                queue=None, replacing=False):
+                queue=None, replacing=False, room_measured=False):
         # The bytes install() is handed, read while the command still holds
         # them: a named archive reaches it as pkm's private copy.
         self.calls.append({"name": name, "archive_path": archive_path,

@@ -99,7 +99,7 @@ class FakeInstaller:
 
     def install(self, name, archive_path=None, expected_sha256=None,
                 install_reason="manual", reporter=None, sidecars_out=None,
-                queue=None, replacing=False):
+                queue=None, replacing=False, room_measured=False):
         self.calls.append(name)
         if sidecars_out is not None:
             sidecars_out.extend(self.sidecars)

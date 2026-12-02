@@ -228,6 +228,18 @@ class TheRoomIsCountedInTheBlocksTheFilesTake(unittest.TestCase):
             self.assertIsNone(installer_module.staging_space_refusal(
                 NAME, self.archive, root=str(self.root)))
 
+    def test_an_install_whose_room_its_caller_measured_is_not_measured_again(self):
+        with patch.object(installer_module, "staging_space_refusal", return_value="no room") as measured, \
+             patch.object(installer_module, "_safe_extract_tar", return_value=(False, "stopped here")):
+            ok, msg = self.installer.install(NAME, archive_path=str(self.archive), room_measured=True)
+        measured.assert_not_called()
+        self.assertNotIn("no room", msg)
+        with patch.object(installer_module, "staging_space_refusal", return_value="no room") as measured:
+            ok, msg = self.installer.install(NAME, archive_path=str(self.archive))
+        measured.assert_called_once()
+        self.assertFalse(ok)
+        self.assertIn("no room", msg)
+
     def test_what_a_removal_frees_is_counted_by_the_blocks_its_files_hold(self):
         small = _many_small(self.tmp / f"{NAME}-1.0-2.igos.tar.gz", 2, small=200)
         ok, msg = self.installer.install(NAME, archive_path=str(small))
@@ -350,7 +362,10 @@ def scenario(command, leave, scratch):
             # to unpack and for the files, a tenth on both, less what the
             # removal frees: what install() asks once the removal is done
             ask = int((taken + taken) * 1.1) - taken
-            free = _fill(root, ask if leave == "fit" else taken - 4 * MIB)
+            # an upgrade keeps a rollback copy of the installed build's
+            # archive before its check: exactly what the check asks, then
+            kept = _blocks(one.stat().st_size, block) if command == "upgrade" else 0
+            free = _fill(root, ask + kept if leave == "fit" else taken - 4 * MIB)
             before = _files(root)
             if command == "reinstall":
                 args = argparse.Namespace(packages=[NAME], allow_downgrade=False, assume_yes=True,
@@ -467,6 +482,13 @@ class AReinstallOrAnUpgradeNeverRemovesWhatItCannotPutBack(_NamespaceCase):
         self.assertEqual(found["row"], ["1.0", 1], exchange)
         self.assertEqual(found["files_after"], found["files_before"], exchange)
         self.assertTrue(found["same_bytes"], exchange)
+
+    def test_an_upgrade_with_exactly_the_room_it_is_asked_for_still_installs(self):
+        found = self.run_scenario("upgrade", "fit")
+        exchange = f"$ {found['typed']}\n{found['said']}"
+        self.assertEqual(found["exit"], 0, exchange)
+        self.assertEqual(found["row"], ["1.0", 2], exchange)
+        self.assertEqual(found["files_after"], found["files_before"], exchange)
 
 
 if __name__ == "__main__":
