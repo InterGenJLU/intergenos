@@ -53,6 +53,7 @@ def run_check(module: str, function: str, fakes: dict[str, str],
         result = subprocess.run(
             ["/usr/bin/bash", "-c", script],
             capture_output=True, text=True, env=env, timeout=120, check=False,
+            cwd=str(REPO_ROOT),
         )
     results = {}
     for line in result.stdout.splitlines():
@@ -164,6 +165,49 @@ class HardwareUnclaimedPciTests(unittest.TestCase):
             devices.mkdir(parents=True)
             self.device(devices, "0000:00:1f.6", "0x020000", bound=True)
             status, message = self.result(Path(tmp))
+        self.assertEqual(status, "PASS", message)
+
+
+class IntegrityBadsigTests(unittest.TestCase):
+    """integrity/badsig: the attacker's signature is refused by a verifier shown to accept a good one."""
+
+    def result(self, fakes: dict[str, str]) -> tuple[str, str]:
+        got = run_check("signing", "check_integrity_badsig_rejected", fakes)
+        self.assertIn("integrity/badsig", got, got)
+        return got["integrity/badsig"]
+
+    def test_a_verifier_that_cannot_run_is_a_skip_not_a_pass(self):
+        status, message = self.result({"gpgv": "echo 'gpgv: cannot run here' >&2; exit 2"})
+        self.assertEqual(status, "SKIP", message)
+
+    def test_a_verifier_that_accepts_everything_fails(self):
+        # A broken gate: the real gpgv, handed the release key's good signature
+        # whatever signature it is asked about (the check calls it as
+        # gpgv --keyring K --status-fd=1 SIG DATA).
+        everything = 'exec /usr/bin/gpgv "$1" "$2" "$3" "$(dirname "$4")/good.sig" "$5"'
+        status, message = self.result({"gpgv": everything})
+        self.assertEqual(status, "FAIL", message)
+
+    def test_the_real_verifier_refuses_the_attacker(self):
+        status, message = self.result({})
+        self.assertEqual(status, "PASS", message)
+
+
+class IntegrityAbsentFailclosedTests(unittest.TestCase):
+    """integrity/absent-failclosed: only the staging gate's own refusal of an absent triplet is a PASS."""
+
+    def result(self, fakes: dict[str, str]) -> tuple[str, str]:
+        got = run_check("signing", "check_integrity_absent_failclosed", fakes)
+        self.assertIn("integrity/absent-failclosed", got, got)
+        return got["integrity/absent-failclosed"]
+
+    def test_a_gate_that_cannot_run_is_a_skip_not_a_pass(self):
+        status, message = self.result(
+            {"bash": "echo 'bash: scripts/check-install-integrity-staging.sh: Permission denied' >&2; exit 126"})
+        self.assertEqual(status, "SKIP", message)
+
+    def test_the_real_gate_refuses_the_absent_triplet(self):
+        status, message = self.result({})
         self.assertEqual(status, "PASS", message)
 
 

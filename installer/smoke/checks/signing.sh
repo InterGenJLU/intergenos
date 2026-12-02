@@ -616,11 +616,19 @@ check_integrity_tamper_aborts() {
 }
 
 # M3 — attacker-signed manifest => signature fails (offline gpg fixture).
+# The control proves itself in the same run: the same verifier, keyring and
+# manifest first accept a good signature by the release key, so a refusal of
+# the attacker's signature is the verifier's verdict, not a verifier or a
+# fixture that does not work here. Then only the refusal under test (the
+# attacker's key is not in the release keyring: NO_PUBKEY) is a PASS.
 check_integrity_badsig_rejected() {
-    if ! command -v gpg >/dev/null 2>&1; then
-        check_skip "integrity/badsig" "gpg not in PATH (offline fixture needs gpg)"
-        return
-    fi
+    local tool
+    for tool in gpg gpgv; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            check_skip "integrity/badsig" "$tool is not in PATH, so the offline signature fixture could not run"
+            return
+        fi
+    done
     local d; d="$(mktemp -d)" || { check_skip "integrity/badsig" "mktemp failed"; return; }
     trap '[ -n "${d:-}" ] && rm -rf "$d"' RETURN
     local home="$d/home"; mkdir -p "$home"; chmod 700 "$home"
@@ -642,21 +650,42 @@ EOF
         fi
     done
     printf '# manifest\nSHA256 (core/x.igos.tar.gz) = %064d\n# End of manifest.\n' 0 > "$d/manifest.txt"
-    GNUPGHOME="$home" gpg --batch --yes --pinentry-mode loopback -u "igos-attacker" \
-        --detach-sign --armor --output "$d/manifest.txt.sig" "$d/manifest.txt" >/dev/null 2>&1
-    # Export ONLY the release pubkey as the trust root.
-    GNUPGHOME="$home" gpg --batch --yes --armor --export "igos-release" > "$d/release-key.asc" 2>/dev/null
-    # Verify the attacker-signed manifest against the release key with gpgv
-    # (same shape as verify_manifest_signature) — MUST fail. The attacker signed
-    # with a DIFFERENT key than the release trust root, so gpgv emits NO VALIDSIG
-    # → correctly rejected. (This fixture's release key is a throwaway, not the
-    # real master, so we assert rejection rather than the production fpr pin.)
-    gpg --batch --yes --dearmor -o "$d/r.gpg" "$d/release-key.asc" >/dev/null 2>&1
-    if gpgv --keyring "$d/r.gpg" --status-fd=1 "$d/manifest.txt.sig" "$d/manifest.txt" 2>/dev/null \
-         | grep -qE "^\[GNUPG:\] VALIDSIG "; then
+    # The attacker's signature, a good signature by the release key, and ONLY
+    # the release pubkey as the trust root; each step's own status is checked.
+    if ! GNUPGHOME="$home" gpg --batch --yes --pinentry-mode loopback -u "igos-attacker" \
+            --detach-sign --armor --output "$d/manifest.txt.sig" "$d/manifest.txt" >/dev/null 2>&1 \
+        || ! GNUPGHOME="$home" gpg --batch --yes --pinentry-mode loopback -u "igos-release" \
+            --detach-sign --armor --output "$d/good.sig" "$d/manifest.txt" >/dev/null 2>&1 \
+        || ! GNUPGHOME="$home" gpg --batch --yes --armor --export "igos-release" > "$d/release-key.asc" 2>/dev/null \
+        || [ ! -s "$d/release-key.asc" ] \
+        || ! gpg --batch --yes --dearmor -o "$d/r.gpg" "$d/release-key.asc" >/dev/null 2>&1; then
+        check_skip "integrity/badsig" "the offline signature fixture could not be built here (a signing, export or dearmor step failed)"
+        return
+    fi
+    local release_fpr status rc
+    release_fpr="$(GNUPGHOME="$home" gpg --batch --with-colons --list-keys "igos-release" 2>/dev/null \
+                   | awk -F: '/^fpr/ {print $10; exit}')"
+    # Verify with gpgv (same shape as verify_manifest_signature). First the
+    # good signature: the verifier must accept it as the release key's own.
+    status="$(gpgv --keyring "$d/r.gpg" --status-fd=1 "$d/good.sig" "$d/manifest.txt" 2>/dev/null)"
+    rc=$?
+    if [ "$rc" -ne 0 ] || [ -z "$release_fpr" ] \
+        || ! printf '%s\n' "$status" | grep -q "^\[GNUPG:\] GOODSIG " \
+        || ! printf '%s\n' "$status" | grep -qE "^\[GNUPG:\] VALIDSIG .* ${release_fpr}\$"; then
+        check_skip "integrity/badsig" "the verifier did not accept a good signature by the release key here, so its answer on a foreign one would prove nothing"
+        return
+    fi
+    # Then the attacker's: it MUST fail, and for the reason under test. (This
+    # fixture's release key is a throwaway, not the real master, so we assert
+    # the refusal rather than the production fpr pin.)
+    status="$(gpgv --keyring "$d/r.gpg" --status-fd=1 "$d/manifest.txt.sig" "$d/manifest.txt" 2>/dev/null)"
+    rc=$?
+    if printf '%s\n' "$status" | grep -qE "^\[GNUPG:\] (GOODSIG|VALIDSIG) "; then
         check_fail "integrity/badsig" "attacker-signed manifest VERIFIED against the release key — signature gate is broken"
-    else
+    elif [ "$rc" -ne 0 ] && printf '%s\n' "$status" | grep -q "^\[GNUPG:\] NO_PUBKEY "; then
         check_pass "integrity/badsig" "attacker-signed manifest correctly REJECTED by the release-key trust root"
+    else
+        check_skip "integrity/badsig" "the verifier's answer on the attacker's signature was not the refusal under test (gpgv exit $rc), so the rejection was not proven"
     fi
 }
 
@@ -669,11 +698,29 @@ check_integrity_absent_failclosed() {
     fi
     local d; d="$(mktemp -d)" || { check_skip "integrity/absent-failclosed" "mktemp failed"; return; }
     trap '[ -n "${d:-}" ] && rm -rf "$d"' RETURN
-    mkdir -p "$d/install"  # present dir, NO triplet
-    if bash "$gate" --install-dir "$d/install" >/dev/null 2>&1; then
+    mkdir -p "$d/install" "$d/present"  # present dir, NO triplet; and one holding a placeholder triplet
+    local m out rc
+    for m in intergenos-archive-manifest.txt intergenos-archive-manifest.txt.sig intergenos-release-key.asc; do
+        printf 'placeholder\n' > "$d/present/$m"
+    done
+    # The gate first shows it runs here and reaches its own presence check:
+    # with a placeholder triplet present it speaks in its own voice and does
+    # not name a missing member. (It then refuses the placeholder signature;
+    # its acceptance needs the real release key, which this check never uses.)
+    out="$(bash "$gate" --install-dir "$d/present" 2>&1)"
+    if ! printf '%s\n' "$out" | grep -q '^\[check-install-integrity-staging\] ' \
+        || printf '%s\n' "$out" | grep -q 'missing or empty'; then
+        check_skip "integrity/absent-failclosed" "the staging gate could not run its own check here, so its refusal of an absent triplet was not proven"
+        return
+    fi
+    out="$(bash "$gate" --install-dir "$d/install" 2>&1)"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
         check_fail "integrity/absent-failclosed" "staging gate PASSED with an absent trust triplet — build-side fail-closed broken (red-team R1/M4)"
-    else
+    elif [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q 'FAIL: signed manifest missing or empty'; then
         check_pass "integrity/absent-failclosed" "staging gate refuses to seal an absent trust triplet (build-side fail-closed)"
+    else
+        check_skip "integrity/absent-failclosed" "the staging gate stopped on the absent triplet without its own refusal (exit $rc), so the fail-closed refusal was not proven"
     fi
 }
 
