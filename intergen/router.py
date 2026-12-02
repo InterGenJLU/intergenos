@@ -16430,10 +16430,11 @@ class ConversationRouter(RouterInterface):
                 for clause in turn_clauses(self._turn_typed_text or ""):
                     target = _web_search_target(
                         SemanticMatcher._normalize_input(_without_search_courtesy(clause)))
-                    if target and query == (self._turn_typed_text or "").strip():
-                        # A whole turn can read as a statement while its first
-                        # clause names a search. The fallback query is then
-                        # the whole turn, including the search phrase. Recover
+                    if target and (query == (self._turn_typed_text or "").strip()
+                                   or _without_search_courtesy(query).startswith(
+                                       _without_search_courtesy(clause))):
+                        # A whole turn or its compound part can fall back to
+                        # a query that still holds the search phrase. Recover
                         # only the target's unique span in that typed clause.
                         from intergen.semantic import typed_command_spans
                         spans = typed_command_spans(target, clause)
