@@ -42,6 +42,23 @@ from .parser import Package
 from .content_hash import template_hash
 
 
+def _regular_file_bytes(paths) -> int:
+    """The bytes the regular files among PATHS hold, each inode once, by
+    (st_dev, st_ino): the size a package states. A file with hard links is
+    one file, and a symbolic link is never followed to its target."""
+    seen: set[tuple[int, int]] = set()
+    total = 0
+    for path in paths:
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode) and (st.st_dev, st.st_ino) not in seen:
+            seen.add((st.st_dev, st.st_ino))
+            total += st.st_size
+    return total
+
+
 class PackageTracker:
     """Mixin class providing package tracking methods.
 
@@ -169,12 +186,11 @@ class PackageTracker:
             self.logger.error(f"Staging produced no files for {pkg.name}-{pkg.version}")
             return False
 
-        # Calculate size
-        total_size = sum(
-            os.path.getsize(os.path.join(root, f))
+        # Calculate size: each staged file's inode once, no link followed
+        total_size = _regular_file_bytes(
+            os.path.join(root, f)
             for root, _, files in os.walk(staging_dir)
             for f in files
-            if os.path.isfile(os.path.join(root, f))
         )
         human_size = f"{total_size / 1024 / 1024:.1f}M" if total_size > 1024*1024 else f"{total_size / 1024:.0f}K"
 
@@ -1162,9 +1178,7 @@ class PackageTracker:
 
         file_list = sorted(set(file_list))
 
-        total_size = sum(
-            os.path.getsize(f) for f in new_files if os.path.isfile(f)
-        )
+        total_size = _regular_file_bytes(new_files)
         human_size = f"{total_size / 1024 / 1024:.1f}M" if total_size > 1024*1024 else f"{total_size / 1024:.0f}K"
 
         # Compute hashes from live filesystem (direct_install already deployed)
@@ -1555,10 +1569,7 @@ class PackageTracker:
         # archives and the Step 4.7 / wellformed_pkginfo predicate, which
         # extracts `./.PKGINFO`.
         pkginfo_dir = tempfile.mkdtemp(prefix="igos-pkginfo-")
-        total_size = sum(
-            os.path.getsize(p) for p in new_files
-            if os.path.isfile(p) and not os.path.islink(p)
-        )
+        total_size = _regular_file_bytes(new_files)
         (Path(pkginfo_dir) / ".PKGINFO").write_text(
             self._build_pkginfo(pkg, total_size, len(new_files))
         )

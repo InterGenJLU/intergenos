@@ -1874,7 +1874,8 @@ def staging_place(root="/"):
 
 def empty_the_staging_place(root="/"):
     """Remove what a stopped pkm left unpacked in this root's own staging
-    directory. Returns (entries removed, bytes they held).
+    directory. Returns (entries removed, the bytes their removal returned to
+    the filesystem: each file's blocks once, a file with hard links one file).
 
     pkm removes each staging tree when its work ends, so whatever stands
     here when a command begins was left by a process that was stopped, and
@@ -1899,17 +1900,15 @@ def empty_the_staging_place(root="/"):
     removed = held = 0
     for entry in entries:
         try:
+            # What the removal returns: each file's inode once, in its blocks,
+            # and only one whose links are all in what is removed.
             if entry.is_dir(follow_symlinks=False):
-                size = 0
-                for top, _dirs, names in os.walk(entry.path):
-                    for name in names:
-                        try:
-                            size += os.lstat(os.path.join(top, name)).st_size
-                        except OSError:
-                            pass
+                size = bytes_a_removal_frees(
+                    os.path.join(top, name)
+                    for top, _dirs, names in os.walk(entry.path) for name in names)
                 shutil.rmtree(entry.path)
             else:
-                size = entry.stat(follow_symlinks=False).st_size
+                size = bytes_a_removal_frees([entry.path])
                 os.unlink(entry.path)
         except OSError:
             continue
@@ -1946,6 +1945,35 @@ def _entry_sizes(archive_path):
     with tarfile.open(str(archive_path), "r:gz") as tf:
         return [member.size if member.isfile() else 0 for member in tf
                 if not _is_archive_metadata(member.name.removeprefix("./"))]
+
+
+def _each_inode_once(paths):
+    """The regular files among PATHS, each inode once, by (st_dev, st_ino):
+    an iterable of (its lstat, how many of PATHS are links to it). A file
+    with hard links is one file; a path that is no regular file (a symbolic
+    link is not followed) or that cannot be read is left out."""
+    found = {}
+    for path in dict.fromkeys(os.path.normpath(str(p)) for p in paths):
+        try:
+            st = os.lstat(path)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        key = (st.st_dev, st.st_ino)
+        if key in found:
+            found[key][1] += 1
+        else:
+            found[key] = [st, 1]
+    return found.values()
+
+
+def bytes_a_removal_frees(paths):
+    """What removing PATHS returns to the filesystem: the blocks it gave each
+    regular file's inode, once, and only for an inode whose links are all
+    among PATHS (st_nlink); a file a link elsewhere keeps stays on the disk."""
+    return sum(st.st_blocks * 512 for st, links in _each_inode_once(paths)
+               if links >= st.st_nlink)
 
 
 def unpacked_size(sizes, block):
@@ -3922,17 +3950,13 @@ class PackageInstaller:
             freed=self._installed_bytes(replacing))
 
     def _installed_bytes(self, name):
-        """The bytes the files recorded for NAME hold under the root, in the
-        blocks the filesystem gave them: what removing it frees."""
-        total = 0
-        for row in self.db.get_files(name):
-            try:
-                found = os.lstat(os.path.join(str(self.root), row["path"].lstrip("/")))
-            except OSError:
-                continue
-            if stat.S_ISREG(found.st_mode):
-                total += found.st_blocks * 512
-        return total
+        """What removing NAME frees under the root: the blocks the filesystem
+        gave the files recorded for it, each file's inode once (a file with
+        hard links is one file), and only a file whose links are all NAME's
+        own recorded paths (one a link outside the package keeps stays)."""
+        return bytes_a_removal_frees(
+            os.path.join(str(self.root), row["path"].lstrip("/"))
+            for row in self.db.get_files(name))
 
     def _paths_other_packages_own(self, name, kinds, exempt=()):
         """Compare an archive's paths with what OTHER installed packages own,
@@ -5294,10 +5318,10 @@ class PackageInstaller:
         manifest_dir.mkdir(parents=True, exist_ok=True)
         manifest_path = manifest_dir / f"{name}-{version}"
 
-        total_size = sum(
-            os.path.getsize(str(self.root / f)) for f in file_list
-            if not f.endswith("/") and os.path.isfile(str(self.root / f))
-        )
+        # What the package's regular files hold, each inode once: a file
+        # with hard links is one file, and a symbolic link is not followed.
+        total_size = sum(st.st_size for st, _links in _each_inode_once(
+            str(self.root / f) for f in file_list if not f.endswith("/")))
         if total_size > 1024 * 1024:
             human_size = f"{total_size / 1024 / 1024:.1f}M"
         else:

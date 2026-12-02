@@ -388,8 +388,12 @@ class WhatAStoppedInstallLeftUnpackedIsRemoved(_Case):
 
     def test_a_tree_and_a_file_left_there_go_and_their_size_is_counted(self):
         self._left_behind()
+        # what their removal returns: the blocks the filesystem gave them
+        held = sum(os.lstat(path).st_blocks * 512 for path in (
+            Path(self.place) / f"pkm-{NAME}-abc123" / "usr/share" / NAME / "payload",
+            Path(self.place) / "pkm-named-archive-xyz"))
         self.assertEqual(
-            installer_module.empty_the_staging_place(self.root), (2, 5120))
+            installer_module.empty_the_staging_place(self.root), (2, held))
         self.assertEqual(os.listdir(self.place), [])
         self.assertEqual(stat.S_IMODE(os.lstat(self.place).st_mode), 0o700)
 
