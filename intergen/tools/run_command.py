@@ -22,10 +22,11 @@ import os
 import shlex
 import shutil
 import subprocess
+import threading
 import time
 from typing import Any
 
-from intergen import tool_process
+from intergen import http_deadline, tool_process
 from intergen.interfaces.tool import BaseTool, MachineReach
 from intergen.interfaces.types import SafetyTier, ToolResult, ToolSchema
 from intergen.safety import (classify_command, command_leaves_the_machine, default_in_private_tmp,
@@ -378,6 +379,15 @@ class RunCommandTool(BaseTool):
                     executed=False, outcome="not_started",
                     refusal="the command's time budget ended before it could start",
                 )
+            # The service outlives its client, so it is the started action's
+            # own before the client asks for it: when the turn that started it
+            # ends (the person's Stop or its time limit), the turn's owner stops
+            # it as its own limit does and the reply says whether it was seen
+            # to end (tool_process.end_with_the_turn). A turn already stopped
+            # starts nothing (http_deadline.ActionStopped).
+            client_returned = threading.Event()
+            http_deadline.hand_over(
+                lambda: tool_process.end_with_the_turn(unit, client_returned))
             try:
                 result = subprocess.run(
                     launch,
@@ -390,12 +400,17 @@ class RunCommandTool(BaseTool):
                     timeout=min(timeout, remaining),
                 )
             except subprocess.TimeoutExpired:
+                client_returned.set()
                 # The service outlives a client that gave up, so stop it rather
                 # than leave the command running after its answer is given, and
                 # clear it if the stop left it failed.
                 tool_process.stop_unit(unit, deadline=deadline)
                 tool_process.service_end(unit, deadline=deadline)
                 raise
+            except BaseException:
+                client_returned.set()
+                raise
+            client_returned.set()
             launched, stderr = tool_process.read_launch_report(result.stderr, unit)
             if not launched:
                 # The manager never started the command (systemd-run's start

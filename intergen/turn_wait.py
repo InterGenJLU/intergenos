@@ -6,9 +6,9 @@ The worker receives an operation and its extracted values, without a copied
 application context: its fresh context holds only the action it runs
 (http_deadline.StartedAction), which carries the turn's stop as its is_set.
 Cancellation unwinds the owner and never terminates a Python thread; before it
-unwinds, the owner closes the action (its sockets shut, every further outward
-request refused) and waits a bounded time for its worker, so the reply says
-what the action did. The fixed limit includes workers still running after
+unwinds, the owner closes the action (its sockets shut, every process it
+handed over stopped, every further outward request refused) and waits a
+bounded time for its worker, so the reply says what the action did. The fixed limit includes workers still running after
 abandonment.
 """
 
@@ -103,12 +103,15 @@ class ActionReport(NamedTuple):
     """What an action the turn had started did once the turn's ending reached it.
 
     `state` is "stopped" when an outward request of the action was refused or
-    its socket shut and its worker then ended within ACTION_SETTLE_S;
-    "finished" when an in-process action's worker ended within that time with
-    nothing refused or shut; "running" otherwise, which includes an action
-    ended through its owner's close callback (a process killed), whose own end
-    this side cannot see. `detail`, when an action's own answer was read
-    (run's judge), is that answer's sentence in place of the state's."""
+    its socket shut, or a process it handed over was stopped and seen to end
+    (http_deadline.StartedAction.hand_over), and its worker then ended within
+    ACTION_SETTLE_S; "finished" when an in-process action's worker ended
+    within that time with nothing refused or shut and no process of its still
+    running; "running" otherwise, which includes a handed-over process not
+    seen to end and an action ended through its owner's close callback (a
+    process killed), whose own end this side cannot see. `detail`, when an
+    action's own answer was read (run's judge), is that answer's sentence in
+    place of the state's."""
 
     contacted: tuple[str, ...]  # each host a connection was made to, in order
     state: str
@@ -337,8 +340,14 @@ def run(operation: Callable, *args, label: str, may_complete: bool = False,
                         contacted=tuple(action.contacted), state=verdict[0],
                         detail=verdict[1])
                 else:
-                    refused_or_shut = bool(action.refused or action.shut)
-                    state = ("stopped" if worker_ended and refused_or_shut else
+                    # A process the action handed over says what its close saw
+                    # of its end (StartedAction.hand_over): one not seen to end
+                    # keeps the action running, one seen to end once stopped
+                    # counts as a stop.
+                    processes = action.processes
+                    stopped = bool(action.refused or action.shut or "stopped" in processes)
+                    state = ("running" if "running" in processes else
+                             "stopped" if worker_ended and stopped else
                              "finished" if worker_ended and close is None else "running")
                     ended.action_report = ActionReport(contacted=tuple(action.contacted),
                                                        state=state)

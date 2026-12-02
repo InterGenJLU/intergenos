@@ -179,6 +179,7 @@ import shlex
 import signal
 import stat
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import NamedTuple
@@ -1267,3 +1268,61 @@ def service_end(unit: str, *, deadline: float | None = None) -> ServiceEnd | Non
             logger.warning("clearing the failed tool service %s exited %d: %s", unit,
                            cleared.returncode, str(cleared.stderr or "").strip())
     return ended
+
+
+#: How long the turn's owner gives a tool's service it stops at the turn's end
+#: to be seen to end (end_with_the_turn) before the reply says it was not.
+STOP_SEEN_SECONDS = 2.0
+
+#: The states the manager gives a service whose processes may still run.
+_STILL_RUNNING = frozenset({"active", "activating", "deactivating", "reloading", "refreshing"})
+
+
+def service_running(unit: str, *, deadline: float | None = None) -> bool | None:
+    """Whether the manager that started the tool's service `unit` holds it
+    running (its processes may still run): False once it is inactive, failed
+    or no longer loaded (a service that ended cleanly is collected), True
+    while it is in any other state, None when the manager does not answer."""
+    manager = "--system" if under_the_privileged_runner() else "--user"
+    env = {"PATH": TOOL_PATH, "LANG": "C", "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
+    try:
+        shown = subprocess.run(
+            [SYSTEMCTL, manager, "show", unit, "--property=LoadState,ActiveState"],
+            capture_output=True, text=True, timeout=_cleanup_wait(deadline),
+            check=False, stdin=subprocess.DEVNULL, env=env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.warning("whether the tool service %s still runs could not be read: %s", unit, exc)
+        return None
+    values = dict(line.partition("=")[::2] for line in str(shown.stdout or "").splitlines())
+    if shown.returncode != 0 or "LoadState" not in values or "ActiveState" not in values:
+        return None
+    if values["LoadState"] != "loaded":
+        return False
+    return values["ActiveState"] in _STILL_RUNNING
+
+
+def end_with_the_turn(unit: str, client_returned: threading.Event,
+                      seconds: float = STOP_SEEN_SECONDS) -> str:
+    """End the tool's service `unit` when the turn that started it ends, and
+    say what was seen of its end: the closer a started action holds for it
+    (http_deadline.hand_over), run by the turn's owner before the reply.
+
+    "finished" when its client had returned before the turn's end and the
+    manager no longer holds it running: the command had ended. Otherwise it
+    is stopped as its own limit stops it (stop_unit), again until its client
+    returns, since a stop that comes while the client is still asking the
+    manager for the service finds no service yet; "stopped" once the client
+    has returned and the manager no longer holds it running, "running" when
+    that is not seen within `seconds`: its stop has been asked for, and
+    whether it has ended is not known."""
+    end = time.monotonic() + seconds
+    if client_returned.is_set() and service_running(unit, deadline=end) is False:
+        return "finished"
+    while True:
+        stop_unit(unit, deadline=end)
+        remaining = end - time.monotonic()
+        if client_returned.wait(max(0.0, min(0.05, remaining))):
+            if service_running(unit, deadline=end) is False:
+                return "stopped"
+        if time.monotonic() >= end:
+            return "running"

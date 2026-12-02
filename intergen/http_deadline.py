@@ -9,6 +9,7 @@ import contextvars
 import functools
 import http.client
 import io
+import logging
 import math
 import os
 import selectors
@@ -18,6 +19,8 @@ import threading
 import time
 import urllib.request
 from typing import Callable
+
+logger = logging.getLogger(__name__)
 
 
 class ActionStopped(BaseException):
@@ -38,14 +41,20 @@ class StartedAction:
     name lookup, connection and send made through this module is refused, and
     every socket the action opened is shut. `contacted` names, in order, each
     host a connection was made to: what the reply can say was already sent.
+
+    A process the action starts that outlives its own client (a tool's
+    service) is handed over before it is started (hand_over): the close ends
+    it, and `processes` holds what each close saw of its process's end.
     """
 
     def __init__(self, stopped: Callable[[], bool] | None = None):
         self._stopped = stopped
         self._lock = threading.Lock()
         self._sockets = []
+        self._closers = []
         self._closed = False
         self.contacted: list[str] = []
+        self.processes: list[str] = []
         self.refused = 0
         self.shut = 0
 
@@ -86,14 +95,36 @@ class StartedAction:
             if host not in self.contacted:
                 self.contacted.append(host)
 
+    def hand_over(self, closer: Callable[[], str]) -> None:
+        """Hand the action a process it is about to start: `closer`, called
+        once when the action is closed, ends that process and answers what it
+        saw of its end ("stopped", "finished" or "running"). Refused once
+        stopped, so a process the stop came before is never started."""
+        with self._lock:
+            stopped = self.stopped()
+            if not stopped:
+                self._closers.append(closer)
+        if stopped:
+            self.check()
+
     def close(self) -> None:
-        """The turn's owner ends the action: every socket it opened is shut."""
+        """The turn's owner ends the action: every socket it opened is shut,
+        then every process handed over is ended by its closer."""
         with self._lock:
             self._closed = True
             sockets, self._sockets = self._sockets, []
+            closers, self._closers = self._closers, []
         shut_now = sum(shut(sock) for sock in sockets)
         with self._lock:
             self.shut += shut_now
+        for closer in closers:
+            try:
+                seen = closer()
+            except Exception:  # noqa: BLE001 — an end not seen is said as not seen
+                logger.exception("a process this action started could not be ended")
+                seen = "running"
+            with self._lock:
+                self.processes.append(seen)
 
 
 def shut(sock) -> bool:
@@ -184,6 +215,15 @@ def current_action() -> StartedAction | None:
     action that runs a process of its own looks at its stopped() between
     that process's steps."""
     return _ACTION.get()
+
+
+def hand_over(closer: Callable[[], str]) -> None:
+    """Hand the started action in this context a process it is about to start
+    (StartedAction.hand_over): ActionStopped once its turn has stopped, so the
+    process is not started; nothing outside a started action."""
+    action = _ACTION.get()
+    if action is not None:
+        action.hand_over(closer)
 
 
 def check_action() -> None:
