@@ -23,7 +23,7 @@
 #      made by the release subkey S1 by its full fingerprint (pinned below;
 #      INTERGENOS_GPG_KEY_ID names another): every signing subkey of the
 #      release key verifies under that key, so the signer is read from the
-#      signature.
+#      status lines of that one verification, and only when it succeeded.
 #
 #   3. Master cosignature — if INTERGENOS_GPG_MASTER_KEY_ID is set (the master
 #      key's long key id or full fingerprint), assert a good signature made by
@@ -116,17 +116,23 @@ TMP_GNUPG=$(mktemp -d -t igos-mfst-XXXXXX)
 trap 'rm -rf "$TMP_GNUPG"' EXIT
 chmod 700 "$TMP_GNUPG"
 
+# The status lines of the one verification below, kept only when that run
+# completed successfully: check 2 reads its signers from them and check 3
+# counts from them. A run that failed leaves them empty, whatever it printed.
+status=""
+status_complete=0
 if ! gpg --homedir "$TMP_GNUPG" --no-default-keyring --batch --quiet --import "$KEY" 2>&1; then
     echo "      FAIL: could not import release-key from $KEY"
     FAIL_COUNT=$((FAIL_COUNT + 1))
-elif gpg --homedir "$TMP_GNUPG" --no-default-keyring --batch --verify "$SIG" "$MANIFEST" 2>"$TMP_GNUPG/verify.err"; then
+elif verified=$(gpg --homedir "$TMP_GNUPG" --no-default-keyring --batch --status-fd 1 \
+                    --verify "$SIG" "$MANIFEST" 2>"$TMP_GNUPG/verify.err"); then
+    status="$verified"
+    status_complete=1
     # A good signature by ANY signing subkey of the release key verifies under
     # the embedded key, so the signer is read from the signature itself: one
     # signature, good, made by the release subkey (not by the primary key).
     # Each good signature's signer as "<signing fingerprint> <its primary's>"
     # from its VALIDSIG line, counted only after its own GOODSIG.
-    status=$(gpg --homedir "$TMP_GNUPG" --no-default-keyring --batch --status-fd 1 \
-                 --verify "$SIG" "$MANIFEST" 2>/dev/null || true)
     nsig=$(printf '%s\n' "$status" | awk '$1 == "[GNUPG:]" && $2 == "NEWSIG" {n++} END {print n + 0}')
     signers=$(printf '%s\n' "$status" | awk '
         $1 != "[GNUPG:]" { next }
@@ -151,7 +157,8 @@ elif gpg --homedir "$TMP_GNUPG" --no-default-keyring --batch --verify "$SIG" "$M
         echo "      PASS — signature verifies under the embedded release-key, one signature, signed by the release subkey $signer (read from the signature)"
     fi
 else
-    echo "      FAIL: signature verification failed:"
+    verify_rc=$?
+    echo "      FAIL: signature verification failed (gpg exit $verify_rc):"
     sed 's/^/        /' "$TMP_GNUPG/verify.err"
     FAIL_COUNT=$((FAIL_COUNT + 1))
 fi
@@ -179,19 +186,22 @@ if [ -n "${INTERGENOS_GPG_MASTER_KEY_ID:-}" ]; then
         echo "      FAIL: INTERGENOS_GPG_MASTER_KEY_ID names no key: '$INTERGENOS_GPG_MASTER_KEY_ID'"
         echo "        (expected the master key's long key id, 16 hex digits, or its full fingerprint)"
         FAIL_COUNT=$((FAIL_COUNT + 1))
+    elif [ "$status_complete" -ne 1 ]; then
+        echo "      FAIL: INTERGENOS_GPG_MASTER_KEY_ID is set but the signature's verification did not succeed in check 2,"
+        echo "        so no signature was counted"
+        FAIL_COUNT=$((FAIL_COUNT + 1))
     else
         # Each good signature's signer, as "<signing key fingerprint> <its
-        # primary key fingerprint>" from its VALIDSIG line. A VALIDSIG counts
-        # only after its own signature's GOODSIG (an expired signature, or one
-        # by an expired or revoked key, does not), and NEWSIG starts each
-        # signature afresh.
-        signers=$(gpg --homedir "$TMP_GNUPG" --no-default-keyring --batch --status-fd 1 \
-                      --verify "$SIG" "$MANIFEST" 2>/dev/null \
+        # primary key fingerprint>" from its VALIDSIG line in check 2's status
+        # lines: the one verification, read only when it succeeded. A VALIDSIG
+        # counts only after its own signature's GOODSIG (an expired signature,
+        # or one by an expired or revoked key, does not), and NEWSIG starts
+        # each signature afresh.
+        signers=$(printf '%s\n' "$status" \
                   | awk '$1 != "[GNUPG:]" { next }
                          $2 == "NEWSIG" { good = 0; next }
                          $2 ~ /^(GOODSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|BADSIG|ERRSIG)$/ { good = ($2 == "GOODSIG"); next }
-                         $2 == "VALIDSIG" { if (good) print toupper($3), toupper(NF >= 12 ? $12 : $3); good = 0 }' \
-                  || true)
+                         $2 == "VALIDSIG" { if (good) print toupper($3), toupper(NF >= 12 ? $12 : $3); good = 0 }')
         # The master's own signature is one its primary key made. The release
         # signing keys are subkeys of the master, so a signature by one of them
         # names the master as its primary and is not the master's cosignature.
