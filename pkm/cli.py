@@ -35,6 +35,7 @@ from .installer import (
     DB_FAILED_AFTER_DEPLOY, DB_FAILED_BEFORE_DEPLOY, NamedArchiveRefused,
     hold_named_archive,
     release_held_archives, set_staging_dir, take_out_stopped_install,
+    empty_the_staging_place,
 )
 from .remover import PackageRemover, ancestor_chain, prune_empty_unowned_dirs
 from .hookrecord import WalkInterrupted
@@ -1944,6 +1945,17 @@ def _main():
             sys.exit(2)
         handler = _after_saying_a_stopped_transaction(
             args.command, handler, dry_run_preview)
+        if args.command in PKM_MUTATING_COMMANDS and not dry_run_preview:
+            # Under the exclusive lock just taken: what a stopped pkm left
+            # unpacked in this root's staging directory goes now, and is
+            # said, before it can stand in the way of the next unpack.
+            _left, _held = empty_the_staging_place(install_root())
+            if _left:
+                emit_info(
+                    f"Removed what a stopped pkm had left unpacked in "
+                    f"{rootpaths.staging_dir(install_root())}: "
+                    f"{txn.human_size(_held)} in {_left} "
+                    f"{'entry' if _left == 1 else 'entries'}.")
         if args.command in PKM_READONLY_COMMANDS:
             # The open is inside the guard as well as inside the lock: it is
             # a read of the database like any other and fails the same way.

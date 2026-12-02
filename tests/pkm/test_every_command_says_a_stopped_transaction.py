@@ -337,5 +337,33 @@ class ARecordWhoseTransactionCommittedIsALeftover(_Case):
         self.assertTrue((self.root / RECORD).exists())
 
 
+class WhatAStoppedPkmLeftUnpackedIsRemovedAtTheNextChange(_Case):
+
+    def _left_behind(self):
+        place = Path(rootpaths.staging_dir(self.root))
+        (place / f"pkm-{NAME}-abc123").mkdir(parents=True)
+        os.chmod(place, 0o700)
+        (place / f"pkm-{NAME}-abc123" / "payload").write_bytes(b"x" * 2048)
+        return place
+
+    def test_a_command_that_changes_the_system_removes_it_and_says_so(self):
+        place = self._left_behind()
+        done = self._pkm("install", "--archive", str(self.archive),
+                         "--archive-trust", "loose", "--yes", NAME,
+                         as_root=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        said = " ".join(done.stdout.split())
+        self.assertIn(
+            f"Removed what a stopped pkm had left unpacked in {place}: ", said)
+        self.assertIn(" in 1 entry.", said)
+        self.assertEqual(os.listdir(place), [])
+
+    def test_a_command_that_reads_leaves_it(self):
+        place = self._left_behind()
+        done = self._pkm("list")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(len(os.listdir(place)), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

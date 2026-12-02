@@ -366,5 +366,57 @@ class TheRoomIsMeasuredBeforeAnythingIsUnpackedOrRemoved(_Case):
         self.assertTrue((self.root / "usr/share" / NAME / "payload").is_file())
 
 
+class WhatAStoppedInstallLeftUnpackedIsRemoved(_Case):
+    """A pkm that is stopped leaves its staging tree on the disk, where
+    nothing removes it at a restart. The next command that changes the system
+    empties the root's own staging directory, under its exclusive lock."""
+
+    def _left_behind(self):
+        os.makedirs(self.place, mode=0o700)
+        tree = Path(self.place) / f"pkm-{NAME}-abc123" / "usr/share" / NAME
+        tree.mkdir(parents=True)
+        (tree / "payload").write_bytes(b"x" * 4096)
+        (Path(self.place) / "pkm-named-archive-xyz").write_bytes(b"y" * 1024)
+
+    def test_a_tree_and_a_file_left_there_go_and_their_size_is_counted(self):
+        self._left_behind()
+        self.assertEqual(
+            installer_module.empty_the_staging_place(self.root), (2, 5120))
+        self.assertEqual(os.listdir(self.place), [])
+        self.assertEqual(stat.S_IMODE(os.lstat(self.place).st_mode), 0o700)
+
+    def test_nothing_is_made_where_there_is_no_staging_place(self):
+        self.assertEqual(
+            installer_module.empty_the_staging_place(self.root), (0, 0))
+        self.assertFalse(os.path.lexists(self.place))
+
+    def test_a_link_left_there_is_removed_and_what_it_names_is_not(self):
+        os.makedirs(self.place, mode=0o700)
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "kept").write_text("kept\n")
+        os.symlink(outside, Path(self.place) / "pkm-link")
+        removed, _held = installer_module.empty_the_staging_place(self.root)
+        self.assertEqual(removed, 1)
+        self.assertEqual(os.listdir(self.place), [])
+        self.assertTrue((outside / "kept").is_file())
+
+    def test_a_place_another_account_can_write_to_is_left_as_it_is(self):
+        self._left_behind()
+        os.chmod(self.place, 0o777)
+        self.assertEqual(
+            installer_module.empty_the_staging_place(self.root), (0, 0))
+        self.assertEqual(len(os.listdir(self.place)), 2)
+
+    def test_a_directory_a_person_named_is_not_emptied(self):
+        named = self.tmp / "named"
+        (named / f"pkm-{NAME}-abc123").mkdir(parents=True)
+        installer_module.set_staging_dir(named)
+        self.addCleanup(installer_module.set_staging_dir, None)
+        self.assertEqual(
+            installer_module.empty_the_staging_place(self.root), (0, 0))
+        self.assertTrue((named / f"pkm-{NAME}-abc123").is_dir())
+
+
 if __name__ == "__main__":
     unittest.main()

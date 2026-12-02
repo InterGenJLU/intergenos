@@ -1817,6 +1817,52 @@ def staging_place(root="/"):
         f"--staging-dir DIR.")
 
 
+def empty_the_staging_place(root="/"):
+    """Remove what a stopped pkm left unpacked in this root's own staging
+    directory. Returns (entries removed, bytes they held).
+
+    pkm removes each staging tree when its work ends, so whatever stands
+    here when a command begins was left by a process that was stopped, and
+    on disk it stays until something removes it: a package's whole unpacked
+    size at each stop. THE CALLER HOLDS pkm's EXCLUSIVE LOCK FOR THIS ROOT,
+    so no other pkm is unpacking here.
+
+    Only the root's own directory is emptied, and only where it is the
+    directory staging_place accepts: this account's own, writable by nobody
+    else. A directory a person named with --staging-dir may be shared with
+    another root's pkm, and is left as it is.
+    """
+    place = rootpaths.staging_dir(root)
+    try:
+        made = os.lstat(place)
+        if not (stat.S_ISDIR(made.st_mode) and made.st_uid == os.geteuid()
+                and not stat.S_IMODE(made.st_mode) & 0o022):
+            return 0, 0
+        entries = list(os.scandir(place))
+    except OSError:
+        return 0, 0
+    removed = held = 0
+    for entry in entries:
+        try:
+            if entry.is_dir(follow_symlinks=False):
+                size = 0
+                for top, _dirs, names in os.walk(entry.path):
+                    for name in names:
+                        try:
+                            size += os.lstat(os.path.join(top, name)).st_size
+                        except OSError:
+                            pass
+                shutil.rmtree(entry.path)
+            else:
+                size = entry.stat(follow_symlinks=False).st_size
+                os.unlink(entry.path)
+        except OSError:
+            continue
+        removed += 1
+        held += size
+    return removed, held
+
+
 def _free_bytes(path):
     """The bytes free on the filesystem that holds PATH."""
     return shutil.disk_usage(str(path)).free
