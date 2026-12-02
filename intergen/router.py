@@ -12942,7 +12942,7 @@ class ConversationRouter(RouterInterface):
             glass.emit("decision", "held_search_offer", detail={
                 "offered_query": shown, "held_call_query": True})
             return (f"I can search the web for \"{shown}\" — nothing has been searched "
-                    "yet. Say yes and I will search for exactly that.")
+                    "yet. Want me to look it up? Say yes and I will search for exactly that.")
         self._conv.pending_search_offer = question
         glass.emit("decision", "held_search_offer", detail={
             "offered_query": question, "named": named})
