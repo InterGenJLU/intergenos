@@ -796,35 +796,11 @@ class PackageRemover:
         # Pre-remove hook, ahead of every filesystem change this method
         # makes. Placed after the two checks that can still refuse the
         # removal (not installed, reverse dependencies) so a refused
-        # removal never runs it, and before the file list is read so a
-        # package with no tracked files — which is still a package being
-        # removed — fires it too.
+        # removal never runs it, and before the branch below for a package
+        # with no tracked files, so that package — which is still a package
+        # being removed — fires it too.
         if run_post_remove_hook is None:
             run_post_remove_hook = run_pre_remove_hook
-
-        # The removal's record, open, before its first change (the
-        # pre-remove hook, then the file walk): from this commit on a stop
-        # anywhere reads as an unfinished removal in pkm list and pkm verify,
-        # with the command that finishes it, until the record ends after the
-        # last step. finish_removal() runs a stopped removal again under the
-        # record it left (_removal).
-        # A step that replaces the package (pkm upgrade, pkm reinstall:
-        # replacing=True) takes its payload off disk under the row itself,
-        # marked unfinished in one commit before the walk, and leaves the row:
-        # the commit that writes the new build's row deletes it, so no moment
-        # of the step is without a marked row. It runs no post-remove hook.
-        removal = _removal
-        if replacing and not dry_run:
-            self.db.mark_unfinished_install(pkg["id"], unfinished_replacement_mark(
-                pkg["version"], pkg.get("release") or 1,
-                datetime.now(timezone.utc).isoformat(timespec="seconds")))
-            self.db.conn.commit()
-        elif removal is None and not dry_run:
-            removal = self.db.log_operation(
-                "remove", name, old_version=pkg["version"], ended=False)
-
-        if run_pre_remove_hook and not dry_run:
-            self._run_pre_remove_hook(name, pkg["version"])
 
         # Get file list — the UNION of both of pkm's records, not the
         # database rows alone. The database has been incomplete on real
@@ -855,22 +831,62 @@ class PackageRemover:
         for rel in sorted(self._manifest_recorded_paths(name, pkg["version"])):
             if rel and rel not in db_recorded and rel not in kept_payload:
                 files.append({"path": rel, "is_dir": False})
+
+        # THE RECORD of this transaction, written and on the disk before the
+        # commit below that marks the removal begun (a replacement's mark on
+        # the row, or the open removal's history row), and so before the
+        # first file is removed (pkm/journal.py). A record that cannot be
+        # written (another package's record stands, a committed transaction's
+        # leftover among them, or the disk refuses) ends the removal here,
+        # with nothing marked; if that commit fails, what stood before this
+        # record is put back (journal.restore). From here to the database
+        # commit a stop leaves it standing, and the next pkm command says what
+        # was stopped and how to end it.
+        _record_before = None
         if not dry_run:
-            # THE RECORD of this transaction, written and on the disk before
-            # the first file is removed (pkm/journal.py). From here to the
-            # database commit a stop leaves it standing, and the next pkm
-            # command says what was stopped and how to end it.
             def _recorded(f):
                 rel = f["path"].strip("/")
                 target = str(self.root / rel)
                 is_dir = os.path.isdir(target) and not os.path.islink(target)
                 return rel + "/" if is_dir else rel
+            _record_before = journal.read(self.root)
             try:
                 journal.begin(
                     self.root, journal.REMOVE, name, pkg["version"],
                     [_recorded(f) for f in files], release=pkg.get("release"))
             except journal.TransactionStands as stands:
                 return False, str(stands)
+
+        # The removal's record, open, before its first change (the
+        # pre-remove hook, then the file walk): from this commit on a stop
+        # anywhere reads as an unfinished removal in pkm list and pkm verify,
+        # with the command that finishes it, until the record ends after the
+        # last step. finish_removal() runs a stopped removal again under the
+        # record it left (_removal).
+        # A step that replaces the package (pkm upgrade, pkm reinstall:
+        # replacing=True) takes its payload off disk under the row itself,
+        # marked unfinished in one commit before the walk, and leaves the row:
+        # the commit that writes the new build's row deletes it, so no moment
+        # of the step is without a marked row. It runs no post-remove hook.
+        removal = _removal
+        try:
+            if replacing and not dry_run:
+                self.db.mark_unfinished_install(
+                    pkg["id"], unfinished_replacement_mark(
+                        pkg["version"], pkg.get("release") or 1,
+                        datetime.now(timezone.utc).isoformat(
+                            timespec="seconds")))
+                self.db.conn.commit()
+            elif removal is None and not dry_run:
+                removal = self.db.log_operation(
+                    "remove", name, old_version=pkg["version"], ended=False)
+        except Exception:
+            if not dry_run:
+                journal.restore(self.root, _record_before)
+            raise
+
+        if run_pre_remove_hook and not dry_run:
+            self._run_pre_remove_hook(name, pkg["version"])
 
         if not files:
             from . import txn as _txn

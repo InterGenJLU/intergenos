@@ -612,5 +612,84 @@ class ARemovalThatMakesRoomHandsItsRecordToTheInstall(_Case):
         self.assertEqual((self._standing() or {}).get("package"), NAME)
 
 
+class ARecordThatCannotBeWrittenLeavesNoRow(_Case):
+    """The record of an install is written before the commit that writes the
+    package's row, marked unfinished: a record that cannot be written (another
+    package's record stands, a leftover among them, or the disk refuses) ends
+    the install with no row, so nothing reads the package as installed."""
+
+    def setUp(self):
+        super().setUp()
+        self.other = _make_archive(
+            self.tmp / f"{OTHER}-1.0-1.igos.tar.gz", name=OTHER)
+        self.other_payload = self.root / "usr/share" / OTHER
+
+    def _leftover(self):
+        """A removal of NAME that committed, its record left on the disk."""
+        from pkm import journal
+        self._install()
+        ok, msg = self.remover.remove(NAME)
+        self.assertTrue(ok, msg)
+        journal.begin(self.root, journal.REMOVE, NAME, "1.0",
+                      [f"usr/share/{NAME}/f000"], release=1)
+        self.assertIsNone(self._standing(),
+                          "a committed removal's record is a leftover")
+
+    def test_another_package_s_leftover_refuses_the_install_before_its_row(self):
+        self._leftover()
+        ok, msg = self.installer.install(OTHER, archive_path=str(self.other))
+        self.assertFalse(ok, msg)
+        self.assertIsNone(self.db.get_installed(OTHER),
+                          "a refused install wrote its row")
+        self.assertFalse(self.other_payload.exists())
+        self.assertEqual(self._record()["package"], NAME)
+
+    def test_once_the_leftover_goes_the_same_install_installs(self):
+        from pkm import journal
+        self._leftover()
+        self.installer.install(OTHER, archive_path=str(self.other))
+        journal.clear(self.root)
+        ok, msg = self.installer.install(OTHER, archive_path=str(self.other))
+        self.assertTrue(ok, msg)
+        self.assertEqual(len(list(self.other_payload.glob("f*"))), FILES)
+        self.assertIsNone(self._record())
+
+    def test_another_package_s_leftover_refuses_a_removal_before_it_opens(self):
+        ok, msg = self.installer.install(OTHER, archive_path=str(self.other))
+        self.assertTrue(ok, msg)
+        self._leftover()
+        ok, msg = self.remover.remove(OTHER)
+        self.assertFalse(ok, msg)
+        self.assertEqual(self.db.open_removals(OTHER), [],
+                         "a refused removal left its removal open")
+        self.assertIsNotNone(self.db.get_installed(OTHER))
+        self.assertEqual(len(list(self.other_payload.glob("f*"))), FILES)
+        self.assertEqual(self._record()["package"], NAME)
+
+    def test_another_package_s_leftover_refuses_a_replacement_before_its_mark(self):
+        ok, msg = self.installer.install(OTHER, archive_path=str(self.other))
+        self.assertTrue(ok, msg)
+        self._leftover()
+        ok, msg = self.remover.remove(OTHER, replacing=True)
+        self.assertFalse(ok, msg)
+        row = self.db.get_installed(OTHER)
+        self.assertIsNotNone(row)
+        self.assertIsNone(row.get("degraded"),
+                          "a refused replacement left its mark on the row")
+        self.assertEqual(len(list(self.other_payload.glob("f*"))), FILES)
+        self.assertEqual(self._record()["package"], NAME)
+
+    def test_a_record_the_disk_refuses_leaves_no_row(self):
+        from pkm import journal
+        refused = OSError(28, "No space left on device")
+        with patch.object(journal, "begin", side_effect=refused):
+            with self.assertRaises(OSError):
+                self.installer.install(OTHER, archive_path=str(self.other))
+        self.assertIsNone(self.db.get_installed(OTHER),
+                          "the row stands with no record")
+        self.assertFalse(self.other_payload.exists())
+        self.assertIsNone(self._record())
+
+
 if __name__ == "__main__":
     unittest.main()

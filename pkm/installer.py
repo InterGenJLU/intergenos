@@ -2872,6 +2872,37 @@ class PackageInstaller:
                         f"package's record owns, and the answer was no. "
                         f"Nothing was changed.")
 
+            # THE RECORD of this transaction, written and on the disk before
+            # the row's commit below, and so before the first file is placed
+            # or removed (pkm/journal.py). A record that cannot be written
+            # (another package's record stands, a committed transaction's
+            # leftover among them, or the disk refuses) ends the install here,
+            # with no row written: nothing reads the package as installed. If
+            # the row's commit rolls back, what stood before this record is
+            # put back (journal.restore). From here to the database commit
+            # after the files a stop leaves it standing, and the next pkm
+            # command says what was stopped and how to end it. It names the
+            # files this install places and which of them the disk held
+            # already, so taking a stopped install back out removes what it
+            # placed and nothing that was there before.
+            try:
+                _record_release = int(pkginfo.get("release", 1))
+            except (TypeError, ValueError):
+                _record_release = 1
+            _record_before = journal.read(self.root)
+            try:
+                journal.begin(
+                    self.root, journal.INSTALL, name,
+                    str(pkginfo.get("version")
+                        or self._version_from_archive(name, archive_path.name)),
+                    file_list, release=_record_release,
+                    pre_existing=[rel for rel in file_list
+                                  if os.path.lexists(self.root / rel)],
+                    replacing=replaced_build,
+                )
+            except journal.TransactionStands as stands:
+                return False, str(stands)
+
             # The row first. add_installed + add_files + the unfinished mark +
             # mark_superseded + transfer_file_ownership + log_operation ride
             # one BEGIN/COMMIT, and that commit comes BEFORE the first change
@@ -2968,6 +2999,7 @@ class PackageInstaller:
                 self.db.conn.execute("COMMIT")
             except Exception as e:
                 self.db.conn.execute("ROLLBACK")
+                journal.restore(self.root, _record_before)
                 return False, (
                     f"Install of {name} {version} {DB_FAILED_BEFORE_DEPLOY}. "
                     f"Error: {e}"
@@ -2999,30 +3031,6 @@ class PackageInstaller:
                 _ARCHIVE_METADATA_FILES | _ARCHIVE_METADATA_DIRS
                 | set(config_plan["protect"])
             )
-
-            # THE RECORD of this transaction, written and on the disk
-            # before the first file is placed or removed (pkm/journal.py).
-            # From here to the database commit a stop leaves it standing, and
-            # the next pkm command says what was stopped and how to end it.
-            # It names the files this install places and which of them the
-            # disk held already, so taking a stopped install back out removes
-            # what it placed and nothing that was there before.
-            try:
-                _record_release = int(pkginfo.get("release", 1))
-            except (TypeError, ValueError):
-                _record_release = 1
-            try:
-                journal.begin(
-                    self.root, journal.INSTALL, name,
-                    str(pkginfo.get("version")
-                        or self._version_from_archive(name, archive_path.name)),
-                    file_list, release=_record_release,
-                    pre_existing=[rel for rel in file_list
-                                  if os.path.lexists(self.root / rel)],
-                    replacing=replaced_build,
-                )
-            except journal.TransactionStands as stands:
-                return False, str(stands)
 
             # Drop stale compiled bytecode for every Python module this
             # deploy is about to replace — BEFORE the archive lands.

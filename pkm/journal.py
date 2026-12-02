@@ -165,6 +165,13 @@ def begin(root, operation, package, version, files, release=None,
         "files": [str(entry) for entry in files],
         "pre_existing": [str(entry) for entry in pre_existing],
     }
+    _write(root, record)
+    return record
+
+
+def _write(root, record):
+    """Write ``record`` under the record's name: synced, then renamed into
+    place, so a reader finds the old record or the new one, never a part."""
     target = path(root)
     target.parent.mkdir(parents=True, exist_ok=True)
     partial = target.with_name(target.name + ".new")
@@ -175,7 +182,17 @@ def begin(root, operation, package, version, files, release=None,
         os.fsync(handle.fileno())
     os.replace(partial, target)
     _sync_directory(target.parent)
-    return record
+
+
+def restore(root, before):
+    """Undo begin() for a step whose commit rolled back before its first
+    file: put back the record that stood before it (``before``, as read()
+    returned it), or clear when none stood. begin() never replaces a record
+    that cannot be read, so ``before`` is None or a record as written."""
+    if before is None:
+        return clear(root)
+    _write(root, before)
+    return True
 
 
 def clear(root):
