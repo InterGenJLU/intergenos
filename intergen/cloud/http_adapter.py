@@ -33,12 +33,14 @@ import http.client
 import json
 import logging
 import socket
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Callable, Iterator
 
+from intergen import http_deadline
 from intergen.interfaces.cloud import (
     CloudCallStopped,
     CloudProviderAdapter,
@@ -67,6 +69,10 @@ READ_CHUNK = 4096
 #: sending. One byte past it is read too, to tell a body cut at the bound from
 #: one that ends there.
 ERROR_BODY_LIMIT = 64 * 1024
+
+#: How often a call's own watcher looks at its stop while its request is
+#: opened (_shut_at_the_stop).
+STOP_WATCH_S = 0.01
 
 
 class CloudAdapterError(Exception):
@@ -114,46 +120,37 @@ class _BoundReply(http.client.HTTPResponse):
         self._receive_head(self, super().begin)
 
 
-class _BoundConnection:
-    """A connection whose reply is a _BoundReply."""
+@contextlib.contextmanager
+def _shut_at_the_stop(lock, sockets: list,
+                      should_stop: Callable[[], bool] | None):
+    """For the block's duration a watcher looks at `should_stop` every
+    STOP_WATCH_S and, once it is set, shuts each socket the record holds
+    beneath TLS (http_deadline.shut) under the record's lock, as a transport
+    whose stop is pushed to it shuts its own; a socket the record is handed
+    after that is refused and shut by the record itself
+    (http_deadline.HeldSockets). The watcher ends with the block; a call with
+    no stop has none."""
+    if should_stop is None:
+        yield
+        return
+    done = threading.Event()
 
-    def __init__(self, *args, receive_head: Callable, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self.response_class = functools.partial(
-            _BoundReply, receive_head=receive_head)
+    def watch() -> None:
+        while not done.wait(STOP_WATCH_S):
+            if should_stop():
+                with lock:
+                    for sock in sockets:
+                        http_deadline.shut(sock)
+                return
 
-
-class _BoundHTTPConnection(_BoundConnection, http.client.HTTPConnection):
-    pass
-
-
-class _BoundHTTPSConnection(_BoundConnection, http.client.HTTPSConnection):
-    pass
-
-
-class _BoundHTTPHandler(urllib.request.HTTPHandler):
-    """urllib's HTTP handler, opening a _BoundHTTPConnection."""
-
-    def __init__(self, receive_head: Callable) -> None:
-        super().__init__()
-        self._receive_head = receive_head
-
-    def http_open(self, req):
-        return self.do_open(_BoundHTTPConnection, req,
-                            receive_head=self._receive_head)
-
-
-class _BoundHTTPSHandler(urllib.request.HTTPSHandler):
-    """urllib's HTTPS handler, with its own default TLS context, opening a
-    _BoundHTTPSConnection."""
-
-    def __init__(self, receive_head: Callable) -> None:
-        super().__init__()
-        self._receive_head = receive_head
-
-    def https_open(self, req):
-        return self.do_open(_BoundHTTPSConnection, req, context=self._context,
-                            receive_head=self._receive_head)
+    watcher = threading.Thread(target=watch, name="cloud-call-stop",
+                               daemon=True)
+    watcher.start()
+    try:
+        yield
+    finally:
+        done.set()
+        watcher.join()
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -323,10 +320,13 @@ class HTTPCloudAdapter(CloudProviderAdapter):
             f"({endpoint!r}); use https (http is allowed only for loopback)."
         )
 
+    def _stopped(self) -> CloudCallStopped:
+        return CloudCallStopped(
+            f"{self.name}: the turn this call belonged to has ended")
+
     def _stop_if_asked(self, should_stop: Callable[[], bool] | None) -> None:
         if should_stop is not None and should_stop():
-            raise CloudCallStopped(
-                f"{self.name}: the turn this call belonged to has ended")
+            raise self._stopped()
 
     def _late(self, reading: str, timeout: float) -> str:
         return (f"{self.name}: {reading} was not read within {timeout:g}s, "
@@ -396,21 +396,42 @@ class HTTPCloudAdapter(CloudProviderAdapter):
 
     def _open(self, req: urllib.request.Request, timeout: float,
               should_stop: Callable[[], bool] | None):
-        """The request opened through urllib's own opener but for three of
-        its handlers: the HTTP and HTTPS handlers' connections receive the
-        reply's head through _receive_head, so it is bound as the body is,
-        and the redirect handler follows no redirect, so a 3xx is an
-        HTTPError like any other error reply and the request, the key among
-        its headers, is never sent again, to a redirect's target or
-        anywhere. Every other handler is the standard library's own, as
-        urlopen has them."""
+        """The request opened through http_deadline.open_held: urllib's own
+        opener but for its redirect handler, which follows no redirect, so a
+        3xx is an HTTPError like any other error reply and the request, the
+        key among its headers, is never sent again, to a redirect's target or
+        anywhere; each connection's reply receives its head through
+        _receive_head, so it is bound as the body is. The call's sockets are
+        held as a transport that carries its own stop holds them
+        (http_deadline.HeldSockets): each recorded before its connection
+        begins and its TLS socket before its handshake, the stop looked at
+        before each send. While the request is opened a watcher of the call's
+        own shuts what that record holds at the Stop (_shut_at_the_stop), so
+        a Stop that comes while the connection is made, its handshake runs or
+        the reply's head is awaited ends the connection there, and none of
+        the request is sent after it. An opening that fails once the stop is
+        set has failed by the stop: the call is stopped (CloudCallStopped)."""
         def receive_head(reply: http.client.HTTPResponse,
                          begin: Callable[[], None]) -> None:
             self._receive_head(reply, begin, timeout, should_stop)
-        opener = urllib.request.build_opener(
-            _NoRedirects(), _BoundHTTPHandler(receive_head),
-            _BoundHTTPSHandler(receive_head))
-        return opener.open(req, timeout=timeout)
+
+        def stopped() -> bool:
+            return should_stop is not None and bool(should_stop())
+
+        lock, sockets = threading.Lock(), []
+        held = http_deadline.HeldSockets(lock, sockets, stopped, self._stopped)
+        with _shut_at_the_stop(lock, sockets, should_stop):
+            try:
+                return http_deadline.open_held(
+                    req, timeout=timeout, held=held, handlers=(_NoRedirects(),),
+                    response_class=functools.partial(
+                        _BoundReply, receive_head=receive_head))
+            except (CloudCallStopped, urllib.error.HTTPError):
+                raise
+            except Exception as exc:
+                if stopped():
+                    raise self._stopped() from exc
+                raise
 
     def _read_reply(self, resp, should_stop: Callable[[], bool] | None,
                     timeout: float, limit: int | None = None,

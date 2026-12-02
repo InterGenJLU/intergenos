@@ -298,17 +298,24 @@ def create_connection(address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT,
     raise OSError("getaddrinfo returns an empty list")
 
 
-def open_held(request, *, timeout, held: HeldSockets):
+def open_held(request, *, timeout, held: HeldSockets, handlers=(),
+              response_class=None):
     """Open `request` with urllib's own checks, redirects and TLS, every
     connection made through create_connection with `held`, each TLS socket
     recorded by `held` before its handshake, and `held`'s stop looked at
-    before each send; urllib's response is returned."""
+    before each send; urllib's response is returned. `handlers` join the
+    opener as urllib's build_opener takes them, so one that is a kind of a
+    default handler stands in its place (a redirect handler that follows no
+    redirect, say), and `response_class`, when given, is each connection's
+    reply class."""
     connect = functools.partial(create_connection, held=held)
 
     class HeldConnection:
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self._create_connection = connect
+            if response_class is not None:
+                self.response_class = response_class
 
         def send(self, data):
             held.check()
@@ -341,7 +348,7 @@ def open_held(request, *, timeout, held: HeldSockets):
         def https_open(self, req):
             return self.do_open(HTTPSConnection, req, context=self._context)
 
-    return urllib.request.build_opener(HTTPHandler(), HTTPSHandler()).open(
+    return urllib.request.build_opener(*handlers, HTTPHandler(), HTTPSHandler()).open(
         request, timeout=timeout)
 
 

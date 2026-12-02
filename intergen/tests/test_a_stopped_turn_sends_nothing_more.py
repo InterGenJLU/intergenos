@@ -45,11 +45,28 @@ far side holds a full listen queue, emptied 0.3 s after the stop, after which
 a connection still being made would complete) and during a TLS handshake (its
 far side hears the TLS opening and never answers); the reply comes at once,
 and the connection never completes or ends at once.
+
+The frontier call is held the same way. The person asks their frontier model
+("Ask my frontier model: what is the stopped call probe's answer?") and has
+consented; the call is made as the web surface's frontier request makes it
+(EscalationManager.escalate on a worker whose context binds the frame's stop),
+to a loopback TLS far side whose certificate a CA made for the test signs. The
+far side records every byte it receives with its time and holds the handshake
+until it is released: the person's Stop comes while it is held, the far side
+answers the handshake 0.3 s later, and it must hear nothing after the Stop,
+neither the request (its POST line, the key, the person's words) nor the rest
+of the handshake. Its controls: no Stop, where the far side hears the request
+whole and its answer reaches the person; a Stop before the call, where no
+connection is made; and a redirect, which is not followed.
 """
 
+import contextvars
 import ipaddress
 import json
+import shutil
 import socket
+import ssl
+import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -58,8 +75,12 @@ from types import SimpleNamespace
 import pytest
 
 from intergen import http_deadline, llm, turn_wait, turn_work
+from intergen.cloud import http_adapter
 from intergen.dbus_daemon import InterGenDaemon
-from intergen.interfaces.types import HardwareTierLevel, Message, MessageRole
+from intergen.escalation import EscalationManager
+from intergen.interfaces.cloud import ProviderConfig
+from intergen.interfaces.types import (
+    EscalationMode, HardwareTierLevel, Message, MessageRole)
 from intergen.router import ConversationRouter
 from intergen.semantic import SemanticMatcher
 from intergen.tool_registry import ToolRegistry
@@ -694,3 +715,278 @@ def test_a_stop_during_the_models_tls_handshake_ends_the_connection_at_once(monk
     assert ended_at is not None and ended_at > stop_at, exchange
     assert ended_at - stop_at <= 0.5, exchange
     _model_stopped(model, surface, seen, stop_at, exchange)
+
+
+FRONTIER_ASK = "Ask my frontier model: what is the stopped call probe's answer?"
+FRONTIER_KEY = "PROBE-FRONTIER-KEY"
+FRONTIER_ANSWER = "The stopped call probe's answer, from the far side."
+FRONTIER_STOPPED = ("Phone-a-friend stopped: the conversation it was asked from ended, "
+                    "so no answer was kept.")
+
+
+@pytest.fixture(scope="module")
+def frontier_certificate(tmp_path_factory):
+    """A CA made for this test, and the far side's certificate for localhost
+    and 127.0.0.1 that it signs: (the CA's file, the certificate's, its key's)."""
+    openssl = shutil.which("openssl")
+    assert openssl, "the frontier cases make their certificate with the openssl command"
+    made = tmp_path_factory.mktemp("frontier-tls")
+
+    def run(*args):
+        subprocess.run([openssl, *args], cwd=made, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "ca.key", "-out", "ca.pem",
+        "-days", "1", "-subj", "/CN=frontier-test-ca",
+        "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign")
+    run("req", "-newkey", "rsa:2048", "-nodes", "-keyout", "far.key", "-out", "far.csr",
+        "-subj", "/CN=localhost")
+    (made / "far.ext").write_text("subjectAltName=DNS:localhost,IP:127.0.0.1\n")
+    run("x509", "-req", "-in", "far.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial",
+        "-out", "far.pem", "-days", "1", "-extfile", "far.ext")
+    return str(made / "ca.pem"), str(made / "far.pem"), str(made / "far.key")
+
+
+def _whole(request):
+    """Whether `request` holds an HTTP request's head and all of its body."""
+    head, end, body = request.partition(b"\r\n\r\n")
+    if not end:
+        return False
+    for line in head.split(b"\r\n")[1:]:
+        name, _, value = line.partition(b":")
+        if name.strip().lower() == b"content-length":
+            return len(body) >= int(value)
+    return True
+
+
+class _HeldHandshake:
+    """A loopback TLS far side for one frontier call. It records every chunk
+    it receives with the time it came. Once the TLS opening is in, `opened` is
+    set and the handshake is held, the connection still read, until `release`
+    is set; it then answers the handshake, reads the request whole (decrypted
+    into `request`) and answers it with `answer` when one is given. `ended` is
+    when its caller ended the connection; `failure` is what ended its part."""
+
+    def __init__(self, certificate, answer=None):
+        _ca, cert, key = certificate
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(1)
+        self.port = self.sock.getsockname()[1]
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(cert, key)
+        self.answer = answer
+        self.accepted = threading.Event()
+        self.opened = threading.Event()
+        self.release = threading.Event()
+        self.chunks = []
+        self.request = b""
+        self.ended = None
+        self.failure = None
+        self._done = threading.Event()
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        self.sock.settimeout(10)
+        try:
+            conn, _ = self.sock.accept()
+        except OSError:
+            self._done.set()
+            return
+        self.accepted.set()
+        incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+        tls = self.context.wrap_bio(incoming, outgoing, server_side=True)
+
+        def receive(wait, waiting_for=None):
+            conn.settimeout(wait)
+            try:
+                data = conn.recv(65536)
+            except socket.timeout:
+                if waiting_for is not None:
+                    raise TimeoutError("no %s within %g s" % (waiting_for, wait))
+                return
+            if not data:
+                self.ended = time.monotonic()
+                raise ConnectionError("the caller ended the connection")
+            self.chunks.append((time.monotonic(), data))
+            incoming.write(data)
+
+        def flush():
+            pending = outgoing.read()
+            if pending:
+                conn.sendall(pending)
+
+        try:
+            receive(5, "TLS opening")
+            self.opened.set()
+            while not self.release.is_set():
+                receive(0.01)
+            while True:
+                try:
+                    tls.do_handshake()
+                    break
+                except ssl.SSLWantReadError:
+                    flush()
+                    receive(5, "handshake answer")
+            flush()
+            while not _whole(self.request):
+                try:
+                    self.request += tls.read(65536)
+                except ssl.SSLWantReadError:
+                    receive(5, "whole request")
+            if self.answer is not None:
+                tls.write(self.answer)
+                flush()
+            while True:
+                receive(5, "end of the connection")
+        except OSError as error:  # ssl.SSLError and the ends above among them
+            self.failure = repr(error)
+        finally:
+            conn.close()
+            self._done.set()
+
+    def finish(self, wait=6.0):
+        if not self.accepted.is_set():
+            self.sock.close()
+        self._done.wait(wait)
+        self.sock.close()
+
+
+def _frontier_exchange(monkeypatch, certificate, far, *, stop="never"):
+    """The person's consented frontier request, made as the web surface makes
+    it: EscalationManager.escalate on a worker whose context binds the frame's
+    stop, to `far` through the shipped adapter. `stop` is when the person's
+    Stop comes: "handshake", 0.2 s after the far side has the TLS opening, its
+    handshake released 0.3 s after the Stop; "before", before the call;
+    "never", no Stop, the handshake released at once."""
+    ca, _cert, _key = certificate
+    monkeypatch.setenv("SSL_CERT_FILE", ca)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.setattr(http_adapter, "lookup_secret", lambda keyring_id: FRONTIER_KEY)
+    provider = ProviderConfig(name="probe", adapter="openai", model="probe-model",
+                              api_key_keyring_id="probe",
+                              base_url="https://localhost:%d/v1" % far.port)
+    manager = EscalationManager(mode=EscalationMode.ASK, providers=[provider])
+    frame_stop = threading.Event()
+    context = contextvars.copy_context()
+    context.run(llm.bind_turn_stop, frame_stop)
+    seen = {}
+
+    def serve():
+        try:
+            seen["reply"] = context.run(
+                manager.escalate, [Message(role=MessageRole.USER, content=FRONTIER_ASK)],
+                reason="user-invoked phone-a-friend (test)", user_consented=True)
+        except BaseException as error:  # the exchange records whatever ended it
+            seen["error"] = repr(error)
+        finally:
+            seen["reply_at"] = time.monotonic()
+
+    if stop == "before":
+        frame_stop.set()
+    if stop != "handshake":
+        far.release.set()
+    worker = threading.Thread(target=serve, daemon=True)
+    worker.start()
+    stop_at = None
+    if stop == "handshake":
+        assert far.opened.wait(10), "the frontier call's TLS opening never came"
+        time.sleep(0.2)
+        stop_at = time.monotonic()
+        frame_stop.set()
+        time.sleep(0.3)
+        far.release.set()
+    worker.join(15)
+    assert not worker.is_alive(), "no reply was given"
+    far.finish()
+    return seen, stop_at
+
+
+def _frontier_record(seen, stop_at, far):
+    reply = seen.get("reply")
+    at = stop_at if stop_at is not None else 0.0
+    return {"request": FRONTIER_ASK, "consented": True, "stop_at": stop_at,
+            "reply": None if reply is None else (type(reply).__name__, reply.text),
+            "error": seen.get("error"),
+            "reply_after_the_stop": (None if stop_at is None
+                                     else round(seen["reply_at"] - stop_at, 3)),
+            "far_side": {"accepted": far.accepted.is_set(),
+                         "chunks": [(round(t - at, 3), len(data), data[:1]) for t, data in far.chunks],
+                         "request_head": far.request.partition(b"\r\n\r\n")[0][:300],
+                         "ended": None if far.ended is None else round(far.ended - at, 3),
+                         "failure": far.failure}}
+
+
+def test_the_frontier_control_hears_the_request_whole_and_its_answer_is_read(
+        monkeypatch, frontier_certificate):
+    body = json.dumps({"choices": [{"message": {"role": "assistant", "content": FRONTIER_ANSWER}}],
+                       "usage": {"prompt_tokens": 1, "completion_tokens": 1}}).encode()
+    far = _HeldHandshake(frontier_certificate, answer=(
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n"
+        b"Connection: close\r\n\r\n" % len(body)) + body)
+    seen, _ = _frontier_exchange(monkeypatch, frontier_certificate, far)
+    exchange = _frontier_record(seen, None, far)
+    # The instrument's control: with no Stop the far side hears the request
+    # whole (its POST line, the key and the person's words), and its answer is
+    # what the person reads.
+    assert far.request.startswith(b"POST /v1/chat/completions "), exchange
+    assert FRONTIER_KEY.encode() in far.request, exchange
+    assert FRONTIER_ASK.encode() in far.request, exchange
+    assert "error" not in seen, exchange
+    assert seen["reply"].text == FRONTIER_ANSWER, exchange
+
+
+def test_a_stop_during_the_frontier_calls_tls_handshake_sends_nothing_more(
+        monkeypatch, frontier_certificate):
+    far = _HeldHandshake(frontier_certificate)
+    seen, stop_at = _frontier_exchange(monkeypatch, frontier_certificate, far, stop="handshake")
+    exchange = _frontier_record(seen, stop_at, far)
+    # Before the Stop the far side had the TLS opening on the call's one
+    # connection. After it the far side heard nothing, neither the rest of the
+    # handshake nor any of the request, and the connection was ended at the Stop.
+    assert far.accepted.is_set() and far.chunks, exchange
+    assert far.chunks[0][1][:1] == b"\x16", exchange
+    heard = {"chunks after the Stop (seconds after it, bytes)": [
+                 (round(t - stop_at, 3), len(data)) for t, data in far.chunks if t > stop_at],
+             "the POST line": far.request.startswith(b"POST "),
+             "the key": FRONTIER_KEY.encode() in far.request,
+             "the person's words": FRONTIER_ASK.encode() in far.request,
+             "ended at the Stop": far.ended is not None and 0 < far.ended - stop_at <= 0.25}
+    assert heard == {"chunks after the Stop (seconds after it, bytes)": [],
+                     "the POST line": False, "the key": False, "the person's words": False,
+                     "ended at the Stop": True}, exchange
+    # The person reads, at once, that the call stopped with their conversation.
+    assert "error" not in seen, exchange
+    assert type(seen["reply"]).__name__ == "EscalationNotSent", exchange
+    assert seen["reply"].text == FRONTIER_STOPPED, exchange
+    assert seen["reply_at"] - stop_at <= 0.5, exchange
+
+
+def test_a_frontier_call_stopped_before_it_begins_makes_no_connection(
+        monkeypatch, frontier_certificate):
+    far = _HeldHandshake(frontier_certificate)
+    seen, _ = _frontier_exchange(monkeypatch, frontier_certificate, far, stop="before")
+    exchange = _frontier_record(seen, None, far)
+    assert not far.accepted.is_set() and far.chunks == [], exchange
+    assert type(seen["reply"]).__name__ == "EscalationNotSent", exchange
+    assert seen["reply"].text == FRONTIER_STOPPED, exchange
+
+
+def test_a_frontier_redirect_is_not_followed(monkeypatch, frontier_certificate):
+    elsewhere = _Recording()
+    far = _HeldHandshake(frontier_certificate, answer=(
+        b"HTTP/1.1 302 Found\r\nLocation: https://localhost:%d/v1/chat/completions\r\n"
+        b"Content-Length: 0\r\nConnection: close\r\n\r\n" % elsewhere.port))
+    try:
+        seen, _ = _frontier_exchange(monkeypatch, frontier_certificate, far)
+    finally:
+        elsewhere.close()
+    exchange = dict(_frontier_record(seen, None, far), elsewhere=_far_side(elsewhere, 0.0))
+    # The request reached the provider's address once; the redirect's target
+    # never heard from the call, and the person reads that the frontier model
+    # could not be reached, the redirect named.
+    assert far.request.startswith(b"POST /v1/chat/completions "), exchange
+    assert elsewhere.accepted == [], exchange
+    assert type(seen["reply"]).__name__ == "EscalationNotSent", exchange
+    assert seen["reply"].text.startswith("Frontier model unreachable: "), exchange
+    assert "HTTP 302" in seen["reply"].text, exchange
