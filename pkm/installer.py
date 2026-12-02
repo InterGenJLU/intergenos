@@ -57,6 +57,7 @@ from .database import (
     unfinished_install_mark,
 )
 from . import rootpaths
+from .preflight import SAFETY_MARGIN_MULTIPLIER
 from .repo import _read_package_meta, ArchiveReadError
 from .hooks import (
     CANONICAL_HOOKS_PRE,
@@ -1703,6 +1704,90 @@ def staging_place(root="/"):
         f"--staging-dir DIR.")
 
 
+def _free_bytes(path):
+    """The bytes free on the filesystem that holds PATH."""
+    return shutil.disk_usage(str(path)).free
+
+
+def _device(path):
+    """The filesystem that holds PATH."""
+    return os.stat(str(path)).st_dev
+
+
+def unpacked_size(archive_path, meta=None):
+    """The bytes ARCHIVE unpacks to.
+
+    The size its sealed header states, where it states one (every archive of
+    a release does); otherwise the sum of the sizes of the files it installs,
+    which takes one read of the whole archive.
+    """
+    if meta is None:
+        meta = _read_package_meta(archive_path) or {}
+    stated = meta.get("installed_size")
+    if isinstance(stated, int) and stated > 0:
+        return stated
+    with tarfile.open(str(archive_path), "r:gz") as tf:
+        return sum(member.size for member in tf if member.isfile()
+                   and not _is_archive_metadata(member.name.removeprefix("./")))
+
+
+def staging_space_refusal(name, archive_path, root="/", meta=None, freed=0,
+                          unpack_only=False):
+    """None where there is room to install ARCHIVE; else what to tell the person.
+
+    An install holds the package twice for a while: unpacked in the staging
+    place, and as its files under the root. Both are measured, against what is
+    free where each lands, with the margin the download check uses (a
+    filesystem rounds every file up to its block size). ``freed`` is what a
+    removal that comes before the install will free under the root.
+    ``unpack_only`` measures the unpacking alone, for a check that unpacks and
+    installs nothing. An archive that cannot be read is no refusal here: the
+    checks that read it refuse it in their own words.
+    """
+    from .output import human_size as size
+    try:
+        place = staging_place(root)
+        unpacked = unpacked_size(archive_path, meta)
+    except StagingRefused as refused:
+        return str(refused)
+    except (ArchiveReadError, tarfile.TarError, OSError, EOFError):
+        return None
+    files = 0 if unpack_only else max(unpacked - int(freed or 0), 0)
+    way_out = ("Free that much there, or unpack on another disk with "
+               "--staging-dir DIR.")
+    if _device(place) == _device(root):
+        need = int((unpacked + files) * SAFETY_MARGIN_MULTIPLIER)
+        free = _free_bytes(place)
+        if free >= need:
+            return None
+        if free < int(files * SAFETY_MARGIN_MULTIPLIER):
+            # Unpacking elsewhere would not be enough: the files themselves
+            # do not fit, so the other disk is not offered as the way out.
+            way_out = "Free that much there and try again."
+        if unpack_only:
+            return (f"{name} needs {size(need)} free to unpack in {place} and "
+                    f"{size(free)} is free there, {size(need - free)} short. "
+                    f"{way_out}")
+        for_files = f", {size(files)} for its files" if files else ""
+        return (f"{name} needs {size(need)} of free disk space "
+                f"({size(unpacked)} to unpack in {place}{for_files}, and a "
+                f"margin) and {size(free)} is free there, "
+                f"{size(need - free)} short. {way_out}")
+    need = int(unpacked * SAFETY_MARGIN_MULTIPLIER)
+    free = _free_bytes(place)
+    if free < need:
+        return (f"{name} needs {size(need)} free to unpack in {place} and "
+                f"{size(free)} is free there, {size(need - free)} short. "
+                f"{way_out}")
+    need = int(files * SAFETY_MARGIN_MULTIPLIER)
+    free = _free_bytes(root)
+    if free < need:
+        return (f"{name} needs {size(need)} free under {root} for its files "
+                f"and {size(free)} is free there, {size(need - free)} short. "
+                f"Free that much there.")
+    return None
+
+
 def archive_preflight(name, archive_path, expected_sha256=None,
                       name_header_mismatch="refuse", named_on_command_line=False,
                       root="/", check_payload=False):
@@ -1743,6 +1828,10 @@ def archive_preflight(name, archive_path, expected_sha256=None,
         return {}, (f"Refusing to install {archive_path.name}: {disagreement} "
                     f"Nothing was changed. {remedy}.")
     if check_payload:
+        refusal = staging_space_refusal(name, archive_path, root=root,
+                                        meta=meta, unpack_only=True)
+        if refusal:
+            return {}, refusal
         try:
             place = staging_place(root)
         except StagingRefused as refused:
@@ -1978,8 +2067,18 @@ def hold_named_archive(named, root="/"):
     directory = directory_fd = None
     leaf = os.path.basename(named)
     try:
-        directory = tempfile.mkdtemp(prefix="pkm-named-archive-",
-                                     dir=staging_place(root))
+        place = staging_place(root)
+        needed, free = os.fstat(fd).st_size, _free_bytes(place)
+        if free < needed:
+            from .output import human_size
+            raise NamedArchiveRefused(
+                f"pkm keeps a private copy of {named} while it checks and "
+                f"installs it, and there is no room for it: the copy needs "
+                f"{human_size(needed)} in {place} and {human_size(free)} is "
+                f"free there, {human_size(needed - free)} short. Nothing was "
+                f"changed. Free that much there, or name another directory "
+                f"with --staging-dir DIR.")
+        directory = tempfile.mkdtemp(prefix="pkm-named-archive-", dir=place)
         directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY
                                | os.O_NOFOLLOW | os.O_CLOEXEC)
         made = os.fstat(directory_fd)
@@ -2194,6 +2293,11 @@ class PackageInstaller:
             named_on_command_line=named_on_command_line, root=self.root)
         if refusal:
             return False, refusal
+        # The room, before a license is asked for or anything is unpacked.
+        refusal = staging_space_refusal(
+            name, archive_path, root=self.root, meta=early_pkginfo)
+        if refusal:
+            return False, f"{refusal} Nothing of {name} was installed."
         disagreement = _name_header_disagreement(archive_path.name, early_pkginfo)
         if disagreement:
             line = (f"{disagreement} Installing the build the header "
@@ -3475,7 +3579,24 @@ class PackageInstaller:
         kind_changes, _ = self._paths_other_packages_own(name, kinds, exempt)
         if kind_changes:
             return _kind_change_refusal(name, kind_changes)
-        return None
+        # The room, while the installed release still stands: an install that
+        # cannot be unpacked must not cost the person the build they have.
+        return staging_space_refusal(
+            name, archive_path, root=self.root,
+            freed=self._installed_bytes(replacing))
+
+    def _installed_bytes(self, name):
+        """The bytes the files recorded for NAME hold under the root: what
+        removing it frees."""
+        total = 0
+        for row in self.db.get_files(name):
+            try:
+                found = os.lstat(os.path.join(str(self.root), row["path"].lstrip("/")))
+            except OSError:
+                continue
+            if stat.S_ISREG(found.st_mode):
+                total += found.st_size
+        return total
 
     def _paths_other_packages_own(self, name, kinds, exempt=()):
         """Compare an archive's paths with what OTHER installed packages own,

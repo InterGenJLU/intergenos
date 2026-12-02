@@ -250,5 +250,121 @@ class ADirectoryAPersonNamed(_Case):
                          Path(os.path.realpath(inner)))
 
 
+class TheRoomIsMeasuredBeforeAnythingIsUnpackedOrRemoved(_Case):
+
+    def _free(self, staging_free, root_free=None, one_filesystem=True):
+        """Stand in what is free at the staging place and under the root."""
+        def free(path):
+            under_place = os.path.realpath(path).startswith(os.path.realpath(self.place))
+            return staging_free if under_place or root_free is None else root_free
+
+        def device(path):
+            under_place = os.path.realpath(path).startswith(os.path.realpath(self.place))
+            return 1 if one_filesystem or under_place else 2
+
+        return (patch.object(installer_module, "_free_bytes", free),
+                patch.object(installer_module, "_device", device))
+
+    def test_the_size_is_the_headers_where_it_states_one(self):
+        archive = _make_archive(self.tmp / "stated.igos.tar.gz", 3, stated_size=5 * MIB)
+        self.assertEqual(installer_module.unpacked_size(archive), 5 * MIB)
+
+    def test_the_size_is_measured_where_the_header_states_none(self):
+        archive = _make_archive(self.tmp / "unstated.igos.tar.gz", 3, payload=b"y" * 9000)
+        size = installer_module.unpacked_size(archive)
+        self.assertGreaterEqual(size, 9000)
+        self.assertLess(size, 9000 + 4096)
+
+    def test_room_enough_is_no_refusal(self):
+        archive = _make_archive(self.tmp / "fits.igos.tar.gz", 3, stated_size=5 * MIB)
+        free, device = self._free(100 * MIB)
+        with free, device:
+            self.assertIsNone(installer_module.staging_space_refusal(
+                NAME, archive, root=str(self.root)))
+
+    def test_a_shortfall_names_the_package_the_place_the_need_and_the_way_out(self):
+        archive = _make_archive(self.tmp / "short.igos.tar.gz", 3, stated_size=50 * MIB)
+        free, device = self._free(70 * MIB)
+        with free, device:
+            said = installer_module.staging_space_refusal(NAME, archive, root=str(self.root))
+        self.assertIsNotNone(said)
+        flat = " ".join(said.split())
+        for part in (NAME, str(self.place), "110 MiB", "50 MiB to unpack", "50 MiB for its files",
+                     "70 MiB is free", "40 MiB short", "--staging-dir"):
+            self.assertIn(part, flat)
+
+    def test_another_disk_is_not_offered_where_the_files_themselves_do_not_fit(self):
+        archive = _make_archive(self.tmp / "short.igos.tar.gz", 3, stated_size=50 * MIB)
+        free, device = self._free(30 * MIB)
+        with free, device:
+            said = installer_module.staging_space_refusal(NAME, archive, root=str(self.root))
+        flat = " ".join(said.split())
+        self.assertIn("80 MiB short", flat)
+        self.assertIn("try again", flat)
+        self.assertNotIn("--staging-dir", flat)
+
+    def test_on_another_filesystem_only_the_unpacking_is_asked_of_the_staging_place(self):
+        archive = _make_archive(self.tmp / "split.igos.tar.gz", 3, stated_size=50 * MIB)
+        free, device = self._free(60 * MIB, root_free=60 * MIB, one_filesystem=False)
+        with free, device:
+            self.assertIsNone(installer_module.staging_space_refusal(
+                NAME, archive, root=str(self.root)))
+        free, device = self._free(60 * MIB, root_free=20 * MIB, one_filesystem=False)
+        with free, device:
+            said = installer_module.staging_space_refusal(NAME, archive, root=str(self.root))
+        flat = " ".join(said.split())
+        self.assertIn(f"under {self.root}", flat)
+        self.assertIn("20 MiB is free", flat)
+        self.assertNotIn("--staging-dir", flat)
+
+    def test_an_install_refuses_before_it_unpacks(self):
+        archive = _make_archive(self.tmp / f"{NAME}-1.0-3.igos.tar.gz", 3, stated_size=50 * MIB)
+        free, device = self._free(30 * MIB)
+        with free, device, patch.object(installer_module, "_safe_extract_tar") as extract:
+            ok, msg = self.installer.install(NAME, archive_path=str(archive))
+        self.assertFalse(ok)
+        self.assertIn("80 MiB short", " ".join(msg.split()))
+        extract.assert_not_called()
+        self.assertEqual(os.listdir(self.place), [])
+        self.assertIsNone(self.db.get_installed(NAME))
+
+    def test_the_payload_check_refuses_before_it_unpacks(self):
+        archive = _make_archive(self.tmp / f"{NAME}-1.0-3.igos.tar.gz", 3, stated_size=50 * MIB)
+        free, device = self._free(30 * MIB)
+        with free, device, patch.object(installer_module, "_safe_extract_tar") as extract:
+            _meta, refusal = archive_preflight(NAME, archive, root=str(self.root),
+                                               check_payload=True)
+        # Only the unpacking is asked of the staging place here: 50 MiB and a
+        # tenth. The files' own room is measured where the install is decided.
+        self.assertIn("25 MiB short", " ".join((refusal or "").split()))
+        extract.assert_not_called()
+
+    def test_the_private_copy_of_a_named_archive_is_refused_where_it_has_no_room(self):
+        free, device = self._free(100)
+        with free, device, self.assertRaises(installer_module.NamedArchiveRefused) as caught:
+            hold_named_archive(str(self.archive), root=str(self.root))
+        flat = " ".join(str(caught.exception).split())
+        for part in (str(self.place), "100 B is free", "Nothing was changed", "--staging-dir"):
+            self.assertIn(part, flat)
+        self.assertEqual(os.listdir(self.place), [])
+
+    def test_the_check_ahead_of_a_removal_counts_what_the_removal_frees(self):
+        old = _make_archive(self.tmp / f"{NAME}-1.0-1.igos.tar.gz", 1, payload=b"o" * (2 * MIB))
+        ok, msg = self.installer.install(NAME, archive_path=str(old))
+        self.assertTrue(ok, msg)
+        new = _make_archive(self.tmp / f"{NAME}-1.0-2.igos.tar.gz", 2, stated_size=10 * MIB)
+        # 10 to unpack and 10 for the files, less the 2 the removal frees, and
+        # a tenth: 19.8 MiB. 20 is enough only because the 2 are counted.
+        free, device = self._free(20 * MIB)
+        with free, device:
+            self.assertIsNone(self.installer.refusal_before_replacing(
+                NAME, new, replacing=NAME))
+        free, device = self._free(19 * MIB)
+        with free, device:
+            said = self.installer.refusal_before_replacing(NAME, new, replacing=NAME)
+        self.assertIn("short", said or "")
+        self.assertTrue((self.root / "usr/share" / NAME / "payload").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()
