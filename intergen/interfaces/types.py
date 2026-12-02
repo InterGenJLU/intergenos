@@ -384,6 +384,10 @@ class RouteResult:
     # at once, and a score read off the router after the turn had returned was
     # the score of whichever turn had matched last.
     route_confidence: float | None = None
+    # The classification of this request, carried with its decision when the
+    # browser finishes it after another request of the conversation has run.
+    # Empty for a result constructed without routing.
+    query_type: str = ""
     # WHERE THE TEXT CAME FROM (see AnswerLinkage). None means the composing site
     # declared nothing — which is NOT the same as "code-owned", and must never be
     # read as one. The delivery surfaces record the absence on the trace so an

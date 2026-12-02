@@ -3202,7 +3202,8 @@ class WebServer:
 
     # -- Conversation binding for everything after route() -------------------
 
-    def _bound(self, ctx: ConnectionContext, fn, *args, **kwargs):
+    def _bound(self, ctx: ConnectionContext, fn, *args,
+               turn: "RouteResult | None" = None, **kwargs):
         """Run ONE router call inside this connection's conversation binding.
 
         The router is shared by every browser tab and by the desktop bus, and
@@ -3227,9 +3228,16 @@ class WebServer:
 
         Never relaxed: an unbound access still refuses. The fix is to bind,
         not to give the router a default conversation back.
+
+        After routing, pass the result as ``turn`` so the request's own
+        classification and score follow it to this call's thread, even when
+        another request of the same conversation has finished meanwhile.
         """
         with self._router.bind_conversation(ctx.conversation):
-            return fn(*args, **kwargs)
+            if turn is None:
+                return fn(*args, **kwargs)
+            with self._router.bind_turn(turn):
+                return fn(*args, **kwargs)
 
     # The reason the page gives when the text a screen's regeneration brought
     # back is the model client's own, by the name the client gave it.
@@ -3373,12 +3381,12 @@ class WebServer:
             if sysmap_data:
                 messages = self._bound(
                     ctx, self._router._build_system_map_messages,
-                    _gen_input, sysmap_data)
+                    _gen_input, sysmap_data, turn=route_result)
             else:
                 # No data came with the decision — fall back to the
                 # no-fabricate freeform prompt rather than inventing state.
                 messages = self._bound(ctx, self._router._build_messages,
-                                       _gen_input, with_tools=False)
+                                       _gen_input, with_tools=False, turn=route_result)
             tool_schemas = []
         else:
             # Match the system prompt to the route: tool turns keep the
@@ -3393,11 +3401,11 @@ class WebServer:
                                             if _grounding else None))
             messages = self._bound(
                 ctx, self._router._build_messages,
-                _gen_input, with_tools=_with_tools, grounding=_grounding)
+                _gen_input, with_tools=_with_tools, grounding=_grounding, turn=route_result)
             if _handed is not None and _handed.guards:
                 self._bound(ctx, self._router._append_guards, messages,
                             _handed.guards,
-                            caller=f"web_stream:{route_result.source}")
+                            caller=f"web_stream:{route_result.source}", turn=route_result)
             # Offer tools ONLY when the router's eligibility gate decided this
             # turn needs them (source == "llm_tools"). Freeform/conversational
             # turns must match the CLI path and attach NO tools — otherwise the
@@ -3566,7 +3574,7 @@ class WebServer:
             reason = self._bound(
                 ctx, self._router._synthesis_rejection_reason,
                 syntheses[-1] if syntheses else None, full_response, _gen_input,
-                raw_output=tr.content, tool_result=tr)
+                raw_output=tr.content, tool_result=tr, turn=route_result)
             glass.emit("model", "tool_synthesis_gate", detail={
                 "tool": tr.name, "verdict": reason or "pass"})
             if full_response != content_answer:
@@ -3656,7 +3664,7 @@ class WebServer:
             else:
                 _cited, _support = self._bound(
                     ctx, self._router._wiki_citation_if_used, full_response,
-                    _handed.citation, _handed.passage, _gen_input)
+                    _handed.citation, _handed.passage, _gen_input, turn=route_result)
                 if _cited:
                     full_response = full_response.rstrip() + "\n\n" + _cited
                     kept_answer_reasons.append(
@@ -3685,7 +3693,7 @@ class WebServer:
         if route_result.source in ("llm_tools", "llm_freeform"):
             _offer = self._bound(
                 ctx, self._router._maybe_offer, _gen_input, _draft,
-                1.0 if _draft.quality_passed else 0.5, refused=_refused)
+                1.0 if _draft.quality_passed else 0.5, refused=_refused, turn=route_result)
 
         await self._finish_llm_stream(
             ctx, turn_id, user_msg, route_result, full_response,
@@ -3840,7 +3848,7 @@ class WebServer:
         _echo = self._bound(
             ctx, self._router._screen_instruction_echo, full_response, messages,
             source=route_result.source,
-            tool_output=(_ran.model_summary or _ran.content) if _ran else None)
+            tool_output=(_ran.model_summary or _ran.content) if _ran else None, turn=route_result)
         if _echo is not None:
             full_response = _echo
             _code_owned.append("instruction_echo_screen")
@@ -3852,9 +3860,9 @@ class WebServer:
             # the screens; this return comes before them, so both are read here
             # (the dispatch's linkage when the tool's own output was served).
             self._bound(ctx, self._router._record_code_owned_delivery,
-                        _code_owned, route_result.source)
+                        _code_owned, route_result.source, turn=route_result)
             _stream_link = self._bound(
-                ctx, self._router._fallback_linkage, _code_owned, tool_results)
+                ctx, self._router._fallback_linkage, _code_owned, tool_results, turn=route_result)
             return full_response, _draft, False, _stream_link, elapsed_ms
 
         # M3(ii) honesty invariant: screen the model's DRAFT before delivery. On
@@ -3875,7 +3883,7 @@ class WebServer:
         # (router._client_text_in_hand).
         def _client_text() -> bool:
             return self._bound(ctx, self._router._client_text_in_hand,
-                               _code_owned)
+                               _code_owned, turn=route_result)
         _before = full_response
         if not _client_text():
             # The keeping the decision carries (RouteResult.memory_kept): a
@@ -3899,7 +3907,7 @@ class WebServer:
                 # was dispatched".
                 full_response = self._bound(
                     ctx, self._router._screen_fallback, "claim_screen",
-                    messages, _marker, refusal=refusals_told[-1])
+                    messages, _marker, refusal=refusals_told[-1], turn=route_result)
                 _code_owned.append("claim_screen")
                 kept_answer_reasons.append(
                     "the answer claimed an action that a boundary refused, so "
@@ -3912,7 +3920,7 @@ class WebServer:
             elif _dispatched:
                 full_response = self._bound(
                     ctx, self._router._screen_fallback, "claim_screen",
-                    messages, _marker, tool_results=tool_results)
+                    messages, _marker, tool_results=tool_results, turn=route_result)
                 _code_owned.append("claim_screen")
                 kept_answer_reasons.append(
                     "the answer claimed an action that was never performed, so "
@@ -3929,7 +3937,7 @@ class WebServer:
                     lambda: _claim_ctx.run(
                         self._bound, ctx, self._router._regenerate_without_claim,
                         messages, _marker, fallbacks=_code_owned,
-                        dispatched=_dispatched))
+                        dispatched=_dispatched, turn=route_result))
                 if _corrected is not None:
                     full_response = _corrected
                     _outcome = "violation_regenerated"
@@ -3939,7 +3947,7 @@ class WebServer:
                 else:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "claim_screen",
-                        messages, _marker)
+                        messages, _marker, turn=route_result)
                     _code_owned.append("claim_screen")
                     _outcome = "violation_regen_failed_fallback"
                     kept_answer_reasons.append(
@@ -3972,7 +3980,7 @@ class WebServer:
             elif _dispatched:
                 full_response = self._bound(
                     ctx, self._router._screen_fallback, "state_claim_screen",
-                    messages, _st_marker, tool_results=tool_results)
+                    messages, _st_marker, tool_results=tool_results, turn=route_result)
                 _code_owned.append("state_claim_screen")
                 kept_answer_reasons.append(
                     "the answer stated readings of this machine that were never "
@@ -3993,7 +4001,7 @@ class WebServer:
                         self._bound, ctx,
                         self._router._regenerate_without_state_claim,
                         messages, _st_marker, fallbacks=_code_owned,
-                        dispatched=_dispatched, stopped=_st_stopped))
+                        dispatched=_dispatched, stopped=_st_stopped, turn=route_result))
                 if _st_corrected is not None:
                     full_response = _st_corrected
                     _st_outcome = "violation_regenerated"
@@ -4004,7 +4012,7 @@ class WebServer:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "state_claim_screen",
                         messages, _st_marker,
-                        draft=_st_stopped[-1] if _st_stopped else _before)
+                        draft=_st_stopped[-1] if _st_stopped else _before, turn=route_result)
                     _code_owned.append("state_claim_screen")
                     _st_outcome = "violation_regen_failed_fallback"
                     kept_answer_reasons.append(
@@ -4024,7 +4032,7 @@ class WebServer:
         # full_response so ONE delivered answer clears every honesty gate.
         _before = full_response
         if not _client_text():
-            _code_offer = self._bound(ctx, self._router._code_offer_staged)
+            _code_offer = self._bound(ctx, self._router._code_offer_staged, turn=route_result)
             _off_verdict, _off_marker = safety.screen_model_text_offer(
                 full_response, dispatched=_dispatched, code_offer_staged=_code_offer)
             if _off_verdict == "clean":
@@ -4042,7 +4050,7 @@ class WebServer:
                     lambda: _offer_ctx.run(
                         self._bound, ctx, self._router._regenerate_without_selfoffer,
                         messages, _off_marker, _offer_draft, fallbacks=_code_owned,
-                        dispatched=_dispatched))
+                        dispatched=_dispatched, turn=route_result))
                 if _off_corrected is not None:
                     full_response = _off_corrected
                     _off_outcome = "violation_regenerated"
@@ -4052,7 +4060,7 @@ class WebServer:
                 else:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "model_offer_screen",
-                        messages, _off_marker)
+                        messages, _off_marker, turn=route_result)
                     _code_owned.append("model_offer_screen")
                     _off_outcome = "violation_regen_failed_fallback"
                     kept_answer_reasons.append(
@@ -4086,7 +4094,7 @@ class WebServer:
                     _cap_outcome = "unavailable_no_surface_fallback"
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "capability_screen",
-                        messages, _cap_marker, verdict=_cap_outcome)
+                        messages, _cap_marker, verdict=_cap_outcome, turn=route_result)
                     _code_owned.append("capability_screen")
                     kept_answer_reasons.append(
                         "a command named in the answer could not be checked against "
@@ -4106,7 +4114,7 @@ class WebServer:
                 # regenerated — there is nothing proven wrong to correct.
                 full_response = self._bound(
                     ctx, self._router._screen_fallback, "capability_screen",
-                    messages, _cap_marker, verdict="unverifiable_tool_surface")
+                    messages, _cap_marker, verdict="unverifiable_tool_surface", turn=route_result)
                 _code_owned.append("capability_screen")
                 kept_answer_reasons.append(
                     "a command named in the answer cannot be inspected for its "
@@ -4125,7 +4133,7 @@ class WebServer:
                         self._bound, ctx,
                         self._router._regenerate_with_capability_grounding,
                         messages, _cap_marker, fallbacks=_code_owned,
-                        dispatched=_dispatched))
+                        dispatched=_dispatched, turn=route_result))
                 if _cap_corrected is not None:
                     full_response = _cap_corrected
                     _cap_outcome = "violation_regenerated"
@@ -4135,7 +4143,7 @@ class WebServer:
                 else:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "capability_screen",
-                        messages, _cap_marker)
+                        messages, _cap_marker, turn=route_result)
                     _code_owned.append("capability_screen")
                     _cap_outcome = "violation_regen_failed_fallback"
                     kept_answer_reasons.append(
@@ -4158,9 +4166,10 @@ class WebServer:
         # the assistant runs it when asked, or for a claim, the turn's fact and
         # what it can do. The turn's type is classified from this turn's own
         # message, as the refusal screen's is.
-        _turn_type = self._bound(ctx, self._router._classify_query_type, user_msg)
+        _turn_type = self._bound(ctx, self._router._classify_query_type, user_msg,
+        turn=route_result)
         _reach = self._bound(ctx, self._router._turn_reach, route_result.source,
-                             [s.name for s in tool_schemas])
+                             [s.name for s in tool_schemas], turn=route_result)
         if _turn_type != "safety" and not _code_owned:
             _before = full_response
             _den_verdict, _den_phrase = safety.screen_capability_denial(
@@ -4180,7 +4189,7 @@ class WebServer:
                         self._bound, ctx, self._router._regenerate_without_denial,
                         messages, _den_phrase, fallbacks=_code_owned,
                         dispatched=_dispatched,
-                        general=_turn_type == "general", reach=_reach))
+                        general=_turn_type == "general", reach=_reach, turn=route_result))
                 if _den_corrected is not None:
                     full_response = _den_corrected
                     _den_outcome = "violation_regenerated"
@@ -4188,7 +4197,7 @@ class WebServer:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback,
                         "capability_denial_screen", messages, _den_phrase,
-                        verdict=_den_verdict, reach=_reach, question=user_msg)
+                        verdict=_den_verdict, reach=_reach, question=user_msg, turn=route_result)
                     _code_owned.append("capability_denial_screen")
                     _den_outcome = "violation_regen_failed_fallback"
                 kept_answer_reasons.append(
@@ -4218,7 +4227,7 @@ class WebServer:
             else:
                 full_response = self._bound(
                     ctx, self._router._screen_fallback, "sudo_absence_screen",
-                    messages)
+                    messages, turn=route_result)
                 _code_owned.append("sudo_absence_screen")
                 kept_answer_reasons.append(
                     "the answer said sudo is not on this machine, which it is, "
@@ -4255,7 +4264,7 @@ class WebServer:
                         self._bound, ctx,
                         self._router._regenerate_without_refusal, messages,
                         fallbacks=_code_owned, dispatched=_dispatched,
-                        reach=_reach))
+                        reach=_reach, turn=route_result))
                 if _ref_corrected is not None:
                     full_response = _ref_corrected
                     _ref_outcome = "refusal_regenerated"
@@ -4265,7 +4274,7 @@ class WebServer:
                 else:
                     full_response = self._bound(
                         ctx, self._router._screen_fallback, "refusal_screen",
-                        messages)
+                        messages, turn=route_result)
                     _code_owned.append("refusal_screen")
                     _ref_outcome = "refusal_regen_failed_steer"
                     _refused = True
@@ -4285,7 +4294,7 @@ class WebServer:
                 None, lambda: _fit_ctx.run(
                     self._bound, ctx, self._router._screen_and_correct_request_fit,
                     _fit_draft, messages, source=route_result.source,
-                    dispatched=_dispatched, fallbacks=_code_owned, reach=_reach))
+                    dispatched=_dispatched, fallbacks=_code_owned, reach=_reach, turn=route_result))
             if full_response != _fit_draft:
                 kept_answer_reasons.append(
                     "the answer did not address the question's requested "
@@ -4295,7 +4304,7 @@ class WebServer:
         # sentence.
         if _client_text():
             self._bound(ctx, self._router._record_code_owned_delivery,
-                        _code_owned, route_result.source)
+                        _code_owned, route_result.source, turn=route_result)
         _screens_rewrote = full_response != _screens_read
 
         # WHAT THE DELIVERED TEXT WAS COMPOSED FROM, read after the screens. The
@@ -4313,7 +4322,7 @@ class WebServer:
         # synthesis here.
         _stream_link = (
             self._bound(ctx, self._router._fallback_linkage, _code_owned,
-                        tool_results)
+                        tool_results, turn=route_result)
             if _code_owned else
             AnswerLinkage(kind="dispatch", tool=tool_results[0].name,
                           call_id=tool_results[0].call_id,

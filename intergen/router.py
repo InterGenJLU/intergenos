@@ -6921,11 +6921,27 @@ def unexpanded_pattern_note(calls: "list[ToolCall]",
 
 _NO_DEFAULT = object()
 
+# These readings belong to one request even when a model call lets another
+# request of the same conversation run. Other conversation notes keep their
+# existing scope. Outside a request, helper calls retain conversation binding.
+_REQUEST_READINGS = frozenset({
+    "_reoffer_tail", "_reoffer_reminder", "_effective_input",
+    "_last_semantic_score", "_last_synthesis_rejection", "_review_callback",
+    "_route_trail", "_current_query_type",
+})
+_REQUEST_READINGS_LOCK = threading.Lock()
+
 
 class _TurnNote:
     """One of the router's working notes for the turn it is serving, kept on
     THE CONVERSATION BEING SERVED (ConversationState.turn) under the router's
     own name for it.
+
+    The names in _REQUEST_READINGS use the active request's private mapping
+    while route() runs, or while a browser consumer binds its result. A model
+    call releases the turn lock, so conversation binding alone cannot separate
+    overlapping requests of that same conversation. Outside those scopes the
+    conversation remains the owner, as it is for every other note.
 
     These were plain attributes of the router, and one router serves every
     browser connection and the desktop bus at once: the bus's turns route
@@ -6950,10 +6966,19 @@ class _TurnNote:
     def __set_name__(self, owner, name):
         self._name = name
 
+    def _notes(self, router):
+        conversation = router._conv
+        local = getattr(router, "_request_readings", None)
+        active = getattr(local, "state", None)
+        if (self._name in _REQUEST_READINGS and active is not None
+                and active[0] is conversation):
+            return active[1]
+        return conversation.turn
+
     def __get__(self, router, owner=None):
         if router is None:
             return self
-        notes = router._conv.turn
+        notes = self._notes(router)
         if self._name in notes:
             return notes[self._name]
         if self._default is _NO_DEFAULT:
@@ -6961,10 +6986,10 @@ class _TurnNote:
         return self._default
 
     def __set__(self, router, value) -> None:
-        router._conv.turn[self._name] = value
+        self._notes(router)[self._name] = value
 
     def __delete__(self, router) -> None:
-        router._conv.turn.pop(self._name, None)
+        self._notes(router).pop(self._name, None)
 
 
 class ConversationRouter(RouterInterface):
@@ -7438,6 +7463,39 @@ class ConversationRouter(RouterInterface):
                 f"{type(state).__name__}.")
         return self._conversation_scope(state)
 
+    @contextlib.contextmanager
+    def _request_reading_scope(self, readings=None):
+        """Bind this request's readings on this thread; always restore."""
+        conversation = self._conv  # An unnamed conversation still refuses.
+        local = getattr(self, "_request_readings", None)
+        if local is None:
+            with _REQUEST_READINGS_LOCK:
+                local = getattr(self, "_request_readings", None)
+                if local is None:
+                    local = self._request_readings = threading.local()
+        previous = getattr(local, "state", None)
+        notes = {} if readings is None else readings
+        local.state = (conversation, notes)
+        try:
+            yield notes
+        finally:
+            local.state = previous
+
+    @contextlib.contextmanager
+    def bind_turn(self, result: RouteResult):
+        """Serve the routed request's classification and score on this thread.
+
+        The browser uses this for each synchronous consumer call, including
+        calls on reused executor threads. No binding spans an await. Results
+        built without routing keep the conversation's existing classification.
+        """
+        notes = {"_last_semantic_score": result.route_confidence}
+        query_type = result.query_type or getattr(self, "_current_query_type", "")
+        if query_type:
+            notes["_current_query_type"] = query_type
+        with self._request_reading_scope(notes):
+            yield result
+
     def new_conversation(self) -> ConversationState:
         """A fresh conversation, wired to this router's embedder.
 
@@ -7655,6 +7713,23 @@ class ConversationRouter(RouterInterface):
                     kind="code", renderer="conversation_unbound"),
             )
 
+        with self._request_reading_scope() as readings:
+            result = self._route_request(
+                user_input, conversation_active=conversation_active,
+                decide_only=decide_only, review_callback=review_callback)
+            result.query_type = getattr(self, "_current_query_type", "")
+            # Helpers outside route() still see this conversation's completed
+            # readings. An overlapping request uses its own mapping, and the
+            # browser takes its classification and score from its own result.
+            for name in _REQUEST_READINGS:
+                self._conv.turn.pop(name, None)
+            self._conv.turn.update(readings)
+            return result
+
+    def _route_request(self, user_input: str, *, conversation_active: bool,
+                       decide_only: bool,
+                       review_callback: Callable[..., str] | None) -> RouteResult:
+        """Route with both the conversation and request readings bound."""
         tracer = get_tracer()
         # The turn's decision path: the served turn's own when one is open,
         # else one for this call, written as it returns (glass.route_path).
