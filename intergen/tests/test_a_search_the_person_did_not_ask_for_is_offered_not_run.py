@@ -69,7 +69,7 @@ EXPLICIT_ASKS = (
     ("web search for the weather in Paris", "the weather in Paris"),
     ("do a web search for the weather in Paris", "the weather in Paris"),
     ("yes, do a web search for the weather in Paris", "the weather in Paris"),
-    ("can you web search and see how much a chippendale dining table sells for?",
+    ("can you search the web for how much a chippendale dining table sells for?",
      "how much a chippendale dining table sells for"),
 )
 FORBIDS_TOOLS = (CONVERSATIONAL + " Do not use tools, run commands, access "

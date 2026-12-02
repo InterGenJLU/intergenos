@@ -127,7 +127,7 @@ EXPLICIT = "search the web for the rust 1.80 release notes"
 NAMES_THE_WEB = (
     EXPLICIT,
     "search the web for my printer's manual",
-    "google why my wifi keeps dropping",
+    "web search for why my wifi keeps dropping",
     "look up on the web the rust 1.80 release notes",
 )
 #: Sentences that ask for a search and name nothing to look up.
@@ -411,7 +411,8 @@ def test_a_request_that_names_nothing_sends_nothing_and_stages_nothing(
 
 @pytest.mark.parametrize("text,target", (
     (EXPLICIT, "the rust 1.80 release notes"),
-    ("google why my wifi keeps dropping", "why my wifi keeps dropping"),
+    ("web search for why my wifi keeps dropping",
+     "why my wifi keeps dropping"),
     ("look up on the web the rust 1.80 release notes",
      "the rust 1.80 release notes"),
 ))

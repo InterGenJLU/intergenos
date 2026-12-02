@@ -3032,23 +3032,60 @@ _WEB_SEARCH_LEAD_RE = re.compile(
 # address", "look up my wifi password"), so it is no explicit ask, and the
 # search a turn builds from it is held and offered (tool_registry, the section
 # above CallOrigin).
-_WEB_SEARCH_VERBS = (
-    r"^\s*(?:(?:do|run|perform|make)\s+(?:a|an|the|another)\s+)?(?:"
-    r"web\s*search(?:es|ing)?"
-    r"|search(?:es|ing)?\s+(?:on\s+|in\s+)?(?:the\s+)?(?:web|internet|online|net)"
-    r"|search(?:es|ing)?\s+online"
-    r"|google(?:s|ing)?"
-    r"|look\s+(?:it\s+|that\s+|this\s+)?up\s+on\s+(?:the\s+)?(?:web|internet|online)"
-    r"|browse\s+(?:the\s+)?(?:web|internet)"
-    r"|go\s+online")
-_WEB_SEARCH_VERB_RE = re.compile(_WEB_SEARCH_VERBS + r")\b", re.IGNORECASE)
-# The same verbs and look up alone, read only to shape the query of a search
+#
+# A SEARCH WORD AT THE START OF A REQUEST IS READ BY CLOSED FORMS (2026-12-01).
+# There it is as often a name, a noun or a subject as a verb ("google chrome
+# keeps crashing", "web search is not working", "search the web folder for
+# index.html"), and a reader that went by the word's place sent the rest of
+# such a sentence as a query. Each form below is a list, and a sentence in
+# none of them names no search here: the stages below read it whole, and a
+# search any of them builds is held and offered (tool_registry, the section
+# above CallOrigin). The -s and -ing forms are in no list: they are nouns and
+# subjects ("web searches are failing", "searching the web is slow").
+#
+# The search phrases that take "for":
+_WEB_SEARCH_PHRASES = (
+    r"(?:(?:do|run|perform|make)\s+(?:a|an|the|another)\s+)?web\s*search"
+    r"|search\s+(?:(?:on|in)\s+)?(?:the\s+)?(?:web|internet|net)"
+    r"|search\s+online"
+    r"|browse\s+(?:the\s+)?(?:web|internet)")
+_WEB_LOOK_UP_ON = (
+    r"look\s+(?:(?:it|that|this)\s+)?up\s+on\s+(?:the\s+)?(?:web|internet|online)")
+# The words that open what a search verb looks for. Each is a function word,
+# so none can be the noun a search word describes: "look up on the web what a
+# mutex is" asks the web, "look up on the web server which ports are open"
+# asks about a web server.
+_WEB_SEARCH_OBJECT_OPENERS = (
+    r"the|a|an|my|our|your|his|her|their|some|any|this|that|these|those"
+    r"|how|what|why|who|whose|when|where|which|whether|if|for|about")
+# THE PERSON'S WORD, on which a search runs at once: a search phrase followed
+# at once by "for" (search the web for X, search online for X, web search for
+# X, do a web search for X, browse the web for X), and look up on the web X,
+# where X opens with one of the words above or follows a colon.
+_PERSONS_WORD_RE = re.compile(
+    r"^\s*(?:(?:" + _WEB_SEARCH_PHRASES + r")\s+for\b"
+    r"|" + _WEB_LOOK_UP_ON + r"(?:\s*:|(?=\s+(?:" + _WEB_SEARCH_OBJECT_OPENERS
+    + r")\b)))", re.IGNORECASE)
+# A SEARCH THE REQUEST NAMES, the person's word or not: the forms above, and a
+# search verb, google and go online among them, followed at once by an opener
+# or by "and find", "to see" and their like (google the X, web search why X, go
+# online and find X). Outside the forms of the person's word the search is
+# built, held and offered for one yes.
+_WEB_SEARCH_VERB_RE = re.compile(
+    r"^\s*(?:(?:" + _WEB_SEARCH_PHRASES + r"|google|go\s+online)"
+    r"(?=\s+(?:" + _WEB_SEARCH_OBJECT_OPENERS
+    + r"|and\s+(?:see|find|tell\s+me|show\s+me|check)"
+    r"|to\s+(?:see|find|find\s+out|tell\s+me|show\s+me|check|get))\b)"
+    r"|" + _WEB_LOOK_UP_ON + r"(?:\s*:|(?=\s+(?:" + _WEB_SEARCH_OBJECT_OPENERS
+    + r")\b)))", re.IGNORECASE)
+# The same forms and look up alone, read only to shape the query of a search
 # the code builds or offers (_distilled_web_query: "look up the weather in
 # Chicago" is a search for "the weather in Chicago"), never as the person's
-# word for a search.
+# word for a search. A search word in no form stays in the query: "google is
+# down" offers a search for those three words, never for "is down".
 _WEB_SEARCH_QUERY_VERB_RE = re.compile(
-    _WEB_SEARCH_VERBS + r"|look\s+(?:it\s+|that\s+|this\s+)?up\s+)\b",
-    re.IGNORECASE)
+    _WEB_SEARCH_VERB_RE.pattern
+    + r"|^\s*look\s+(?:(?:it|that|this)\s+)?up\s+", re.IGNORECASE)
 # Connective filler between the verb and the subject. Stripped one at a time from the
 # front, so "and see how much …" loses "and see" and keeps "how much …".
 _WEB_SEARCH_JOINER_RE = re.compile(
@@ -3162,6 +3199,8 @@ def _web_search_target(normalized: str, *, for_query: bool = False
     # Peel the connectives one at a time — "and see how much …" is two of them.
     while True:
         stripped = _WEB_SEARCH_JOINER_RE.sub("", text, count=1)
+        # A colon after the verb or its "for" is no part of what is looked up.
+        stripped = re.sub(r"^\s*:\s*", "", stripped)
         if stripped == text:
             break
         text = stripped
@@ -3173,6 +3212,43 @@ def _web_search_target(normalized: str, *, for_query: bool = False
     if not any(w and w not in _WEB_SEARCH_EMPTY_WORDS for w in words):
         return None
     return text
+
+
+# A search word at the request's start, by its place alone: read only to tell a
+# sentence that goes on after it from a bare capability question, never to
+# name a search or to grant the person's word.
+_SEARCH_WORD_AT_START_RE = re.compile(
+    r"^\s*(?:(?:do|run|perform|make)\s+(?:a|an|the|another)\s+)?(?:"
+    r"web\s*search(?:es|ing)?"
+    r"|search(?:es|ing)?\s+(?:on\s+|in\s+)?(?:the\s+)?(?:web|internet|online|net)"
+    r"|google(?:s|ing)?"
+    r"|browse\s+(?:the\s+)?(?:web|internet)"
+    r"|go\s+online)\b", re.IGNORECASE)
+
+
+def _goes_on_after_a_search_word(normalized: str) -> bool:
+    """Whether a request begins with a search word and then says something
+    more than framing ("search the web folder for my css file"): such a
+    sentence is no bare question about the web ("can you search the web?"),
+    and no search either unless a closed form names one (_web_search_target)."""
+    text = _web_request_text(normalized or "")
+    word = _SEARCH_WORD_AT_START_RE.match(text)
+    if not word:
+        return False
+    rest = _WEB_SEARCH_TAIL_RE.sub("", text[word.end():])
+    return any(w and w not in _WEB_SEARCH_EMPTY_WORDS
+               for w in (w.strip(".,;:!?\"'") for w in rest.lower().split()))
+
+
+def _is_the_persons_word(normalized: str) -> bool:
+    """Whether a Layer-0 normalised request asks for a web search in a form of
+    the person's word (_PERSONS_WORD_RE), or is one of the whole-sentence forms
+    that refer to a prior question ("google it", "look that up on the web"),
+    where the search word can only be a verb."""
+    request = _WEB_SEARCH_EXPLANATION_TAIL_RE.sub(
+        "", _web_request_text(normalized or ""))
+    return bool(_PERSONS_WORD_RE.match(request)
+                or _WEB_SEARCH_REFERENCE_RE.fullmatch(request))
 
 
 def _distilled_web_query(text: str) -> str:
@@ -11877,8 +11953,18 @@ class ConversationRouter(RouterInterface):
         state ("find out if my server is online"), and the search a turn builds
         from it is held and offered (tool_registry, the section above
         CallOrigin).
+
+        A sentence that only begins with a search word is not read as the
+        person's word either: the word is theirs only in the closed forms of
+        _PERSONS_WORD_RE and the whole-sentence references to a prior question
+        (_is_the_persons_word). A search the sentence names in another form
+        ("google the weather in Chicago") is built by the explicit-search
+        entry all the same, and held and offered for one yes.
         """
         target, settled, _own = self._web_dispatch_by_keywords(user_input)
+        if not target or not _is_the_persons_word(
+                self._semantic._normalize_input(user_input or "")):
+            return None
         if settled or self._embedding_says_web_search(target):
             return target
         return None
@@ -12012,6 +12098,14 @@ class ConversationRouter(RouterInterface):
             _target = _target if embedding_says else None
         if _target:
             return ("declined_for_dispatch", "web_search", _target)
+        # A SENTENCE THAT ONLY BEGINS WITH A SEARCH WORD AND GOES ON is no
+        # question about the web ("can you search the web folder for my css
+        # file"): it names no search, so nothing is dispatched, and the stages
+        # below read it whole instead of answering "yes, I can search".
+        _normalized = SemanticMatcher._normalize_input(text)
+        if (_goes_on_after_a_search_word(_normalized)
+                and not _web_search_target(_normalized)):
+            return None
         reg = getattr(self, "_tools", None)
         has_web = bool(reg is not None and "web_search" in reg.get_all_names())
         route_notice = web_search_route_notice() if has_web else None

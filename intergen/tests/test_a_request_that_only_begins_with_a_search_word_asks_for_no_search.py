@@ -1,0 +1,254 @@
+"""A search word at the start of a request is read by closed forms.
+
+A request that only BEGINS with a search word asked for no search. There the
+word is as often a name, a noun or a subject as a verb ("google chrome keeps
+crashing", "web search is not working", "search the web folder for
+index.html"), and a reader that went by the word's place sent the rest of the
+sentence to the web search as the person's own ask. router.py reads the word
+by closed forms (the section above _PERSONS_WORD_RE):
+
+* the person's word, on which a search runs at once: a search phrase followed
+  at once by "for", and look up on the web X where X opens with a function
+  word or follows a colon;
+* a search the request names in another form (google the X, web search why X,
+  go online and find X): built, held and offered for one yes;
+* every other sentence that begins with a search word names no search: no
+  query leaves, the word is not the person's, and a search a later stage
+  builds from it is held and offered under the request's whole wording.
+
+Every case runs a real router on each posture with the registry's own gate in
+front of a recording search (the harness of
+test_a_search_the_code_built_runs_only_on_the_persons_word), and the native
+floor's model path with a model that emits its own web_search.
+"""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+
+from intergen.interfaces.types import HardwareTierLevel
+from intergen.router import _web_search_target
+from intergen.semantic import SemanticMatcher
+from intergen.tests.test_a_search_the_code_built_runs_only_on_the_persons_word import (  # noqa: F401,E501 — the fixtures are used by name
+    NOTHING_SENT, OFFER_WORDS, POSTURES, _Turns, _a_route,
+    _is_the_persons_word, _model_router, _model_search, _no_wiki_index,
+    endpoint, state)
+
+pytestmark = pytest.mark.reaches_a_server_it_starts_itself
+
+#: Thirty requests that begin with a search word and ask for no search: a
+#: product's name, a feature, a folder, a log, a setting or a state.
+THE_THIRTY = (
+    "google chrome keeps crashing",
+    "google drive won't sync on this machine",
+    "google calendar is not showing my events",
+    "web search is not working",
+    "web searches are failing on this machine",
+    "search online is broken",
+    "searching the web is slow today",
+    "go online mode is off",
+    "make a web search engine the default",
+    "make a google calendar event for tomorrow at 9",
+    "run the web search tests in this repo",
+    "make a web search shortcut on my desktop",
+    "web search results open in the wrong browser",
+    "web searching takes forever on this laptop",
+    "hmm. web search keeps timing out",
+    "search in the web folder for index.html",
+    "search the web directory for config files",
+    "search the internet logs for errors",
+    "searching the internet is slow on this machine",
+    "can you search the web folder for my css file",
+    "I need you to search in the web folder for index.html",
+    "search online is turned off in my settings",
+    "searches online fail with a certificate error",
+    "google maps shows the wrong location",
+    "google is down",
+    "google authenticator codes are wrong on my phone",
+    "could you browse the web history for me",
+    "browse the web folder in my home directory",
+    "go online button does nothing",
+    "go online status is grey in my chat app",
+)
+#: A search word that is part of a longer word or name: no search word at all.
+PART_OF_A_LONGER_WORD = (
+    "websearch.log is growing too fast",
+    "google-chrome won't start after the update",
+    "google's DNS server is not reachable from here",
+    "googling stopped working on my laptop",
+)
+#: Look up, with the web's name describing the noun after it: a question about
+#: a web server, a connection or a console, never the person's word. Look up
+#: is always a verb, so an offer names what follows it.
+LOOK_UP_OF_A_WEB_NOUN = (
+    "look up on the web server which ports are open",
+    "look up on the internet connection settings which dns I use",
+    "look it up on the web console of my router",
+)
+NO_SEARCH_WORD_AT_ALL = PART_OF_A_LONGER_WORD + LOOK_UP_OF_A_WEB_NOUN
+#: The forms of the person's word, each with what it asks to look up.
+CLOSED_FORMS = (
+    ("search the web for the rust 1.80 release notes",
+     "the rust 1.80 release notes"),
+    ("search the internet for rust tutorials", "rust tutorials"),
+    ("search the net for a cheap laptop", "a cheap laptop"),
+    ("search on the internet for rust tutorials", "rust tutorials"),
+    ("search online for the weather in Paris", "the weather in Paris"),
+    ("web search for the release notes", "the release notes"),
+    ("websearch for the release notes", "the release notes"),
+    ("do a web search for the rust release notes", "the rust release notes"),
+    ("run a web search for cheap flights to Denver",
+     "cheap flights to Denver"),
+    ("perform a web search for cheap flights", "cheap flights"),
+    ("browse the web for cheap flights", "cheap flights"),
+    ("can you search the internet for rust tutorials", "rust tutorials"),
+    ("yes, do a web search for the average price of a bead kit",
+     "the average price of a bead kit"),
+    ("look up on the internet how to bake bread", "how to bake bread"),
+    ("look up on the web what a mutex is", "what a mutex is"),
+    ("look up on the internet the opening hours of the library",
+     "the opening hours of the library"),
+    # A colon after the verb or its "for" is no part of what is looked up.
+    ("look this up on the internet: the rust 1.80 release notes",
+     "the rust 1.80 release notes"),
+    ("look this up on the web: how to bake bread", "how to bake bread"),
+    ("search the web for: the rust 1.80 release notes",
+     "the rust 1.80 release notes"),
+)
+#: A search the request names in a form outside the person's word, each with
+#: what the offer names and one yes sends.
+HELD_FOR_ONE_YES = (
+    ("google the boiling point of nitrogen", "the boiling point of nitrogen"),
+    ("google the weather in Chicago", "the weather in Chicago"),
+    ("google why my wifi keeps dropping", "why my wifi keeps dropping"),
+    ("can you google why my wifi keeps dropping",
+     "why my wifi keeps dropping"),
+    ("google for cheap flights to Denver", "cheap flights to Denver"),
+    ("web search the rust 1.80 release notes", "the rust 1.80 release notes"),
+    ("go online and find the weather in Paris", "the weather in Paris"),
+    ("go online to check the weather in Paris", "the weather in Paris"),
+    ("can you web search and see how much a chippendale dining table sells "
+     "for", "how much a chippendale dining table sells for"),
+)
+#: Words of a request that only frame it; an offer need not repeat them.
+_FRAMING = frozenset({"can", "could", "you", "i", "need", "to", "for", "me",
+                      "hmm", "hi", "please"})
+
+
+def _said(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9']+", text.lower())) - _FRAMING
+
+
+@POSTURES
+@pytest.mark.parametrize("request_text", THE_THIRTY + NO_SEARCH_WORD_AT_ALL)
+def test_a_request_that_only_begins_with_a_search_word_sends_nothing(
+        request_text, lane, locked, state, endpoint):
+    turns = _Turns(state / "console", endpoint, lane=lane, locked=locked)
+    result = turns.say(request_text)
+    assert turns.search.ran == [], ("a search was sent", turns.search.ran,
+                                    result.source)
+    assert not _is_the_persons_word(turns.router.turn_search_ask()), (
+        "the turn was read as the person's word for a search",
+        turns.router.turn_search_ask())
+    assert result.source != "capability_question", (
+        "answered as a question about the web", result.text)
+    searches = [c for c in turns.calls if c["tool"] == "web_search"]
+    assert not any(_is_the_persons_word(c["search_ask"]) for c in searches), (
+        searches)
+    if not searches:
+        return
+    # A later stage built a search from the sentence: held, and offered under
+    # the request's own wording, the search word kept.
+    assert turns.offered, ("a held search was not offered", result.source,
+                           result.text)
+    assert NOTHING_SENT in result.text and OFFER_WORDS in result.text, (
+        result.source, result.text)
+    turns.say("yes")
+    assert len(turns.search.ran) == 1, turns.search.ran
+    sent = turns.search.ran[0]["query"]
+    assert f'"{sent}"' in result.text, ("the offer did not name what the yes "
+                                        "sent", sent, result.text)
+    if request_text not in LOOK_UP_OF_A_WEB_NOUN:
+        assert _said(request_text) <= _said(sent) | _FRAMING, (
+            "the offer named a piece of the request", sent, request_text)
+    assert _said(sent) <= _said(request_text) | _FRAMING, (
+        "the offer named words the person did not use", sent, request_text)
+
+
+@pytest.mark.parametrize("request_text", THE_THIRTY + NO_SEARCH_WORD_AT_ALL)
+def test_the_models_own_search_on_such_a_request_is_held_and_offered(
+        request_text, state):
+    """The native floor's model path: the model emits its own web_search on
+    the turn, which runs only on the person's word."""
+    router, search, model = _model_router(False, emits=_model_search)
+    result = router.route(request_text)
+    assert search.ran == [], ("a search was sent", search.ran, result.source,
+                              result.text)
+    assert not _is_the_persons_word(router.turn_search_ask()), (
+        "the turn was read as the person's word for a search",
+        router.turn_search_ask())
+    if model["offered"]:
+        assert OFFER_WORDS in result.text, (result.source, result.text)
+        assert router._conv.pending_search_offer, ("a held search was not "
+                                                   "staged", result.text)
+
+
+@POSTURES
+@pytest.mark.parametrize("request_text,target", CLOSED_FORMS)
+def test_a_closed_form_runs_at_once_on_the_persons_word(
+        request_text, target, lane, locked, state, endpoint):
+    turns = _Turns(state / "console", endpoint, lane=lane, locked=locked)
+    result = turns.say(request_text)
+    assert [r["query"] for r in turns.search.ran] == [target], (
+        result.source, result.text, turns.calls)
+    searches = [c for c in turns.calls if c["tool"] == "web_search"]
+    assert all(_is_the_persons_word(c["search_ask"]) for c in searches), (
+        searches)
+    assert not turns.offered, turns.offered
+
+
+@POSTURES
+@pytest.mark.parametrize("request_text,named", HELD_FOR_ONE_YES)
+def test_a_search_named_in_another_form_is_held_and_offered_for_one_yes(
+        request_text, named, lane, locked, state, endpoint):
+    turns = _Turns(state / "console", endpoint, lane=lane, locked=locked)
+    result = turns.say(request_text)
+    assert turns.search.ran == [], ("a search was sent", turns.search.ran)
+    assert not _is_the_persons_word(turns.router.turn_search_ask())
+    assert f'"{named}"' in result.text, result.text
+    assert NOTHING_SENT in result.text and OFFER_WORDS in result.text, (
+        result.source, result.text)
+    turns.say("yes")
+    assert [r["query"] for r in turns.search.ran] == [named], turns.search.ran
+    turns.say("yes")
+    assert len(turns.search.ran) == 1, ("a second yes searched again",
+                                        turns.search.ran)
+
+
+@pytest.mark.parametrize("text,target", CLOSED_FORMS)
+def test_the_recogniser_reads_a_closed_form_as_the_persons_word(
+        text, target, state, endpoint):
+    turns = _Turns(state / "console", endpoint, lane=HardwareTierLevel.TIER_1,
+                   locked=True)
+    assert turns.router._recognised_web_dispatch(text) == target
+
+
+@pytest.mark.parametrize("text", THE_THIRTY + NO_SEARCH_WORD_AT_ALL + tuple(
+    sentence for sentence, _named in HELD_FOR_ONE_YES))
+def test_the_recogniser_reads_no_other_form_as_the_persons_word(
+        text, state, endpoint):
+    turns = _Turns(state / "console", endpoint, lane=HardwareTierLevel.TIER_1,
+                   locked=True)
+    assert turns.router._recognised_web_dispatch(text) is None
+
+
+@pytest.mark.parametrize("text", THE_THIRTY + NO_SEARCH_WORD_AT_ALL)
+def test_a_sentence_in_no_form_names_no_search(text):
+    assert _web_search_target(SemanticMatcher._normalize_input(text)) is None
+
+
+@pytest.mark.parametrize("text,named", HELD_FOR_ONE_YES)
+def test_a_search_in_another_form_is_still_named(text, named):
+    assert _web_search_target(SemanticMatcher._normalize_input(text)) == named
