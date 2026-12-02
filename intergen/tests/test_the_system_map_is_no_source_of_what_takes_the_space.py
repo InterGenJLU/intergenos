@@ -40,23 +40,25 @@ from intergen import route_dispatch as rd
 from intergen import state_cache as sc
 from intergen.tests.routing_suite import harness
 
+# A text that opens with a clause carries no comma after it: the opening's reading keeps it as typed, so the state
+# question's own answer does not take it (test_no_direct_answer_takes_a_text_this_file_walks_as_the_classs).
 CLAIMED = (
     "just tell me what's using my disk space at the momnt",
-    "from this machine, what's eating up the most disk space",
+    "from this machine what's eating up the most disk space",
     "what's eating up all the space and is it my downloads?",
-    "from this machine, what's using space on the root partition",
-    "FROM THIS MACHINE, WHAT'S USING SPACE ON THE ROOT PARTITION",
-    "from this machine, what is eating the space on my drive?",
-    "From this machine, what is eating the space on my drive?",
+    "from this machine what's using space on the root partition",
+    "FROM THIS MACHINE WHAT'S USING SPACE ON THE ROOT PARTITION",
+    "from this machine what is eating the space on my drive?",
+    "From this machine what is eating the space on my drive?",
     "what's eating up space in my home folder and is it my downloads",
     "WHAT'S EATING UP SPACE IN MY HOME FOLDER AND IS IT MY DOWNLOADS",
-    "from this machine, what is consuming space in /home",
+    "from this machine what is consuming space in /home",
     "what is eating the space and is it my downloads",
     "What is eating the space and is it my downloads",
-    "from this machine, what's eating up space on the root partition",
-    "from this machine, what is eating my disk space?",
+    "from this machine what's eating up space on the root partition",
+    "from this machine what is eating my disk space?",
     "what is eating space in /var and is it my downloads",
-    "offline please, what's using my disk space",
+    "offline please what's using my disk space",
 )
 OF_THE_MAP = "what is hogging the cpu on this machine"
 # Requests of the class that the table does not dispatch: each is named class
@@ -173,6 +175,16 @@ def test_the_map_carries_no_reading_of_the_disk_that_the_cache_holds():
         data = cache.get_system_map_data(text)
         assert data, text
         assert "Filesystem" not in data and "/dev/standin" not in data, text
+
+
+# THE TEXTS' PREMISE: the texts of CLAIMED that open with a clause are taken by no direct answer (the state
+# question's own answer), on either floor. An entry above that comes to take one is named here, once.
+@pytest.mark.parametrize("text", tuple(t for t in CLAIMED if t.lower().startswith(("from this machine ",
+                                                                                  "offline please "))))
+def test_no_direct_answer_takes_a_text_this_file_walks_as_the_classs(walked, text):
+    made, floor = walked
+    row, _ms = made.whole(text)
+    assert "direct_answer" not in row["matched_stages"], (text, floor, row["winner_stage"])
 
 
 @pytest.mark.parametrize("text", CLAIMED)

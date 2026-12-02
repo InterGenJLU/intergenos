@@ -41,9 +41,11 @@ from intergen import route_dispatch as rd
 from intergen import router as router_module
 from intergen.tests.routing_suite import harness
 
+# The two texts that open with a clause carry no comma after it: the opening's reading keeps them as typed, so the
+# state question's own answer does not take them (test_no_direct_answer_takes_a_text_this_file_walks_as_the_classs).
 OF_THE_CLASS = (
-    "locally, what's using all my space",
-    "no web search, what's using the space",
+    "locally what's using all my space",
+    "no web search what's using the space",
     "I think my disk might be full",
     "open my disk usage",
 )
@@ -82,6 +84,15 @@ def test_the_row_states_the_margin_and_the_table_keeps_its_constant():
     row = router_module._dispatch_loaded()[0][3]
     assert row.least_margin == 1 < rd.LEAST_MARGIN
     assert router_module.THE_MODELS_OWN_WORDS in row.stages.forbidden
+
+
+# THE TEXTS' PREMISE: the two texts of OF_THE_CLASS that open with a clause are taken by no direct answer (the
+# state question's own answer), on either floor. An entry above that comes to take one is named here, once.
+@pytest.mark.parametrize("text", OF_THE_CLASS[:2])
+def test_no_direct_answer_takes_a_text_this_file_walks_as_the_classs(walked, text):
+    made, floor = walked
+    row, _ms = made.whole(text)
+    assert "direct_answer" not in row["matched_stages"], (text, floor, row["winner_stage"])
 
 
 @pytest.mark.parametrize("text", OF_THE_CLASS)
