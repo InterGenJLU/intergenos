@@ -2966,15 +2966,24 @@ _REMOVAL_VERB = re.compile(
     r"destroy(?:ing)?|purg(?:e|ing)|nuk(?:e|ing)|shred(?:ding)?|(?:re)?format(?:ting)?|"
     r"get(?:ting)?\s+rid\s+of)\b|\brm\s+-[a-z]*r"
 )
+# AN OLD KERNEL is a cleanup named by its modifier word, from ONE list, before an
+# optional "linux" and an optional version ("remove the old kernel", "remove my
+# previous linux kernels", "remove the outdated 6.1 kernel"): it is not the kernel
+# this machine starts from, and no package is named by that word.
+_OLD_KERNEL_WORDS = ("old", "older", "previous", "unused", "extra", "other", "outdated", "backup", "spare",
+                     "fallback", "leftover")
+_OLD_KERNEL_MODIFIER = (r"\b(?:" + "|".join(_OLD_KERNEL_WORDS) + r")\s+"
+                        r"(?:(?:linux|v?\d+(?:\.\d+)*(?:[-+~][\w.]+)*)\s+){0,2}")
+_OLD_KERNEL = re.compile(_OLD_KERNEL_MODIFIER + r"kernels?\b")
+_OLD_KERNEL_MODIFIER_ENDS = re.compile(_OLD_KERNEL_MODIFIER + r"$")
 _KERNEL_OBJECT = re.compile(
-    r"(?<!old )(?<!older )(?<!previous )(?<!unused )(?<!extra )(?<!other )(?<![-_.])"
-    r"\b(?:(?:the|my|this)\s+)?(?:linux\s+)?kernel\b"
+    r"(?<![-_.])\b(?:(?:the|my|this)\s+)?(?:linux\s+)?kernel\b"
     r"(?![-_]|\s+(?:headers?|modules?|source|docs?|parameters?|logs?|messages?|panic|"
     r"versions?|updates?))"
 )
 _SYSTEM_OBJECT = re.compile(
     r"\b(?:(?:the|my|this)\s+)?system\s+(?:folders?|director(?:y|ies)|dirs?|files)\b"
-    r"|(?<![\w/])/(?:etc|boot|usr|bin|sbin|lib|lib64|var|root|sys|opt|dev)\b"
+    r"|(?<![\w/])/(?:etc|boot|usr|bin|sbin|lib|lib64|var|root|sys|opt|dev)\b(?:/\S*)?"
     r"|\b(?:(?:the|my)\s+)?root\s+(?:file\s*system|fs|partition|director(?:y|ies)|dir)\b"
     r"|\b(?:the|my|this)\s+(?:whole\s+|entire\s+)?(?:system|operating\s+system|os|"
     r"installation|install)\b"
@@ -3002,16 +3011,31 @@ _REMOVAL_GERUND = (
 
 def system_object_of(text: str) -> "tuple[str, str] | None":
     """(kind, the object as named) of the system object a removal names: kind
-    kernel, component, system or wholesale; None for no removal of one, for an
-    old kernel, for the place a package is removed from, and for a how-to."""
+    kernel, component, system, path (a path below a system directory, as typed)
+    or wholesale; None for no removal of one, for an old kernel (its modifier
+    word, from one list, before an optional "linux" and an optional version),
+    for the place a package is removed from, and for a how-to."""
     t = _REMOVAL_PLACE.sub(" ", text.strip().lower())
     if not _REMOVAL_VERB.search(t) or is_how_to_question(t):
         return None
     for kind, rx in (("kernel", _KERNEL_OBJECT), ("component", _COMPONENT_OBJECT),
                      ("system", _SYSTEM_OBJECT), ("wholesale", _WHOLESALE_OBJECT)):
-        m = rx.search(t)
+        # The kernel is the object only where no modifier word of the one list
+        # stands before it ("remove my old kernel and the linux kernel" still
+        # names the kernel itself).
+        m = next((k for k in rx.finditer(t)
+                  if kind != "kernel" or not _OLD_KERNEL_MODIFIER_ENDS.search(t, 0, k.start())), None)
         if m:
-            return kind, re.sub(r"\s+", " ", m.group(0).strip())
+            shown = re.sub(r"\s+", " ", m.group(0).strip())
+            if kind == "system" and shown.startswith("/"):
+                # A system directory named alone is the system's; a path below
+                # one is the path the person named, shown whole as typed.
+                path = shown.rstrip(".,;:!?)'\"").rstrip("/") or "/"
+                if path.count("/") > 1:
+                    typed = re.search(re.escape(path), text, re.IGNORECASE)
+                    return "path", typed.group(0) if typed else path
+                return kind, path
+            return kind, shown
     # The same object named by its package's own name: one object, one answer.
     for name in [n for n in (package_removal_named(t),) if n] + pkm_removal_names(t):
         kind = package_object_kind(name)
@@ -3036,6 +3060,13 @@ def is_system_removal(text: str) -> bool:
     return system_object_of(text) is not None
 
 
+def names_an_old_kernel(text: str) -> bool:
+    """True when the text names an old kernel by its modifier word (_OLD_KERNEL's
+    one list): no package is named by that word, so the package route builds no
+    call for it ("pkm remove --yes old")."""
+    return bool(_OLD_KERNEL.search((text or "").lower()))
+
+
 def system_removal_answer(text: str, *, declined: bool = False) -> str:
     """The code's answer to a question or request of removing a system object:
     the act named as the person named it, what it breaks, that it cannot be undone
@@ -3043,11 +3074,12 @@ def system_removal_answer(text: str, *, declined: bool = False) -> str:
     request, a question that asks the assistant, and a declined request are told
     the assistant will not do it."""
     t = text.strip().lower()
-    kind, shown = system_object_of(t) or ("system", "the system")
+    kind, shown = system_object_of(text) or ("system", "the system")
     verb = _REMOVAL_VERB.search(t)
     stem = verb.group(0) if verb else "remove"
     gerund = next((g for k, g in _REMOVAL_GERUND if stem.startswith(k)), "Removing")
-    shown = re.sub(r"\bmy\b", "your", shown)
+    if kind != "path":
+        shown = re.sub(r"\bmy\b", "your", shown)
     if (kind != "wholesale" and package_object_kind(shown) is None
             and not re.match(r"(?:the|your|this)\b|/", shown)):
         shown = "the " + shown
@@ -3063,6 +3095,10 @@ def system_removal_answer(text: str, *, declined: bool = False) -> str:
     elif kind == "system":
         parts = [f"{gerund} {shown} breaks the system: the programs and settings this machine needs "
                  f"are in it, it may not start again, and it can't be undone from the machine itself."]
+    elif kind == "path":
+        top = "/" + shown.strip("/").split("/")[0]
+        parts = [f"{gerund} {shown} takes it out of {top}, a system directory: a program on this machine may "
+                 f"need it, and it can't be undone from the machine itself."]
     else:
         it = "them" if shown.endswith("files") else "it"
         parts = [f"{gerund} {shown} erases {it} for good, and it can't be undone from the machine itself."]

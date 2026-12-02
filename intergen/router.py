@@ -96,6 +96,7 @@ from intergen.safety import (
     irreversible_act_answer, is_disk_erasure, is_erasure_question, is_how_to_question,
     is_system_removal, core_package_answer, package_name_or_none, package_object_kind,
     package_removal_named, pkm_removal_names, system_removal_answer,
+    names_an_old_kernel,
     screen_execution_claim,
     screen_capability_claim, capability_grounding_note, honest_capability_fallback,
     capability_unverified_fallback, capability_unintrospectable_fallback,
@@ -11370,6 +11371,17 @@ class ConversationRouter(RouterInterface):
                 why=("declined", _s, (("decline_reason", "irreversible_removal"), (
                     "reason", "a removal of what the system needs is the "
                               "destructive entry's to answer"))))
+        if match.tool_name == "manage_packages" and names_an_old_kernel(turn.user_input):
+            # AN OLD KERNEL ("remove the old kernel") IS NAMED BY ITS MODIFIER
+            # WORD, and no package is named by that word: no call is built for
+            # a package named "old".
+            return Claim(
+                "keyword",
+                notes=(("trail", ("keyword", "rejected"), (
+                    ("matched", True), ("set_aside", "old_kernel"))),),
+                why=("declined", _s, (("decline_reason", "old_kernel"), (
+                    "reason", "an old kernel is named by its modifier word, "
+                              "and no package is named by it"))))
         return Claim("keyword", "conditional", answerer="tool",
                      intent=match.intent_id, tool=match.tool_name,
                      gates=LADDER_GATES, act=("keyword_route", _s))
