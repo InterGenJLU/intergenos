@@ -30,7 +30,8 @@ the router of the routing suite's harness:
   commits its claim's declining, and every claim whose act sets a reading
   the entries share names that reading there;
 * AN ACCEPTED STAGED ACT RUNS AHEAD OF THE DECLINE'S ROW with every class
-  switched on: the two staged removals of the classifier's own cases.
+  switched on: the two staged removals of the classifier's own cases, the
+  package's after the plain yes its held reply asks for.
 """
 
 from __future__ import annotations
@@ -51,6 +52,7 @@ from intergen import router
 from intergen.tests.routing_suite import harness
 from intergen.tests.test_the_classifier_counts_a_pair_and_decides_a_claimed_turn_first import (
     STAGED_REMOVALS,
+    answer_then_run,
 )
 
 DISK = "what is taking up the most space on my disk"        # class 3, margin 7
@@ -648,12 +650,11 @@ def test_the_dispatchs_act_is_its_own_table_and_any_other_kind_is_refused(walked
 @pytest.mark.parametrize("kind", sorted(STAGED_REMOVALS))
 def test_an_accepted_staged_act_runs_ahead_of_the_declines_row(
         walked, monkeypatch, kind):
-    offer, reply, _declines, call = STAGED_REMOVALS[kind]
+    offer, reply, _declines, call, held = STAGED_REMOVALS[kind]
     _switched_on(monkeypatch, *range(1, 11))
     walker = walked.router
     walker.reset_conversation_state()
     walker._conv.pending_action_offer = offer
     del walked.calls[:]
-    result = walker.route(reply, decide_only=True)
-    assert (result.source, result.handled) == ("explain_offer_run", True)
+    answer_then_run(walked, reply, held)
     assert walked.calls == [call] and walker._conv.pending_action_offer is None

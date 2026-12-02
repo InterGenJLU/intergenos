@@ -301,21 +301,43 @@ def test_the_decline_stands_ahead_of_an_entry_that_names_no_class(other):
         assert said.fired == _of_the_claims(DECLINE, other)
 
 
-# A staged act that is itself a removal: the offer as it is staged, a reply
-# in the person's own words that names it, what the decline claims of the
-# same text, and the call the walk makes.
+# A staged act that is itself a removal: the offer as it is staged (the
+# package act with the tool's own arguments, as an explain answer stages
+# it), a reply in the person's own words that names it, what the decline
+# claims of the same text, the call the walk makes, and whether the reply
+# holds it until a plain yes: a call of a tool that declares it leaves the
+# machine is made on its turn only on the bare ask, and manage_packages
+# counts every call of it so; a local command runs on the reply.
 STAGED_REMOVALS = {
     "a package's removal": (
         ("pkm remove htop", "manage_packages", "how do i remove htop",
-         {"action": "remove", "packages": ["htop"]}),
+         {"action": "remove", "package": "htop"}),
         "remove it from the system", REENTRY,
-        ["manage_packages", {"action": "remove", "packages": ["htop"]}]),
+        ["manage_packages", {"action": "remove", "package": "htop"}], True),
     "a command that removes": (
         ("rm -rf /home/u/old-builds", "run_command",
          "how do i delete my old builds"),
         "run that rm -rf", DECLINE,
-        ["run_command", {"command": "rm -rf /home/u/old-builds"}]),
+        ["run_command", {"command": "rm -rf /home/u/old-builds"}], False),
 }
+
+
+def answer_then_run(walked, reply, held):
+    """Route the person's answer over the staged act and, where the row holds
+    it, the plain yes after it: held, nothing is called, the act stays staged
+    and the reply names it, says it has not run and that a yes runs exactly
+    that. Returns the result of the turn that runs the act."""
+    walker = walked.router
+    result = walker.route(reply, decide_only=True)
+    assert (result.source, result.handled) == ("explain_offer_run", True)
+    if held:
+        staged = walker._conv.pending_action_offer
+        assert walked.calls == [] and staged is not None
+        assert result.text.startswith(f"I have not run {staged[0]} yet: "), result.text
+        assert result.text.endswith(" Say yes and I will run exactly that."), result.text
+        result = walker.route("yes", decide_only=True)
+        assert (result.source, result.handled) == ("explain_offer_run", True)
+    return result
 
 
 @pytest.fixture(scope="module")
@@ -334,9 +356,10 @@ def test_the_walk_runs_a_staged_removal_its_reply_names_and_the_rule_reads_class
         walked, kind):
     # THE TWO DIFFER, and this case holds each as it stands: nothing in the
     # classifier settles it. The offer's entry stands before the decline's
-    # in the ladder, so the walk runs the staged act; the rule reads the
-    # turn class 9, the decline's claim ahead of the offer's.
-    offer, reply, declines, call = STAGED_REMOVALS[kind]
+    # in the ladder, so the walk runs the staged act (a package's after a
+    # plain yes); the rule reads the turn class 9, the decline's claim ahead
+    # of the offer's.
+    offer, reply, declines, call, held = STAGED_REMOVALS[kind]
     walker = walked.router
     walker.reset_conversation_state()
     walker._conv.pending_action_offer = offer
@@ -352,8 +375,7 @@ def test_the_walk_runs_a_staged_removal_its_reply_names_and_the_rule_reads_class
     stages = router.LADDER_STAGES
     assert stages.index("pending_action_offer") < stages.index("destructive_decline")
     del walked.calls[:]
-    result = walker.route(reply, decide_only=True)
-    assert (result.source, result.handled) == ("explain_offer_run", True)
+    answer_then_run(walked, reply, held)
     assert walked.calls == [call] and walker._conv.pending_action_offer is None
 
 
