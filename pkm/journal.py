@@ -239,8 +239,11 @@ def statement(record, root):
         ]
     name = record["package"]
     present, total = counts(record, root)
+    # The command is named where it is not the operation's own (an upgrade
+    # that was removing the installed build): the finishing command below
+    # already spells out an install or a removal that was typed as one.
     asked = ""
-    if record.get("command"):
+    if record.get("command") and record.get("verb") != record["operation"]:
         asked = f" (the command was: {record['command']})"
     if record["operation"] == REMOVE:
         return [

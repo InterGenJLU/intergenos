@@ -20,6 +20,7 @@ except ImportError:
     _HAS_FLOCK = False
 
 from . import __version__
+from . import journal
 from . import preflight as preflight_module
 from . import progress
 from . import rootpaths
@@ -33,7 +34,7 @@ from .installer import (
     acceptance_record_exists, deliberate_install_command, archive_preflight,
     DB_FAILED_AFTER_DEPLOY, DB_FAILED_BEFORE_DEPLOY, NamedArchiveRefused,
     hold_named_archive,
-    release_held_archives, set_staging_dir,
+    release_held_archives, set_staging_dir, take_out_stopped_install,
 )
 from .remover import PackageRemover, ancestor_chain, prune_empty_unowned_dirs
 from .hookrecord import WalkInterrupted
@@ -418,6 +419,18 @@ def _describe_holders(lock_path):
         except OSError:
             described.append(f"pid {pid}")
     return ", ".join(described)
+# The commands that place or remove a package's files. While the record of an
+# install or a removal that did not reach its commit stands (pkm/journal.py),
+# these do nothing but end it; every other command says the record and goes on.
+PKM_TRANSACTION_COMMANDS = frozenset({
+    "install", "install-helper", "remove", "reinstall", "upgrade",
+    "autoremove", "iso-prep",
+})
+
+# pkm's exit status when a command is refused because such a record stands
+# (the "try again once this is dealt with" status of sysexits.h).
+STOPPED_TRANSACTION_EXIT = 75
+
 PKM_MUTATING_COMMANDS = frozenset({
     "install", "install-helper", "remove", "reinstall", "update", "upgrade", "import",
     "restart-services",
@@ -1592,10 +1605,99 @@ def parse_command_line(parser, argv=None):
     parser.error("unrecognized arguments: " + " ".join(extra))
 
 
+def _named_packages(args):
+    """The packages a command line names, under either of the parser's two
+    spellings."""
+    names = getattr(args, "packages", None) or [getattr(args, "package", None)]
+    return [name for name in names if name]
+
+
+def _ends_the_stopped_transaction(args, command, record):
+    """True when this command is one of the two that end the record's
+    transaction: the same operation again, or its other way out."""
+    if record.get("unreadable"):
+        return False
+    if _named_packages(args) != [record["package"]]:
+        return False
+    if record["operation"] == journal.INSTALL:
+        return command in ("install", "remove")
+    return command in ("remove", "reinstall", "upgrade")
+
+
+def _say_a_stopped_transaction(db, args, command, dry_run):
+    """Before any command's own work: say the record of an install or a
+    removal that did not reach its commit (pkm/journal.py), and refuse a
+    command that would place or remove another package's files on top of it.
+
+    Returns the exit status of the refusal, or 0 for a command that goes on:
+    one that places and removes no package's files, a preview, and the two
+    commands that end the stopped transaction. A record whose transaction
+    did commit is a leftover, and a command that changes the system clears
+    it without a word.
+    """
+    root = install_root()
+    record = journal.standing(db, root)
+    if record is None:
+        if (command in PKM_MUTATING_COMMANDS and not dry_run
+                and journal.read(root) is not None):
+            try:
+                journal.clear(root)
+            except OSError:
+                pass
+        return 0
+    for line in journal.statement(record, root):
+        print(line, file=sys.stderr)
+    refused = (command in PKM_TRANSACTION_COMMANDS and not dry_run
+               and not _ends_the_stopped_transaction(args, command, record))
+    if refused:
+        print(f"pkm: '{command}' was not started and changed nothing.",
+              file=sys.stderr)
+    sys.stderr.flush()
+    return STOPPED_TRANSACTION_EXIT if refused else 0
+
+
+def _after_saying_a_stopped_transaction(command, handler, dry_run):
+    """`handler`, run only once _say_a_stopped_transaction has had its say:
+    inside the lock and with the database open, as every handler runs."""
+    def run(db, args):
+        refused = _say_a_stopped_transaction(db, args, command, dry_run)
+        if refused:
+            return refused
+        return handler(db, args)
+    return run
+
+
+def _say_what_the_interrupt_left():
+    """After a Ctrl-C: where it fell between a transaction's record and its
+    commit, say so at once, in the record's own words. True when it did."""
+    try:
+        root = install_root()
+        if journal.read(root) is None:
+            return False
+        db = PackageDB(str(rootpaths.db_path(root)), root=str(root),
+                       read_only=True)
+        try:
+            record = journal.standing(db, root)
+        finally:
+            db.close()
+        if record is None:
+            return False
+        print(file=sys.stderr)
+        for line in journal.statement(record, root):
+            print(line, file=sys.stderr)
+        sys.stderr.flush()
+        return True
+    except Exception:
+        return False
+
+
 def main():
     """pkm's command line.
 
-    A Ctrl-C during the hook recorder's walk (pkm.hookrecord.WalkInterrupted)
+    A Ctrl-C between a transaction's record and its commit ends the command
+    with the record's own lines on stderr: what was stopped, what state it
+    left, and the commands that end it (pkm/journal.py), in place of a Python
+    traceback. A Ctrl-C during the hook recorder's walk (pkm.hookrecord.WalkInterrupted)
     ends the command with one line on stderr saying what state the install
     was left in and the command that finishes it, in place of a Python
     traceback. The interrupt then ends the process as before: a plain
@@ -1611,6 +1713,10 @@ def main():
         finally:
             sys.excepthook = _interrupt_already_reported
         raise KeyboardInterrupt from None
+    except KeyboardInterrupt:
+        if _say_what_the_interrupt_left():
+            sys.excepthook = _interrupt_already_reported
+        raise
 
 
 def _interrupt_already_reported(exc_type, exc, tb):
@@ -1654,6 +1760,10 @@ def _main():
     if not args.command:
         parser.print_help()
         return
+
+    # What was asked, as typed: a transaction's record carries it, so a later
+    # command can say which command was stopped (pkm/journal.py).
+    journal.set_command(sys.argv[1:], args.command)
 
     # The install root is resolved BEFORE anything else looks at a path: the
     # root gate below, the database open, the lock, the repository cache and
@@ -1832,6 +1942,8 @@ def _main():
         if handler is None:
             emit_error(f"unknown command: {args.command}")
             sys.exit(2)
+        handler = _after_saying_a_stopped_transaction(
+            args.command, handler, dry_run_preview)
         if args.command in PKM_READONLY_COMMANDS:
             # The open is inside the guard as well as inside the lock: it is
             # a read of the database like any other and fails the same way.
@@ -3312,6 +3424,31 @@ def cmd_remove(db, args):
     if not names:
         reporter.error("no package named")
         sys.exit(1)
+    # A STOPPED INSTALL TAKEN BACK OUT (pkm/journal.py). The one package
+    # named is the one whose install did not reach its commit: it has no row
+    # to remove, so what the stopped run placed goes, and its record with it.
+    stopped = journal.standing(db, install_root())
+    if (stopped is not None and stopped.get("operation") == journal.INSTALL
+            and names == [stopped["package"]]):
+        if dry_run:
+            present, total = journal.counts(stopped, install_root())
+            reporter.info(
+                f"Dry run: would take the stopped install of "
+                f"{journal.subject(stopped)} back out ({present:,} of its "
+                f"{total:,} files are in place). Nothing was changed.")
+            return 0
+        removed, left = take_out_stopped_install(db, install_root(), stopped)
+        journal.clear(install_root())
+        kept = ""
+        if left:
+            kept = (f" {left:,} of its files were on the disk before it, or "
+                    f"belong to an installed package, and are left as they "
+                    f"are.")
+        reporter.done(
+            f"Took the stopped install of {journal.subject(stopped)} back "
+            f"out: {removed:,} files removed.{kept} {names[0]} is not "
+            f"installed.")
+        return 0
     if getattr(args, "remove_finish", False):
         sys.exit(_finish_removals(db, remover, names, reporter))
     subject = ", ".join(names)
