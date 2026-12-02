@@ -127,3 +127,27 @@ def test_autoremove_preview_refuses_an_unfinished_dependency(tmp_path, orphan):
     assert 'eligible for removal' not in done.stdout
     assert 'stopped install' in done.stdout.lower()
     assert (recovery.work / readers.harness.RECORD).read_bytes() == before
+
+
+@pytest.mark.parametrize('option', ['--list', '--all'])
+@pytest.mark.parametrize('completed', [False, True])
+def test_restart_reading_does_not_present_a_stopped_package_as_upgraded(tmp_path, option, completed):
+    recovery = UpdateRecovery(tmp_path)
+    if completed:
+        recovery.add_archive('glibc')
+        installed = recovery.run(['--root', '/work/root', 'install', '--yes', 'glibc'])
+        assert installed.returncode == 0, installed.stdout + installed.stderr
+    recovery.add_archive('linux-firmware')
+    recovery.stop(['install', '--yes', 'linux-firmware'], 'linux-firmware', 'install')
+    before = (recovery.work / readers.harness.RECORD).read_bytes()
+    done = recovery.root_command(['restart-services', option])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert 'linux-firmware ships' not in done.stdout
+    assert 'linux-firmware (changed' not in done.stdout
+    if completed:
+        assert 'glibc ships' in done.stdout
+        assert 'REBOOT REQUIRED' in done.stdout
+    else:
+        assert 'REBOOT REQUIRED' not in done.stdout
+        assert 'sudo reboot' not in done.stdout
+    assert (recovery.work / readers.harness.RECORD).read_bytes() == before

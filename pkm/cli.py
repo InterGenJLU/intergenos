@@ -5962,8 +5962,16 @@ def cmd_restart_services(db, args):
         since_iso = datetime.fromtimestamp(boot, timezone.utc).isoformat()
         changed = db.packages_changed_since(since_iso)
 
+    stopped = (_stopped_install_record(db)
+               if args.restart_list or args.restart_all else None)
+    if stopped:
+        print(_stopped_install_message(stopped))
+        changed = {name: stamp for name, stamp in changed.items()
+                   if name != stopped["package"]}
+
     if args.restart_list:
-        installed = db.list_installed()
+        installed = [p for p in db.list_installed()
+                     if not stopped or p["name"] != stopped["package"]]
         if boot is None:
             emit_warn(
                 "the boot time could not be read from /proc/stat; every "
@@ -5991,7 +5999,8 @@ def cmd_restart_services(db, args):
                 print(summary)
         if not any_action:
             emit_info("No services need restart and no reboot is required "
-                      "for anything changed since this boot.")
+                      + ("for completed installs changed since this boot."
+                         if stopped else "for anything changed since this boot."))
         if skipped_before_boot:
             emit_info(
                 f"{skipped_before_boot} installed package(s) predate this "
@@ -6010,12 +6019,15 @@ def cmd_restart_services(db, args):
             return 1
         if not changed:
             emit_info(
+                "No completed package was installed or upgraded since this boot."
+                if stopped else
                 "No package was installed or upgraded since this boot; "
                 "nothing is running old code. To restart a unit anyway, "
                 "name it: `pkm restart-services <unit>`."
             )
             return 0
-        installed_by_name = {p["name"]: p for p in db.list_installed()}
+        installed_by_name = {p["name"]: p for p in db.list_installed()
+                             if not stopped or p["name"] != stopped["package"]}
         to_restart = []       # (unit, package)
         already_current = []  # (unit, package)
         state_unknown = []    # unit names whose active-since could not be read
