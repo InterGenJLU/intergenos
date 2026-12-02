@@ -10454,7 +10454,13 @@ class ConversationRouter(RouterInterface):
                          why=("declined", _s, reading[1]))
         # A subject that names a part of this machine or a package is a
         # question about this machine, not the outside world's (THIS_MACHINES_PARTS).
-        named = self._this_machine_named(turn.original_input)
+        subject_text = turn.original_input
+        if (reading[0] == "offers" and reading[3]
+                and isinstance(reading[3][0], _SearchQueryAsShown)):
+            # The offer's reading already separated the question from its
+            # other clauses. A network restriction is not its subject.
+            subject_text = str(reading[3][0])
+        named = self._this_machine_named(subject_text)
         if named:
             return Claim("current_data_offer", why=("declined", _s, (
                 ("reason", "the subject names this machine"),
@@ -12773,6 +12779,14 @@ class ConversationRouter(RouterInterface):
                        "live-data question"), ())
         # Fail OUT as well: the machine answers these itself, so an offer would be a
         # deflection (the shapes are listed above _UNIT_WORD).
+        _clauses = turn_clauses(text)
+        _asks = [c for c in _clauses if _asks_for_external_data(c) and _first_named(c, (
+            ("_EXTERNAL_LIVE_SUBJECT_RE", _EXTERNAL_LIVE_SUBJECT_RE),
+            ("_CURRENCY_CONVERT_RE", _CURRENCY_CONVERT_RE),
+            ("_IMPLICIT_LIVE_RE", _IMPLICIT_LIVE_RE)))]
+        subject_text = (" ".join(c for c in _clauses
+                                  if c in _asks or _clause_read_as_an_ask(c))
+                        if _asks else text)
         _machine_outs = (
             ("_UNIT_CONVERSION_RE", _UNIT_CONVERSION_RE),
             ("_EXPLAIN_PRIOR_RE", _EXPLAIN_PRIOR_RE),
@@ -12782,7 +12796,14 @@ class ConversationRouter(RouterInterface):
             ("_THIS_MACHINE_PART_RE", _THIS_MACHINE_PART_RE),
             ("_is_dated_history", _is_dated_history),
             ("_asks_about_the_own_account", _asks_about_the_own_account))
-        _out = _first_named(text, _machine_outs)
+        _out = None
+        for name, check in _machine_outs:
+            # Read machine-part names in the question, not in a restriction
+            # beside it. Other machine questions remain in subject_text.
+            checked_text = subject_text if name == "_THIS_MACHINE_PART_RE" else text
+            _out = _first_named(checked_text, ((name, check),))
+            if _out:
+                break
         if _out:
             return ("declines", _fields(
                 failed_out=_out[0], matched_text=_out[1],
@@ -12838,11 +12859,6 @@ class ConversationRouter(RouterInterface):
         route_notice = web_search_route_notice() if has_web else None
         # The clauses of the turn the live-data question reads, and the first
         # clause no code-owned carrier reads (clause_residue's readers).
-        _clauses = turn_clauses(text)
-        _asks = [c for c in _clauses if _asks_for_external_data(c) and _first_named(c, (
-            ("_EXTERNAL_LIVE_SUBJECT_RE", _EXTERNAL_LIVE_SUBJECT_RE),
-            ("_CURRENCY_CONVERT_RE", _CURRENCY_CONVERT_RE),
-            ("_IMPLICIT_LIVE_RE", _IMPLICIT_LIVE_RE)))]
         _residue = _first_residue(_clauses, lambda c: c in _asks or _clause_read_as_an_ask(c))
         if route_notice:
             answer, staged = route_notice, (None,)
