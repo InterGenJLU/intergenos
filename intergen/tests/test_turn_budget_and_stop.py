@@ -58,7 +58,7 @@ def _wait_for_request(server, done):
         done.wait(0.01)
 
 
-def _daemon(server, budget):
+def _daemon(server, budget, *, names_held=False):
     daemon = InterGenDaemon()
     daemon._llm = LLMRouter({'endpoint': server.endpoint, 'request_timeout': 5,
                             'turn_budget_seconds': budget})
@@ -66,6 +66,11 @@ def _daemon(server, budget):
     daemon._router = ConversationRouter(
         tool_registry=daemon._tools, semantic_matcher=SemanticMatcher(embedder=None),
         llm=daemon._llm, hardware_tier=HardwareTierLevel.TIER_1, lock_dispatch=True)
+    if names_held:
+        # A budget case proves the turn budget, not how long this machine takes to
+        # list its names: its router holds them to an empty inventory. How many
+        # reads a turn makes stays pinned in test_a_request_to_act_is_read_in_its_plain_form.py.
+        daemon._router._subject_names = lambda: ({}, '')
     daemon._conversation = daemon._router.new_conversation()
     daemon._router.detach_conversation()
     daemon._review_callback_override = lambda *args, **kwargs: 'deny'
@@ -114,7 +119,7 @@ def test_the_daemon_budget_ends_the_200_second_model_turn_with_a_record(monkeypa
 
     monkeypatch.setattr(glass, 'emit', record)
     with FakeModelServer([{'latency_ms': 200000}]) as server:
-        daemon = _daemon(server, 0.2)
+        daemon = _daemon(server, 0.2, names_held=True)
 
         def serve():
             try:
@@ -315,7 +320,8 @@ def test_a_panel_turn_stops_over_its_websocket(cause, phase, tmp_path, monkeypat
 
     async def scenario():
         with _model_server(phase) as model:
-            daemon = _daemon(model, 0.3 if cause == 'timeout' else 20)
+            daemon = _daemon(model, 0.3 if cause == 'timeout' else 20,
+                             names_held=cause == 'timeout')
             panel = WebServer(router=daemon._router, llm=daemon._llm,
                               tools=daemon._tools, governance=None)
             panel._sessions = SessionManager(sessions_dir=tmp_path / 'sessions')
