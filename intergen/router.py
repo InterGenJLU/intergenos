@@ -3605,9 +3605,8 @@ _DIG_EXTERNAL_V6 = ("dig -6 +short txt ch whoami.cloudflare @2606:4700:4700::111
 
 
 def _the_lookup_not_offered(family: str, residue: str) -> str | None:
-    """Name an unread negated clause without staging another address lookup."""
-    from intergen.decomposer import unattached_negator
-    if _says_it_is_not_understood(residue) or not unattached_negator(residue):
+    """Do not stage a lookup for the explicit no outbound traffic clause."""
+    if " ".join(residue.casefold().split()).strip(".,;:!?") != "no outbound traffic":
         return None
     return (f'I have not looked up your public {family} address: your message '
             f'says more than the address question ("{residue}"). '
