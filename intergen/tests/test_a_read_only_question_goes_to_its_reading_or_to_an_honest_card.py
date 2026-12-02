@@ -56,6 +56,9 @@ from intergen.tests.routing_suite import harness
 SUBJECT_READING = "subject_reading"
 MODELS_OWN_WORDS = "llm_freeform"
 TOOL_STAGE = "llm_tools"
+# The ladder's entry below the subject's reading: a change asked of a thing of the machine that no entry above
+# claims is told by the act card that nothing was changed.
+ACT_CARD = "act_card"
 CLASS_FLOOR = ("direct_answer", "class_question")
 # The machine's names the walk reads each case's subject with: the names a recorded read of a machine's names gave
 # (the file routing_suite/subject.py's counts were counted with, its sha256 in their counted_from) that a word of a
@@ -1252,9 +1255,10 @@ def test_an_advice_question_a_read_only_class_names_is_left_to_the_model(walked,
 # form asked about a word no reader's row holds, and a form an entry above the subject's reading answers. Each row gives the request, its subject as the readers of the
 # measure give it, and the entry that takes it on the locked floor and on the native floor, as before the list.
 LEFT_BY_THE_LIST = [
+    # A request to act on the printer: the act card takes it on the locked floor.
     ("can you set up the printer", ("assistant", "part:device", "unit"), "AS", "",
-     {"assistant": ("you",), "part:device": ("printer",)}, MODELS_OWN_WORDS, TOOL_STAGE),
-    ("set up the printer", ("part:device", "unit"), "AS", "", {"part:device": ("printer",)}, MODELS_OWN_WORDS, TOOL_STAGE),
+     {"assistant": ("you",), "part:device": ("printer",)}, ACT_CARD, TOOL_STAGE),
+    ("set up the printer", ("part:device", "unit"), "AS", "", {"part:device": ("printer",)}, ACT_CARD, TOOL_STAGE),
     ("is there a printer driver here", ("part:device", "unit"), "", "", {"part:device": ("printer",)}, MODELS_OWN_WORDS, TOOL_STAGE),
     ("do i need a printer driver", ("part:device", "unit"), "", "", {"part:device": ("printer",)}, MODELS_OWN_WORDS, TOOL_STAGE),
     ("what printer should i buy", ("part:device", "unit"), "", "noun", {"part:device": ("printer",)}, MODELS_OWN_WORDS, TOOL_STAGE),
