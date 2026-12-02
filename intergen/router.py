@@ -12063,16 +12063,32 @@ class ConversationRouter(RouterInterface):
         the current-data offer) decline a turn where one stands, since it
         asks about this machine and not the outside world. A part named only
         by words of the outside world (_OUTSIDE_WORLD_PART_WORDS) is not one.
+        The subject is read as _asks_about_this_machine reads a question: in
+        the asked sentences only, where the text holds one, since a sentence
+        beside the question says why the person asks ("how much is bitcoin
+        worth right now? I mine on my gpu"); and an asked sentence that asks
+        for a place, a purchase, a repair or a price (_SERVICE_ASK_RE) names
+        its part as the thing it asks for, not as this machine ("where can I
+        buy a printer near me?"), as one that holds a word of the sky
+        (_SKY_WORD_RE) asks about the weather ("do I need an umbrella today
+        to keep a printer dry?"). A text with no asked sentence is read whole.
         Empty where the subject holds none, and where a reader of the subject
         is absent or raises: the entries then act as they do without the
         reading (why is in the log). It writes nothing."""
-        found, _why = self._subject_of(typed)
-        if found is None:
-            return ()
-        return tuple(sorted(
-            kind for kind in found.subject.kinds & THIS_MACHINES_PARTS
-            if not found.words.get(kind)
-            or found.words[kind] - _OUTSIDE_WORLD_PART_WORDS))
+        sentences = [s for s in _STATE_SENTENCE_END_RE.split((typed or "").strip()) if s.strip()]
+        asked = [s for s in sentences if _is_asked(s)]
+        kinds: "set[str]" = set()
+        for read in asked or [typed]:
+            if asked and (_SERVICE_ASK_RE.search(read) or _SKY_WORD_RE.search(read)):
+                continue
+            found, _why = self._subject_of(read)
+            if found is None:
+                continue
+            kinds.update(
+                kind for kind in found.subject.kinds & THIS_MACHINES_PARTS
+                if not found.words.get(kind)
+                or found.words[kind] - _OUTSIDE_WORLD_PART_WORDS)
+        return tuple(sorted(kinds))
 
     def _the_models_own_turn(self, turn: "_LadderTurn") -> str:
         """Why the turn is the model's own and no reading answers it; empty

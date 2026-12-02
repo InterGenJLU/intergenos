@@ -19,6 +19,17 @@ A temperature question that asks what the temperature should be, or how hot a
 part may get, asks for knowledge: the model answers it, and no sensor reading
 or location decline stands in its place.
 
+The subject reader's gate before both external entries
+(ConversationRouter._this_machine_named, THIS_MACHINES_PARTS) reads the part
+the same way: in the asked sentences only, and never in a question for a
+place, a purchase, a repair or a price, or about the weather. It read the
+whole input, so a part the subject reader files under this machine (a
+resource, its storage, a device, its security, a package, a running service)
+declined both entries for "where can I buy a printer near me?" and "how much
+is bitcoin worth right now? I mine on my gpu", and the invented shop or price
+was given whole. A question about the part itself ("is my gpu working right
+now?") is still no external entry's.
+
 Each cell is the whole exchange through route() on both floors, with and
 without a default route, on the fixed machine of the this-machine suite.
 """
@@ -142,6 +153,21 @@ OWN_SENTENCE_ASKS = (
     "where can I recycle any printer near me?", "where can I buy bluetooth devices near me?",
     "is it too hot outside today for my laptop?", "how hot will my laptop get in the sun today?",
 )
+# A part word of each kind the subject reader's gate holds (THIS_MACHINES_PARTS),
+# beside a question about another subject: a question for a place, a purchase or
+# a price that names it as the thing asked for, and a question about a store or
+# the weather with the part in a sentence beside it.
+PARTS_BESIDE = ("gpu", "disk", "printer", "wifi", "firewall", "firefox", "a service")
+FORMS_BESIDE = (
+    "where can I buy a {} near me?",
+    "how much does a {} cost near me?",
+    "is the computer store open right now? I need a new {}",
+    "what is the weather like today? my {} is by the window",
+)
+# A live price beside each such part that the current-data offer's own
+# fail-outs do not read as a question about this machine (a storage or
+# security word after "my" is one there: _SYSTEM_SCOPE_RE).
+LIVE_PRICE_BESIDE = ("gpu", "printer", "wifi", "firefox", "a service")
 OWN_SENTENCE_BARE = (
     "is port 8080 still open after I restarted the service?",
     "where can I see my cpu temperature?",
@@ -179,6 +205,26 @@ class APartNamedBesideAnotherSubjectKeepsItsAnswer(unittest.TestCase):
                 result = whole_exchange(question, INVENTED, locked=locked, route=route)
                 self.assertNotEqual(result.text.strip(), INVENTED)
                 self.assertIn(result.source, EXTERNAL, result.text)
+
+    def test_a_part_the_subject_reader_files_under_this_machine_leaves_another_subject_to_its_class(self):
+        rows = [form.format(part) for form in FORMS_BESIDE for part in PARTS_BESIDE] + [
+            f"how much is bitcoin worth right now? I use my {part} for it"
+            for part in LIVE_PRICE_BESIDE]
+        for question, locked, route in _cells(rows):
+            with self.subTest(question=question, floor="locked" if locked else "native",
+                              route=route):
+                result = whole_exchange(question, INVENTED, locked=locked, route=route)
+                self.assertNotEqual(result.text.strip(), INVENTED)
+                self.assertIn(result.source, EXTERNAL, result.text)
+
+    def test_a_question_about_such_a_part_itself_is_still_no_external_entrys(self):
+        for part, locked, route in _cells(PARTS_BESIDE):
+            question = f"is my {part} working right now?"
+            with self.subTest(question=question, floor="locked" if locked else "native",
+                              route=route):
+                result = whole_exchange(question, f"Your {part} is working normally right now.",
+                                        locked=locked, route=route)
+                self.assertNotIn(result.source, EXTERNAL, result.text)
 
     def test_a_temperature_asked_to_know_gets_the_models_answer(self):
         for question, locked, route in _cells(KNOWLEDGE):
