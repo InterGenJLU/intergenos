@@ -144,6 +144,13 @@ check_hardware_unclaimed_pci() {
         check_skip "hw/unclaimed-pci" "no PCI bus in this machine"
         return
     fi
+    # The device list is read before it is judged: a directory that exists
+    # but cannot be listed leaves the glob below unexpanded, and an empty
+    # result from no read is not "no unclaimed functions".
+    if ! ls -A "$(smoke_hw_p /sys/bus/pci/devices)" >/dev/null 2>&1; then
+        check_skip "hw/unclaimed-pci" "the PCI device list could not be read here, so unclaimed functions were not checked"
+        return
+    fi
 
     local dev addr class unclaimed=() ok
     for dev in "$(smoke_hw_p /sys/bus/pci/devices)"/*; do

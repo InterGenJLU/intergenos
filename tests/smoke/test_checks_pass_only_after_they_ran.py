@@ -119,5 +119,53 @@ class ServicesFailedTests(unittest.TestCase):
         self.assertEqual(status, "PASS", message)
 
 
+class HardwareUnclaimedPciTests(unittest.TestCase):
+    """hw/unclaimed-pci: "no unexpected unclaimed PCI functions" is said only of a list that was read."""
+
+    def result(self, root: Path) -> tuple[str, str]:
+        got = run_check("hardware", "check_hardware_unclaimed_pci", {}, {"SMOKE_HW_ROOT": str(root)})
+        self.assertIn("hw/unclaimed-pci", got, got)
+        return got["hw/unclaimed-pci"]
+
+    def device(self, devices: Path, addr: str, cls: str, bound: bool) -> None:
+        dev = devices / addr
+        dev.mkdir()
+        (dev / "class").write_text(cls + "\n")
+        if bound:
+            (dev / "driver").mkdir()
+
+    def test_an_unlistable_device_directory_is_a_skip_not_a_pass(self):
+        if os.geteuid() == 0:
+            self.skipTest("root reads a mode-000 directory, so it cannot stand for an unlistable one")
+        with tempfile.TemporaryDirectory() as tmp:
+            devices = Path(tmp) / "sys" / "bus" / "pci" / "devices"
+            devices.mkdir(parents=True)
+            self.device(devices, "0000:00:1f.6", "0x020000", bound=False)
+            devices.chmod(0o000)
+            try:
+                status, message = self.result(Path(tmp))
+            finally:
+                devices.chmod(0o755)
+        self.assertEqual(status, "SKIP", message)
+        self.assertIn("PCI device list could not be read", message)
+
+    def test_a_read_list_with_an_unclaimed_function_warns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            devices = Path(tmp) / "sys" / "bus" / "pci" / "devices"
+            devices.mkdir(parents=True)
+            self.device(devices, "0000:00:1f.6", "0x020000", bound=False)
+            status, message = self.result(Path(tmp))
+        self.assertEqual(status, "WARN", message)
+        self.assertIn("0000:00:1f.6", message)
+
+    def test_a_read_list_with_every_function_claimed_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            devices = Path(tmp) / "sys" / "bus" / "pci" / "devices"
+            devices.mkdir(parents=True)
+            self.device(devices, "0000:00:1f.6", "0x020000", bound=True)
+            status, message = self.result(Path(tmp))
+        self.assertEqual(status, "PASS", message)
+
+
 if __name__ == "__main__":
     unittest.main()
