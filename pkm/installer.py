@@ -2100,6 +2100,20 @@ def archive_preflight(name, archive_path, expected_sha256=None,
         return {}, (
             f"Refusing to install {name}: the sealed header names "
             f"{meta['name']}. An archive installs only the package it was built as.")
+    # The package's text manifest and its helper footprint manifest are named
+    # by the header's name and version (rootpaths.manifest_file): one that is
+    # not a filename joins to a path elsewhere, so it is refused here, before
+    # anything changes, and no row of it is written.
+    header = f"the sealed header (.PKGINFO) of {archive_path.name}"
+    identity = meta.get("name") or name
+    try:
+        if meta.get("version"):
+            rootpaths.manifest_file(rootpaths.manifest_dir(root),
+                                    f"{identity}-{meta['version']}", header)
+        rootpaths.manifest_file(rootpaths.helper_manifest_dir(root),
+                                f"{identity}.manifest", header)
+    except rootpaths.NotAFilename as refused:
+        return {}, f"Refusing to install {name}: {refused}"
     disagreement = _name_header_disagreement(archive_path.name, meta)
     if disagreement and name_header_mismatch != "report":
         remedy = "Rename the file to what its header states"
@@ -5342,8 +5356,10 @@ class PackageInstaller:
         can record it on the installed row (Component A provenance).
         """
         manifest_dir = self.root / "var" / "lib" / "igos" / "packages"
+        manifest_path = rootpaths.manifest_file(
+            manifest_dir, f"{name}-{version}",
+            f"the package {name!r} version {version!r} this install records")
         manifest_dir.mkdir(parents=True, exist_ok=True)
-        manifest_path = manifest_dir / f"{name}-{version}"
 
         # What the package's regular files hold, each inode once: a file
         # with hard links is one file, and a symbolic link is not followed.

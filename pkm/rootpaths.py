@@ -281,6 +281,35 @@ def _unreadable(given, named, err, through):
         f"it names a path pkm can read inside {given}, and run this again.")
 
 
+class NotAFilename(LeavesTheRoot):
+    """A manifest pkm keeps by a package's name (and version) whose name, as
+    a record holds it, is not a filename in the manifest's directory."""
+
+
+def manifest_file(directory, identity, record):
+    """DIRECTORY / IDENTITY, the file pkm keeps a package's manifest in, named
+    by the package's name (and version) as RECORD holds them, proven to be a
+    filename in DIRECTORY before pkm reads, writes or removes it.
+
+    A name or a version that holds a slash, or an identity that is . or ..,
+    names a path elsewhere when joined to the directory: x/../../t climbs out
+    of it, and out of an install root, with no link on the way, so no walk of
+    links can refuse it. NotAFilename is raised, naming RECORD and the
+    identity. The rule is the one the database's manifest repair makes: the
+    path's parent must be the directory."""
+    directory = Path(directory)
+    path = directory / identity
+    if ("/" in identity or "\0" in identity or identity in ("", ".", "..")
+            or path.parent != directory):
+        raise NotAFilename(
+            f"pkm does not act on {directory}: {record} names the manifest "
+            f"{identity!r}, which is not a filename there; joined to it, a "
+            f"name or a version that holds a slash names a path elsewhere. "
+            f"Nothing was changed. Correct the package's name or version in "
+            f"that record, and run this again.")
+    return path
+
+
 # The paths of the table that name a FILE; every other path of it names a
 # directory of pkm's own.
 _STATE_FILES = frozenset({"db_path", "transaction_record_path", "lock_path",

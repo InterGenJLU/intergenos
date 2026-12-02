@@ -353,6 +353,19 @@ class PackageRemover:
                 owners.setdefault(path, set()).add(owner)
         return {p: sorted(names) for p, names in owners.items()}
 
+    def _manifest_files(self, name, version):
+        """The package's text manifest and its helper footprint manifest under
+        the root, named by NAME and VERSION as the database records them, each
+        proven a filename in its directory (rootpaths.manifest_file), or
+        rootpaths.NotAFilename naming the record."""
+        record = f"the database's record of the package {name!r} version {version!r}"
+        return (
+            rootpaths.manifest_file(Path(self.root) / MANIFEST_DIR.relative_to("/"),
+                                    f"{name}-{version}", record),
+            rootpaths.manifest_file(Path(self.root) / "var/lib/igos/helpers",
+                                    f"{name}.manifest", record),
+        )
+
     def _manifest_recorded_paths(self, name, version):
         """Root-relative paths the package's on-disk text manifest records.
 
@@ -363,12 +376,11 @@ class PackageRemover:
         unparseable manifest: empty set — the database rows then stand
         alone, exactly the pre-union behavior.
         """
-        from .database import MANIFEST_DIR, _parse_manifest
+        from .database import _parse_manifest
 
         if not version:
             return set()
-        manifest = (Path(self.root) / MANIFEST_DIR.relative_to("/")
-                    / f"{name}-{version}")
+        manifest = self._manifest_files(name, version)[0]
         try:
             parsed = _parse_manifest(manifest.read_text(errors="replace"))
         except OSError:
@@ -621,10 +633,17 @@ class PackageRemover:
         drops everything before an absolute part), while its strip names one
         inside, so a proof of the one certified an act on the other. The text
         manifest's entries keep their strip, which remove() acts on as well:
-        a directory entry ends in a slash by the manifest's format."""
+        a directory entry ends in a slash by the manifest's format.
+
+        Under every root, first: the package's text manifest and its helper
+        footprint manifest are named by the name and the version as the
+        database records them, and each is proven a filename in its directory
+        (rootpaths.manifest_file), since a name or a version that holds a
+        slash joins to a path elsewhere with no link on the way."""
+        pkg = self.db.get_installed(name)
+        self._manifest_files(name, pkg["version"])
         if str(self.root) == "/":
             return
-        pkg = self.db.get_installed(name)
         rows = sorted(f["path"] for f in self.db.get_files(name))
         for row in rows:
             if row != row.strip("/"):
@@ -862,10 +881,9 @@ class PackageRemover:
                     f"Nothing was changed.")
             # No payload files are tracked, but a text record must not survive
             # to re-register this removed package on the next import.
-            manifest = self.root / MANIFEST_DIR.relative_to("/") / f"{name}-{pkg['version']}"
+            manifest, helper_manifest = self._manifest_files(name, pkg["version"])
             if manifest.exists():
                 manifest.unlink()
-            helper_manifest = self.root / "var/lib/igos/helpers" / f"{name}.manifest"
             if helper_manifest.exists() and not keep_helper_payload:
                 helper_manifest.unlink()
             if not replacing:
@@ -1153,7 +1171,8 @@ class PackageRemover:
         # Remove manifest file. MANIFEST_DIR is the on-disk pkm state
         # directory; rebase under self.root so Forge / test scenarios
         # find the manifest under the install root rather than the host's.
-        manifest = self.root / MANIFEST_DIR.relative_to("/") / f"{name}-{pkg['version']}"
+        # Both manifests are named by the filename _prove_its_paths proved.
+        manifest, helper_manifest = self._manifest_files(name, pkg["version"])
         if manifest.exists() and not dry_run:
             manifest.unlink()
 
@@ -1165,9 +1184,6 @@ class PackageRemover:
         # under self.root to mirror the MANIFEST_DIR handling above.
         # When the payload is being kept, its footprint manifest is kept with
         # it: that file is what the caller re-records the payload from.
-        helper_manifest = (
-            self.root / "var/lib/igos/helpers" / f"{name}.manifest"
-        )
         if helper_manifest.exists() and not keep_helper_payload and not dry_run:
             helper_manifest.unlink()
 
